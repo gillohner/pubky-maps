@@ -3,9 +3,20 @@ package to.pubky.maps.search
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.fuel.FuelCountriesAnswer
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelPriceLookup
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -14,17 +25,23 @@ import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
+import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.routeProgress
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AlongRouteSearchTest {
@@ -271,6 +288,137 @@ class AlongRouteSearchTest {
                     .map { it.result.place.title }
                     .toSet(),
             )
+        }
+
+    @Test
+    fun overnightAlongRouteHidesShortSitesAndUpdatesOnVehicleChange() =
+        runTest {
+            var vehicleLength: Double? = 7.5
+
+            fun site(
+                id: Long,
+                name: String,
+                maxlength: String?,
+            ) = OfflinePlace(
+                name = name,
+                osm = OsmId(OsmType.Node, id),
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(47.3720 + id * 0.001, 8.5405),
+                facts = listOfNotNull(maxlength?.let { "maxlength" to it }).toMap(),
+            )
+            val shortMetric = site(1, "Kurzer Stellplatz", "6.5")
+            val shortImperial = site(2, "Short Feet Park", "20'")
+            val fitsExact = site(3, "Exact Fit Aire", "7.5m")
+            val unknownLength = site(4, "Open Field Camp", null)
+            val refusedPinakes =
+                PinakesPlace(
+                    uri = "https://pubky.example/place/camp-no",
+                    name = "No Caravan Camp",
+                    point = GeoPoint(47.375, 8.541),
+                    type = "Campground",
+                    osm = OsmId(OsmType.Node, 99),
+                    collections = 1,
+                    rank = 0,
+                    typePath = listOf("Thing", "Place", "Campground"),
+                )
+            val shortRefusedCamp =
+                OfflinePlace(
+                    name = "No Caravan Camp",
+                    osm = OsmId(OsmType.Node, 99),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(47.375, 8.541),
+                    facts = mapOf("caravans" to "no"),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(listOf(refusedPinakes)), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(shortMetric, shortImperial, fitsExact, unknownLength, shortRefusedCamp), "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            vehicleLengthMeters = { vehicleLength },
+                        ),
+                    detourSeconds = { points -> points.map { 180.0 } },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, directions)
+            advanceUntilIdle()
+            assertEquals(
+                setOf("Exact Fit Aire", "Open Field Camp"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(2, controller.state.value.hiddenTooShortCount)
+            assertEquals(
+                listOf(180.0, 180.0),
+                controller.state.value.results
+                    .map { it.detourSeconds },
+            )
+            assertTrue(!controller.state.value.computingDetours)
+
+            // Longer vehicle hides Exact Fit too (3 shorter sites total -> empty list with count).
+            vehicleLength = 9.0
+            controller.onVehicleChanged()
+            assertEquals(
+                setOf("Open Field Camp"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(3, controller.state.value.hiddenTooShortCount)
+            assertEquals(
+                listOf(180.0),
+                controller.state.value.results
+                    .map { it.detourSeconds },
+            )
+            assertTrue(!controller.state.value.computingDetours)
+
+            // Shorter vehicle reveals all fitting sites again and keeps already computed detours on Exact Fit / Open Field.
+            vehicleLength = 5.0
+            controller.onVehicleChanged()
+            advanceUntilIdle()
+            assertEquals(
+                setOf("Kurzer Stellplatz", "Short Feet Park", "Exact Fit Aire", "Open Field Camp"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(0, controller.state.value.hiddenTooShortCount)
+            assertEquals(
+                180.0,
+                controller.state.value.results
+                    .first { it.result.place.title == "Exact Fit Aire" }
+                    .detourSeconds,
+            )
+            assertTrue(!controller.state.value.computingDetours)
         }
 
     @Test
@@ -746,5 +894,646 @@ class AlongRouteSearchTest {
             assertNotNull(details)
             assertEquals(listOf("Diesel", "LPG", "AdBlue"), details.fuels)
             assertEquals(listOf("DKV"), details.payments)
+        }
+
+    @Test
+    fun stationsBehindStartAreExcludedAndMaxResultsAndDetourCandidatesAreEight() =
+        runTest {
+            val behindStation =
+                OfflinePlace(
+                    name = "Behind Café",
+                    osm = OsmId(OsmType.Node, 9001),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    // Route goes south from mid (47.3800) to end (47.3700); 47.3815 is ~167 m behind mid.
+                    point = GeoPoint(47.3815, 8.5400),
+                )
+            val aheadStations =
+                (1..10).map { i ->
+                    OfflinePlace(
+                        name = "Ahead Café $i",
+                        osm = OsmId(OsmType.Node, 9100L + i),
+                        key = "amenity",
+                        value = "cafe",
+                        category = "Café",
+                        point = GeoPoint(47.3795 - i * 0.0005, 8.5400 + i * 0.0004),
+                    )
+                }
+            var detourCountAsked = 0
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(listOf(behindStation) + aheadStations, "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(fakeSearch),
+                    detourSeconds = { pts ->
+                        detourCountAsked = pts.size
+                        List(pts.size) { idx -> (idx + 1) * 60.0 }
+                    },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Coffee, directions)
+            advanceUntilIdle()
+
+            val results = controller.state.value.results
+            assertEquals(8, results.size)
+            assertEquals(8, detourCountAsked)
+            assertFalse(results.any { it.result.place.name == "Behind Café" })
+        }
+
+    @Test
+    fun onRouteDetectsOppositeCarriagewayAndMissingDetourSeconds() {
+        val cafe =
+            SearchResult(
+                place = PlaceRef("osm:node/1", "Stop", GeoPoint(47.37, 8.54), null, PlaceSource.Map),
+                kind = PlaceKind.Cafe,
+            )
+        // Opposite carriageway: only 20 m perpendicular, yet +4 min (240 s) driving detour.
+        assertFalse(AlongRoutePlace(cafe, detourMeters = 20.0, alongMeters = 800.0, detourSeconds = 240.0).isOnRoute)
+        // Confirmed on-route ahead: < 50 m and < 30 s detour.
+        assertTrue(AlongRoutePlace(cafe, detourMeters = 15.0, alongMeters = 800.0, detourSeconds = 12.0).isOnRoute)
+        // Unknown routing detour time must never claim On route.
+        assertFalse(AlongRoutePlace(cafe, detourMeters = 10.0, alongMeters = 800.0, detourSeconds = null).isOnRoute)
+        // At/behind start cannot be On route.
+        assertFalse(AlongRoutePlace(cafe, detourMeters = 10.0, alongMeters = 0.0, detourSeconds = 0.0).isOnRoute)
+    }
+
+    @Test
+    fun pinAndDetourLabelsAndUnnamedTitleAndImportantOpening() {
+        val meta =
+            FuelCountryMeta(
+                country = "it",
+                sourceName = "MIMIT",
+                sourceUrl = "https://carburanti.mise.gov.it/",
+                rhythmHours = 36,
+                priceRhythmHours = 168,
+                fetchedAt = 1_700_000_000L,
+                file = "it.json.gz",
+            )
+        val prices =
+            FuelStationPrices(
+                FuelStation("it1", "it", 45.46, 9.19, prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.679))),
+                meta,
+            )
+        val unnamedBrand =
+            SearchResult(
+                place = PlaceRef("osm:node/2", name = null, GeoPoint(45.46, 9.19), null, PlaceSource.Map, facts = mapOf("brand" to "Eni")),
+                kind = PlaceKind.Fuel,
+                fuelPrices = prices,
+            )
+        val whollyUnnamed =
+            SearchResult(
+                place = PlaceRef("osm:node/3", name = null, GeoPoint(45.46, 9.19), null, PlaceSource.Map),
+                kind = PlaceKind.Fuel,
+            )
+        assertEquals("Eni", alongRoutePlaceTitle(unnamedBrand))
+        assertEquals("Petrol station", alongRoutePlaceTitle(whollyUnnamed))
+
+        val fuelStop =
+            AlongRoutePlace(unnamedBrand, detourMeters = 120.0, alongMeters = 1_300.0, detourSeconds = 120.0, fuelPrices = prices)
+        assertEquals("€1.679", alongRoutePinLabel(fuelStop, FuelGrade.Diesel))
+        assertEquals("+2 min · 1.3 km", alongRouteDetourLabel(fuelStop, DistanceUnit.Kilometres))
+
+        val onRouteNonFuel = AlongRoutePlace(whollyUnnamed, detourMeters = 12.0, alongMeters = 600.0, detourSeconds = 10.0)
+        assertEquals("On route", alongRoutePinLabel(onRouteNonFuel, null))
+        assertEquals("On route · 600 m", alongRouteDetourLabel(onRouteNonFuel, DistanceUnit.Kilometres))
+
+        val unknownTime = AlongRoutePlace(whollyUnnamed, detourMeters = 180.0, alongMeters = 900.0, detourSeconds = null)
+        assertNull(alongRoutePinLabel(unknownTime, null))
+        assertEquals("900 m · 180 m off route", alongRouteDetourLabel(unknownTime, DistanceUnit.Kilometres))
+
+        val clock = PlaceClock(Instant.fromEpochSeconds(1_700_040_000L), TimeZone.UTC) // ~12:00 UTC
+        val point = GeoPoint(0.0, 0.0)
+        assertEquals("Closed", alongRouteImportantOpeningText("Mo-Fr 00:00-01:00", clock, point)?.text)
+        assertEquals("Open 24 hours", alongRouteImportantOpeningText("24/7", clock, point)?.text)
+        assertNull(alongRouteImportantOpeningText("Mo-Su 06:00-22:00", clock, point))
+    }
+
+    @Test
+    fun unnamedFuelStationRetainedAndSelectPlaceTracksSelection() =
+        runTest {
+            val unnamedFuel =
+                OfflinePlace(
+                    name = "",
+                    osm = OsmId(OsmType.Node, 9200),
+                    key = "amenity",
+                    value = "fuel",
+                    category = "Petrol station",
+                    facts = mapOf("brand" to "Q8"),
+                    point = GeoPoint(47.3750, 8.5440),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(listOf(unnamedFuel), "overpass")
+                }
+            val controller = AlongRouteController(AlongRouteSearch(fakeSearch), { listOf(60.0) }, this)
+            controller.pickTile(AlongRouteTile.Fuel, directions)
+            advanceUntilIdle()
+
+            val firstState = controller.state.value
+            assertEquals(1, firstState.results.size)
+            val firstUri =
+                firstState.results
+                    .single()
+                    .result.place.uri
+            val firstId = firstState.searchId
+
+            controller.selectPlace(firstUri)
+            assertEquals(
+                firstUri,
+                controller.state.value.selectedPlace
+                    ?.result
+                    ?.place
+                    ?.uri,
+            )
+
+            controller.selectPlace(null)
+            assertNull(controller.state.value.selectedPlace)
+
+            controller.pickTile(AlongRouteTile.Coffee, directions)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.searchId > firstId)
+            assertNull(controller.state.value.selectedUri)
+        }
+
+    @Test
+    fun behindStartHandlesLateralGpsOffsetNearFirstVertexAndOmitsZeroMeters() {
+        // Road runs north along lon=8.5400: p0 -> p1 (3 m north of driver latitude) -> p2 (200 m north).
+        // Even with 25 m and 45 m lateral GPS offsets near p1, projecting onto segment 0 keeps the
+        // forward heading north, so stations 45 m and 50 m behind are excluded and ahead stations stay.
+        val p0 = GeoPoint(47.3790, 8.5400)
+        val p1 = GeoPoint(47.38003, 8.5400)
+        val p2 = GeoPoint(47.3820, 8.5400)
+        val offsetRoute = Route(listOf(p0, p1, p2), seconds = 120.0, meters = 310.0)
+        val behind45 = GeoPoint(47.3796, 8.5400) // ~45 m south behind the car
+        val behind50 = GeoPoint(47.37955, 8.5400) // ~50 m south behind the car
+        val besideRoadAhead = GeoPoint(47.3805, 8.5404) // ~55 m north ahead
+
+        for (gpsOffset in listOf(GeoPoint(47.3800, 8.54033), GeoPoint(47.3800, 8.54060))) {
+            val progress = routeProgress(offsetRoute, gpsOffset)
+            val ahead = routePointsAhead(offsetRoute, progress, gpsOffset)
+            val heading = routeStartHeading(offsetRoute, progress)
+            assertTrue(isBehindPolylineStart(behind45, ahead, startHeading = heading))
+            assertTrue(isBehindPolylineStart(behind50, ahead, startHeading = heading))
+            assertFalse(isBehindPolylineStart(besideRoadAhead, ahead, startHeading = heading))
+        }
+
+        val cafe =
+            SearchResult(
+                place = PlaceRef("osm:node/77", "Roadside", GeoPoint(47.38, 8.54), null, PlaceSource.Map),
+                kind = PlaceKind.Cafe,
+            )
+        val rightHere = AlongRoutePlace(cafe, detourMeters = 80.0, alongMeters = 0.0, detourSeconds = 120.0)
+        assertEquals("+2 min", alongRouteDetourLabel(rightHere, DistanceUnit.Kilometres))
+        val rightHereNoTime = AlongRoutePlace(cafe, detourMeters = 80.0, alongMeters = 0.0, detourSeconds = null)
+        assertEquals("80 m off route", alongRouteDetourLabel(rightHereNoTime, DistanceUnit.Kilometres))
+    }
+
+    @Test
+    fun sharpTurnAheadDoesNotDropPlaceBeforeTurnAndDropsBehindAtTenAndFortyMeters() {
+        // Route runs 111 m north to a sharp 90° right turn (p1 -> p2 east).
+        // A station 5.5 m before the turn and 25 m west sits just ahead/beside before the turn;
+        // a station 50 m behind the driver is excluded whether 10 m, 40 m, or 0.2 m before the turn.
+        val p0 = GeoPoint(47.3790, 8.5400)
+        val p1 = GeoPoint(47.3800, 8.5400)
+        val p2 = GeoPoint(47.3800, 8.5426)
+        val turnRoute = Route(listOf(p0, p1, p2), seconds = 60.0, meters = 307.0)
+        val beforeTurnOutside = GeoPoint(47.37995, 8.53967)
+
+        val driver10 = GeoPoint(47.37991, 8.5400)
+        val progress10 = routeProgress(turnRoute, driver10)
+        val ahead10 = routePointsAhead(turnRoute, progress10, driver10)
+        val heading10 = routeStartHeading(turnRoute, progress10)
+        val behind50From10 = GeoPoint(47.37946, 8.5400)
+        assertFalse(isBehindPolylineStart(beforeTurnOutside, ahead10, startHeading = heading10))
+        assertTrue(isBehindPolylineStart(behind50From10, ahead10, startHeading = heading10))
+
+        val driver40 = GeoPoint(47.37964, 8.5400)
+        val progress40 = routeProgress(turnRoute, driver40)
+        val ahead40 = routePointsAhead(turnRoute, progress40, driver40)
+        val heading40 = routeStartHeading(turnRoute, progress40)
+        val behind50From40 = GeoPoint(47.37919, 8.5400)
+        assertFalse(isBehindPolylineStart(beforeTurnOutside, ahead40, startHeading = heading40))
+        assertTrue(isBehindPolylineStart(behind50From40, ahead40, startHeading = heading40))
+
+        // Even 0.2 m before the turn vertex, segment 0's heading keeps the behind check aligned with p0 -> p1.
+        val driverNearVertex = GeoPoint(47.379998, 8.5400)
+        val progressNear = routeProgress(turnRoute, driverNearVertex)
+        val aheadNear = routePointsAhead(turnRoute, progressNear, driverNearVertex)
+        val headingNear = routeStartHeading(turnRoute, progressNear)
+        assertFalse(isBehindPolylineStart(beforeTurnOutside, aheadNear, startHeading = headingNear))
+        assertTrue(isBehindPolylineStart(behind50From10, aheadNear, startHeading = headingNear))
+
+        // Without progress, routePointsAhead keeps starting at position and isBehindPolylineStart uses first two points.
+        val aheadNoProgress = routePointsAhead(turnRoute, null, driver40)
+        assertEquals(driver40, aheadNoProgress.first())
+        assertFalse(isBehindPolylineStart(beforeTurnOutside, aheadNoProgress))
+        assertTrue(isBehindPolylineStart(behind50From40, aheadNoProgress))
+
+        // At t == 1.0 across the prime meridian (0.0 lon), start snaps cleanly to segEnd with no 1-ULP stub.
+        val pmStart = GeoPoint(51.5000, -0.0010)
+        val pmTurn = GeoPoint(51.5000, 0.0005)
+        val pmEnd = GeoPoint(51.5020, 0.0005)
+        val pmRoute = Route(listOf(pmStart, pmTurn, pmEnd), seconds = 30.0, meters = 300.0)
+        val pmPos = GeoPoint(51.5000, 0.0006)
+        val pmProgress =
+            RouteProgress(
+                segment = 0,
+                along = 100.0,
+                offBy = 5.0,
+                offRoute = false,
+                arrived = false,
+                nextStep = null,
+                toNextStep = 200.0,
+                metersLeft = 200.0,
+                secondsLeft = 20.0,
+                ahead = 90.0,
+            )
+        val pmAhead = routePointsAhead(pmRoute, pmProgress, pmPos)
+        assertEquals(listOf(pmTurn, pmEnd), pmAhead)
+    }
+
+    @Test
+    fun alongControllerExcludesBehindStationsWithLateralGpsOffsetAndKeepsPlaceBeforeSharpTurn() =
+        runTest {
+            val p0 = GeoPoint(47.3790, 8.5400)
+            val p1 = GeoPoint(47.3800, 8.5400)
+            val p2 = GeoPoint(47.3800, 8.5426)
+            val turnRoute = Route(listOf(p0, p1, p2), seconds = 60.0, meters = 307.0)
+            val driverNearTurn = GeoPoint(47.379998, 8.53967) // 0.2 m south of turn, 25 m west laterally
+            val progress = routeProgress(turnRoute, driverNearTurn)
+            val dir =
+                Directions(
+                    placeUri = "osm:node/99",
+                    place = p2,
+                    mode = TravelMode.Car,
+                    position = driverNearTurn,
+                    status = RouteStatus.Found(turnRoute, "https://valhalla.test"),
+                    guiding = true,
+                    progress = progress,
+                )
+            val beforeTurn =
+                OfflinePlace(
+                    name = "Before Turn Cafe",
+                    osm = OsmId(OsmType.Node, 9301),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = GeoPoint(47.37995, 8.53967),
+                )
+            val behind50 =
+                OfflinePlace(
+                    name = "Behind 50m Cafe",
+                    osm = OsmId(OsmType.Node, 9302),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = GeoPoint(47.37950, 8.5400),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(beforeTurn, behind50), "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    AlongRouteSearch(fakeSearch, io = StandardTestDispatcher(testScheduler)),
+                    { pts -> pts.map { 30.0 } },
+                    this,
+                )
+            controller.pickTile(AlongRouteTile.Coffee, dir)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Before Turn Cafe"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+        }
+
+    @Test
+    fun alongControllerWithoutProgressYetStartsAtDriverOnTheRoadAndDropsStationsBehind() =
+        runTest {
+            // Before guidance's first fix there is no progress: the driver is 10 m beside the road,
+            // 2 m before route point p1. The corridor starts where the driver is on the road and heads
+            // north along p0 -> p1, so a cafe 45 m behind is gone and one ahead stays.
+            val p0 = GeoPoint(47.3790, 8.5400)
+            val p1 = GeoPoint(47.38003, 8.5400)
+            val p2 = GeoPoint(47.3820, 8.5400)
+            val road = Route(listOf(p0, p1, p2), seconds = 120.0, meters = 310.0)
+            val driver = GeoPoint(47.38001, 8.54013)
+            val dir =
+                Directions(
+                    placeUri = "osm:node/99",
+                    place = p2,
+                    mode = TravelMode.Car,
+                    position = driver,
+                    status = RouteStatus.Found(road, "https://valhalla.test"),
+                    guiding = true,
+                    progress = null,
+                )
+            val ahead = OfflinePlace("Ahead Cafe", OsmId(OsmType.Node, 9401), "amenity", "cafe", "Café", GeoPoint(47.3805, 8.5404))
+            val behind = OfflinePlace("Behind Cafe", OsmId(OsmType.Node, 9402), "amenity", "cafe", "Café", GeoPoint(47.3796, 8.5400))
+            val controller =
+                AlongRouteController(
+                    AlongRouteSearch(corridorSearch(listOf(ahead, behind)), io = StandardTestDispatcher(testScheduler)),
+                    { pts -> pts.map { 30.0 } },
+                    this,
+                )
+            controller.pickTile(AlongRouteTile.Coffee, dir)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Ahead Cafe"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+        }
+
+    @Test
+    fun cheapestKeptOverRerouteThenSwitchedOffWhileMinutesLoadGivesTheShownPlacesMinutes() =
+        runTest {
+            var gate: CompletableDeferred<Unit>? = null
+            var calls = 0
+            val controller =
+                fuelCorridorController(this) { pts ->
+                    calls++
+                    val waitFor = gate
+                    gate = null
+                    waitFor?.await()
+                    // The two farthest (cheapest) stations get no minutes from the router.
+                    pts.map { if (it.lat > 47.400) null else 60.0 + (it.lat - 47.37) * 10_000 }
+                }
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections)
+            advanceUntilIdle()
+            controller.toggleCheapestFuel()
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+
+            val minutesLoad = CompletableDeferred<Unit>()
+            gate = minutesLoad
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+            assertTrue(controller.state.value.computingDetours)
+            controller.toggleCheapestFuel()
+            assertFalse(controller.state.value.sortByCheapest)
+            val callsBefore = calls
+            minutesLoad.complete(Unit)
+            advanceUntilIdle()
+
+            val shown = controller.state.value.results
+            val nearest =
+                shown.filter {
+                    it.result.place.point!!
+                        .lat < 47.378
+                }
+            assertEquals(2, nearest.size)
+            assertTrue(nearest.all { it.detourSeconds != null }, "nearest stations without minutes: $nearest")
+            assertEquals(callsBefore + 1, calls)
+        }
+
+    @Test
+    fun cheapestKeptOverRerouteWithEmptyMinutesAsksTheRouterOnce() =
+        runTest {
+            var calls = 0
+            var noMinutes = false
+            val controller =
+                fuelCorridorController(this) { pts ->
+                    calls++
+                    if (noMinutes) pts.map { null } else pts.map { 120.0 }
+                }
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections)
+            advanceUntilIdle()
+            controller.toggleCheapestFuel()
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+
+            noMinutes = true
+            val callsBefore = calls
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+            assertEquals(callsBefore + 1, calls)
+        }
+
+    private val fuelRoute = Route(listOf(GeoPoint(47.3700, 8.5400), GeoPoint(47.4300, 8.5400)), seconds = 300.0, meters = 6_670.0)
+
+    private val fuelDirections =
+        Directions(
+            placeUri = "osm:node/98",
+            place = GeoPoint(47.4300, 8.5400),
+            mode = TravelMode.Car,
+            position = GeoPoint(47.3700, 8.5400),
+            status = RouteStatus.Found(fuelRoute, "https://valhalla.test"),
+            guiding = true,
+            progress = routeProgress(fuelRoute, GeoPoint(47.3700, 8.5400)),
+        )
+
+    /** Ten stations from the fuel file along [fuelRoute], each farther one cheaper. */
+    private fun fuelCorridorController(
+        scope: TestScope,
+        detourSeconds: suspend (List<GeoPoint>) -> List<Double?>,
+    ): AlongRouteController {
+        val meta =
+            FuelCountryMeta(
+                country = "it",
+                sourceName = "Test Fuel",
+                sourceUrl = "https://fuel.test/",
+                rhythmHours = 24,
+                priceRhythmHours = 24,
+                fetchedAt = 1_798_326_000L,
+                file = "it.json.gz",
+            )
+        val stations =
+            (0 until 10).map { i ->
+                FuelStation(
+                    "f$i",
+                    "it",
+                    47.3710 + i * 0.004,
+                    8.5402,
+                    brand = "Brand $i",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.900 - i * 0.02, selfServe = true)),
+                )
+            }
+        val lookup =
+            object : FuelPriceLookup {
+                override suspend fun countriesForArea(area: SearchArea): List<String> = emptyList()
+
+                override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = listOf("it")
+
+                override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer =
+                    FuelCountriesAnswer(mapOf("it" to LoadedFuelCountry(meta, stations)))
+
+                override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+            }
+        return AlongRouteController(
+            AlongRouteSearch(corridorSearch(emptyList()), fuelPrices = lookup, io = StandardTestDispatcher(scope.testScheduler)),
+            detourSeconds,
+            scope,
+        )
+    }
+
+    private fun corridorSearch(places: List<OfflinePlace>) =
+        object : PlaceSearch {
+            override suspend fun photon(
+                query: String,
+                area: SearchArea,
+                within: GeoBox?,
+            ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+            override suspend fun pinakes(
+                query: String,
+                area: SearchArea,
+                viewer: String?,
+                within: GeoBox?,
+                filters: SearchFilters,
+            ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+            override suspend fun overpassCorridor(
+                category: SearchCategory,
+                bands: List<CorridorBand>,
+                box: GeoBox,
+                centre: GeoPoint,
+            ) = SourceAnswer.Answered(places, "overpass")
+        }
+
+    @Test
+    fun onVehicleChangedDoesNotRerequestDetoursForFuelOrFood() =
+        runTest {
+            var vehicleLength: Double? = 6.0
+            var detourRequests = 0
+            val cafe =
+                OfflinePlace(
+                    name = "Corridor Café",
+                    osm = OsmId(OsmType.Node, 5501),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = mid,
+                )
+            val fuel =
+                OfflinePlace(
+                    name = "Corridor Tankstelle",
+                    osm = OsmId(OsmType.Node, 5502),
+                    key = "amenity",
+                    value = "fuel",
+                    category = "Petrol station",
+                    point = mid,
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> =
+                        SourceAnswer.Answered(
+                            if (category.tags.any { it.value == "fuel" }) listOf(fuel) else listOf(cafe),
+                            "overpass",
+                        )
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            vehicleLengthMeters = { vehicleLength },
+                        ),
+                    detourSeconds = { points ->
+                        detourRequests++
+                        points.map { null }
+                    },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Fuel, directions)
+            advanceUntilIdle()
+            assertEquals(1, detourRequests)
+            vehicleLength = 8.0
+            controller.onVehicleChanged()
+            advanceUntilIdle()
+            assertEquals(1, detourRequests)
+
+            controller.pickTile(AlongRouteTile.Food, directions)
+            advanceUntilIdle()
+            assertEquals(2, detourRequests)
+            vehicleLength = 9.0
+            controller.onVehicleChanged()
+            advanceUntilIdle()
+            assertEquals(2, detourRequests)
         }
 }

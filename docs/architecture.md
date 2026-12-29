@@ -167,9 +167,12 @@ edited on Settings → Experimental and left out of Server lists (`Service.liste
   resource provider answers every map request as a failed connection then. The app sets the mode
   from the stored setting.
 - Image loading (`net/ImageLoading.kt`): Coil `ImageLoader` (`appImageLoader`) keeps normal CDN
-  redirects for general images while enforcing same-origin redirects (`sameOriginImageHttpClient`,
-  built lazily on the first same-origin HTTP(S) load) and isolating Coil memory and disk cache keys
-  inside the loader when requested (`SameOriginImageRedirectsKey`, used by Mangrove review photos).
+  redirects for Pubky attachments and avatars, enforces same-origin redirects
+  (`sameOriginImageHttpClient`) for Mangrove review photos (`SameOriginImageRedirectsKey`), and
+  checks every HTTP redirect hop against `photoLink` (`publicPhotoImageHttpClient`) for place card
+  images, website preview images and street-level photos (`PublicPhotoRedirectsKey`, with optional
+  `AllowedPhotoOriginKey` for a configured Panoramax server). Both restricted clients construct
+  lazily on first network use and isolate Coil memory and disk cache keys inside the loader.
 - The downloaded regions' style, sprite and glyphs are assets (`androidApp/src/main/assets/regions/`,
   written by `scripts/regions/regions_style.py`); `offline/regions/RegionMapFiles.kt` answers them
   and the packs' tiles under `https://regions.pubky-maps.invalid/`.

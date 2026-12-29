@@ -586,8 +586,10 @@ fun AppNavigation(
             }
         }
     }
-    LaunchedEffect(settings.vehicle, places?.directions) {
+    LaunchedEffect(settings.vehicle, places?.directions, search) {
         places?.directions?.onVehicleChanged(settings.vehicle)
+        search?.controller?.onVehicleChanged()
+        search?.start?.onVehicleChanged()
     }
 
     var shownCollectionUri by rememberSaveable { mutableStateOf<String?>(null) }

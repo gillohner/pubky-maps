@@ -124,4 +124,110 @@ class SqlPlaceCacheTest {
             assertEquals("Hotel Schweizerhof Luzern", read.websitePreview?.siteName)
             assertEquals("https://www.schweizerhof-luzern.ch/hero.jpg", read.websitePreview?.imageUrl)
         }
+
+    @Test
+    fun readSanitizesCachedCardAndWebsitePreviewImagesThroughPhotoLink() {
+        val cache = SqlPlaceCache(driver)
+        val queries = PlaceCacheDatabase(driver).placeCacheQueries
+        val unsafeUri = "https://www.openstreetmap.org/node/9001"
+        val unsafePreviewOnlyUri = "https://www.openstreetmap.org/node/9002"
+        val validUri = "https://www.openstreetmap.org/node/9003"
+
+        queries.put(
+            unsafeUri,
+            """
+            {
+              "uri": "$unsafeUri",
+              "savedAt": 1000,
+              "card": {
+                "id": "c1",
+                "uri": "$unsafeUri",
+                "name": "Local Place",
+                "type": "Cafe",
+                "category": "amenity/cafe",
+                "address": null,
+                "lat": 47.37,
+                "lon": 8.54,
+                "description": null,
+                "image": "https://127.0.0.1/card.jpg",
+                "credits": [],
+                "attribution": null,
+                "alsoOn": [],
+                "refs": [],
+                "collections": 0,
+                "facts": {}
+              },
+              "websitePreview": {
+                "url": "https://example.ch/",
+                "siteName": "Example",
+                "text": "Summary stays",
+                "imageUrl": "https://nas.local/hero.jpg"
+              }
+            }
+            """.trimIndent(),
+            1000,
+        )
+        queries.put(
+            unsafePreviewOnlyUri,
+            """
+            {
+              "uri": "$unsafePreviewOnlyUri",
+              "savedAt": 2000,
+              "websitePreview": {
+                "url": "https://example.ch/",
+                "siteName": "Example",
+                "text": null,
+                "imageUrl": "http://cdn.example.ch/hero.jpg"
+              }
+            }
+            """.trimIndent(),
+            2000,
+        )
+        queries.put(
+            validUri,
+            """
+            {
+              "uri": "$validUri",
+              "savedAt": 3000,
+              "card": {
+                "id": "c3",
+                "uri": "$validUri",
+                "name": "Public Place",
+                "type": "Cafe",
+                "category": "amenity/cafe",
+                "address": null,
+                "lat": 47.37,
+                "lon": 8.54,
+                "description": null,
+                "image": "  HTTPS://cdn.example.ch/card.jpg  ",
+                "credits": [],
+                "attribution": null,
+                "alsoOn": [],
+                "refs": [],
+                "collections": 0,
+                "facts": {}
+              },
+              "websitePreview": {
+                "url": "https://example.ch/",
+                "siteName": "Example",
+                "text": null,
+                "imageUrl": "https://cdn.example.ch:8443/hero.jpg"
+              }
+            }
+            """.trimIndent(),
+            3000,
+        )
+
+        val cleanedWithText = assertNotNull(cache.read(unsafeUri))
+        assertNull(cleanedWithText.card?.image)
+        assertEquals("Summary stays", cleanedWithText.websitePreview?.text)
+        assertNull(cleanedWithText.websitePreview?.imageUrl)
+
+        val cleanedImageOnly = assertNotNull(cache.read(unsafePreviewOnlyUri))
+        assertNull(cleanedImageOnly.websitePreview)
+
+        val valid = assertNotNull(cache.read(validUri))
+        assertEquals("https://cdn.example.ch/card.jpg", valid.card?.image)
+        assertEquals("https://cdn.example.ch:8443/hero.jpg", valid.websitePreview?.imageUrl)
+    }
 }

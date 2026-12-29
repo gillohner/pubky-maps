@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -106,14 +107,19 @@ private fun StreetPhotoTile(
             },
         horizontalAlignment = Alignment.Start,
     ) {
-        LocalRemoteImage.current(
-            photo.thumbnailUrl,
-            null,
-            Modifier.size(TILE_WIDTH, TILE_HEIGHT).clip(MaterialTheme.shapes.small),
-            true,
-            ContentScale.Crop,
-            onFailed,
-        )
+        CompositionLocalProvider(
+            LocalPublicPhotoRedirects provides true,
+            LocalAllowedPhotoOrigin provides photo.sourceOrigin,
+        ) {
+            LocalRemoteImage.current(
+                photo.thumbnailUrl,
+                null,
+                Modifier.size(TILE_WIDTH, TILE_HEIGHT).clip(MaterialTheme.shapes.small),
+                true,
+                ContentScale.Crop,
+                onFailed,
+            )
+        }
         Spacer(Modifier.size(Space.xs))
         photo.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         photo.taken?.let { SmallText(it) }

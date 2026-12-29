@@ -667,4 +667,32 @@ class GuidanceScreenshotTest {
     @Test
     fun guidanceSearchFuelLargeFontPhoneLight() =
         capture("guidance-search-fuel", Device.Phone, dark = false, largeFont = true) { Guiding(searchFuelUi) }
+
+    @Test
+    fun guidanceSearchFuelLandscapePhoneLight() =
+        capture("guidance-search-fuel", Device.PhoneLandscape, dark = false) { Guiding(searchFuelUi) }
+
+    private val searchPickedUi =
+        searchFuelUi.copy(
+            alongRouteSearch =
+                searchFuelUi.alongRouteSearch!!.let { search ->
+                    search.copy(state = search.state.copy(selectedUri = "osm:node/301"))
+                },
+        )
+
+    @Test
+    fun guidanceSearchPickedPhoneLight() = capture("guidance-search-picked", Device.Phone, dark = false) { Guiding(searchPickedUi) }
+
+    @Test
+    fun guidanceSearchPickedPhoneDark() = capture("guidance-search-picked", Device.Phone, dark = true) { Guiding(searchPickedUi) }
+
+    @Test
+    fun guidanceSearchPickedTabletLight() = capture("guidance-search-picked", Device.Tablet, dark = false) { Guiding(searchPickedUi) }
+
+    @Test
+    fun guidanceSearchPickedTabletDark() = capture("guidance-search-picked", Device.Tablet, dark = true) { Guiding(searchPickedUi) }
+
+    @Test
+    fun guidanceSearchPickedLargeFontPhoneLight() =
+        capture("guidance-search-picked", Device.Phone, dark = false, largeFont = true) { Guiding(searchPickedUi) }
 }

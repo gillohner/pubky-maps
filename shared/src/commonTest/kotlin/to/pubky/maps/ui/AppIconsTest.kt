@@ -51,6 +51,8 @@ class AppIconsTest {
             AppIcons.Subway,
             AppIcons.Mic,
             AppIcons.LocalParking,
+            AppIcons.RvHookup,
+            AppIcons.Valve,
             AppIcons.Wc,
             AppIcons.Group,
             AppIcons.Warning,

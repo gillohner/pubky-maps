@@ -519,7 +519,13 @@ private fun WaypointEndRow(
     ) {
         Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) { leading() }
         Spacer(Modifier.width(Space.sm))
-        Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            name,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(vertical = Space.xs),
+        )
     }
 }
 
@@ -591,8 +597,8 @@ private fun StopWaypointRow(
 
 /**
  * The route's start, an arrow and its end ([content], in that order): on one line where both names fit
- * on it whole, else the start on a first line and the arrow and the end on a second, each name cut with
- * an ellipsis only where it does not fit a line of its own.
+ * on it whole, else the start on a first line and the arrow and the end on a second, each name
+ * wrapping up to two lines and cut with an ellipsis only where it does not fit two lines.
  */
 @Composable
 private fun RouteEndsLine(
@@ -625,7 +631,7 @@ private fun RouteEndsLine(
     }
 }
 
-/** One end of the route in the panel: its name on one line, a 48 dp target that opens the search for it. */
+/** One end of the route in the panel: its name on up to two lines, a 48 dp target that opens the search for it. */
 @Composable
 private fun RouteEnd(
     name: String,
@@ -652,7 +658,7 @@ private fun RouteEnd(
             .padding(horizontal = Space.xs),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -908,7 +914,11 @@ fun RouteHeader(
     }
 }
 
-/** A found route's time and length over its arrival time, beside Start and More: under them when they do not fit beside it on one line. */
+/**
+ * A found route's time and length over its arrival time, paired with Start, Keep route and More
+ * (under them when they do not fit beside it on one line), with any Car toll, avoid-cost or vehicle
+ * lines spanning the full width below.
+ */
 @Composable
 private fun RouteSummary(
     ui: DirectionsUi,
@@ -920,84 +930,108 @@ private fun RouteSummary(
     val save = ui.onSaveRoute?.takeIf { directions.hasGpxLine }
     val gpx = ui.onShareGpx?.takeIf { directions.hasGpxLine }
     val more = gpx != null || ui.openIn.isNotEmpty() || ui.onOpenMapData != null || ui.onReportMapError != null
-    NoteWithAction(
-        note = {
-            Column(Modifier.heightIn(min = TouchTarget).padding(end = Space.sm), verticalArrangement = Arrangement.Center) {
-                // A new route's time is read out; the arrival under it moves on with the clock, unread.
-                Text(
-                    routeSummaryText(route, currentDistanceUnit),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-                ui.arrival?.let {
-                    Text(arrivalLine(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (directions.mode == TravelMode.Car) {
-                    routeTollLine(directions, route)?.let { toll ->
+    val isCar = directions.mode == TravelMode.Car
+    // RouteOptionsRow in the top panel already displays active avoids when present.
+    val hasAvoidsButton = isCar && LocalRouteOptions.current?.vehicle?.hasAvoids == true
+    val tollLine = if (isCar) routeTollLine(directions, route) else null
+    val avoidCostLine = if (isCar) routeAvoidCostLine(directions, route) else null
+    val vehicleSummary =
+        if (isCar) {
+            routeVehicleSummary(
+                directions.vehicle,
+                currentDistanceUnit,
+                includeAvoids = avoidCostLine == null && !hasAvoidsButton,
+            )
+        } else {
+            null
+        }
+    val limitsNote = VEHICLE_LIMITS_NOTE.takeIf { isCar && directions.vehicle?.hasDimensions == true }
+    val hasSecondaryLines = tollLine != null || avoidCostLine != null || vehicleSummary != null || limitsNote != null
+    Column(Modifier.fillMaxWidth()) {
+        NoteWithAction(
+            note = {
+                Column(Modifier.heightIn(min = TouchTarget).padding(end = Space.sm), verticalArrangement = Arrangement.Center) {
+                    // A new route's time is read out; the arrival under it moves on with the clock, unread.
+                    Text(
+                        routeSummaryText(route, currentDistanceUnit),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    ui.arrival?.let {
                         Text(
-                            toll,
+                            arrivalLine(it),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    val avoidCostLine = routeAvoidCostLine(directions, route)
-                    avoidCostLine?.let { cost ->
-                        Text(
-                            cost,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    routeVehicleSummary(directions.vehicle, currentDistanceUnit, includeAvoids = avoidCostLine == null)?.let { summary ->
-                        Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (directions.vehicle?.hasDimensions == true) {
-                        Text(
-                            VEHICLE_LIMITS_NOTE,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        },
-        action =
-            if (start == null && save == null && !more) {
-                null
-            } else {
-                {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (start != null) {
-                            Button(onClick = start) {
-                                LabelIcon(AppIcons.Navigation)
-                                Spacer(Modifier.width(Space.sm))
-                                Text("Start")
-                            }
-                        }
-                        if (save != null) {
-                            if (start != null) Spacer(Modifier.width(Space.xs))
-                            val saved = ui.isRouteSaved(placeName)
-                            val label = if (saved) "Kept in Routes" else "Keep route"
-                            ActionTooltip(label) {
-                                if (saved) {
-                                    FilledTonalIconButton(onClick = { save(placeName) }) {
-                                        Icon(AppIcons.Bookmark, contentDescription = label)
-                                    }
-                                } else {
-                                    OutlinedIconButton(
-                                        onClick = { save(placeName) },
-                                        border = ButtonDefaults.outlinedButtonBorder(),
-                                    ) {
-                                        Icon(AppIcons.BookmarkAdd, contentDescription = label)
-                                    }
-                                }
-                            }
-                        }
-                        if (more) RouteMore(ui, gpx, placeName) else Spacer(Modifier.width(Space.md))
                     }
                 }
             },
-    )
+            action =
+                if (start == null && save == null && !more) {
+                    null
+                } else {
+                    {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (start != null) {
+                                Button(onClick = start) {
+                                    LabelIcon(AppIcons.Navigation)
+                                    Spacer(Modifier.width(Space.sm))
+                                    Text("Start")
+                                }
+                            }
+                            if (save != null) {
+                                if (start != null) Spacer(Modifier.width(Space.xs))
+                                val saved = ui.isRouteSaved(placeName)
+                                val label = if (saved) "Kept in Routes" else "Keep route"
+                                ActionTooltip(label) {
+                                    if (saved) {
+                                        FilledTonalIconButton(onClick = { save(placeName) }) {
+                                            Icon(AppIcons.Bookmark, contentDescription = label)
+                                        }
+                                    } else {
+                                        OutlinedIconButton(
+                                            onClick = { save(placeName) },
+                                            border = ButtonDefaults.outlinedButtonBorder(),
+                                        ) {
+                                            Icon(AppIcons.BookmarkAdd, contentDescription = label)
+                                        }
+                                    }
+                                }
+                            }
+                            if (more) RouteMore(ui, gpx, placeName) else Spacer(Modifier.width(Space.md))
+                        }
+                    }
+                },
+        )
+        if (hasSecondaryLines) {
+            Column(Modifier.fillMaxWidth().padding(top = Space.xs, end = Space.md)) {
+                tollLine?.let { toll ->
+                    Text(
+                        toll,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                avoidCostLine?.let { cost ->
+                    Text(
+                        cost,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                vehicleSummary?.let { summary ->
+                    Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                limitsNote?.let { note ->
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** Dispatcher used to build a route's GPX file off the main thread; overridden in tests for deterministic scheduling. */
@@ -1251,7 +1285,7 @@ fun RouteStepList(
                     }
                     Spacer(Modifier.width(Space.lg))
                     Column(Modifier.weight(1f)) {
-                        Text(targetName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(targetName, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             stopArrivalAndLegText(leg, legArrivals.getOrNull(legIndex), currentDistanceUnit),
                             style = MaterialTheme.typography.bodyMedium,

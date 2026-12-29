@@ -72,6 +72,60 @@ class DirectionsControllerTest {
         health: ServiceHealth? = null,
     ) = DirectionsController(routing, this, health, timeSource = testScheduler.timeSource)
 
+    private class FakeMatrixRouting(
+        private val found: Route,
+    ) : Routing,
+        MatrixRouting {
+        val targets = ArrayList<GeoPoint>()
+
+        override suspend fun route(
+            points: List<GeoPoint>,
+            mode: TravelMode,
+        ): RouteAnswer = RouteAnswer.Found(found, "https://v.test")
+
+        override suspend fun detourSeconds(
+            origin: GeoPoint,
+            nextTarget: GeoPoint,
+            candidates: List<GeoPoint>,
+            mode: TravelMode,
+        ): List<Double?> {
+            targets += nextTarget
+            return candidates.map { 60.0 }
+        }
+    }
+
+    @Test
+    fun aLongTripsDetoursAreMeasuredToTheRouteAheadNotToItsFarDestination() =
+        runTest {
+            // Kriens to Milan, 140 km north to south: the server's matrix measures no path that long.
+            val milan = GeoPoint(here.lat - 1.26, here.lon)
+            val line = (0..28).map { GeoPoint(here.lat - it * 0.045, here.lon) }
+            val routing = FakeMatrixRouting(Route(line, seconds = 5_400.0, meters = 140_000.0))
+            val c = controller(routing)
+            c.start("osm:node/1", milan, here)
+            advanceUntilIdle()
+            c.startGuidance(here)
+            val station = GeoPoint(here.lat - 0.09, here.lon + 0.01)
+            assertEquals(listOf<Double?>(60.0), c.detourSeconds(listOf(station)))
+            val target = routing.targets.single()
+            val along = projectOnLine(line, target).alongMeters
+            val stationAlong = projectOnLine(line, station).alongMeters
+            assertEquals(stationAlong + DETOUR_REJOIN_METERS, along, 5.0)
+            assertTrue(projectOnLine(line, target).offMeters < 1.0)
+        }
+
+    @Test
+    fun aShortTripsDetoursAreStillMeasuredToItsDestination() =
+        runTest {
+            val routing = FakeMatrixRouting(route)
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            c.startGuidance(here)
+            c.detourSeconds(listOf(GeoPoint(47.374, 8.544)))
+            assertEquals(listOf(kunsthaus), routing.targets)
+        }
+
     @Test
     fun aKnownPositionAsksForTheRouteByCarAtOnce() =
         runTest {

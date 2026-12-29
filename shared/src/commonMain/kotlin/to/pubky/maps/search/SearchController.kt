@@ -164,6 +164,13 @@ data class SearchState(
     val tagFacets: List<PinakesTagFacet> = emptyList(),
     /** How many Pinakes items were returned before [SearchRanking.MAX_RESULTS] capped the list. */
     val pinakesItemCount: Int = 0,
+    /** Sites hidden in this search because their `maxlength` is shorter than the user's vehicle. */
+    val hiddenTooShortCount: Int = 0,
+    /** OSM elements hidden by the vehicle length filter so base-map marks do not re-add them. */
+    val hiddenTooShortOsmIds: Set<OsmId> = emptySet(),
+    internal val rankedHiddenTooShortCount: Int = 0,
+    internal val rankedHiddenTooShortOsmIds: Set<OsmId> = emptySet(),
+    internal val markedTooShort: List<SearchResult> = emptyList(),
 ) {
     /**
      * Which places the results list: the user's pick ([scope]), but a search for a kind of place
@@ -176,7 +183,8 @@ data class SearchState(
      */
     val listedScope: SearchScope
         get() =
-            if (resultsViewKnown && !filters.pinakesOnly && scope == SearchScope.AreaFirst && !fittedElsewhere &&
+            if (resultsViewKnown && !asksPinakesOnly(searchQueryText(resultsQuery)) &&
+                scope == SearchScope.AreaFirst && !fittedElsewhere &&
                 listsAreaByDefault(
                     resultsQuery,
                     resultsViewKnown,
@@ -210,7 +218,10 @@ data class SearchState(
             if (marked.isEmpty() || scope == SearchScope.Everywhere || filters.hasChargerFilter || filters.cheapestFuel) {
                 return shown
             }
-            val dedupedMarked = marked.filter { m -> shown.none { it.place.uri == m.place.uri } }
+            val dedupedMarked =
+                marked.filter { m ->
+                    shown.none { it.place.uri == m.place.uri || (m.place.osm != null && it.place.osm == m.place.osm) }
+                }
             if (dedupedMarked.isEmpty()) return shown
             val centre = markedArea?.centre ?: markedCentre ?: return shown + dedupedMarked
             val (shownInView, shownElsewhere) = shown.partition { it.inView != false }
@@ -362,7 +373,7 @@ data class SearchState(
     val offersChargerFilter: Boolean
         get() {
             if (filters.hasChargerFilter) return true
-            if (!resultsAreCurrent) return false
+            if (!resultsAreCurrent || asksPinakesOnly(searchQueryText(resultsQuery))) return false
             if (resolvedCategory()?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true) return true
             return listed.any { it.isChargingStation && (it.osmDetails?.sockets?.isNotEmpty() == true || it.chargerStatus != null) }
         }
@@ -438,6 +449,7 @@ class SearchController(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val onFuelMatch: (stationsExamined: Int) -> Unit = {},
     private val onChargerMatch: (stationsExamined: Int) -> Unit = {},
+    private val vehicleLengthMeters: () -> Double? = { null },
 ) {
     private val _state = MutableStateFlow(SearchState())
     val state: StateFlow<SearchState> = _state.asStateFlow()
@@ -501,6 +513,11 @@ class SearchController(
                 filters = SearchFilters(),
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
+                hiddenTooShortCount = 0,
+                hiddenTooShortOsmIds = emptySet(),
+                rankedHiddenTooShortCount = 0,
+                rankedHiddenTooShortOsmIds = emptySet(),
+                markedTooShort = emptyList(),
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
             )
@@ -577,6 +594,11 @@ class SearchController(
                 filters = SearchFilters(),
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
+                hiddenTooShortCount = 0,
+                hiddenTooShortOsmIds = emptySet(),
+                rankedHiddenTooShortCount = 0,
+                rankedHiddenTooShortOsmIds = emptySet(),
+                markedTooShort = emptyList(),
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
             )
@@ -686,6 +708,7 @@ class SearchController(
         _state.update {
             val elsewhere =
                 it.scope == SearchScope.AreaFirst && it.listedScope == SearchScope.AreaFirst &&
+                    !it.asksPinakesOnly(searchQueryText(query)) &&
                     it.resultsQuery.trim() == query.trim() &&
                     listsAreaByDefault(query, it.resultsViewKnown, it.scopePickedFor, it.effectiveResultsCategory())
             it.copy(fittedQuery = query.trim(), fittedElsewhere = it.fittedElsewhere || elsewhere)
@@ -734,7 +757,14 @@ class SearchController(
         } else {
             markedRows(emptyList(), now.marked + drawn, area, now.results)
         }
-        val rows = rowsFor(s, places)
+        val hidesShort = s.resolvedCategory()?.hidesTooShortForVehicle() == true
+        val vehicleLength = if (hidesShort) currentVehicleLengthMeters() else null
+        val knownShortUris = s.markedTooShort.mapTo(HashSet()) { it.place.uri }
+        val visiblePlaces =
+            places.filter {
+                it.place.uri !in knownShortUris && (it.place.osm == null || it.place.osm !in s.hiddenTooShortOsmIds)
+            }
+        val rows = rowsFor(s, visiblePlaces)
         // Drawn again with nothing new (the map is idle after every frame): no look-up, no change.
         if (rows.map { it.place.uri } == s.marked.map { it.place.uri }) {
             marksListedFor = area
@@ -752,13 +782,93 @@ class SearchController(
             return
         }
         val listedBefore = s.marked.map { it.place.uri }.toSet()
-        val kept = keptDetails(rows.filter { it.place.uri !in listedBefore }.map { it.place.osm })
-        val found = places.map { it.withFacts(kept.facts, kept.hours, kept.askedPlugs) }
+        val fetchedFacts = HashMap<OsmId, Map<String, String>>()
+        val fetchedHours = HashMap<OsmId, String>()
+        val fetchedPlugs = HashSet<OsmId>()
+        val checkedUris = listedBefore.toMutableSet()
+        val newlyTooShort = ArrayList<SearchResult>()
+        val rejectedUris = HashSet<String>()
+        val rejectedOsmIds = HashSet<OsmId>()
+        var candidates = visiblePlaces
+        while (true) {
+            val candidateRows = rowsFor(s, candidates)
+            val toFetch = candidateRows.filter { it.place.uri !in checkedUris }
+            if (toFetch.isEmpty()) break
+            checkedUris += toFetch.map { it.place.uri }
+            val kept = keptDetails(toFetch.map { it.place.osm })
+            fetchedFacts += kept.facts
+            fetchedHours += kept.hours
+            fetchedPlugs += kept.askedPlugs
+            if (!hidesShort || vehicleLength == null) break
+            val shortNow =
+                toFetch
+                    .map { it.withFacts(fetchedFacts, fetchedHours, fetchedPlugs) }
+                    .filter { it.tooShortForVehicle(vehicleLength) }
+            if (shortNow.isEmpty()) break
+            newlyTooShort += shortNow
+            rejectedUris += shortNow.map { it.place.uri }
+            rejectedOsmIds += shortNow.mapNotNull { it.place.osm }
+            candidates =
+                candidates.filter { p ->
+                    p.place.uri !in rejectedUris && (p.place.osm == null || p.place.osm !in rejectedOsmIds)
+                }
+        }
+        val found = visiblePlaces.map { it.withFacts(fetchedFacts, fetchedHours, fetchedPlugs) }
         var listed = false
         _state.update { now ->
             // Another search, or its results changed meanwhile: these rows are of the state now.
             listed = now.takesMarksFor(query) && now.markedArea == area
-            if (listed) now.copy(marked = rowsFor(now, found), marksRead = true) else now
+            if (listed) {
+                val nowHidesShort = now.resolvedCategory()?.hidesTooShortForVehicle() == true
+                val nowLength = if (nowHidesShort) currentVehicleLengthMeters() else null
+                val rankedDummy =
+                    RankedFor(
+                        results = now.results,
+                        elsewhereLeftOut = now.elsewhereLeftOut,
+                        farLeftOut = now.farLeftOut,
+                        unknownChargerCount = now.unknownChargerCount,
+                        hiddenTooShortCount = now.rankedHiddenTooShortCount,
+                        hiddenTooShortOsmIds = now.rankedHiddenTooShortOsmIds,
+                    )
+                val (extraFoundShort, foundOk) =
+                    if (nowLength != null) {
+                        found.partition { it.tooShortForVehicle(nowLength) }
+                    } else {
+                        emptyList<SearchResult>() to found
+                    }
+                val mergedShort =
+                    if (nowLength != null) {
+                        (now.markedTooShort + newlyTooShort + extraFoundShort).distinctBy { it.place.uri }
+                    } else {
+                        now.markedTooShort
+                    }
+                val candidateArea = if (keepsRows) area else (now.markedArea ?: area)
+                val nowShortUris = now.markedTooShort.mapTo(HashSet()) { it.place.uri }
+                val filteredFound =
+                    foundOk.filter {
+                        it.place.uri !in nowShortUris &&
+                            (it.place.osm == null || it.place.osm !in now.hiddenTooShortOsmIds)
+                    }
+                val reconciled =
+                    reconcileMarks(
+                        currentMarked = rowsFor(now, filteredFound),
+                        currentMarkedTooShort = mergedShort,
+                        ranked = rankedDummy,
+                        area = candidateArea,
+                        scope = now.scope,
+                        hidesTooShort = nowHidesShort,
+                        vehicleLength = nowLength,
+                    )
+                now.copy(
+                    marked = reconciled.marked,
+                    markedTooShort = reconciled.markedTooShort,
+                    hiddenTooShortCount = reconciled.hiddenTooShortCount,
+                    hiddenTooShortOsmIds = reconciled.hiddenTooShortOsmIds,
+                    marksRead = true,
+                )
+            } else {
+                now
+            }
         }
         if (listed) marksListedFor = area
     }
@@ -787,6 +897,11 @@ class SearchController(
                 fittedQuery = text,
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
+                hiddenTooShortCount = 0,
+                hiddenTooShortOsmIds = emptySet(),
+                rankedHiddenTooShortCount = 0,
+                rankedHiddenTooShortOsmIds = emptySet(),
+                markedTooShort = emptyList(),
             )
         }
         startSearch(searchText, area, wait = false)
@@ -854,6 +969,19 @@ class SearchController(
         updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = false)
     }
 
+    /** Re-ranks active results when Settings -> My vehicle changes. */
+    fun onVehicleChanged() {
+        val current = state.value
+        if (shown == null || current.mode == SearchMode.Idle) return
+        updateLocalView(
+            nextScope = current.scope,
+            nextFilters = current.filters,
+            pickedScope = false,
+            nextShowUnknown = current.showUnknownChargers,
+            preserveFitted = true,
+        )
+    }
+
     /** Reveals charging stations omitted by the active charger filter for lacking plug or kW data. */
     fun showUnknownChargers() {
         val current = state.value
@@ -866,52 +994,52 @@ class SearchController(
         nextFilters: SearchFilters,
         pickedScope: Boolean,
         nextShowUnknown: Boolean,
+        preserveFitted: Boolean = false,
     ) {
         var listed: Shown? = null
         _state.update { s ->
             val from = shown?.takeIf { it.results === s.results }
             if (from == null) {
+                listed = null
                 s.copy(scope = nextScope, filters = nextFilters, showUnknownChargers = nextShowUnknown, unknownChargerCount = 0)
             } else {
                 val candidate = s.copy(scope = nextScope, filters = nextFilters, showUnknownChargers = nextShowUnknown)
-                val ranked =
-                    if (pickedScope) {
-                        val r =
-                            ranked(
-                                from.text,
-                                from.area,
-                                from.answers,
-                                nextScope,
-                                nextFilters,
-                                from.category,
-                                nextShowUnknown,
-                                from.precomputedFuel,
-                                from.precomputedCharger,
-                            )
-                        RankedFor(
-                            r.results,
-                            false,
-                            r.farLeftOut,
-                            r.unknownChargerCount,
-                            r.unknownHasMissingPlugPower,
-                            r.availableFuelGrades,
-                            r.activeFuelGrade,
-                        )
-                    } else {
-                        rankedFor(
-                            candidate,
-                            s.resultsQuery,
-                            from.text,
-                            from.area,
-                            from.answers,
-                            s.marked,
-                            from.category,
-                            from.precomputedFuel,
-                            from.precomputedCharger,
-                        )
-                    }
-                val again = from.copy(results = ranked.results)
+                val hidesTooShort = from.category?.hidesTooShortForVehicle() == true
+                val vehicleLength = if (hidesTooShort) currentVehicleLengthMeters() else null
+                val outcome =
+                    rankAndReconcile(
+                        state = candidate,
+                        prevResults = s.results,
+                        currentMarked = candidate.marked,
+                        currentMarkedTooShort = candidate.markedTooShort,
+                        markedArea = candidate.markedArea ?: from.area,
+                        query = s.resultsQuery,
+                        text = from.text,
+                        area = from.area,
+                        answers = from.answers,
+                        category = from.category,
+                        precomputedFuel = from.precomputedFuel,
+                        precomputedCharger = from.precomputedCharger,
+                        vehicleLength = vehicleLength,
+                        pickedScope = pickedScope,
+                    )
+                val ranked = outcome.ranked
+                val reconciled = outcome.reconciled
+                val again = from.copy(results = outcome.stableResults)
                 listed = again
+                val stableMarked = if (reconciled.marked == candidate.marked) candidate.marked else reconciled.marked
+                val stableMarkedTooShort =
+                    if (reconciled.markedTooShort == candidate.markedTooShort) {
+                        candidate.markedTooShort
+                    } else {
+                        reconciled.markedTooShort
+                    }
+                val stableHiddenOsmIds =
+                    if (reconciled.hiddenTooShortOsmIds == candidate.hiddenTooShortOsmIds) {
+                        candidate.hiddenTooShortOsmIds
+                    } else {
+                        reconciled.hiddenTooShortOsmIds
+                    }
                 // The bar's text, as fitting and the chips compare it (a source may be asked a text parsed from it).
                 val text = s.resultsQuery.trim().takeIf { s.resultsAreCurrent }
                 val waitingOnCategory = s.waitingOnCategory(targetScope = nextScope)
@@ -921,14 +1049,25 @@ class SearchController(
                 val next =
                     candidate.copy(
                         results = again.results,
+                        marked = stableMarked,
+                        markedTooShort = stableMarkedTooShort,
                         elsewhereLeftOut = ranked.elsewhereLeftOut,
                         farLeftOut = ranked.farLeftOut,
                         unknownChargerCount = ranked.unknownChargerCount,
                         unknownHasMissingPlugPower = ranked.unknownHasMissingPlugPower,
                         availableFuelGrades = ranked.availableFuelGrades,
                         activeFuelGrade = ranked.activeFuelGrade,
+                        hiddenTooShortCount = reconciled.hiddenTooShortCount,
+                        hiddenTooShortOsmIds = stableHiddenOsmIds,
+                        rankedHiddenTooShortCount = ranked.hiddenTooShortCount,
+                        rankedHiddenTooShortOsmIds = ranked.hiddenTooShortOsmIds,
                         // Only results on the map: a tap while typing moved nothing, and Search then still fits them.
-                        fittedQuery = text?.takeIf { s.mode == SearchMode.Results && settledOrHasPoint } ?: s.fittedQuery,
+                        fittedQuery =
+                            if (preserveFitted) {
+                                s.fittedQuery
+                            } else {
+                                text?.takeIf { s.mode == SearchMode.Results && settledOrHasPoint } ?: s.fittedQuery
+                            },
                         // Also for a tap while typing: these answers list the scope tapped, not This area by default.
                         scopePickedFor = if (pickedScope) s.resultsQuery.trim() else s.scopePickedFor,
                     )
@@ -974,16 +1113,23 @@ class SearchController(
         if (text.isEmpty()) return
         val searchText = (parseGeoInput(text, area.centre) as? GeoInput.Query)?.text ?: text
         cancelSearch()
+        val nextWithFilters = current.copy(filters = next)
+        val pinakesOnly = nextWithFilters.asksPinakesOnly(searchText)
         _state.update {
             it.copy(
                 filters = next,
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
+                hiddenTooShortCount = 0,
+                hiddenTooShortOsmIds = emptySet(),
+                rankedHiddenTooShortCount = 0,
+                rankedHiddenTooShortOsmIds = emptySet(),
                 fittedQuery = if (current.mode == SearchMode.Results) text else it.fittedQuery,
-                marked = if (next.pinakesOnly) emptyList() else it.marked,
-                markedArea = if (next.pinakesOnly) null else it.markedArea,
-                markedCentre = if (next.pinakesOnly) null else it.markedCentre,
-                marksRead = if (next.pinakesOnly) false else it.marksRead,
+                marked = if (pinakesOnly) emptyList() else it.marked,
+                markedArea = if (pinakesOnly) null else it.markedArea,
+                markedCentre = if (pinakesOnly) null else it.markedCentre,
+                marksRead = if (pinakesOnly) false else it.marksRead,
+                markedTooShort = if (pinakesOnly) emptyList() else it.markedTooShort,
             )
         }
         startSearch(searchText, area, wait = false, keepUserMoved = true)
@@ -1009,6 +1155,11 @@ class SearchController(
                     showUnknownChargers = false,
                     unknownChargerCount = 0,
                     unknownHasMissingPlugPower = false,
+                    hiddenTooShortCount = 0,
+                    hiddenTooShortOsmIds = emptySet(),
+                    rankedHiddenTooShortCount = 0,
+                    rankedHiddenTooShortOsmIds = emptySet(),
+                    markedTooShort = emptyList(),
                     tagFacets = emptyList(),
                     pinakesItemCount = 0,
                 )
@@ -1184,6 +1335,8 @@ class SearchController(
                 mode = if (base.mode == SearchMode.Selected) SearchMode.Results else base.mode,
                 unknownChargerCount = restored.unknownChargerCount,
                 unknownHasMissingPlugPower = restored.unknownHasMissingPlugPower,
+                hiddenTooShortCount = restored.hiddenTooShortCount,
+                hiddenTooShortOsmIds = restored.hiddenTooShortOsmIds,
                 tagFacets = activeFacets(snapshot.shown.answers, base.listedScope),
                 pinakesItemCount = activePinakesCount(snapshot.shown.answers, base.listedScope),
             )
@@ -1296,6 +1449,11 @@ class SearchController(
             activeFuelGrade = null,
             tagFacets = emptyList(),
             pinakesItemCount = 0,
+            hiddenTooShortCount = 0,
+            hiddenTooShortOsmIds = emptySet(),
+            rankedHiddenTooShortCount = 0,
+            rankedHiddenTooShortOsmIds = emptySet(),
+            markedTooShort = emptyList(),
         )
 
     private fun showOnly(
@@ -1333,7 +1491,105 @@ class SearchController(
         activeFuelGrade = null,
         tagFacets = emptyList(),
         pinakesItemCount = 0,
+        hiddenTooShortCount = 0,
+        hiddenTooShortOsmIds = emptySet(),
+        rankedHiddenTooShortCount = 0,
+        rankedHiddenTooShortOsmIds = emptySet(),
+        markedTooShort = emptyList(),
     )
+
+    private fun currentVehicleLengthMeters(): Double? = vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
+
+    private fun preMarksForRanking(
+        marked: List<SearchResult>,
+        markedTooShort: List<SearchResult>,
+        hidesTooShort: Boolean,
+        vehicleLength: Double?,
+    ): List<SearchResult> =
+        (markedTooShort + marked)
+            .distinctBy { it.place.uri }
+            .filter { m -> !hidesTooShort || vehicleLength == null || !m.tooShortForVehicle(vehicleLength) }
+
+    private class RankedAndReconciled(
+        val ranked: RankedFor,
+        val reconciled: ReconciledMarks,
+        val stableResults: List<SearchResult>,
+    )
+
+    private fun rankAndReconcile(
+        state: SearchState,
+        prevResults: List<SearchResult>,
+        currentMarked: List<SearchResult>,
+        currentMarkedTooShort: List<SearchResult>,
+        markedArea: SearchArea?,
+        query: String,
+        text: String,
+        area: SearchArea,
+        answers: Answers,
+        category: SearchCategory?,
+        precomputedFuel: SearchRanking.PrecomputedFuelMatches?,
+        precomputedCharger: SearchRanking.PrecomputedChargerMatches?,
+        vehicleLength: Double?,
+        pickedScope: Boolean = false,
+        cachedRanked: RankedFor? = null,
+    ): RankedAndReconciled {
+        val hidesTooShort = category?.hidesTooShortForVehicle() == true
+        val preMarks = preMarksForRanking(currentMarked, currentMarkedTooShort, hidesTooShort, vehicleLength)
+        val ranked =
+            cachedRanked
+                ?: if (pickedScope) {
+                    val r =
+                        ranked(
+                            text,
+                            area,
+                            answers,
+                            state.scope,
+                            state.filters,
+                            category,
+                            state.showUnknownChargers,
+                            precomputedFuel,
+                            precomputedCharger,
+                            vehicleLength,
+                        )
+                    RankedFor(
+                        r.results,
+                        false,
+                        r.farLeftOut,
+                        r.unknownChargerCount,
+                        r.unknownHasMissingPlugPower,
+                        r.availableFuelGrades,
+                        r.activeFuelGrade,
+                        r.hiddenTooShortCount,
+                        r.hiddenTooShortOsmIds,
+                    )
+                } else {
+                    rankedFor(
+                        state,
+                        query,
+                        text,
+                        area,
+                        answers,
+                        preMarks,
+                        category,
+                        precomputedFuel,
+                        precomputedCharger,
+                        vehicleLength,
+                    )
+                }
+        val reconciled =
+            reconcileMarks(
+                currentMarked = currentMarked,
+                currentMarkedTooShort = currentMarkedTooShort,
+                ranked = ranked,
+                area = markedArea,
+                scope = state.scope,
+                hidesTooShort = hidesTooShort,
+                vehicleLength = vehicleLength,
+            )
+        // Keep the existing List reference when equal so StateFlow coalescing never desyncs shown.results.
+        val stableResults = if (ranked.results == prevResults) prevResults else ranked.results
+        return RankedAndReconciled(ranked, reconciled, stableResults)
+    }
 
     /** The results [a] give for [text] searched in [area], listed for [scope]. */
     private fun ranked(
@@ -1346,6 +1602,7 @@ class SearchController(
         showUnknownChargers: Boolean = false,
         precomputedFuel: SearchRanking.PrecomputedFuelMatches? = null,
         precomputedCharger: SearchRanking.PrecomputedChargerMatches? = null,
+        vehicleLengthMeters: Double? = currentVehicleLengthMeters(),
     ): SearchRanking.RankedResults {
         val resolvedFuel =
             precomputedFuel ?: if (a.fuelCountries.isNotEmpty()) precomputeFuelForAnswers(a, filters, area, category) else null
@@ -1370,6 +1627,68 @@ class SearchController(
             precomputedFuel = resolvedFuel,
             chargerIndex = a.chargerIndex,
             precomputedCharger = resolvedCharger,
+            vehicleLengthMeters = vehicleLengthMeters,
+        )
+    }
+
+    private class ReconciledMarks(
+        val marked: List<SearchResult>,
+        val markedTooShort: List<SearchResult>,
+        val hiddenTooShortCount: Int,
+        val hiddenTooShortOsmIds: Set<OsmId>,
+    )
+
+    private fun reconcileMarks(
+        currentMarked: List<SearchResult>,
+        currentMarkedTooShort: List<SearchResult>,
+        ranked: RankedFor,
+        area: SearchArea?,
+        scope: SearchScope,
+        hidesTooShort: Boolean,
+        vehicleLength: Double?,
+    ): ReconciledMarks {
+        val rankedUris = ranked.results.map { it.place.uri }.toSet()
+        val rankedOsmIds = ranked.results.mapNotNull { it.place.osm }.toSet()
+        val allMarks =
+            (currentMarkedTooShort + currentMarked)
+                .distinctBy { it.place.uri }
+                .filter { it.place.uri !in rankedUris && (it.place.osm == null || it.place.osm !in rankedOsmIds) }
+        val shortMarks =
+            if (hidesTooShort && vehicleLength != null) {
+                allMarks.filter { it.tooShortForVehicle(vehicleLength) }
+            } else {
+                emptyList()
+            }
+        val shortUris = shortMarks.map { it.place.uri }.toSet()
+        val fittingMarked =
+            currentMarked.filter { m ->
+                m.place.uri !in shortUris && (m.place.osm == null || m.place.osm !in ranked.hiddenTooShortOsmIds)
+            }
+        val restored =
+            currentMarkedTooShort.filter { m ->
+                m.place.uri !in shortUris &&
+                    m.place.uri !in rankedUris &&
+                    (m.place.osm == null || (m.place.osm !in rankedOsmIds && m.place.osm !in ranked.hiddenTooShortOsmIds))
+            }
+        val nextMarked =
+            if (restored.isNotEmpty() && area != null) {
+                markedRows(fittingMarked, restored, area, ranked.results)
+            } else {
+                fittingMarked
+            }
+        val extraShort = shortMarks.filter { it.place.osm == null || it.place.osm !in ranked.hiddenTooShortOsmIds }
+        val combinedOsmIds = ranked.hiddenTooShortOsmIds + extraShort.mapNotNull { it.place.osm }
+        val combinedCount =
+            if (scope == SearchScope.Everywhere) {
+                ranked.hiddenTooShortCount
+            } else {
+                ranked.hiddenTooShortCount + extraShort.size
+            }
+        return ReconciledMarks(
+            marked = nextMarked,
+            markedTooShort = shortMarks,
+            hiddenTooShortCount = combinedCount,
+            hiddenTooShortOsmIds = combinedOsmIds,
         )
     }
 
@@ -1381,6 +1700,8 @@ class SearchController(
         val unknownHasMissingPlugPower: Boolean = false,
         val availableFuelGrades: List<FuelGrade> = emptyList(),
         val activeFuelGrade: FuelGrade? = null,
+        val hiddenTooShortCount: Int = 0,
+        val hiddenTooShortOsmIds: Set<OsmId> = emptySet(),
     )
 
     private data class FuelPrecomputeKey(
@@ -1496,14 +1817,27 @@ class SearchController(
         category: SearchCategory?,
         precomputedFuel: SearchRanking.PrecomputedFuelMatches? = null,
         precomputedCharger: SearchRanking.PrecomputedChargerMatches? = null,
+        vehicleLengthMeters: Double? = currentVehicleLengthMeters(),
     ): RankedFor {
         val fuelMatch = precomputedFuel ?: precomputeFuelForAnswers(a, s.filters, area, category)
         val chargerMatch = precomputedCharger ?: precomputeChargerForAnswers(a, s.filters, area, category)
         val byDefault =
-            !s.filters.pinakesOnly && s.scope == SearchScope.AreaFirst && !s.fittedElsewhere &&
+            !s.asksPinakesOnly(searchQueryText(query)) && s.scope == SearchScope.AreaFirst && !s.fittedElsewhere &&
                 listsAreaByDefault(query, area.view != null, s.scopePickedFor, category)
         if (!byDefault) {
-            val res = ranked(text, area, a, s.scope, s.filters, category, s.showUnknownChargers, fuelMatch, chargerMatch)
+            val res =
+                ranked(
+                    text,
+                    area,
+                    a,
+                    s.scope,
+                    s.filters,
+                    category,
+                    s.showUnknownChargers,
+                    fuelMatch,
+                    chargerMatch,
+                    vehicleLengthMeters,
+                )
             return RankedFor(
                 res.results,
                 false,
@@ -1512,13 +1846,40 @@ class SearchController(
                 res.unknownHasMissingPlugPower,
                 res.availableFuelGrades,
                 res.activeFuelGrade,
+                res.hiddenTooShortCount,
+                res.hiddenTooShortOsmIds,
             )
         }
-        val both = ranked(text, area, a, SearchScope.AreaFirst, s.filters, category, s.showUnknownChargers, fuelMatch, chargerMatch)
-        val inArea = ranked(text, area, a, SearchScope.ThisArea, s.filters, category, s.showUnknownChargers, fuelMatch, chargerMatch)
+        val both =
+            ranked(
+                text,
+                area,
+                a,
+                SearchScope.AreaFirst,
+                s.filters,
+                category,
+                s.showUnknownChargers,
+                fuelMatch,
+                chargerMatch,
+                vehicleLengthMeters,
+            )
+        val inArea =
+            ranked(
+                text,
+                area,
+                a,
+                SearchScope.ThisArea,
+                s.filters,
+                category,
+                s.showUnknownChargers,
+                fuelMatch,
+                chargerMatch,
+                vehicleLengthMeters,
+            )
         // The rows "Search this area" keeps of the area before are no place in this one; ignore
-        // untagged tile badges once an EV plug/power filter is active.
-        if (inArea.matchingCount == 0 && (s.filters.hasChargerFilter || marked.none { it.liesIn(area) })) {
+        // untagged tile badges once an EV plug/power filter is active, or when Overpass already hid them.
+        val survivingMarked = marked.filter { m -> m.place.osm == null || m.place.osm !in inArea.hiddenTooShortOsmIds }
+        if (inArea.matchingCount == 0 && (s.filters.hasChargerFilter || survivingMarked.none { it.liesIn(area) })) {
             return RankedFor(
                 both.results,
                 false,
@@ -1527,6 +1888,8 @@ class SearchController(
                 both.unknownHasMissingPlugPower,
                 both.availableFuelGrades,
                 both.activeFuelGrade,
+                maxOf(inArea.hiddenTooShortCount, both.hiddenTooShortCount),
+                inArea.hiddenTooShortOsmIds + both.hiddenTooShortOsmIds,
             )
         }
         return RankedFor(
@@ -1537,6 +1900,8 @@ class SearchController(
             inArea.unknownHasMissingPlugPower,
             inArea.availableFuelGrades,
             inArea.activeFuelGrade,
+            inArea.hiddenTooShortCount,
+            inArea.hiddenTooShortOsmIds,
         )
     }
 
@@ -1553,10 +1918,16 @@ class SearchController(
         val current = state.value
         val query = current.query
         val filters = current.filters
-        // Events, Pubky `#tag` searches and active tag/event filter chips ask Pinakes alone.
+        // Events, Pubky `#tag` searches and active tag/event filter chips ask Pinakes alone,
+        // while keeping any category extracted from the non-tag query words for rule/length filtering.
+        val tagSearch = parseTagSearch(text)
         val pinakesOnly = current.asksPinakesOnly(text)
-        val category = if (pinakesOnly) null else searchCategoryIfLoaded(text, languagesFor(area))
-        val isChargingCategory = category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
+        val eventsOnlyQuery =
+            isEventSearch(text) || tagSearch?.eventsOnly == true || filters.type == SearchTypeFilter.Events
+        val categoryText = tagSearch?.text ?: if (tagSearch == null) text else ""
+        val category = if (eventsOnlyQuery) null else searchCategoryIfLoaded(categoryText, languagesFor(area))
+        val askCategorySources = !pinakesOnly && category != null
+        val isChargingCategory = askCategorySources && category.tags.any { it.key == "amenity" && it.value == "charging_station" }
         val nextFilters =
             when {
                 isChargingCategory && !plugFilterTouched && filters.chargerPlug == null -> {
@@ -1571,15 +1942,15 @@ class SearchController(
                     filters
                 }
             }
-        if (category != null) search.resetOverpassErrors()
+        if (askCategorySources) search.resetOverpassErrors()
         val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
         val photonAnswers =
             SourceAnswers<PhotonPlace>(
                 nearState = if (pinakesOnly) SourceState.Idle else SourceState.Loading,
                 inViewState = if (pinakesOnly) SourceState.Idle else viewState,
             )
-        val overpassState = if (category != null) SourceState.Loading else SourceState.Idle
-        val offlineState = if (category != null && offline != null) SourceState.Loading else SourceState.Idle
+        val overpassState = if (askCategorySources) SourceState.Loading else SourceState.Idle
+        val offlineState = if (askCategorySources && offline != null) SourceState.Loading else SourceState.Idle
         val answers =
             MutableStateFlow(
                 Answers(
@@ -1603,14 +1974,16 @@ class SearchController(
                     chargerStatusFailed = false,
                     mapMovedSinceAsked = if (keepUserMoved) it.mapMovedSinceAsked else false,
                     scopePickedFor = null,
-                    markedArea = if (nextFilters.pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
+                    marked = if (pinakesOnly) emptyList() else it.marked,
+                    markedArea = if (pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
                     markedCentre =
                         when {
-                            nextFilters.pinakesOnly -> null
+                            pinakesOnly -> null
                             keepUserMoved && it.mapMovedSinceAsked -> it.markedCentre
                             else -> area.centre
                         },
                     marksRead = false,
+                    markedTooShort = if (pinakesOnly || it.resultsQuery.trim() != query.trim()) emptyList() else it.markedTooShort,
                     fittedElsewhere = false,
                 )
             } else {
@@ -1623,19 +1996,29 @@ class SearchController(
         var lastPreFuel: SearchRanking.PrecomputedFuelMatches? = null
         var lastChargerKey: ChargerPrecomputeKey? = null
         var lastPreCharger: SearchRanking.PrecomputedChargerMatches? = null
-        val isFuelSearch = category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true
-        val isChargingSearch = category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
+        val isFuelSearch = !pinakesOnly && category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true
+        val isChargingSearch = !pinakesOnly && category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
 
         suspend fun publish(a: Answers) {
             publishMutex.withLock {
                 val snapshotState = state.value
                 if (!snapshotState.stillFor(query)) return@withLock
+                val hidesTooShort = category?.hidesTooShortForVehicle() == true
+                val snapshotLength = if (hidesTooShort) currentVehicleLengthMeters() else null
                 val snapshotMarked =
-                    if (!snapshotState.filters.pinakesOnly && snapshotState.resultsQuery.trim() == query.trim()) {
+                    if (!pinakesOnly && snapshotState.resultsQuery.trim() == query.trim()) {
                         snapshotState.marked
                     } else {
                         emptyList()
                     }
+                val snapshotMarkedTooShort =
+                    if (!pinakesOnly && snapshotState.resultsQuery.trim() == query.trim()) {
+                        snapshotState.markedTooShort
+                    } else {
+                        emptyList()
+                    }
+                val snapshotPreMarks =
+                    preMarksForRanking(snapshotMarked, snapshotMarkedTooShort, hidesTooShort, snapshotLength)
                 val (prePair, preRanked) =
                     withContext(io) {
                         val cands = if (a.fuelCountries.isEmpty()) emptyList() else fuelCandidatesForAnswers(a, snapshotState.filters)
@@ -1700,7 +2083,19 @@ class SearchController(
                                     }
                                 }
                             }
-                        val r = rankedFor(snapshotState, query, text, area, a, snapshotMarked, category, pre, preCharger)
+                        val r =
+                            rankedFor(
+                                snapshotState,
+                                query,
+                                text,
+                                area,
+                                a,
+                                snapshotPreMarks,
+                                category,
+                                pre,
+                                preCharger,
+                                snapshotLength,
+                            )
                         (pre to preCharger) to r
                     }
                 val (preFuel, preCharger) = prePair
@@ -1708,36 +2103,64 @@ class SearchController(
                 _state.update {
                     if (!it.stillFor(query)) return@update it
                     // The marks of another text's search are no places of this one.
-                    val marked = if (!it.filters.pinakesOnly && it.resultsQuery.trim() == query.trim()) it.marked else emptyList()
-                    val ranked =
+                    val currentLength = if (hidesTooShort) currentVehicleLengthMeters() else null
+                    val baseMarked = if (!pinakesOnly && it.resultsQuery.trim() == query.trim()) it.marked else emptyList()
+                    val baseMarkedTooShort =
+                        if (!pinakesOnly && it.resultsQuery.trim() == query.trim()) it.markedTooShort else emptyList()
+                    val currentPreMarks =
+                        preMarksForRanking(baseMarked, baseMarkedTooShort, hidesTooShort, currentLength)
+                    val cachedRanked =
                         if (it.filters == snapshotState.filters &&
                             it.scope == snapshotState.scope &&
                             it.showUnknownChargers == snapshotState.showUnknownChargers &&
                             it.fittedElsewhere == snapshotState.fittedElsewhere &&
                             it.scopePickedFor == snapshotState.scopePickedFor &&
-                            marked == snapshotMarked
+                            currentPreMarks == snapshotPreMarks &&
+                            currentLength == snapshotLength
                         ) {
                             preRanked
                         } else {
-                            rankedFor(it, query, text, area, a, marked, category, preFuel, preCharger)
+                            null
                         }
-                    // Keep the existing List reference when equal so StateFlow coalescing never desyncs shown.results.
-                    val stableResults = if (ranked.results == it.results) it.results else ranked.results
-                    val now = Shown(text, area, a, stableResults, category, preFuel, preCharger)
+                    val outcome =
+                        rankAndReconcile(
+                            state = it,
+                            prevResults = it.results,
+                            currentMarked = baseMarked,
+                            currentMarkedTooShort = baseMarkedTooShort,
+                            markedArea = it.markedArea ?: area,
+                            query = query,
+                            text = text,
+                            area = area,
+                            answers = a,
+                            category = category,
+                            precomputedFuel = preFuel,
+                            precomputedCharger = preCharger,
+                            vehicleLength = currentLength,
+                            cachedRanked = cachedRanked,
+                        )
+                    val ranked = outcome.ranked
+                    val reconciled = outcome.reconciled
+                    val now = Shown(text, area, a, outcome.stableResults, category, preFuel, preCharger)
                     listed = now
                     val next =
                         it.copy(
                             results = now.results,
-                            marked = marked,
-                            markedCentre = if (marked.isEmpty() && it.markedArea == null) null else it.markedCentre,
+                            marked = reconciled.marked,
+                            markedTooShort = reconciled.markedTooShort,
+                            markedCentre = if (reconciled.marked.isEmpty() && it.markedArea == null) null else it.markedCentre,
                             elsewhereLeftOut = ranked.elsewhereLeftOut,
                             farLeftOut = ranked.farLeftOut,
                             unknownChargerCount = ranked.unknownChargerCount,
                             unknownHasMissingPlugPower = ranked.unknownHasMissingPlugPower,
                             availableFuelGrades = ranked.availableFuelGrades,
                             activeFuelGrade = ranked.activeFuelGrade,
+                            hiddenTooShortCount = reconciled.hiddenTooShortCount,
+                            hiddenTooShortOsmIds = reconciled.hiddenTooShortOsmIds,
+                            rankedHiddenTooShortCount = ranked.hiddenTooShortCount,
+                            rankedHiddenTooShortOsmIds = ranked.hiddenTooShortOsmIds,
                             chargerStatusFailed = a.chargerStatusFailed,
-                            resultsCategory = category,
+                            resultsCategory = category.takeIf { !pinakesOnly },
                             resultsCategoryQuery = query,
                             resultsQuery = query,
                             photon = a.photon.state,
@@ -1774,7 +2197,16 @@ class SearchController(
                 }
             }
         }
-        searchBoth(text, area, nextFilters, category, answers, ::publish, askPhoton = !pinakesOnly)
+        searchBoth(
+            text,
+            area,
+            nextFilters,
+            category,
+            answers,
+            ::publish,
+            askPhoton = !pinakesOnly,
+            askCategorySources = askCategorySources,
+        )
     }
 
     /**
@@ -1858,6 +2290,7 @@ class SearchController(
         answers: MutableStateFlow<Answers>,
         publish: suspend (Answers) -> Unit,
         askPhoton: Boolean,
+        askCategorySources: Boolean,
     ) {
         val view = area.viewToAsk
         val isFuelSearch = category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true
@@ -1865,7 +2298,7 @@ class SearchController(
         val requestedFuelCountries = mutableSetOf<String>()
 
         suspend fun loadFuelCountries(countries: List<String>) {
-            if (fuelPrices == null || countries.isEmpty()) return
+            if (fuelPrices == null) return
             val fresh =
                 fuelLoadMutex.withLock {
                     countries.filter { requestedFuelCountries.add(it) }
@@ -1884,13 +2317,11 @@ class SearchController(
         coroutineScope {
             if (fuelPrices != null && askPhoton && isFuelSearch) {
                 launch {
-                    val countries = fuelPrices.countriesForArea(area)
-                    if (countries.isNotEmpty()) {
-                        loadFuelCountries(countries)
-                    }
+                    loadFuelCountries(fuelPrices.countriesForArea(area))
                 }
             }
-            val isChargingCategory = category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
+            val isChargingCategory =
+                askCategorySources && category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
             if (isChargingCategory && chargerStatus != null) {
                 launch {
                     val res = chargerStatus.loadIndexForArea(area)
@@ -1900,7 +2331,7 @@ class SearchController(
                 }
             }
             val offlineCategoryJob =
-                if (category != null && offline != null) {
+                if (askCategorySources && category != null && offline != null) {
                     launch {
                         val places = searchOfflineCategory(category, area)
                         if (places != null) {
@@ -1987,7 +2418,7 @@ class SearchController(
                     }
                 }
             }
-            if (category != null) {
+            if (askCategorySources && category != null) {
                 launch {
                     val answer = search.overpassCategory(category, area)
                     val places = answer.valueOrEmpty()

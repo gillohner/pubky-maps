@@ -33,7 +33,10 @@ import to.pubky.maps.map.BitcoinPins
 import to.pubky.maps.map.ForagingFindPins
 import to.pubky.maps.map.ForagingForestPins
 import to.pubky.maps.map.ForagingPins
+import to.pubky.maps.map.MapPlacesPins
 import to.pubky.maps.map.MotorhomePins
+import to.pubky.maps.map.PUBKY_CLUSTERS_LAYER_ID
+import to.pubky.maps.map.PubkyPois
 import to.pubky.maps.map.StreetPhotoCoverage
 import to.pubky.maps.map.TrailLines
 import to.pubky.maps.map.VeganPins
@@ -53,6 +56,7 @@ import to.pubky.maps.place.ForagingForestLayer
 import to.pubky.maps.place.ForagingLayer
 import to.pubky.maps.place.ForagingRating
 import to.pubky.maps.place.ForestType
+import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.MotorhomeKind
 import to.pubky.maps.place.MotorhomeLayer
 import to.pubky.maps.place.MotorhomePlace
@@ -106,13 +110,34 @@ class BitcoinPinsTest {
         val btcPlace = BitcoinPlace(id = 123, lat = 47.37, lon = 8.54, name = "Shop BTC", osm = "node:123")
         val layers = composeLayerMap(waitForNonEmpty = true) { BitcoinPins(places = listOf(btcPlace), onSelect = {}) }
 
-        assertEquals("circle", layers.requireLayer(BITCOIN_CLUSTERS_LAYER_ID).getString("type"))
+        val clusterLayer = layers.requireLayer(BITCOIN_CLUSTERS_LAYER_ID)
+        assertEquals("symbol", clusterLayer.getString("type"))
+        val clusterLayout = clusterLayer.getJSONObject("layout")
+        assertTrue(clusterLayout.getString("icon-image").contains("bitcoin-cluster@"))
+        assertTrue(clusterLayout.getBoolean("icon-allow-overlap"))
+        assertTrue(clusterLayout.getBoolean("icon-ignore-placement"))
+        assertTrue(clusterLayout.has("symbol-sort-key"))
+
         val dotLayer = layers.requireLayer(BITCOIN_DOTS_LAYER_ID)
         assertEquals("circle", dotLayer.getString("type"))
 
         val badgeLayer = layers.requireLayer(BITCOIN_PLACES_LAYER_ID)
         assertEquals("symbol", badgeLayer.getString("type"))
         assertLayerZoom(dotLayer, badgeLayer, BitcoinLayer.BADGE_MIN_ZOOM)
+    }
+
+    @Test
+    fun pubkyPlaceClustersDrawIconAndCountSymbols() {
+        val places = listOf(MapPlace(uri = "https://osm.org/node/1", name = "A", lat = 47.37, lon = 8.54, type = null, category = null))
+        val layers = composeLayerMap(waitForNonEmpty = true) { MapPlacesPins(pois = PubkyPois(dots = places), onSelect = {}) }
+
+        val clusterLayer = layers.requireLayer(PUBKY_CLUSTERS_LAYER_ID)
+        assertEquals("symbol", clusterLayer.getString("type"))
+        val layout = clusterLayer.getJSONObject("layout")
+        assertTrue(layout.getString("icon-image").contains("pubky-cluster@"))
+        assertTrue(layout.getBoolean("icon-allow-overlap"))
+        assertTrue(layout.getBoolean("icon-ignore-placement"))
+        assertTrue(layout.has("symbol-sort-key"))
     }
 
     @Test

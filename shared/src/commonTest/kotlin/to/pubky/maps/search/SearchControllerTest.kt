@@ -10,9 +10,18 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.fuel.FuelCountriesAnswer
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelPriceLookup
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.categoryUnmarkedIds
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
@@ -5037,4 +5046,1207 @@ class SearchControllerTest {
                     .map { it.place.title },
             )
         }
+
+    @Test
+    fun overnightHidesTooShortSitesUpdatesLiveOnVehicleChangeAndSkipsBaseTileMarksForHiddenIds() =
+        runTest {
+            var vehicleLength: Double? = 8.0
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val shortOsm = OsmId(OsmType.Node, 9101)
+            val fitOsm = OsmId(OsmType.Node, 9102)
+            val shortSite =
+                OfflinePlace(
+                    name = "Compact Stellplatz",
+                    osm = shortOsm,
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.948, 7.447),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "6.5"),
+                )
+            val fitSite =
+                OfflinePlace(
+                    name = "Big Rig Stellplatz",
+                    osm = fitOsm,
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.949, 7.448),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "10"),
+                )
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Answered(listOf(shortSite, fitSite), "overpass")
+                }
+            val recents = InMemoryRecentSearchStore()
+            val c =
+                SearchController(
+                    search,
+                    recents,
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Big Rig Stellplatz"),
+                c.state.value.results
+                    .map { it.place.title },
+            )
+            assertEquals(1, c.state.value.hiddenTooShortCount)
+            assertTrue(shortOsm in c.state.value.hiddenTooShortOsmIds)
+
+            // Even if base-map tiles report shortOsm without maxlength, mapMarked must not re-add it.
+            c.mapMarked(
+                "overnight",
+                listOf(
+                    SearchResult(
+                        place = PlaceRef(shortOsm.url, "Compact Stellplatz", GeoPoint(46.948, 7.447), shortOsm, PlaceSource.Map),
+                        kind = PlaceKind.CaravanSite,
+                        inView = true,
+                    ),
+                ),
+            )
+            assertEquals(
+                listOf("Big Rig Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Raising vehicle length to 12 m hides both and exposes count for empty status line.
+            vehicleLength = 12.0
+            c.onVehicleChanged()
+            assertEquals(emptyList(), c.state.value.listed)
+            assertEquals(2, c.state.value.hiddenTooShortCount)
+            assertNull(c.state.value.fittedQuery, "onVehicleChanged must not falsely mark results as fitted")
+            assertEquals("2 places here are shorter than your vehicle", statusLine(c.state.value.copy(pinakes = SourceState.Unreachable)))
+
+            // Lowering vehicle length to 5 m reveals both immediately without re-querying Overpass.
+            vehicleLength = 5.0
+            c.onVehicleChanged()
+            assertEquals(
+                setOf("Compact Stellplatz", "Big Rig Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+            assertEquals(0, c.state.value.hiddenTooShortCount)
+        }
+
+    @Test
+    fun overnightTagSearchAndChipFilterKeepRulesAndLengthFilterWithStatusLine() =
+        runTest {
+            val vehicleLength = 7.5
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val shortOsm = OsmId(OsmType.Node, 9201)
+            val refusedCampOsm = OsmId(OsmType.Node, 9202)
+            val tagPlaceSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> =
+                        SourceAnswer.Answered(
+                            PinakesAnswer(
+                                items =
+                                    listOf(
+                                        PinakesPlace(
+                                            uri = "https://pubky.example/p/short",
+                                            name = "Tiny Overnight Spot",
+                                            point = GeoPoint(46.948, 7.447),
+                                            type = "RVPark",
+                                            osm = shortOsm,
+                                            collections = 1,
+                                            rank = 0,
+                                            typePath = listOf("Thing", "Place", "RVPark"),
+                                        ),
+                                        PinakesPlace(
+                                            uri = "https://pubky.example/p/refused",
+                                            name = "No Caravan Camp",
+                                            point = GeoPoint(46.949, 7.448),
+                                            type = "Campground",
+                                            osm = refusedCampOsm,
+                                            collections = 1,
+                                            rank = 1,
+                                            typePath = listOf("Thing", "Place", "Campground"),
+                                        ),
+                                    ),
+                            ),
+                            "pinakes",
+                        )
+                }
+            val hours =
+                object : KeptOpeningHours {
+                    override suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String> = emptyMap()
+
+                    override suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> =
+                        mapOf(
+                            shortOsm to mapOf("tourism" to "caravan_site", "maxlength" to "6.0"),
+                            refusedCampOsm to mapOf("tourism" to "camp_site", "caravans" to "no"),
+                        ).filterKeys { it in elements }
+                }
+            val c =
+                SearchController(
+                    tagPlaceSearch,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    hours = hours,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("#quiet overnight", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.listed)
+            assertEquals(1, c.state.value.hiddenTooShortCount)
+            assertEquals("1 place here is shorter than your vehicle", statusLine(c.state.value))
+        }
+
+    @Test
+    fun mapMarkedSkipsHiddenTooShortOsmIdsBeforeCappingAtMaxRowsAndKeptDetails() =
+        runTest {
+            val vehicleLength = 8.0
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val shortOsm = OsmId(OsmType.Node, 9300)
+            val promotedOsm = OsmId(OsmType.Node, 9335)
+            val shortSite =
+                OfflinePlace(
+                    name = "Too Short For 8m",
+                    osm = shortOsm,
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.9480, 7.4470),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "6.0"),
+                )
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Answered(listOf(shortSite), "overpass")
+                }
+            val hours =
+                object : KeptOpeningHours {
+                    override suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String> =
+                        if (promotedOsm in elements) mapOf(promotedOsm to "24/7") else emptyMap()
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    hours = hours,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            assertTrue(shortOsm in c.state.value.hiddenTooShortOsmIds)
+
+            val drawn =
+                buildList {
+                    add(
+                        SearchResult(
+                            place = PlaceRef(shortOsm.url, "Too Short For 8m", GeoPoint(46.9480, 7.4470), shortOsm, PlaceSource.Map),
+                            kind = PlaceKind.CaravanSite,
+                            inView = true,
+                        ),
+                    )
+                    for (i in 1..SearchController.MAX_MARKED_ROWS) {
+                        val osm = if (i == SearchController.MAX_MARKED_ROWS) promotedOsm else OsmId(OsmType.Node, 9300L + i)
+                        add(
+                            SearchResult(
+                                place =
+                                    PlaceRef(
+                                        osm.url,
+                                        "Marked Site $i",
+                                        GeoPoint(46.9480 + i * 0.0001, 7.4470),
+                                        osm,
+                                        PlaceSource.Map,
+                                    ),
+                                kind = PlaceKind.CaravanSite,
+                                inView = true,
+                            ),
+                        )
+                    }
+                }
+            c.mapMarked("overnight", drawn)
+            advanceUntilIdle()
+            val listedPromoted =
+                c.state.value.listed
+                    .firstOrNull { it.place.osm == promotedOsm }
+            assertNotNull(listedPromoted, "Slot 31 promoted mark must join MAX_MARKED_ROWS when hidden shortOsm was excluded first")
+            assertEquals("24/7", listedPromoted.openingHours)
+            assertTrue(
+                c.state.value.listed
+                    .none { it.place.osm == shortOsm },
+            )
+        }
+
+    @Test
+    fun typedTagWithCategoryKeepsOnlyTaggedPlacesAndSuppressesMapMarksDefaultAreaAndChargerChips() =
+        runTest {
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val taggedCafeOsm = OsmId(OsmType.Node, 9401)
+            val taggedChargerOsm = OsmId(OsmType.Node, 9402)
+            val untaggedCafeMarkOsm = OsmId(OsmType.Node, 9403)
+            val tagOnlySearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> =
+                        SourceAnswer.Answered(
+                            PinakesAnswer(
+                                items =
+                                    if ("charging" in query || "charging" in filters.tags || query.isBlank()) {
+                                        listOf(
+                                            PinakesPlace(
+                                                uri = "https://pubky.example/p/charger",
+                                                name = "Quiet Fast Charger",
+                                                point = GeoPoint(46.948, 7.447),
+                                                type = "CivicStructure",
+                                                osm = taggedChargerOsm,
+                                                collections = 1,
+                                                rank = 0,
+                                                typePath = listOf("Thing", "Place", "CivicStructure"),
+                                            ),
+                                        )
+                                    } else {
+                                        listOf(
+                                            // Elsewhere match so ThisArea default would hide it if active.
+                                            PinakesPlace(
+                                                uri = "https://pubky.example/p/far-cafe",
+                                                name = "Quiet Far Cafe",
+                                                point = GeoPoint(47.376, 8.541),
+                                                type = "CafeOrCoffeeShop",
+                                                osm = taggedCafeOsm,
+                                                collections = 1,
+                                                rank = 0,
+                                                typePath = listOf("Thing", "Place", "CafeOrCoffeeShop"),
+                                            ),
+                                        )
+                                    },
+                            ),
+                            "pinakes",
+                        )
+                }
+            val hours =
+                object : KeptOpeningHours {
+                    override suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String> = emptyMap()
+
+                    override suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> =
+                        mapOf(
+                            taggedChargerOsm to mapOf("amenity" to "charging_station", "socket:type2_combo" to "2"),
+                        ).filterKeys { it in elements }
+                }
+            val c =
+                SearchController(
+                    tagOnlySearch,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    hours = hours,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+
+            c.startEditing()
+            c.onQueryChange("#quiet cafe", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            assertNull(c.state.value.resolvedCategory())
+            assertNull(c.state.value.categoryOnMap)
+            assertNull(c.state.value.markedArea)
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+
+            // Untargeted base-map marks must not enter the list or switch listedScope to ThisArea.
+            c.mapMarked(
+                "#quiet cafe",
+                listOf(
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                untaggedCafeMarkOsm.url,
+                                "Untagged Local Cafe",
+                                GeoPoint(46.948, 7.447),
+                                untaggedCafeMarkOsm,
+                                PlaceSource.Map,
+                            ),
+                        kind = PlaceKind.Cafe,
+                        inView = true,
+                    ),
+                ),
+            )
+            assertEquals(
+                listOf("Quiet Far Cafe"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+
+            c.onQueryChange("#quiet charging", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            assertNull(c.state.value.resolvedCategory())
+            assertNull(c.state.value.categoryOnMap)
+            assertFalse(c.state.value.offersChargerFilter)
+        }
+
+    @Test
+    fun vehicleHeightChangeThatKeepsResultsEqualDoesNotBreakLaterLengthOrScopeChanges() =
+        runTest {
+            var vehicleLength: Double? = 6.0
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val shortSite =
+                OfflinePlace(
+                    name = "5m Stellplatz",
+                    osm = OsmId(OsmType.Node, 9501),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.948, 7.447),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "5.0"),
+                )
+            val mediumSite =
+                OfflinePlace(
+                    name = "8m Stellplatz",
+                    osm = OsmId(OsmType.Node, 9502),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.949, 7.448),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "8.0"),
+                )
+            val elsewhereSite =
+                OfflinePlace(
+                    name = "Elsewhere 10m Stellplatz",
+                    osm = OsmId(OsmType.Node, 9503),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.990, 7.448),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "10.0"),
+                )
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Answered(listOf(shortSite, mediumSite, elsewhereSite), "overpass")
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("8m Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+
+            // No-op vehicle update (e.g. changing height while length stays 6.0 m).
+            c.onVehicleChanged()
+            assertEquals(
+                listOf("8m Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Subsequent length change must still re-rank: when in-view spots become too short,
+            // listed falls back to AreaFirst showing the 10 m elsewhere spot; at 12 m all are hidden.
+            vehicleLength = 9.0
+            c.onVehicleChanged()
+            assertEquals(
+                listOf("Elsewhere 10m Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+            assertEquals(2, c.state.value.hiddenTooShortCount)
+
+            vehicleLength = 12.0
+            c.onVehicleChanged()
+            assertEquals(emptyList(), c.state.value.listed)
+            assertEquals(3, c.state.value.hiddenTooShortCount)
+
+            // Lowering back and tapping Everywhere must both still work!
+            vehicleLength = 5.0
+            c.onVehicleChanged()
+            assertEquals(
+                listOf("5m Stellplatz", "8m Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            c.setScope(SearchScope.Everywhere)
+            assertEquals(SearchScope.Everywhere, c.state.value.listedScope)
+            assertTrue(
+                "Elsewhere 10m Stellplatz" in
+                    c.state.value.listed
+                        .map { it.place.title },
+            )
+        }
+
+    @Test
+    fun baseMapMarkTooShortInOfflineDetailsIsHiddenFromListAndMapInitiallyAndAfterVehicleChange() =
+        runTest {
+            var vehicleLength: Double? = 7.0
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val shortMarkOsm = OsmId(OsmType.Node, 9601)
+            val fitMarkOsm = OsmId(OsmType.Node, 9602)
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Unreachable
+                }
+            val hours =
+                object : KeptOpeningHours {
+                    override suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String> = emptyMap()
+
+                    override suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> =
+                        mapOf(
+                            shortMarkOsm to mapOf("tourism" to "caravan_site", "maxlength" to "6.0"),
+                            fitMarkOsm to mapOf("tourism" to "caravan_site", "maxlength" to "9.0"),
+                        ).filterKeys { it in elements }
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    hours = hours,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            val shortMark =
+                SearchResult(
+                    place = PlaceRef(shortMarkOsm.url, "6m Tile Site", GeoPoint(46.948, 7.447), shortMarkOsm, PlaceSource.Map),
+                    kind = PlaceKind.CaravanSite,
+                    inView = true,
+                )
+            val fitMark =
+                SearchResult(
+                    place = PlaceRef(fitMarkOsm.url, "9m Tile Site", GeoPoint(46.949, 7.448), fitMarkOsm, PlaceSource.Map),
+                    kind = PlaceKind.CaravanSite,
+                    inView = true,
+                )
+            c.mapMarked("overnight", listOf(shortMark, fitMark))
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("9m Tile Site"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertTrue(shortMarkOsm in c.state.value.hiddenTooShortOsmIds)
+            assertEquals(1, c.state.value.hiddenTooShortCount)
+            assertTrue(
+                96011L in
+                    categoryUnmarkedIds(
+                        c.state.value.results,
+                        c.state.value.selected,
+                        emptyList(),
+                        emptyList(),
+                        c.state.value.hiddenTooShortOsmIds,
+                    ),
+            )
+
+            // Raising vehicle length to 10 m hides 9m Tile Site too from list and map.
+            vehicleLength = 10.0
+            c.onVehicleChanged()
+            assertEquals(emptyList(), c.state.value.listed)
+            assertEquals(setOf(shortMarkOsm, fitMarkOsm), c.state.value.hiddenTooShortOsmIds)
+            assertEquals(2, c.state.value.hiddenTooShortCount)
+            assertEquals("2 places here are shorter than your vehicle", statusLine(c.state.value))
+
+            // Lowering vehicle length to 5 m brings both back to list and map.
+            vehicleLength = 5.0
+            c.onVehicleChanged()
+            assertEquals(
+                setOf("6m Tile Site", "9m Tile Site"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+            assertEquals(emptySet(), c.state.value.hiddenTooShortOsmIds)
+            assertEquals(0, c.state.value.hiddenTooShortCount)
+        }
+
+    @Test
+    fun hidingOnlyInViewBaseMapMarkOnVehicleChangeFallsBackToElsewhereAndRestoresThisArea() =
+        runTest {
+            var vehicleLength: Double? = 7.0
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val markOsm = OsmId(OsmType.Node, 9701)
+            val elsewhereSite =
+                OfflinePlace(
+                    name = "Elsewhere 10m Stellplatz",
+                    osm = OsmId(OsmType.Node, 9702),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.990, 7.448),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "10.0"),
+                )
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Answered(listOf(elsewhereSite), "overpass")
+                }
+            val hours =
+                object : KeptOpeningHours {
+                    override suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String> = emptyMap()
+
+                    override suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> =
+                        mapOf(markOsm to mapOf("tourism" to "caravan_site", "maxlength" to "8.0")).filterKeys { it in elements }
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    hours = hours,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            val mark =
+                SearchResult(
+                    place = PlaceRef(markOsm.url, "8m Tile Site", GeoPoint(46.948, 7.447), markOsm, PlaceSource.Map),
+                    kind = PlaceKind.CaravanSite,
+                    inView = true,
+                )
+            c.mapMarked("overnight", listOf(mark))
+            advanceUntilIdle()
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertEquals(
+                listOf("8m Tile Site"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Raising vehicle length hides the only in-view base-map mark, so listedScope falls back to AreaFirst.
+            vehicleLength = 9.0
+            c.onVehicleChanged()
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+            assertEquals(
+                listOf("Elsewhere 10m Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(1, c.state.value.hiddenTooShortCount)
+
+            // Lowering vehicle length restores the in-view mark and returns listedScope to ThisArea.
+            vehicleLength = 7.0
+            c.onVehicleChanged()
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertEquals(
+                listOf("8m Tile Site"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(0, c.state.value.hiddenTooShortCount)
+        }
+
+    @Test
+    fun vehicleLengthChangingWhileOverpassAnswersUpdatesListAndMapTogether() =
+        runTest {
+            var vehicleLength: Double? = 5.0
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val shortSite =
+                OfflinePlace(
+                    name = "6m Stellplatz",
+                    osm = OsmId(OsmType.Node, 9801),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.948, 7.447),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "6.0"),
+                )
+            val elsewhereSite =
+                OfflinePlace(
+                    name = "Elsewhere 10m Stellplatz",
+                    osm = OsmId(OsmType.Node, 9802),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.990, 7.448),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "10.0"),
+                )
+            val ioDelegate = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+            var flipLengthAfterIoBlock = false
+            val switchingIo =
+                object : kotlinx.coroutines.CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: kotlin.coroutines.CoroutineContext,
+                        block: kotlinx.coroutines.Runnable,
+                    ) {
+                        ioDelegate.dispatch(context) {
+                            block.run()
+                            if (flipLengthAfterIoBlock) {
+                                flipLengthAfterIoBlock = false
+                                vehicleLength = 9.0
+                            }
+                        }
+                    }
+                }
+            val overpassGate = CompletableDeferred<Unit>()
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "p")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "k")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        overpassGate.await()
+                        return SourceAnswer.Answered(listOf(shortSite, elsewhereSite), "overpass")
+                    }
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = switchingIo,
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            c.submit(bern)
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals("overnight", c.state.value.resultsQuery)
+            // Now photon/pinakes publishes have settled; flip vehicleLength right as Overpass's
+            // publish finishes ranking preRanked on io and before _state.update reconciles marks.
+            flipLengthAfterIoBlock = true
+            overpassGate.complete(Unit)
+            advanceUntilIdle()
+
+            // Length changed to 9 m while publish ranked on io: both list and map must drop the 6 m site
+            // and fall back to Elsewhere rather than showing a stale 6 m site from preRanked.
+            assertEquals(
+                listOf("Elsewhere 10m Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+            assertEquals(1, c.state.value.hiddenTooShortCount)
+            assertTrue(OsmId(OsmType.Node, 9801) in c.state.value.hiddenTooShortOsmIds)
+        }
+
+    @Test
+    fun baseMapMarkWithoutLengthWhoseOverpassResultIsTooShortShowsElsewhereAfterMapMoves() =
+        runTest {
+            var vehicleLength: Double? = 5.0
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val bernMoved =
+                SearchArea(
+                    GeoPoint(46.9485, 7.4475),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val markOsm = OsmId(OsmType.Node, 9811)
+            val elsewhereOsm = OsmId(OsmType.Node, 9812)
+            val shortSite =
+                OfflinePlace(
+                    name = "6m Stellplatz",
+                    osm = markOsm,
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.948, 7.447),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "6.0"),
+                )
+            val elsewhereSite =
+                OfflinePlace(
+                    name = "Elsewhere 10m Stellplatz",
+                    osm = elsewhereOsm,
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.990, 7.448),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "10.0"),
+                )
+            var overpassGate: CompletableDeferred<Unit>? = CompletableDeferred()
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "p")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "k")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        overpassGate?.await()
+                        return SourceAnswer.Answered(listOf(shortSite, elsewhereSite), "overpass")
+                    }
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            c.submit(bern)
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals("overnight", c.state.value.resultsQuery)
+            // Base-map tile mark has no maxlength (no offline pack); it arrives before Overpass answers.
+            val markWithoutLength =
+                SearchResult(
+                    place = PlaceRef(markOsm.url, "6m Stellplatz", GeoPoint(46.948, 7.447), markOsm, PlaceSource.Map),
+                    kind = PlaceKind.CaravanSite,
+                    inView = true,
+                )
+            c.mapMarked("overnight", listOf(markWithoutLength))
+            runCurrent()
+            assertEquals(
+                listOf(markOsm.url),
+                c.state.value.marked
+                    .map { it.place.uri },
+            )
+
+            // Overpass answers while vehicle is 5 m: 6m Stellplatz is now in ranked.results;
+            // SearchState.listed deduplicates it by OSM id while marked keeps the mark until hidden.
+            overpassGate?.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("6m Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Vehicle grows to 8 m and the user moves the map before searching the moved area:
+            // no stale fact-less mark remains to block Elsewhere fallback.
+            vehicleLength = 8.0
+            c.mapMovedByUser()
+            c.onVehicleChanged()
+            assertEquals(
+                listOf("Elsewhere 10m Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+
+            // Searching the moved area also returns the elsewhere place even if a fact-less mark arrived first.
+            overpassGate = null
+            c.searchThisArea(bernMoved)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Elsewhere 10m Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+
+            // Same when vehicleLength is already 8 m before the fact-less mark arrives ahead of Overpass.
+            val gate2 = CompletableDeferred<Unit>()
+            overpassGate = gate2
+            c.close()
+            c.startEditing()
+            c.onQueryChange("overnight", bernMoved)
+            c.submit(bernMoved)
+            advanceTimeBy(1_000)
+            runCurrent()
+            c.mapMarked("overnight", listOf(markWithoutLength))
+            runCurrent()
+            assertEquals(
+                listOf(markOsm.url),
+                c.state.value.marked
+                    .map { it.place.uri },
+            )
+
+            gate2.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(emptyList(), c.state.value.marked)
+            assertEquals(
+                listOf("Elsewhere 10m Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+        }
+
+    @Test
+    fun cheapestToggleWithMapMoveKeepsAllTwentyPlacesInView() =
+        runTest {
+            val paris = GeoPoint(48.8566, 2.3522)
+            val area = SearchArea(centre = paris, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(2.32, 48.84, 2.38, 48.87))
+            val frMeta =
+                FuelCountryMeta(
+                    country = "fr",
+                    sourceName = "Prix des carburants",
+                    sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                    rhythmHours = 24,
+                    priceRhythmHours = 168,
+                    fetchedAt = 1_798_326_000L,
+                    sourceUpdatedAt = 1_798_325_800L,
+                    stationCount = 20,
+                    file = "fr.json.gz",
+                    sha256 = "",
+                )
+            val overpassStations =
+                (1..20).map { i ->
+                    OfflinePlace(
+                        osm = OsmId(OsmType.Node, 9900L + i),
+                        name = "Station $i",
+                        point = GeoPoint(48.8566 + i * 0.0005, 2.3522),
+                        category = "Petrol station",
+                        key = "amenity",
+                        value = "fuel",
+                        facts = mapOf("amenity" to "fuel"),
+                    )
+                }
+            val fuelStations =
+                (1..20).map { i ->
+                    val price = if (i == 20) 1.50 else 1.80 + i * 0.01
+                    FuelStation(
+                        id = "f$i",
+                        country = "fr",
+                        lat = 48.8566 + i * 0.0005,
+                        lon = 2.3522,
+                        prices = listOf(FuelPriceEntry(FuelGrade.Diesel, price)),
+                    )
+                }
+            val placeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "https://pinakes.example")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(overpassStations, "https://overpass.example")
+                }
+            val fuelLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea): List<String> = listOf("fr")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = emptyList()
+
+                    override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer =
+                        FuelCountriesAnswer(mapOf("fr" to LoadedFuelCountry(frMeta, fuelStations)))
+
+                    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+                }
+            val c =
+                SearchController(
+                    search = placeSearch,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    fuelPrices = fuelLookup,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+
+            c.searchKind(SearchGridKind("Petrol stations"), area)
+            advanceUntilIdle()
+            val marks =
+                overpassStations.map { s ->
+                    val osm = s.osm!!
+                    SearchResult(
+                        place = PlaceRef(osm.url, s.name, s.point, osm, PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                        inView = true,
+                    )
+                }
+            c.mapMarked("Petrol stations", marks)
+            runCurrent()
+
+            val initialUris =
+                c.state.value.listed
+                    .map { it.place.uri }
+            assertEquals(20, initialUris.size)
+            assertEquals(overpassStations.map { it.osm!!.url }, initialUris)
+
+            // Toggling Cheapest lifts Station 20 into ranked.results; moving the map drops markedArea.
+            c.toggleCheapestFuel()
+            assertEquals(
+                "Station 20",
+                c.state.value.listed
+                    .first()
+                    .place.title,
+            )
+            c.mapMovedByUser()
+
+            // Toggling Cheapest off again must restore the exact same 20 rows, including Station 20.
+            c.toggleCheapestFuel()
+            assertEquals(
+                initialUris,
+                c.state.value.listed
+                    .map { it.place.uri },
+            )
+        }
+
+    @Test
+    fun vehicleLengthRaisedAndLoweredWithMapMoveKeepsAllTwentyPlacesInView() =
+        runTest {
+            var vehicleLength: Double? = 5.0
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val sites =
+                (1..20).map { i ->
+                    OfflinePlace(
+                        name = "Overnight $i",
+                        osm = OsmId(OsmType.Node, 9950L + i),
+                        key = "tourism",
+                        value = "caravan_site",
+                        category = "Caravan site",
+                        point = GeoPoint(46.948 + i * 0.0005, 7.447),
+                        facts = mapOf("tourism" to "caravan_site", "maxlength" to if (i == 1) "6.0" else "10.0"),
+                    )
+                }
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "p")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "k")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(sites, "overpass")
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            val marks =
+                sites.map { s ->
+                    val osm = s.osm!!
+                    SearchResult(
+                        place = PlaceRef(osm.url, s.name, s.point, osm, PlaceSource.Map),
+                        kind = PlaceKind.CaravanSite,
+                        inView = true,
+                    )
+                }
+            c.mapMarked("overnight", marks)
+            runCurrent()
+
+            val initialRows =
+                c.state.value.listed
+                    .map { it.place.osm }
+            assertEquals(20, initialRows.size)
+            assertEquals(sites.map { it.osm }, initialRows)
+
+            // Raising vehicle length hides Overnight 1 (6 m) and lifts Overnight 16 into ranked.results.
+            vehicleLength = 8.0
+            c.onVehicleChanged()
+            val whileRaised = c.state.value.listed
+            assertEquals(19, whileRaised.size)
+            assertEquals(19, whileRaised.mapNotNull { it.place.osm }.toSet().size)
+            c.mapMovedByUser()
+
+            // Lowering vehicle length back to 5 m must restore all 20 rows, including Overnight 16.
+            vehicleLength = 5.0
+            c.onVehicleChanged()
+            assertEquals(
+                initialRows,
+                c.state.value.listed
+                    .map { it.place.osm },
+            )
+        }
+
+    @Test
+    fun searchStateListedDeduplicatesMarkedByOsmId() {
+        val osm = OsmId(OsmType.Node, 9977L)
+        val point = GeoPoint(46.948, 7.447)
+        val pubkyRow =
+            SearchResult(
+                place = PlaceRef("https://pubky.example/p/site", "Site", point, osm, PlaceSource.Pinakes),
+                kind = PlaceKind.CaravanSite,
+                inView = true,
+            )
+        val mapMark =
+            SearchResult(
+                place = PlaceRef(osm.url, "Site", point, osm, PlaceSource.Map),
+                kind = PlaceKind.CaravanSite,
+                inView = true,
+            )
+        val s =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "overnight",
+                resultsQuery = "overnight",
+                results = listOf(pubkyRow),
+                marked = listOf(mapMark),
+                resultsViewKnown = true,
+            )
+        assertEquals(
+            listOf("https://pubky.example/p/site"),
+            s.listed.map { it.place.uri },
+        )
+    }
 }

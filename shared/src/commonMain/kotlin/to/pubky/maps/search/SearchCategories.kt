@@ -50,7 +50,21 @@ data class SearchCategory(
         val plain = tags.filter { it !in tagFacts }
         return if (plain.isEmpty()) null else copy(tags = plain, tagFacts = emptyMap())
     }
+
+    /**
+     * Whether sites in this category carry `maxlength` constraints that should hide places shorter
+     * than Settings → My vehicle length.
+     */
+    internal fun hidesTooShortForVehicle(): Boolean = tagFacts.isNotEmpty() || tags.any { (it.key to it.value) in MOTORHOME_SEARCH_TAGS }
 }
+
+internal val MOTORHOME_SEARCH_TAGS: Set<Pair<String, String>> =
+    setOf(
+        "tourism" to "caravan_site",
+        "tourism" to "camp_site",
+        "amenity" to "sanitary_dump_station",
+        "amenity" to "water_point",
+    )
 
 /**
  * The offline maps' places of [category]. A tag whose rule requires facts ("Overnight"'s car parks)
@@ -533,7 +547,9 @@ internal fun SearchState.resolvedCategory(): SearchCategory? {
             SearchMode.Editing -> resultsAreCurrent
             SearchMode.Idle -> false
         }
-    if (!shown || filters.pinakesOnly || (photon == SourceState.Idle && pinakes == SourceState.Idle && overpass == SourceState.Idle)) {
+    if (!shown || asksPinakesOnly(searchQueryText(resultsQuery)) ||
+        (photon == SourceState.Idle && pinakes == SourceState.Idle && overpass == SourceState.Idle)
+    ) {
         return null
     }
     return effectiveResultsCategory()

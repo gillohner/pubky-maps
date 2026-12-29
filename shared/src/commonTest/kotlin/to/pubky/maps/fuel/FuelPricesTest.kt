@@ -797,6 +797,125 @@ class FuelPricesTest {
         }
 
     @Test
+    fun searchControllerDeduplicatesFuelCountryLoadsAcrossNearAndViewAndSkipsEmptyCountries() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val parisBox = GeoBox(2.32, 48.84, 2.38, 48.87)
+            val tokyoBox = GeoBox(139.62, 35.65, 139.68, 35.70)
+            val parisStation =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 702),
+                    name = "TotalEnergies",
+                    point = paris,
+                    osmKey = "amenity",
+                    osmValue = "fuel",
+                    type = "other",
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = null,
+                    state = null,
+                    country = null,
+                    rank = 1,
+                )
+            val tokyoStation =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 703),
+                    name = "Eneos",
+                    point = tokyo,
+                    osmKey = "amenity",
+                    osmValue = "fuel",
+                    type = "other",
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = null,
+                    state = null,
+                    country = null,
+                    rank = 1,
+                )
+            val placeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(
+                        if (area.centre.lat > 45.0) listOf(parisStation) else listOf(tokyoStation),
+                        "https://photon.example",
+                    )
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+                }
+            var countriesForPointsCalls = 0
+            var loadCalls = 0
+            val fuelLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea): List<String> = emptyList()
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> {
+                        countriesForPointsCalls++
+                        return if (points.any { it.lat > 45.0 }) listOf("fr") else emptyList()
+                    }
+
+                    override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer {
+                        loadCalls++
+                        return if ("fr" in countries) {
+                            FuelCountriesAnswer(
+                                mapOf(
+                                    "fr" to
+                                        LoadedFuelCountry(
+                                            frMeta,
+                                            listOf(
+                                                FuelStation(
+                                                    "f702",
+                                                    "fr",
+                                                    paris.lat,
+                                                    paris.lon,
+                                                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.749)),
+                                                ),
+                                            ),
+                                        ),
+                                ),
+                            )
+                        } else {
+                            FuelCountriesAnswer()
+                        }
+                    }
+
+                    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+                }
+            val controller =
+                SearchController(
+                    search = placeSearch,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    fuelPrices = fuelLookup,
+                    io = dispatcher,
+                )
+            controller.startEditing()
+            val parisArea = SearchArea(centre = paris, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = parisBox)
+            controller.onQueryChange("TotalEnergies", parisArea)
+            controller.submit(parisArea)
+            advanceUntilIdle()
+            assertEquals(2, countriesForPointsCalls)
+            assertEquals(1, loadCalls)
+
+            val tokyoArea = SearchArea(centre = tokyo, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = tokyoBox)
+            controller.onQueryChange("Eneos", tokyoArea)
+            controller.submit(tokyoArea)
+            advanceUntilIdle()
+            assertEquals(4, countriesForPointsCalls)
+            assertEquals(1, loadCalls)
+        }
+
+    @Test
     fun alongRouteFuelSearchOffersCheapestToggleAndIncludesUnmatchedCorridorStation() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
@@ -2584,6 +2703,7 @@ class FuelPricesTest {
                 )
             val transitioned = transitionRepo.loadCountries(listOf("es"))
             assertTrue(transitioned.countries.isEmpty())
+            assertEquals(2, manifestCalls)
 
             // 5. SearchController keeps Madrid OSM petrol station cleanly without grades when manifest omits Spain.
             val madridLookup =

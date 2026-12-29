@@ -68,6 +68,8 @@ data class StreetPhoto(
     val fieldOfView: Double? = null,
     /** Its width over its height, from the camera's sensor; null when the answer does not say. */
     val aspect: Double? = null,
+    /** Origin of a non-public Panoramax server that returned this photo (`null` for public HTTPS servers). */
+    val sourceOrigin: String? = null,
 )
 
 /** A photo one step away from the one shown: before or after it in its sequence, or on another sequence close by. */
@@ -243,6 +245,7 @@ private fun parsePanoramaxFeature(
         links = steps,
         fieldOfView = orientation?.number("field_of_view")?.takeIf { it > 0 && it < 360 },
         aspect = aspectOf(orientation?.get("sensor_array_dimensions")),
+        sourceOrigin = origin?.takeIf { photoLink(it) == null },
     )
 }
 
@@ -396,9 +399,10 @@ internal fun photoLink(
     val link = httpLink(href) ?: return null
     if (origin != null && originOf(link) == origin) return link
     if (!link.startsWith("https://")) return null
-    val host = runCatching { Url(link).host }.getOrNull()?.trimEnd('.')?.lowercase() ?: return null
+    val host = runCatching { Url(link).host }.getOrNull()?.removeSuffix(".")?.lowercase() ?: return null
     // Written in plain ASCII: a browser reads other dots ("a。localhost") and letters as these.
     if (!host.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '.' }) return null
+    if (host.split('.').any { it.isEmpty() }) return null
     val end = host.substringAfterLast('.', "")
     // The end of a public name is never a number; that of an IPv4 address always is, however it is written.
     return link.takeIf { end.firstOrNull()?.isLetter() == true && end !in LOCAL_NAMES }
@@ -413,7 +417,7 @@ internal fun originOf(url: String): String? {
     return runCatching { Url(clean) }
         .getOrNull()
         ?.takeIf { it.host.isNotEmpty() }
-        ?.let { URLBuilder(protocol = it.protocol, host = it.host, port = it.specifiedPort).buildString().trimEnd('/') }
+        ?.let { URLBuilder(protocol = it.protocol, host = it.host.lowercase(), port = it.specifiedPort).buildString().trimEnd('/') }
 }
 
 private fun JsonObject.string(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull

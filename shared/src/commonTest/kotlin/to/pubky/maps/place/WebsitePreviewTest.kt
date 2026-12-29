@@ -141,6 +141,19 @@ class WebsitePreviewTest {
         assertEquals("IKONEN", hostFallback.text)
         assertNull(hostFallback.imageUrl, "logo URL should be filtered out")
 
+        val unsafeImageDropped =
+            assertNotNull(
+                websitePreviewFromCard(
+                    "https://www.kunsthaus.ch/",
+                    card(
+                        name = "Kunsthaus",
+                        description = "Art museum",
+                        image = "https://127.0.0.1/hero.jpg",
+                    ),
+                ),
+            )
+        assertNull(unsafeImageDropped.imageUrl)
+
         // Neither text nor usable image -> null (no empty card).
         assertNull(
             websitePreviewFromCard(

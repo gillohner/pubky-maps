@@ -34,10 +34,9 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlacePart
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.search.OsmTag
+import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchActions
-import to.pubky.maps.search.SearchCategory
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
@@ -87,17 +86,12 @@ class MotorhomeScreenshotTest {
 
     private val ulm = GeoPoint(48.401, 9.987)
 
-    private val motorhomeCategory =
-        SearchCategory(
-            tags = listOf(OsmTag("tourism", "caravan_site")),
-            kind = PlaceKind.Other,
-            allowsUnnamed = true,
-        )
-
-    private fun motorhomeResult(
+    private fun overnightResult(
         id: Long,
         name: String,
         address: String,
+        categoryLabel: String,
+        kind: PlaceKind,
         facts: Map<String, String>,
     ): SearchResult {
         val osm = OsmId(OsmType.Node, id)
@@ -110,30 +104,32 @@ class MotorhomeScreenshotTest {
                     osm = osm,
                     source = PlaceSource.Map,
                     address = address,
-                    category = "Caravan site",
+                    category = categoryLabel,
                     facts = facts,
                 ),
             osmDetails = OsmDetails.from(facts),
-            kind = PlaceKind.Other,
+            kind = kind,
         )
     }
 
     private val motorhomeSearchState =
         SearchState(
             mode = SearchMode.Results,
-            query = "Stellplatz",
-            resultsQuery = "Stellplatz",
-            resultsCategory = motorhomeCategory,
-            resultsCategoryQuery = "Stellplatz",
+            query = "Overnight",
+            resultsQuery = "Overnight",
+            resultsCategory = AlongRouteTile.Overnight.category(),
+            resultsCategoryQuery = "Overnight",
             overpass = SourceState.Answered,
             photon = SourceState.Answered,
             pinakes = SourceState.Answered,
             results =
                 listOf(
-                    motorhomeResult(
+                    overnightResult(
                         501L,
                         "Wohnmobilstellplatz Donaubad",
                         "Wiblinger Allee 57, 89231 Neu-Ulm",
+                        "Caravan site",
+                        PlaceKind.CaravanSite,
                         mapOf(
                             "tourism" to "caravan_site",
                             "motorhome" to "yes",
@@ -147,15 +143,30 @@ class MotorhomeScreenshotTest {
                             "charge" to "15 EUR",
                         ),
                     ),
-                    motorhomeResult(
+                    overnightResult(
                         502L,
-                        "Aire Camping-Car du Rhin",
-                        "Quai des Alpes, 67000 Strasbourg",
+                        "Campingplatz Friedrichsau",
+                        "am Donauufer 12, 89073 Ulm",
+                        "Campsite",
+                        PlaceKind.CampSite,
                         mapOf(
-                            "tourism" to "caravan_site",
+                            "tourism" to "camp_site",
                             "power_supply" to "yes",
+                            "sanitary_dump_station" to "yes",
+                            "seasonal" to "Apr-Oct",
+                            "fee" to "yes",
+                        ),
+                    ),
+                    overnightResult(
+                        503L,
+                        "Parkplatz Donauhalle",
+                        "Böfinger Str. 50, 89073 Ulm",
+                        "Parking",
+                        PlaceKind.Parking,
+                        mapOf(
+                            "amenity" to "parking",
+                            "motorhome" to "designated",
                             "water_point" to "yes",
-                            "seasonal" to "no",
                             "fee" to "no",
                         ),
                     ),

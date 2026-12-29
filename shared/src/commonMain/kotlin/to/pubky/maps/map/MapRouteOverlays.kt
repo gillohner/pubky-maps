@@ -93,6 +93,7 @@ import to.pubky.maps.routing.AlternativeRouteOption
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.LastRouteStore
 import to.pubky.maps.routing.RouteStatus
@@ -266,7 +267,8 @@ internal class MapStylePinState(
     val search: SearchServices?,
     val searchPins: SearchState?,
     val pinsUnderPage: Boolean,
-    val onClusterTarget: (Position) -> Unit,
+    val onClusterTarget: (ClusterTap) -> Unit,
+    val alongRoutePins: State<AlongRoutePinsState?> = mutableStateOf(null),
 )
 
 @Stable
@@ -423,6 +425,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         selectedSearchResult = searchPins?.selected,
         pinsUnderPage = pins.pinsUnderPage,
         onSelectSearchResult = pickSearchResult,
+        alongRoutePins = pins.alongRoutePins,
         transitLine = {
             val departureRun = routes.departureRun
             when {
@@ -493,11 +496,13 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
                     onDrawnSources = { poiTiles.drawnSources = it },
                 )
             }
+            val onClusterTap =
+                if (mapTapBlocked(input.guiding || input.transitGuiding, input.pickingArea)) null else pins.onClusterTarget
             if (pubkyPois.dots.isNotEmpty()) {
                 MapPlacesPins(
                     pubkyPois,
                     onSelect = { place -> openTapped(place.toPlaceRef()) },
-                    onCluster = pins.onClusterTarget,
+                    onCluster = onClusterTap,
                 )
             }
             // Above the Pubky places, under the track's waypoints and the bookmarks.
@@ -508,7 +513,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
                     places = btcPlaces.orEmpty(),
                     osmPlaces = btcOsmPlaces.orEmpty(),
                     onSelect = { place -> place.toPlaceRef()?.let(openTapped) },
-                    onCluster = pins.onClusterTarget,
+                    onCluster = onClusterTap,
                 )
             }
             // The open track's waypoints: above the Pubky places, under the bookmarks and the opened place's pin.
@@ -541,13 +546,43 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             val category = searchPins?.categoryOnMap
             if (poiBase != null && category != null) {
                 val pinned =
-                    remember(searchPins.results, searchPins.selected, pubkyPois, pins.savedPins) {
-                        categoryUnmarkedIds(searchPins.results, searchPins.selected, pubkyPois.highlights, pins.savedPins)
+                    remember(searchPins.results, searchPins.selected, searchPins.hiddenTooShortOsmIds, pubkyPois, pins.savedPins) {
+                        categoryUnmarkedIds(
+                            searchPins.results,
+                            searchPins.selected,
+                            pubkyPois.highlights,
+                            pins.savedPins,
+                            searchPins.hiddenTooShortOsmIds,
+                        )
                     }
                 CategoryPins(poiBase, category, pinned, onSelect = pickSearchResult)
             }
         },
     )
+    AlongRoutePins(
+        pinsState = pins.alongRoutePins,
+        dark = input.dark,
+        satellite = detailLayers.satelliteActive,
+    )
+}
+
+private val EmptyAlongRoutePinsState: State<AlongRoutePinsState?> = mutableStateOf(null)
+
+@Composable
+private fun SearchResultsAndCategoryLayers(
+    searchResults: List<SearchResult>?,
+    selectedSearchResult: SearchResult?,
+    pinsUnderPage: Boolean,
+    onSelectSearchResult: (SearchResult) -> Unit,
+    categoryPins: @Composable () -> Unit,
+    alongRoutePins: State<AlongRoutePinsState?>,
+) {
+    if (alongRoutePins.value != null) return
+    if (searchResults != null) {
+        categoryPins()
+        // They come in again each time the results come on the map from a phone's search page.
+        SearchPins(searchResults, selectedSearchResult, shownKey = pinsUnderPage, onSelect = onSelectSearchResult)
+    }
 }
 
 /**
@@ -581,6 +616,7 @@ fun MapPinAndRouteOverlays(
     alternativeRoutes: List<AlternativeRouteOption> = emptyList(),
     onSelectAlternative: ((Int) -> Unit)? = null,
     alternativesDark: Boolean = false,
+    alongRoutePins: State<AlongRoutePinsState?> = EmptyAlongRoutePinsState,
 ) {
     // Under the chosen route line, location dot and every pin.
     if (routePoints != null && routeKey != null) {
@@ -619,11 +655,14 @@ fun MapPinAndRouteOverlays(
     pinnedPoint?.let { point ->
         PlacePin(point, grown = grownPin == point.pinKey(), onGrown = { onGrownPinChange(point.pinKey()) })
     }
-    if (searchResults != null) {
-        categoryPins()
-        // They come in again each time the results come on the map from a phone's search page.
-        SearchPins(searchResults, selectedSearchResult, shownKey = pinsUnderPage, onSelect = onSelectSearchResult)
-    }
+    SearchResultsAndCategoryLayers(
+        searchResults = searchResults,
+        selectedSearchResult = selectedSearchResult,
+        pinsUnderPage = pinsUnderPage,
+        onSelectSearchResult = onSelectSearchResult,
+        categoryPins = categoryPins,
+        alongRoutePins = alongRoutePins,
+    )
     // Active route markers sit above search, category, saved, and place pins so stop badges stay readable.
     routeStart?.let { RouteStartMark(it) }
     RouteStopPins(visibleStops.first, firstNumber = visibleStops.second, onSelect = onSelectStop)
@@ -642,6 +681,8 @@ class MapRouteUiState(
     val savedPinJobState: MutableState<Job?>,
     val onMapRoutePickState: MutableState<((PlaceRef) -> Unit)?>,
     val guidedTappedPlaceState: MutableState<PlaceRef?>,
+    val alongRouteOpenState: MutableState<Boolean> = mutableStateOf(false),
+    val alongRoutePinsState: MutableState<AlongRoutePinsState?> = mutableStateOf(null),
     val mapDataShown: MutableState<Boolean>,
     val uncoveredMapState: MutableState<Pair<String, DpRect>?>,
     val sheetAtTopState: MutableState<Boolean>,
@@ -1046,6 +1087,7 @@ internal fun MapRouteOverlaysAndScreen(
                 snackbarHostState = map.snackbarHostState,
             )
         }
+    SideEffect { publishAlongRouteState(ui, guidance?.alongRouteSearch) }
     // After the place page and the map's search: its Back (close the start search) is composed last.
     val startController = session.startController
     val startSearch =
@@ -1654,6 +1696,7 @@ private fun MapRouteScreen(
                                     val at = event.position
                                     val liveSession = currentSession
                                     if (places == null || mapTapBlocked(liveSession.transitGuiding, ui.pickingArea) ||
+                                        ui.alongRouteOpenState.value ||
                                         at == null
                                     ) {
                                         return@onEvent ClickResult.Pass
@@ -1680,6 +1723,24 @@ class LayerStatusPresentation(
     val onTapNotice: (MapNotice.LayerStatus) -> Unit,
     val onDismissNotice: (MapNotice.LayerStatus) -> Unit,
 )
+
+/** Updates only the narrow along-route open/pin states when open or pin data actually changed. */
+fun publishAlongRouteState(
+    ui: MapRouteUiState,
+    searchUi: GuidanceSearchUi?,
+) {
+    val nextOpen = searchUi?.state?.open == true
+    if (ui.alongRouteOpenState.value != nextOpen) {
+        ui.alongRouteOpenState.value = nextOpen
+    }
+    val nextPins =
+        searchUi
+            ?.takeIf { it.state.showingResults }
+            ?.let { AlongRoutePinsState(it.state, it.onSelectPlace) }
+    if (ui.alongRoutePinsState.value != nextPins) {
+        ui.alongRoutePinsState.value = nextPins
+    }
+}
 
 /** Memoizes mapped saved-place pins so camera frame moves do not re-filter [OwnData.saved]. */
 @Composable

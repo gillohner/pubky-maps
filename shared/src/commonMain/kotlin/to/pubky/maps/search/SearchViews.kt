@@ -6,6 +6,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
@@ -76,6 +79,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.filterNotNull
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.DistanceUnit
@@ -86,6 +90,7 @@ import to.pubky.maps.place.ChargerPlug
 import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.OpeningLine
 import to.pubky.maps.place.OpeningSchedule
+import to.pubky.maps.place.OvernightRowSummary
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.chargerPlugLabel
@@ -101,6 +106,7 @@ import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.pillShape
@@ -761,9 +767,19 @@ internal fun statusLine(
             state.listed.isEmpty() &&
             !(state.filters.availableOnly && state.chargerStatusFailed) &&
             (state.overpass == SourceState.Answered || state.offlineMaps == SourceState.Answered)
+    val emptyTooShort =
+        !state.searching &&
+            state.resultsAreCurrent &&
+            state.listed.isEmpty() &&
+            state.hiddenTooShortCount > 0 &&
+            !(state.offline && state.offlineMissingFactKeys)
     return when {
         emptyChargerFilter -> {
             emptyChargerFilterMessage(state)
+        }
+
+        emptyTooShort -> {
+            tooShortMessage(state.hiddenTooShortCount)
         }
 
         state.offline -> {
@@ -780,6 +796,8 @@ internal fun statusLine(
                             } else {
                                 "Your offline maps don't hold those details"
                             }
+                        } else if (state.hiddenTooShortCount > 0) {
+                            tooShortMessage(state.hiddenTooShortCount)
                         } else if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
                             "Nothing in this area of your offline maps matches “$text”"
                         } else {
@@ -827,6 +845,8 @@ internal fun statusLine(
             // A category's places in view are on the map, from its tiles (CategoryPins), list or not.
             if (state.filters.hasChargerFilter) {
                 emptyChargerFilterMessage(state)
+            } else if (state.hiddenTooShortCount > 0) {
+                tooShortMessage(state.hiddenTooShortCount)
             } else if (state.categoryOnMap != null) {
                 "Nothing to list for “$text”: the map marks any in view"
             } else if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
@@ -841,6 +861,9 @@ internal fun statusLine(
         }
     }
 }
+
+private fun tooShortMessage(count: Int): String =
+    if (count == 1) "1 place here is shorter than your vehicle" else "$count places here are shorter than your vehicle"
 
 private fun emptyChargerFilterMessage(state: SearchState): String {
     val inArea = state.listedScope == SearchScope.ThisArea && state.resultsViewKnown
@@ -868,6 +891,10 @@ private fun eventsLine(
                 SearchReach.NoConnection -> "Events need a connection. Check your connection."
                 SearchReach.OfflineMode -> "Events need a connection: Offline mode is on"
             }
+        }
+
+        !state.searching && state.resultsAreCurrent && state.listed.isEmpty() && state.hiddenTooShortCount > 0 -> {
+            tooShortMessage(state.hiddenTooShortCount)
         }
 
         !state.searching && state.resultsAreCurrent && state.listed.isEmpty() && state.pinakes == SourceState.Answered -> {
@@ -903,6 +930,10 @@ private fun tagSearchLine(
                 SearchReach.NoConnection -> "Pubky tags need a connection. Check your connection."
                 SearchReach.OfflineMode -> "Pubky tags need a connection: Offline mode is on"
             }
+        }
+
+        !state.searching && state.resultsAreCurrent && state.listed.isEmpty() && state.hiddenTooShortCount > 0 -> {
+            tooShortMessage(state.hiddenTooShortCount)
         }
 
         !state.searching && state.resultsAreCurrent && state.listed.isEmpty() && state.pinakes == SourceState.Answered -> {
@@ -1118,6 +1149,15 @@ private fun ResultRow(
         remember(result.fuelPrices, preferredFuelGrade, nowEpochSec) {
             result.fuelPrices?.let { fuelSummaryText(it, preferredFuelGrade, nowEpochSec) }
         }
+    val overnightSummary =
+        remember(
+            result.isOvernightPlace,
+            result.isChargingStation,
+            result.isFuelStation,
+            result.osmDetails,
+        ) {
+            result.overnightSummary()
+        }
     val detailSummary =
         remember(
             place.title,
@@ -1128,8 +1168,13 @@ private fun ResultRow(
             result.chargerStatus,
             includeMissingPlug,
             fuelSummary == null,
+            overnightSummary == null,
         ) {
-            result.rowDetailsSummary(includeMissingPlug, includeFuels = fuelSummary == null)
+            result.rowDetailsSummary(
+                includeMissingPlug,
+                includeFuels = fuelSummary == null,
+                includeOvernightAmenities = overnightSummary == null,
+            )
         }
     ListRow(
         icon = result.kind.icon,
@@ -1138,6 +1183,7 @@ private fun ResultRow(
         container = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
         end = if (result.onPubky) ({ PubkyMark() }) else null,
     ) {
+        overnightSummary?.let { OvernightSummaryLine(it) }
         if (facts.isNotEmpty() || opening != null || result.chargerStatus != null) {
             FactsLine(
                 facts = facts,
@@ -1150,6 +1196,60 @@ private fun ResultRow(
         fuelSummary?.let { RowLine(it) }
         detailSummary?.let { RowLine(it) }
         resultAddress(result)?.let { RowLine(it) }
+    }
+}
+
+private val OVERNIGHT_ICON_SIZE = 16.sp
+
+/**
+ * First-line summary on overnight/camping/motorhome rows: price or `"Free"`, then small power,
+ * fresh water and dump station icons where known. Wraps cleanly at large font scales.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun OvernightSummaryLine(
+    summary: OvernightRowSummary,
+    modifier: Modifier = Modifier,
+) {
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        summary.priceText?.let { price ->
+            Text(
+                text = price,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (summary.hasPower) {
+            TextIcon(
+                AppIcons.Bolt,
+                contentDescription = "Power hookup",
+                size = OVERNIGHT_ICON_SIZE,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (summary.hasWater) {
+            TextIcon(
+                AppIcons.WaterDrop,
+                contentDescription = "Fresh water",
+                size = OVERNIGHT_ICON_SIZE,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (summary.hasDump) {
+            TextIcon(
+                AppIcons.Valve,
+                contentDescription = "Dump station",
+                size = OVERNIGHT_ICON_SIZE,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

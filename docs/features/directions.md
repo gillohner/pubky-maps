@@ -77,13 +77,13 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | **Route options** | For **Car**, opens **Avoid motorways**, **Avoid tolls** and **Avoid ferries** switches and **My vehicle**; once avoids are on, the button names them instead |
 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a
-  large font), the start is on a first line and the arrow and the destination on a second; a name is
-  cut with an ellipsis only where it does not fit a line of its own.
+  large font), the start is on a first line and the arrow and the destination on a second; each name
+  wraps up to two lines and is cut with an ellipsis only where it does not fit two lines.
 - Once one or more stops are added, the panel expands into a bounded vertical list (up to 256 dp
   tall at normal font, up to ~333 dp at large fonts, shrinking down to 88 dp on short landscape screens) of the start, numbered stops (`1`–`8`)
   and destination, with a pinned row under it for **Add stop** (while under 8 stops) and **Best order**
   (from 3 stops, keeping the start and destination fixed via Valhalla `/optimized_route`, with an
-  **Undo** snackbar when the order changes), and the swap button beside the list. Stop rows wrap up to two lines so names stay readable at large fonts, and all
+  **Undo** snackbar when the order changes), and the swap button beside the list. End and stop rows wrap up to two lines so names stay readable at large fonts, and all
   leading icons share the scaled badge width. Each stop on the map is marked with its numbered pin
   (`1`–`8`), drawn above search, category, bookmark, and place pins so stop badges stay readable over
   results.
@@ -144,9 +144,10 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     remains on the route, during guidance, or when the baseline cannot be reached (without touching
     routing health).
   - When **Settings → My vehicle** sets dimensions, weight or avoid switches (stored on this phone
-    only and sent to Valhalla in `costing_options.auto`), one line under the arrival time names what
-    was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
-    `Avoids tolls and ferries` when only avoids are on and no avoid cost line is shown), and whenever
+    only and sent to Valhalla in `costing_options.auto`), full-width muted lines below the header
+    name what was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
+    avoid switches are omitted when **Route options** in the top panel or an avoid cost line already
+    names them), and whenever
     sizes or weight are set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing
     My vehicle or an avoid switch re-routes an open car route at once, and if Valhalla refuses or fails
     a route within those sizes, route planning never silently retries without them.
@@ -350,26 +351,41 @@ planning fades out under them; when it ends they slide out again and route plann
 - Tap **Search** over the guidance bar to add a stop along the remaining route. It opens on eight
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
   **Groceries**, **Overnight**: motorhome sites, campsites and car parks that allow motorhomes to
-  park, as [Search](search.md) lists them) without opening the keyboard first, plus a borderless search bar with voice input
-  where supported; each result shows its `+N min` detour beside the place name with the distance
-  ahead and off route below so prices and addresses stay legible at large fonts. Inside the
-  Netherlands, **Charging** results also enrich connector summaries and show live availability
-  (`"3 of 6 available"` / `"Old"` when over 30 minutes old).
+  park, as [Search](search.md) lists and filters them, with each place's icon, a first line of
+  short price or `"Free"` / `"Paid"` plus power, water and dump icons where known, and hiding sites shorter than
+  your length in **Settings → My vehicle**) without opening the keyboard first, plus a borderless
+  search bar with voice input where supported.
+- Picking a tile or submitting a search switches the results to a low bottom sheet in the guidance
+  bar's place (about three rows tall, with **Back** to return to the tiles, or back to the list
+  when a stop is picked, and **Close** to exit) while keeping the top turn banner visible. Up to 8 matching stops ahead draw as pins along the
+  route on the map — each pin showing one value (fuel price when known, else `+N min` or
+  `On route`) with the picked pin drawn larger — and tapping a pin or row focuses that station
+  with one **Add stop** button.
+- Each row stays to two lines: name (falling back to brand, operator, or category when unnamed) and
+  single active fuel price when known, above `On route · <distance>` / `+N min · <distance>` and
+  `Closed` or `Open 24 hours` only when it matters (plus live availability and `Old` for Dutch
+  **Charging** stops; **Overnight** rows also keep their price/amenity line), with no category word, full fuels list, payment cards, address, dividers,
+  or search field. Stations behind the current position are excluded (as soon as your position is known), and stations on the opposite
+  carriageway of a motorway (`>= 30 s` detour) are not marked `On route`.
 - Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km) using Overpass,
-  Pinakes, Photon and kept offline places. Overpass asks in one request for a narrow 300 m ring in
-  front (0–1 km, 1–3 km and 3–10 km with dense route samples) followed by the wider 2.5 km bands
-  (0–3 km, 3–10 km and 10–30 km) so dense cities return nearby stops first. Results are grouped by
-  detour distance (places within 300 m rank equally, then nearest ahead) and show how far ahead
-  (`1.2 km ahead`) and off route they sit immediately, before the routing server adds extra minutes
-  (`+4 min`, ordered by minutes then distance ahead) within its 1 request per second limit. For
-  **Fuel** in supported European countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`),
-  official prices attach inline with a **Cheapest** chip and grade dropdown that re-rank corridor
-  stations
-  locally (including unmatched feed stations inside the corridor); stations without loaded prices
-  keep their OpenStreetMap details with no missing-price text.
-- While the along-route search is open, the guidance bar hides any open place card and upcoming-stop
-  row so it never overlaps the search panel on landscape phones.
-- Tapping any result—or tapping **Add stop** on a place tapped on the map—inserts it as the next
+  Pinakes, Photon and kept offline places (retaining unnamed **Fuel** stations). Overpass asks in
+  one request for a narrow 300 m ring in front (0–1 km, 1–3 km and 3–10 km with dense route
+  samples) followed by the wider 2.5 km bands (0–3 km, 3–10 km and 10–30 km) so dense cities return
+  nearby stops first. The top 8 candidates get exact extra detour minutes from the routing server,
+  measured from your position to the point of the route 15 km past the farthest of them (or to the
+  next stop or the destination when that is nearer), so trips of any length get minutes; they sort
+  by fewest detour minutes then distance ahead. For **Fuel** in supported European
+  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`), official prices attach inline with a
+  **Cheapest** chip and fuel grade menu (when multiple grades are available locally); stations
+  without loaded prices keep their OpenStreetMap details with no missing-price text.
+- While the along-route search is open, any tapped-place card and the guidance bar's upcoming-stop
+  row stay hidden so nothing overlaps on landscape phones or at large fonts; while results are
+  shown, prior search and category pins on the map hide, the map stays on the results (including
+  across the 10-second auto-return), panning offers **Re-centre** to frame the results again (when
+  pins are present), closing the results follows you again, a reroute or **Route again** re-runs
+  the open search on the new route (keeping **Cheapest** and the chosen fuel grade), and arriving
+  closes the search so the arrival banner and **End** appear.
+- Tapping **Add stop** on a searched station or on a place tapped on the map inserts it as the next
   stop, rebuilds the route from your position, and speaks a confirmation.
 - **Skip stop** or removing a stop in the **Stops ahead** sheet rebuilds the route from your
   position without that stop.
@@ -442,8 +458,9 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/RouteLine.kt`: the route's line and its draw-in.
 - `routing/Valhalla.kt`, `routing/RouteAlternatives.kt`, `routing/Routing.kt`: the Valhalla client,
   alternative route filtering/callouts, and server list.
-- `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`, `map/GuidancePosition.kt`,
-  `map/GuidanceOverlay.kt`: guidance.
+- `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `routing/GuidanceSearchViews.kt`,
+  `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`, `map/GuidancePosition.kt`,
+  `map/GuidanceOverlay.kt`, `map/AlongRoutePins.kt`: guidance and along-route stop pins.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
 - `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route (and its stops as `<wpt>`) as a GPX file;
   `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/SharedFiles.kt` writes and shares it.

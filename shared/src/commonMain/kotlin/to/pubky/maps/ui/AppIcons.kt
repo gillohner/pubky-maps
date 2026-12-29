@@ -87,15 +87,7 @@ object AppIcons {
     }
 
     /** A place of no particular kind, and a dropped pin. */
-    val Place: ImageVector by lazy {
-        icon(
-            "Place",
-            "M480-186q122-112 181-203.5T720-552q0-109-69.5-178.5T480-800q-101 0-170.5 69.5T240-552q0 71 59 162.5T480-186Zm0 79" +
-                "q-14 0-28-5t-25-15q-65-60-115-117t-83.5-110.5q-33.5-53.5-51-103T160-552q0-150 96.5-239T480-880q127 0 223.5 89T800-552" +
-                "q0 45-17.5 94.5t-51 103Q698-301 648-244T533-127q-11 10-25 15t-28 5Zm0-453Zm0 80q33 0 56.5-23.5T560-560q0-33-23.5-56.5" +
-                "T480-640q-33 0-56.5 23.5T400-560q0 33 23.5 56.5T480-480Z",
-        )
-    }
+    val Place: ImageVector by lazy { icon("Place", PLACE_GLYPH) }
 
     /** Offline: no connection, or something that waits for one. */
     val CloudOff: ImageVector by lazy {
@@ -682,6 +674,9 @@ object AppIcons {
     /** The Layers panel's Motorhomes, and motorhome detail rows (Material Icons "rv_hookup"). */
     val RvHookup: ImageVector by lazy { icon("RvHookup", RV_HOOKUP_GLYPH) }
 
+    /** Sanitary dump station indicator on overnight result rows (Material Symbols Rounded "valve"). */
+    val Valve: ImageVector by lazy { icon("Valve", VALVE_GLYPH) }
+
     val Bike: ImageVector by lazy {
         icon(
             "Bike",
@@ -1172,13 +1167,7 @@ object AppIcons {
         )
     }
 
-    val LocalParking: ImageVector by lazy {
-        icon(
-            "LocalParking",
-            "M400-360v160q0 33-23.5 56.5T320-120q-33 0-56.5-23.5T240-200v-560q0-33 23.5-56.5T320-840h200q100 0 170 70t70 170" +
-                "q0 100-70 170t-170 70H400Zm0-160h128q33 0 56.5-23.5T608-600q0-33-23.5-56.5T528-680H400v160Z",
-        )
-    }
+    val LocalParking: ImageVector by lazy { icon("LocalParking", LOCAL_PARKING_GLYPH) }
 
     val Wc: ImageVector by lazy {
         icon(
@@ -1309,6 +1298,13 @@ internal const val TAG_GLYPH =
         "q16 0 31 6.5t26 17.5l352 353q12 12 17.5 27t5.5 30q0 15-5.5 29.5T856-390ZM513-160l286-286-353-354H160v286l353 354Z" +
         "M260-640q25 0 42.5-17.5T320-700q0-25-17.5-42.5T260-760q-25 0-42.5 17.5T200-700q0 25 17.5 42.5T260-640Zm220 160Z"
 
+/** The Material Symbols "place" path, used by [AppIcons.Place] and Pubky places cluster badges. */
+internal const val PLACE_GLYPH =
+    "M480-186q122-112 181-203.5T720-552q0-109-69.5-178.5T480-800q-101 0-170.5 69.5T240-552q0 71 59 162.5T480-186Zm0 79" +
+        "q-14 0-28-5t-25-15q-65-60-115-117t-83.5-110.5q-33.5-53.5-51-103T160-552q0-150 96.5-239T480-880q127 0 223.5 89T800-552" +
+        "q0 45-17.5 94.5t-51 103Q698-301 648-244T533-127q-11 10-25 15t-28 5Zm0-453Zm0 80q33 0 56.5-23.5T560-560q0-33-23.5-56.5" +
+        "T480-640q-33 0-56.5 23.5T400-560q0 33 23.5 56.5T480-480Z"
+
 /** The Material Symbols "currency_bitcoin" path, also the glyph of the map's Bitcoin badges. */
 internal const val BITCOIN_SIGN =
     "M360-160v-40h-80q-17 0-28.5-11.5T240-240q0-17 11.5-28.5T280-280h40v-400h-40q-17 0-28.5-11.5T240-720q0-17 11.5-28.5" +
@@ -1329,3 +1325,29 @@ internal const val RV_HOOKUP_GLYPH =
     "M800-280v-240c0-44-36-80-80-80H280v-80l-120 120 120 120v-80h160v120H160v120c0 44 36 80 80 80h80" +
         "c0 66.4 53.6 120 120 120s120-53.6 120-120h320v-80H800ZM440-160c-22 0-40-18-40-40s18-40 40-40 40 18 40 40-18 40-40 40Z" +
         "M720-400H560v-120h160v120ZM680-880v80H360v80h320v80l120-120-120-120Z"
+
+/** Material Symbols Rounded "local_parking" (weight 400; Apache-2.0), used by [AppIcons.LocalParking] and parking pins. */
+internal const val LOCAL_PARKING_GLYPH =
+    "M400-360v160q0 33-23.5 56.5T320-120q-33 0-56.5-23.5T240-200v-560q0-33 23.5-56.5T320-840h200q100 0 170 70t70 170" +
+        "q0 100-70 170t-170 70H400Zm0-160h128q33 0 56.5-23.5T608-600q0-33-23.5-56.5T528-680H400v160Z"
+
+/** Material Symbols Rounded "camping" (unfilled, weight 400; Apache-2.0), used by [PlaceKind.CampSite] rows. */
+internal const val CAMPING_GLYPH =
+    "M80-120v-120q0-13 4-25t12-23l334-450-46-62q-5-7-7-14.5t-1-15q1-7.5 5-14.5t11-12q14-10 30-8t26 16l32 43 32-43" +
+        "q10-14 26-16t30 8q14 10 16 26t-8 30l-46 62 334 450q8 11 12 23t4 25v120q0 17-11.5 28.5T840-80H120q-17 0-28.5-11.5" +
+        "T80-120Zm400-551L160-240v80h120l167-234q12-17 33-17t33 17l167 234h120v-80L480-671ZM378-160h204L480-302 378-160Z" +
+        "m135-234 167 234-167-234q-12-17-33-17t-33 17L280-160l167-234q12-17 33-17t33 17Z"
+
+/** Material Symbols Rounded "camping" (filled, weight 400; Apache-2.0), used by [PlaceKind.CampSite] map pins. */
+internal const val CAMPING_FILLED_GLYPH =
+    "M80-120v-120q0-13 4-25t12-23l334-450-46-62q-5-7-7-14.5t-1-15q1-7.5 5-14.5t11-12q14-10 30-8t26 16l32 43 32-43" +
+        "q10-14 26-16t30 8q14 10 16 26t-8 30l-46 62 334 450q8 11 12 23t4 25v120q0 17-11.5 28.5T840-80H120q-17 0-28.5-11.5" +
+        "T80-120Zm249-40h302L480-371 329-160Z"
+
+/** Material Symbols Rounded "valve" (weight 400; Apache-2.0), used by [AppIcons.Valve] for dump stations. */
+internal const val VALVE_GLYPH =
+    "M440-760H320q-17 0-28.5-11.5T280-800q0-17 11.5-28.5T320-840h320q17 0 28.5 11.5T680-800q0 17-11.5 28.5T640-760H520v80" +
+        "q0 17-11.5 28.5T480-640q-17 0-28.5-11.5T440-680v-80ZM160-159v-242q0-17 11.5-28.5T200-441q17 0 28.5 11.5T240-401v1" +
+        "h120v-120h-1q-17 0-28.5-11.5T319-560q0-17 11.5-28.5T359-600h242q17 0 28.5 11.5T641-560q0 17-11.5 28.5T601-520h-1" +
+        "v120h120v-1q0-17 11.5-28.5T760-441q17 0 28.5 11.5T800-401v242q0 17-11.5 28.5T760-119q-17 0-28.5-11.5T720-159v-1" +
+        "H240v1q0 17-11.5 28.5T200-119q-17 0-28.5-11.5T160-159Zm80-81h480v-80H520v-200h-80v200H240v80Zm240 0Z"

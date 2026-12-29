@@ -14,7 +14,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
 import to.pubky.maps.fuel.FuelPriceLookup
 import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.fuel.OsmFuelCandidate
@@ -28,8 +30,13 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.ChargerStatusLookup
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.OpeningLine
+import to.pubky.maps.place.OpeningSchedule
+import to.pubky.maps.place.OpeningStatus
 import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.isFuelStation
+import to.pubky.maps.place.title
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteProgress
@@ -37,9 +44,11 @@ import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.cumulativeMeters
 import to.pubky.maps.routing.distanceToSegmentMeters
 import to.pubky.maps.routing.metersBetween
+import to.pubky.maps.routing.routeProgress
 import to.pubky.maps.ui.AppIcons
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Maximum distance ahead along the remaining route searched for along-route stops (30 km). */
@@ -51,9 +60,18 @@ internal const val CORRIDOR_RADIUS_METERS = 2_500.0
 /** Fallback perpendicular distance when no match falls inside [CORRIDOR_RADIUS_METERS]. */
 internal const val MAX_CORRIDOR_RADIUS_METERS = 5_000.0
 
+/** Maximum perpendicular distance for a confirmed zero-detour stop to read `"On route"`. */
+internal const val ON_ROUTE_MAX_DETOUR_METERS = 50.0
+
+/** Maximum routing detour time (in seconds) for a stop to read `"On route"`. */
+internal const val ON_ROUTE_MAX_DETOUR_SECONDS = 30.0
+
+/** Distance strictly behind the remaining route start past which a candidate is ignored. */
+internal const val BEHIND_START_TOLERANCE_METERS = 20.0
+
 private const val CORRIDOR_SAMPLES = 10
-private const val MAX_ALONG_RESULTS = 12
-internal const val MAX_DETOUR_CANDIDATES = 6
+internal const val MAX_ALONG_RESULTS = 8
+internal const val MAX_DETOUR_CANDIDATES = 8
 private const val METERS_PER_DEGREE_LAT = 111_000.0
 internal const val DETOUR_STEP_METERS = 300.0
 private const val NARROW_BAND_RADIUS_METERS = 300
@@ -94,7 +112,7 @@ enum class AlongRouteTile(
     val tags: List<OsmTag>,
     val allowsUnnamed: Boolean = false,
 ) {
-    Fuel("Fuel", "fuel", listOf(OsmTag("amenity", "fuel"))),
+    Fuel("Fuel", "fuel", listOf(OsmTag("amenity", "fuel")), allowsUnnamed = true),
     Charging("Charging", "charging", listOf(OsmTag("amenity", "charging_station")), allowsUnnamed = true),
     Food("Food", "food", listOf(OsmTag("amenity", "restaurant"), OsmTag("amenity", "fast_food"))),
     Coffee("Coffee", "coffee", listOf(OsmTag("amenity", "cafe"))),
@@ -133,7 +151,19 @@ data class AlongRoutePlace(
     val alongMeters: Double,
     val detourSeconds: Double? = null,
     val fuelPrices: FuelStationPrices? = null,
-)
+) {
+    /**
+     * True only when this stop is past the route start, within [ON_ROUTE_MAX_DETOUR_METERS] of the
+     * line, and confirmed by routing to add under [ON_ROUTE_MAX_DETOUR_SECONDS] (ruling out opposite
+     * motorway carriageways and unconfirmed straight-line guesses).
+     */
+    val isOnRoute: Boolean
+        get() =
+            detourSeconds != null &&
+                detourSeconds < ON_ROUTE_MAX_DETOUR_SECONDS &&
+                detourMeters < ON_ROUTE_MAX_DETOUR_METERS &&
+                alongMeters > 0.0
+}
 
 /** Current state of the along-route stop search opened during guidance. */
 data class AlongRouteState(
@@ -143,11 +173,22 @@ data class AlongRouteState(
     val loading: Boolean = false,
     val computingDetours: Boolean = false,
     val results: List<AlongRoutePlace> = emptyList(),
+    val selectedUri: String? = null,
+    val searchId: Int = 0,
     val unreachable: Boolean = false,
+    val hiddenTooShortCount: Int = 0,
     val sortByCheapest: Boolean = false,
     val availableFuelGrades: List<FuelGrade> = emptyList(),
     val activeFuelGrade: FuelGrade? = null,
-)
+) {
+    /** True when the user has picked a category tile or submitted a query (results sheet active). */
+    val showingResults: Boolean
+        get() = open && (activeTile != null || query.isNotEmpty())
+
+    /** Currently selected along-route station when [selectedUri] matches one of [results]. */
+    val selectedPlace: AlongRoutePlace?
+        get() = selectedUri?.let { uri -> results.firstOrNull { it.result.place.uri == uri } }
+}
 
 /**
  * Sources needed to search along a guided route's corridor (online Overpass/Pinakes/Photon plus
@@ -162,6 +203,7 @@ class AlongRouteSearch(
     val fuelPrices: FuelPriceLookup? = null,
     val chargerStatus: ChargerStatusLookup? = null,
     val io: CoroutineDispatcher = Dispatchers.IO,
+    val vehicleLengthMeters: () -> Double? = { null },
 )
 
 /**
@@ -180,6 +222,9 @@ class AlongRouteController(
     private var job: Job? = null
     private var detourJob: Job? = null
     private var allCorridorHits: List<AlongRoutePlace> = emptyList()
+    private var allUnfilteredHits: List<AlongRoutePlace> = emptyList()
+    private var activeCategory: SearchCategory? = null
+    private var nextSearchId = 0
 
     fun open() {
         job?.cancel()
@@ -187,6 +232,8 @@ class AlongRouteController(
         detourJob?.cancel()
         detourJob = null
         allCorridorHits = emptyList()
+        allUnfilteredHits = emptyList()
+        activeCategory = null
         _state.value = AlongRouteState(open = true)
     }
 
@@ -196,6 +243,8 @@ class AlongRouteController(
         detourJob?.cancel()
         detourJob = null
         allCorridorHits = emptyList()
+        allUnfilteredHits = emptyList()
+        activeCategory = null
         _state.value = AlongRouteState()
     }
 
@@ -205,7 +254,46 @@ class AlongRouteController(
         detourJob?.cancel()
         detourJob = null
         allCorridorHits = emptyList()
+        allUnfilteredHits = emptyList()
+        activeCategory = null
         _state.value = AlongRouteState(open = true)
+    }
+
+    /** Selects a station by [uri] for preview/confirmation, or clears selection when null. */
+    fun selectPlace(uri: String?) {
+        val current = _state.value
+        if (!current.showingResults) return
+        val resolved = uri?.takeIf { target -> current.results.any { it.result.place.uri == target } }
+        if (resolved != current.selectedUri) {
+            _state.value = current.copy(selectedUri = resolved)
+        }
+    }
+
+    /** Re-evaluates active corridor results against the updated My vehicle length setting. */
+    fun onVehicleChanged() {
+        val current = _state.value
+        val category = activeCategory
+        if (!current.open || current.loading || category == null || !category.hidesTooShortForVehicle() || allUnfilteredHits.isEmpty()) {
+            return
+        }
+        val vehicleLength = sources.vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
+        val (tooShort, fitting) =
+            if (vehicleLength != null) {
+                allUnfilteredHits.partition { it.result.tooShortForVehicle(vehicleLength) }
+            } else {
+                emptyList<AlongRoutePlace>() to allUnfilteredHits
+            }
+        val reordered = orderCorridorResults(fitting, current.sortByCheapest, current.activeFuelGrade).take(MAX_ALONG_RESULTS)
+        if (reordered == current.results && tooShort.size == current.hiddenTooShortCount) return
+        allCorridorHits = fitting
+        val keptSelection = current.selectedUri?.takeIf { target -> reordered.any { it.result.place.uri == target } }
+        _state.value =
+            current.copy(
+                results = reordered,
+                selectedUri = keptSelection,
+                hiddenTooShortCount = tooShort.size,
+            )
+        if (job?.isActive != true) refreshMissingDetours(reordered)
     }
 
     /** Toggles sorting along-route fuel results by cheapest price for the active fuel grade. */
@@ -215,8 +303,15 @@ class AlongRouteController(
         val nextCheapest = !current.sortByCheapest
         val grade = current.activeFuelGrade ?: current.availableFuelGrades.first()
         val reordered = orderCorridorResults(allCorridorHits, nextCheapest, grade).take(MAX_ALONG_RESULTS)
-        _state.value = current.copy(sortByCheapest = nextCheapest, activeFuelGrade = grade, results = reordered)
-        refreshMissingDetours(reordered)
+        val keptSelection = current.selectedUri?.takeIf { target -> reordered.any { it.result.place.uri == target } }
+        _state.value =
+            current.copy(
+                sortByCheapest = nextCheapest,
+                activeFuelGrade = grade,
+                results = reordered,
+                selectedUri = keptSelection,
+            )
+        if (job?.isActive != true) refreshMissingDetours(reordered)
     }
 
     /** Selects which fuel grade to highlight and compare prices for along the route. */
@@ -224,8 +319,9 @@ class AlongRouteController(
         val current = _state.value
         if (grade !in current.availableFuelGrades) return
         val reordered = orderCorridorResults(allCorridorHits, current.sortByCheapest, grade).take(MAX_ALONG_RESULTS)
-        _state.value = current.copy(activeFuelGrade = grade, results = reordered)
-        if (current.sortByCheapest) refreshMissingDetours(reordered)
+        val keptSelection = current.selectedUri?.takeIf { target -> reordered.any { it.result.place.uri == target } }
+        _state.value = current.copy(activeFuelGrade = grade, results = reordered, selectedUri = keptSelection)
+        if (current.sortByCheapest && job?.isActive != true) refreshMissingDetours(reordered)
     }
 
     private fun refreshMissingDetours(shown: List<AlongRoutePlace>) {
@@ -233,7 +329,7 @@ class AlongRouteController(
         detourJob = null
         val needs = shown.take(MAX_DETOUR_CANDIDATES).filter { it.detourSeconds == null && it.result.place.point != null }
         if (needs.isEmpty()) return
-        val activeQuery = _state.value.query
+        val activeSearchId = _state.value.searchId
         detourJob =
             scope.launch {
                 val points = needs.mapNotNull { it.result.place.point }
@@ -252,49 +348,68 @@ class AlongRouteController(
                         }.toMap()
                 if (detourByUri.isEmpty()) return@launch
                 val cur = _state.value
-                if (!cur.open || cur.query != activeQuery || allCorridorHits.isEmpty()) return@launch
+                if (!cur.open || cur.searchId != activeSearchId || allCorridorHits.isEmpty()) return@launch
+                allUnfilteredHits =
+                    allUnfilteredHits.map { item ->
+                        val sec = detourByUri[item.result.place.uri]
+                        if (sec != null) item.copy(detourSeconds = sec) else item
+                    }
                 allCorridorHits =
                     allCorridorHits.map { item ->
                         val sec = detourByUri[item.result.place.uri]
                         if (sec != null) item.copy(detourSeconds = sec) else item
                     }
                 val updated = orderCorridorResults(allCorridorHits, cur.sortByCheapest, cur.activeFuelGrade).take(MAX_ALONG_RESULTS)
-                _state.value = cur.copy(results = updated)
+                val keptSelection = cur.selectedUri?.takeIf { target -> updated.any { it.result.place.uri == target } }
+                _state.value = cur.copy(results = updated, selectedUri = keptSelection)
             }
     }
 
     fun pickTile(
         tile: AlongRouteTile,
         directions: Directions,
+        preserveFuelFilter: Boolean = false,
     ) {
-        runSearch(query = tile.label, tile = tile, directions = directions)
+        runSearch(query = tile.label, tile = tile, directions = directions, preserveFuelFilter = preserveFuelFilter)
     }
 
     fun searchText(
         text: String,
         directions: Directions,
+        preserveFuelFilter: Boolean = false,
     ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
             backToTiles()
             return
         }
-        runSearch(query = trimmed, tile = null, directions = directions)
+        runSearch(query = trimmed, tile = null, directions = directions, preserveFuelFilter = preserveFuelFilter)
     }
 
     private fun runSearch(
         query: String,
         tile: AlongRouteTile?,
         directions: Directions,
+        preserveFuelFilter: Boolean = false,
     ) {
         val route = (directions.status as? RouteStatus.Found)?.route
+        // Before guidance's first fix there is no progress yet: work it out once from the position,
+        // so the corridor starts where the driver is on the road and not at the route's first point.
+        val position = directions.position
+        val progress =
+            directions.progress
+                ?: if (route != null && position != null && route.points.size >= 2) routeProgress(route, position) else null
         val ahead =
             if (route != null) {
-                routePointsAhead(route, directions.progress, directions.position)
+                routePointsAhead(route, progress, position)
             } else {
-                listOfNotNull(directions.position, directions.place)
+                listOfNotNull(position, directions.place)
             }
         if (ahead.isEmpty()) return
+        val startHeading = routeStartHeading(route, progress)
+        val priorState = _state.value
+        val preservedCheapest = preserveFuelFilter && priorState.sortByCheapest
+        val preservedGrade = if (preserveFuelFilter) priorState.activeFuelGrade else null
         val bands = corridorBands(ahead)
         val box = corridorBox(ahead, CORRIDOR_RADIUS_METERS)
         val centre = ahead.first()
@@ -307,6 +422,7 @@ class AlongRouteController(
         job?.cancel()
         detourJob?.cancel()
         detourJob = null
+        val searchId = ++nextSearchId
         _state.value =
             AlongRouteState(
                 open = true,
@@ -315,7 +431,11 @@ class AlongRouteController(
                 loading = true,
                 computingDetours = false,
                 results = emptyList(),
+                selectedUri = null,
+                searchId = searchId,
                 unreachable = false,
+                sortByCheapest = preservedCheapest,
+                activeFuelGrade = preservedGrade,
             )
         job =
             scope.launch {
@@ -384,15 +504,32 @@ class AlongRouteController(
                 val pinakes = fetched.pinakes.pinakesItemsOrEmpty()
                 val offlineAll = fetched.overpass.valueOrEmpty() + fetched.offline.orEmpty()
                 val kept = sources.hours.readDetails(photon.map { it.osm } + pinakes.map { it.osm } + offlineAll.map { it.osm })
-                // "Overnight" leaves out the car parks that do not say motorhomes may park there.
-                val mergedOffline = if (category == null) offlineAll else offlineAll.admittedBy(category, kept.facts)
+                val mergedFactsByOsm = mergeFactsByOsm(kept.facts, offlineAll)
+                // "Overnight" leaves out the car parks that do not say motorhomes may park there,
+                // as well as refused campsites and Pinakes/Photon elements lacking required facts.
+                val mergedOffline = if (category == null) offlineAll else offlineAll.admittedBy(category, mergedFactsByOsm)
+                val mergedPhoton = if (category == null) photon else photon.photonAdmittedBy(category, mergedFactsByOsm)
+                val mergedPinakes = if (category == null) pinakes else pinakes.pinakesAdmittedBy(category, mergedFactsByOsm)
                 val merged =
                     SearchRanking.merge(
-                        photon = photon,
-                        pinakes = pinakes,
+                        photon = mergedPhoton,
+                        pinakes = mergedPinakes,
                         offline = mergedOffline,
                     )
                 val withFacts = merged.map { it.withFacts(kept.facts, kept.hours, kept.askedPlugs) }
+                val requiredFiltered =
+                    if (category == null || category.requiredFacts.isEmpty()) {
+                        withFacts
+                    } else {
+                        withFacts.filter { row ->
+                            row.place.facts.matchesRequiredFacts(category.requiredFacts) ||
+                                (
+                                    row.place.osm
+                                        ?.let(mergedFactsByOsm::get)
+                                        ?.matchesRequiredFacts(category.requiredFacts) == true
+                                )
+                        }
+                    }
                 val hasCharging =
                     tile == AlongRouteTile.Charging ||
                         category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
@@ -406,23 +543,23 @@ class AlongRouteController(
                     if (chargerIndex != null) {
                         withContext(sources.io) {
                             attachChargerStatus(
-                                rows = withFacts,
+                                rows = requiredFiltered,
                                 index = chargerIndex,
                                 viewBox = null,
                                 appendUnmatched = false,
                             )
                         }
                     } else {
-                        withFacts
+                        requiredFiltered
                     }
                 val fuelAnswer = fuelTask?.await()
                 val fuelCountries = fuelAnswer?.countries.orEmpty()
-                val (availableGrades, activeGrade, corridorHits) =
+                val (availableGrades, activeGrade, unfilteredHits) =
                     if (fuelCountries.isNotEmpty()) {
                         withContext(sources.io) {
                             val withFuel = attachCorridorFuelPrices(withLiveStatus, fuelCountries, ahead)
                             val grades = availableFuelGrades(withFuel.mapNotNull { it.fuelPrices })
-                            val active =
+                            val defaultGrade =
                                 preferredFuelGradeForQuery(
                                     query,
                                     grades,
@@ -433,18 +570,33 @@ class AlongRouteController(
                                             ?.toSet()
                                             .orEmpty(),
                                 )
-                            val hits = rankCorridorCandidates(withFuel, ahead).map { it.copy(fuelPrices = it.result.fuelPrices) }
+                            val active = preservedGrade?.takeIf { it in grades } ?: defaultGrade
+                            val hits =
+                                rankCorridorCandidates(withFuel, ahead, startHeading).map { it.copy(fuelPrices = it.result.fuelPrices) }
                             Triple(grades, active, hits)
                         }
                     } else {
-                        val hits = rankCorridorCandidates(withLiveStatus, ahead).map { it.copy(fuelPrices = it.result.fuelPrices) }
+                        val hits =
+                            rankCorridorCandidates(withLiveStatus, ahead, startHeading).map {
+                                it.copy(fuelPrices = it.result.fuelPrices)
+                            }
                         Triple(emptyList(), null, hits)
+                    }
+                activeCategory = category
+                allUnfilteredHits = unfilteredHits
+                val vehicleLength = sources.vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
+                val (tooShortHits, corridorHits) =
+                    if (vehicleLength != null && category?.hidesTooShortForVehicle() == true) {
+                        unfilteredHits.partition { it.result.tooShortForVehicle(vehicleLength) }
+                    } else {
+                        emptyList<AlongRoutePlace>() to unfilteredHits
                     }
                 allCorridorHits = corridorHits
                 val queriedOnline = listOfNotNull(fetched.photon, fetched.pinakes, fetched.overpass)
                 val allOnlineDown = queriedOnline.isNotEmpty() && queriedOnline.all { it is SourceAnswer.Unreachable }
-                val initialTop = corridorHits.take(MAX_ALONG_RESULTS)
-                val needsDetours = initialTop.take(MAX_DETOUR_CANDIDATES)
+                val keepCheapest = preservedCheapest && availableGrades.isNotEmpty()
+                val initialTop = orderCorridorResults(corridorHits, keepCheapest, activeGrade).take(MAX_ALONG_RESULTS)
+                val needsDetours = initialTop.take(MAX_DETOUR_CANDIDATES).filter { it.result.place.point != null }
                 _state.value =
                     AlongRouteState(
                         open = true,
@@ -453,7 +605,11 @@ class AlongRouteController(
                         loading = false,
                         computingDetours = needsDetours.isNotEmpty(),
                         results = initialTop,
-                        unreachable = initialTop.isEmpty() && allOnlineDown && fetched.offline.isNullOrEmpty(),
+                        selectedUri = null,
+                        searchId = searchId,
+                        unreachable = unfilteredHits.isEmpty() && allOnlineDown && fetched.offline.isNullOrEmpty(),
+                        hiddenTooShortCount = tooShortHits.size,
+                        sortByCheapest = keepCheapest,
                         availableFuelGrades = availableGrades,
                         activeFuelGrade = activeGrade,
                     )
@@ -472,6 +628,11 @@ class AlongRouteController(
                         .mapIndexedNotNull { index, place ->
                             extraSeconds.getOrNull(index)?.let { place.result.place.uri to it }
                         }.toMap()
+                allUnfilteredHits =
+                    allUnfilteredHits.map { place ->
+                        val sec = detourByUri[place.result.place.uri]
+                        if (sec != null) place.copy(detourSeconds = sec) else place
+                    }
                 allCorridorHits =
                     allCorridorHits.map { place ->
                         val sec = detourByUri[place.result.place.uri]
@@ -479,11 +640,16 @@ class AlongRouteController(
                     }
                 val cur = _state.value
                 val updated = orderCorridorResults(allCorridorHits, cur.sortByCheapest, cur.activeFuelGrade).take(MAX_ALONG_RESULTS)
+                val keptSelection = cur.selectedUri?.takeIf { target -> updated.any { it.result.place.uri == target } }
                 _state.value =
                     cur.copy(
                         computingDetours = false,
                         results = updated,
+                        selectedUri = keptSelection,
                     )
+                if (cur.sortByCheapest != keepCheapest || (cur.sortByCheapest && cur.activeFuelGrade != activeGrade)) {
+                    refreshMissingDetours(updated)
+                }
             }
     }
 
@@ -514,8 +680,27 @@ private fun SearchResult.withHours(hours: Map<OsmId, String>): SearchResult {
 }
 
 /**
+ * Direction of travel along the active route segment of [route] for [progress], or null when
+ * [progress] is unavailable or [route] has fewer than two points.
+ */
+internal fun routeStartHeading(
+    route: Route?,
+    progress: RouteProgress?,
+): Pair<GeoPoint, GeoPoint>? {
+    val pts = route?.points ?: return null
+    if (progress == null || pts.size < 2) return null
+    val seg = progress.segment.coerceIn(0, pts.lastIndex - 1)
+    val a = pts[seg]
+    val b = pts[seg + 1]
+    if (metersBetween(a, b) > 0.0) return a to b
+    val next = pts.drop(seg + 1).firstOrNull { metersBetween(a, it) > 0.0 } ?: return null
+    return a to next
+}
+
+/**
  * Extracts the remaining points of [route] ahead of [progress] / [position] up to [maxMeters],
- * keeping at least two points when available.
+ * starting from [position] projected onto the active [progress] segment when available and keeping
+ * at least two points when available.
  */
 internal fun routePointsAhead(
     route: Route,
@@ -525,11 +710,42 @@ internal fun routePointsAhead(
 ): List<GeoPoint> {
     val pts = route.points
     if (pts.isEmpty()) return emptyList()
-    val startSegment = (progress?.segment ?: 0).coerceIn(0, pts.lastIndex)
     val out = ArrayList<GeoPoint>()
-    out += position ?: pts[startSegment]
+    val nextIndex =
+        if (progress != null && pts.size >= 2) {
+            val seg = progress.segment.coerceIn(0, pts.lastIndex - 1)
+            val segStart = pts[seg]
+            val segEnd = pts[seg + 1]
+            val start =
+                if (position != null) {
+                    val t = distanceToSegmentMeters(position, segStart, segEnd).second
+                    when {
+                        t <= 0.0 -> {
+                            segStart
+                        }
+
+                        t >= 1.0 -> {
+                            segEnd
+                        }
+
+                        else -> {
+                            GeoPoint(
+                                segStart.lat + t * (segEnd.lat - segStart.lat),
+                                segStart.lon + t * (segEnd.lon - segStart.lon),
+                            )
+                        }
+                    }
+                } else {
+                    segStart
+                }
+            out += start
+            if (start == segEnd && seg + 1 < pts.lastIndex) seg + 2 else seg + 1
+        } else {
+            out += position ?: pts[0]
+            1
+        }
     var acc = 0.0
-    for (i in (startSegment + 1)..pts.lastIndex) {
+    for (i in nextIndex..pts.lastIndex) {
         val prev = out.last()
         val next = pts[i]
         val seg = metersBetween(prev, next)
@@ -753,15 +969,132 @@ private fun orderCorridorResults(
     return hits.sortedWith(comparator)
 }
 
-/** Filters [candidates] to the corridor around [ahead] and orders by detour step then distance ahead. */
+private val FALLBACK_FUEL_GRADES =
+    listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol98, FuelGrade.Lpg, FuelGrade.Cng)
+
+/** Best single fuel price entry to display for [item] given the user's [preferredGrade]. */
+internal fun alongRouteFuelEntry(
+    item: AlongRoutePlace,
+    preferredGrade: FuelGrade?,
+): FuelPriceEntry? {
+    val prices = item.fuelPrices ?: item.result.fuelPrices ?: return null
+    return preferredGrade?.let { prices.bestPriceFor(it) }
+        ?: FALLBACK_FUEL_GRADES.firstNotNullOfOrNull { prices.bestPriceFor(it) }
+        ?: prices.orderedPrices().firstOrNull()
+}
+
+/** Single-value detour duration badge (`"+2 min"`), always >= 1 min when detour time is shown. */
+internal fun alongRouteDetourMinutesText(detourSeconds: Double?): String? =
+    detourSeconds?.let { "+${(it / 60.0).roundToInt().coerceAtLeast(1)} min" }
+
+/**
+ * Single value shown inside a station's map pin: fuel price when known (`"€1.679"`), else
+ * `"On route"` / `"+2 min"` once routing detour time is known, else null (icon-only pin).
+ */
+internal fun alongRoutePinLabel(
+    item: AlongRoutePlace,
+    preferredGrade: FuelGrade?,
+): String? {
+    val fuel = alongRouteFuelEntry(item, preferredGrade)
+    if (fuel != null) return fuel.formattedPrice(includeLiterUnit = false)
+    return when {
+        item.isOnRoute -> "On route"
+        item.detourSeconds != null -> alongRouteDetourMinutesText(item.detourSeconds)
+        else -> null
+    }
+}
+
+/** Supporting distance/time line for an along-route stop (`"+2 min · 1.3 km"` or `"On route · 800 m"`). */
+internal fun alongRouteDetourLabel(
+    item: AlongRoutePlace,
+    unit: DistanceUnit,
+): String {
+    if (item.alongMeters < 10.0) {
+        val minText = alongRouteDetourMinutesText(item.detourSeconds)
+        return when {
+            item.isOnRoute -> "On route"
+            minText != null -> minText
+            item.detourMeters >= ON_ROUTE_MAX_DETOUR_METERS -> "${formatDistance(item.detourMeters, unit)} off route"
+            else -> "Nearby"
+        }
+    }
+    val ahead = formatDistance(item.alongMeters, unit)
+    return when {
+        item.isOnRoute -> "On route · $ahead"
+        item.detourSeconds != null -> "${alongRouteDetourMinutesText(item.detourSeconds)} · $ahead"
+        item.detourMeters >= ON_ROUTE_MAX_DETOUR_METERS -> "$ahead · ${formatDistance(item.detourMeters, unit)} off route"
+        else -> ahead
+    }
+}
+
+/** Readable name for an along-route stop, falling back to brand, operator, or category when unnamed. */
+internal fun alongRoutePlaceTitle(result: SearchResult): String {
+    val place = result.place
+    return place.name?.takeIf { it.isNotBlank() }?.let { place.title }
+        ?: place.facts["brand"]?.takeIf { it.isNotBlank() }
+        ?: place.facts["operator"]?.takeIf { it.isNotBlank() }
+        ?: place.category?.takeIf { it.isNotBlank() }
+        ?: result.kind.alongRouteFallbackLabel()
+}
+
+/** Opening status shown on along-route rows only when it matters (`"Closed"` or `"Open 24 hours"`). */
+internal fun alongRouteImportantOpeningText(
+    openingHours: String?,
+    now: PlaceClock?,
+    point: GeoPoint?,
+): OpeningLine? {
+    val schedule = openingHours?.let(OpeningSchedule::parse) ?: return null
+    val local = now?.at(point) ?: return null
+    return when (val status = schedule.status(local)) {
+        is OpeningStatus.Closed -> OpeningLine(open = false, text = "Closed")
+        is OpeningStatus.Open -> if (status.closesAt == null) OpeningLine(open = true, text = "Open 24 hours") else null
+        OpeningStatus.Unknown -> null
+    }
+}
+
+/**
+ * True when [point] sits strictly behind the start of [polyline] (more than
+ * [BEHIND_START_TOLERANCE_METERS] opposite [startHeading], or opposite the first two points of
+ * [polyline] when [startHeading] is null) and is not closer to any forward stretch along [polyline].
+ */
+internal fun isBehindPolylineStart(
+    point: GeoPoint,
+    polyline: List<GeoPoint>,
+    alongMeters: Double = distanceToPolylineMeters(point, polyline).second,
+    startHeading: Pair<GeoPoint, GeoPoint>? = null,
+): Boolean {
+    if (polyline.size < 2) return false
+    if (alongMeters > 0.0) return false
+    val origin = polyline.first()
+    val (dirStart, dirEnd) =
+        if (startHeading != null) {
+            startHeading
+        } else {
+            val next = polyline.drop(1).firstOrNull { metersBetween(origin, it) >= 1.0 } ?: return false
+            origin to next
+        }
+    val scaleLon = cos(origin.lat * PI / 180.0) * METERS_PER_DEGREE_LAT
+    val dxDir = (dirEnd.lon - dirStart.lon) * scaleLon
+    val dyDir = (dirEnd.lat - dirStart.lat) * METERS_PER_DEGREE_LAT
+    val dirLen = hypot(dxDir, dyDir)
+    if (dirLen <= 0.0) return false
+    val dxPt = (point.lon - origin.lon) * scaleLon
+    val dyPt = (point.lat - origin.lat) * METERS_PER_DEGREE_LAT
+    val forwardMeters = (dxPt * dxDir + dyPt * dyDir) / dirLen
+    return forwardMeters < -BEHIND_START_TOLERANCE_METERS
+}
+
+/** Filters [candidates] to the corridor ahead around [ahead] and orders by detour step then distance ahead. */
 internal fun rankCorridorCandidates(
     candidates: List<SearchResult>,
     ahead: List<GeoPoint>,
+    startHeading: Pair<GeoPoint, GeoPoint>? = null,
 ): List<AlongRoutePlace> {
     val measured =
         candidates.mapNotNull { res ->
             val point = res.place.point ?: return@mapNotNull null
             val (perp, along) = distanceToPolylineMeters(point, ahead)
+            if (isBehindPolylineStart(point, ahead, along, startHeading)) return@mapNotNull null
             AlongRoutePlace(res, detourMeters = perp, alongMeters = along)
         }
     val tight = measured.filter { it.detourMeters <= CORRIDOR_RADIUS_METERS }

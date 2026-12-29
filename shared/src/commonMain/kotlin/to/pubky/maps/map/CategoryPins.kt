@@ -42,6 +42,7 @@ import org.maplibre.compose.sources.VectorSource
 import org.maplibre.compose.sources.getBaseSource
 import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.Point
+import to.pubky.maps.links.OsmId
 import to.pubky.maps.search.SearchCategory
 import to.pubky.maps.search.SearchController
 import to.pubky.maps.search.SearchMode
@@ -128,10 +129,12 @@ internal fun categoryUnmarkedIds(
     selected: SearchResult?,
     highlights: List<PoiHighlight>,
     saved: List<SavedEntry>,
+    hiddenOsmIds: Set<OsmId> = emptySet(),
 ): List<Long> =
     (
         pinnedTileIds(results, selected) + highlights.flatMap { it.tileIds } +
-            saved.mapNotNull { osmIdFromUrl(it.place) }.flatMap(::tileIdsOf)
+            saved.mapNotNull { osmIdFromUrl(it.place) }.flatMap(::tileIdsOf) +
+            hiddenOsmIds.flatMap(::tileIdsOf)
     ).distinct()
 
 /**
@@ -303,7 +306,14 @@ fun ListCategoryMarksEffect(
             idle = currentIdle,
             hasPoiSources = if (noPoiSources) false else currentHasPoiSources,
             settled = snapshotFlow { currentState.sourcesSettled && !currentState.marksRead },
-            refresh = snapshotFlow { currentState.results to (currentHasPoiSources == true) }.drop(1).map { },
+            refresh =
+                snapshotFlow {
+                    Triple(
+                        currentState.results,
+                        currentState.hiddenTooShortOsmIds,
+                        currentHasPoiSources == true,
+                    )
+                }.drop(1).map { },
             waitLimit = waitLimit,
             wait = { currentWait(it) },
         ) { currentReadMarks(activeCategory) }

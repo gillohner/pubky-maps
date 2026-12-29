@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -408,6 +409,10 @@ class GuidanceViewsTest {
                         },
                         onSubmitQuery = { q -> tapped += "query:$q" },
                         onPickPlace = { picked -> tapped += "pick:${picked.result.place.title}" },
+                        onSelectPlace = { uri ->
+                            searchState = searchState.copy(selectedUri = uri)
+                            syncSearch()
+                        },
                     )
                 }
         }
@@ -443,19 +448,18 @@ class GuidanceViewsTest {
         for (label in listOf("Fuel", "Charging", "Food", "Coffee", "Toilets", "Parking", "Groceries", "Overnight")) {
             compose.onNodeWithText(label).assertIsDisplayed()
         }
-        // Voice search updates the input box text and Clear icon.
-        searchState = AlongRouteState(open = true, query = "bakery", loading = true)
-        syncSearch()
+        // Typing in the search field shows Clear search.
+        compose.onNodeWithContentDescription("Search or speak along route").performTextInput("bakery")
         compose.onNodeWithText("bakery").assertIsDisplayed()
         compose.onNodeWithContentDescription("Clear search").assertIsDisplayed().performClick()
 
-        // 2nd tap: Coffee tile
+        // 2nd tap: Coffee tile opens results at the bottom, keeping turn banner visible
         compose.onNodeWithText("Coffee").performClick()
-        compose.onNodeWithText("Coffee along route").assertIsDisplayed()
+        compose.onNodeWithText("Coffee").assertIsDisplayed()
         compose.onNodeWithText("Café Odeon").assertIsDisplayed()
-        compose.onNodeWithText("800 m ahead · 210 m off route").assertIsDisplayed()
-        compose.onNodeWithText("+4 min").assertIsDisplayed()
+        compose.onNodeWithText("+4 min · 800 m").assertIsDisplayed()
         compose.onNodeWithText("Café Odeon").performClick()
+        compose.onNodeWithText("Add stop").assertIsDisplayed().performClick()
         assertEquals(listOf("tile:Coffee", "pick:Café Odeon"), tapped)
     }
 
@@ -643,8 +647,8 @@ class GuidanceViewsTest {
             compose.waitForIdle()
             assertEquals(PlaceClock(instant, zurich, 0), latestClock)
             compose.onNodeWithText("NY Espresso").assertIsDisplayed()
-            compose.onNodeWithText("Café · Broadway 1 · Closed · Opens 08:30").assertIsDisplayed()
-            compose.onNodeWithText("Café · Mid Atlantic · Open · Closes 17:00").assertIsDisplayed()
+            compose.onNodeWithText("+1 min · 500 m · Closed").assertIsDisplayed()
+            compose.onNodeWithText("+2 min · 700 m").assertIsDisplayed()
 
             // Switch system default zone while keeping instant unchanged: only zonesVersion triggers recomposition
             // and AlongRouteResultRow's remember key must invalidate on PlaceClock changes.
@@ -652,7 +656,7 @@ class GuidanceViewsTest {
             zonesVersion.value = 1
             compose.waitForIdle()
             assertEquals(PlaceClock(instant, newYork, 1), latestClock)
-            compose.onNodeWithText("Café · Mid Atlantic · Closed · Opens 08:30").assertIsDisplayed()
+            compose.onNodeWithText("+2 min · 700 m · Closed").assertIsDisplayed()
         } finally {
             java.util.TimeZone.setDefault(savedDefault)
         }
@@ -720,6 +724,348 @@ class GuidanceViewsTest {
         compose.waitForIdle()
         assertEquals("08:00" to listOf("07:30", "08:00"), planned)
         assertEquals("08:00", guidedArrival)
+    }
+
+    @Test
+    fun alongRouteResultsReplaceGuidanceBarKeepTurnBannerAndDropClutter() {
+        val cafe =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                uri = "osm:node/99",
+                                name = "Café Odeon",
+                                point = GeoPoint(47.3720, 8.5450),
+                                osm = OsmId(OsmType.Node, 99),
+                                source = PlaceSource.Photon,
+                                category = "Café",
+                                address = "Limmatquai 2",
+                            ),
+                        kind = PlaceKind.Cafe,
+                    ),
+                // Opposite carriageway of a motorway: 20 m perpendicular, +4 min driving detour.
+                detourMeters = 20.0,
+                alongMeters = 800.0,
+                detourSeconds = 240.0,
+            )
+        val searchUi =
+            GuidanceSearchUi(
+                state =
+                    AlongRouteState(
+                        open = true,
+                        query = "Coffee",
+                        activeTile = AlongRouteTile.Coffee,
+                        results = listOf(cafe),
+                    ),
+                onClose = {},
+                onBackToTiles = {},
+                onPickTile = {},
+                onSubmitQuery = {},
+                onPickPlace = {},
+            )
+        guiding(GuidanceFixtures.ui(alongRouteSearch = searchUi))
+        // Turn banner stays visible at the top; GuidanceBar's End is replaced by the bottom sheet.
+        compose.onNodeWithText("Turn left onto Rudolf-Brun-Brücke.").assertIsDisplayed()
+        compose.onNodeWithText("End").assertDoesNotExist()
+        // Search box stays on the tiles page, not in the results sheet.
+        compose.onNodeWithContentDescription("Search or speak along route").assertDoesNotExist()
+        // Row shows clean 2-line info without category word, address, or false 'On route'.
+        compose.onNodeWithText("Café Odeon").assertIsDisplayed()
+        compose.onNodeWithText("+4 min · 800 m").assertIsDisplayed()
+        compose.onNodeWithText("Café · Limmatquai 2").assertDoesNotExist()
+        compose.onNodeWithText("On route", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-notnight-mdpi")
+    fun landscapeResultsBottomSheetDoesNotOverlapTurnBanner() {
+        val searchUi =
+            GuidanceSearchUi(
+                state =
+                    AlongRouteState(
+                        open = true,
+                        query = "Fuel",
+                        activeTile = AlongRouteTile.Fuel,
+                        results =
+                            listOf(
+                                AlongRoutePlace(
+                                    result =
+                                        SearchResult(
+                                            place = PlaceRef("osm:node/301", "Eni Station", GeoPoint(45.464, 9.190), null, PlaceSource.Map),
+                                            kind = PlaceKind.Fuel,
+                                        ),
+                                    detourMeters = 100.0,
+                                    alongMeters = 800.0,
+                                    detourSeconds = 120.0,
+                                ),
+                            ),
+                        selectedUri = "osm:node/301",
+                    ),
+                onClose = {},
+                onBackToTiles = {},
+                onPickTile = {},
+                onSubmitQuery = {},
+                onPickPlace = {},
+            )
+        guiding(GuidanceFixtures.ui(alongRouteSearch = searchUi))
+        val banner = compose.onNodeWithText("Turn left onto Rudolf-Brun-Brücke.").getUnclippedBoundsInRoot()
+        val addButton = compose.onNodeWithText("Add stop").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("banner bottom=${banner.bottom} overlaps addButton top=${addButton.top}", banner.bottom <= addButton.top)
+    }
+
+    @Test
+    fun unnamedStationAndEmptyOfflineStatesRenderCleanly() {
+        val unnamed =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place = PlaceRef("osm:node/888", name = null, GeoPoint(47.372, 8.545), null, PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                    ),
+                detourMeters = 10.0,
+                alongMeters = 450.0,
+                detourSeconds = 12.0,
+            )
+        var state by mutableStateOf(
+            AlongRouteState(open = true, query = "Fuel", activeTile = AlongRouteTile.Fuel, results = listOf(unnamed)),
+        )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                val credits =
+                    ServerDefaults.lists
+                        .mapStyles(darkTheme = false)
+                        .first()
+                        .attribution
+                MapScreen(
+                    attribution = credits,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    guidance =
+                        GuidanceFixtures.ui(
+                            alongRouteSearch =
+                                GuidanceSearchUi(
+                                    state = state,
+                                    onClose = {},
+                                    onBackToTiles = {},
+                                    onPickTile = {},
+                                    onSubmitQuery = {},
+                                    onPickPlace = {},
+                                ),
+                        ),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Petrol station").assertIsDisplayed()
+        compose.onNodeWithText("On route · 450 m").assertIsDisplayed()
+        compose.onNodeWithText("47.37", substring = true).assertDoesNotExist()
+
+        state = AlongRouteState(open = true, query = "Fuel", activeTile = AlongRouteTile.Fuel, results = emptyList(), unreachable = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Can't reach search right now").assertIsDisplayed()
+
+        state = AlongRouteState(open = true, query = "Fuel", activeTile = AlongRouteTile.Fuel, results = emptyList(), unreachable = false)
+        compose.waitForIdle()
+        compose.onNodeWithText("Nothing found along your route").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-notnight-mdpi")
+    fun landscapeLargeFontEightResultsAndBackNavigationStepFromPickedToListToTilesToClose() {
+        val fuelStations =
+            (1..8).map { i ->
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place = PlaceRef("osm:node/$i", "Station $i", GeoPoint(45.46 + i * 0.002, 9.19), null, PlaceSource.Map),
+                            kind = PlaceKind.Fuel,
+                        ),
+                    detourMeters = i * 40.0,
+                    alongMeters = i * 500.0,
+                    detourSeconds = i * 60.0,
+                )
+            }
+        val events = mutableListOf<String>()
+        var searchState by mutableStateOf(
+            AlongRouteState(
+                open = true,
+                query = "Fuel",
+                activeTile = AlongRouteTile.Fuel,
+                results = fuelStations,
+                selectedUri = "osm:node/2",
+            ),
+        )
+        compose.setContent {
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides
+                    androidx.compose.ui.unit
+                        .Density(baseDensity.density, fontScale = 2f),
+            ) {
+                PubkyMapsTheme(darkTheme = false) {
+                    val credits =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution
+                    MapScreen(
+                        attribution = credits,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenYou = {},
+                        guidance =
+                            GuidanceFixtures.ui(
+                                alongRouteSearch =
+                                    if (!searchState.open) {
+                                        null
+                                    } else {
+                                        GuidanceSearchUi(
+                                            state = searchState,
+                                            onClose = {
+                                                events += "close"
+                                                searchState = AlongRouteState(open = false)
+                                            },
+                                            onBackToTiles = {
+                                                events += "tiles"
+                                                searchState = AlongRouteState(open = true)
+                                            },
+                                            onPickTile = {},
+                                            onSubmitQuery = {},
+                                            onPickPlace = {},
+                                            onSelectPlace = { uri ->
+                                                events += "select:${uri ?: "none"}"
+                                                searchState = searchState.copy(selectedUri = uri)
+                                            },
+                                        )
+                                    },
+                            ),
+                    ) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        val banner = compose.onNodeWithText("Turn left onto Rudolf-Brun-Brücke.").getUnclippedBoundsInRoot()
+        val backBounds = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+        assertTrue("banner bottom=${banner.bottom} overlaps sheet back top=${backBounds.top}", banner.bottom <= backBounds.top)
+
+        // Step 1: Back from picked station returns to the results list.
+        compose.onNodeWithText("Add stop").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("select:none"), events)
+
+        // Step 2: Back from results list returns to tiles; Close from tiles exits search.
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Add a stop along your route").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("select:none", "tiles", "close"), events)
+    }
+
+    @Test
+    fun rerankingAfterDetoursKeepsTopRowUnclippedAtTopOfList() {
+        val rowA =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place = PlaceRef("osm:node/1", "First Reranked", GeoPoint(45.46, 9.19), null, PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                    ),
+                detourMeters = 200.0,
+                alongMeters = 800.0,
+                detourSeconds = 60.0,
+            )
+        val rowB =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place = PlaceRef("osm:node/2", "Initially Closest", GeoPoint(45.47, 9.20), null, PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                    ),
+                detourMeters = 40.0,
+                alongMeters = 1_500.0,
+                detourSeconds = 240.0,
+            )
+        val rowC =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place = PlaceRef("osm:node/3", "Third Stop", GeoPoint(45.48, 9.21), null, PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                    ),
+                detourMeters = 300.0,
+                alongMeters = 2_200.0,
+                detourSeconds = 300.0,
+            )
+        val rowD =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place = PlaceRef("osm:node/4", "Fourth Stop", GeoPoint(45.49, 9.22), null, PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                    ),
+                detourMeters = 400.0,
+                alongMeters = 2_800.0,
+                detourSeconds = 360.0,
+            )
+        var state by mutableStateOf(
+            AlongRouteState(
+                open = true,
+                query = "Fuel",
+                activeTile = AlongRouteTile.Fuel,
+                computingDetours = true,
+                results =
+                    listOf(
+                        rowB.copy(detourSeconds = null),
+                        rowC.copy(detourSeconds = null),
+                        rowD.copy(detourSeconds = null),
+                        rowA.copy(detourSeconds = null),
+                    ),
+            ),
+        )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    guidance =
+                        GuidanceFixtures.ui(
+                            alongRouteSearch =
+                                GuidanceSearchUi(
+                                    state = state,
+                                    onClose = {},
+                                    onBackToTiles = {},
+                                    onPickTile = {},
+                                    onSubmitQuery = {},
+                                    onPickPlace = {},
+                                ),
+                        ),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        // Re-order when detours arrive: rowA moves to index 0 ahead of rowB.
+        state = state.copy(computingDetours = false, results = listOf(rowA, rowB, rowC, rowD))
+        compose.waitForIdle()
+
+        val headerBounds = compose.onNodeWithText("Fuel").getUnclippedBoundsInRoot()
+        val topRowBounds = compose.onNodeWithText("First Reranked").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(
+            "top row clipped above header: headerBottom=${headerBounds.bottom} vs rowTop=${topRowBounds.top}",
+            topRowBounds.top >= headerBounds.bottom,
+        )
     }
 }
 

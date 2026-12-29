@@ -176,7 +176,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
    actions), motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
-   station and grey water / chemical toilet support, max length and seasonal opening), and trail difficulty (`sac_scale`), trail visibility and surface when the
+   station and grey water / chemical toilet support, max length and seasonal opening; overnight
+   and camping searches compare single or all-numeric `maxlength` in metric (`m`) or imperial (`ft`/`'`/`"`) against **Settings → My vehicle** length, leaving mixed `none`/`unlimited`/`default` or unparseable parts in), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
    `contact:website` or from Overture, unless the page's own card is already that website), Pinakes
    reads it on demand (`GET /v1/resources/by-uri`, else `POST /v1/resolve` on servers listing
@@ -370,7 +371,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`: per-country official fuel prices, station matching, and freshness checks.
 - `place/FollowedPlaces.kt`: bounded direct homeserver fallback for followed users' public Tags and Posts.
 - `place/Wikipedia.kt`: Wikipedia introductions and Wikivoyage travel guides in the phone's language (else English).
-- `place/MangroveReviews.kt`, `net/ImageLoading.kt`: read-only open reviews from Mangrove (`mangrove.reviews`) and same-origin redirect enforcement for review photos.
+- `place/MangroveReviews.kt`, `net/ImageLoading.kt`: read-only open reviews from Mangrove (`mangrove.reviews`), same-origin redirect enforcement for review photos, and `photoLink` hop validation for card images, website preview images and street-level photos.
 - `ui/MapSheet.kt`, `ui/SheetStops.kt`: the sheet, its stops and its rules; `ui/SidePanel.kt`: the
   panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.

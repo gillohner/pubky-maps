@@ -90,6 +90,8 @@ import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.formatStepDistanceIn
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.MapButton
+import to.pubky.maps.net.AllowedPhotoOriginKey
+import to.pubky.maps.net.PublicPhotoRedirectsKey
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapColors
@@ -323,7 +325,11 @@ private fun Panorama(
     var failed by remember(photo.id) { mutableStateOf(false) }
     if (failed) return Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { StageText("The photo could not be loaded.") }
     val top = (stageHeightPx - turnPx / 2) / 2
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Ltr,
+        LocalPublicPhotoRedirects provides true,
+        LocalAllowedPhotoOrigin provides photo.sourceOrigin,
+    ) {
         Box(Modifier.fillMaxSize()) {
             LocalRemoteImage.current(
                 photo.photoUrl,
@@ -354,28 +360,33 @@ private fun FlatPhoto(
 ) {
     var thumbnailFailed by remember(photo.id) { mutableStateOf(false) }
     var photoFailed by remember(photo.id) { mutableStateOf(photo.photoUrl == photo.thumbnailUrl) }
-    val image = LocalRemoteImage.current
-    Box(
-        Modifier.fillMaxSize().graphicsLayer {
-            scaleX = zoom
-            scaleY = zoom
-        },
-        contentAlignment = Alignment.Center,
+    CompositionLocalProvider(
+        LocalPublicPhotoRedirects provides true,
+        LocalAllowedPhotoOrigin provides photo.sourceOrigin,
     ) {
-        if (thumbnailFailed && photoFailed) {
-            StageText("The photo could not be loaded.")
-            return@Box
+        val image = LocalRemoteImage.current
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                scaleX = zoom
+                scaleY = zoom
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (thumbnailFailed && photoFailed) {
+                StageText("The photo could not be loaded.")
+                return@Box
+            }
+            if (!thumbnailFailed) {
+                image(
+                    photo.thumbnailUrl,
+                    null,
+                    Modifier.matchParentSize(),
+                    false,
+                    ContentScale.Fit,
+                ) { thumbnailFailed = true }
+            }
+            if (!photoFailed) image(photo.photoUrl, null, Modifier.matchParentSize(), false, ContentScale.Fit) { photoFailed = true }
         }
-        if (!thumbnailFailed) {
-            image(
-                photo.thumbnailUrl,
-                null,
-                Modifier.matchParentSize(),
-                false,
-                ContentScale.Fit,
-            ) { thumbnailFailed = true }
-        }
-        if (!photoFailed) image(photo.photoUrl, null, Modifier.matchParentSize(), false, ContentScale.Fit) { photoFailed = true }
     }
 }
 
@@ -749,16 +760,28 @@ private fun StageText(
 }
 
 /**
- * Hands a picture's address to the image loader ahead of a step, so the step finds it loaded. The
- * app uses Coil's loader (the one [LocalRemoteImage] draws with); tests provide their own.
+ * Hands a photo to the image loader ahead of a step, so the step finds it loaded. The app uses
+ * Coil's loader (the one [LocalRemoteImage] draws with); tests provide their own.
  */
 val LocalImagePreload =
-    staticCompositionLocalOf<@Composable () -> (String) -> Unit> {
+    staticCompositionLocalOf<@Composable () -> (StreetPhoto) -> Unit> {
         {
             val context = LocalPlatformContext.current
             remember(context) {
                 val loader = SingletonImageLoader.get(context)
-                val preload: (String) -> Unit = { url -> loader.enqueue(ImageRequest.Builder(context).data(url).build()) }
+                val preload: (StreetPhoto) -> Unit = { photo ->
+                    loader.enqueue(
+                        ImageRequest
+                            .Builder(context)
+                            .data(photo.photoUrl)
+                            .apply {
+                                extras.set(PublicPhotoRedirectsKey, true)
+                                photo.sourceOrigin?.let { origin ->
+                                    extras.set(AllowedPhotoOriginKey, origin)
+                                }
+                            }.build(),
+                    )
+                }
                 preload
             }
         }

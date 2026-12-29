@@ -606,7 +606,7 @@ fun MapRoute(
     )
     val onCollectionPinSelect = remember { mutableStateOf<(CollectionMapPlace) -> Unit>({}) }
     val onTransitStopSelect = remember { mutableStateOf<(TransitVectorStop) -> Unit>({}) }
-    var clusterTarget by remember { mutableStateOf<Position?>(null) }
+    var clusterTarget by remember { mutableStateOf<ClusterTap?>(null) }
     val poiTiles = remember { PoiTiles() }
     val scope = rememberCoroutineScope()
     val recents =
@@ -688,7 +688,9 @@ fun MapRoute(
     fun openTapped(place: PlaceRef) {
         if (pickingArea) return
         if (guiding) {
-            if (!transitGuiding && place.point != null) guidedTappedPlace = place
+            if (!transitGuiding && place.point != null && !ui.alongRouteOpenState.value) {
+                guidedTappedPlace = place
+            }
             return
         }
         openMapPlace(place)
@@ -830,6 +832,7 @@ fun MapRoute(
                     searchPins = searchPins,
                     pinsUnderPage = pinsUnderPage,
                     onClusterTarget = { clusterTarget = it },
+                    alongRoutePins = ui.alongRoutePinsState,
                 ),
         )
     val mapState =
@@ -842,6 +845,7 @@ fun MapRoute(
         }
 
     val moves = rememberCameraMoves(mapState)
+    ClusterImageResolverEffect(mapState)
     // The compass shows while the map is turned or tilted.
     val chrome = rememberMapChromeState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -876,11 +880,12 @@ fun MapRoute(
         onClearTapped = { tapped = null },
         onNewLink = { clearDepartureRunNavigation(ui, places?.departures) },
     )
-    LaunchedEffect(clusterTarget) {
-        val target = clusterTarget ?: return@LaunchedEffect
-        clusterTarget = null
-        moves.step(CameraUpdate(center = target, zoom = mapState.cameraPosition.zoom + 2))
-    }
+    ClusterZoomEffect(
+        mapState = mapState,
+        tap = clusterTarget,
+        onHandled = { clusterTarget = null },
+        moves = moves,
+    )
     // The Pubky places layer asks Pinakes when the camera rests.
     // Held while the page of typed coordinates or a dropped pin is open and the user has not moved the map (see layerMayAsk).
     val layerHeld = remember { mutableStateOf(false) }

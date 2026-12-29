@@ -200,6 +200,7 @@ class StreetPhotosTest {
 
         assertEquals("https://x.test/t.jpg", thumbnail("https://x.test/t.jpg"))
         assertEquals("https://x.test:8443/t.jpg", thumbnail("https://x.test:8443/t.jpg"))
+        assertEquals("https://example.org./t.jpg", thumbnail("https://example.org./t.jpg"))
         for (host in listOf(
             "localhost",
             "LOCALHOST",
@@ -207,6 +208,8 @@ class StreetPhotosTest {
             "a.localhost",
             "router",
             "nas.local",
+            "example.org..",
+            "a..b.com",
             "a.b\u3002localhost",
             "a.b\uFF0Elocalhost",
             "a.b\uFF61localhost",
@@ -226,6 +229,12 @@ class StreetPhotosTest {
         assertNull(thumbnail("http://x.test/t.jpg"))
         // The server of the user's own answers for itself, not for another port of the same phone.
         assertEquals("http://127.0.0.1:18492/t.jpg", thumbnail("http://127.0.0.1:18492/t.jpg", "http://127.0.0.1:18492/"))
+        assertEquals(
+            "http://127.0.0.1:18492",
+            parsePanoramaxSearch("""{"features":[${feature(id, thumb = "http://127.0.0.1:18492/t.jpg")}]}""", "http://127.0.0.1:18492/")
+                .single()
+                .sourceOrigin,
+        )
         assertNull(thumbnail("http://127.0.0.1:9050/t.jpg", "http://127.0.0.1:18492/"))
         // The larger copy is held to the same rule; without it the thumbnail stands in.
         val sd =

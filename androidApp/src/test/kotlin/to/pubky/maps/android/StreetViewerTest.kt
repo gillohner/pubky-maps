@@ -394,7 +394,7 @@ class StreetViewRouteTest {
             PubkyMapsTheme {
                 CompositionLocalProvider(
                     LocalRemoteImage provides { _, _, modifier, _, _, _ -> Box(modifier) },
-                    LocalImagePreload provides { { url: String -> preloaded += url } },
+                    LocalImagePreload provides { { photo: StreetPhoto -> preloaded += photo.photoUrl } },
                 ) {
                     StreetViewRoute(walk, onOpenLink = {}, onBack = {}, minimap = { _, modifier -> Box(modifier) })
                 }

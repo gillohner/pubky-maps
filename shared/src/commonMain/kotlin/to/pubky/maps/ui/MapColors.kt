@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 object MapColors {
     /** Pubky places: the Pubky teal, the seed of the app's colour scheme. */
     val PubkyPlace = Color(0xFF00897B)
+    val PubkyPlaceCluster = Color(0xFF00695C)
     val PubkyPlaceNameLight = Color(0xFF00695C)
     val PubkyPlaceNameDark = Color(0xFF4DB6AC)
 

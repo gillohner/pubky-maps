@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -60,14 +61,17 @@ class GuidanceSearchLargeFontTest {
 
     private fun assertShownWhole(vararg texts: String) {
         texts.forEach { text ->
-            val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
-            val layouts = mutableListOf<TextLayoutResult>()
-            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
-            val layout = layouts.single()
-            assertFalse(
-                "'$text' is cut off",
-                layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized),
-            )
+            val nodes = compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes()
+            assertTrue("'$text' is not displayed", nodes.isNotEmpty())
+            nodes.forEach { node ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+                val layout = layouts.single()
+                assertFalse(
+                    "'$text' is cut off",
+                    layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized),
+                )
+            }
         }
     }
 
@@ -162,11 +166,11 @@ class GuidanceSearchLargeFontTest {
         compose.waitForIdle()
         assertShownWhole(
             "Eni Station",
-            "Diesel €1.679 · Petrol 95 €1.789",
-            "Petrol station · Corso Buenos Aires 14",
-            "+3 min",
+            "€1.679",
+            "+3 min · 850 m",
         )
-        compose.onNodeWithText("850 m ahead · 120 m off route", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Petrol station", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Corso Buenos Aires 14", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
@@ -215,8 +219,8 @@ class GuidanceSearchLargeFontTest {
         compose.onNodeWithContentDescription("Search or speak along route").performTextInput("bakery")
         compose.onNodeWithContentDescription("Search or speak along route").performImeAction()
         assertEquals(listOf("bakery"), submitted)
-        compose.onNodeWithText("bakery along route").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.onNodeWithText("bakery").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
         assertEquals(true, clearedToTiles)
         compose.onNodeWithText("Add a stop along your route").assertIsDisplayed()
         compose.onNodeWithContentDescription("Search or speak along route").performTextInput("coffee")
@@ -379,16 +383,18 @@ class GuidanceSearchLargeFontTest {
             }
         }
         compose.waitForIdle()
-        assertShownWhole("Wohnmobilstellplatz Donaubad", "+12 min")
-        compose.onNodeWithText("850 m ahead · On route", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("1.4 km ahead · 180 m off route", useUnmergedTree = true).assertIsDisplayed()
+        assertShownWhole("Wohnmobilstellplatz Donaubad", "€1.679", "+12 min · 850 m")
+        compose.onNodeWithText("1.4 km · 180 m off route", useUnmergedTree = true).assertIsDisplayed()
 
-        // The search card must not overlap the bottom credits chip or guidance controls at 200% font.
-        val searchSurface = checkNotNull(compose.onNodeWithText("Fuel along route").fetchSemanticsNode().parent)
-        val searchBottom = with(compose.density) { searchSurface.boundsInRoot.bottom.toDp() }
+        // The bottom results sheet stays below the turn banner and credits/controls stay above it at 200% font.
+        val sheetSurface = checkNotNull(compose.onNodeWithText("Fuel").fetchSemanticsNode().parent)
+        val sheetBounds = sheetSurface.boundsInRoot
+        val sheetTop = with(compose.density) { sheetBounds.top.toDp() }
+        val bannerBounds = compose.onNodeWithText("Turn left onto Rudolf-Brun-Brücke.").getUnclippedBoundsInRoot()
         val voiceBounds = compose.onNodeWithContentDescription("Voice guidance").getUnclippedBoundsInRoot()
         val creditsBounds = compose.onNodeWithContentDescription("Map data:", substring = true).getUnclippedBoundsInRoot()
-        assertTrue("searchBottom=$searchBottom overlaps voiceTop=${voiceBounds.top}", searchBottom <= voiceBounds.top)
-        assertTrue("searchBottom=$searchBottom overlaps creditsTop=${creditsBounds.top}", searchBottom <= creditsBounds.top)
+        assertTrue("bannerBottom=${bannerBounds.bottom} overlaps sheetTop=$sheetTop", bannerBounds.bottom <= sheetTop)
+        assertTrue("voiceBottom=${voiceBounds.bottom} overlaps sheetTop=$sheetTop", voiceBounds.bottom <= sheetTop)
+        assertTrue("creditsBottom=${creditsBounds.bottom} overlaps sheetTop=$sheetTop", creditsBounds.bottom <= sheetTop)
     }
 }

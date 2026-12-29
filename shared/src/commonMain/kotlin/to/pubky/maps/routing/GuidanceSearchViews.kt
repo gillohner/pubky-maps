@@ -17,14 +17,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,17 +56,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import to.pubky.maps.fuel.FuelGrade
-import to.pubky.maps.fuel.fuelSummaryText
-import to.pubky.maps.place.OpeningSchedule
-import to.pubky.maps.place.openingLine
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteTile
-import to.pubky.maps.search.formatDistance
+import to.pubky.maps.search.OvernightSummaryLine
+import to.pubky.maps.search.alongRouteDetourLabel
+import to.pubky.maps.search.alongRouteFuelEntry
+import to.pubky.maps.search.alongRouteImportantOpeningText
+import to.pubky.maps.search.alongRoutePlaceTitle
 import to.pubky.maps.search.icon
-import to.pubky.maps.search.rowDetailsSummary
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
@@ -79,31 +82,42 @@ import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.successColor
-import kotlin.math.roundToInt
 
-/** Formats extra detour travel time in minutes (`"+4 min"`), or null when unknown. */
-internal fun detourMinutesLabel(detourSeconds: Double?): String? = detourSeconds?.let { "+${(it / 60.0).roundToInt()} min" }
+/** Default scrollable list height in [AlongRouteResultsSheet], sized for roughly three rows. */
+internal val ALONG_ROUTE_RESULTS_MAX_HEIGHT = 180.dp
+private val ALONG_ROUTE_TILES_MAX_HEIGHT = 360.dp
+private val TILE_ICON_SIZE = 24.sp
 
 /**
- * Along-route stop search shown during guidance: opens on big one-tap category tiles (never
- * auto-focusing a keyboard), with voice or typed search and detour-ordered results along the route ahead.
+ * Along-route stop search shown during guidance: opens on big one-tap category tiles with typed
+ * or voice search, and moves to [AlongRouteResultsSheet] at the bottom once results load.
  */
 @Composable
 fun GuidanceSearchOverlay(
     ui: GuidanceSearchUi,
     modifier: Modifier = Modifier,
 ) {
+    if (ui.state.showingResults) {
+        AlongRouteResultsSheet(ui = ui, modifier = modifier)
+    } else {
+        AlongRouteTilesSheet(ui = ui, modifier = modifier)
+    }
+}
+
+@Composable
+internal fun AlongRouteTilesSheet(
+    ui: GuidanceSearchUi,
+    active: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
     val state = ui.state
-    val showingResults = state.activeTile != null || state.query.isNotEmpty()
     var typed by rememberSaveable { mutableStateOf(state.query) }
     LaunchedEffect(state.query, state.loading) {
         if ((state.loading || state.query.isEmpty()) && state.query != typed) {
             typed = state.query
         }
     }
-    SystemBack {
-        if (showingResults) ui.onBackToTiles() else ui.onClose()
-    }
+    if (active) SystemBack { ui.onClose() }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -111,12 +125,12 @@ fun GuidanceSearchOverlay(
         border = MapSurfaces.edge,
         shadowElevation = Elevation.raised,
     ) {
-        val listMaxHeight = ALONG_ROUTE_MAX_HEIGHT * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
+        val listMaxHeight = ALONG_ROUTE_TILES_MAX_HEIGHT * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
         Column(Modifier.fillMaxWidth().padding(Space.md)) {
             GuidanceSearchBar(
                 typed = typed,
                 onTypedChange = { typed = it },
-                onBack = { if (showingResults) ui.onBackToTiles() else ui.onClose() },
+                onBack = ui.onClose,
                 onClear = {
                     typed = ""
                     ui.onBackToTiles()
@@ -125,83 +139,148 @@ fun GuidanceSearchOverlay(
                 onVoiceSearch = ui.onVoiceSearch,
             )
             Spacer(Modifier.height(Space.sm))
-            if (!showingResults) {
-                Text(
-                    "Add a stop along your route",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = Space.xs).semantics { heading() },
-                )
-                Spacer(Modifier.height(Space.sm))
-                BoxWithConstraints(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .heightIn(max = listMaxHeight)
-                        .verticalScroll(rememberScrollState()),
+            Text(
+                "Add a stop along your route",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = Space.xs).semantics { heading() },
+            )
+            Spacer(Modifier.height(Space.sm))
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(max = listMaxHeight)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                val columns =
+                    when {
+                        maxWidth >= 560.dp -> 4
+                        LocalDensity.current.fontScale >= 1.5f -> 1
+                        else -> 2
+                    }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(Space.sm),
                 ) {
-                    val columns =
-                        when {
-                            maxWidth >= 560.dp -> 4
-                            LocalDensity.current.fontScale >= 1.5f -> 1
-                            else -> 2
-                        }
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(Space.sm),
-                    ) {
-                        for (rowTiles in AlongRouteTile.entries.chunked(columns)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                            ) {
-                                for (tile in rowTiles) {
-                                    AlongRouteCategoryTile(
-                                        tile = tile,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { ui.onPickTile(tile) },
-                                    )
-                                }
-                                repeat(columns - rowTiles.size) {
-                                    Spacer(Modifier.weight(1f))
-                                }
+                    for (rowTiles in AlongRouteTile.entries.chunked(columns)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        ) {
+                            for (tile in rowTiles) {
+                                AlongRouteCategoryTile(
+                                    tile = tile,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { ui.onPickTile(tile) },
+                                )
+                            }
+                            repeat(columns - rowTiles.size) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
                 }
-            } else {
-                Column(Modifier.fillMaxWidth().padding(horizontal = Space.xs)) {
-                    Text(
-                        "${state.query} along route",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.semantics { heading() },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (state.computingDetours) {
-                        Text(
-                            "Checking detour times…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            }
+        }
+    }
+}
+
+/**
+ * Low bottom sheet showing stops found along the route ahead in `GuidanceBar`'s place, or the
+ * selected station's confirmation card with one **Add stop** action. Contains no search field or
+ * category/payment/address clutter so ~3 rows stay scannable beneath the map pins and turn banner.
+ */
+@Composable
+internal fun AlongRouteResultsSheet(
+    ui: GuidanceSearchUi,
+    maxListHeight: Dp = ALONG_ROUTE_RESULTS_MAX_HEIGHT,
+    active: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val state = ui.state
+    val picked = state.selectedPlace
+    val backAction: () -> Unit = { if (picked != null) ui.onSelectPlace(null) else ui.onBackToTiles() }
+    if (active) SystemBack(onBack = backAction)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MapSurfaces.control,
+        border = MapSurfaces.edge,
+        shadowElevation = Elevation.raised,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.sm)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = TouchTarget),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = backAction) {
+                    Icon(AppIcons.ArrowBack, contentDescription = "Back")
                 }
-                if (state.loading) {
-                    Spacer(Modifier.height(Space.sm))
+                val singleFuelGrade = state.availableFuelGrades.singleOrNull()
+                val headerText =
+                    when {
+                        state.query.isBlank() -> "Stops along route"
+                        picked == null && singleFuelGrade != null -> "${state.query} · ${singleFuelGrade.label}"
+                        else -> state.query
+                    }
+                Text(
+                    headerText,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                IconButton(onClick = ui.onClose) {
+                    Icon(AppIcons.Close, contentDescription = "Close")
+                }
+            }
+            when {
+                picked != null -> {
+                    AlongRoutePickedCard(
+                        picked = picked,
+                        preferredFuelGrade = state.activeFuelGrade,
+                        now = ui.now,
+                        onAddStop = { ui.onPickPlace(picked) },
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    )
+                }
+
+                state.loading -> {
+                    Spacer(Modifier.height(Space.xs))
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                } else if (state.results.isEmpty()) {
-                    Spacer(Modifier.height(Space.md))
+                    Spacer(Modifier.height(Space.sm))
+                }
+
+                state.results.isEmpty() -> {
                     Text(
-                        if (state.unreachable) "Can't reach search right now" else "Nothing found along your route",
+                        when {
+                            state.unreachable -> {
+                                "Can't reach search right now"
+                            }
+
+                            state.hiddenTooShortCount > 0 -> {
+                                if (state.hiddenTooShortCount == 1) {
+                                    "1 place along your route is shorter than your vehicle"
+                                } else {
+                                    "${state.hiddenTooShortCount} places along your route are shorter than your vehicle"
+                                }
+                            }
+
+                            else -> {
+                                "Nothing found along your route"
+                            }
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = Space.xs, vertical = Space.sm),
                     )
-                } else {
+                }
+
+                else -> {
                     if (state.availableFuelGrades.isNotEmpty()) {
                         var gradeMenuOpen by remember { mutableStateOf(false) }
-                        Spacer(Modifier.height(Space.xs))
                         LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = Space.xs),
                             contentPadding = PaddingValues(horizontal = Space.xs),
                             horizontalArrangement = Arrangement.spacedBy(Space.sm),
                         ) {
@@ -240,15 +319,124 @@ fun GuidanceSearchOverlay(
                             }
                         }
                     }
-                    Spacer(Modifier.height(Space.sm))
-                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = listMaxHeight)) {
+                    val listState = rememberLazyListState()
+                    val topUri =
+                        state.results
+                            .firstOrNull()
+                            ?.result
+                            ?.place
+                            ?.uri
+                    LaunchedEffect(state.searchId, state.sortByCheapest, state.activeFuelGrade, topUri) {
+                        listState.scrollToItem(0)
+                    }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = maxListHeight),
+                    ) {
                         items(state.results, key = { it.result.place.uri }) { item ->
-                            AlongRouteResultRow(item, ui.now, state.activeFuelGrade) { ui.onPickPlace(item) }
-                            HorizontalDivider()
+                            AlongRouteResultRow(item, ui.now, state.activeFuelGrade) {
+                                ui.onSelectPlace(item.result.place.uri)
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AlongRoutePickedCard(
+    picked: AlongRoutePlace,
+    preferredFuelGrade: FuelGrade?,
+    now: PlaceClock?,
+    onAddStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val place = picked.result.place
+    val unit = currentDistanceUnit
+    val fuelPrices = picked.fuelPrices ?: picked.result.fuelPrices
+    val fuelEntry = alongRouteFuelEntry(picked, preferredFuelGrade)
+    val nowEpochSec = now?.now?.epochSeconds ?: fuelPrices?.meta?.fetchedAt ?: 0L
+    val fuelStale = fuelPrices != null && fuelEntry != null && fuelEntry.isOld(fuelPrices.meta, nowEpochSec)
+    val detourText = alongRouteDetourLabel(picked, unit)
+    val importantOpening =
+        remember(picked.result.openingHours, now, place.point) {
+            alongRouteImportantOpeningText(picked.result.openingHours, now, place.point)
+        }
+    val chargerStatus = picked.result.chargerStatus
+    val nowMillis = now?.now?.toEpochMilliseconds()
+    val statusOld = chargerStatus != null && nowMillis != null && chargerStatus.isOld(nowMillis)
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(horizontal = Space.xs, vertical = Space.xs),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            Icon(
+                picked.result.kind.icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(
+                alongRoutePlaceTitle(picked.result),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (fuelEntry != null) {
+            val priceLine =
+                buildAnnotatedString {
+                    append("${fuelEntry.grade.label} · ")
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        append(fuelEntry.formattedPrice(includeLiterUnit = true))
+                    }
+                    if (fuelStale) {
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) {
+                            append(" (Old)")
+                        }
+                    }
+                }
+            Text(
+                priceLine,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        val statusLine =
+            buildAnnotatedString {
+                append(detourText)
+                if (importantOpening != null) {
+                    append(" · ")
+                    val color = if (importantOpening.open) successColor else MaterialTheme.colorScheme.error
+                    withStyle(SpanStyle(color = color)) { append(importantOpening.text) }
+                }
+                if (chargerStatus != null) {
+                    append(" · ")
+                    val color = if (chargerStatus.hasAvailable) successColor else MaterialTheme.colorScheme.error
+                    withStyle(SpanStyle(color = color)) { append(chargerStatus.availabilitySummaryText()) }
+                    if (statusOld) {
+                        append(" · ")
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Old") }
+                    }
+                }
+            }
+        Text(
+            statusLine,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(Space.xs))
+        Button(
+            onClick = onAddStop,
+            modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
+        ) {
+            Text("Add stop")
         }
     }
 }
@@ -373,53 +561,40 @@ private fun AlongRouteCategoryTile(
 @Composable
 private fun AlongRouteResultRow(
     item: AlongRoutePlace,
-    now: to.pubky.maps.place.PlaceClock?,
+    now: PlaceClock?,
     preferredFuelGrade: FuelGrade? = null,
     onClick: () -> Unit,
 ) {
     val place = item.result.place
-    val schedule = remember(item.result.openingHours) { item.result.openingHours?.let(OpeningSchedule::parse) }
-    val opening =
-        remember(schedule, now, place.point) {
-            schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
-        }
     val unit = currentDistanceUnit
-    val offsetLabel =
-        if (item.detourMeters < 50.0) {
-            "On route"
-        } else {
-            "${formatDistance(item.detourMeters, unit)} off route"
-        }
-    val aheadLabel = "${formatDistance(item.alongMeters, unit)} ahead"
+    val title = remember(item.result) { alongRoutePlaceTitle(item.result) }
     val rowFuelPrices = item.fuelPrices ?: item.result.fuelPrices
+    val fuelEntry = alongRouteFuelEntry(item, preferredFuelGrade)
     val nowEpochSec = now?.now?.epochSeconds ?: rowFuelPrices?.meta?.fetchedAt ?: 0L
-    val fuelSummary =
-        remember(rowFuelPrices, preferredFuelGrade, nowEpochSec) {
-            rowFuelPrices?.let { fuelSummaryText(it, preferredFuelGrade, nowEpochSec) }
+    val fuelStale = rowFuelPrices != null && fuelEntry != null && fuelEntry.isOld(rowFuelPrices.meta, nowEpochSec)
+    val detourText = alongRouteDetourLabel(item, unit)
+    val importantOpening =
+        remember(item.result.openingHours, now, place.point) {
+            alongRouteImportantOpeningText(item.result.openingHours, now, place.point)
         }
-    val includeMissingPlug = place.askedPlugs || place.facts.keys.any { it == "amenity" || it.startsWith("socket:") }
-    val detailText =
-        listOfNotNull(
-            place.category?.takeIf { it.isNotBlank() && it != place.title },
-            item.result.rowDetailsSummary(includeMissingPlug, includeFuels = fuelSummary == null),
-            place.address?.takeIf { it.isNotBlank() },
-        ).joinToString(" · ")
+    val overnightSummary =
+        remember(
+            item.result.isOvernightPlace,
+            item.result.isChargingStation,
+            item.result.isFuelStation,
+            item.result.osmDetails,
+        ) {
+            item.result.overnightSummary()
+        }
     val chargerStatus = item.result.chargerStatus
     val nowMillis = now?.now?.toEpochMilliseconds()
     val statusOld = chargerStatus != null && nowMillis != null && chargerStatus.isOld(nowMillis)
-    val statusTime =
-        if (chargerStatus != null && now != null) {
-            chargerStatus.rowCheckTimeText(place.point, nowMillis, now.phoneZone)
-        } else {
-            null
-        }
-    val badge = detourMinutesLabel(item.detourSeconds)
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = TouchTarget)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = Space.xs, vertical = Space.sm)
+            .padding(horizontal = Space.xs, vertical = Space.xs)
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -434,86 +609,65 @@ private fun AlongRouteResultRow(
             NoteWithAction(
                 note = {
                     Text(
-                        place.title,
+                        title,
                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
                 action =
-                    badge?.let {
+                    fuelEntry?.let { entry ->
                         {
-                            Box(Modifier.padding(start = Space.sm)) {
-                                DetourMinutesBadge(it)
-                            }
+                            val priceText =
+                                buildAnnotatedString {
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                        append(entry.formattedPrice(includeLiterUnit = false))
+                                    }
+                                    if (fuelStale) {
+                                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) {
+                                            append(" (Old)")
+                                        }
+                                    }
+                                }
+                            Text(
+                                priceText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.padding(start = Space.sm),
+                            )
                         }
                     },
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (fuelSummary != null) {
-                Text(
-                    fuelSummary,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            val secondaryLine =
+                buildAnnotatedString {
+                    append(detourText)
+                    if (importantOpening != null) {
+                        append(" · ")
+                        val color = if (importantOpening.open) successColor else MaterialTheme.colorScheme.error
+                        withStyle(SpanStyle(color = color)) { append(importantOpening.text) }
+                    }
+                    if (chargerStatus != null) {
+                        append(" · ")
+                        val color = if (chargerStatus.hasAvailable) successColor else MaterialTheme.colorScheme.error
+                        withStyle(SpanStyle(color = color)) { append(chargerStatus.availabilitySummaryText()) }
+                        if (statusOld) {
+                            append(" · ")
+                            withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Old") }
+                        }
+                    }
+                }
+            if (overnightSummary != null) {
+                OvernightSummaryLine(overnightSummary)
             }
             Text(
-                "$aheadLabel · $offsetLabel",
+                secondaryLine,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (detailText.isNotEmpty() || opening != null || chargerStatus != null) {
-                val line =
-                    buildAnnotatedString {
-                        append(detailText)
-                        if (opening != null) {
-                            if (detailText.isNotEmpty()) append(" · ")
-                            val color = if (opening.open) successColor else MaterialTheme.colorScheme.error
-                            withStyle(SpanStyle(color = color)) { append(opening.text) }
-                        }
-                        if (chargerStatus != null) {
-                            if (detailText.isNotEmpty() || opening != null) append(" · ")
-                            val color = if (chargerStatus.hasAvailable) successColor else MaterialTheme.colorScheme.error
-                            withStyle(SpanStyle(color = color)) { append(chargerStatus.availabilitySummaryText()) }
-                            if (statusOld) {
-                                append(" · ")
-                                withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Old") }
-                            } else if (statusTime != null) {
-                                append(" · ")
-                                append(statusTime)
-                            }
-                        }
-                    }
-                Text(
-                    line,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
-    }
-}
-
-private val ALONG_ROUTE_MAX_HEIGHT = 360.dp
-private val TILE_ICON_SIZE = 24.sp
-
-@Composable
-private fun DetourMinutesBadge(badge: String) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.primaryContainer,
-    ) {
-        Text(
-            badge,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.padding(horizontal = Space.sm, vertical = 2.dp),
-        )
     }
 }
