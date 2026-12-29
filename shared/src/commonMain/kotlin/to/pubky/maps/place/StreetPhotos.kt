@@ -389,9 +389,9 @@ internal fun monthOf(datetime: String): String? {
  * IP address, a name of the local network). What the server at [origin] names on itself is taken as
  * it is: the user may list one of their own.
  */
-private fun photoLink(
+internal fun photoLink(
     href: String,
-    origin: String?,
+    origin: String? = null,
 ): String? {
     val link = httpLink(href) ?: return null
     if (origin != null && originOf(link) == origin) return link
