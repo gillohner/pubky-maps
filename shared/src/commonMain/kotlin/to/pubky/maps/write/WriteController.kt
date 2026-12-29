@@ -36,6 +36,7 @@ import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.serverUrls
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routes.CompletePrivateRoutesScan
 import to.pubky.maps.routes.MAX_SAVED_ROUTES
 import to.pubky.maps.routes.OwnPrivateRoute
 import to.pubky.maps.routes.PrivateRouteCache
@@ -43,6 +44,7 @@ import to.pubky.maps.routes.PrivateRouteDraft
 import to.pubky.maps.routes.PrivateRouteRecord
 import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.clipRouteName
+import to.pubky.maps.routes.privateRouteOwner
 import to.pubky.maps.routes.privateRouteQueuedSummary
 import to.pubky.maps.typed.GONE_TAG
 import to.pubky.maps.typed.STILL_THERE_TAG
@@ -172,6 +174,11 @@ class WriteController(
     /** The pubky whose private `route` posts [privateRoutes] holds: the signed-in user, null when nobody is. */
     val privateRoutesAccount: StateFlow<String?> = mutablePrivateRoutesAccount.asStateFlow()
 
+    private val mutableCompletePrivateRoutesScan = MutableStateFlow<CompletePrivateRoutesScan?>(null)
+
+    /** Latest complete, error-free private-route scan of the current account in this run. */
+    val completePrivateRoutesScan: StateFlow<CompletePrivateRoutesScan?> = mutableCompletePrivateRoutesScan.asStateFlow()
+
     private val mutableAccountSignedOut = MutableStateFlow(false)
 
     /** True only when the controller sees [AccountState.SignedOut] (stays false while loading). */
@@ -239,6 +246,8 @@ class WriteController(
     private var privateRoutesLoading = false
     private var privateRoutesSinceScan: Map<String, PrivateRouteRecord> = emptyMap()
     private var privateRouteDeletesSinceScan: Set<String> = emptySet()
+    private var completePrivateScan: CompletePrivateRoutesScan? = null
+    private var completePrivateScanSeq = 0L
     private var phoneData = PhoneData()
     private var labels: Map<String, String> = emptyMap()
     private var points: Map<String, GeoPoint> = emptyMap()
@@ -742,10 +751,15 @@ class WriteController(
                 privateRoutesSinceScan = emptyMap()
                 privateRouteDeletesSinceScan = emptySet()
                 cachedPrivateRoutes = emptyList()
+                completePrivateScan = null
                 ioOrNull { privateRouteCache?.clear() }
                 publish()
             } else if (viewer != null) {
-                cachedPrivateRoutes = ioOrNull { privateRouteCache?.read() }.orEmpty()
+                val owner = viewer
+                cachedPrivateRoutes =
+                    ioOrNull { privateRouteCache?.read() }
+                        .orEmpty()
+                        .filter { privateRouteOwner(it.uri) == owner }
                 if (cachedPrivateRoutes.isNotEmpty() && !hasStoredPrivateRoutes) {
                     hasStoredPrivateRoutes = true
                     ioOrNull { store.setHasPrivateRoutes(true) }
@@ -1930,6 +1944,8 @@ class WriteController(
             privateRoutesLoading = false
             privateRoutesSinceScan = emptyMap()
             privateRouteDeletesSinceScan = emptySet()
+            cachedPrivateRoutes = emptyList()
+            completePrivateScan = null
             hasStoredPrivateRoutes = false
             coverFetchJob?.cancel()
             coverFetchJob = null
@@ -1984,7 +2000,13 @@ class WriteController(
                 ratings = io { store.ratings() }
                 hasStoredPrivateRoutes = ioOrNull { store.hasPrivateRoutes() } == true
                 cachedPrivateRoutes =
-                    if (privateRoutesEnabled()) ioOrNull { privateRouteCache?.read() }.orEmpty() else emptyList()
+                    if (privateRoutesEnabled()) {
+                        ioOrNull { privateRouteCache?.read() }
+                            .orEmpty()
+                            .filter { privateRouteOwner(it.uri) == user }
+                    } else {
+                        emptyList()
+                    }
                 if (!hasStoredPrivateRoutes && (cachedPrivateRoutes.isNotEmpty() || queue.any { it.op is WriteOp.SavePrivateRoute })) {
                     hasStoredPrivateRoutes = true
                     ioOrNull { store.setHasPrivateRoutes(true) }
@@ -2027,6 +2049,8 @@ class WriteController(
             io { files.deleteAllBut(emptySet()) }
             ioOrNull { covers.clearAccountCovers() }
             ioOrNull { privateRouteCache?.clear() }
+            cachedPrivateRoutes = emptyList()
+            completePrivateScan = null
             hasStoredPrivateRoutes = false
         }
         mutablePrivateRoutesAccount.value = viewer
@@ -2724,6 +2748,13 @@ class WriteController(
             }
             ioOrNull { privateRouteCache?.replace(merged) }
             cachedPrivateRoutes = merged
+            if (scan.complete && scan.unreadable == 0) {
+                val owner = viewer
+                if (owner != null) {
+                    completePrivateScanSeq++
+                    completePrivateScan = CompletePrivateRoutesScan(account = owner, seq = completePrivateScanSeq)
+                }
+            }
             publish()
         }
     }
@@ -3052,11 +3083,20 @@ class WriteController(
 
     private fun publish() {
         mutableWaiting.value = if (accountKnown) viewer != null && queue.isNotEmpty() else null
+        val activePrivate = accountKnown && viewer != null && privateRoutesEnabled()
         mutablePrivateRoutes.value =
-            if (accountKnown && viewer != null && privateRoutesEnabled()) {
+            if (activePrivate) {
                 projectPrivateRoutes(cachedPrivateRoutes, queue)
             } else {
                 emptyList()
+            }
+        mutableCompletePrivateRoutesScan.value =
+            if (activePrivate) {
+                completePrivateScan
+                    ?.takeIf { it.account == viewer }
+                    ?.copy(waitingRouteIds = waitingPrivateRouteIds(queue))
+            } else {
+                null
             }
         mutablePrivateRoutesHidden.value =
             accountKnown &&
@@ -3237,6 +3277,22 @@ private fun privateRouteIdFromPath(path: String): String {
     val parts = path.trimEnd('/').split('/')
     return parts.getOrNull(parts.lastIndex - 1).orEmpty()
 }
+
+private fun waitingPrivateRouteIds(queue: List<QueuedOp>): Set<String> =
+    queue.mapNotNullTo(HashSet()) { (_, op) ->
+        when (op) {
+            is WriteOp.SavePrivateRoute -> privateRouteIdFromPath(op.path)
+            is WriteOp.RenamePrivateRoute -> privateRouteIdFromUri(op.uri)
+            is WriteOp.DeletePrivateRoute -> privateRouteIdFromUri(op.uri)
+            else -> null
+        }
+    }
+
+private fun privateRouteIdFromUri(uri: String): String? =
+    uri
+        .trimEnd('/')
+        .substringAfterLast('/')
+        .takeIf { it.isNotEmpty() }
 
 private fun privateRouteEditIdFromPath(path: String): String {
     val file = path.substringAfterLast('/')

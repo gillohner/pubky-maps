@@ -344,24 +344,14 @@ fun RenameSavedRoutePage(
 }
 
 /**
- * Shows [message] (with Undo when it has one) and runs its Undo when tapped; once a notice with
- * Undo goes away without it (timed out, replaced, or the screen left), runs [SavedRouteMessage.expired].
+ * Shows [message] (with Undo when it has one) and runs its Undo when tapped.
  */
 suspend fun SnackbarHostState.showSavedRouteMessage(message: SavedRouteMessage) {
-    var undone = false
-    try {
-        val result =
-            showSnackbar(
-                message = message.text,
-                actionLabel = message.undo?.let { "Undo" },
-                duration = SnackbarDuration.Short,
-            )
-        val undo = message.undo
-        if (result == SnackbarResult.ActionPerformed && undo != null) {
-            undone = true
-            undo()
-        }
-    } finally {
-        if (!undone) message.expired?.invoke()
-    }
+    val result =
+        showSnackbar(
+            message = message.text,
+            actionLabel = message.undo?.let { "Undo" },
+            duration = SnackbarDuration.Short,
+        )
+    if (result == SnackbarResult.ActionPerformed) message.undo?.invoke()
 }

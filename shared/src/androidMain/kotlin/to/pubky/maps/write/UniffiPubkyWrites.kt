@@ -201,6 +201,8 @@ class UniffiPubkyWrites(
             PrivateRouteScanResult(
                 routes = scan.routes.map { it.toRecord() },
                 unchangedIds = scan.unchangedIds.toSet(),
+                unreadable = scan.unreadable.toInt(),
+                complete = scan.complete,
             )
         }
 

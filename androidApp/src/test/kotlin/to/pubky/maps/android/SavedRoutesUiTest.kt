@@ -251,29 +251,28 @@ class SavedRoutesUiTest {
     }
 
     @Test
-    fun anUndoNoticeThatGoesAwayWithoutUndoRunsItsExpiredOnce() {
+    fun undoNoticeRunsUndoOnceAndSecondMessageReplacesFirst() {
         val messages = MutableSharedFlow<SavedRouteMessage>(extraBufferCapacity = 2)
-        var undone = 0
-        var expired = 0
+        val undone = mutableListOf<String>()
         compose.setContent {
             PubkyMapsTheme {
-                SavedRoutesScreen(routes = listOf(samplePlanned), onBack = {}, onOpen = {}, onRename = {
-                    _,
-                    _,
-                    ->
-                }, onDelete = {}, messages = messages)
+                SavedRoutesScreen(
+                    routes = listOf(samplePlanned),
+                    onBack = {},
+                    onOpen = {},
+                    onRename = { _, _ -> },
+                    onDelete = {},
+                    messages = messages,
+                )
             }
         }
-        messages.tryEmit(SavedRouteMessage("Removed “A”", expired = { expired++ }) { undone++ })
-        compose.onNodeWithText("Undo").assertIsDisplayed()
-        compose.mainClock.advanceTimeBy(15_000L)
-        compose.waitForIdle()
-        assertEquals(0 to 1, undone to expired)
-
-        messages.tryEmit(SavedRouteMessage("Removed “B”", expired = { expired++ }) { undone++ })
+        messages.tryEmit(SavedRouteMessage("Removed “A”") { undone += "A" })
+        compose.onNodeWithText("Removed “A”").assertIsDisplayed()
+        messages.tryEmit(SavedRouteMessage("Removed “B”") { undone += "B" })
+        compose.onNodeWithText("Removed “B”").assertIsDisplayed()
         compose.onNodeWithText("Undo").performClick()
         compose.waitForIdle()
-        assertEquals("Undo tapped: the original is not deleted", 1 to 1, undone to expired)
+        assertEquals(listOf("B"), undone)
     }
 
     @Test

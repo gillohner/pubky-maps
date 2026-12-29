@@ -833,12 +833,12 @@ pub(crate) async fn scan_typed_posts<F: TypedPostFolder>(
     limit: u32,
 ) -> Result<TypedPostScan, CoreError> {
     let limit = limit.clamp(1, MAX_TYPED_POSTS) as usize;
-    let maps_ids = list_post_ids(&folder, TYPED_POSTS_DIR, limit).await?;
+    let (maps_ids, _) = list_post_ids(&folder, TYPED_POSTS_DIR, limit).await?;
     let (mut posts, unreadable) =
         read_folder_posts(&folder, PostFolder::Maps, author, &maps_ids, limit).await?;
 
     let social_limit = MAX_SOCIAL_SCAN_FOLDERS.max(limit);
-    let social_ids = list_post_ids(&folder, SOCIAL_POSTS_DIR, social_limit).await?;
+    let (social_ids, _) = list_post_ids(&folder, SOCIAL_POSTS_DIR, social_limit).await?;
     let (ratings, _) =
         read_folder_posts(&folder, PostFolder::Social, author, &social_ids, limit).await?;
     posts.extend(ratings);
@@ -852,7 +852,7 @@ async fn list_post_ids<F: TypedPostFolder>(
     folder: &F,
     dir: &str,
     limit: usize,
-) -> Result<Vec<String>, CoreError> {
+) -> Result<(Vec<String>, bool), CoreError> {
     let mut ids = Vec::new();
     let mut options = ListOptions {
         cursor: None,
@@ -860,23 +860,26 @@ async fn list_post_ids<F: TypedPostFolder>(
         reverse: true,
         shallow: true,
     };
-    loop {
+    let complete = loop {
         let page = match folder.list(dir, &options).await {
             Ok(page) => page,
-            Err(CoreError::NotFound { .. }) => break,
+            Err(CoreError::NotFound { .. }) => break true,
             Err(other) => return Err(other),
         };
         if page.entries.is_empty() {
-            break;
+            break true;
         }
         ids.extend(page.entries.iter().filter_map(|e| folder_id(dir, &e.path)));
-        if ids.len() >= limit || page.next_cursor.is_none() {
-            break;
+        if ids.len() > limit {
+            ids.truncate(limit);
+            break false;
+        }
+        if page.next_cursor.is_none() {
+            break true;
         }
         options.cursor = page.next_cursor;
-    }
-    ids.truncate(limit);
-    Ok(ids)
+    };
+    Ok((ids, complete))
 }
 
 async fn read_folder_posts<F: TypedPostFolder>(
@@ -1234,22 +1237,12 @@ impl PubkyMapsCore {
                 reverse: false,
                 shallow: false,
             };
-            loop {
-                let page =
-                    match crate::core::list_own_dir(storage.clone(), dir.clone(), options.clone())
-                        .await
-                    {
-                        Ok(page) => page,
-                        Err(CoreError::NotFound { .. }) => return Ok(()),
-                        Err(other) => return Err(other),
-                    };
-                if page.entries.is_empty() {
-                    return Ok(());
-                }
-                for entry in page.entries {
-                    crate::core::delete_idempotent_owned(storage.clone(), entry.path).await?;
-                }
-            }
+            delete_dir_entries(
+                || crate::core::list_own_dir(storage.clone(), dir.clone(), options.clone()),
+                |path| crate::core::delete_idempotent_owned(storage.clone(), path),
+                &id,
+            )
+            .await
         })
         .await
     }
@@ -1394,12 +1387,14 @@ pub struct PrivateRoute {
 }
 
 /// The user's private routes, newest first, route IDs whose newest `edit_id` already matched
-/// the phone's cache, and how many `/priv/maps/v1/posts/` folders held no readable route.
+/// the phone's cache, how many `/priv/maps/v1/posts/` folders held no readable route, and whether
+/// the listing reached the end without hitting `limit`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PrivateRouteScan {
     pub routes: Vec<PrivateRoute>,
     pub unchanged_ids: Vec<String>,
     pub unreadable: u32,
+    pub complete: bool,
 }
 
 /// Encodes `(lat, lon)` points into a 5-decimal Google Encoded Polyline for `route.line`.
@@ -1615,10 +1610,11 @@ pub(crate) async fn scan_private_routes<F: TypedPostFolder>(
     known_edit_ids: &HashMap<String, String>,
 ) -> Result<PrivateRouteScan, CoreError> {
     let limit = limit.clamp(1, MAX_PRIVATE_ROUTES) as usize;
-    let ids = list_post_ids(&folder, PRIVATE_ROUTES_DIR, limit).await?;
+    let (ids, list_complete) = list_post_ids(&folder, PRIVATE_ROUTES_DIR, limit).await?;
     let mut routes = Vec::new();
     let mut unchanged_ids = Vec::new();
     let mut unreadable = 0;
+    let mut processed = 0usize;
     for chunk in ids.chunks(PARALLEL_READS) {
         let mut reads = tokio::task::JoinSet::new();
         for (index, id) in chunk.iter().enumerate() {
@@ -1640,17 +1636,20 @@ pub(crate) async fn scan_private_routes<F: TypedPostFolder>(
         }
         done.sort_by_key(|(index, _)| *index);
         for (_, read) in done {
+            processed += 1;
             match read? {
                 ScannedPrivateRoute::Loaded(route) => routes.push(*route),
                 ScannedPrivateRoute::Unchanged(id) => unchanged_ids.push(id),
                 ScannedPrivateRoute::Unreadable => unreadable += 1,
             }
             if routes.len() + unchanged_ids.len() >= limit {
+                let complete = list_complete && processed == ids.len() && unreadable == 0;
                 routes.sort_by(|a, b| b.id.cmp(&a.id));
                 return Ok(PrivateRouteScan {
                     routes,
                     unchanged_ids,
                     unreadable,
+                    complete,
                 });
             }
         }
@@ -1660,6 +1659,7 @@ pub(crate) async fn scan_private_routes<F: TypedPostFolder>(
         routes,
         unchanged_ids,
         unreadable,
+        complete: list_complete,
     })
 }
 

@@ -1079,6 +1079,7 @@ async fn scan_private_routes_reads_newest_versions_and_counts_unreadable() {
     let scan = scan_private_routes(fake.clone(), AUTHOR, 10, &HashMap::new())
         .await
         .unwrap();
+    assert!(scan.complete);
     assert_eq!(scan.unreadable, 1);
     assert_eq!(scan.routes.len(), 2);
     assert!(scan.unchanged_ids.is_empty());
@@ -1087,6 +1088,22 @@ async fn scan_private_routes_reads_newest_versions_and_counts_unreadable() {
     assert_eq!(scan.routes[0].recorded, Some(true));
     assert_eq!(scan.routes[1].name, "Old town walk");
     assert_eq!(fake.take_reads().len(), 3);
+
+    // A listing capped by `limit` marks `complete = false` (while exact match marks `complete = true`).
+    let capped = scan_private_routes(fake.clone(), AUTHOR, 2, &HashMap::new())
+        .await
+        .unwrap();
+    assert!(!capped.complete);
+    assert_eq!(
+        capped.routes.len() + capped.unchanged_ids.len() + capped.unreadable as usize,
+        2
+    );
+
+    let exact = scan_private_routes(fake.clone(), AUTHOR, 3, &HashMap::new())
+        .await
+        .unwrap();
+    assert!(exact.complete);
+    let _ = fake.take_reads();
 
     // Passing known edit_ids skips reading unchanged version files while reading changed ones.
     let known: HashMap<String, String> = scan

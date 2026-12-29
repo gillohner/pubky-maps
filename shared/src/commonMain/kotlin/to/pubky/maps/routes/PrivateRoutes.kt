@@ -109,6 +109,16 @@ data class OwnPrivateRoute(
     val pending: Boolean = false,
 )
 
+/**
+ * Marks a complete, error-free homeserver scan of [account]'s private routes in this run, along
+ * with the route IDs held by any waiting outbox write.
+ */
+data class CompletePrivateRoutesScan(
+    val account: String,
+    val seq: Long,
+    val waitingRouteIds: Set<String> = emptySet(),
+)
+
 /** Persistence for the signed-in user's cached private `route` posts in the no-backup folder (calls touch disk). */
 interface PrivateRouteCache {
     fun read(): List<PrivateRouteRecord>

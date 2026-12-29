@@ -5,7 +5,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -54,6 +53,7 @@ import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.PhotoAttachmentInput
 import to.pubky.maps.write.PrivateRouteScanResult
 import to.pubky.maps.write.PubkyWrites
+import to.pubky.maps.write.QueuedOp
 import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteOp
@@ -69,7 +69,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -329,6 +328,7 @@ class PrivateRoutesTest {
                     privateRoutes =
                         object : PrivateRoutesBridge {
                             override val routes: StateFlow<List<OwnPrivateRoute>> = emptyRemote
+                            override val account: StateFlow<String?> = MutableStateFlow(me)
 
                             override fun canSavePrivate(): Boolean = allowPrivate
 
@@ -663,6 +663,7 @@ class PrivateRoutesTest {
                     privateRoutes =
                         object : PrivateRoutesBridge {
                             override val routes: StateFlow<List<OwnPrivateRoute>> = remoteFlow
+                            override val account: StateFlow<String?> = MutableStateFlow(me)
 
                             override fun canSavePrivate(): Boolean = true
 
@@ -922,25 +923,26 @@ class PrivateRoutesTest {
             runCurrent()
             assertEquals(rawGpx, openedElsewhere)
 
-            // Delete sets the original aside; Undo gives the same bytes to the route it queues, with its hash.
+            // Delete leaves the original GPX untouched; Undo copies it to the new route's id, with its hash.
             val delMsg = async { savedController.screenMessages.first() }
             savedController.delete(restoredRow.id)
             runCurrent()
             assertTrue(fakeWrites.stored.isEmpty())
-            assertNull(phoneStore.readOriginalGpx(me, routeId))
-            assertEquals(rawGpx, phoneStore.readOriginalGpx(me, routeId, removed = true))
+            assertEquals(rawGpx, phoneStore.readOriginalGpx(me, routeId))
             assertNotNull(delMsg.await().undo).invoke()
             runCurrent()
             val afterUndo =
                 savedController.state.value.routes
                     .single()
+            val undoneId = afterUndo.id.removePrefix(PRIVATE_ROUTE_ID_PREFIX)
+            assertTrue(undoneId != routeId)
             assertEquals(1, fakeWrites.stored.size)
             assertEquals(openTrack.gpxHash, afterUndo.gpxHash)
             var openedAfterUndo: String? = null
             savedController.open(afterUndo.id) { _, text -> openedAfterUndo = text }
             runCurrent()
             assertEquals(rawGpx, openedAfterUndo)
-            assertNull(phoneStore.readOriginalGpx(me, routeId, removed = true))
+            assertEquals(rawGpx, phoneStore.readOriginalGpx(me, undoneId))
             assertTrue(
                 savedController.screenMessages
                     .first()
@@ -948,22 +950,23 @@ class PrivateRoutesTest {
                     .startsWith("Kept"),
             )
 
-            // Once Undo has run out, the set-aside original is deleted.
-            val secondDelete = async { savedController.screenMessages.first() }
-            savedController.delete(afterUndo.id)
+            // A later run's complete homeserver read removes the old deleted route's original while keeping active ones.
+            val restarted = makeController(phoneStore)
+            restarted.load()
             runCurrent()
-            val undoneId = afterUndo.id.removePrefix(PRIVATE_ROUTE_ID_PREFIX)
-            assertNotNull(phoneStore.readOriginalGpx(me, undoneId, removed = true))
-            assertNotNull(secondDelete.await().expired).invoke()
+            restarted.refreshPrivate()
             runCurrent()
-            assertNull(phoneStore.readOriginalGpx(me, undoneId, removed = true))
+            assertNull(phoneStore.readOriginalGpx(me, routeId))
+            assertEquals(rawGpx, phoneStore.readOriginalGpx(me, undoneId))
 
-            // Keep it again, then sign out: no original is left on the phone.
-            savedController.toggleSaveTrack(openTrack) { rawGpx }
+            // Keep another track, then sign out: no original is left on the phone.
+            restarted.delete(afterUndo.id)
+            runCurrent()
+            restarted.toggleSaveTrack(openTrack) { rawGpx }
             runCurrent()
             assertEquals(
                 Kept.Private,
-                savedController.state.value.routes
+                restarted.state.value.routes
                     .single()
                     .kept,
             )
@@ -1030,6 +1033,7 @@ class PrivateRoutesTest {
                     privateRoutes =
                         object : PrivateRoutesBridge {
                             override val routes: StateFlow<List<OwnPrivateRoute>> = remoteFlow
+                            override val account: StateFlow<String?> = MutableStateFlow(me)
 
                             override fun canSavePrivate(): Boolean = true
 
@@ -1250,7 +1254,7 @@ class PrivateRoutesTest {
                 firstDraft,
                 gpxHash = "hash-first",
                 keepOriginal = { account, routeId ->
-                    originalStore.saveOriginal(account, routeId, OriginalGpx(gpxHash = "hash-first", canTrimEnds = true), "<gpx/>")
+                    originalStore.saveOriginal(account, routeId, HIKE_GPX)
                     true
                 },
             ) { queuedSummary = it }
@@ -1265,7 +1269,7 @@ class PrivateRoutesTest {
                 writes.privateRoutes.value
                     .first { it.record.draft.name == "First" }
                     .record
-            assertEquals("<gpx/>", originalStore.readOriginalGpx(me, firstRec.id))
+            assertEquals(HIKE_GPX, originalStore.readOriginalGpx(me, firstRec.id))
 
             // Deleting 1 of 2 offline then turning Experimental off preserves hasPrivateRoutes.
             accountState.value =
@@ -1314,11 +1318,15 @@ class PrivateRoutesTest {
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val signedOutFlow = MutableStateFlow(false)
+            val accountFlow = MutableStateFlow<String?>(me)
             val routesFlow = MutableStateFlow<List<OwnPrivateRoute>>(emptyList())
             val store = InMemoryRoutesStore()
-            store.saveOriginal(me, "r1", OriginalGpx(gpxHash = "stale-hash", waypointsCount = 7), "<gpx/>")
-            store.saveOriginal(me, "r2", OriginalGpx(gpxHash = "other-hash"), "<gpx/>")
-            store.removeOriginal(me, "r2")
+            val wptsXml = (1..7).joinToString("") { """<wpt lat="47.37$it" lon="8.54"><name>W$it</name></wpt>""" }
+            val sevenWptGpx =
+                "<gpx version=\"1.1\">$wptsXml<trk><name>Probe</name><trkseg>" +
+                    "<trkpt lat=\"47.3700\" lon=\"8.5400\"/><trkpt lat=\"47.3800\" lon=\"8.5500\"/>" +
+                    "</trkseg></trk></gpx>"
+            store.saveOriginal(me, "r1", sevenWptGpx)
 
             val controller =
                 SavedRoutesController(
@@ -1330,6 +1338,7 @@ class PrivateRoutesTest {
                         object : PrivateRoutesBridge {
                             override val routes: StateFlow<List<OwnPrivateRoute>> = routesFlow
                             override val signedOut: StateFlow<Boolean> = signedOutFlow
+                            override val account: StateFlow<String?> = accountFlow
 
                             override fun canSavePrivate(): Boolean = false
 
@@ -1356,9 +1365,13 @@ class PrivateRoutesTest {
                 )
             controller.load()
             runCurrent()
+            accountFlow.value = null
             signedOutFlow.value = true
             runCurrent()
-            assertTrue(store.originals.isEmpty() && store.removedOriginals.isEmpty())
+            assertTrue(store.originals.isEmpty())
+            signedOutFlow.value = false
+            accountFlow.value = me
+            runCurrent()
             val matching =
                 PrivateRouteRecord(
                     uri = "pubky://$me/priv/maps/v1/posts/r1",
@@ -1454,18 +1467,23 @@ class PrivateRoutesTest {
             assertEquals(1, store.originals.size)
             assertEquals(1, fakeWrites.stored.size)
 
-            // An original that cannot be set aside keeps the route: never a route gone with its file left behind.
+            // Delete touches no file even when original storage is failing; Undo refuses when original cannot be copied.
             store.failOriginals = true
-            val refused = async { controller.screenMessages.first() }
-            controller.delete(
+            val routeId =
                 controller.state.value.routes
                     .single()
-                    .id,
-            )
+                    .id
+            val delMsg = async { controller.screenMessages.first() }
+            controller.delete(routeId)
             runCurrent()
-            assertEquals(SavedRoutesController.DELETE_FAILED, refused.await().text)
-            assertEquals(1, fakeWrites.stored.size)
-            assertEquals(1, controller.state.value.routes.size)
+            val deleted = delMsg.await()
+            assertTrue(deleted.text.startsWith("Removed"))
+            assertEquals(1, store.originals.size)
+            assertNotNull(deleted.undo).invoke()
+            runCurrent()
+            assertEquals(SavedRoutesController.SAVE_FAILED, controller.screenMessages.first().text)
+            assertTrue(fakeWrites.stored.isEmpty())
+            assertEquals(1, store.originals.size)
         }
 
     @Test
@@ -1521,6 +1539,7 @@ class PrivateRoutesTest {
                     privateRoutes =
                         object : PrivateRoutesBridge {
                             override val routes: StateFlow<List<OwnPrivateRoute>> = remoteFlow
+                            override val account: StateFlow<String?> = MutableStateFlow(me)
 
                             override fun canSavePrivate(): Boolean = true
 
@@ -1612,6 +1631,829 @@ class PrivateRoutesTest {
         assertNull(privateRouteOwner("https://example.com/r1"))
     }
 
+    @Test
+    fun deleteTwiceQuicklyUndoOpenPreservesOriginalBytes() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fs = FakeFileSystem()
+            val store = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            val fakeWrites = FakePrivateRouteWrites(me)
+            val accountState = MutableStateFlow(signedInAs(me))
+            val writes = privateWriteController(fakeWrites, accountState, dispatcher)
+            val controller = privateSavedRoutes(store, writes, accountState, dispatcher)
+            controller.load()
+            runCurrent()
+
+            val messages = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { controller.screenMessages.collect { messages += it } }
+
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            val row =
+                controller.state.value.routes
+                    .single()
+
+            // Delete tapped twice before WriteController emits the updated list.
+            controller.delete(row.id)
+            controller.delete(row.id)
+            runCurrent()
+
+            assertEquals(1, messages.size, "second tap while delete is pending must not emit a second Undo notice")
+            assertTrue(
+                controller.state.value.routes
+                    .isEmpty(),
+            )
+            // Simulate SnackbarHostState collectLatest behaviour if a second message had arrived, then tap Undo.
+            assertNotNull(messages.last().undo).invoke()
+            runCurrent()
+
+            val restored =
+                controller.state.value.routes
+                    .single()
+            var reopened: String? = null
+            controller.open(restored.id) { _, gpxText -> reopened = gpxText }
+            runCurrent()
+            assertEquals(HIKE_GPX, reopened)
+        }
+
+    @Test
+    fun undoWithPrivateSavingOffAndFailingPhoneStoreKeepsOriginal() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fs = FakeFileSystem()
+            val cache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() })
+            val store = FailingPhoneSaveStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            val fakeWrites = FakePrivateRouteWrites(me)
+            var typedPostsOn = true
+            val accountState = MutableStateFlow(signedInAs(me))
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = MemoryWriteStore(),
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+            val controller =
+                SavedRoutesController(
+                    store = store,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                    privateRoutes =
+                        writeControllerPrivateRoutesBridge(
+                            writes = { writes },
+                            accountState = { accountState.value },
+                            settings = { AppSettings(typedPosts = typedPostsOn) },
+                        ),
+                )
+            controller.load()
+            runCurrent()
+
+            val messages = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { controller.screenMessages.collect { messages += it } }
+
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            val row =
+                controller.state.value.routes
+                    .single()
+            val oldRouteId = row.id.removePrefix(PRIVATE_ROUTE_ID_PREFIX)
+
+            controller.delete(row.id)
+            runCurrent()
+            val undo = assertNotNull(messages.last().undo)
+
+            // Switch Experimental off and fail the phone save during Undo.
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            store.failPhoneSave = true
+            undo.invoke()
+            runCurrent()
+
+            assertEquals(SavedRoutesController.SAVE_FAILED, messages.last().text)
+            assertEquals(
+                HIKE_GPX,
+                store.readOriginalGpx(me, oldRouteId),
+                "the original GPX must stay readable when Undo's phone save fails",
+            )
+
+            // Retrying Undo once the phone store succeeds restores the exact original GPX to phone storage.
+            store.failPhoneSave = false
+            undo.invoke()
+            runCurrent()
+            val phoneRow =
+                controller.state.value.routes
+                    .single()
+            var reopened: String? = null
+            controller.open(phoneRow.id) { _, text -> reopened = text }
+            runCurrent()
+            assertEquals(HIKE_GPX, reopened)
+        }
+
+    @Test
+    fun undoWhoseSaveCannotBeQueuedKeepsOriginalForSecondTry() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fs = FakeFileSystem()
+            val store = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            val writeStore =
+                object : MemoryWriteStore() {
+                    var failNextEnqueue = false
+
+                    override fun enqueue(op: WriteOp): QueuedOp {
+                        if (failNextEnqueue) error("outbox full")
+                        return super.enqueue(op)
+                    }
+                }
+            val fakeWrites = FakePrivateRouteWrites(me)
+            val accountState = MutableStateFlow(signedInAs(me))
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() }),
+                    privateRoutesEnabled = { true },
+                )
+            val controller = privateSavedRoutes(store, writes, accountState, dispatcher)
+            controller.load()
+            runCurrent()
+
+            val messages = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { controller.screenMessages.collect { messages += it } }
+
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            val row =
+                controller.state.value.routes
+                    .single()
+            val oldRouteId = row.id.removePrefix(PRIVATE_ROUTE_ID_PREFIX)
+
+            controller.delete(row.id)
+            runCurrent()
+            val undo = assertNotNull(messages.last().undo)
+
+            // Fail outbox enqueue during Undo.
+            writeStore.failNextEnqueue = true
+            undo.invoke()
+            runCurrent()
+            assertEquals(SavedRoutesController.SAVE_FAILED, messages.last().text)
+            assertTrue(
+                controller.state.value.routes
+                    .isEmpty(),
+            )
+            assertEquals(
+                HIKE_GPX,
+                store.readOriginalGpx(me, oldRouteId),
+            )
+
+            // Second Undo attempt succeeds and restores the exact original GPX.
+            writeStore.failNextEnqueue = false
+            undo.invoke()
+            runCurrent()
+            val restored =
+                controller.state.value.routes
+                    .single()
+            var reopened: String? = null
+            controller.open(restored.id) { _, text -> reopened = text }
+            runCurrent()
+            assertEquals(HIKE_GPX, reopened)
+        }
+
+    @Test
+    fun switchingStraightFromAccountAToAccountBNeverPublishesAccountARoutes() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fs = FakeFileSystem()
+            val delegate = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            val cleanupGate = CompletableDeferred<Unit>()
+            val gatedStore =
+                object : SavedRoutesStore by delegate {
+                    override suspend fun keepOriginalsOnlyOf(account: String?) {
+                        if (account != null && account != me) cleanupGate.await()
+                        delegate.keepOriginalsOnlyOf(account)
+                    }
+                }
+            val accountState = MutableStateFlow(signedInAs(me))
+            val writes = privateWriteController(FakePrivateRouteWrites(me), accountState, dispatcher)
+            val controller = privateSavedRoutes(gatedStore, writes, accountState, dispatcher)
+            controller.load()
+            runCurrent()
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            assertEquals(1, controller.state.value.routes.size)
+
+            val statesAfterSwitch = mutableListOf<SavedRoutesState>()
+            var switched = false
+            backgroundScope.launch {
+                controller.state.collect { st ->
+                    if (switched) statesAfterSwitch += st
+                }
+            }
+            runCurrent()
+
+            val other = "o3fmowhpmn7nifmt6cfaebex3nmuirmhf7smbzwfmbqrhbmy8hgy"
+            switched = true
+            accountState.value = signedInAs(other)
+            runCurrent()
+
+            assertFalse(statesAfterSwitch.isEmpty(), "switching account must publish cleared state before disk cleanup completes")
+            for (st in statesAfterSwitch) {
+                assertTrue(
+                    st.routes.none { it.uri?.startsWith("pubky://$me/") == true },
+                    "no route of account A may appear in any published state after switching to B: ${st.routes}",
+                )
+            }
+            cleanupGate.complete(Unit)
+            runCurrent()
+            assertTrue(
+                controller.state.value.routes
+                    .isEmpty(),
+            )
+
+            // Also verify mid-flight decode for account A cannot publish after switching A -> B.
+            val heldDecode = mutableListOf<Runnable>()
+            var holdDecode = true
+            val pausingProcessing =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        if (holdDecode) heldDecode += block else dispatcher.dispatch(context, block)
+                    }
+                }
+            val accountFlow = MutableStateFlow<String?>(me)
+            val routesFlow = MutableStateFlow<List<OwnPrivateRoute>>(emptyList())
+            val midDecodeController =
+                SavedRoutesController(
+                    store = InMemoryRoutesStore(),
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = pausingProcessing,
+                    privateRoutes =
+                        object : PrivateRoutesBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> = routesFlow
+                            override val account: StateFlow<String?> = accountFlow
+
+                            override fun canSavePrivate(): Boolean = true
+
+                            override fun save(
+                                draft: PrivateRouteDraft,
+                                routeSignature: String?,
+                                gpxHash: String?,
+                                keepOriginal: (suspend (account: String, routeId: String) -> Boolean)?,
+                                onQueued: (SavedRoute?) -> Unit,
+                            ) {}
+
+                            override fun rename(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun refresh() {}
+                        },
+                )
+            midDecodeController.load()
+            runCurrent()
+            val recA =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/rA",
+                    path = "/priv/maps/v1/posts/rA/e1.json",
+                    id = "rA",
+                    editId = "e1",
+                    createdAtMs = 1L,
+                    draft =
+                        PrivateRouteDraft(
+                            name = "A Route",
+                            activity = PrivateRouteActivity.Hiking,
+                            waypoints = listOf(PrivateRouteWaypoint("geo:47.37,8.54"), PrivateRouteWaypoint("geo:47.38,8.54")),
+                            line = Polyline5.encode(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.38, 8.54))),
+                            recorded = true,
+                        ),
+                )
+            routesFlow.value = listOf(OwnPrivateRoute(recA))
+            runCurrent()
+            assertFalse(heldDecode.isEmpty(), "decode should be suspended on processing")
+            accountFlow.value = other
+            holdDecode = false
+            heldDecode.forEach { dispatcher.dispatch(EmptyCoroutineContext, it) }
+            heldDecode.clear()
+            runCurrent()
+            assertTrue(
+                midDecodeController.state.value.routes
+                    .isEmpty(),
+                "stale route of A must never publish once account switched to B",
+            )
+        }
+
+    @Test
+    fun storeFailureAtEachStepOfDeleteAndUndoLeavesOriginalReadable() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fs = FakeFileSystem()
+            val delegate = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            var failReadOriginal = false
+            var failHasOriginal = false
+            var failCopyOriginal = false
+            val flakyStore =
+                object : SavedRoutesStore by delegate {
+                    override suspend fun readOriginalGpx(
+                        account: String,
+                        routeId: String,
+                    ): String? {
+                        if (failReadOriginal) error("original decode read error")
+                        return delegate.readOriginalGpx(account, routeId)
+                    }
+
+                    override suspend fun hasOriginal(
+                        account: String,
+                        routeId: String,
+                    ): Boolean {
+                        if (failHasOriginal) error("read error")
+                        return delegate.hasOriginal(account, routeId)
+                    }
+
+                    override suspend fun copyOriginal(
+                        account: String,
+                        fromRouteId: String,
+                        toRouteId: String,
+                    ) {
+                        if (failCopyOriginal) error("copy error")
+                        delegate.copyOriginal(account, fromRouteId, toRouteId)
+                    }
+                }
+            val fakeWrites = FakePrivateRouteWrites(me)
+            var typedPostsOn = true
+            val accountState = MutableStateFlow(signedInAs(me))
+            val writeStore = MemoryWriteStore()
+            val phoneStore = MemoryPhoneStore()
+            val outboxFiles = MemoryOutboxFiles()
+            val routeCache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() })
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = phoneStore,
+                    files = outboxFiles,
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = routeCache,
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+            val controller =
+                SavedRoutesController(
+                    store = flakyStore,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                    privateRoutes =
+                        writeControllerPrivateRoutesBridge(
+                            writes = { writes },
+                            accountState = { accountState.value },
+                            settings = { AppSettings(typedPosts = typedPostsOn) },
+                        ),
+                )
+            controller.load()
+            runCurrent()
+
+            val messages = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { controller.screenMessages.collect { messages += it } }
+
+            // Save while initial readOriginalGpx fails so the route is published undecoded (`decodedByUri` has no entry).
+            failReadOriginal = true
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            failReadOriginal = false
+            val row =
+                controller.state.value.routes
+                    .single()
+            val oldId = row.id.removePrefix(PRIVATE_ROUTE_ID_PREFIX)
+
+            // 1a. Delete while undecoded calls hasOriginal; when that fails, DELETE_FAILED and original intact.
+            failHasOriginal = true
+            controller.delete(row.id)
+            runCurrent()
+            assertEquals(SavedRoutesController.DELETE_FAILED, messages.last().text)
+            assertEquals(1, controller.state.value.routes.size)
+            assertEquals(HIKE_GPX, delegate.readOriginalGpx(me, oldId))
+
+            // 1b. Refresh so decode completes (cachedDecode now populated), then delete with hasOriginal failing:
+            //     delete no longer needs hasOriginal and touches no file.
+            controller.refreshPrivate()
+            runCurrent()
+            controller.delete(row.id)
+            runCurrent()
+            assertEquals(HIKE_GPX, delegate.readOriginalGpx(me, oldId))
+            failHasOriginal = false
+
+            val undo = assertNotNull(messages.last().undo)
+            assertEquals(HIKE_GPX, delegate.readOriginalGpx(me, oldId))
+
+            // 2. Undo fails during copyOriginal -> queues nothing, says SAVE_FAILED, original still readable.
+            failCopyOriginal = true
+            undo.invoke()
+            runCurrent()
+            assertEquals(SavedRoutesController.SAVE_FAILED, messages.last().text)
+            assertTrue(
+                controller.state.value.routes
+                    .isEmpty(),
+            )
+            assertTrue(fakeWrites.stored.isEmpty())
+            assertEquals(HIKE_GPX, delegate.readOriginalGpx(me, oldId))
+
+            // 2b. Atomic move failure during copyOriginal cleans up temp .new and leaves oldId untouched.
+            var failAtomicMove = false
+            val guardedFs =
+                object : okio.ForwardingFileSystem(fs) {
+                    override fun atomicMove(
+                        source: okio.Path,
+                        target: okio.Path,
+                    ) {
+                        if (failAtomicMove && target.name.endsWith(".gpx")) {
+                            error("atomicMove interrupted")
+                        }
+                        super.atomicMove(source, target)
+                    }
+                }
+            val moveFailStore = FileSavedRoutesStore(guardedFs, { "/saved-routes".toPath() }, dispatcher)
+            failAtomicMove = true
+            val failedCopy =
+                runCatching {
+                    moveFailStore.copyOriginal(me, oldId, "newRouteId")
+                }
+            assertTrue(failedCopy.isFailure)
+            failAtomicMove = false
+            assertEquals(HIKE_GPX, delegate.readOriginalGpx(me, oldId))
+            assertNull(delegate.readOriginalGpx(me, "newRouteId"))
+            assertFalse(fs.exists("/saved-routes/originals/$me/newRouteId.gpx.new".toPath()))
+
+            // 3. Missing original file on disk when route had one -> Undo refuses and queues nothing.
+            failCopyOriginal = false
+            fs.delete("/saved-routes/originals/$me/$oldId.gpx".toPath(), mustExist = false)
+            undo.invoke()
+            runCurrent()
+            assertEquals(SavedRoutesController.SAVE_FAILED, messages.last().text)
+            assertTrue(
+                controller.state.value.routes
+                    .isEmpty(),
+            )
+            assertTrue(fakeWrites.stored.isEmpty())
+
+            // Same missing-original check when Experimental / private saving is switched off.
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            undo.invoke()
+            runCurrent()
+            assertEquals(SavedRoutesController.SAVE_FAILED, messages.last().text)
+            assertTrue(
+                controller.state.value.routes
+                    .isEmpty(),
+            )
+
+            // 4. Delete while a later processRemoteRoutes decode is mid-flight on processing must never
+            //    resurrect the deleted route when the decode finishes.
+            var pauseDecode = false
+            val heldDecodes = ArrayDeque<Runnable>()
+            val raceProcessing =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        if (pauseDecode) {
+                            heldDecodes += Runnable { dispatcher.dispatch(context, block) }
+                        } else {
+                            dispatcher.dispatch(context, block)
+                        }
+                    }
+                }
+            val baseBridge =
+                writeControllerPrivateRoutesBridge(
+                    writes = { writes },
+                    accountState = { accountState.value },
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                )
+            val heldRoutes = MutableStateFlow(baseBridge.routes.value)
+            val raceController =
+                SavedRoutesController(
+                    store = delegate,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = raceProcessing,
+                    privateRoutes =
+                        object : PrivateRoutesBridge by baseBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> = heldRoutes
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) {
+                                // Leave heldRoutes unchanged so the in-flight snapshot stays stale until decode finishes.
+                            }
+                        },
+                )
+            raceController.load()
+            runCurrent()
+            typedPostsOn = true
+            writes.setTypedPostsEnabled(true)
+            runCurrent()
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            val row2 =
+                controller.state.value.routes
+                    .single()
+            assertEquals(Kept.Private, row2.kept, "row2 must be private")
+            heldRoutes.value = baseBridge.routes.value
+            assertEquals(1, heldRoutes.value.size, "baseBridge must emit row2")
+            runCurrent()
+            assertEquals(1, raceController.state.value.routes.size)
+            val updatedRec =
+                OwnPrivateRoute(
+                    record =
+                        fakeWrites.stored.values.single().let {
+                            it.copy(
+                                editId = it.editId + "_2",
+                                draft = it.draft.copy(name = "Edited mid-decode", line = "_p~iF~ps|U_ulLnnqC"),
+                            )
+                        },
+                )
+            pauseDecode = true
+            heldRoutes.value = listOf(updatedRec)
+            runCurrent()
+            assertTrue(heldDecodes.isNotEmpty(), "decode must be suspended mid-flight")
+            raceController.delete(row2.id)
+            runCurrent()
+            assertTrue(
+                raceController.state.value.routes
+                    .isEmpty(),
+            )
+            pauseDecode = false
+            while (heldDecodes.isNotEmpty()) {
+                heldDecodes.removeFirst().run()
+            }
+            runCurrent()
+            assertTrue(
+                raceController.state.value.routes
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun failedOrPartialHomeserverReadDeletesNoOriginalWhileCompleteReadDeletesOnlyUnused() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fs = FakeFileSystem()
+            val cache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() })
+            val store = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            val fakeWrites =
+                object : FakePrivateRouteWrites(me) {
+                    var scanError: Throwable? = null
+                    var scanComplete = true
+                    var scanUnreadable = 0
+
+                    override suspend fun privateRoutes(
+                        limit: Int,
+                        knownEditIds: Map<String, String>,
+                    ): PrivateRouteScanResult {
+                        scanError?.let { throw it }
+                        val base = super.privateRoutes(limit, knownEditIds)
+                        return base.copy(complete = scanComplete, unreadable = scanUnreadable)
+                    }
+                }
+            val accountState = MutableStateFlow(signedInAs(me))
+            val writeStore = MemoryWriteStore()
+            val phoneStore = MemoryPhoneStore()
+            val outboxFiles = MemoryOutboxFiles()
+
+            fun makeWrites() =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = phoneStore,
+                    files = outboxFiles,
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { true },
+                )
+
+            val writes = makeWrites()
+
+            fun makeController(w: WriteController = writes) =
+                SavedRoutesController(
+                    store = store,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                    privateRoutes =
+                        writeControllerPrivateRoutesBridge(
+                            writes = { w },
+                            accountState = { accountState.value },
+                            settings = { AppSettings(typedPosts = true) },
+                        ),
+                )
+
+            val controller = makeController()
+            controller.load()
+            runCurrent()
+
+            // Create 3 tracks online: rActive, rUndo (will be deleted with Undo on screen), rOtherPhone (will vanish from server).
+            val gpx1 = HIKE_GPX.replace("Hike", "Active")
+            val gpx2 = HIKE_GPX.replace("Hike", "Undone")
+            val gpx3 = HIKE_GPX.replace("Hike", "RemoteDeleted")
+            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx1)), "Active", 1L, gpxSha256(gpx1))) { gpx1 }
+            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx2)), "Undone", 2L, gpxSha256(gpx2))) { gpx2 }
+            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx3)), "RemoteDeleted", 3L, gpxSha256(gpx3))) { gpx3 }
+            runCurrent()
+
+            val activeRec = fakeWrites.stored.values.first { it.draft.name == "Active" }
+            val undoRec = fakeWrites.stored.values.first { it.draft.name == "Undone" }
+            val remoteDeletedRec = fakeWrites.stored.values.first { it.draft.name == "RemoteDeleted" }
+
+            // Add a 4th track while offline so it waits in the outbox (not on homeserver yet).
+            accountState.value =
+                (accountState.value as AccountState.SignedIn).copy(connection = Connection.Offline)
+            runCurrent()
+            val gpx4 = HIKE_GPX.replace("Hike", "Waiting")
+            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx4)), "Waiting", 4L, gpxSha256(gpx4))) { gpx4 }
+            runCurrent()
+            val waitingId =
+                controller.state.value.routes
+                    .first { it.name == "Waiting" }
+                    .id
+                    .removePrefix(PRIVATE_ROUTE_ID_PREFIX)
+
+            // Delete rUndo on this phone (keeping its Undo active in this run), and delete rOtherPhone directly on server.
+            accountState.value =
+                (accountState.value as AccountState.SignedIn).copy(connection = Connection.Online)
+            runCurrent()
+            controller.delete(PRIVATE_ROUTE_ID_PREFIX + undoRec.id)
+            fakeWrites.stored.remove(remoteDeletedRec.uri)
+            runCurrent()
+
+            // Wait: simulate waiting write still in outbox by pausing offline send or creating a fresh waiting op while offline.
+            accountState.value =
+                (accountState.value as AccountState.SignedIn).copy(connection = Connection.Offline)
+            runCurrent()
+            val gpx5 = HIKE_GPX.replace("Hike", "StillQueued")
+            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx5)), "StillQueued", 5L, gpxSha256(gpx5))) { gpx5 }
+            runCurrent()
+            val queuedId =
+                controller.state.value.routes
+                    .first { it.name == "StillQueued" }
+                    .id
+                    .removePrefix(PRIVATE_ROUTE_ID_PREFIX)
+            // Keep StillQueued waiting in outbox while allowing refreshPrivateRoutes via a gate on putPrivateRoute.
+            fakeWrites.failNextPut = true
+            accountState.value =
+                (accountState.value as AccountState.SignedIn).copy(connection = Connection.Online)
+            runCurrent()
+
+            // 1. Failed homeserver read deletes NO original.
+            fakeWrites.scanError = CoreFailure.Network("offline")
+            controller.refreshPrivate()
+            runCurrent()
+            assertNotNull(store.readOriginalGpx(me, remoteDeletedRec.id))
+            assertNotNull(store.readOriginalGpx(me, undoRec.id))
+            assertNotNull(store.readOriginalGpx(me, activeRec.id))
+            assertNotNull(store.readOriginalGpx(me, waitingId))
+            assertNotNull(store.readOriginalGpx(me, queuedId))
+
+            // 2. Partial (capped) homeserver read deletes NO original.
+            fakeWrites.scanError = null
+            fakeWrites.scanComplete = false
+            controller.refreshPrivate()
+            runCurrent()
+            assertNotNull(store.readOriginalGpx(me, remoteDeletedRec.id))
+
+            // 3. Read with unreadable folder deletes NO original.
+            fakeWrites.scanComplete = true
+            fakeWrites.scanUnreadable = 1
+            controller.refreshPrivate()
+            runCurrent()
+            assertNotNull(store.readOriginalGpx(me, remoteDeletedRec.id))
+
+            // 4. Complete, error-free read deletes ONLY remoteDeletedRec (not active, not waiting, not Undo).
+            fakeWrites.scanUnreadable = 0
+            controller.refreshPrivate()
+            runCurrent()
+            assertNull(store.readOriginalGpx(me, remoteDeletedRec.id), "route deleted elsewhere must be cleaned up")
+            assertNotNull(store.readOriginalGpx(me, activeRec.id), "active route must keep its original")
+            assertNotNull(store.readOriginalGpx(me, waitingId), "sent route must keep its original")
+            assertNotNull(store.readOriginalGpx(me, queuedId), "waiting write must keep its original")
+            assertNotNull(store.readOriginalGpx(me, undoRec.id), "route with active Undo must keep its original")
+
+            // 5. Next run (new WriteController with no Undo on screen): startup failed scan with cached
+            //    routes keeps undoRec, then a complete homeserver read cleans it up as well.
+            fakeWrites.scanError = CoreFailure.Network("offline")
+            val nextWrites = makeWrites()
+            val nextRun = makeController(nextWrites)
+            nextRun.load()
+            runCurrent()
+            assertNotNull(store.readOriginalGpx(me, undoRec.id), "cached load alone must not prune undoRec")
+            fakeWrites.scanError = null
+            nextRun.refreshPrivate()
+            runCurrent()
+            assertNull(store.readOriginalGpx(me, undoRec.id), "after Undo is gone in next run, original is cleaned up")
+            assertNotNull(store.readOriginalGpx(me, activeRec.id))
+        }
+
+    private class FailingPhoneSaveStore(
+        fileSystem: okio.FileSystem,
+        directory: () -> okio.Path,
+        io: CoroutineDispatcher,
+    ) : SavedRoutesStore {
+        private val delegate = FileSavedRoutesStore(fileSystem, directory, io)
+        var failPhoneSave = false
+
+        override suspend fun list() = delegate.list()
+
+        override suspend fun readGpx(id: String) = delegate.readGpx(id)
+
+        override suspend fun save(
+            route: SavedRoute,
+            gpxText: String,
+        ) {
+            if (failPhoneSave) error("phone store full")
+            delegate.save(route, gpxText)
+        }
+
+        override suspend fun rename(
+            id: String,
+            name: String,
+        ) = delegate.rename(id, name)
+
+        override suspend fun delete(id: String) = delegate.delete(id)
+
+        override suspend fun saveOriginal(
+            account: String,
+            routeId: String,
+            gpxText: String,
+        ) = delegate.saveOriginal(account, routeId, gpxText)
+
+        override suspend fun hasOriginal(
+            account: String,
+            routeId: String,
+        ) = delegate.hasOriginal(account, routeId)
+
+        override suspend fun readOriginalGpx(
+            account: String,
+            routeId: String,
+        ) = delegate.readOriginalGpx(account, routeId)
+
+        override suspend fun copyOriginal(
+            account: String,
+            fromRouteId: String,
+            toRouteId: String,
+        ) = delegate.copyOriginal(account, fromRouteId, toRouteId)
+
+        override suspend fun pruneOriginals(
+            account: String,
+            keepRouteIds: Set<String>,
+        ) = delegate.pruneOriginals(account, keepRouteIds)
+
+        override suspend fun keepOriginalsOnlyOf(account: String?) = delegate.keepOriginalsOnlyOf(account)
+    }
+
     private fun signedInAs(user: String): AccountState =
         AccountState.SignedIn(
             user = AccountUser(user, "Ada", null),
@@ -1694,8 +2536,7 @@ class PrivateRoutesTest {
     private class InMemoryRoutesStore : SavedRoutesStore {
         private val routes = mutableListOf<SavedRoute>()
         private val gpx = mutableMapOf<String, String>()
-        val originals = mutableMapOf<String, Pair<OriginalGpx, String>>()
-        val removedOriginals = mutableMapOf<String, Pair<OriginalGpx, String>>()
+        val originals = mutableMapOf<String, String>()
         var failOriginals = false
 
         override suspend fun list(): List<SavedRoute> = routes.toList()
@@ -1727,60 +2568,55 @@ class PrivateRoutesTest {
         override suspend fun saveOriginal(
             account: String,
             routeId: String,
-            original: OriginalGpx,
             gpxText: String,
         ) {
             if (failOriginals) error("disk full")
-            originals["$account/$routeId"] = original to gpxText
+            originals["$account/$routeId"] = gpxText
         }
 
-        override suspend fun readOriginal(
+        override suspend fun hasOriginal(
             account: String,
             routeId: String,
-        ): OriginalGpx? = originals["$account/$routeId"]?.first
+        ): Boolean {
+            if (failOriginals) error("disk error")
+            return "$account/$routeId" in originals
+        }
 
         override suspend fun readOriginalGpx(
             account: String,
             routeId: String,
-            removed: Boolean,
-        ): String? = (if (removed) removedOriginals else originals)["$account/$routeId"]?.second
+        ): String? = originals["$account/$routeId"]
 
-        override suspend fun removeOriginal(
+        override suspend fun copyOriginal(
             account: String,
-            routeId: String,
-        ): Boolean {
+            fromRouteId: String,
+            toRouteId: String,
+        ) {
             if (failOriginals) error("disk full")
-            val moved = originals.remove("$account/$routeId") ?: return false
-            removedOriginals["$account/$routeId"] = moved
-            return true
+            val raw = checkNotNull(originals["$account/$fromRouteId"]) { "missing original" }
+            originals["$account/$toRouteId"] = raw
         }
 
-        override suspend fun restoreOriginal(
+        override suspend fun pruneOriginals(
             account: String,
-            removedId: String,
-            routeId: String,
+            keepRouteIds: Set<String>,
         ) {
-            originals["$account/$routeId"] = checkNotNull(removedOriginals.remove("$account/$removedId"))
-        }
-
-        override suspend fun deleteOriginal(
-            account: String,
-            routeId: String,
-        ) {
-            originals.remove("$account/$routeId")
-            removedOriginals.remove("$account/$routeId")
+            if (failOriginals) error("disk error")
+            originals.keys.removeAll { key ->
+                key.startsWith("$account/") && key.removePrefix("$account/") !in keepRouteIds
+            }
         }
 
         override suspend fun keepOriginalsOnlyOf(account: String?) {
             originals.keys.removeAll { account == null || !it.startsWith("$account/") }
-            removedOriginals.clear()
         }
     }
 
-    private class FakePrivateRouteWrites(
+    private open class FakePrivateRouteWrites(
         private val author: String,
     ) : PubkyWrites {
         val stored = linkedMapOf<String, PrivateRouteRecord>()
+        var failNextPut = false
         var listCalls = 0
         var lastReturnedIds: List<String> = emptyList()
         var lastUnchangedIds: List<String> = emptyList()
@@ -1804,6 +2640,10 @@ class PrivateRoutesTest {
             path: String,
             json: String,
         ) {
+            if (failNextPut) {
+                failNextPut = false
+                throw CoreFailure.Network("offline")
+            }
             val id = path.trimEnd('/').split('/').let { it[it.lastIndex - 1] }
             val editId = path.substringAfterLast('/').removeSuffix(".json")
             val uri = "pubky://$author/priv/maps/v1/posts/$id"
