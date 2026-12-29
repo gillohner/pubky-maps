@@ -7,7 +7,9 @@ import coil3.Uri
 import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.getExtra
+import coil3.intercept.Interceptor
 import coil3.network.ktor3.KtorNetworkFetcherFactory
+import coil3.request.ImageResult
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.call.HttpClientCall
@@ -47,10 +49,36 @@ class CrossOriginRedirectException(
 private const val IMAGE_CONNECT_TIMEOUT_MS = 5_000L
 private const val IMAGE_REQUEST_TIMEOUT_MS = 8_000L
 private const val MAX_SAME_ORIGIN_REDIRECTS = 5
+private const val SAME_ORIGIN_MEMORY_EXTRA_KEY = "pubky#sameOrigin"
+private const val SAME_ORIGIN_DISK_CACHE_PREFIX = "same-origin:"
+private const val UNRESTRICTED_DISK_CACHE_PREFIX = "default:"
 private val PHONE_LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1")
 
 private object RefusedNonNetworkImageFetcher : Fetcher {
     override suspend fun fetch(): FetchResult = throw CrossOriginRedirectException("Refused non-network URI for same-origin image load")
+}
+
+private fun isHttpOrHttpsScheme(scheme: String?): Boolean = scheme == "http" || scheme == "https"
+
+private object SameOriginCacheKeyInterceptor : Interceptor {
+    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        val request = chain.request
+        val sameOriginOnly = request.getExtra(SameOriginImageRedirectsKey)
+        val hasExtra = request.memoryCacheKeyExtras.containsKey(SAME_ORIGIN_MEMORY_EXTRA_KEY)
+        val needsUpdate =
+            if (sameOriginOnly) {
+                request.memoryCacheKeyExtras[SAME_ORIGIN_MEMORY_EXTRA_KEY] != "1"
+            } else {
+                hasExtra
+            }
+        if (!needsUpdate) return chain.proceed()
+        val updated =
+            request
+                .newBuilder()
+                .memoryCacheKeyExtra(SAME_ORIGIN_MEMORY_EXTRA_KEY, if (sameOriginOnly) "1" else null)
+                .build()
+        return chain.withRequest(updated).proceed()
+    }
 }
 
 private val SameOriginRedirects =
@@ -138,13 +166,16 @@ private fun buildRedirectRequest(
 
 /**
  * The app's shared Coil [ImageLoader]. Requests carrying [SameOriginImageRedirectsKey] = `true`
- * use [sameOriginImageHttpClient] so redirects to another scheme, host, or port fail before any
- * request reaches the target host; all other image requests keep normal CDN redirect support.
+ * isolate their Coil memory and disk cache keys inside the loader and lazily construct
+ * [sameOriginImageHttpClient] on the first same-origin HTTP(S) network load so redirects to another
+ * scheme, host, or port fail before any request reaches the target host; all other image requests
+ * keep normal CDN redirect support without instantiating the second client.
  */
 fun appImageLoader(
     context: PlatformContext,
     appVersion: String,
     engine: HttpClientEngine? = null,
+    createSameOriginClient: () -> HttpClient = { sameOriginImageHttpClient(appVersion, engine) },
 ): ImageLoader {
     val defaultClient =
         if (engine == null) {
@@ -152,21 +183,37 @@ fun appImageLoader(
         } else {
             imageHttpClient(appVersion, followRedirects = true, engine = engine)
         }
-    val sameOriginClient = sameOriginImageHttpClient(appVersion, engine)
+    val sameOriginClient by lazy(createSameOriginClient)
+    val sameOriginFactory by lazy { KtorNetworkFetcherFactory(httpClient = { sameOriginClient }) }
     val defaultFactory = KtorNetworkFetcherFactory(httpClient = { defaultClient })
-    val sameOriginFactory = KtorNetworkFetcherFactory(httpClient = { sameOriginClient })
     val gatedFactory =
         Fetcher.Factory<Uri> { data, options, imageLoader ->
             if (options.getExtra(SameOriginImageRedirectsKey)) {
-                sameOriginFactory.create(data, options, imageLoader) ?: RefusedNonNetworkImageFetcher
+                if (!isHttpOrHttpsScheme(data.scheme)) {
+                    RefusedNonNetworkImageFetcher
+                } else {
+                    val isolatedOptions = options.copy(diskCacheKey = "$SAME_ORIGIN_DISK_CACHE_PREFIX${options.diskCacheKey ?: data}")
+                    sameOriginFactory.create(data, isolatedOptions, imageLoader) ?: RefusedNonNetworkImageFetcher
+                }
             } else {
-                defaultFactory.create(data, options, imageLoader)
+                val diskKey = options.diskCacheKey
+                val isolatedOptions =
+                    if (diskKey?.startsWith(SAME_ORIGIN_DISK_CACHE_PREFIX) == true ||
+                        diskKey?.startsWith(UNRESTRICTED_DISK_CACHE_PREFIX) == true
+                    ) {
+                        options.copy(diskCacheKey = "$UNRESTRICTED_DISK_CACHE_PREFIX$diskKey")
+                    } else {
+                        options
+                    }
+                defaultFactory.create(data, isolatedOptions, imageLoader)
             }
         }
     return ImageLoader
         .Builder(context)
-        .components { add(gatedFactory, Uri::class) }
-        .build()
+        .components {
+            add(SameOriginCacheKeyInterceptor)
+            add(gatedFactory, Uri::class)
+        }.build()
 }
 
 /** HTTP client that refuses HTTP redirects whose resolved target leaves the request's initial origin. */

@@ -1,6 +1,8 @@
 package to.pubky.maps.links
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -13,10 +15,12 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.place.toPlaceRef
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -453,4 +457,911 @@ class LinkedPlacesTest {
                 OfflineMode.set(false)
             }
         }
+
+    @Test
+    fun unfollowedShortLinkKeepsItsTextAndRetriesWhenOfflineModeTurnsOff() =
+        runTest(StandardTestDispatcher()) {
+            var offline = true
+            val connected = true
+            val resolvedPoint = GeoPoint(47.37786, 8.54032)
+            val resolvedOsm = OsmId(OsmType.Node, 42)
+            val links =
+                FakeMapLinks { text ->
+                    if (offline) {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/abc",
+                            name = "Café Aurora",
+                            point = null,
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = true,
+                        )
+                    } else {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/abc",
+                            name = "Café Aurora",
+                            point = resolvedPoint,
+                            osm = resolvedOsm,
+                            fromPinakes = true,
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = false,
+                        )
+                    }
+                }
+            links.fromText = {
+                openedLink(
+                    source = "https://maps.app.goo.gl/abc",
+                    name = "Café Aurora",
+                    point = null,
+                    provider = LinkProvider.Google,
+                )
+            }
+            val clock = TestClock()
+            val reported = mutableListOf<Boolean>()
+            val places =
+                LinkedPlaces(
+                    links = links,
+                    scope = backgroundScope,
+                    clock = clock,
+                    offlineMode = { offline },
+                    connected = { connected },
+                    onPinakesReachable = { reported += it },
+                )
+            val rawText = "Café Aurora\nhttps://maps.app.goo.gl/abc"
+            val generation = places.open(rawText, listOf("https://p1"))
+            runCurrent()
+            val initial = places.state.value
+            assertFalse(initial.opening)
+            assertTrue(initial.place!!.shortLinkUnfollowed)
+            assertEquals("Café Aurora", initial.place?.name)
+            assertNull(initial.place?.point)
+            assertEquals(listOf(rawText to emptyList<String>()), links.asked)
+            assertTrue(reported.isEmpty())
+
+            // Turning Offline mode off re-asks with the full shared text while keeping the place open.
+            offline = false
+            clock.millis += 5_000
+            links.gate = CompletableDeferred()
+            places.retryUnfollowed(listOf("https://p2"))
+            runCurrent()
+            val whileRetrying = places.state.value
+            assertFalse(whileRetrying.opening, "open sheet must stay visible while retrying")
+            assertEquals("Café Aurora", whileRetrying.place?.name)
+            assertTrue(whileRetrying.place!!.shortLinkUnfollowed)
+
+            links.gate!!.complete(Unit)
+            runCurrent()
+            val after = places.state.value
+            assertEquals(generation, after.generation)
+            assertFalse(after.opening)
+            assertFalse(after.place!!.shortLinkUnfollowed)
+            assertEquals(resolvedPoint, after.place?.point)
+            assertEquals(resolvedOsm, after.place?.osm)
+            assertTrue(after.placedAt > initial.placedAt, "resolved point moves the map")
+            assertEquals(listOf(rawText to emptyList<String>(), rawText to listOf("https://p2")), links.asked)
+            assertEquals(listOf(true), reported)
+
+            // Already resolved: another retry asks nothing.
+            places.retryUnfollowed(listOf("https://p2"))
+            runCurrent()
+            assertEquals(2, links.asked.size)
+        }
+
+    @Test
+    fun unfollowedShortLinkWaitsForNetworkReturnAndStopsOnceClosedOrReplaced() =
+        runTest(StandardTestDispatcher()) {
+            var connected = false
+            val links =
+                FakeMapLinks {
+                    if (!connected) {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/abc",
+                            name = null,
+                            point = null,
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = true,
+                        )
+                    } else {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/abc",
+                            name = "Kunsthaus",
+                            point = GeoPoint(47.3702, 8.5486),
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = false,
+                        )
+                    }
+                }
+            links.fromText = {
+                openedLink(source = "https://maps.app.goo.gl/abc", name = null, point = null, provider = LinkProvider.Google)
+            }
+
+            // While disconnected, retryUnfollowed is a no-op; once network returns it resolves.
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock(), connected = { connected })
+            places.open("https://maps.app.goo.gl/abc", listOf("https://p1"))
+            runCurrent()
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(1, links.asked.size, "must not ask while still disconnected")
+            connected = true
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(2, links.asked.size)
+            assertFalse(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            assertEquals(
+                "Kunsthaus",
+                places.state.value.place
+                    ?.name,
+            )
+
+            // Closing the sheet prevents any later retry.
+            connected = false
+            places.open("https://maps.app.goo.gl/abc", listOf("https://p1"))
+            runCurrent()
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            places.close()
+            connected = true
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(3, links.asked.size, "closed sheet must never retry")
+            assertNull(places.state.value.place)
+
+            // Showing another place prevents any later retry, and closing mid-retry drops late results.
+            connected = false
+            places.open("https://maps.app.goo.gl/abc", listOf("https://p1"))
+            runCurrent()
+            places.show(PlaceRef("geo:1,1", "Pin", GeoPoint(1.0, 1.0), null, PlaceSource.Coordinates))
+            connected = true
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(4, links.asked.size, "replaced sheet must never retry")
+
+            connected = false
+            places.open("https://maps.app.goo.gl/abc", listOf("https://p1"))
+            runCurrent()
+            connected = true
+            links.gate = CompletableDeferred()
+            places.retryUnfollowed()
+            runCurrent()
+            places.close()
+            links.gate!!.complete(Unit)
+            runCurrent()
+            assertNull(places.state.value.place, "in-flight retry result after close must be dropped")
+        }
+
+    @Test
+    fun turningOfflineModeOffWithoutNetworkKeepsPendingShortLinkUntilNetworkReturns() =
+        runTest(StandardTestDispatcher()) {
+            var offline = true
+            var connected = false
+            val links =
+                FakeMapLinks {
+                    if (offline || !connected) {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/xyz",
+                            name = null,
+                            point = null,
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = true,
+                        )
+                    } else {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/xyz",
+                            name = "Bellevue",
+                            point = GeoPoint(47.3671, 8.5451),
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = false,
+                        )
+                    }
+                }
+            links.fromText = {
+                openedLink(source = "https://maps.app.goo.gl/xyz", name = null, point = null, provider = LinkProvider.Google)
+            }
+            val places =
+                LinkedPlaces(
+                    links = links,
+                    scope = backgroundScope,
+                    clock = TestClock(),
+                    offlineMode = { offline },
+                    connected = { connected },
+                )
+            places.open("https://maps.app.goo.gl/xyz", listOf("https://p1"))
+            runCurrent()
+            assertEquals(1, links.asked.size)
+
+            offline = false
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(1, links.asked.size, "must wait for network when offline mode turns off while disconnected")
+
+            connected = true
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(2, links.asked.size)
+            assertFalse(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            assertEquals(
+                "Bellevue",
+                places.state.value.place
+                    ?.name,
+            )
+        }
+
+    @Test
+    fun retriedShortLinkResolvingToRoutePublishesRouteAndAdvancesPlacedAt() =
+        runTest(StandardTestDispatcher()) {
+            var offline = true
+            val links =
+                FakeMapLinks {
+                    if (offline) {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/dir",
+                            name = null,
+                            point = null,
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = true,
+                        )
+                    } else {
+                        OpenedLink(
+                            sourceUri = "geo:47.3702,8.5486",
+                            provider = LinkProvider.Google,
+                            name = "Kunsthaus",
+                            point = GeoPoint(47.3702, 8.5486),
+                            pointIsView = false,
+                            osm = null,
+                            zoom = null,
+                            query = null,
+                            fromPinakes = false,
+                            shortLinkUnfollowed = false,
+                            origin = LinkStop(GeoPoint(47.3779, 8.5403), "Zürich HB", null),
+                            waypoints = emptyList(),
+                            travelMode = TravelMode.Driving,
+                        )
+                    }
+                }
+            links.fromText = {
+                openedLink(source = "https://maps.app.goo.gl/dir", name = null, point = null, provider = LinkProvider.Google)
+            }
+            val places =
+                LinkedPlaces(
+                    links = links,
+                    scope = backgroundScope,
+                    clock = TestClock(),
+                    offlineMode = { offline },
+                )
+            places.open("https://maps.app.goo.gl/dir", emptyList())
+            runCurrent()
+            val before = places.state.value
+            assertTrue(before.place!!.shortLinkUnfollowed)
+            assertNull(before.route)
+
+            offline = false
+            places.retryUnfollowed()
+            runCurrent()
+            val after = places.state.value
+            assertNotNull(after.route)
+            assertEquals("Kunsthaus", after.route?.destination?.name)
+            assertTrue(after.placedAt > before.placedAt)
+            assertFalse(after.place!!.shortLinkUnfollowed)
+        }
+
+    @Test
+    fun nonLinkSharedTextKeepsPendingRetryAndResumesInterruptedOrMissedRetry() =
+        runTest(StandardTestDispatcher()) {
+            // Part A: sharing plain text while a retry is already in flight keeps the card, emits
+            // the non-link message, and restarts the interrupted retry once the non-link open finishes.
+            var offline = true
+            val links =
+                FakeMapLinks { text ->
+                    when {
+                        text == "hello" -> {
+                            null
+                        }
+
+                        offline -> {
+                            openedLink(
+                                source = "https://maps.app.goo.gl/abc",
+                                name = "Café Aurora",
+                                point = null,
+                                provider = LinkProvider.Google,
+                                shortLinkUnfollowed = true,
+                            )
+                        }
+
+                        else -> {
+                            openedLink(
+                                source = "https://maps.app.goo.gl/abc",
+                                name = "Café Aurora",
+                                point = GeoPoint(47.37786, 8.54032),
+                                provider = LinkProvider.Google,
+                                shortLinkUnfollowed = false,
+                            )
+                        }
+                    }
+                }
+            links.fromText = { text ->
+                if (text == "hello") {
+                    null
+                } else {
+                    openedLink(source = text, name = "Café Aurora", point = null, provider = LinkProvider.Google)
+                }
+            }
+            val holdableIo =
+                object : CoroutineDispatcher() {
+                    private val queue = ArrayDeque<Runnable>()
+
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        queue += block
+                    }
+
+                    fun runAll() {
+                        while (queue.isNotEmpty()) queue.removeFirst().run()
+                    }
+                }
+            val places =
+                LinkedPlaces(
+                    links = links,
+                    scope = backgroundScope,
+                    clock = TestClock(),
+                    offlineMode = { offline },
+                    io = holdableIo,
+                )
+
+            places.open("Café Aurora\nhttps://maps.app.goo.gl/abc", listOf("https://p1"))
+            runCurrent()
+            holdableIo.runAll()
+            runCurrent()
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+
+            // Start an active retry, then interrupt it with plain text "hello".
+            offline = false
+            val gate = CompletableDeferred<Unit>()
+            links.gate = gate
+            places.retryUnfollowed(listOf("https://p2"))
+            runCurrent()
+            assertEquals(2, links.asked.size)
+
+            links.gate = null
+            places.open("hello", listOf("https://p2"))
+            runCurrent()
+            // Wait for the offloaded non-link read to complete.
+            holdableIo.runAll()
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(LinkedPlaces.NOT_A_MAP_LINK, places.messages.first())
+            assertFalse(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            assertEquals(
+                GeoPoint(47.37786, 8.54032),
+                places.state.value.place
+                    ?.point,
+            )
+            assertEquals(3, links.asked.size)
+            assertEquals(listOf("https://p2"), links.asked.last().second)
+
+            // Part B: network/connection signal arrives while links.read("not a link") is suspended on io.
+            offline = true
+            places.close()
+            places.open("Café Aurora\nhttps://maps.app.goo.gl/abc", listOf("https://p1"))
+            runCurrent()
+            holdableIo.runAll()
+            runCurrent()
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+
+            places.open("hello", listOf("https://p3"))
+            runCurrent()
+            // Hold links.read("hello") on holdableIo while retryUnfollowed arrives.
+            offline = false
+            places.retryUnfollowed(listOf("https://p3"))
+            runCurrent()
+            assertEquals(4, links.asked.size, "missed retry must wait until non-link read finishes")
+
+            holdableIo.runAll()
+            runCurrent()
+            assertEquals(LinkedPlaces.NOT_A_MAP_LINK, places.messages.first())
+            assertEquals(5, links.asked.size)
+            assertEquals(listOf("https://p3"), links.asked.last().second)
+            assertFalse(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            assertEquals(
+                GeoPoint(47.37786, 8.54032),
+                places.state.value.place
+                    ?.point,
+            )
+        }
+
+    @Test
+    fun overlappingRetriesRunFollowUpOnlyWhenInFlightAttemptStillLeftShortLinkUnfollowed() =
+        runTest(StandardTestDispatcher()) {
+            // Case 1: onAvailable fails while VALIDATED arrives mid-flight -> queued retry runs once.
+            var failFirstRetry = true
+            val links =
+                FakeMapLinks {
+                    if (failFirstRetry) {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/abc",
+                            name = "Café Aurora",
+                            point = null,
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = true,
+                        )
+                    } else {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/abc",
+                            name = "Café Aurora",
+                            point = GeoPoint(47.37786, 8.54032),
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = false,
+                        )
+                    }
+                }
+            links.fromText = {
+                openedLink(source = "https://maps.app.goo.gl/abc", name = "Café Aurora", point = null, provider = LinkProvider.Google)
+            }
+            var offline = true
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock(), offlineMode = { offline })
+            places.open("Café Aurora\nhttps://maps.app.goo.gl/abc", listOf("https://p1"))
+            runCurrent()
+
+            offline = false
+            val gate1 = CompletableDeferred<Unit>()
+            links.gate = gate1
+            places.retryUnfollowed(listOf("https://p1"))
+            runCurrent()
+            // VALIDATED arrives before onAvailable completes.
+            places.retryUnfollowed(listOf("https://p2"))
+            runCurrent()
+            assertEquals(2, links.asked.size)
+
+            // Hold the queued retry so the first retry can still observe failFirstRetry == true.
+            val gate2 = CompletableDeferred<Unit>()
+            links.gate = gate2
+            gate1.complete(Unit)
+            runCurrent()
+            // Now first retry failed (unfollowed=true), and queued retry started and hit gate2!
+            assertEquals(3, links.asked.size)
+            assertEquals(listOf("https://p2"), links.asked.last().second)
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+
+            failFirstRetry = false
+            links.gate = null
+            gate2.complete(Unit)
+            runCurrent()
+            assertFalse(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            assertEquals(
+                GeoPoint(47.37786, 8.54032),
+                places.state.value.place
+                    ?.point,
+            )
+            assertEquals(3, links.asked.size)
+
+            // Case 2: onAvailable already succeeds -> queued VALIDATED does not make a duplicate ask.
+            offline = true
+            failFirstRetry = true
+            places.open("https://maps.app.goo.gl/def", listOf("https://p1"))
+            runCurrent()
+            offline = false
+            failFirstRetry = false
+            val gate3 = CompletableDeferred<Unit>()
+            links.gate = gate3
+            places.retryUnfollowed(listOf("https://p1"))
+            runCurrent()
+            places.retryUnfollowed(listOf("https://p2"))
+            runCurrent()
+            links.gate = null
+            gate3.complete(Unit)
+            runCurrent()
+            assertFalse(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            assertEquals(5, links.asked.size, "resolved first attempt must drop redundant queued retry")
+        }
+
+    @Test
+    fun failedRetryAndExceptionDuringRetryPreserveUnfollowedShortLinkUntilLaterSuccess() =
+        runTest(StandardTestDispatcher()) {
+            var resolved = false
+            val links =
+                FakeMapLinks {
+                    if (!resolved) {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/abc",
+                            name = "Café Aurora",
+                            point = null,
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = true,
+                        )
+                    } else {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/abc",
+                            name = "Café Aurora",
+                            point = GeoPoint(47.37786, 8.54032),
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = false,
+                        )
+                    }
+                }
+            links.fromText = {
+                openedLink(source = "https://maps.app.goo.gl/abc", name = "Café Aurora", point = null, provider = LinkProvider.Google)
+            }
+            val clock = TestClock()
+            val places = LinkedPlaces(links, backgroundScope, clock = clock, offlineMode = { false })
+            places.open("Café Aurora\nhttps://maps.app.goo.gl/abc", listOf("https://p1"))
+            runCurrent()
+            val initial = places.state.value
+            assertTrue(initial.place!!.shortLinkUnfollowed)
+            assertEquals("Café Aurora", initial.place?.name)
+
+            // Retry 1 returns still-unfollowed: placedAt stays put so the map does not jump.
+            clock.millis += 2_000
+            places.retryUnfollowed()
+            runCurrent()
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            assertEquals(initial.placedAt, places.state.value.placedAt)
+
+            // Retry 2 throws an exception: still keeps shortLinkUnfollowed and armed pending retry.
+            clock.millis += 2_000
+            links.coreFails = true
+            places.retryUnfollowed()
+            runCurrent()
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            assertEquals(
+                "Café Aurora",
+                places.state.value.place
+                    ?.name,
+            )
+            assertEquals(initial.placedAt, places.state.value.placedAt)
+
+            // Retry 3 succeeds once the core/network recovers.
+            clock.millis += 2_000
+            links.coreFails = false
+            resolved = true
+            places.retryUnfollowed()
+            runCurrent()
+            assertFalse(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            assertEquals(
+                GeoPoint(47.37786, 8.54032),
+                places.state.value.place
+                    ?.point,
+            )
+            assertTrue(places.state.value.placedAt > initial.placedAt)
+        }
+
+    @Test
+    fun retriedShortLinkResolvingToViewOnlyLinkClearsUnfollowedAndMovesMap() =
+        runTest(StandardTestDispatcher()) {
+            var offline = true
+            val links =
+                FakeMapLinks {
+                    if (offline) {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/view",
+                            name = null,
+                            point = null,
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = true,
+                        )
+                    } else {
+                        openedLink(
+                            source = "https://maps.app.goo.gl/view",
+                            name = "Zürich",
+                            point = GeoPoint(47.37, 8.54),
+                            pointIsView = true,
+                            provider = LinkProvider.Google,
+                            shortLinkUnfollowed = false,
+                        )
+                    }
+                }
+            links.fromText = {
+                openedLink(source = "https://maps.app.goo.gl/view", name = null, point = null, provider = LinkProvider.Google)
+            }
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock(), offlineMode = { offline })
+            places.open("https://maps.app.goo.gl/view", emptyList())
+            runCurrent()
+            val before = places.state.value
+            assertTrue(before.place!!.shortLinkUnfollowed)
+
+            offline = false
+            places.retryUnfollowed()
+            runCurrent()
+            val after = places.state.value
+            assertFalse(after.place!!.shortLinkUnfollowed)
+            assertTrue(after.place!!.pointIsView)
+            assertEquals("Zürich", after.place?.name)
+            assertEquals(GeoPoint(47.37, 8.54), after.place?.point)
+            assertTrue(after.placedAt > before.placedAt)
+        }
+
+    @Test
+    fun openingAnotherValidLinkReplacesActiveRetryAndIgnoresStaleCompletion() =
+        runTest(StandardTestDispatcher()) {
+            var offline = true
+            val links =
+                FakeMapLinks { text ->
+                    when {
+                        text.contains("bern") -> {
+                            openedLink(
+                                source = text,
+                                name = "Bern",
+                                point = GeoPoint(46.948, 7.447),
+                                provider = LinkProvider.Google,
+                            )
+                        }
+
+                        offline -> {
+                            openedLink(
+                                source = text,
+                                name = "Old short",
+                                point = null,
+                                provider = LinkProvider.Google,
+                                shortLinkUnfollowed = true,
+                            )
+                        }
+
+                        else -> {
+                            openedLink(
+                                source = text,
+                                name = "Old short resolved",
+                                point = GeoPoint(47.37, 8.54),
+                                provider = LinkProvider.Google,
+                                shortLinkUnfollowed = false,
+                            )
+                        }
+                    }
+                }
+            links.fromText = { text ->
+                if (text.contains("bern")) {
+                    openedLink(source = text, name = "Bern", point = GeoPoint(46.948, 7.447), provider = LinkProvider.Google)
+                } else {
+                    openedLink(source = text, name = "Old short", point = null, provider = LinkProvider.Google)
+                }
+            }
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock(), offlineMode = { offline })
+            places.open("https://maps.app.goo.gl/old", emptyList())
+            runCurrent()
+
+            offline = false
+            val gate = CompletableDeferred<Unit>()
+            links.gate = gate
+            places.retryUnfollowed()
+            runCurrent()
+
+            links.gate = null
+            places.open("https://maps.google.com/?q=bern", emptyList())
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(
+                "Bern",
+                places.state.value.place
+                    ?.name,
+            )
+            assertFalse(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(
+                "Bern",
+                places.state.value.place
+                    ?.name,
+            )
+        }
+
+    /** A short link whose redirect is followed from the [resolvesAt]th request on; its text names no place. */
+    private fun shortLink(resolvesAt: Int): FakeMapLinks {
+        val links = FakeMapLinks()
+        links.opened = {
+            if (links.asked.size >= resolvesAt) {
+                openedLink(source = SHORT_LINK, name = "東京タワー", point = TOKYO_TOWER, provider = LinkProvider.Google)
+            } else {
+                openedLink(source = SHORT_LINK, name = null, point = null, provider = LinkProvider.Google, shortLinkUnfollowed = true)
+            }
+        }
+        links.fromText = { openedLink(source = SHORT_LINK, name = null, point = null, provider = LinkProvider.Google) }
+        return links
+    }
+
+    @Test
+    fun aConnectionThatComesWhileTheLinkIsStillOpeningAsksOnceMore() =
+        runTest(StandardTestDispatcher()) {
+            val links = shortLink(resolvesAt = 2)
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock())
+            val slow = CompletableDeferred<Unit>()
+            links.gate = slow
+            places.open(SHORT_LINK, listOf("https://p1"))
+            runCurrent()
+            places.retryUnfollowed(listOf("https://p2"))
+            runCurrent()
+            assertEquals(1, links.asked.size, "nothing is asked twice at the same time")
+            links.gate = null
+            slow.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(SHORT_LINK to listOf("https://p2")), links.asked.drop(1), "asked once more, with the signal's servers")
+            val place = places.state.value.place!!
+            assertFalse(place.shortLinkUnfollowed)
+            assertEquals("東京タワー", place.name)
+            assertEquals(TOKYO_TOWER, place.point)
+        }
+
+    @Test
+    fun twoSignalsWhileTheLinkIsStillOpeningAskOnceMoreNotTwice() =
+        runTest(StandardTestDispatcher()) {
+            val links = shortLink(resolvesAt = Int.MAX_VALUE)
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock())
+            val slow = CompletableDeferred<Unit>()
+            links.gate = slow
+            places.open(SHORT_LINK, listOf("https://p1"))
+            runCurrent()
+            // onAvailable, then VALIDATED, while the first request still runs.
+            places.retryUnfollowed()
+            places.retryUnfollowed()
+            links.gate = null
+            slow.complete(Unit)
+            runCurrent()
+            assertEquals(2, links.asked.size, "one more request, not one per signal")
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+                "still unfollowed: it waits for the next signal",
+            )
+        }
+
+    @Test
+    fun signalsWhileARetryRunsAskExactlyOnceMore() =
+        runTest(StandardTestDispatcher()) {
+            val links = shortLink(resolvesAt = Int.MAX_VALUE)
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock())
+            places.open(SHORT_LINK, listOf("https://p1"))
+            runCurrent()
+            val retry = CompletableDeferred<Unit>()
+            links.gate = retry
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(2, links.asked.size)
+            places.retryUnfollowed()
+            places.retryUnfollowed()
+            runCurrent()
+            links.gate = null
+            retry.complete(Unit)
+            runCurrent()
+            assertEquals(3, links.asked.size, "the retry ended unfollowed: one more, then it waits")
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+        }
+
+    @Test
+    fun offlineModeOrNoConnectionWhenTheRequestWouldStartAsksNothing() =
+        runTest(StandardTestDispatcher()) {
+            var offline = false
+            var connected = true
+            val links = shortLink(resolvesAt = Int.MAX_VALUE)
+            val places =
+                LinkedPlaces(links, backgroundScope, clock = TestClock(), offlineMode = { offline }, connected = { connected })
+
+            fun signalWhileOpening(change: () -> Unit) {
+                val slow = CompletableDeferred<Unit>()
+                links.gate = slow
+                places.open(SHORT_LINK, listOf("https://p1"))
+                testScheduler.runCurrent()
+                places.retryUnfollowed()
+                // The signal came while the phone was online; then the state changed before the request.
+                change()
+                links.gate = null
+                slow.complete(Unit)
+                testScheduler.runCurrent()
+            }
+            signalWhileOpening { connected = false }
+            assertEquals(1, links.asked.size, "no connection at the time of the request")
+
+            connected = true
+            signalWhileOpening { offline = true }
+            assertEquals(2, links.asked.size, "Offline mode on at the time of the request")
+
+            offline = false
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(3, links.asked.size, "the next signal asks")
+        }
+
+    @Test
+    fun aClosedOrReplacedSheetIsNeverAskedAgain() =
+        runTest(StandardTestDispatcher()) {
+            val links = shortLink(resolvesAt = 2)
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock())
+            val slow = CompletableDeferred<Unit>()
+            links.gate = slow
+            places.open(SHORT_LINK, listOf("https://p1"))
+            runCurrent()
+            places.retryUnfollowed()
+            places.close()
+            links.gate = null
+            slow.complete(Unit)
+            runCurrent()
+            assertEquals(1, links.asked.size, "a closed sheet asks nothing")
+            assertNull(places.state.value.place)
+
+            val other = "geo:-33.8568,151.2153?q=Sydney%20Opera%20House"
+            val opera = GeoPoint(-33.8568, 151.2153)
+            links.opened = { text ->
+                if (text == other) {
+                    openedLink(source = other, name = "Sydney Opera House", point = opera)
+                } else {
+                    openedLink(source = SHORT_LINK, name = null, point = null, provider = LinkProvider.Google, shortLinkUnfollowed = true)
+                }
+            }
+            links.fromText = { text -> links.opened(text)?.copy(shortLinkUnfollowed = false) }
+            val slowAgain = CompletableDeferred<Unit>()
+            links.gate = slowAgain
+            places.open(SHORT_LINK, listOf("https://p1"))
+            runCurrent()
+            places.retryUnfollowed()
+            links.gate = null
+            places.open(other, listOf("https://p1"))
+            slowAgain.complete(Unit)
+            runCurrent()
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(listOf(SHORT_LINK, other), links.asked.drop(1).map { it.first }, "the replaced short link is not asked again")
+            assertEquals(
+                "Sydney Opera House",
+                places.state.value.place
+                    ?.name,
+            )
+            assertEquals(
+                opera,
+                places.state.value.place
+                    ?.point,
+            )
+        }
+
+    private companion object {
+        const val SHORT_LINK = "https://maps.app.goo.gl/tokyo"
+        val TOKYO_TOWER = GeoPoint(35.6586, 139.7454)
+    }
 }

@@ -122,18 +122,20 @@ internal fun routeLineDrawn(
 ): Boolean = key != null && drawnKey == key
 
 /**
- * Where the line through [points] is cut while it draws in ([routeLineStop]): from its start to its
- * end with [Motion.routeLine], once for these points; null from the first frame on for a line that
- * had [drawn] before, and as soon as the animation ends (at once with Android's animations removed).
- * [onDrawn] is told when the line shows whole. Apart from the map's layers, so a test can watch it.
+ * Where the line of the open route [route] ([routeLineKey]) is cut while it draws in
+ * ([routeLineStop]): from its start to its end with [Motion.routeLine], once for this route, so a
+ * stop edited or a mode switched while the line still draws in goes on from where it was with the
+ * new points, never from the start; null from the first frame on for a line that had [drawn]
+ * before, and as soon as the animation ends (at once with Android's animations removed). [onDrawn]
+ * is told when the line shows whole. Apart from the map's layers, so a test can watch it.
  */
 @Composable
 fun rememberRouteLineStop(
-    points: List<GeoPoint>,
+    route: String,
     drawn: Boolean,
     onDrawn: () -> Unit,
 ): Float? {
-    val progress = remember(points) { Animatable(if (drawn) 1f else 0f) }
+    val progress = remember(route) { Animatable(if (drawn) 1f else 0f) }
     val currentOnDrawn by rememberUpdatedState(onDrawn)
     LaunchedEffect(progress) {
         if (progress.value < 1f) progress.animateTo(1f, Motion.routeLine)
@@ -142,14 +144,6 @@ fun rememberRouteLineStop(
     return routeLineStop(progress.value)
 }
 
-/**
- * The line of a route on the map: a blue line with a darker edge, rounded at its ends and turns. A
- * new route's line draws in from its start to its end ([Motion.routeLine]): MapLibre draws it, and a
- * gradient has no transition of its own, so the line is cut by a gradient along its length whose stop
- * an animation moves ([routeLineStop]); with Android's animations removed it shows whole at once. A
- * line that had [drawn] before (the map came back from another page, the phone was turned) stands
- * whole at once; [onDrawn] is told when a new one has drawn in.
- */
 const val ROUTE_CASING_LAYER_ID = "route-casing"
 const val ROUTE_LAYER_ID = "route"
 const val ROUTE_STEP_LAYER_ID = "route-step"
@@ -158,9 +152,19 @@ const val ROUTE_STOP_LAYER_PREFIX = "route-stop-"
 
 private val STOP_PIN_SIZE = DpSize(28.dp, 28.dp)
 
+/**
+ * The line of a route on the map: a blue line with a darker edge, rounded at its ends and turns. A
+ * new route's line draws in from its start to its end ([Motion.routeLine]): MapLibre draws it, and a
+ * gradient has no transition of its own, so the line is cut by a gradient along its length whose stop
+ * an animation moves ([routeLineStop]); with Android's animations removed it shows whole at once. A
+ * line that had [drawn] before (the map came back from another page, the phone was turned) stands
+ * whole at once; [onDrawn] is told when a new one has drawn in. The drawing belongs to the open
+ * route [route] ([routeLineKey]), not to its points.
+ */
 @Composable
 internal fun RouteLine(
     points: List<GeoPoint>,
+    route: String,
     drawn: Boolean = true,
     onDrawn: () -> Unit = {},
 ) {
@@ -177,7 +181,7 @@ internal fun RouteLine(
         }
     // Line metrics give each point of the line its share of the way, which the gradient cuts at.
     val source = rememberGeoJsonSource(GeoJsonData.Features(features), GeoJsonOptions { lineMetrics = true })
-    val stop = rememberRouteLineStop(points, drawn, onDrawn)
+    val stop = rememberRouteLineStop(route, drawn, onDrawn)
     LineLayer(
         id = ROUTE_CASING_LAYER_ID,
         source = source,

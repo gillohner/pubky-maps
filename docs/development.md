@@ -650,7 +650,7 @@ not in `baselined`.
 | Workflow | Runs | Checks |
 | --- | --- | --- |
 | `android.yml` | Every branch push, pull requests from forks, `main` pushes (unless already tested on a branch), nightly at 01:30 UTC on `main` (unless it already passed a full run), and manual runs | Build, `check`, screenshots, emulator tests, frame timing |
-| `core.yml` | Changes to `core/`, `Cargo.*`, the core scripts or the workflow | `cargo fmt`, `clippy`, `cargo test` |
+| `core.yml` | Changes to `core/`, `Cargo.*`, the core scripts, the workflow or `.github/actions/rust-android/` | `cargo fmt`, `clippy`, `cargo test` |
 | `advisories.yml` | Changes to the crate graph or `deny.toml`, and every Monday on main | `cargo deny` advisories, and one Pubky SDK in the app |
 | `gradle-advisories.yml` | Dependency changes, and every Monday on main | OSV advisories of shipped Maven libraries |
 | `release.yml` | Every push to `main`, `v*` tags, manual runs | Edge, stable and dev releases |
@@ -672,6 +672,12 @@ change needs: the Synonym-blocked test runs when the app, the core or CI changed
 when the map, theme, benchmark, its recorded answers, Gradle setup, `android.yml` or `.github/actions/` changed (excluding
 Kotlin in `*Test/`), `region-pack` when the region-pack reader, test or MapLibre version changed, and the
 update probe when the updater or the release changed.
+
+Every job that needs cargo-ndk, and the Synonym-blocked job, which only reads the build job's
+cargo cache, gets Rust through `.github/actions/rust-android`, which holds the one cargo-ndk
+version. That version is part of the cargo cache's name, so a new cargo-ndk starts a new cache;
+`scripts/ci/cache-keys-check.py` fails a workflow that installs cargo-ndk itself (also through an
+install action or a script it runs) or reads that cache with rust-cache directly.
 
 Every workflow and composite action pins external actions to 40-character commit SHAs, enforced by
 `scripts/ci/action-pins-check.py` in the build job. Markdown links, `#anchors`, and duplicate

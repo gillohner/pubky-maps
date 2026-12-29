@@ -13,30 +13,27 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.rememberRouteLineStop
 
 /**
  * The route line's draw-in, apart from the map's layers (MapLibre does not draw on the JVM): a new
  * route's line is cut from its start and grows to its end in 600 ms, once; a line the map had drawn
- * before stands whole from the first frame; another route draws in again.
+ * before stands whole from the first frame; another route draws in again (a stop edited while the
+ * line draws in: `RouteOverlayOrderTest`).
  */
 @RunWith(RobolectricTestRunner::class)
 class RouteLineDrawInTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val first = listOf(GeoPoint(47.3779, 8.5403), GeoPoint(47.3702, 8.5486))
-    private val second = listOf(GeoPoint(47.3779, 8.5403), GeoPoint(47.3745, 8.5425), GeoPoint(47.3702, 8.5486))
-
-    private var points by mutableStateOf(first)
+    private var route by mutableStateOf("1/osm:node/1")
     private var drawn by mutableStateOf(false)
     private var stop: Float? = Float.NaN
     private var drawnCalls = 0
 
     private fun show() {
         compose.mainClock.autoAdvance = false
-        compose.setContent { stop = rememberRouteLineStop(points, drawn) { drawnCalls++ } }
+        compose.setContent { stop = rememberRouteLineStop(route, drawn) { drawnCalls++ } }
     }
 
     @Test
@@ -80,7 +77,7 @@ class RouteLineDrawInTest {
         compose.mainClock.advanceTimeBy(1_000)
         assertNull(stop)
         compose.runOnUiThread {
-            points = second
+            route = "2/osm:node/1"
             Snapshot.sendApplyNotifications()
         }
         compose.mainClock.advanceTimeByFrame()
@@ -108,7 +105,7 @@ class RouteLineWithoutAnimationsTest {
         var drawnCalls = 0
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            stop = rememberRouteLineStop(listOf(GeoPoint(47.3779, 8.5403), GeoPoint(47.3702, 8.5486)), drawn = false) { drawnCalls++ }
+            stop = rememberRouteLineStop("1/osm:node/1", drawn = false) { drawnCalls++ }
         }
         // One frame to compose it, one for the animation, which ends on its first frame.
         repeat(2) { compose.mainClock.advanceTimeByFrame() }

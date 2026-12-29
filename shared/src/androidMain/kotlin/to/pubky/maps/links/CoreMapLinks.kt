@@ -1,5 +1,8 @@
 package to.pubky.maps.links
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import to.pubky.maps.core.LinkPlace
 import to.pubky.maps.core.LinkRouteStop
 import to.pubky.maps.core.LinkedPlace
@@ -19,11 +22,13 @@ import to.pubky.maps.core.TravelMode as CoreTravelMode
 
 /**
  * [MapLinks] through the Rust core. Reading and building links are plain calls; only [open] needs
- * the core instance (for the network), which [core] provides once it is built.
+ * the core instance (for the network), which [core] provides once it is built, and dispatches
+ * link parsing and expansion onto [io].
  */
 class CoreMapLinks(
     private val core: suspend () -> PubkyMapsCore,
     private val offlineMode: () -> Boolean,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : MapLinks {
     constructor(core: suspend () -> PubkyMapsCore) : this(core, { OfflineMode.on })
 
@@ -32,13 +37,14 @@ class CoreMapLinks(
     override suspend fun open(
         text: String,
         pinakesServers: List<String>,
-    ): OpenedLink? {
-        val fromText = placeFromText(text)?.toOpenedLink() ?: return null
-        if (offlineMode()) {
-            return fromText.copy(shortLinkUnfollowed = findMapLink(text)?.needsRedirect == true)
+    ): OpenedLink? =
+        withContext(io) {
+            val fromText = placeFromText(text)?.toOpenedLink() ?: return@withContext null
+            if (offlineMode()) {
+                return@withContext fromText.copy(shortLinkUnfollowed = findMapLink(text)?.needsRedirect == true)
+            }
+            core().openMapLink(text, pinakesServers).toOpenedLink()
         }
-        return core().openMapLink(text, pinakesServers).toOpenedLink()
-    }
 
     override fun placeLink(
         format: LinkFormat,

@@ -390,6 +390,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
     val routeKey = routes.routeKey
     MapPinAndRouteOverlays(
         routePoints = routes.routePoints,
+        routeKey = routeKey,
         routeDrawn = routeLineDrawn(routes.drawnRoute, routeKey),
         onRouteDrawn = { routes.onDrawnRouteChange(routeKey) },
         routeStart = routes.routeStart,
@@ -555,6 +556,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
 @Composable
 fun MapPinAndRouteOverlays(
     routePoints: List<GeoPoint>?,
+    routeKey: String?,
     routeDrawn: Boolean,
     onRouteDrawn: () -> Unit,
     routeStart: GeoPoint?,
@@ -577,9 +579,10 @@ fun MapPinAndRouteOverlays(
     categoryPins: @Composable () -> Unit = {},
 ) {
     // Under the location dot and every pin.
-    routePoints?.let { points ->
+    if (routePoints != null && routeKey != null) {
         RouteLine(
-            points,
+            routePoints,
+            route = routeKey,
             drawn = routeDrawn,
             onDrawn = onRouteDrawn,
         )

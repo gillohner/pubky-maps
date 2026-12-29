@@ -1,5 +1,8 @@
 package to.pubky.maps.links
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import to.pubky.maps.account.SharedCore
 import to.pubky.maps.core.PubkyMapsCore
@@ -7,6 +10,8 @@ import to.pubky.maps.core.defaultCoreConfig
 import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.toPlaceRef
+import java.util.concurrent.Executors
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -173,6 +178,57 @@ class RealCoreMapLinksTest {
                 assertEquals(GeoPoint(47.3778579, 8.5403226), opened.point)
             } finally {
                 OfflineMode.set(false)
+            }
+        }
+
+    @Test
+    fun openDispatchesParsingAndExpansionOntoIoEvenInOfflineMode() =
+        runBlocking {
+            val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "test-core-links-io") }
+            val workerDispatcher = worker.asCoroutineDispatcher()
+            val executionThreads = mutableListOf<String>()
+            val trackingIo =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        workerDispatcher.dispatch(context) {
+                            executionThreads += Thread.currentThread().name
+                            block.run()
+                        }
+                    }
+                }
+            var offline = true
+            var coreThread: String? = null
+            val ioLinks =
+                CoreMapLinks(
+                    core = {
+                        coreThread = Thread.currentThread().name
+                        core.get()
+                    },
+                    offlineMode = { offline },
+                    io = trackingIo,
+                )
+            val callerBase = Thread.currentThread().name.substringBefore(" @")
+            try {
+                val short = ioLinks.open("https://maps.app.goo.gl/AbCdEf123", noPinakes)!!
+                assertTrue(short.shortLinkUnfollowed)
+                assertTrue(executionThreads.isNotEmpty())
+                assertTrue(executionThreads.all { it.startsWith("test-core-links-io") && !it.startsWith(callerBase) })
+                assertNull(coreThread, "offline mode must still not touch core")
+
+                offline = false
+                executionThreads.clear()
+                val link =
+                    "https://www.google.com/maps/place/Z%C3%BCrich+HB/@47.3721439,8.5351212,17z/data=!3m1!4b1!8m2!3d47.3778579!4d8.5403226"
+                val opened = ioLinks.open("Zürich HB\n$link", noPinakes)!!
+                assertFalse(opened.shortLinkUnfollowed)
+                assertTrue(executionThreads.isNotEmpty())
+                assertTrue(executionThreads.all { it.startsWith("test-core-links-io") && !it.startsWith(callerBase) })
+                assertTrue(coreThread?.startsWith("test-core-links-io") == true)
+            } finally {
+                worker.shutdownNow()
             }
         }
 }

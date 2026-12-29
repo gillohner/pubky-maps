@@ -3362,4 +3362,58 @@ class PlacePageControllerTest {
             assertNull(newerState.localOsmEdit)
             assertEquals("Mo-Su 08:00-18:00", newerState.osm?.openingHours)
         }
+
+    @Test
+    fun aResolvedShortLinkWithTheSameUriReloadsCardSocialAndOsmDetails() =
+        runTest {
+            val shortUri = "https://maps.app.goo.gl/AbCdEf123"
+            val data =
+                FakePlaceData().apply {
+                    pinakesDown = true
+                    nexusDown = true
+                }
+            val pages = controller(data)
+            val unfollowed =
+                PlaceRef(
+                    uri = shortUri,
+                    name = "Conditorei schober",
+                    point = null,
+                    osm = null,
+                    source = PlaceSource.LinkText,
+                    offline = true,
+                    shortLinkUnfollowed = true,
+                )
+            pages.open(unfollowed)
+            advanceUntilIdle()
+            val before = assertNotNull(pages.state.value)
+            assertTrue(before.place.shortLinkUnfollowed)
+            assertNull(before.card)
+            assertTrue(before.offline)
+
+            data.pinakesDown = false
+            data.nexusDown = false
+            data.cardsByUri =
+                mapOf(
+                    FakePlaceData.SCHOBER to
+                        parsePinakesCard(PlaceFixtures.read("pinakes-card-schober.json")),
+                )
+            val resolved =
+                PlaceRef(
+                    uri = shortUri,
+                    name = "Conditorei schober",
+                    point = GeoPoint(47.3722, 8.5446),
+                    osm = OsmId(OsmType.Node, 270803095),
+                    source = PlaceSource.Pinakes,
+                    offline = false,
+                    shortLinkUnfollowed = false,
+                )
+            pages.open(resolved)
+            advanceUntilIdle()
+
+            val after = assertNotNull(pages.state.value)
+            assertFalse(after.place.shortLinkUnfollowed)
+            assertFalse(after.offline, "resolved short link must clear prior offline failures")
+            assertNotNull(after.card, "resolved short link must reload Pinakes card")
+            assertNotNull(after.social, "resolved short link must reload Nexus social tags")
+        }
 }

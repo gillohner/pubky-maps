@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +46,13 @@ import to.pubky.maps.cache.SqlAccountCache
 import to.pubky.maps.cache.db.CacheDatabase
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.LinkFormat
+import to.pubky.maps.links.LinkProvider
+import to.pubky.maps.links.LinkTarget
+import to.pubky.maps.links.LinkedPlaces
+import to.pubky.maps.links.MapLinks
+import to.pubky.maps.links.OpenedLink
+import to.pubky.maps.links.TravelMode
 import to.pubky.maps.osm.NoteAnswer
 import to.pubky.maps.osm.NoteController
 import to.pubky.maps.osm.NoteTarget
@@ -51,6 +60,7 @@ import to.pubky.maps.osm.OsmNotes
 import to.pubky.maps.osm.SqlNoteOutbox
 import to.pubky.maps.osm.WaitingNote
 import to.pubky.maps.osm.db.NoteOutboxDatabase
+import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.write.BuiltPhotoSet
 import to.pubky.maps.write.BuiltWrite
@@ -506,6 +516,91 @@ class NetworkReturnsTest {
                     listOf("https://www.openstreetmap.org/node/1:coffee", "https://www.openstreetmap.org/node/2:bread"),
                     sentTags,
                 )
+
+                // A network return also retries an open unfollowed short map link, and skips once closed.
+                var shortLinkConnected = false
+                val askedShortLinks = mutableListOf<Pair<String, List<String>>>()
+                val shortLinks =
+                    object : MapLinks {
+                        override fun read(text: String) =
+                            OpenedLink(
+                                sourceUri = "https://maps.app.goo.gl/xyz",
+                                provider = LinkProvider.Google,
+                                name = null,
+                                point = null,
+                                pointIsView = false,
+                                osm = null,
+                                zoom = null,
+                                query = null,
+                                fromPinakes = false,
+                            )
+
+                        override suspend fun open(
+                            text: String,
+                            pinakesServers: List<String>,
+                        ): OpenedLink {
+                            askedShortLinks += text to pinakesServers
+                            return if (!shortLinkConnected) {
+                                read(text).copy(shortLinkUnfollowed = true)
+                            } else {
+                                read(text).copy(
+                                    name = "Bellevue",
+                                    point = GeoPoint(47.3671, 8.5451),
+                                    shortLinkUnfollowed = false,
+                                )
+                            }
+                        }
+
+                        override fun placeLink(
+                            format: LinkFormat,
+                            place: LinkTarget,
+                        ): String? = null
+
+                        override fun directionsLink(
+                            format: LinkFormat,
+                            place: LinkTarget,
+                            mode: TravelMode,
+                        ): String? = null
+                    }
+                val linkedPlaces = LinkedPlaces(shortLinks, backgroundScope, connected = { shortLinkConnected })
+                val fallback = ServerFallback()
+                val fullCallback =
+                    registerNetworkReturns(connectivity) {
+                        onNetworkReturn(
+                            scope = backgroundScope,
+                            account = account,
+                            writes = writes,
+                            notes = notes,
+                            osmEdits = null,
+                            overpassFallback = fallback,
+                            linkedPlaces = linkedPlaces,
+                            pinakesServers = { listOf("https://p1") },
+                        )
+                    }
+                linkedPlaces.open("https://maps.app.goo.gl/xyz", listOf("https://p1"))
+                runCurrent()
+                val initialPlace = linkedPlaces.state.value.place
+                assertNotNull(initialPlace)
+                assertTrue(initialPlace!!.shortLinkUnfollowed)
+
+                fullCallback.onLost(wifi)
+                shortLinkConnected = true
+                fullCallback.onAvailable(wifi)
+                runCurrent()
+                val retriedPlace = linkedPlaces.state.value.place
+                assertNotNull(retriedPlace)
+                assertFalse(retriedPlace!!.shortLinkUnfollowed)
+                assertEquals("Bellevue", retriedPlace.name)
+
+                shortLinkConnected = false
+                fullCallback.onLost(wifi)
+                linkedPlaces.open("https://maps.app.goo.gl/xyz", listOf("https://p1"))
+                runCurrent()
+                linkedPlaces.close()
+                shortLinkConnected = true
+                fullCallback.onAvailable(mobile)
+                runCurrent()
+                assertEquals(3, askedShortLinks.size)
             } finally {
                 accountDriver.close()
                 phoneDriver.close()

@@ -22,11 +22,14 @@ import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import coil3.disk.DiskCache
 import coil3.imageDecoderEnabled
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import okio.Path.Companion.toOkioPath
@@ -84,6 +87,15 @@ class PlaceMangroveRedirectTest {
 
     @Test
     fun mangroveReviewPhotosRefuseCrossHostRedirectsForAutoLoadedAndTappedPhotos() {
+        runRedirectScenario(prewarmUnrestricted = false)
+    }
+
+    @Test
+    fun cachedUnrestrictedImagesDoNotBypassSameOriginRedirectIsolationInPlacePage() {
+        runRedirectScenario(prewarmUnrestricted = true)
+    }
+
+    private fun runRedirectScenario(prewarmUnrestricted: Boolean) {
         val visited = Collections.synchronizedList(mutableListOf<String>())
         val engine =
             MockEngine { request ->
@@ -126,7 +138,7 @@ class PlaceMangroveRedirectTest {
         val diskCache =
             DiskCache
                 .Builder()
-                .directory(cacheFolder.newFolder("coil").toOkioPath())
+                .directory(cacheFolder.newFolder(if (prewarmUnrestricted) "coil-prewarm" else "coil").toOkioPath())
                 .build()
                 .also { activeDiskCache = it }
         val loader =
@@ -136,6 +148,21 @@ class PlaceMangroveRedirectTest {
                 .imageDecoderEnabled(false)
                 .build()
                 .also { activeLoader = it }
+        if (prewarmUnrestricted) {
+            runTest {
+                val autoPrewarm =
+                    loader.execute(
+                        ImageRequest.Builder(context).data("https://files.mangrove.reviews/redirect-auto.png").build(),
+                    )
+                val externalPrewarm =
+                    loader.execute(
+                        ImageRequest.Builder(context).data("https://cdn.example/external.png").build(),
+                    )
+                assertTrue(autoPrewarm is SuccessResult)
+                assertTrue(externalPrewarm is SuccessResult)
+            }
+            visited.clear()
+        }
         SingletonImageLoader.setUnsafe(loader)
 
         val failedUrls = Collections.synchronizedList(mutableListOf<String>())

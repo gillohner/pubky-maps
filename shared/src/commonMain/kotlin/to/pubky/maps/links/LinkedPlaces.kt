@@ -1,6 +1,7 @@
 package to.pubky.maps.links
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.toPlaceRef
@@ -63,8 +65,19 @@ class LinkedPlaces(
     /** The Pinakes servers of a list the app can read (see [to.pubky.maps.search.PinakesCardShapes]). */
     private val readablePinakes: (List<String>) -> List<String> = { it },
     private val offlineMode: () -> Boolean = { OfflineMode.on },
+    private val connected: () -> Boolean = { true },
+    private val io: CoroutineDispatcher? = null,
     private val onPinakesReachable: (Boolean) -> Unit = {},
 ) {
+    /** An open short link that is still unfollowed: asked again when a connection comes. */
+    private data class PendingShortLink(
+        val text: String,
+        val fromText: OpenedLink,
+        val generation: Int,
+        /** [signals] when the last answer for it was asked; another count means a connection came since. */
+        val askedAt: Int,
+    )
+
     private val _state = MutableStateFlow(LinkedPlaceState())
     val state: StateFlow<LinkedPlaceState> = _state.asStateFlow()
 
@@ -74,7 +87,15 @@ class LinkedPlaces(
     /** One-off notes for the user ("no place in this link"); for one collector, the map screen. */
     val messages: Flow<String> = _messages.receiveAsFlow()
 
+    /** Reads a link or asks a short link again; one at a time, on the main thread. */
     private var job: Job? = null
+    private var pending: PendingShortLink? = null
+
+    /** Grows with every [retryUnfollowed]: a request that ends unfollowed asks again when it grew meanwhile. */
+    private var signals = 0
+
+    /** The Pinakes servers last given to [open] or [retryUnfollowed], for the next retry. */
+    private var servers: List<String> = emptyList()
 
     /** Opens the map link in [text] with the user's Pinakes servers (in order), returning its [LinkedPlaceState.generation]. */
     fun open(
@@ -82,14 +103,20 @@ class LinkedPlaces(
         list: List<String>,
     ): Int {
         job?.cancel()
-        val pinakesServers = readablePinakes(list)
+        val askedAt = signals
+        servers = list
         val generation = _state.updateAndGet { it.copy(opening = true, generation = it.generation + 1) }.generation
         job =
             scope.launch {
-                val fromText = attempt { links.read(text) }
+                val fromText = attempt { if (io != null) withContext(io) { links.read(text) } else links.read(text) }
                 if (fromText == null) {
                     val current = write(generation) { it.copy(opening = false) }
-                    if (current.generation == generation) _messages.trySend(NOT_A_MAP_LINK)
+                    if (current.generation == generation) {
+                        _messages.trySend(NOT_A_MAP_LINK)
+                        // The sheet stays as it was, and so does its short link (also a request this open stopped).
+                        val kept = pending
+                        if (kept != null && current.unfollowed()) followUp(kept.copy(generation = generation))
+                    }
                     return@launch
                 }
                 // Shown at once when the text names a point, a search, or route stops; a short link
@@ -99,24 +126,21 @@ class LinkedPlaces(
                         fromText.query != null ||
                         fromText.origin != null ||
                         fromText.waypoints.isNotEmpty()
-                if (shownNow) write(generation) { placed(fromText, generation, placedAt = nextPlacedAt(it)) }
+                if (shownNow) {
+                    write(generation) { placed(fromText, generation, placedAt = nextPlacedAt(it)) }
+                    // The new place replaces the sheet; until then a short link shown there stays armed.
+                    pending = null
+                }
                 val offline = offlineMode()
-                val refined =
-                    try {
-                        links.open(text, if (offline) emptyList() else pinakesServers) ?: fromText
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // No core (it could not be built): the link text is all there is.
-                        fromText.copy(coreUnavailable = true)
+                val refined = resolveLink(text, fromText, readablePinakes(list), offline)
+                val updated =
+                    write(generation) {
+                        val moved = !shownNow || refined.point != fromText.point
+                        placed(refined, generation, placedAt = if (moved) nextPlacedAt(it) else it.placedAt)
                     }
-                if (!offline && pinakesServers.isNotEmpty() && !refined.coreUnavailable) {
-                    onPinakesReachable(!refined.pinakesUnreachable)
-                }
-                write(generation) {
-                    val moved = !shownNow || refined.point != fromText.point
-                    placed(refined, generation, placedAt = if (moved) nextPlacedAt(it) else it.placedAt)
-                }
+                if (updated.generation != generation) return@launch
+                pending = null
+                if (updated.unfollowed()) followUp(PendingShortLink(text, fromText, generation, askedAt))
             }
         return generation
     }
@@ -128,6 +152,7 @@ class LinkedPlaces(
      */
     fun show(place: PlaceRef): Int {
         job?.cancel()
+        pending = null
         return _state
             .updateAndGet { LinkedPlaceState(place = place, generation = it.generation + 1, placedAt = nextPlacedAt(it)) }
             .generation
@@ -136,7 +161,78 @@ class LinkedPlaces(
     /** Closes the place card. */
     fun close() {
         job?.cancel()
+        pending = null
         _state.update { LinkedPlaceState(generation = it.generation + 1, placedAt = it.placedAt) }
+    }
+
+    /**
+     * Says a connection came back or Offline mode went off: an open short link that is still
+     * unfollowed is asked again with [list] (else the last servers), its sheet staying as it is. A
+     * request running now asks once more when it ends unfollowed, however many signals came.
+     */
+    fun retryUnfollowed(list: List<String>? = null) {
+        signals++
+        if (list != null) servers = list
+        val kept = pending ?: return
+        if (job?.isActive == true) return
+        if (_state.value.let { it.generation != kept.generation || !it.unfollowed() }) {
+            pending = null
+            return
+        }
+        job = scope.launch { followUp(pending ?: return@launch) }
+    }
+
+    /**
+     * Keeps [start] armed, and asks it again while a signal came since its last request, there is a
+     * connection and Offline mode is off (both checked at each request).
+     */
+    private suspend fun followUp(start: PendingShortLink) {
+        val generation = start.generation
+        pending = start
+        while (true) {
+            val link = pending?.takeIf { it.generation == generation } ?: return
+            if (link.askedAt == signals || offlineMode() || !connected()) return
+            val asking = signals
+            val refined =
+                resolveLink(link.text, link.fromText, readablePinakes(servers), offline = false, keepUnfollowed = true)
+            val updated =
+                write(generation) { state ->
+                    val next = placed(refined, generation, placedAt = state.placedAt)
+                    val moved =
+                        next.route != null || next.place?.point != state.place?.point || next.place?.query != state.place?.query
+                    if (moved) next.copy(placedAt = nextPlacedAt(state)) else next
+                }
+            if (updated.generation != generation) return
+            pending = if (updated.unfollowed()) pending?.copy(askedAt = asking) else null
+        }
+    }
+
+    private fun LinkedPlaceState.unfollowed(): Boolean = place?.shortLinkUnfollowed == true && route == null
+
+    private suspend fun resolveLink(
+        text: String,
+        fromText: OpenedLink,
+        pinakesServers: List<String>,
+        offline: Boolean,
+        keepUnfollowed: Boolean = false,
+    ): OpenedLink {
+        val refined =
+            try {
+                links.open(text, if (offline) emptyList() else pinakesServers) ?: fromText
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // No core (it could not be built): the link text is all there is. Keep an already
+                // unfollowed short link flagged during a retry so a later connection change can try again.
+                fromText.copy(
+                    shortLinkUnfollowed = keepUnfollowed,
+                    coreUnavailable = true,
+                )
+            }
+        if (!offline && !offlineMode() && pinakesServers.isNotEmpty() && !refined.coreUnavailable) {
+            onPinakesReachable(!refined.pinakesUnreachable)
+        }
+        return refined
     }
 
     /**

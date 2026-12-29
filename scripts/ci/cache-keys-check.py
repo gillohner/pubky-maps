@@ -11,6 +11,10 @@ runners get "429 Too Many Requests". So:
   other jobs read it with actions/cache/restore;
 - a cargo cache name (rust-android cache-key, rust-cache shared-key) is saved by one job; others read
   it with save: false / save-if: false;
+- cargo-ndk is installed only by .github/actions/rust-android, which puts its version into the cargo
+  cache's name: the cache keeps ~/.cargo/bin and a key that is found is never saved again, so under a
+  name without the version a new cargo-ndk was built again in every run. A job reads a cache of that
+  action through the action too, since rust-cache with the bare name would never find it;
 - a job that runs the Robolectric tests (gradlew check or test...) caches the Android jars Robolectric
   downloads into ~/.m2;
 - that cache's key hashes the Robolectric version (gradle/libs.versions.toml) and the Android version
@@ -131,10 +135,22 @@ def downloads(job_steps):
     return retried, tests
 
 
+def installs_cargo_ndk(job_text, scripts=None):
+    """Whether a job installs cargo-ndk (cargo install or binstall, an install action's tool list),
+    also from a scripts/ci/*.sh it runs."""
+    job_text = uncommented(job_text)
+    texts = [job_text] + [uncommented(text) for path, text in sorted((scripts or {}).items()) if path in job_text]
+    joined = re.sub(r"\\[ \t]*\n", " ", "\n".join(texts))
+    return bool(re.search(r"\bcargo[ \t]+(?:b?install)\b[^\n]*\bcargo-ndk\b", joined)
+                or re.search(r"(?m)^[ \t]*tool:[^\n]*\bcargo-ndk\b", joined))
+
+
 def check(workflows, scripts=None):
     """Problems found in {workflow name: text}, with the scripts/ci/*.sh the jobs run ({path: text})."""
     problems = []
     cargo = {}
+    android_caches = set()
+    direct_caches = []
     for workflow, text in workflows.items():
         for job, job_text in jobs(text):
             where = f"{workflow}.yml job {job}"
@@ -149,6 +165,9 @@ def check(workflows, scripts=None):
                     problems.append(f"{where}: runs an emulator test without --offline: ./gradlew{args}")
             saves_gradle = False
             cached = []
+            if installs_cargo_ndk(job_text, scripts):
+                problems.append(f"{where}: installs cargo-ndk itself; use ./.github/actions/rust-android, "
+                                "whose cargo cache name carries the cargo-ndk version")
             for step in steps(job_text):
                 uses = value(step, "uses") or ""
                 saves = (value(step, "save") or value(step, "save-if") or "true").lower() != "false"
@@ -178,8 +197,10 @@ def check(workflows, scripts=None):
                 name = None
                 if "./.github/actions/rust-android" in uses:
                     name = value(step, "cache-key")
+                    android_caches.add(name)
                 elif "Swatinem/rust-cache@" in uses:
                     name = value(step, "shared-key")
+                    direct_caches.append((name, where))
                 if name and saves:
                     cargo.setdefault(name, []).append(where)
             if runs_tests and not any(ROBOLECTRIC_JARS.startswith(p.rstrip("/")) for p in cached):
@@ -189,9 +210,19 @@ def check(workflows, scripts=None):
                                 "(./gradlew downloadDependencies, tried again after a pause)")
             elif saves_gradle and tests is not None and tests < retried:
                 problems.append(f"{where}: runs check or the tests before it downloads the libraries")
+    for name, users in list(cargo.items()):
+        # The action saves under <cache-key>-cargo-ndk-<version>: a direct save of that name is the same cache.
+        base = re.sub(r"-cargo-ndk-[^-]*$", "", name)
+        if base != name and base in android_caches:
+            cargo.setdefault(base, []).extend(users)
+            del cargo[name]
     for name, users in sorted(cargo.items()):
         if len(users) > 1:
             problems.append(f"the cargo cache {name!r} is saved by {', '.join(users)}")
+    for name, where in direct_caches:
+        if name in android_caches or re.sub(r"-cargo-ndk-[^-]*$", "", name) in android_caches:
+            problems.append(f"{where}: reads the cargo cache {name!r} with rust-cache, without the cargo-ndk "
+                            "version ./.github/actions/rust-android adds to its name")
     return problems
 
 
@@ -291,6 +322,32 @@ jobs:
       - run: |
           for i in 1 2; do ./gradlew downloadDependencies && break; sleep 60; done
       - run: scripts/ci/f.sh out
+  core:
+    steps:
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-app
+          save-if: false
+      - name: cargo-ndk
+        run: |
+          cargo install --locked \\
+            cargo-ndk --version 4.1.2
+  core2:
+    steps:
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-app-cargo-ndk-4.1.2
+  ndk1:
+    steps:
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest, cargo-ndk
+  ndk2:
+    steps:
+      - run: cargo binstall -y cargo-ndk
+  ndk3:
+    steps:
+      - run: scripts/ci/ndk.sh
 """
 
 OWN = """on: push
@@ -326,8 +383,9 @@ jobs: # one saver per cache
     steps:
       - uses: ./.github/actions/rust-android
         with:
-          cache-key: core-host
+          cache-key: android-app
           save: false
+      # cargo install cargo-ndk runs in the action
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: core-host
@@ -362,7 +420,8 @@ jobs: # one saver per cache
 """
 
 SCRIPTS = {"scripts/ci/f.sh": "(cd x && ./gradlew :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest \\\n"
-                              "    -Pa=b) || status=$?\n"}
+                              "    -Pa=b) || status=$?\n",
+           "scripts/ci/ndk.sh": "set -e\ncargo install cargo-ndk\n"}
 OFFLINE = {"scripts/ci/f.sh": "(cd x && ./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest \\\n"
                               "    -Pa=b) || status=$?\n"}
 
@@ -381,11 +440,17 @@ def self_check():
                      "a.yml job release: saves the Gradle cache but no step downloads the libraries",
                      "a.yml job bench: runs an emulator test but no step downloads its libraries",
                      "a.yml job bench: runs an emulator test without --offline: ./gradlew :baselineprofile:",
-                     "a.yml job frames: runs an emulator test without --offline: ./gradlew :baselineprofile:"):
+                     "a.yml job frames: runs an emulator test without --offline: ./gradlew :baselineprofile:",
+                     "a.yml job core: installs cargo-ndk itself",
+                     "a.yml job core: reads the cargo cache 'android-app' with rust-cache",
+                     "a.yml job core2: reads the cargo cache 'android-app-cargo-ndk-4.1.2' with rust-cache",
+                     "the cargo cache 'android-app' is saved by a.yml job build, a.yml job release, a.yml job core2",
+                     "a.yml job ndk1: installs cargo-ndk itself", "a.yml job ndk2: installs cargo-ndk itself",
+                     "a.yml job ndk3: installs cargo-ndk itself"):
         if not any(expected in p for p in found):
             failures.append(f"self-check: not found: {expected} (found {found})")
-    if len(found) != 13:
-        failures.append(f"self-check: expected 13 problems, found {found}")
+    if len(found) != 19:
+        failures.append(f"self-check: expected 19 problems, found {found}")
     wrong = check({"a": OWN}, OFFLINE)
     if wrong:
         failures.append(f"self-check: a correct workflow was refused: {wrong}")

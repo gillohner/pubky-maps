@@ -12,18 +12,26 @@ inputs:
 runs:
   using: composite
   steps:
+    # The one cargo-ndk of every job. The cargo cache keeps ~/.cargo/bin, and a key that is found is
+    # never saved again, so the version is part of the cache's name: a new version starts a new cache
+    # instead of being built again in every run under the old one.
+    - id: cargo-ndk
+      shell: bash
+      run: echo "version=4.1.2" >> "$GITHUB_OUTPUT"
     - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: stable
         targets: aarch64-linux-android, x86_64-linux-android
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        shared-key: ${{ inputs.cache-key }}
+        shared-key: ${{ inputs.cache-key }}-cargo-ndk-${{ steps.cargo-ndk.outputs.version }}
         cache-bin: true
         save-if: ${{ inputs.save }}
     - name: cargo-ndk and the NDK
       shell: bash
+      env:
+        VERSION: ${{ steps.cargo-ndk.outputs.version }}
       run: |
-        [ "$(cargo-ndk --version 2>/dev/null || true)" = "cargo-ndk 4.1.2" ] || cargo install cargo-ndk --locked --force --version 4.1.2
+        [ "$(cargo-ndk --version 2>/dev/null || true)" = "cargo-ndk $VERSION" ] || cargo install cargo-ndk --locked --force --version "$VERSION"
         echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
         echo "NDK: $ANDROID_NDK_LATEST_HOME"

@@ -40,7 +40,8 @@ my-location button does (the permission only then) and routes from there to the 
   part the panel and the sheet leave in view. While recalculating a stop edit, mode switch, swap,
   or route-option change on an already open road route, the existing line stays visible on the map
   and the updated line appears whole at once (as on Android's "Remove animations" or when coming
-  back to the map with the route still open).
+  back to the map with the route still open). An edit made while the first line still draws in
+  does not start it again: the line goes on drawing from where it was, along the new route.
 - **Back** in the route panel, the system's Back, or a drag of the route sheet down from its lowest
   stop leaves route planning: the place's page is back in the sheet, at the stop it had, and the
   search bar over the map.
