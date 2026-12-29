@@ -56,6 +56,7 @@ import to.pubky.maps.write.PubkyWrites
 import to.pubky.maps.write.QueuedOp
 import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.write.WriteController
+import to.pubky.maps.write.WriteMessage
 import to.pubky.maps.write.WriteOp
 import to.pubky.maps.write.decodeOutboxOp
 import to.pubky.maps.write.encodeOutboxOp
@@ -334,6 +335,7 @@ class PrivateRoutesTest {
 
                             override fun save(
                                 draft: PrivateRouteDraft,
+                                expectedAccount: String,
                                 routeSignature: String?,
                                 gpxHash: String?,
                                 keepOriginal: (suspend (account: String, routeId: String) -> Boolean)?,
@@ -502,7 +504,7 @@ class PrivateRoutesTest {
 
             // Direct savePrivateRoute refuses while Experimental is off.
             var rejected: SavedRoute? = row
-            writes.savePrivateRoute(draft) { rejected = it }
+            writes.savePrivateRoute(draft, me) { rejected = it }
             runCurrent()
             assertNull(rejected)
 
@@ -669,6 +671,7 @@ class PrivateRoutesTest {
 
                             override fun save(
                                 draft: PrivateRouteDraft,
+                                expectedAccount: String,
                                 routeSignature: String?,
                                 gpxHash: String?,
                                 keepOriginal: (suspend (account: String, routeId: String) -> Boolean)?,
@@ -765,10 +768,11 @@ class PrivateRoutesTest {
                         privateRoutesGranted = true,
                     ),
                 )
+            val writeStore = MemoryWriteStore()
             val writes =
                 WriteController(
                     writes = { fakeWrites },
-                    store = MemoryWriteStore(),
+                    store = writeStore,
                     phone = MemoryPhoneStore(),
                     files = MemoryOutboxFiles(),
                     account = accountState,
@@ -783,19 +787,21 @@ class PrivateRoutesTest {
                     privateRoutesEnabled = { typedPostsOn },
                 )
 
-            fun makeController(store: SavedRoutesStore) =
-                SavedRoutesController(
-                    store = store,
-                    scope = backgroundScope,
-                    clock = FixedClock(1_795_608_000_000L),
-                    processing = dispatcher,
-                    privateRoutes =
-                        writeControllerPrivateRoutesBridge(
-                            writes = { writes },
-                            accountState = { accountState.value },
-                            settings = { AppSettings(typedPosts = typedPostsOn) },
-                        ),
-                )
+            fun makeController(
+                store: SavedRoutesStore,
+                w: WriteController = writes,
+            ) = SavedRoutesController(
+                store = store,
+                scope = backgroundScope,
+                clock = FixedClock(1_795_608_000_000L),
+                processing = dispatcher,
+                privateRoutes =
+                    writeControllerPrivateRoutesBridge(
+                        writes = { w },
+                        accountState = { accountState.value },
+                        settings = { AppSettings(typedPosts = typedPostsOn) },
+                    ),
+            )
 
             val savedController = makeController(phoneStore)
             savedController.load()
@@ -950,8 +956,25 @@ class PrivateRoutesTest {
                     .startsWith("Kept"),
             )
 
-            // A later run's complete homeserver read removes the old deleted route's original while keeping active ones.
-            val restarted = makeController(phoneStore)
+            // A later start's mark cleanup removes the old deleted route's original while keeping active ones.
+            val restartedWrites =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+            val restarted = makeController(phoneStore, restartedWrites)
             restarted.load()
             runCurrent()
             restarted.refreshPrivate()
@@ -1039,6 +1062,7 @@ class PrivateRoutesTest {
 
                             override fun save(
                                 draft: PrivateRouteDraft,
+                                expectedAccount: String,
                                 routeSignature: String?,
                                 gpxHash: String?,
                                 keepOriginal: (suspend (account: String, routeId: String) -> Boolean)?,
@@ -1141,7 +1165,7 @@ class PrivateRoutesTest {
                     waypoints = listOf(PrivateRouteWaypoint("geo:47.37,8.54"), PrivateRouteWaypoint("geo:47.39,8.56")),
                     line = Polyline5.encode(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.39, 8.56))),
                 )
-            writes1.savePrivateRoute(draft)
+            writes1.savePrivateRoute(draft, me)
             runCurrent()
             assertTrue(writeStore.hasPrivateRoutes())
 
@@ -1252,13 +1276,14 @@ class PrivateRoutesTest {
             var queuedSummary: SavedRoute? = null
             writes.savePrivateRoute(
                 firstDraft,
+                me,
                 gpxHash = "hash-first",
                 keepOriginal = { account, routeId ->
                     originalStore.saveOriginal(account, routeId, HIKE_GPX)
                     true
                 },
             ) { queuedSummary = it }
-            writes.savePrivateRoute(secondDraft)
+            writes.savePrivateRoute(secondDraft, me)
             runCurrent()
             // Queued summary stays lightweight without decoding polyline on caller's thread.
             val summary = assertNotNull(queuedSummary)
@@ -1344,6 +1369,7 @@ class PrivateRoutesTest {
 
                             override fun save(
                                 draft: PrivateRouteDraft,
+                                expectedAccount: String,
                                 routeSignature: String?,
                                 gpxHash: String?,
                                 keepOriginal: (suspend (account: String, routeId: String) -> Boolean)?,
@@ -1545,6 +1571,7 @@ class PrivateRoutesTest {
 
                             override fun save(
                                 draft: PrivateRouteDraft,
+                                expectedAccount: String,
                                 routeSignature: String?,
                                 gpxHash: String?,
                                 keepOriginal: (suspend (account: String, routeId: String) -> Boolean)?,
@@ -1638,7 +1665,7 @@ class PrivateRoutesTest {
             val fs = FakeFileSystem()
             val store = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
             val fakeWrites = FakePrivateRouteWrites(me)
-            val accountState = MutableStateFlow(signedInAs(me))
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
             val writes = privateWriteController(fakeWrites, accountState, dispatcher)
             val controller = privateSavedRoutes(store, writes, accountState, dispatcher)
             controller.load()
@@ -1685,7 +1712,7 @@ class PrivateRoutesTest {
             val store = FailingPhoneSaveStore(fs, { "/saved-routes".toPath() }, dispatcher)
             val fakeWrites = FakePrivateRouteWrites(me)
             var typedPostsOn = true
-            val accountState = MutableStateFlow(signedInAs(me))
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
             val writes =
                 WriteController(
                     writes = { fakeWrites },
@@ -1777,7 +1804,7 @@ class PrivateRoutesTest {
                     }
                 }
             val fakeWrites = FakePrivateRouteWrites(me)
-            val accountState = MutableStateFlow(signedInAs(me))
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
             val writes =
                 WriteController(
                     writes = { fakeWrites },
@@ -1854,7 +1881,7 @@ class PrivateRoutesTest {
                         delegate.keepOriginalsOnlyOf(account)
                     }
                 }
-            val accountState = MutableStateFlow(signedInAs(me))
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
             val writes = privateWriteController(FakePrivateRouteWrites(me), accountState, dispatcher)
             val controller = privateSavedRoutes(gatedStore, writes, accountState, dispatcher)
             controller.load()
@@ -1920,6 +1947,7 @@ class PrivateRoutesTest {
 
                             override fun save(
                                 draft: PrivateRouteDraft,
+                                expectedAccount: String,
                                 routeSignature: String?,
                                 gpxHash: String?,
                                 keepOriginal: (suspend (account: String, routeId: String) -> Boolean)?,
@@ -2010,7 +2038,7 @@ class PrivateRoutesTest {
                 }
             val fakeWrites = FakePrivateRouteWrites(me)
             var typedPostsOn = true
-            val accountState = MutableStateFlow(signedInAs(me))
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
             val writeStore = MemoryWriteStore()
             val phoneStore = MemoryPhoneStore()
             val outboxFiles = MemoryOutboxFiles()
@@ -2069,9 +2097,9 @@ class PrivateRoutesTest {
             assertEquals(1, controller.state.value.routes.size)
             assertEquals(HIKE_GPX, delegate.readOriginalGpx(me, oldId))
 
-            // 1b. Refresh so decode completes (cachedDecode now populated), then delete with hasOriginal failing:
+            // 1b. Rename so decode completes (cachedDecode now populated), then delete with hasOriginal failing:
             //     delete no longer needs hasOriginal and touches no file.
-            controller.refreshPrivate()
+            controller.rename(row.id, "Hike decoded")
             runCurrent()
             controller.delete(row.id)
             runCurrent()
@@ -2232,7 +2260,7 @@ class PrivateRoutesTest {
         }
 
     @Test
-    fun failedOrPartialHomeserverReadDeletesNoOriginalWhileCompleteReadDeletesOnlyUnused() =
+    fun deleteMarksCleanUpOnlyAtNextStartAndKeepWaitingOrFailedDeletesAndOtherPhoneOriginals() =
         runTest(StandardTestDispatcher()) {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val fs = FakeFileSystem()
@@ -2240,20 +2268,14 @@ class PrivateRoutesTest {
             val store = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
             val fakeWrites =
                 object : FakePrivateRouteWrites(me) {
-                    var scanError: Throwable? = null
-                    var scanComplete = true
-                    var scanUnreadable = 0
+                    var failDelete = false
 
-                    override suspend fun privateRoutes(
-                        limit: Int,
-                        knownEditIds: Map<String, String>,
-                    ): PrivateRouteScanResult {
-                        scanError?.let { throw it }
-                        val base = super.privateRoutes(limit, knownEditIds)
-                        return base.copy(complete = scanComplete, unreadable = scanUnreadable)
+                    override suspend fun deletePrivateRoute(uri: String) {
+                        if (failDelete) throw CoreFailure.Other("server refused delete")
+                        super.deletePrivateRoute(uri)
                     }
                 }
-            val accountState = MutableStateFlow(signedInAs(me))
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
             val writeStore = MemoryWriteStore()
             val phoneStore = MemoryPhoneStore()
             val outboxFiles = MemoryOutboxFiles()
@@ -2276,9 +2298,7 @@ class PrivateRoutesTest {
                     privateRoutesEnabled = { true },
                 )
 
-            val writes = makeWrites()
-
-            fun makeController(w: WriteController = writes) =
+            fun makeController(w: WriteController) =
                 SavedRoutesController(
                     store = store,
                     scope = backgroundScope,
@@ -2292,109 +2312,218 @@ class PrivateRoutesTest {
                         ),
                 )
 
-            val controller = makeController()
-            controller.load()
+            val writes1 = makeWrites()
+            val run1 = makeController(writes1)
+            run1.load()
             runCurrent()
+            val msgs1 = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { run1.screenMessages.collect { msgs1 += it } }
 
-            // Create 3 tracks online: rActive, rUndo (will be deleted with Undo on screen), rOtherPhone (will vanish from server).
-            val gpx1 = HIKE_GPX.replace("Hike", "Active")
-            val gpx2 = HIKE_GPX.replace("Hike", "Undone")
-            val gpx3 = HIKE_GPX.replace("Hike", "RemoteDeleted")
-            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx1)), "Active", 1L, gpxSha256(gpx1))) { gpx1 }
-            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx2)), "Undone", 2L, gpxSha256(gpx2))) { gpx2 }
-            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx3)), "RemoteDeleted", 3L, gpxSha256(gpx3))) { gpx3 }
+            // Save 5 tracks: rGone (deleted online), rUndone (deleted + Undo -> rRestored),
+            // rWaiting (deleted offline), rFailed (delete refused), rOtherPhone (vanished on server).
+            listOf("Gone", "Undone", "Waiting", "Failed", "OtherPhone").forEachIndexed { idx, label ->
+                val gpx = HIKE_GPX.replace("Hike", label)
+                run1.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx)), label, idx + 1L, gpxSha256(gpx))) { gpx }
+                runCurrent()
+            }
+            val idOf = { name: String ->
+                fakeWrites.stored.values
+                    .first { it.draft.name == name }
+                    .id
+            }
+            val goneId = idOf("Gone")
+            val undoneId = idOf("Undone")
+            val waitingId = idOf("Waiting")
+            val failedId = idOf("Failed")
+            val otherPhoneId = idOf("OtherPhone")
+            val otherPhoneUri =
+                fakeWrites.stored.values
+                    .first { it.id == otherPhoneId }
+                    .uri
+
+            // 1. Delete rGone online -> mark written, original stays until next start.
+            run1.delete(PRIVATE_ROUTE_ID_PREFIX + goneId)
             runCurrent()
+            assertTrue(fs.exists("/saved-routes/originals/$me/$goneId.gpx".toPath()))
+            assertTrue(fs.exists("/saved-routes/originals/$me/$goneId.del".toPath()))
 
-            val activeRec = fakeWrites.stored.values.first { it.draft.name == "Active" }
-            val undoRec = fakeWrites.stored.values.first { it.draft.name == "Undone" }
-            val remoteDeletedRec = fakeWrites.stored.values.first { it.draft.name == "RemoteDeleted" }
+            // 2. Delete rUndone online and tap Undo -> new route gets copy, old id keeps its mark for next start.
+            run1.delete(PRIVATE_ROUTE_ID_PREFIX + undoneId)
+            runCurrent()
+            assertNotNull(msgs1.removeLast().undo).invoke()
+            runCurrent()
+            val restoredId =
+                run1.state.value.routes
+                    .first { it.name == "Undone" }
+                    .id
+                    .removePrefix(PRIVATE_ROUTE_ID_PREFIX)
+            assertTrue(restoredId != undoneId)
+            assertTrue(fs.exists("/saved-routes/originals/$me/$undoneId.del".toPath()))
+            assertNotNull(store.readOriginalGpx(me, restoredId))
 
-            // Add a 4th track while offline so it waits in the outbox (not on homeserver yet).
+            // 3. Delete rFailed while server refuses delete -> mark written, route stays in cache.
+            fakeWrites.failDelete = true
+            run1.delete(PRIVATE_ROUTE_ID_PREFIX + failedId)
+            runCurrent()
+            fakeWrites.failDelete = false
+            assertTrue(fs.exists("/saved-routes/originals/$me/$failedId.del".toPath()))
+
+            // 4. Delete rWaiting offline -> write still waits in outbox, mark written.
             accountState.value =
                 (accountState.value as AccountState.SignedIn).copy(connection = Connection.Offline)
             runCurrent()
-            val gpx4 = HIKE_GPX.replace("Hike", "Waiting")
-            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx4)), "Waiting", 4L, gpxSha256(gpx4))) { gpx4 }
+            run1.delete(PRIVATE_ROUTE_ID_PREFIX + waitingId)
             runCurrent()
-            val waitingId =
-                controller.state.value.routes
-                    .first { it.name == "Waiting" }
-                    .id
-                    .removePrefix(PRIVATE_ROUTE_ID_PREFIX)
+            assertTrue(fs.exists("/saved-routes/originals/$me/$waitingId.del".toPath()))
 
-            // Delete rUndo on this phone (keeping its Undo active in this run), and delete rOtherPhone directly on server.
+            // 5. Simulate rOtherPhone deleted from another phone (absent from server, no mark on this phone).
+            fakeWrites.stored.remove(otherPhoneUri)
+
+            // Next start (offline so waitingId's delete stays queued):
+            val writes2 = makeWrites()
+            val run2 = makeController(writes2)
+            run2.load()
+            runCurrent()
+
+            // rGone and rUndone originals + marks are gone; rRestored opens exact original bytes.
+            assertFalse(fs.exists("/saved-routes/originals/$me/$goneId.gpx".toPath()), "deleted route original must go at next start")
+            assertFalse(fs.exists("/saved-routes/originals/$me/$goneId.del".toPath()))
+            assertFalse(fs.exists("/saved-routes/originals/$me/$undoneId.gpx".toPath()), "old undone id original must go at next start")
+            assertFalse(fs.exists("/saved-routes/originals/$me/$undoneId.del".toPath()))
+            var openedRestored: String? = null
+            run2.open(PRIVATE_ROUTE_ID_PREFIX + restoredId) { _, gpx -> openedRestored = gpx }
+            runCurrent()
+            assertEquals(HIKE_GPX.replace("Hike", "Undone"), openedRestored)
+
+            // rWaiting (waiting write) keeps both original and mark; rFailed (listed again) keeps original and removes mark.
+            assertTrue(fs.exists("/saved-routes/originals/$me/$waitingId.gpx".toPath()), "waiting delete must keep original")
+            assertTrue(fs.exists("/saved-routes/originals/$me/$waitingId.del".toPath()), "waiting delete must keep mark")
+            assertTrue(fs.exists("/saved-routes/originals/$me/$failedId.gpx".toPath()), "failed delete must keep original")
+            assertFalse(fs.exists("/saved-routes/originals/$me/$failedId.del".toPath()), "failed delete listed again must remove mark")
+
+            // rOtherPhone stays across restart (even after going online) until sign-out.
             accountState.value =
                 (accountState.value as AccountState.SignedIn).copy(connection = Connection.Online)
             runCurrent()
-            controller.delete(PRIVATE_ROUTE_ID_PREFIX + undoRec.id)
-            fakeWrites.stored.remove(remoteDeletedRec.uri)
-            runCurrent()
+            assertTrue(fs.exists("/saved-routes/originals/$me/$otherPhoneId.gpx".toPath()), "other-phone delete stays until sign-out")
+        }
 
-            // Wait: simulate waiting write still in outbox by pausing offline send or creating a fresh waiting op while offline.
-            accountState.value =
-                (accountState.value as AccountState.SignedIn).copy(connection = Connection.Offline)
+    @Test
+    fun deleteWithUnwritableMarkKeepsOriginalAndOfflineFailedDeleteClearsMarkWhenListedAgain() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val baseFs = FakeFileSystem()
+            var failMarkWrite = false
+            val fs =
+                object : okio.ForwardingFileSystem(baseFs) {
+                    override fun atomicMove(
+                        source: okio.Path,
+                        target: okio.Path,
+                    ) {
+                        if (failMarkWrite && target.name.endsWith(".del")) error("disk full on mark")
+                        super.atomicMove(source, target)
+                    }
+                }
+            val cache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() })
+            val store = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            val fakeWrites =
+                object : FakePrivateRouteWrites(me) {
+                    var failDelete = false
+
+                    override suspend fun deletePrivateRoute(uri: String) {
+                        if (failDelete) throw CoreFailure.Other("refused")
+                        super.deletePrivateRoute(uri)
+                    }
+                }
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
+            val writeStore = MemoryWriteStore()
+            val phoneStore = MemoryPhoneStore()
+            val outboxFiles = MemoryOutboxFiles()
+
+            fun makeWrites() =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = phoneStore,
+                    files = outboxFiles,
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { true },
+                )
+
+            fun makeController(w: WriteController) =
+                SavedRoutesController(
+                    store = store,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                    privateRoutes =
+                        writeControllerPrivateRoutesBridge(
+                            writes = { w },
+                            accountState = { accountState.value },
+                            settings = { AppSettings(typedPosts = true) },
+                        ),
+                )
+
+            val w1 = makeWrites()
+            val c1 = makeController(w1)
+            c1.load()
             runCurrent()
-            val gpx5 = HIKE_GPX.replace("Hike", "StillQueued")
-            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx5)), "StillQueued", 5L, gpxSha256(gpx5))) { gpx5 }
+            c1.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
             runCurrent()
-            val queuedId =
-                controller.state.value.routes
-                    .first { it.name == "StillQueued" }
+            val id1 =
+                c1.state.value.routes
+                    .single()
                     .id
                     .removePrefix(PRIVATE_ROUTE_ID_PREFIX)
-            // Keep StillQueued waiting in outbox while allowing refreshPrivateRoutes via a gate on putPrivateRoute.
-            fakeWrites.failNextPut = true
-            accountState.value =
-                (accountState.value as AccountState.SignedIn).copy(connection = Connection.Online)
+
+            // Mark write fails -> Delete still succeeds and original stays on disk even after restart.
+            failMarkWrite = true
+            c1.delete(PRIVATE_ROUTE_ID_PREFIX + id1)
+            runCurrent()
+            failMarkWrite = false
+            assertTrue(
+                c1.state.value.routes
+                    .isEmpty(),
+            )
+            assertFalse(baseFs.exists("/saved-routes/originals/$me/$id1.del".toPath()))
+            assertTrue(baseFs.exists("/saved-routes/originals/$me/$id1.gpx".toPath()))
+
+            // Second track deleted offline, restarted offline, then fails online and clears mark when listed again.
+            val gpx2 = HIKE_GPX.replace("Hike", "Second")
+            c1.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(gpx2)), "Second", 2L, gpxSha256(gpx2))) { gpx2 }
+            runCurrent()
+            val id2 =
+                fakeWrites.stored.values
+                    .single()
+                    .id
+            accountState.value = (accountState.value as AccountState.SignedIn).copy(connection = Connection.Offline)
+            runCurrent()
+            c1.delete(PRIVATE_ROUTE_ID_PREFIX + id2)
             runCurrent()
 
-            // 1. Failed homeserver read deletes NO original.
-            fakeWrites.scanError = CoreFailure.Network("offline")
-            controller.refreshPrivate()
+            // Simulate missing cache at restart (in doubt -> keep both) -> then scan lists id2 again -> mark gone, file kept.
+            cache.clear()
+            val w2 = makeWrites()
+            val c2 = makeController(w2)
+            c2.load()
             runCurrent()
-            assertNotNull(store.readOriginalGpx(me, remoteDeletedRec.id))
-            assertNotNull(store.readOriginalGpx(me, undoRec.id))
-            assertNotNull(store.readOriginalGpx(me, activeRec.id))
-            assertNotNull(store.readOriginalGpx(me, waitingId))
-            assertNotNull(store.readOriginalGpx(me, queuedId))
+            assertTrue(baseFs.exists("/saved-routes/originals/$me/$id1.gpx".toPath()))
+            assertTrue(baseFs.exists("/saved-routes/originals/$me/$id2.gpx".toPath()))
+            assertTrue(baseFs.exists("/saved-routes/originals/$me/$id2.del".toPath()))
 
-            // 2. Partial (capped) homeserver read deletes NO original.
-            fakeWrites.scanError = null
-            fakeWrites.scanComplete = false
-            controller.refreshPrivate()
+            fakeWrites.failDelete = true
+            accountState.value = (accountState.value as AccountState.SignedIn).copy(connection = Connection.Online)
             runCurrent()
-            assertNotNull(store.readOriginalGpx(me, remoteDeletedRec.id))
-
-            // 3. Read with unreadable folder deletes NO original.
-            fakeWrites.scanComplete = true
-            fakeWrites.scanUnreadable = 1
-            controller.refreshPrivate()
-            runCurrent()
-            assertNotNull(store.readOriginalGpx(me, remoteDeletedRec.id))
-
-            // 4. Complete, error-free read deletes ONLY remoteDeletedRec (not active, not waiting, not Undo).
-            fakeWrites.scanUnreadable = 0
-            controller.refreshPrivate()
-            runCurrent()
-            assertNull(store.readOriginalGpx(me, remoteDeletedRec.id), "route deleted elsewhere must be cleaned up")
-            assertNotNull(store.readOriginalGpx(me, activeRec.id), "active route must keep its original")
-            assertNotNull(store.readOriginalGpx(me, waitingId), "sent route must keep its original")
-            assertNotNull(store.readOriginalGpx(me, queuedId), "waiting write must keep its original")
-            assertNotNull(store.readOriginalGpx(me, undoRec.id), "route with active Undo must keep its original")
-
-            // 5. Next run (new WriteController with no Undo on screen): startup failed scan with cached
-            //    routes keeps undoRec, then a complete homeserver read cleans it up as well.
-            fakeWrites.scanError = CoreFailure.Network("offline")
-            val nextWrites = makeWrites()
-            val nextRun = makeController(nextWrites)
-            nextRun.load()
-            runCurrent()
-            assertNotNull(store.readOriginalGpx(me, undoRec.id), "cached load alone must not prune undoRec")
-            fakeWrites.scanError = null
-            nextRun.refreshPrivate()
-            runCurrent()
-            assertNull(store.readOriginalGpx(me, undoRec.id), "after Undo is gone in next run, original is cleaned up")
-            assertNotNull(store.readOriginalGpx(me, activeRec.id))
+            assertTrue(baseFs.exists("/saved-routes/originals/$me/$id2.gpx".toPath()), "file kept when queued delete fails")
+            assertFalse(baseFs.exists("/saved-routes/originals/$me/$id2.del".toPath()), "mark gone once id is listed again")
         }
 
     private class FailingPhoneSaveStore(
@@ -2446,19 +2575,29 @@ class PrivateRoutesTest {
             toRouteId: String,
         ) = delegate.copyOriginal(account, fromRouteId, toRouteId)
 
-        override suspend fun pruneOriginals(
+        override suspend fun markOriginalDeleted(
             account: String,
-            keepRouteIds: Set<String>,
-        ) = delegate.pruneOriginals(account, keepRouteIds)
+            routeId: String,
+        ) = delegate.markOriginalDeleted(account, routeId)
+
+        override suspend fun settleOriginalDeleteMarks(
+            account: String,
+            listedIds: Set<String>,
+            waitingIds: Set<String>,
+            deleteUnlisted: Boolean,
+        ) = delegate.settleOriginalDeleteMarks(account, listedIds, waitingIds, deleteUnlisted)
 
         override suspend fun keepOriginalsOnlyOf(account: String?) = delegate.keepOriginalsOnlyOf(account)
     }
 
-    private fun signedInAs(user: String): AccountState =
+    private fun signedInAs(
+        user: String,
+        connection: Connection = Connection.Online,
+    ): AccountState =
         AccountState.SignedIn(
             user = AccountUser(user, "Ada", null),
             cached = CachedAccount(user, "Ada", null, emptyList(), emptyList()),
-            connection = Connection.Online,
+            connection = connection,
             typedPostsGranted = true,
             privateRoutesGranted = true,
         )
@@ -2526,6 +2665,517 @@ class PrivateRoutesTest {
             )
         assertEquals(listOf("Safe"), filtered.map { it.name })
     }
+
+    @Test
+    fun experimentalOffAndOnWithQueuedScanKeepsOriginalsAndRoutes() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fs = FakeFileSystem()
+            val cache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() })
+            val store = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            val scanGate = CompletableDeferred<Unit>()
+            val actionGate = CompletableDeferred<Unit>()
+            var pauseNextScan = false
+            val fakeWrites =
+                object : FakePrivateRouteWrites(me) {
+                    override suspend fun privateRoutes(
+                        limit: Int,
+                        knownEditIds: Map<String, String>,
+                    ): PrivateRouteScanResult {
+                        if (pauseNextScan) {
+                            pauseNextScan = false
+                            scanGate.await()
+                            // Stale result that would wipe routes if scanGen did not reject it after toggle.
+                            return PrivateRouteScanResult(emptyList())
+                        }
+                        return super.privateRoutes(limit, knownEditIds)
+                    }
+                }
+            var typedPostsOn = true
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = MemoryWriteStore(),
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+            val controller =
+                SavedRoutesController(
+                    store = store,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                    privateRoutes =
+                        writeControllerPrivateRoutesBridge(
+                            writes = { writes },
+                            accountState = { accountState.value },
+                            settings = { AppSettings(typedPosts = typedPostsOn) },
+                        ),
+                )
+            controller.load()
+            runCurrent()
+
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            val savedId =
+                controller.state.value.routes
+                    .single()
+                    .id
+                    .removePrefix(PRIVATE_ROUTE_ID_PREFIX)
+            assertEquals(HIKE_GPX, store.readOriginalGpx(me, savedId))
+
+            // Start a scan, block WriteController.actions, toggle Experimental off/on ahead of stale privateRoutesLoaded.
+            pauseNextScan = true
+            controller.refreshPrivate()
+            runCurrent()
+            val holdDraft =
+                PrivateRouteDraft(
+                    name = "Hold",
+                    activity = PrivateRouteActivity.Hiking,
+                    waypoints =
+                        listOf(
+                            PrivateRouteWaypoint("geo:47.37,8.54"),
+                            PrivateRouteWaypoint("geo:47.38,8.54"),
+                        ),
+                    recorded = false,
+                    line = Polyline5.encode(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.38, 8.54))),
+                )
+            writes.savePrivateRoute(holdDraft, expectedAccount = me, keepOriginal = { _, _ ->
+                actionGate.await()
+                false
+            })
+            runCurrent()
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            typedPostsOn = true
+            writes.setTypedPostsEnabled(true)
+            scanGate.complete(Unit)
+            runCurrent()
+            actionGate.complete(Unit)
+            runCurrent()
+
+            assertEquals(HIKE_GPX, store.readOriginalGpx(me, savedId), "original GPX must never be deleted when Experimental toggles")
+            assertEquals(
+                listOf(PRIVATE_ROUTE_ID_PREFIX + savedId),
+                controller.state.value.routes
+                    .map { it.id },
+            )
+
+            // An unchangedId unknown to cache must trigger a rescan without knownEditIds instead of vanishing.
+            val staleRec =
+                fakeWrites.stored.values
+                    .single()
+                    .copy(id = "r_other", uri = "pubky://$me/priv/maps/v1/posts/r_other")
+            cache.replace(listOf(staleRec))
+            var sawNonEmptyKnown = false
+            var rescannedWithEmptyKnown = false
+            val wFresh =
+                WriteController(
+                    writes = {
+                        object : PubkyWrites by fakeWrites {
+                            override suspend fun privateRoutes(
+                                limit: Int,
+                                knownEditIds: Map<String, String>,
+                            ): PrivateRouteScanResult =
+                                if (knownEditIds.isNotEmpty()) {
+                                    sawNonEmptyKnown = true
+                                    PrivateRouteScanResult(emptyList(), unchangedIds = setOf(savedId))
+                                } else {
+                                    rescannedWithEmptyKnown = true
+                                    fakeWrites.privateRoutes(limit, knownEditIds)
+                                }
+                        }
+                    },
+                    store = MemoryWriteStore(),
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { true },
+                )
+            runCurrent()
+            assertTrue(sawNonEmptyKnown)
+            assertTrue(rescannedWithEmptyKnown, "unknown unchangedId must trigger a rescan without knownEditIds")
+            assertEquals(
+                listOf(
+                    fakeWrites.stored.values
+                        .single()
+                        .uri,
+                ),
+                wFresh.privateRoutes.value.map { it.record.uri },
+            )
+        }
+
+    @Test
+    fun aToBInMiddleOfOpenShareAndUndoWithPrivateSavingOffDropsOutput() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val accountB = "o3fmowhpmn7nifmt6cfaebex3nmuirmhf7smbzwfmbqrhbmy8hgy"
+            val fs = FakeFileSystem()
+            val delegate = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            var readGate: CompletableDeferred<Unit>? = null
+            val gatedStore =
+                object : SavedRoutesStore by delegate {
+                    override suspend fun readOriginalGpx(
+                        account: String,
+                        routeId: String,
+                    ): String? {
+                        readGate?.await()
+                        return delegate.readOriginalGpx(account, routeId)
+                    }
+                }
+            var typedPostsOn = true
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
+            val fakeWrites = FakePrivateRouteWrites(me)
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = MemoryWriteStore(),
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() }),
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+            val controller =
+                SavedRoutesController(
+                    store = gatedStore,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = dispatcher,
+                    privateRoutes =
+                        writeControllerPrivateRoutesBridge(
+                            writes = { writes },
+                            accountState = { accountState.value },
+                            settings = { AppSettings(typedPosts = typedPostsOn) },
+                        ),
+                )
+            controller.load()
+            runCurrent()
+            val messages = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { controller.screenMessages.collect { messages += it } }
+
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            val route =
+                controller.state.value.routes
+                    .single()
+
+            // 1. A -> B during open() must not invoke openTrack or emit a message.
+            val openGate = CompletableDeferred<Unit>()
+            readGate = openGate
+            var openedTrack = false
+            controller.open(route.id) { _, _ -> openedTrack = true }
+            runCurrent()
+            accountState.value = signedInAs(accountB)
+            openGate.complete(Unit)
+            runCurrent()
+            assertFalse(openedTrack, "open() must not hand out A's track after switching to B")
+            assertTrue(messages.isEmpty())
+
+            // Switch back to A (resetting A's stored routes since B cleared A's originals) for share() test.
+            readGate = null
+            fakeWrites.stored.clear()
+            accountState.value = signedInAs(me)
+            runCurrent()
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            val route2 =
+                controller.state.value.routes
+                    .single()
+
+            // 2. A -> B during share() must not invoke to(file) or emit a message.
+            val shareGate = CompletableDeferred<Unit>()
+            readGate = shareGate
+            var sharedFile = false
+            controller.share(route2.id) { sharedFile = true }
+            runCurrent()
+            accountState.value = signedInAs(accountB)
+            shareGate.complete(Unit)
+            runCurrent()
+            assertFalse(sharedFile, "share() must not hand out A's file after switching to B")
+            assertTrue(messages.isEmpty())
+
+            // Switch back to A, save again, delete, turn private saving off, then switch A -> B mid-Undo.
+            readGate = null
+            fakeWrites.stored.clear()
+            accountState.value = signedInAs(me)
+            runCurrent()
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            val route3 =
+                controller.state.value.routes
+                    .single()
+            controller.delete(route3.id)
+            runCurrent()
+            val undo = assertNotNull(messages.removeLast().undo)
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+
+            val undoGate = CompletableDeferred<Unit>()
+            readGate = undoGate
+            undo.invoke()
+            runCurrent()
+            accountState.value = signedInAs(accountB)
+            undoGate.complete(Unit)
+            runCurrent()
+            assertTrue(
+                controller.state.value.routes
+                    .isEmpty(),
+                "Undo with private saving off must not save A's track into phone routes visible under B",
+            )
+            assertTrue(messages.isEmpty())
+        }
+
+    @Test
+    fun aToBInMiddleOfUndoWithoutOriginalRefusesBeforeBuild() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val accountB = "o3fmowhpmn7nifmt6cfaebex3nmuirmhf7smbzwfmbqrhbmy8hgy"
+            val fs = FakeFileSystem()
+            val fakeWrites =
+                object : FakePrivateRouteWrites(me) {
+                    var builtForAuthor: String? = null
+
+                    override fun buildPrivateRoute(
+                        author: String,
+                        draft: PrivateRouteDraft,
+                    ): BuiltWrite {
+                        builtForAuthor = author
+                        return super.buildPrivateRoute(author, draft)
+                    }
+                }
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = MemoryWriteStore(),
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() }),
+                    privateRoutesEnabled = { true },
+                )
+            val controller = privateSavedRoutes(InMemoryRoutesStore(), writes, accountState, dispatcher)
+            controller.load()
+            runCurrent()
+            val messages = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { controller.screenMessages.collect { messages += it } }
+
+            val dir =
+                Directions(
+                    placeUri = "https://www.openstreetmap.org/node/42",
+                    place = GeoPoint(47.3820, 8.5400),
+                    mode = TravelMode.Bike,
+                    position = GeoPoint(47.3700, 8.5400),
+                    status =
+                        RouteStatus.Found(
+                            Route(listOf(GeoPoint(47.3700, 8.5400), GeoPoint(47.3820, 8.5400)), 300.0, 1400.0),
+                            "s",
+                        ),
+                )
+            controller.toggleSavePlannedRoute("Kunsthaus", dir)
+            runCurrent()
+            val row =
+                controller.state.value.routes
+                    .single()
+            controller.delete(row.id)
+            runCurrent()
+            val undo = assertNotNull(messages.removeLast().undo)
+
+            // Queue account B switch ahead of savePrivateRoute before WriteController processes undo.
+            fakeWrites.builtForAuthor = null
+            accountState.value = signedInAs(accountB)
+            undo.invoke()
+            runCurrent()
+
+            assertNull(fakeWrites.builtForAuthor, "savePrivateRoute must refuse before build when account switched to B")
+            assertTrue(
+                controller.state.value.routes
+                    .isEmpty(),
+            )
+            assertTrue(messages.isEmpty())
+        }
+
+    @Test
+    fun aToBInMiddleOfSavePrivateSuspensionDropsBeforeOriginalAndBOutbox() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val accountB = "o3fmowhpmn7nifmt6cfaebex3nmuirmhf7smbzwfmbqrhbmy8hgy"
+            val fs = FakeFileSystem()
+            val fakeWrites = FakePrivateRouteWrites(me)
+            val store = FileSavedRoutesStore(fs, { "/saved-routes".toPath() }, dispatcher)
+            val cache = FilePrivateRouteCache(fs, { "/cache/private-routes.json".toPath() })
+            val writesGate = CompletableDeferred<Unit>()
+            var failInitWarmup = true
+            var blockCoreWrites = false
+            var coreWritesPaused = false
+            val accountState = MutableStateFlow(signedInAs(me, Connection.Offline))
+            val writeStore = MemoryWriteStore()
+            val writes =
+                WriteController(
+                    writes = {
+                        if (failInitWarmup) {
+                            failInitWarmup = false
+                            throw CoreFailure.Network("init skipped")
+                        }
+                        if (blockCoreWrites) {
+                            blockCoreWrites = false
+                            coreWritesPaused = true
+                            writesGate.await()
+                        }
+                        fakeWrites
+                    },
+                    store = writeStore,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { true },
+                )
+            runCurrent()
+            val draft =
+                PrivateRouteDraft(
+                    name = "Race",
+                    activity = PrivateRouteActivity.Hiking,
+                    waypoints =
+                        listOf(
+                            PrivateRouteWaypoint("geo:47.37,8.54"),
+                            PrivateRouteWaypoint("geo:47.38,8.54"),
+                        ),
+                    recorded = true,
+                    line = Polyline5.encode(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.38, 8.54))),
+                )
+
+            // 1. A -> B while coreWrites() suspends inside savePrivateRoute drops before keepOriginal and outbox.
+            var keepCalledDuringCoreSuspend = false
+            var queued1: SavedRoute? = hikeSavedPlaceholder()
+            blockCoreWrites = true
+            writes.savePrivateRoute(
+                draft,
+                expectedAccount = me,
+                keepOriginal = { _, _ ->
+                    keepCalledDuringCoreSuspend = true
+                    true
+                },
+                onQueued = { queued1 = it },
+            )
+            runCurrent()
+            assertTrue(coreWritesPaused, "savePrivateRoute must suspend in coreWrites()")
+            accountState.value = signedInAs(accountB)
+            writesGate.complete(Unit)
+            runCurrent()
+
+            assertFalse(keepCalledDuringCoreSuspend, "A -> B during coreWrites() must abort before keepOriginal")
+            assertNull(queued1)
+            assertTrue(fakeWrites.stored.isEmpty(), "A's route must never upload under B")
+            assertEquals(0, writes.waiting.value?.let { if (it) 1 else 0 } ?: 0)
+
+            // 2. B -> me while keepOriginal suspends drops before enqueueing into me's outbox or emitting a message.
+            val keepGate = CompletableDeferred<Unit>()
+            var queued2: SavedRoute? = hikeSavedPlaceholder()
+            val notices = mutableListOf<WriteMessage>()
+            backgroundScope.launch { writes.messages.collect { notices += it } }
+            writes.savePrivateRoute(
+                draft,
+                expectedAccount = accountB,
+                keepOriginal = { acc, id ->
+                    store.saveOriginal(acc, id, HIKE_GPX)
+                    keepGate.await()
+                    true
+                },
+                onQueued = { queued2 = it },
+            )
+            runCurrent()
+            accountState.value = signedInAs(me)
+            keepGate.complete(Unit)
+            runCurrent()
+
+            assertNull(queued2, "B -> me during keepOriginal must refuse before enqueue")
+            assertTrue(fakeWrites.stored.isEmpty(), "B's route must never upload under me")
+            assertFalse(writes.waiting.value == true, "no waiting write must stay in me's outbox")
+            assertTrue(notices.isEmpty(), "dropped cross-account save must emit no notice")
+
+            // 3. Stale-account rename/delete must also refuse without queueing under me.
+            writes.renamePrivateRoute("pubky://$accountB/priv/maps/v1/posts/r9", "Hijack")
+            writes.deletePrivateRoute("pubky://$accountB/priv/maps/v1/posts/r9", "Hijack")
+            runCurrent()
+            assertFalse(writes.waiting.value == true)
+            assertTrue(notices.isEmpty())
+
+            // 4. Right after sign-in (before WriteController catches up) and during SignedOut -> SignedIn readKeptGpx,
+            // toggleSaveTrack never falls back to saving a phone-only copy.
+            val phoneAndPrivateStore = FileSavedRoutesStore(fs, { "/controller-race".toPath() }, dispatcher)
+            val controller = privateSavedRoutes(phoneAndPrivateStore, writes, accountState, dispatcher)
+            controller.load()
+            runCurrent()
+            accountState.value = AccountState.SignedOut()
+            runCurrent()
+            accountState.value = signedInAs(me) // live account is me before WriteController processes accountChanged(me)
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            assertTrue(phoneAndPrivateStore.list().isEmpty(), "post-sign-in handoff must not fall back to phone storage")
+
+            accountState.value = AccountState.SignedOut()
+            runCurrent()
+            val gpxGate = CompletableDeferred<Unit>()
+            controller.toggleSaveTrack(hikeTrack()) {
+                gpxGate.await()
+                HIKE_GPX
+            }
+            runCurrent()
+            accountState.value = signedInAs(me)
+            gpxGate.complete(Unit)
+            runCurrent()
+            assertTrue(phoneAndPrivateStore.list().isEmpty(), "SignedOut -> SignedIn mid-readKeptGpx must not persist phone copy")
+            assertTrue(
+                controller.state.value.routes
+                    .isEmpty(),
+            )
+        }
+
+    private fun hikeSavedPlaceholder(): SavedRoute =
+        SavedRoute("tmp", "Tmp", SavedRouteKind.Track, null, 1.0, null, null, null, 0, emptyList(), emptyList(), 0L)
 
     private class FixedClock(
         private val millis: Long,
@@ -2597,15 +3247,17 @@ class PrivateRoutesTest {
             originals["$account/$toRouteId"] = raw
         }
 
-        override suspend fun pruneOriginals(
+        override suspend fun markOriginalDeleted(
             account: String,
-            keepRouteIds: Set<String>,
-        ) {
-            if (failOriginals) error("disk error")
-            originals.keys.removeAll { key ->
-                key.startsWith("$account/") && key.removePrefix("$account/") !in keepRouteIds
-            }
-        }
+            routeId: String,
+        ) {}
+
+        override suspend fun settleOriginalDeleteMarks(
+            account: String,
+            listedIds: Set<String>,
+            waitingIds: Set<String>,
+            deleteUnlisted: Boolean,
+        ): Set<String> = emptySet()
 
         override suspend fun keepOriginalsOnlyOf(account: String?) {
             originals.keys.removeAll { account == null || !it.startsWith("$account/") }

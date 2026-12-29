@@ -36,11 +36,11 @@ import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.serverUrls
 import to.pubky.maps.links.GeoPoint
-import to.pubky.maps.routes.CompletePrivateRoutesScan
 import to.pubky.maps.routes.MAX_SAVED_ROUTES
 import to.pubky.maps.routes.OwnPrivateRoute
 import to.pubky.maps.routes.PrivateRouteCache
 import to.pubky.maps.routes.PrivateRouteDraft
+import to.pubky.maps.routes.PrivateRouteMarkState
 import to.pubky.maps.routes.PrivateRouteRecord
 import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.clipRouteName
@@ -174,10 +174,10 @@ class WriteController(
     /** The pubky whose private `route` posts [privateRoutes] holds: the signed-in user, null when nobody is. */
     val privateRoutesAccount: StateFlow<String?> = mutablePrivateRoutesAccount.asStateFlow()
 
-    private val mutableCompletePrivateRoutesScan = MutableStateFlow<CompletePrivateRoutesScan?>(null)
+    private val mutablePrivateRouteMarkState = MutableStateFlow<PrivateRouteMarkState?>(null)
 
-    /** Latest complete, error-free private-route scan of the current account in this run. */
-    val completePrivateRoutesScan: StateFlow<CompletePrivateRoutesScan?> = mutableCompletePrivateRoutesScan.asStateFlow()
+    /** Cached and waiting private-route IDs of the signed-in account for startup delete-mark cleanup. */
+    val privateRouteMarkState: StateFlow<PrivateRouteMarkState?> = mutablePrivateRouteMarkState.asStateFlow()
 
     private val mutableAccountSignedOut = MutableStateFlow(false)
 
@@ -240,14 +240,14 @@ class WriteController(
     private var cachedPosts: List<CachedOwnPost> = emptyList()
     private var ratings: List<OwnTypedPost> = emptyList()
     private var cachedPrivateRoutes: List<PrivateRouteRecord> = emptyList()
+    private var privateRouteCacheValid = false
     private var hasStoredPrivateRoutes = false
     private var privateRoutesJob: Job? = null
+    private var privateRoutesScanGen = 0L
     private var privateRoutesTried = false
     private var privateRoutesLoading = false
     private var privateRoutesSinceScan: Map<String, PrivateRouteRecord> = emptyMap()
     private var privateRouteDeletesSinceScan: Set<String> = emptySet()
-    private var completePrivateScan: CompletePrivateRoutesScan? = null
-    private var completePrivateScanSeq = 0L
     private var phoneData = PhoneData()
     private var labels: Map<String, String> = emptyMap()
     private var points: Map<String, GeoPoint> = emptyMap()
@@ -664,13 +664,15 @@ class WriteController(
         }
 
     /**
-     * Queues a private `route` post under `/priv/maps/v1/posts/` built from [draft] and notifies
-     * [onQueued] with the optimistic [SavedRoute] (or null when signed out, invalid, or not queued).
-     * [keepOriginal] runs once the post's account and route id are known and before it is queued: when
-     * it returns false (the original GPX file could not be kept on this phone), nothing is queued.
+     * Queues a private `route` post under `/priv/maps/v1/posts/` built from [draft] only when the
+     * signed-in account still matches [expectedAccount], notifying [onQueued] with the optimistic
+     * [SavedRoute] (or null when refused, signed out, invalid, or not queued). [keepOriginal] runs
+     * once the post's account and route id are known and before it is queued: when it returns false
+     * (the original GPX file could not be kept on this phone), nothing is queued.
      */
     fun savePrivateRoute(
         draft: PrivateRouteDraft,
+        expectedAccount: String,
         routeSignature: String? = null,
         gpxHash: String? = null,
         keepOriginal: (suspend (account: String, routeId: String) -> Boolean)? = null,
@@ -678,35 +680,23 @@ class WriteController(
     ) = enqueue {
         var saved: SavedRoute? = null
         try {
+            if (viewer != expectedAccount || currentSignedInKey() != expectedAccount) return@enqueue
             if (!privateRoutesEnabled()) {
                 tell("Typed posts are switched off.")
                 return@enqueue
             }
-            val (built, author) = build { core, author -> core.buildPrivateRoute(author, draft) to author } ?: return@enqueue
-            if (keepOriginal != null && !keepOriginal(author, privateRouteIdFromPath(built.path))) return@enqueue
+            val built =
+                build { core, author -> if (author == expectedAccount) core.buildPrivateRoute(author, draft) else null }
+                    ?: return@enqueue
+            if (!activePrivateOwner(expectedAccount)) return@enqueue
+            if (keepOriginal != null && !keepOriginal(expectedAccount, privateRouteIdFromPath(built.path))) return@enqueue
+            if (!activePrivateOwner(expectedAccount)) return@enqueue
             val timestamp = now()
-            val op =
-                WriteOp.SavePrivateRoute(
-                    draft = draft,
-                    at = timestamp,
-                    path = built.path,
-                    uri = built.uri,
-                    json = built.json,
-                    routeSignature = routeSignature,
-                    gpxHash = gpxHash,
-                )
+            val op = WriteOp.SavePrivateRoute("", draft, timestamp, built.path, built.uri, built.json, routeSignature, gpxHash)
             if (add(WriteTarget("", null), op)) {
-                val record =
-                    PrivateRouteRecord(
-                        uri = built.uri,
-                        path = built.path,
-                        id = privateRouteIdFromPath(built.path),
-                        editId = privateRouteEditIdFromPath(built.path),
-                        createdAtMs = timestamp,
-                        draft = draft,
-                        routeSignature = routeSignature,
-                        gpxHash = gpxHash,
-                    )
+                val id = privateRouteIdFromPath(built.path)
+                val editId = privateRouteEditIdFromPath(built.path)
+                val record = PrivateRouteRecord(built.uri, built.path, id, editId, timestamp, draft, routeSignature, gpxHash)
                 if (!hasStoredPrivateRoutes) {
                     hasStoredPrivateRoutes = true
                     ioOrNull { store.setHasPrivateRoutes(true) }
@@ -724,6 +714,7 @@ class WriteController(
         uri: String,
         name: String,
     ) = enqueue {
+        if (!activePrivateOwner(privateRouteOwner(uri))) return@enqueue
         val clean = clipRouteName(name)
         if (clean.isEmpty()) return@enqueue
         if (add(WriteTarget("", null), WriteOp.RenamePrivateRoute(uri = uri, name = clean))) send()
@@ -734,6 +725,7 @@ class WriteController(
         uri: String,
         name: String,
     ) = enqueue {
+        if (!activePrivateOwner(privateRouteOwner(uri))) return@enqueue
         if (add(WriteTarget("", null), WriteOp.DeletePrivateRoute(uri = uri, name = name))) send()
     }
 
@@ -744,26 +736,11 @@ class WriteController(
     fun setTypedPostsEnabled(enabled: Boolean) =
         enqueue {
             if (!enabled) {
-                privateRoutesJob?.cancel()
-                privateRoutesJob = null
-                privateRoutesLoading = false
-                privateRoutesTried = false
-                privateRoutesSinceScan = emptyMap()
-                privateRouteDeletesSinceScan = emptySet()
-                cachedPrivateRoutes = emptyList()
-                completePrivateScan = null
+                clearPrivateRoutesState()
                 ioOrNull { privateRouteCache?.clear() }
                 publish()
             } else if (viewer != null) {
-                val owner = viewer
-                cachedPrivateRoutes =
-                    ioOrNull { privateRouteCache?.read() }
-                        .orEmpty()
-                        .filter { privateRouteOwner(it.uri) == owner }
-                if (cachedPrivateRoutes.isNotEmpty() && !hasStoredPrivateRoutes) {
-                    hasStoredPrivateRoutes = true
-                    ioOrNull { store.setHasPrivateRoutes(true) }
-                }
+                loadCachedPrivateRoutes(viewer!!)
                 publish()
                 if (canSend() && !privateRoutesTried) loadPrivateRoutes()
             }
@@ -1938,14 +1915,7 @@ class WriteController(
             retryJob = null
             listsJob?.cancel()
             listsJob = null
-            privateRoutesJob?.cancel()
-            privateRoutesJob = null
-            privateRoutesTried = false
-            privateRoutesLoading = false
-            privateRoutesSinceScan = emptyMap()
-            privateRouteDeletesSinceScan = emptySet()
-            cachedPrivateRoutes = emptyList()
-            completePrivateScan = null
+            clearPrivateRoutesState()
             hasStoredPrivateRoutes = false
             coverFetchJob?.cancel()
             coverFetchJob = null
@@ -1999,18 +1969,7 @@ class WriteController(
                 cachedPosts = io { store.posts() }
                 ratings = io { store.ratings() }
                 hasStoredPrivateRoutes = ioOrNull { store.hasPrivateRoutes() } == true
-                cachedPrivateRoutes =
-                    if (privateRoutesEnabled()) {
-                        ioOrNull { privateRouteCache?.read() }
-                            .orEmpty()
-                            .filter { privateRouteOwner(it.uri) == user }
-                    } else {
-                        emptyList()
-                    }
-                if (!hasStoredPrivateRoutes && (cachedPrivateRoutes.isNotEmpty() || queue.any { it.op is WriteOp.SavePrivateRoute })) {
-                    hasStoredPrivateRoutes = true
-                    ioOrNull { store.setHasPrivateRoutes(true) }
-                }
+                if (privateRoutesEnabled()) loadCachedPrivateRoutes(user) else cachedPrivateRoutes = emptyList()
                 labels = io { store.labels() }
                 points = io { store.points() }
                 summaries = io { store.summaries() }
@@ -2050,7 +2009,7 @@ class WriteController(
             ioOrNull { covers.clearAccountCovers() }
             ioOrNull { privateRouteCache?.clear() }
             cachedPrivateRoutes = emptyList()
-            completePrivateScan = null
+            privateRouteCacheValid = false
             hasStoredPrivateRoutes = false
         }
         mutablePrivateRoutesAccount.value = viewer
@@ -2690,11 +2649,12 @@ class WriteController(
         nameMissing()
     }
 
-    private fun loadPrivateRoutes() {
+    private fun loadPrivateRoutes(useKnownEditIds: Boolean = true) {
         if (!privateRoutesEnabled() || privateRoutesJob?.isActive == true || !canSend()) return
         if (signedIn?.privateRoutesGranted == false) return
         val made = generation
-        val knownEditIds = cachedPrivateRoutes.associate { it.id to it.editId }
+        val scanGen = privateRoutesScanGen
+        val knownEditIds = if (useKnownEditIds) cachedPrivateRoutes.associate { it.id to it.editId } else emptyMap()
         privateRoutesTried = true
         privateRoutesLoading = true
         privateRoutesSinceScan = emptyMap()
@@ -2702,21 +2662,33 @@ class WriteController(
         privateRoutesJob =
             scope.launch {
                 val scanned = attempt { coreWrites().privateRoutes(MAX_SAVED_ROUTES, knownEditIds) }
-                enqueue { privateRoutesLoaded(scanned, made) }
+                enqueue { privateRoutesLoaded(scanned, made, scanGen, usedKnownEditIds = knownEditIds.isNotEmpty()) }
             }
     }
 
     private suspend fun privateRoutesLoaded(
         scanned: Result<PrivateRouteScanResult>,
         made: Int,
+        scanGen: Long,
+        usedKnownEditIds: Boolean,
     ) {
-        if (made != generation) return
+        if (made != generation || scanGen != privateRoutesScanGen) return
         privateRoutesJob = null
         privateRoutesLoading = false
         val scan = scanned.getOrNull()
         if (scan != null && privateRoutesEnabled()) {
             val previousByUri = cachedPrivateRoutes.associateBy { it.uri }
             val previousById = cachedPrivateRoutes.associateBy { it.id }
+            val deletedIds = privateRouteDeletesSinceScan.mapNotNull(::privateRouteIdFromUri).toSet()
+            if (scan.unchangedIds.any { it !in previousById && it !in deletedIds }) {
+                if (usedKnownEditIds && canSend()) {
+                    loadPrivateRoutes(useKnownEditIds = false)
+                } else {
+                    privateRoutesTried = false
+                    publish()
+                }
+                return
+            }
             val unchanged =
                 scan.unchangedIds
                     .mapNotNull { id -> previousById[id] }
@@ -2748,13 +2720,6 @@ class WriteController(
             }
             ioOrNull { privateRouteCache?.replace(merged) }
             cachedPrivateRoutes = merged
-            if (scan.complete && scan.unreadable == 0) {
-                val owner = viewer
-                if (owner != null) {
-                    completePrivateScanSeq++
-                    completePrivateScan = CompletePrivateRoutesScan(account = owner, seq = completePrivateScanSeq)
-                }
-            }
             publish()
         }
     }
@@ -3081,20 +3046,41 @@ class WriteController(
     /** [place] spelled as the core stores places, to compare it with the user's own data ([OwnData.forPlace]). */
     fun normalize(place: String): String = core?.normalize(place) ?: place
 
+    private fun clearPrivateRoutesState() {
+        privateRoutesScanGen++
+        privateRoutesJob?.cancel()
+        privateRoutesJob = null
+        privateRoutesLoading = false
+        privateRoutesTried = false
+        privateRoutesSinceScan = emptyMap()
+        privateRouteDeletesSinceScan = emptySet()
+        cachedPrivateRoutes = emptyList()
+        privateRouteCacheValid = false
+    }
+
+    private suspend fun loadCachedPrivateRoutes(owner: String) {
+        val valid = ioOrNull { privateRouteCache?.readValid() }
+        privateRouteCacheValid = valid != null
+        cachedPrivateRoutes = valid.orEmpty().filter { privateRouteOwner(it.uri) == owner }
+        if (cachedPrivateRoutes.isNotEmpty() && !hasStoredPrivateRoutes) {
+            hasStoredPrivateRoutes = true
+            ioOrNull { store.setHasPrivateRoutes(true) }
+        }
+    }
+
+    private fun currentSignedInKey(): String? = (account.value as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.user?.publicKey
+
+    private fun activePrivateOwner(expectedAccount: String?): Boolean =
+        expectedAccount != null && viewer == expectedAccount && currentSignedInKey() == expectedAccount && privateRoutesEnabled()
+
     private fun publish() {
         mutableWaiting.value = if (accountKnown) viewer != null && queue.isNotEmpty() else null
         val activePrivate = accountKnown && viewer != null && privateRoutesEnabled()
-        mutablePrivateRoutes.value =
-            if (activePrivate) {
-                projectPrivateRoutes(cachedPrivateRoutes, queue)
-            } else {
-                emptyList()
-            }
-        mutableCompletePrivateRoutesScan.value =
-            if (activePrivate) {
-                completePrivateScan
-                    ?.takeIf { it.account == viewer }
-                    ?.copy(waitingRouteIds = waitingPrivateRouteIds(queue))
+        mutablePrivateRoutes.value = if (activePrivate) projectPrivateRoutes(cachedPrivateRoutes, queue) else emptyList()
+        val cachedIds = if (activePrivate && privateRouteCacheValid) cachedPrivateRoutes.mapTo(HashSet()) { it.id } else emptySet()
+        mutablePrivateRouteMarkState.value =
+            if (accountKnown && viewer != null) {
+                PrivateRouteMarkState(viewer!!, activePrivate && privateRouteCacheValid, cachedIds, waitingPrivateRouteIds(queue))
             } else {
                 null
             }

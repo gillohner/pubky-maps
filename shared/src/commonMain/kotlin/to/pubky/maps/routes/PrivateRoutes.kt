@@ -110,18 +110,22 @@ data class OwnPrivateRoute(
 )
 
 /**
- * Marks a complete, error-free homeserver scan of [account]'s private routes in this run, along
- * with the route IDs held by any waiting outbox write.
+ * Startup snapshot of [account]'s cached and waiting private routes used to retire delete marks
+ * only at app start when no Undo can be on screen.
  */
-data class CompletePrivateRoutesScan(
+data class PrivateRouteMarkState(
     val account: String,
-    val seq: Long,
-    val waitingRouteIds: Set<String> = emptySet(),
+    val cacheValid: Boolean,
+    val cachedIds: Set<String>,
+    val waitingIds: Set<String>,
 )
 
 /** Persistence for the signed-in user's cached private `route` posts in the no-backup folder (calls touch disk). */
 interface PrivateRouteCache {
     fun read(): List<PrivateRouteRecord>
+
+    /** Reads the cached routes when the cache file exists and parses cleanly; null when absent or unreadable. */
+    fun readValid(): List<PrivateRouteRecord>? = read()
 
     fun replace(routes: List<PrivateRouteRecord>)
 
@@ -139,20 +143,22 @@ class FilePrivateRouteCache(
 ) : PrivateRouteCache {
     private val json = Json { ignoreUnknownKeys = true }
 
-    override fun read(): List<PrivateRouteRecord> = readLocked()
+    override fun read(): List<PrivateRouteRecord> = readLocked().orEmpty()
+
+    override fun readValid(): List<PrivateRouteRecord>? = readLocked()
 
     override fun replace(routes: List<PrivateRouteRecord>) {
         writeLocked(routes.sortedByDescending { it.createdAtMs })
     }
 
     override fun put(route: PrivateRouteRecord) {
-        val current = readLocked()
+        val current = readLocked().orEmpty()
         val next = (listOf(route) + current.filterNot { it.uri == route.uri }).sortedByDescending { it.createdAtMs }
         writeLocked(next)
     }
 
     override fun delete(uri: String) {
-        val current = readLocked()
+        val current = readLocked().orEmpty()
         val next = current.filterNot { it.uri == uri }
         if (next.size != current.size) writeLocked(next)
     }
@@ -163,17 +169,14 @@ class FilePrivateRouteCache(
         fileSystem.delete(target.parent!! / "${target.name}.new", mustExist = false)
     }
 
-    private fun readLocked(): List<PrivateRouteRecord> {
+    private fun readLocked(): List<PrivateRouteRecord>? {
         val target = file()
-        val size = fileSystem.metadataOrNull(target)?.size ?: return emptyList()
-        if (size > MAX_CACHE_BYTES) return emptyList()
-        val text =
-            runCatching { fileSystem.source(target).buffer().use { it.readUtf8() } }.getOrNull()
-                ?: return emptyList()
-        val decoded =
-            runCatching { json.decodeFromString<PrivateRouteIndex>(text) }.getOrNull()
-                ?: return emptyList()
-        return decoded.routes.sortedByDescending { it.createdAtMs }
+        val size = fileSystem.metadataOrNull(target)?.size ?: return null
+        if (size > MAX_CACHE_BYTES) return null
+        return runCatching {
+            val text = fileSystem.source(target).buffer().use { it.readUtf8() }
+            json.decodeFromString<PrivateRouteIndex>(text).routes.sortedByDescending { it.createdAtMs }
+        }.getOrNull()
     }
 
     private fun writeLocked(routes: List<PrivateRouteRecord>) {
@@ -524,15 +527,7 @@ fun decodePrivateGeometry(
 
 /** Geometry of [route] before it is decoded: no preview and no cut, so no polyline is decoded on the caller's thread. */
 fun undecodedPrivateGeometry(route: PrivateRouteRecord): DecodedPrivateGeometry =
-    DecodedPrivateGeometry(
-        line = route.draft.line,
-        waypoints = route.draft.waypoints,
-        originalHash = null,
-        previewLines = emptyList(),
-        previewWaypoints = emptyList(),
-        waypointsCount = 0,
-        canTrimEnds = false,
-    )
+    DecodedPrivateGeometry(route.draft.line, route.draft.waypoints, null, emptyList(), emptyList(), 0, false)
 
 /**
  * Converts a [PrivateRouteRecord] (plus [pending] outbox status and its [decoded] geometry) to a

@@ -259,7 +259,6 @@ data class PrivateRouteScanResult(
     val routes: List<PrivateRouteRecord>,
     val unchangedIds: Set<String> = emptySet(),
     val unreadable: Int = 0,
-    val complete: Boolean = true,
 )
 
 /** The lists, place posts and place ratings found in one root, and the posts read that are none of them (pass as `skip`). */

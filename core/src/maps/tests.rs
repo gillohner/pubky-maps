@@ -1079,7 +1079,6 @@ async fn scan_private_routes_reads_newest_versions_and_counts_unreadable() {
     let scan = scan_private_routes(fake.clone(), AUTHOR, 10, &HashMap::new())
         .await
         .unwrap();
-    assert!(scan.complete);
     assert_eq!(scan.unreadable, 1);
     assert_eq!(scan.routes.len(), 2);
     assert!(scan.unchanged_ids.is_empty());
@@ -1088,22 +1087,6 @@ async fn scan_private_routes_reads_newest_versions_and_counts_unreadable() {
     assert_eq!(scan.routes[0].recorded, Some(true));
     assert_eq!(scan.routes[1].name, "Old town walk");
     assert_eq!(fake.take_reads().len(), 3);
-
-    // A listing capped by `limit` marks `complete = false` (while exact match marks `complete = true`).
-    let capped = scan_private_routes(fake.clone(), AUTHOR, 2, &HashMap::new())
-        .await
-        .unwrap();
-    assert!(!capped.complete);
-    assert_eq!(
-        capped.routes.len() + capped.unchanged_ids.len() + capped.unreadable as usize,
-        2
-    );
-
-    let exact = scan_private_routes(fake.clone(), AUTHOR, 3, &HashMap::new())
-        .await
-        .unwrap();
-    assert!(exact.complete);
-    let _ = fake.take_reads();
 
     // Passing known edit_ids skips reading unchanged version files while reading changed ones.
     let known: HashMap<String, String> = scan
@@ -1157,4 +1140,66 @@ async fn scan_private_routes_reads_newest_versions_and_counts_unreadable() {
     let reads = fake.take_reads();
     assert!(reads.contains(&edited.path));
     assert!(!reads.contains(&newer.path));
+}
+
+#[tokio::test]
+async fn list_post_ids_stops_at_exact_limit_without_probing_next_page() {
+    #[derive(Clone)]
+    struct FailSecondList {
+        inner: FakeFolder,
+        list_calls: Arc<Mutex<usize>>,
+    }
+
+    impl TypedPostFolder for FailSecondList {
+        fn list(
+            &self,
+            dir: &str,
+            options: &ListOptions,
+        ) -> impl Future<Output = Result<ListPage, CoreError>> + Send {
+            let calls = Arc::clone(&self.list_calls);
+            let n = if dir == TYPED_POSTS_DIR {
+                let mut g = calls.lock().unwrap();
+                *g += 1;
+                *g
+            } else {
+                0
+            };
+            let fut = self.inner.list(dir, options);
+            async move {
+                if n >= 2 {
+                    return Err(CoreError::internal("redundant probe beyond exact limit"));
+                }
+                fut.await
+            }
+        }
+
+        fn read(
+            &self,
+            path: &str,
+        ) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
+            self.inner.read(path)
+        }
+    }
+
+    let inner = FakeFolder::default();
+    for _ in 0..3 {
+        let post = build_typed_post(
+            AUTHOR.into(),
+            PLACE.into(),
+            TypedPostDraft::Payment {
+                accepted: true,
+                methods: vec![PaymentMethod::Lightning],
+                note: None,
+            },
+        )
+        .unwrap();
+        inner.put(&post);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let folder = FailSecondList {
+        inner,
+        list_calls: Arc::new(Mutex::new(0)),
+    };
+    let scan = scan_typed_posts(folder.clone(), AUTHOR, 3).await.unwrap();
+    assert_eq!(scan.posts.len(), 3);
 }
