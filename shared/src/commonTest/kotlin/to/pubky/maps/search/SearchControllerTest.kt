@@ -176,6 +176,7 @@ class SearchControllerTest {
     /** The opening hours and OSM facts the offline areas keep, by element; the elements each look-up asked for. */
     private var keptHours: Map<OsmId, String> = emptyMap()
     private var keptFacts: Map<OsmId, Map<String, String>> = emptyMap()
+    private var keptAskedPlugs: Set<OsmId> = emptySet()
     private var keptHoursFail = false
     private var keptHoursDelay = 0L
     private val hoursAsked = ArrayList<Set<OsmId>>()
@@ -195,6 +196,8 @@ class SearchControllerTest {
                 if (keptHoursFail) error("the offline places db cannot be read")
                 return keptFacts.filterKeys { it in elements }
             }
+
+            override suspend fun askedPlugsOf(elements: Collection<OsmId>): Set<OsmId> = keptAskedPlugs.filter { it in elements }.toSet()
         }
 
     private fun TestScope.controller(viewer: String? = null) =
@@ -1595,6 +1598,90 @@ class SearchControllerTest {
                     .single()
                     .place
                     ?.category,
+            )
+        }
+
+    @Test
+    fun reopeningARecentPlaceWithKeptDetailsInTheSameSessionCreditsTheMap() =
+        runTest {
+            val pharmacyOsm = OsmId(OsmType.Node, 40)
+            val pharmacyPoint = GeoPoint(51.5072, -0.1276)
+            search.pinakesEmpty = true
+            search.photonPlaces =
+                listOf(
+                    PhotonPlace(
+                        osm = pharmacyOsm,
+                        name = "Boots",
+                        point = pharmacyPoint,
+                        osmKey = "amenity",
+                        osmValue = "pharmacy",
+                        type = "house",
+                        street = "Regent Street",
+                        houseNumber = "1",
+                        postcode = "W1B 4EA",
+                        city = "London",
+                        state = null,
+                        country = "United Kingdom",
+                        rank = 0,
+                    ),
+                )
+            val details = mapOf("opening_hours" to "Mo-Sa 08:00-20:00", "wheelchair" to "yes")
+            keptFacts = mapOf(pharmacyOsm to details)
+            keptAskedPlugs = setOf(pharmacyOsm)
+
+            val c = controller()
+            c.onQueryChange("Boots", area)
+            advanceUntilIdle()
+            val row =
+                c.state.value.results
+                    .single()
+            assertTrue(row.fromMapData)
+            assertEquals(details, row.place.facts)
+
+            // Picking keeps kept facts on the open selection while storing the recent without transient facts.
+            c.select(row)
+            assertEquals(
+                details,
+                c.state.value.selected
+                    ?.place
+                    ?.facts,
+            )
+            assertTrue(
+                c.state.value.selected
+                    ?.place
+                    ?.askedPlugs == true,
+            )
+            val savedRecent = recents.entries.value.single()
+            assertEquals(emptyMap(), savedRecent.place?.facts)
+            assertEquals(false, savedRecent.place?.askedPlugs)
+
+            // Reopening from recents in the same session resolves kept details and marks the row fromMapData.
+            c.close()
+            c.selectRecent(savedRecent, area)
+            advanceUntilIdle()
+            val reopened = assertNotNull(c.state.value.selected)
+            assertEquals("Mo-Sa 08:00-20:00", reopened.openingHours)
+            assertEquals(details, reopened.place.facts)
+            assertTrue(reopened.place.askedPlugs)
+            assertTrue(reopened.fromMapData)
+            assertTrue(
+                c.state.value.results
+                    .single()
+                    .fromMapData,
+            )
+
+            // Reopening does not write transient facts back into recents, so a second reopen still credits the map.
+            val recentAfterReopen = recents.entries.value.single()
+            assertEquals(emptyMap(), recentAfterReopen.place?.facts)
+            assertEquals(false, recentAfterReopen.place?.askedPlugs)
+
+            c.close()
+            c.selectRecent(recentAfterReopen, area)
+            advanceUntilIdle()
+            assertTrue(
+                c.state.value.results
+                    .single()
+                    .fromMapData,
             )
         }
 

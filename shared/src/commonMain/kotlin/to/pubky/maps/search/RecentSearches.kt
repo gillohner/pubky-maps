@@ -61,11 +61,25 @@ interface RecentSearchStore {
     }
 }
 
-/** [entry] first; a place picked for a text also replaces that text's own entry. */
+/**
+ * Drops search-carried OSM tags ([PlaceRef.facts], [PlaceRef.askedPlugs]) that [StoredPlace] does
+ * not persist, so recent searches resolve kept offline details and map credits identically in the
+ * same session and after a restart.
+ */
+internal fun PlaceRef.withoutTransientFacts(): PlaceRef =
+    if (facts.isEmpty() && !askedPlugs) this else copy(facts = emptyMap(), askedPlugs = false)
+
+internal fun RecentSearch.withoutTransientFacts(): RecentSearch {
+    val clean = place?.withoutTransientFacts()
+    return if (clean === place) this else copy(place = clean)
+}
+
+/** [entry] first (without transient OSM facts); a place picked for a text also replaces that text's own entry. */
 internal fun List<RecentSearch>.withAdded(entry: RecentSearch): List<RecentSearch> {
-    val textKey = RecentSearch(entry.query).key
-    val rest = filterNot { it.key == entry.key || (entry.place != null && it.place == null && it.key == textKey) }
-    return (listOf(entry) + rest).take(RecentSearchStore.MAX_ENTRIES)
+    val clean = entry.withoutTransientFacts()
+    val textKey = RecentSearch(clean.query).key
+    val rest = filterNot { it.key == clean.key || (clean.place != null && it.place == null && it.key == textKey) }
+    return (listOf(clean) + rest).take(RecentSearchStore.MAX_ENTRIES)
 }
 
 /** Without [entry]: the one entry with its key goes, the others keep their order. */
