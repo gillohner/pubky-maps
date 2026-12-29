@@ -1378,9 +1378,15 @@ class DirectionsController(
             } else {
                 null
             }
+        val keepsAvoided =
+            endedFound != null &&
+                activeVehicle != null &&
+                routeKeepsAvoidedFeature(activeVehicle, endedFound.route, current.tolledCountries)
         val cachedBaseline =
-            if (endedFound != null && endedPoints != null && activeVehicle?.hasAvoids == true) {
+            if (endedFound != null && endedPoints != null && activeVehicle?.hasAvoids == true && !keepsAvoided) {
                 current.avoidBaselineSeconds ?: avoidBaselineCache[baselineKeyFor(endedPoints, activeVehicle, endedFound.server)]
+            } else if (keepsAvoided) {
+                null
             } else {
                 current.avoidBaselineSeconds
             }
@@ -1397,7 +1403,12 @@ class DirectionsController(
                 noNewRoute = null,
                 avoidBaselineSeconds = cachedBaseline,
             )
-        if (endedFound != null && endedPoints != null && activeVehicle?.hasAvoids == true && cachedBaseline == null) {
+        if (endedFound != null &&
+            endedPoints != null &&
+            activeVehicle?.hasAvoids == true &&
+            cachedBaseline == null &&
+            !keepsAvoided
+        ) {
             launchAvoidBaseline(endedFound.route, endedFound.server, endedPoints, activeVehicle, tollJob)
         }
     }
@@ -1892,6 +1903,7 @@ class DirectionsController(
         val needsTrace = shouldTraceTolls(TravelMode.Car, activeVehicle, route) && routing is TollTraceRouting
         val key = baselineKeyFor(points, activeVehicle, server)
         val hasAvoids = activeVehicle?.hasAvoids == true
+        val keepsAvoided = activeVehicle != null && routeKeepsAvoidedFeature(activeVehicle, route)
         val cachedBaseline =
             when {
                 !hasAvoids -> {
@@ -1899,7 +1911,7 @@ class DirectionsController(
                     null
                 }
 
-                !allowBaseline -> {
+                !allowBaseline || keepsAvoided -> {
                     null
                 }
 
@@ -1937,7 +1949,11 @@ class DirectionsController(
                 tollJob = null
                 null
             }
-        if (allowBaseline && activeVehicle?.hasAvoids == true && directions.avoidBaselineSeconds == null) {
+        if (allowBaseline &&
+            activeVehicle?.hasAvoids == true &&
+            directions.avoidBaselineSeconds == null &&
+            !routeKeepsAvoidedFeature(activeVehicle, route)
+        ) {
             launchAvoidBaseline(route, server, points, activeVehicle, runningTrace)
         } else {
             baselineJob?.cancel()
@@ -1958,12 +1974,16 @@ class DirectionsController(
                 val current = state.value ?: return@launch
                 if (current.mode != TravelMode.Car) return@launch
                 if ((current.status as? RouteStatus.Found)?.route != route) return@launch
+                val newTolledCountries = tollGeo?.tolledCountries ?: emptySet()
+                val clearsAvoidBaseline =
+                    current.vehicle?.let { routeKeepsAvoidedFeature(it, route, newTolledCountries) } == true
                 state.value =
                     current.copy(
                         tollsPending = false,
                         routeCountries = tollGeo?.routeCountries ?: emptySet(),
-                        tolledCountries = tollGeo?.tolledCountries ?: emptySet(),
+                        tolledCountries = newTolledCountries,
                         nonVignetteTollSteps = tollGeo?.nonVignetteTollSteps,
+                        avoidBaselineSeconds = if (clearsAvoidBaseline) null else current.avoidBaselineSeconds,
                     )
             }
         return tollJob
@@ -1985,7 +2005,9 @@ class DirectionsController(
                 val before = state.value ?: return@launch
                 if (before.guiding || before.mode != TravelMode.Car) return@launch
                 if ((before.status as? RouteStatus.Found)?.route != route) return@launch
-                if (before.vehicle?.hasAvoids != true) return@launch
+                val beforeVehicle = before.vehicle ?: return@launch
+                if (!beforeVehicle.hasAvoids) return@launch
+                if (routeKeepsAvoidedFeature(beforeVehicle, route, before.tolledCountries)) return@launch
                 val answer = baselineClient.baselineRoute(points, baselineVehicle, server)
                 val foundBase = answer as? RouteAnswer.Found ?: return@launch
                 cacheAvoidBaseline(BaselineKey(points, baselineVehicle, foundBase.server), foundBase.route.seconds)

@@ -2688,4 +2688,155 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             assertNull(c.directions.value?.avoidBaselineSeconds)
         }
+
+    @Test
+    fun avoidBaselineIsNotRequestedWhenRouteKeepsAvoidedTollFerryMotorwayOrTolledCountry() =
+        runTest {
+            var currentVehicle = VehicleProfile(avoidTolls = true)
+            var currentRoute = route.copy(seconds = 3_600.0, hasToll = true)
+            var traceJson =
+                """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                    """"edges":[{"toll":false,"length":1.4,"begin_shape_index":0,"end_shape_index":1,"end_node":{"admin_index":0}}]}"""
+            val traceCalls = ArrayList<String>()
+            val baselineCalls = ArrayList<List<GeoPoint>>()
+            val routing =
+                object : Routing, VehicleRouting, TollTraceRouting, AvoidBaselineRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = route(points, mode, VehicleProfile.Default)
+
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer = RouteAnswer.Found(currentRoute, "https://v1.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String? {
+                        traceCalls += encodedPolyline
+                        return traceJson
+                    }
+
+                    override suspend fun baselineRoute(
+                        points: List<GeoPoint>,
+                        vehicleWithoutAvoids: VehicleProfile,
+                        preferredServer: String?,
+                    ): RouteAnswer {
+                        baselineCalls += points
+                        return RouteAnswer.Found(currentRoute.copy(seconds = 2_400.0), "https://v1.test")
+                    }
+                }
+            val dispatcher = kotlin.coroutines.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { currentVehicle },
+                    work = dispatcher,
+                )
+
+            // 1. hasToll with avoidTolls skips baseline immediately.
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+
+            // 2. Heavy vehicle trace finishes with a tolled country while route.hasToll == false: skips baseline after trace.
+            traceCalls.clear()
+            currentRoute = route.copy(seconds = 3_600.0, hasToll = false)
+            traceJson =
+                """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                """"edges":[{"toll":true,"length":1.4,"begin_shape_index":0,"end_shape_index":1,"end_node":{"admin_index":0}}]}"""
+            currentVehicle = VehicleProfile(weightTonnes = 4.2, avoidTolls = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertEquals(1, traceCalls.size)
+            assertEquals(setOf("CH"), c.directions.value?.tolledCountries)
+            assertTrue(baselineCalls.isEmpty())
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+
+            // 3. Ending guidance after a tolled-country trace still skips baseline.
+            c.startGuidance(here)
+            c.endGuidance()
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+
+            // 4. Ferry flag and Turn.Ferry step with avoidFerries skip baseline.
+            currentRoute = route.copy(seconds = 3_600.0, hasFerry = true)
+            currentVehicle = VehicleProfile(avoidFerries = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+
+            currentRoute =
+                route.copy(
+                    seconds = 3_600.0,
+                    hasFerry = false,
+                    steps = listOf(RouteStep("Board ferry", Turn.Ferry, 1_000.0, here)),
+                )
+            c.start("osm:node/2", kunsthaus, here)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+
+            // 5. Highway flag with avoidMotorways skips baseline, including after endGuidance.
+            currentRoute = route.copy(seconds = 3_600.0, hasHighway = true)
+            currentVehicle = VehicleProfile(avoidMotorways = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+
+            c.startGuidance(here)
+            c.endGuidance()
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+
+            // 6. Cached baseline is cleared when an avoided feature or tolled country remains on the route.
+            val cachedPlace = "osm:node/4"
+            currentRoute = route.copy(seconds = 2_400.0, hasToll = false, hasFerry = false, hasHighway = false)
+            currentVehicle = VehicleProfile(weightTonnes = 4.2)
+            c.start(cachedPlace, kunsthaus, here)
+            advanceUntilIdle()
+            baselineCalls.clear()
+
+            // Route has hasToll = true: applyCarRouteExtras and endGuidance drop the cached baseline without querying.
+            currentRoute = route.copy(seconds = 3_600.0, hasToll = true)
+            currentVehicle = VehicleProfile(weightTonnes = 4.2, avoidTolls = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+            c.startGuidance(here)
+            c.endGuidance()
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+
+            // Route has hasToll = false, then trace finds CH tolledCountries: launchTollTrace + endGuidance clear cached baseline.
+            currentRoute = route.copy(seconds = 3_600.0, hasToll = false)
+            traceJson =
+                """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                """"edges":[{"toll":true,"length":1.4,"begin_shape_index":0,"end_shape_index":1,"end_node":{"admin_index":0}}]}"""
+            c.start(cachedPlace, kunsthaus, here)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+            assertEquals(setOf("CH"), c.directions.value?.tolledCountries)
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+            c.startGuidance(here)
+            c.endGuidance()
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+
+            // 7. When avoided features are absent, baseline still runs.
+            currentVehicle = VehicleProfile(avoidTolls = true)
+            currentRoute = route.copy(seconds = 3_600.0, hasToll = false, hasFerry = false, hasHighway = false)
+            c.start("osm:node/3", kunsthaus, here)
+            advanceUntilIdle()
+            assertEquals(1, baselineCalls.size)
+            assertEquals(2_400.0, c.directions.value?.avoidBaselineSeconds)
+        }
 }

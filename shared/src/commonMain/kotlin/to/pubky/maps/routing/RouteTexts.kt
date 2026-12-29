@@ -244,6 +244,19 @@ fun routeNotice(
 const val VEHICLE_LIMITS_NOTE = "Not every limit is in OSM — watch road signs."
 
 /**
+ * Whether [route] (plus any verified [tolledCountries]) still uses a road feature that
+ * [vehicle]'s active avoid toggles tried to skip, so no avoid cost line can be shown.
+ */
+internal fun routeKeepsAvoidedFeature(
+    vehicle: VehicleProfile,
+    route: Route,
+    tolledCountries: Set<String> = emptySet(),
+): Boolean =
+    (vehicle.avoidTolls && (route.hasToll || tolledCountries.isNotEmpty())) ||
+        (vehicle.avoidFerries && (route.hasFerry || route.steps.any { it.turn == Turn.Ferry })) ||
+        (vehicle.avoidMotorways && route.hasHighway)
+
+/**
  * Extra travel time caused by active Car avoid toggles compared to the un-avoided Car baseline
  * (e.g. `"+2 h 33 min without tolls"`), or null when planning is inactive, `/trace_attributes` is
  * still pending, any avoided road feature (toll, vignette, motorway, ferry) remains on [route],
@@ -256,9 +269,7 @@ fun routeAvoidCostLine(
     if (directions.mode != TravelMode.Car || directions.guiding || directions.tollsPending) return null
     val vehicle = directions.vehicle ?: return null
     if (!vehicle.hasAvoids) return null
-    if (vehicle.avoidTolls && (route.hasToll || directions.tolledCountries.isNotEmpty())) return null
-    if (vehicle.avoidFerries && (route.hasFerry || route.steps.any { it.turn == Turn.Ferry })) return null
-    if (vehicle.avoidMotorways && route.hasHighway) return null
+    if (routeKeepsAvoidedFeature(vehicle, route, directions.tolledCountries)) return null
     val baselineSeconds = directions.avoidBaselineSeconds ?: return null
     if (!baselineSeconds.isFinite() || baselineSeconds < 0.0 || !route.seconds.isFinite()) return null
     val extraMinutes = displayedMinutes(route.seconds) - displayedMinutes(baselineSeconds)

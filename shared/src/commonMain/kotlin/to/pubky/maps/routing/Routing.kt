@@ -101,7 +101,10 @@ fun interface TollTraceRouting {
     ): String?
 }
 
-/** Fetches the un-avoided Car baseline route for [points] so planning can show how much time avoid options add. */
+/**
+ * Fetches the un-avoided Car baseline route for [points] so planning can show how much time avoid
+ * options add. When [preferredServer] is non-null, only that server is asked.
+ */
 fun interface AvoidBaselineRouting {
     suspend fun baselineRoute(
         points: List<GeoPoint>,
@@ -230,18 +233,18 @@ class HttpRouting(
         preferredServer: String?,
     ): RouteAnswer {
         val currentServers = servers()
-        val orderedServers =
-            if (preferredServer != null && preferredServer in currentServers) {
-                listOf(preferredServer) + currentServers.filterNot { it == preferredServer }
-            } else {
-                currentServers
+        val serverList =
+            when {
+                preferredServer == null -> currentServers
+                preferredServer in currentServers -> listOf(preferredServer)
+                else -> return RouteAnswer.Unreachable
             }
         return executeRouteRequest(
             points = points,
             mode = TravelMode.Car,
             vehicle = vehicleWithoutAvoids,
             urlFor = ::valhallaRouteUrl,
-            serverList = orderedServers,
+            serverList = serverList,
             onSuccess = { text, routeUnits, server ->
                 val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
                 RouteAnswer.Found(route, server)

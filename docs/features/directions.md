@@ -118,7 +118,9 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   - When any avoid option (**Avoid tolls**, **Avoid ferries**, **Avoid motorways**) is active on a
     non-guiding **Car** route, Pubky Maps compares the route's displayed travel time against the
     matching un-avoided route on the same routing server (reusing the cached duration when already
-    loaded or asking `/route` with avoids cleared after any `/trace_attributes` check) and shows one
+    loaded, or asking only that routing server's `/route` with avoids cleared after any
+    `/trace_attributes` check when no avoided toll, vignette, motorway or ferry remains on the
+    route) and shows one
     muted line when avoiding adds at least a minute (for example `+2 h 33 min without tolls` or
     `+19 min without tolls or motorways`), omitting the redundant `Avoids …` wording from the
     vehicle summary while keeping active vehicle sizes (`Checked for 3.2 m`). No cost line shows
