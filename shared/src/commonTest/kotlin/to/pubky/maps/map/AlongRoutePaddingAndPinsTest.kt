@@ -46,6 +46,13 @@ class AlongRoutePaddingAndPinsTest {
             compactFit.calculateLeftPadding(LayoutDirection.Ltr) +
                 compactFit.calculateRightPadding(LayoutDirection.Ltr) <= compact.width * 0.35f,
         )
+
+        // Short narrow viewports (e.g. split screen or compact height) clamp focus top/bottom padding too.
+        val shortNarrow = DpSize(580.dp, 360.dp)
+        val shortFocus = alongRouteFocusPadding(shortNarrow, LayoutDirection.Ltr)
+        assertTrue(shortFocus.calculateTopPadding() <= shortNarrow.height * 0.24f)
+        assertTrue(shortFocus.calculateBottomPadding() <= shortNarrow.height * 0.50f)
+        assertTrue(shortFocus.calculateTopPadding() + shortFocus.calculateBottomPadding() <= shortNarrow.height * 0.74f)
     }
 
     @Test

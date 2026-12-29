@@ -2,6 +2,7 @@ package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -33,7 +34,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.maplibre.compose.expressions.dsl.and
 import org.maplibre.compose.expressions.dsl.asBoolean
-import org.maplibre.compose.expressions.dsl.asNumber
+import org.maplibre.compose.expressions.dsl.asString
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.eq
 import org.maplibre.compose.expressions.dsl.feature
@@ -51,8 +52,8 @@ import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
-import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.alongRoutePinLabel
 import to.pubky.maps.search.icon
 import to.pubky.maps.search.pinIcon
@@ -62,31 +63,35 @@ const val ALONG_ROUTE_PIN_PREFIX = "along-route-pin-"
 const val ALONG_ROUTE_SELECTED_LAYER_ID = "along-route-selected"
 const val ALONG_ROUTE_SELECTED_RING_LAYER_ID = "along-route-selected-ring"
 
-private const val PIN_INDEX = "i"
 private const val SELECTED = "s"
+
+/** Narrow pin-only slice of along-route search so map layers never recompose on GPS fixes or clock ticks. */
+data class AlongRoutePinsState(
+    val state: AlongRouteState,
+    val onSelectPlace: (String?) -> Unit,
+)
 
 private val IconPinSize = DpSize(24.dp, 30.dp)
 private val SelectedIconPinSize = DpSize(30.dp, 37.dp)
 private val PickedRingRadius = 12.dp
 
 /**
- * GeoJSON features for along-route [results] that have a coordinate, tagging each with its tap key,
- * list index [PIN_INDEX], and [SELECTED] flag so unpicked and picked pins render in separate layers.
+ * GeoJSON features for along-route [results] that have a coordinate, tagging each with its tap key
+ * and [SELECTED] flag so unpicked and picked pins render in separate layers.
  */
 internal fun alongRoutePinFeatures(
     results: List<AlongRoutePlace>,
     selectedUri: String?,
 ): FeatureCollection<Point, JsonObject> =
     FeatureCollection(
-        results.mapIndexedNotNull { index, item ->
-            val point = item.result.place.point ?: return@mapIndexedNotNull null
+        results.mapNotNull { item ->
+            val point = item.result.place.point ?: return@mapNotNull null
             Feature(
                 geometry = Point(Position(longitude = point.lon, latitude = point.lat)),
                 properties =
                     JsonObject(
                         mapOf(
                             tapKeyProperty(item.result.place.uri),
-                            PIN_INDEX to JsonPrimitive(index),
                             SELECTED to JsonPrimitive(item.result.place.uri == selectedUri),
                         ),
                     ),
@@ -113,20 +118,21 @@ internal fun alongRoutePinClickResult(
  */
 @Composable
 fun AlongRoutePins(
-    ui: GuidanceSearchUi?,
+    pinsState: State<AlongRoutePinsState?>,
     dark: Boolean,
     satellite: Boolean,
 ) {
-    val state = ui?.state ?: return
+    val pins = pinsState.value ?: return
+    val state = pins.state
     if (!state.open || !state.showingResults) return
-    val placed = remember(state.results) { state.results.filter { it.result.place.point != null } }
+    val placed = remember(state.results) { state.results.filter { it.result.place.point != null }.distinctBy { it.result.place.uri } }
     if (placed.isEmpty()) return
 
     val selectedUri = state.selectedUri
     val features = remember(placed, selectedUri) { alongRoutePinFeatures(placed, selectedUri) }
     val source = rememberGeoJsonSource(GeoJsonData.Features(features))
     val onClick: ClickEvent.(List<Feature<*, JsonObject?>>) -> ClickResult = { clicked ->
-        alongRoutePinClickResult(clicked, placed, ui.onSelectPlace)
+        alongRoutePinClickResult(clicked, placed, pins.onSelectPlace)
     }
 
     val picked = placed.firstOrNull { it.result.place.uri == selectedUri }
@@ -173,15 +179,17 @@ fun AlongRoutePins(
             )
         }
 
-    placed.forEachIndexed { index, item ->
+    placed.forEach { item ->
+        val uri = item.result.place.uri
         val label = alongRoutePinLabel(item, state.activeFuelGrade)
-        key(index, item.result.place.uri, label, item.result.kind, darkSurface) {
-            val layerFilter = (feature[PIN_INDEX].asNumber() eq const(index)) and !feature[SELECTED].asBoolean()
+        key(uri, label, item.result.kind, darkSurface) {
+            val layerFilter = (feature[TAP_KEY].asString() eq const(uri)) and !feature[SELECTED].asBoolean()
+            val layerId = "$ALONG_ROUTE_PIN_PREFIX$uri"
             if (label == null) {
                 val fillColor = if (darkSurface) MapColors.TransitDarkSurface else MapColors.Pin
                 val painter = rememberVectorPainter(remember(item.result.kind, fillColor) { pinIcon(item.result.kind, fillColor) })
                 SymbolLayer(
-                    id = "$ALONG_ROUTE_PIN_PREFIX$index",
+                    id = layerId,
                     source = source,
                     filter = layerFilter,
                     iconImage = image(painter, IconPinSize),
@@ -210,7 +218,7 @@ fun AlongRoutePins(
                         )
                     }
                 SymbolLayer(
-                    id = "$ALONG_ROUTE_PIN_PREFIX$index",
+                    id = layerId,
                     source = source,
                     filter = layerFilter,
                     iconImage = image(painter, pillSize),

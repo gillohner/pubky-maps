@@ -7,12 +7,21 @@ import androidx.compose.runtime.Composition
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -33,16 +42,36 @@ import to.pubky.maps.map.ALONG_ROUTE_PIN_PREFIX
 import to.pubky.maps.map.ALONG_ROUTE_SELECTED_LAYER_ID
 import to.pubky.maps.map.ALONG_ROUTE_SELECTED_RING_LAYER_ID
 import to.pubky.maps.map.AlongRoutePins
+import to.pubky.maps.map.AlongRoutePinsState
+import to.pubky.maps.map.MapPinAndRouteOverlays
+import to.pubky.maps.map.MapRouteUiState
+import to.pubky.maps.map.SEARCH_RESULTS_LAYER_PREFIX
+import to.pubky.maps.map.publishAlongRouteState
+import to.pubky.maps.map.rememberAlongRouteSearchUi
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
-import to.pubky.maps.routing.GuidanceSearchUi
+import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.RouteAnswer
+import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.Routing
+import to.pubky.maps.routing.VoiceQueryInput
+import to.pubky.maps.search.AlongRouteController
 import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteSearch
 import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.PhotonPlace
+import to.pubky.maps.search.PinakesAnswer
 import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.PlaceSearch
+import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SearchFilters
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.ui.PubkyMapsTheme
 import java.lang.reflect.Proxy
+import kotlin.time.Instant
 
 /**
  * Checks [AlongRoutePins] MapLibre layer definitions via subcomposition backed by
@@ -107,40 +136,42 @@ class AlongRoutePinsTest {
             )
         }
 
-    private fun searchUi(state: AlongRouteState): GuidanceSearchUi =
-        GuidanceSearchUi(
+    private fun pinsState(state: AlongRouteState): AlongRoutePinsState =
+        AlongRoutePinsState(
             state = state,
-            onClose = {},
-            onBackToTiles = {},
-            onPickTile = {},
-            onSubmitQuery = {},
-            onPickPlace = {},
+            onSelectPlace = {},
         )
 
     @Test
     fun tilesPageWithoutResultsAddsNoLayers() {
         val layers =
             composeLayerMap(waitForNonEmpty = false) {
-                AlongRoutePins(ui = searchUi(AlongRouteState(open = true)), dark = false, satellite = false)
+                AlongRoutePins(
+                    pinsState = rememberUpdatedState(pinsState(AlongRouteState(open = true))),
+                    dark = false,
+                    satellite = false,
+                )
             }
         assertTrue("expected no pin layers on tiles view, got $layers", layers.isEmpty())
     }
 
     @Test
-    fun eightResultsAddOneLayerPerPinWithArrayFilter() {
+    fun eightResultsAddOneLayerPerPinFilteredByTapKey() {
         val results = sampleResults()
         val unpickedLayers =
             composeLayerMap(waitForNonEmpty = true) {
                 PubkyMapsTheme(darkTheme = false) {
                     AlongRoutePins(
-                        ui =
-                            searchUi(
-                                AlongRouteState(
-                                    open = true,
-                                    query = "Fuel",
-                                    activeTile = AlongRouteTile.Fuel,
-                                    activeFuelGrade = FuelGrade.Diesel,
-                                    results = results,
+                        pinsState =
+                            rememberUpdatedState(
+                                pinsState(
+                                    AlongRouteState(
+                                        open = true,
+                                        query = "Fuel",
+                                        activeTile = AlongRouteTile.Fuel,
+                                        activeFuelGrade = FuelGrade.Diesel,
+                                        results = results,
+                                    ),
                                 ),
                             ),
                         dark = false,
@@ -148,10 +179,13 @@ class AlongRoutePinsTest {
                     )
                 }
             }
-        for (i in 0 until 8) {
-            val layer = unpickedLayers["$ALONG_ROUTE_PIN_PREFIX$i"]
-            assertNotNull("missing layer for pin $i in ${unpickedLayers.keys}", layer)
+        for (i in 1..8) {
+            val uri = "osm:node/$i"
+            val layer = unpickedLayers["$ALONG_ROUTE_PIN_PREFIX$uri"]
+            assertNotNull("missing layer for pin $uri in ${unpickedLayers.keys}", layer)
             assertEquals("symbol", layer!!.getString("type"))
+            val filterJson = layer.getJSONArray("filter").toString()
+            assertTrue("expected tap-key filter for $uri, got $filterJson", filterJson.contains(uri))
         }
         assertTrue(!unpickedLayers.containsKey(ALONG_ROUTE_SELECTED_LAYER_ID))
     }
@@ -163,15 +197,17 @@ class AlongRoutePinsTest {
             composeLayerMap(waitForNonEmpty = true) {
                 PubkyMapsTheme(darkTheme = true) {
                     AlongRoutePins(
-                        ui =
-                            searchUi(
-                                AlongRouteState(
-                                    open = true,
-                                    query = "Fuel",
-                                    activeTile = AlongRouteTile.Fuel,
-                                    activeFuelGrade = FuelGrade.Diesel,
-                                    results = results,
-                                    selectedUri = "osm:node/3",
+                        pinsState =
+                            rememberUpdatedState(
+                                pinsState(
+                                    AlongRouteState(
+                                        open = true,
+                                        query = "Fuel",
+                                        activeTile = AlongRouteTile.Fuel,
+                                        activeFuelGrade = FuelGrade.Diesel,
+                                        results = results,
+                                        selectedUri = "osm:node/3",
+                                    ),
                                 ),
                             ),
                         dark = true,
@@ -213,14 +249,16 @@ class AlongRoutePinsTest {
             composeLayerMap(waitForNonEmpty = true) {
                 PubkyMapsTheme(darkTheme = false) {
                     AlongRoutePins(
-                        ui =
-                            searchUi(
-                                AlongRouteState(
-                                    open = true,
-                                    query = "Coffee",
-                                    activeTile = AlongRouteTile.Coffee,
-                                    results = stops,
-                                    selectedUri = "osm:node/42",
+                        pinsState =
+                            rememberUpdatedState(
+                                pinsState(
+                                    AlongRouteState(
+                                        open = true,
+                                        query = "Coffee",
+                                        activeTile = AlongRouteTile.Coffee,
+                                        results = stops,
+                                        selectedUri = "osm:node/42",
+                                    ),
                                 ),
                             ),
                         dark = false,
@@ -228,12 +266,264 @@ class AlongRoutePinsTest {
                     )
                 }
             }
-        assertNotNull("expected unpicked fallback layer", layers["${ALONG_ROUTE_PIN_PREFIX}0"])
+        assertNotNull("expected unpicked fallback layer", layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/42"])
         assertNotNull("expected picked fallback icon layer", layers[ALONG_ROUTE_SELECTED_LAYER_ID])
+    }
+
+    @Test
+    fun rerankingKeepsEachLayerBoundToItsStationTapKey() {
+        val first = sampleResults().take(2)
+        val stateHolder =
+            mutableStateOf(
+                AlongRouteState(
+                    open = true,
+                    query = "Fuel",
+                    activeTile = AlongRouteTile.Fuel,
+                    activeFuelGrade = FuelGrade.Diesel,
+                    results = first,
+                ),
+            )
+        lateinit var readLayers: () -> Map<String, JSONObject>
+        val layersBefore =
+            composeLayerMap(waitForNonEmpty = true, onController = { readLayers = it }) {
+                PubkyMapsTheme(darkTheme = false) {
+                    AlongRoutePins(
+                        pinsState = rememberUpdatedState(pinsState(stateHolder.value)),
+                        dark = false,
+                        satellite = false,
+                    )
+                }
+            }
+        assertTrue(layersBefore["${ALONG_ROUTE_PIN_PREFIX}osm:node/1"]!!.getJSONArray("filter").toString().contains("osm:node/1"))
+        assertTrue(layersBefore["${ALONG_ROUTE_PIN_PREFIX}osm:node/2"]!!.getJSONArray("filter").toString().contains("osm:node/2"))
+
+        compose.runOnIdle {
+            stateHolder.value = stateHolder.value.copy(results = first.reversed())
+        }
+        compose.waitForIdle()
+        val layersAfter = readLayers()
+        assertTrue(layersAfter["${ALONG_ROUTE_PIN_PREFIX}osm:node/1"]!!.getJSONArray("filter").toString().contains("osm:node/1"))
+        assertTrue(layersAfter["${ALONG_ROUTE_PIN_PREFIX}osm:node/2"]!!.getJSONArray("filter").toString().contains("osm:node/2"))
+    }
+
+    @Test
+    fun overlayHostHidesSearchPinsWhileAlongResultsShowAndSkipsGpsFixRecompositions() {
+        val ui =
+            MapRouteUiState(
+                tappedState = mutableStateOf(null),
+                routeHostPlaceState = mutableStateOf(null),
+                choosingEndState = mutableStateOf(null),
+                pickingMapEndState = mutableStateOf(null),
+                pickingAreaState = mutableStateOf(false),
+                trackMarkState = mutableStateOf(null),
+                savedPinJobState = mutableStateOf(null),
+                onMapRoutePickState = mutableStateOf(null),
+                guidedTappedPlaceState = mutableStateOf(null),
+                mapDataShown = mutableStateOf(false),
+                uncoveredMapState = mutableStateOf<Pair<String, DpRect>?>(null),
+                sheetAtTopState = mutableStateOf(false),
+                cardCoverState = mutableStateOf<Dp?>(null),
+                trackCardPlacedForState = mutableLongStateOf(-1L),
+                sheetMovedState = mutableStateOf(false),
+            )
+        val priorSearchResult =
+            SearchResult(
+                place = PlaceRef("osm:node/901", "Prior Cafe", GeoPoint(45.46, 9.19), OsmId(OsmType.Node, 901), PlaceSource.Map),
+                kind = PlaceKind.Cafe,
+            )
+        val emptySearch =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.test")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "https://pinakes.test")
+            }
+        val gpsTick = mutableIntStateOf(0)
+        val alongStateHolder = mutableStateOf(AlongRouteState(open = false))
+        var overlayHostCompositions = 0
+        lateinit var readLayers: () -> Map<String, JSONObject>
+
+        val styleBindingClass = Class.forName("org.maplibre.compose.style.StyleBinding")
+        val styleNodeClass = Class.forName("org.maplibre.compose.style.StyleNode")
+        val applierClass = Class.forName("org.maplibre.compose.style.MapNodeApplier")
+        val layerNodeClass = Class.forName("org.maplibre.compose.style.LayerNode")
+
+        @Suppress("UNCHECKED_CAST")
+        val localStyleNode =
+            Class
+                .forName("org.maplibre.compose.style.RememberStyleCompositionKt")
+                .getMethod("getLocalStyleNode")
+                .invoke(null) as ProvidableCompositionLocal<Any>
+        val styleBinding = stubStyleBinding(styleBindingClass)
+        val resolvedImageClass = Class.forName("org.maplibre.compose.map.ResolvedStyleImage")
+        val resolvedImageCompanion = resolvedImageClass.getField("Companion").get(null)
+        val imageStretchClass = Class.forName("org.maplibre.compose.util.ImageStretch")
+        val fromBitmapDefault =
+            resolvedImageCompanion.javaClass.getMethod(
+                "fromBitmap\$default",
+                resolvedImageCompanion.javaClass,
+                ImageBitmap::class.java,
+                Boolean::class.javaPrimitiveType,
+                imageStretchClass,
+                Int::class.javaPrimitiveType,
+                Any::class.java,
+            )
+        val dummyBitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val dummyImage = fromBitmapDefault.invoke(null, resolvedImageCompanion, dummyBitmap, false, null, 6, null)!!
+        val prepareImage: suspend (Any?) -> Any? = { dummyImage }
+        val publish: (Any?) -> Unit = {}
+        val getChildren = styleNodeClass.getMethod("getChildren")
+        val getDefinition = layerNodeClass.getMethod("getDefinition")
+        var styleNode: Any? = null
+
+        readLayers = {
+            val node = styleNode
+            if (node == null) {
+                emptyMap()
+            } else {
+                val children = getChildren.invoke(node) as List<*>
+                children.filter { layerNodeClass.isInstance(it) }.associate { layerNode ->
+                    val def = getDefinition.invoke(layerNode)!!
+                    val id = def.javaClass.getMethod("getId").invoke(def) as String
+                    val value = def.javaClass.getMethod("getValue").invoke(def)!!
+                    id to JSONObject(value.toString())
+                }
+            }
+        }
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val directions = remember { DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, scope) }
+            val alongController =
+                remember {
+                    AlongRouteController(
+                        AlongRouteSearch(emptySearch, io = Dispatchers.Unconfined),
+                        { emptyList() },
+                        scope,
+                    )
+                }
+            val tick = gpsTick.intValue
+            val voice = VoiceQueryInput { _ -> }
+            val searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongStateHolder.value,
+                    directions = directions,
+                    voiceInput = voice,
+                    now = Instant.fromEpochSeconds(1_797_000_000L + tick),
+                )
+            SideEffect {
+                publishAlongRouteState(ui, searchUi)
+            }
+            val parentContext = rememberCompositionContext()
+            DisposableEffect(Unit) {
+                val node =
+                    styleNodeClass
+                        .getConstructor(
+                            styleBindingClass,
+                            CoroutineScope::class.java,
+                            Set::class.java,
+                            Set::class.java,
+                            Function2::class.java,
+                            Function1::class.java,
+                        ).newInstance(styleBinding, scope, emptySet<String>(), emptySet<String>(), prepareImage, publish)
+                styleNode = node
+                @Suppress("UNCHECKED_CAST")
+                val applier = applierClass.getConstructor(styleNodeClass).newInstance(node) as Applier<Any?>
+                val subComposition = Composition(applier, parentContext)
+                subComposition.setContent {
+                    CompositionLocalProvider(localStyleNode provides node) {
+                        PubkyMapsTheme(darkTheme = false) {
+                            overlayHostCompositions += 1
+                            MapPinAndRouteOverlays(
+                                routePoints = listOf(GeoPoint(45.45, 9.18), GeoPoint(45.48, 9.21)),
+                                routeDrawn = true,
+                                onRouteDrawn = {},
+                                routeStart = GeoPoint(45.45, 9.18),
+                                visibleStops = emptyList<RouteStop>() to 1,
+                                onSelectStop = null,
+                                markedStep = null,
+                                savedPins = emptyList(),
+                                onSelectSavedPin = {},
+                                pinnedPoint = null,
+                                grownPin = null,
+                                onGrownPinChange = {},
+                                searchResults = listOf(priorSearchResult),
+                                selectedSearchResult = null,
+                                pinsUnderPage = false,
+                                onSelectSearchResult = {},
+                                alongRoutePins = ui.alongRoutePinsState,
+                            )
+                            AlongRoutePins(
+                                pinsState = ui.alongRoutePinsState,
+                                dark = false,
+                                satellite = false,
+                            )
+                        }
+                    }
+                }
+                onDispose {
+                    subComposition.dispose()
+                    styleNodeClass.getMethod("close").invoke(node)
+                    styleNode = null
+                }
+            }
+        }
+        compose.waitUntil(5_000) { readLayers().containsKey("${SEARCH_RESULTS_LAYER_PREFIX}cafe") }
+        assertEquals(1, overlayHostCompositions)
+
+        // 10 GPS fixes while along-route search is closed must never recompose the map layer host.
+        for (i in 1..10) {
+            compose.runOnIdle { gpsTick.intValue = i }
+            compose.waitForIdle()
+        }
+        assertEquals(1, overlayHostCompositions)
+
+        // Showing along-route results hides prior search pins and draws along-route pins without recomposing the host.
+        val alongResults = sampleResults().take(2)
+        compose.runOnIdle {
+            alongStateHolder.value =
+                AlongRouteState(
+                    open = true,
+                    query = "Fuel",
+                    activeTile = AlongRouteTile.Fuel,
+                    activeFuelGrade = FuelGrade.Diesel,
+                    results = alongResults,
+                )
+        }
+        compose.waitUntil(5_000) {
+            val layers = readLayers()
+            layers.containsKey("${ALONG_ROUTE_PIN_PREFIX}osm:node/1") &&
+                !layers.containsKey("${SEARCH_RESULTS_LAYER_PREFIX}cafe")
+        }
+        assertEquals(1, overlayHostCompositions)
+
+        // 10 GPS fixes while along-route results show must also never recompose the map layer host.
+        for (i in 11..20) {
+            compose.runOnIdle { gpsTick.intValue = i }
+            compose.waitForIdle()
+        }
+        assertEquals(1, overlayHostCompositions)
+
+        // Closing along-route search restores prior search pins.
+        compose.runOnIdle {
+            alongStateHolder.value = AlongRouteState(open = false)
+        }
+        compose.waitUntil(5_000) { readLayers().containsKey("${SEARCH_RESULTS_LAYER_PREFIX}cafe") }
     }
 
     private fun composeLayerMap(
         waitForNonEmpty: Boolean,
+        onController: ((() -> Map<String, JSONObject>) -> Unit)? = null,
         content: @Composable () -> Unit,
     ): Map<String, JSONObject> {
         val styleBindingClass = Class.forName("org.maplibre.compose.style.StyleBinding")
@@ -320,6 +610,7 @@ class AlongRoutePinsTest {
         } else {
             compose.waitForIdle()
         }
+        onController?.invoke(::currentLayers)
         return currentLayers()
     }
 

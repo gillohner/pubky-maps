@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /** The property a feature of one of the app's own tappable layers carries its item's key in ([tappedItem]). */
-private const val TAP_KEY = "key"
+internal const val TAP_KEY = "key"
 
 /** A feature's [TAP_KEY] property: the [key] of the item it is drawn for. */
 internal fun tapKeyProperty(key: String): Pair<String, JsonPrimitive> = TAP_KEY to JsonPrimitive(key)

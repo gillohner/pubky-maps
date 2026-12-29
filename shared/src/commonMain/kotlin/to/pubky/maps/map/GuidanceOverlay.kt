@@ -60,7 +60,7 @@ import to.pubky.maps.ui.sidePanelWidth
  * last said meanwhile.
  */
 @Composable
-internal fun GuidanceOverlay(
+fun GuidanceOverlay(
     guidance: GuidanceUi?,
     attribution: List<AttributionLink>,
     snackbarHostState: SnackbarHostState,
@@ -129,10 +129,13 @@ internal fun GuidanceOverlay(
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapButtonGap),
                     )
                 }
+                val showRecenter =
+                    !ui.following &&
+                        (!searchShowingResults || activeResultsUi.state.results.any { it.result.place.point != null })
                 val buttons: @Composable () -> Unit = {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(MapButtonGap)) {
                         AnimatedVisibility(
-                            visible = !ui.following,
+                            visible = showRecenter,
                             enter = scaleIn(Motion.spatialFast(), initialScale = 0.8f) + fadeIn(Motion.effects()),
                             exit = scaleOut(Motion.spatialFast(), targetScale = 0.8f) + fadeOut(Motion.effectsFast()),
                         ) {

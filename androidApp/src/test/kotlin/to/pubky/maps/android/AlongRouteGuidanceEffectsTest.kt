@@ -1,0 +1,520 @@
+package to.pubky.maps.android
+
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.AlongRouteCameraEffects
+import to.pubky.maps.map.AlongRouteFocusTarget
+import to.pubky.maps.map.AlongRouteSearchLifecycleEffect
+import to.pubky.maps.map.GuidanceOverlay
+import to.pubky.maps.map.rememberAlongRouteSearchUi
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.Route
+import to.pubky.maps.routing.RouteAnswer
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.Routing
+import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.search.AlongRouteController
+import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteSearch
+import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.CorridorBand
+import to.pubky.maps.search.PhotonPlace
+import to.pubky.maps.search.PinakesAnswer
+import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.PlaceSearch
+import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SearchCategory
+import to.pubky.maps.search.SearchFilters
+import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.ui.PubkyMapsTheme
+import kotlin.time.Instant
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+class AlongRouteGuidanceEffectsTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun station(
+        id: Long,
+        lat: Double,
+        lon: Double,
+        detourSeconds: Double? = null,
+    ): AlongRoutePlace =
+        AlongRoutePlace(
+            result =
+                SearchResult(
+                    place = PlaceRef("osm:node/$id", "Stop $id", GeoPoint(lat, lon), OsmId(OsmType.Node, id), PlaceSource.Map),
+                    kind = PlaceKind.Fuel,
+                ),
+            detourMeters = 40.0,
+            alongMeters = id * 500.0,
+            detourSeconds = detourSeconds,
+        )
+
+    @Test
+    fun detourArrivalMidMoveDoesNotCancelAndNewStationReFrames() {
+        val stateHolder =
+            mutableStateOf(
+                AlongRouteState(
+                    open = true,
+                    query = "Fuel",
+                    activeTile = AlongRouteTile.Fuel,
+                    results = listOf(station(1, 45.46, 9.19), station(2, 45.47, 9.20)),
+                ),
+            )
+        var firstMoveGate = CompletableDeferred<Unit>()
+        var startedBounds = 0
+        var completedBounds = 0
+        var cancelledBounds = 0
+        var lastFittedBox: GeoBox? = null
+
+        compose.setContent {
+            AlongRouteCameraEffects(
+                alongState = stateHolder.value,
+                routePosition = { GeoPoint(45.45, 9.18) },
+                viewportSize = DpSize(412.dp, 915.dp),
+                layoutDirection = LayoutDirection.Ltr,
+                currentZoom = { 13.5 },
+                recenterTick = 0,
+                onFitBounds = { fit ->
+                    startedBounds += 1
+                    lastFittedBox = fit.bounds
+                    try {
+                        firstMoveGate.await()
+                        completedBounds += 1
+                    } catch (e: CancellationException) {
+                        cancelledBounds += 1
+                        throw e
+                    }
+                },
+                onFocusPlace = { _ -> },
+            )
+        }
+        compose.waitUntil(5_000) { startedBounds == 1 }
+
+        // Detours arrive mid-flight for the same URI set: must not cancel the active move.
+        compose.runOnIdle {
+            stateHolder.value =
+                stateHolder.value.copy(
+                    results = listOf(station(2, 45.47, 9.20, detourSeconds = 60.0), station(1, 45.46, 9.19, detourSeconds = 120.0)),
+                )
+        }
+        compose.waitForIdle()
+        assertEquals(1, startedBounds)
+        assertEquals(0, cancelledBounds)
+
+        compose.runOnIdle { firstMoveGate.complete(Unit) }
+        compose.waitUntil(5_000) { completedBounds == 1 }
+
+        // Start a second move (Back from picked station) and inject a new station mid-flight: must restart and frame the new station.
+        firstMoveGate = CompletableDeferred()
+        compose.runOnIdle {
+            stateHolder.value = stateHolder.value.copy(selectedUri = "osm:node/1")
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            stateHolder.value = stateHolder.value.copy(selectedUri = null)
+        }
+        compose.waitUntil(5_000) { startedBounds == 2 }
+
+        compose.runOnIdle {
+            stateHolder.value =
+                stateHolder.value.copy(
+                    results =
+                        listOf(
+                            station(1, 45.46, 9.19, detourSeconds = 120.0),
+                            station(2, 45.47, 9.20, detourSeconds = 60.0),
+                            station(3, 45.55, 9.28, detourSeconds = 180.0),
+                        ),
+                )
+        }
+        compose.waitUntil(5_000) { startedBounds == 3 && cancelledBounds == 1 }
+        compose.runOnIdle { firstMoveGate.complete(Unit) }
+        compose.waitUntil(5_000) { completedBounds == 2 }
+        assertTrue("expected fitted box to include station 3 at 45.55: $lastFittedBox", lastFittedBox!!.north >= 45.55)
+    }
+
+    @Test
+    fun arrivalWithOpenAlongSearchClosesSearchAndShowsArrivedAndEnd() {
+        val origin = GeoPoint(47.3700, 8.5400)
+        val dest = GeoPoint(47.3800, 8.5400)
+        val route = Route(points = listOf(origin, dest), meters = 1100.0, seconds = 120.0, steps = emptyList())
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+
+                override suspend fun overpassCorridor(
+                    category: SearchCategory,
+                    bands: List<CorridorBand>,
+                    box: GeoBox,
+                    centre: GeoPoint,
+                ) = SourceAnswer.Answered(
+                    listOf(
+                        OfflinePlace(
+                            osm = OsmId(OsmType.Node, 10),
+                            name = "Agip Station",
+                            point = GeoPoint(47.3750, 8.5400),
+                            category = "Petrol station",
+                            key = "amenity",
+                            value = "fuel",
+                        ),
+                    ),
+                    "overpass",
+                )
+            }
+        lateinit var directions: DirectionsController
+        lateinit var alongController: AlongRouteController
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            directions = remember { DirectionsController(Routing { _, _ -> RouteAnswer.Found(route, "valhalla") }, scope) }
+            alongController =
+                remember {
+                    AlongRouteController(AlongRouteSearch(search, io = Dispatchers.Unconfined), { pts -> pts.map { 60.0 } }, scope)
+                }
+            val open by directions.directions.collectAsState()
+            val alongState by alongController.state.collectAsState()
+            LaunchedEffect(Unit) {
+                directions.start("osm:node/99", dest, origin, mode = TravelMode.Car)
+            }
+            val searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongState,
+                    directions = directions,
+                    voiceInput = null,
+                    now = Instant.fromEpochSeconds(1_797_000_000L),
+                )
+            AlongRouteSearchLifecycleEffect(
+                guiding = open?.guiding == true,
+                isTransit = open?.mode == TravelMode.Transit,
+                arrived = open?.progress?.arrived == true,
+                open = open,
+                alongController = alongController,
+                alongState = alongState,
+                onClearGuidedTappedPlace = {},
+            )
+            PubkyMapsTheme(darkTheme = false) {
+                val cur = open
+                if (cur != null && cur.guiding) {
+                    GuidanceOverlay(
+                        guidance =
+                            GuidanceUi(
+                                directions = cur,
+                                placeName = "Kunsthaus",
+                                arrival = "12:05",
+                                following = true,
+                                onRecenter = {},
+                                onRouteAgain = {},
+                                onEnd = directions::endGuidance,
+                                alongRouteSearch = searchUi,
+                            ),
+                        attribution = emptyList(),
+                        snackbarHostState = remember { SnackbarHostState() },
+                        onOpenMapData = {},
+                    ) {}
+                }
+            }
+        }
+        compose.waitUntil(5_000) { directions.directions.value?.status is RouteStatus.Found }
+        compose.runOnIdle {
+            directions.startGuidance(origin)
+            alongController.open()
+            alongController.pickTile(AlongRouteTile.Fuel, directions.directions.value!!)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Agip Station").assertIsDisplayed()
+        compose.onNodeWithText("End").assertDoesNotExist()
+
+        compose.runOnIdle {
+            directions.guide(dest)
+        }
+        compose.waitForIdle()
+        assertFalse(alongController.state.value.open)
+        compose.onNodeWithText("You have arrived").assertIsDisplayed()
+        compose.onNodeWithText("End").assertIsDisplayed()
+    }
+
+    @Test
+    fun newRouteWithOpenAlongListClearsOldMinutes() {
+        val origin = GeoPoint(47.3700, 8.5400)
+        val rerouteOrigin = GeoPoint(47.3710, 8.5450)
+        val dest = GeoPoint(47.3800, 8.5400)
+        val routeA = Route(points = listOf(origin, dest), meters = 1100.0, seconds = 120.0, steps = emptyList())
+        val routeB = Route(points = listOf(rerouteOrigin, dest), meters = 1400.0, seconds = 150.0, steps = emptyList())
+        var returnRouteB = false
+        val hangSecondOverpass = CompletableDeferred<Unit>()
+        var overpassCalls = 0
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+
+                override suspend fun overpassCorridor(
+                    category: SearchCategory,
+                    bands: List<CorridorBand>,
+                    box: GeoBox,
+                    centre: GeoPoint,
+                ): SourceAnswer<List<OfflinePlace>> {
+                    overpassCalls += 1
+                    if (overpassCalls > 1) hangSecondOverpass.await()
+                    return SourceAnswer.Answered(
+                        listOf(
+                            OfflinePlace(
+                                osm = OsmId(OsmType.Node, 11),
+                                name = "Old Route Cafe",
+                                point = GeoPoint(47.3750, 8.5410),
+                                category = "Cafe",
+                                key = "amenity",
+                                value = "cafe",
+                            ),
+                        ),
+                        "overpass",
+                    )
+                }
+            }
+        lateinit var directions: DirectionsController
+        lateinit var alongController: AlongRouteController
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            directions =
+                remember {
+                    DirectionsController(
+                        Routing { _, _ -> RouteAnswer.Found(if (returnRouteB) routeB else routeA, "valhalla") },
+                        scope,
+                    )
+                }
+            alongController =
+                remember {
+                    AlongRouteController(AlongRouteSearch(search, io = Dispatchers.Unconfined), { pts -> pts.map { 180.0 } }, scope)
+                }
+            val open by directions.directions.collectAsState()
+            val alongState by alongController.state.collectAsState()
+            LaunchedEffect(Unit) {
+                directions.start("osm:node/99", dest, origin, mode = TravelMode.Car)
+            }
+            val searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongState,
+                    directions = directions,
+                    voiceInput = null,
+                    now = Instant.fromEpochSeconds(1_797_000_000L),
+                )
+            AlongRouteSearchLifecycleEffect(
+                guiding = open?.guiding == true,
+                isTransit = open?.mode == TravelMode.Transit,
+                arrived = open?.progress?.arrived == true,
+                open = open,
+                alongController = alongController,
+                alongState = alongState,
+                onClearGuidedTappedPlace = {},
+            )
+            PubkyMapsTheme(darkTheme = false) {
+                val cur = open
+                if (cur != null && cur.guiding) {
+                    GuidanceOverlay(
+                        guidance =
+                            GuidanceUi(
+                                directions = cur,
+                                placeName = "Kunsthaus",
+                                arrival = "12:05",
+                                following = true,
+                                onRecenter = {},
+                                onRouteAgain = {},
+                                onEnd = directions::endGuidance,
+                                alongRouteSearch = searchUi,
+                            ),
+                        attribution = emptyList(),
+                        snackbarHostState = remember { SnackbarHostState() },
+                        onOpenMapData = {},
+                    ) {}
+                }
+            }
+        }
+        compose.waitUntil(5_000) { directions.directions.value?.status is RouteStatus.Found }
+        compose.runOnIdle {
+            directions.startGuidance(origin)
+            alongController.open()
+            alongController.pickTile(AlongRouteTile.Coffee, directions.directions.value!!)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Old Route Cafe").assertIsDisplayed()
+        compose.onNodeWithText("+3 min · 560 m", substring = true).assertIsDisplayed()
+
+        compose.runOnIdle {
+            returnRouteB = true
+            directions.routeAgainFrom(rerouteOrigin)
+        }
+        compose.waitUntil(5_000) { (directions.directions.value?.status as? RouteStatus.Found)?.route == routeB }
+        compose.waitForIdle()
+        compose.onNodeWithText("+3 min", substring = true).assertDoesNotExist()
+        hangSecondOverpass.complete(Unit)
+    }
+
+    @Test
+    fun rotationWithPickedStationUpdatesPaddingAndKeepsPinInsideFreeMap() {
+        val viewportSize = mutableStateOf(DpSize(412.dp, 915.dp))
+        val updates = mutableListOf<AlongRouteFocusTarget>()
+        val state =
+            AlongRouteState(
+                open = true,
+                query = "Fuel",
+                activeTile = AlongRouteTile.Fuel,
+                results = listOf(station(1, 45.46, 9.19, detourSeconds = 60.0)),
+                selectedUri = "osm:node/1",
+            )
+
+        compose.setContent {
+            AlongRouteCameraEffects(
+                alongState = state,
+                routePosition = { GeoPoint(45.45, 9.18) },
+                viewportSize = viewportSize.value,
+                layoutDirection = LayoutDirection.Ltr,
+                currentZoom = { 15.0 },
+                recenterTick = 0,
+                onFitBounds = { _ -> },
+                onFocusPlace = { focus -> updates += focus },
+            )
+        }
+        compose.waitUntil(5_000) { updates.size == 1 }
+        assertEquals(136.dp, updates.last().top)
+
+        compose.runOnIdle { viewportSize.value = DpSize(580.dp, 360.dp) }
+        compose.waitUntil(5_000) { updates.size == 2 }
+        val compactPad = updates.last()
+        assertTrue(
+            "expected compact vertical padding <= 74% of 360dp, got top=${compactPad.top} bottom=${compactPad.bottom}",
+            compactPad.top + compactPad.bottom <= 360.dp * 0.74f,
+        )
+
+        compose.runOnIdle { viewportSize.value = DpSize(915.dp, 412.dp) }
+        compose.waitUntil(5_000) { updates.size == 3 }
+        val widePad = updates.last()
+        assertTrue(widePad.left > 300.dp)
+        assertEquals(24.dp, widePad.top)
+    }
+
+    @Test
+    fun panDuringAlongResultsShowsRecenterWhichReFramesCameraOnTap() {
+        val state =
+            AlongRouteState(
+                open = true,
+                query = "Fuel",
+                activeTile = AlongRouteTile.Fuel,
+                results = listOf(station(1, 45.46, 9.19, detourSeconds = 60.0)),
+            )
+        var following by mutableStateOf(true)
+        var recenterTick by mutableIntStateOf(0)
+        var boundsCalls = 0
+
+        compose.setContent {
+            AlongRouteCameraEffects(
+                alongState = state,
+                routePosition = { GeoPoint(45.45, 9.18) },
+                viewportSize = DpSize(412.dp, 915.dp),
+                layoutDirection = LayoutDirection.Ltr,
+                currentZoom = { 13.5 },
+                recenterTick = recenterTick,
+                onFitBounds = { _ -> boundsCalls += 1 },
+                onFocusPlace = { _ -> },
+            )
+            val baseGuidance =
+                GuidanceFixtures.ui(
+                    following = following,
+                    alongRouteSearch =
+                        to.pubky.maps.routing.GuidanceSearchUi(
+                            state = state,
+                            onClose = {},
+                            onBackToTiles = {},
+                            onPickTile = {},
+                            onSubmitQuery = {},
+                            onPickPlace = {},
+                        ),
+                )
+            PubkyMapsTheme(darkTheme = false) {
+                GuidanceOverlay(
+                    guidance =
+                        baseGuidance.copy(
+                            onRecenter = {
+                                following = true
+                                recenterTick += 1
+                            },
+                        ),
+                    attribution = emptyList(),
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onOpenMapData = {},
+                ) {}
+            }
+        }
+        compose.waitUntil(5_000) { boundsCalls == 1 }
+        compose.onNodeWithContentDescription("Re-centre").assertDoesNotExist()
+
+        compose.runOnIdle { following = false }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Re-centre").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { boundsCalls == 2 }
+        assertTrue(following)
+    }
+}

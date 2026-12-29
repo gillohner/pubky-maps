@@ -905,6 +905,8 @@ internal fun alongRouteImportantOpeningText(
     }
 }
 
+private const val SHORT_FIRST_SEGMENT_METERS = 15.0
+
 /**
  * True when [point] sits strictly behind the start of [polyline] (more than
  * [BEHIND_START_TOLERANCE_METERS] opposite the initial route heading) and is not closer to any
@@ -918,7 +920,7 @@ internal fun isBehindPolylineStart(
     if (polyline.size < 2) return false
     val origin = polyline.first()
     val firstSegMeters = metersBetween(origin, polyline[1])
-    val useRoadTangent = firstSegMeters < 50.0 && polyline.size >= 3
+    val useRoadTangent = firstSegMeters < SHORT_FIRST_SEGMENT_METERS && polyline.size >= 3
     if (alongMeters > if (useRoadTangent) firstSegMeters + 1e-6 else 0.0) return false
     val (dirStart, dirEnd) =
         if (useRoadTangent) {

@@ -964,8 +964,8 @@ class AlongRouteSearchTest {
     @Test
     fun behindStartHandlesLateralGpsOffsetNearFirstVertexAndOmitsZeroMeters() {
         // Road runs north along lon=8.5400: p1 (3 m north of p0) -> p2 (200 m north).
-        // GPS origin sits 25 m east laterally so [origin -> p1] points mostly west-northwest, not north.
-        val origin = GeoPoint(47.3800, 8.54033)
+        // GPS origin sits 10 m east laterally so [origin -> p1] points mostly west-northwest, not north.
+        val origin = GeoPoint(47.3800, 8.54013)
         val p1 = GeoPoint(47.38003, 8.5400)
         val p2 = GeoPoint(47.3820, 8.5400)
         val ahead = listOf(origin, p1, p2)
@@ -984,5 +984,17 @@ class AlongRouteSearchTest {
         assertEquals("+2 min", alongRouteDetourLabel(rightHere, DistanceUnit.Kilometres))
         val rightHereNoTime = AlongRoutePlace(cafe, detourMeters = 80.0, alongMeters = 0.0, detourSeconds = null)
         assertEquals("80 m off route", alongRouteDetourLabel(rightHereNoTime, DistanceUnit.Kilometres))
+    }
+
+    @Test
+    fun sharpTurnAheadDoesNotDropPlaceBeforeTurn() {
+        // Route runs 40 m north to a sharp 90° right turn (p1 -> p2 east).
+        // A station 34 m north and 25 m west sits just ahead before the turn, not behind.
+        val origin = GeoPoint(47.3800, 8.5400)
+        val p1 = GeoPoint(47.38036, 8.5400)
+        val p2 = GeoPoint(47.38036, 8.5426)
+        val ahead = listOf(origin, p1, p2)
+        val beforeTurnOutside = GeoPoint(47.38031, 8.53967)
+        assertFalse(isBehindPolylineStart(beforeTurnOutside, ahead))
     }
 }
