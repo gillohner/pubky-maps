@@ -311,7 +311,10 @@ class PlacePageController(
     ) {
         val resolvedStatus = initialChargerStatus != null || chargerStatusResolved
         val current = _state.value
-        if (current != null && current.place.uri == place.uri) {
+        if (current != null &&
+            current.place.uri == place.uri &&
+            !(current.place.shortLinkUnfollowed && !place.shortLinkUnfollowed)
+        ) {
             if (resolvedStatus) chargerResolvedForOpen = true
             if (current.place != place || (resolvedStatus && current.chargerStatus != initialChargerStatus)) {
                 val locality = current.locality ?: current.place.locality

@@ -3,9 +3,11 @@ package to.pubky.maps.android
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -98,6 +100,7 @@ import to.pubky.maps.write.androidWriteController
 /** Holds what lives as long as the process, so it survives Activity recreation. */
 class PubkyMapsApplication : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainScope = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)
 
     /** The one settings store of the process (DataStore allows one per file). */
     val settingsRepository: SettingsRepository by lazy { androidSettingsRepository(this, scope) }
@@ -262,7 +265,11 @@ class PubkyMapsApplication : Application() {
      */
     private val core = SharedCore { createPubkyMapsCore(settingsRepository.coreServersForTheRun()) }
 
-    private val linkOfflineMode: () -> Boolean = { settingsRepository.settings.value?.offlineMode ?: OfflineMode.on }
+    private val linkOfflineMode: () -> Boolean = {
+        settingsRepository.storedState.value?.offlineMode
+            ?: settingsRepository.settings.value?.offlineMode
+            ?: OfflineMode.on
+    }
 
     /** Map links, read and built by the core. */
     val mapLinks: MapLinks = CoreMapLinks(core::get, linkOfflineMode)
@@ -271,12 +278,14 @@ class PubkyMapsApplication : Application() {
     val linkedPlaces =
         LinkedPlaces(
             mapLinks,
-            scope,
+            mainScope,
             onPinakesReachable = { reachable ->
                 if (reachable) serviceHealth.recovered(ServicePart.Pinakes) else serviceHealth.failed(ServicePart.Pinakes)
             },
             offlineMode = linkOfflineMode,
+            connected = { hasInternetCapability(getSystemService(ConnectivityManager::class.java)) },
             readablePinakes = pinakesShapes::readable,
+            io = Dispatchers.IO,
         )
 
     /**
@@ -287,7 +296,7 @@ class PubkyMapsApplication : Application() {
         // Lazy: the content resolver is there only once the application is attached.
         TrackFiles(
             AndroidTrackReader(contentResolver),
-            CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate),
+            mainScope,
             kept = androidKeptTrackStore(this),
         ).also { it.showKept() }
     }
@@ -296,7 +305,7 @@ class PubkyMapsApplication : Application() {
     val savedRoutes: SavedRoutesController by lazy {
         SavedRoutesController(
             store = androidSavedRoutesStore(this),
-            scope = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate),
+            scope = mainScope,
         ).also { it.load() }
     }
 
@@ -319,7 +328,7 @@ class PubkyMapsApplication : Application() {
      * areas are kept in [offlinePubky] and the OSM details of their places in [offlineDetails].
      */
     val offlineMaps: OfflineMaps by lazy {
-        androidOfflineMaps(this, CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)).also {
+        androidOfflineMaps(this, mainScope).also {
             offlineStarted = it
             startOfflinePubkyPlaces(this, scope, it, places.data, offlinePubky)
             startOfflinePlaceIndexer(this, scope, it, offlinePlaces)
@@ -398,7 +407,7 @@ class PubkyMapsApplication : Application() {
             rewriteUrl = benchmarkSatelliteRewrite(this),
         )
         // Offline mode follows the user's setting for the whole process, from the moment it is read.
-        scope.launch { settingsRepository.stored.collect { OfflineMode.set(it.offlineMode) } }
+        mainScope.launch { collectSettingsForProcess(settingsRepository.stored, linkedPlaces) }
         updates = startUpdater(this, serverConfigRepository)
         // Restores a stored session in the background; the map never waits for it.
         // Bookmarked web pages and those in collections are checked on Pinakes through the place
@@ -442,7 +451,7 @@ class PubkyMapsApplication : Application() {
         writes =
             androidWriteController(
                 context = this,
-                scope = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate),
+                scope = mainScope,
                 account = account.controller,
                 accountDriver = cacheDriver,
                 core = core,
@@ -463,8 +472,21 @@ class PubkyMapsApplication : Application() {
         // transient Overpass error cooldowns from the outage clear at the same time.
         getSystemService(ConnectivityManager::class.java)?.let {
             registerNetworkReturns(it) {
-                sendWaitingNow()
-                scope.launch { overpassFallback.clearErrorCooldowns() }
+                onNetworkReturn(
+                    scope = mainScope,
+                    account = account.controller,
+                    writes = writes,
+                    notes = places.notes,
+                    osmEdits = places.osmEdits,
+                    overpassFallback = overpassFallback,
+                    linkedPlaces = linkedPlaces,
+                    pinakesServers = {
+                        (settingsRepository.storedState.value ?: settingsRepository.settings.value)
+                            ?.servers
+                            ?.get(Service.Pinakes)
+                            ?.map { entry -> entry.url }
+                    },
+                )
             }
         }
     }
@@ -481,4 +503,51 @@ internal fun sendWaitingNow(
     writes.flush()
     notes?.flush()
     osmEdits?.flush()
+}
+
+/** Whether the active default network currently advertises [NetworkCapabilities.NET_CAPABILITY_INTERNET]. */
+internal fun hasInternetCapability(connectivity: ConnectivityManager?): Boolean {
+    if (connectivity == null) return true
+    val active = connectivity.activeNetwork ?: return false
+    return connectivity.getNetworkCapabilities(active)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+}
+
+/**
+ * Applies [OfflineMode] from [stored] for the whole process and asks any still-open unfollowed
+ * short map link once more when Offline mode is switched off.
+ */
+internal suspend fun collectSettingsForProcess(
+    stored: Flow<AppSettings>,
+    linkedPlaces: LinkedPlaces,
+    onOfflineMode: (Boolean) -> Unit = OfflineMode::set,
+) {
+    var wasOfflineMode: Boolean? = null
+    stored.collect { settings ->
+        onOfflineMode(settings.offlineMode)
+        if (wasOfflineMode == true && !settings.offlineMode) {
+            linkedPlaces.retryUnfollowed(settings.servers[Service.Pinakes].map { it.url })
+        }
+        wasOfflineMode = settings.offlineMode
+    }
+}
+
+/**
+ * Flushes queued writes/notes/edits, clears transient Overpass error cooldowns, and retries any
+ * still-open unfollowed short map link when a network becomes available or validated.
+ */
+internal fun onNetworkReturn(
+    scope: CoroutineScope,
+    account: AccountController,
+    writes: WriteController,
+    notes: NoteController?,
+    osmEdits: OsmEditController?,
+    overpassFallback: ServerFallback,
+    linkedPlaces: LinkedPlaces,
+    pinakesServers: () -> List<String>?,
+) {
+    sendWaitingNow(account, writes, notes, osmEdits)
+    scope.launch {
+        overpassFallback.clearErrorCooldowns()
+        linkedPlaces.retryUnfollowed(pinakesServers(), hasNetwork = true)
+    }
 }

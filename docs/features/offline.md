@@ -44,7 +44,8 @@ While it is on:
   these clients refuses a request before it leaves the phone, and the map's resource provider
   answers every map request as a failed connection, so MapLibre's own client asks nothing either.
   Search answers from what is on the phone. Opened map links read only the shared link text without
-  building the core or asking Pinakes, and a short link shows `"Short links need a connection"`. A
+  building the core or asking Pinakes, and a short link shows `"Short links need a connection"`
+  (retried automatically while its sheet stays open when Offline mode is switched off). A
   route is asked of no server: the route sheet says
   "Routes need a connection" with **Turn off Offline mode**, which switches the mode off and asks
   for the route again.

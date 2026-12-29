@@ -26,7 +26,9 @@ place page.
   in the background moves the map too, also when the app comes back on another page.
 - Short links (`maps.app.goo.gl`, `maps.apple/p/`) are followed by their redirect header only
   (except in [Offline mode](offline.md#offline-mode), which uses the link text alone and shows
-  `"Short links need a connection"` without touching the network).
+  `"Short links need a connection"` without touching the network). While that sheet stays open,
+  Pubky Maps keeps the shared text and asks once more when a connection returns or Offline mode
+  is switched off (and stops once the sheet is closed or replaced).
 - While a link or a route link's stops are still being resolved, the opening sheet ("Opening the link…") shows.
 - The place's name and point come from Pinakes when it knows the link, else from the link text.
 - Opening a link asks the Pinakes server list.
