@@ -42,8 +42,6 @@ private const val FETCH_TIMEOUT_MS = 25_000L
 /** Result of loading fuel price data for one or more countries. */
 data class FuelCountriesAnswer(
     val countries: Map<String, LoadedFuelCountry> = emptyMap(),
-    /** True when at least one requested country had no cached data and the server list failed online. */
-    val failed: Boolean = false,
 )
 
 /** Outcome of fetching a country bundle from [FuelPriceSource]. */
@@ -62,7 +60,7 @@ sealed interface FuelFileFetch {
 
 /** Lookup surface used by Search, AlongRouteSearch, and PlacePageController. */
 interface FuelPriceLookup {
-    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`) touching [area]. */
+    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`) touching [area]. */
     suspend fun countriesForArea(area: SearchArea): List<String>
 
     /** Supported country codes touching [points]. */
@@ -366,27 +364,15 @@ class FuelPriceRepository(
         val wanted = countries.map { it.lowercase() }.filter { it in SUPPORTED_FUEL_COUNTRIES }.distinct()
         if (wanted.isEmpty()) return FuelCountriesAnswer()
         val offline = offlineMode()
-        val manifestResult = loadManifest(offline, forceRefresh = false)
-        val manifest = manifestResult.first
-        val manifestFetchFailed = manifestResult.second
-        var anyFailed = manifestFetchFailed && manifest == null
+        val manifest = loadManifest(offline, forceRefresh = false)
         val out = LinkedHashMap<String, LoadedFuelCountry>()
 
         for (cc in wanted) {
             val currentManifest = mutex.withLock { cachedManifest } ?: manifest
             val meta = currentManifest?.countries?.firstOrNull { it.country.equals(cc, ignoreCase = true) }
-            val loaded = loadOneCountry(cc, meta, offline)
-            if (loaded != null) {
-                out[cc] = loaded
-            } else if (!offline) {
-                val latestManifest = mutex.withLock { cachedManifest } ?: currentManifest
-                val latestMeta = latestManifest?.countries?.firstOrNull { it.country.equals(cc, ignoreCase = true) }
-                if (latestMeta != null || manifestFetchFailed || latestManifest == null) {
-                    anyFailed = true
-                }
-            }
+            loadOneCountry(cc, meta, offline)?.let { out[cc] = it }
         }
-        return FuelCountriesAnswer(out, anyFailed && out.isEmpty())
+        return FuelCountriesAnswer(out)
     }
 
     override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? {
@@ -419,7 +405,7 @@ class FuelPriceRepository(
     private suspend fun loadManifest(
         offline: Boolean,
         forceRefresh: Boolean,
-    ): Pair<FuelManifest?, Boolean> {
+    ): FuelManifest? {
         val now = nowMillis()
         mutex.withLock {
             if (cachedManifest == null) {
@@ -431,12 +417,12 @@ class FuelPriceRepository(
             if (offline ||
                 (!forceRefresh && current != null && manifestFetchedAtMs != 0L && now - manifestFetchedAtMs in 0L until MANIFEST_TTL_MS)
             ) {
-                return current to false
+                return current
             }
         }
         val activeServers = servers()
         if (activeServers.isEmpty()) {
-            return mutex.withLock { cachedManifest to true }
+            return mutex.withLock { cachedManifest }
         }
         return when (val ans = source.manifest(activeServers)) {
             is SourceAnswer.Answered -> {
@@ -451,11 +437,11 @@ class FuelPriceRepository(
                     cachedManifest = manifest
                     manifestFetchedAtMs = nowMillis()
                 }
-                manifest to false
+                manifest
             }
 
             SourceAnswer.Unreachable -> {
-                mutex.withLock { cachedManifest to true }
+                mutex.withLock { cachedManifest }
             }
         }
     }
@@ -498,8 +484,8 @@ class FuelPriceRepository(
             }
 
             FuelFileFetch.ChecksumMismatch, FuelFileFetch.NotFound -> {
-                // Re-read the manifest once before counting a sha mismatch or missing file as a failure.
-                val refreshed = loadManifest(offline = false, forceRefresh = true).first
+                // Re-read the manifest once before giving up on a sha mismatch or a missing file.
+                val refreshed = loadManifest(offline = false, forceRefresh = true)
                 val newMeta = refreshed?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
                 if (newMeta != null && (newMeta.file != meta.file || !newMeta.sha256.equals(meta.sha256, ignoreCase = true))) {
                     val cachedNew = diskMutex.withLock { withContext(io) { cache?.readCountryGz(country, newMeta.sha256) } }

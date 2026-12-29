@@ -273,7 +273,11 @@ touching, and a green badge's tap opening a place "Wheelchair accessible". Vegan
 Sihlporte at zoom 16 against a recorded Overpass answer for the same cell: green badges drawn and a
 badge's tap opening a place saying "Vegan only" or "Vegan options". Foraging over Zürich cell
 (473, 85) against a recorded Open-Meteo answer: the forecast badge drawn and its tap opening the
-Foraging forecast sheet with the Open-Meteo credit. Last, Hiking's `sac_scale` trail conditions over Uetliberg at zoom 14
+Foraging forecast sheet with the Open-Meteo credit, and a forest badge drawn once the app has asked
+for the cell with a recorded Overpass forest answer. A typed point goes to the middle of the room its
+card leaves above it, or of the whole map when that room has not settled within 600 ms; the
+Foraging point keeps two recorded forests and the forecast badge in view either way
+(`scripts/ci/foraging-view-check.py`, build job), and Back waits for the move. Last, Hiking's `sac_scale` trail conditions over Uetliberg at zoom 14
 against a recorded Overpass answer for cell `(543, 3030)`: yellow, red or blue trail lines drawn
 and a trail tap opening its page with its SAC difficulty grade.
 
@@ -675,9 +679,16 @@ update probe when the updater or the release changed.
 
 Every job that needs cargo-ndk, and the Synonym-blocked job, which only reads the build job's
 cargo cache, gets Rust through `.github/actions/rust-android`, which holds the one cargo-ndk
-version. That version is part of the cargo cache's name, so a new cargo-ndk starts a new cache;
+version. That version is part of the cargo cache's name, so a new cargo-ndk starts a new cache.
+The Synonym-blocked job sets the action's `android: false`: it builds only a host example, so it
+gets neither the Android targets, cargo-ndk nor the NDK, and reads the same cache. With
+`android: false` the action never saves the cache, whatever its `save` input says.
 `scripts/ci/cache-keys-check.py` fails a workflow that installs cargo-ndk itself (also through an
-install action or a script it runs) or reads that cache with rust-cache directly.
+install action, a `cargo +toolchain install`, `cargo-binstall` or a script it runs) or reads that
+cache with rust-cache directly. It fails the action when its cache name loses the version, it
+stops keeping `~/.cargo/bin`, or it saves other than with `save` and `android` both on. It also
+fails the action when it writes the version only on a condition, installs cargo-ndk on another
+condition than `android`, or installs another cargo-ndk version.
 
 Every workflow and composite action pins external actions to 40-character commit SHAs, enforced by
 `scripts/ci/action-pins-check.py` in the build job. Markdown links, `#anchors`, and duplicate

@@ -25,6 +25,7 @@ import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -401,7 +402,7 @@ fun TransitOverpassMapLayers(
     val style = rememberTransitLayerStyle(font = font, dark = dark, satellite = satellite)
     val routesSource = rememberGeoJsonSource(GeoJsonData.Features(collections.routeFeatures))
     val stopsSource = rememberGeoJsonSource(GeoJsonData.Features(collections.stopFeatures))
-    val minZoom = TransitOverpassLayer.MIN_ZOOM.toFloat()
+    val minZoom = layerMinZoom(TransitOverpassLayer.MIN_ZOOM)
 
     TransitCorridorAndStopLayers(
         ids = TRANSIT_OVERPASS_IDS,
@@ -513,11 +514,11 @@ private fun deduplicateStops(stops: List<TransitOverpassStop>): List<StopCluster
                 .thenBy { it.osm.id },
         )
     val clusters = ArrayList<StopCluster>(sorted.size)
-    val byNameAndRank = HashMap<Pair<String, Int>, MutableList<StopCluster>>()
+    val byNameRankAndBucket = HashMap<Triple<String, Int, String>, MutableList<StopCluster>>()
     for (stop in sorted) {
-        val key = stop.name.trim().lowercase() to stop.rank
+        val key = Triple(stop.name.trim().lowercase(), stop.rank, modeBucketOf(stop.mode))
         val match =
-            byNameAndRank[key]?.firstOrNull { cluster ->
+            byNameRankAndBucket[key]?.firstOrNull { cluster ->
                 distanceMeters(cluster.lead.point, stop.point) <= STOP_DEDUP_RADIUS_M
             }
         if (match != null) {
@@ -525,7 +526,7 @@ private fun deduplicateStops(stops: List<TransitOverpassStop>): List<StopCluster
         } else {
             val cluster = StopCluster(stop)
             clusters += cluster
-            byNameAndRank.getOrPut(key) { ArrayList(2) }.add(cluster)
+            byNameRankAndBucket.getOrPut(key) { ArrayList(2) }.add(cluster)
         }
     }
     return clusters
@@ -728,10 +729,16 @@ private fun modePriority(mode: String): Int =
         else -> 6
     }
 
+private fun isNightBusRoute(route: TransitOverpassRoute): Boolean =
+    (route.mode.equals("bus", ignoreCase = true) || route.mode.equals("trolleybus", ignoreCase = true)) &&
+        isNightBusRef(route.ref)
+
 private val CORRIDOR_ROUTE_ORDER =
     Comparator<TransitOverpassRoute> { a, b ->
         val m = modePriority(a.mode).compareTo(modePriority(b.mode))
         if (m != 0) return@Comparator m
+        val n = isNightBusRoute(a).compareTo(isNightBusRoute(b))
+        if (n != 0) return@Comparator n
         val c = (a.colourHex == null).compareTo(b.colourHex == null)
         if (c != 0) return@Comparator c
         val r = compareNaturalRefs(a.ref ?: a.name.orEmpty(), b.ref ?: b.name.orEmpty())

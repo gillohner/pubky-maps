@@ -115,13 +115,25 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
       route — could not avoid**). Only steps with at least `0.5 km` or half of the step tolled
       outside those two lists carry **· Toll** (when `/trace_attributes` failed, no step carries
       **· Toll**).
+  - When any avoid option (**Avoid tolls**, **Avoid ferries**, **Avoid motorways**) is active on a
+    non-guiding **Car** route, Pubky Maps compares the route's displayed travel time against the
+    matching un-avoided route on the same routing server (reusing the cached duration when already
+    loaded, or asking only that routing server's `/route` with avoids cleared after any
+    `/trace_attributes` check when no avoided toll, vignette, motorway or ferry remains on the
+    route) and shows one
+    muted line when avoiding adds at least a minute (for example `+2 h 33 min without tolls` or
+    `+19 min without tolls or motorways`), omitting the redundant `Avoids …` wording from the
+    vehicle summary while keeping active vehicle sizes (`Checked for 3.2 m`). No cost line shows
+    while `/trace_attributes` is pending, when an avoided toll, vignette, motorway or ferry still
+    remains on the route, during guidance, or when the baseline cannot be reached (without touching
+    routing health).
   - When **Settings → My vehicle** sets dimensions, weight or avoid switches (stored on this phone
     only and sent to Valhalla in `costing_options.auto`), one line under the arrival time names what
     was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
-    `Avoids tolls and ferries` when only avoids are on), and whenever sizes or weight are set a
-    short warning reads `Not every limit is in OSM — watch road signs.`. Editing My vehicle or an
-    avoid switch re-routes an open car route at once, and if Valhalla refuses or fails a route within
-    those sizes, route planning never silently retries without them.
+    `Avoids tolls and ferries` when only avoids are on and no avoid cost line is shown), and whenever
+    sizes or weight are set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing
+    My vehicle or an avoid switch re-routes an open car route at once, and if Valhalla refuses or fails
+    a route within those sizes, route planning never silently retries without them.
   - Country-specific vehicle toll rules join on one muted line (joined with ` · ` when several
     countries apply), while keeping any remaining tolled country outside those rules visible on the
     same line (e.g. `Over 3.5 t: GO-Box or toll needed in Austria · Includes tolls` in `AT` + `IT`):
@@ -332,8 +344,9 @@ planning fades out under them; when it ends they slide out again and route plann
   detour distance (places within 300 m rank equally, then nearest ahead) and show how far ahead
   (`1.2 km ahead`) and off route they sit immediately, before the routing server adds extra minutes
   (`+4 min`, ordered by minutes then distance ahead) within its 1 request per second limit. For
-  **Fuel** in supported European countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`), official
-  prices attach inline with a **Cheapest** chip and grade dropdown that re-rank corridor stations
+  **Fuel** in supported European countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`),
+  official prices attach inline with a **Cheapest** chip and grade dropdown that re-rank corridor
+  stations
   locally (including unmatched feed stations inside the corridor); stations without loaded prices
   keep their OpenStreetMap details with no missing-price text.
 - While the along-route search is open, the guidance bar hides any open place card and upcoming-stop

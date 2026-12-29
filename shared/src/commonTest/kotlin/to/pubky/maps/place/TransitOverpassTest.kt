@@ -736,4 +736,139 @@ class TransitOverpassTest {
         assertEquals("B1", byId.getValue(703L).refs)
         assertEquals(setOf(202L), byId.getValue(703L).relIds)
     }
+
+    @Test
+    fun parseOverpassTransitRefusesRemarkAndRelationRejectsMissingElementsOrUnknownLine() =
+        runTest {
+            val remarkResponse =
+                """{"elements":[
+                    {"type":"probe","id":1,"tags":{"name":"250"}},
+                    {"type":"end","id":2}
+                ],"remark":"runtime error: Query timed out"}"""
+            assertNull(parseOverpassTransit(shibuyaWest, remarkResponse))
+
+            // A public_transport=station node with ferry=yes (and no railway/bus_station tag) maps to mode="ferry".
+            val ferryStationResponse =
+                """{"elements":[
+                    {"type":"node","id":9001,"lat":47.043,"lon":8.374,"tags":{"public_transport":"station","ferry":"yes","name":"Meggen"}},
+                    {"type":"probe","id":1,"tags":{"name":"10"}},
+                    {"type":"end","id":2}
+                ]}"""
+            val ferryCell = assertNotNull(parseOverpassTransit(shibuyaWest, ferryStationResponse)).places.single()
+            assertEquals("ferry", ferryCell.stops.single().mode)
+            assertEquals(1, ferryCell.stops.single().rank)
+
+            // "{}" and HTTP 200 JSON without "elements" must be refused as null (not treated as empty/unmapped).
+            assertNull(parseOverpassTransitRelation(1972920L, "{}"))
+            assertNull(parseOverpassTransitRelation(1972920L, """{"error":"busy"}"""))
+
+            // When servers return "{}" or "{"elements":[]}" (don't know the line), routeStops/loadRouteStops
+            // must treat both as failed/unreachable and never cache for 7 days.
+            var answerBody = "{}"
+            var requests = 0
+            val engine =
+                MockEngine {
+                    requests++
+                    respond(answerBody, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = schedulerClock()
+            val fallback = ServerFallback(clock, backOffOnFailure = true)
+            val layer =
+                TransitOverpassLayer(
+                    source = OverpassTransit(HttpClient(engine), clock = clock, fallback = fallback),
+                    scope = backgroundScope,
+                    clock = clock,
+                    io = dispatcher,
+                    onTryAgain = fallback::clearErrorCooldowns,
+                )
+
+            assertEquals(
+                TransitRouteStopsResult.Failed,
+                layer.loadRouteStops(1972920L, shibuyaWest.box, listOf("https://overpass.example"), online = true),
+            )
+            assertEquals(1, requests)
+
+            // Unknown relation ({"elements":[]}) on all servers must also be Failed (retryable), never Loaded([]).
+            answerBody = """{"elements":[]}"""
+            assertEquals(
+                TransitRouteStopsResult.Failed,
+                layer.loadRouteStops(1972920L, shibuyaWest.box, listOf("https://overpass.example"), online = true, forceRetry = true),
+            )
+            assertEquals(2, requests)
+
+            // Explicit Try again still hits the server (was not cached for 7 days) and succeeds once answered.
+            answerBody =
+                """{"elements":[
+                    {"type":"relation","id":1972920,"tags":{"route":"train"},"members":[{"type":"node","ref":10,"role":"stop"}]},
+                    {"type":"node","id":10,"lat":35.658,"lon":139.701,"tags":{"name":"渋谷"}}
+                ]}"""
+            val recovered =
+                layer.loadRouteStops(1972920L, shibuyaWest.box, listOf("https://overpass.example"), online = true, forceRetry = true)
+            assertTrue(recovered is TransitRouteStopsResult.Loaded)
+            assertEquals(listOf("渋谷"), (recovered as TransitRouteStopsResult.Loaded).stops.stops.map { it.name })
+            assertEquals(3, requests)
+        }
+
+    @Test
+    fun corridorOrdersDayBusesBeforeNightBusesWhileKeepingTrainN1First() {
+        val box = gridCellOf(52.362, 4.892)
+        val busWay = 1001L
+        val railWay = 1002L
+        val cell =
+            TransitOverpassCell(
+                cell = box,
+                routes =
+                    listOf(
+                        TransitOverpassRoute(1L, "bus", ref = "N82", colourHex = "#112233", wayIds = listOf(busWay)),
+                        TransitOverpassRoute(2L, "bus", ref = "X1", colourHex = null, wayIds = listOf(busWay)),
+                        TransitOverpassRoute(3L, "train", ref = "N1", colourHex = "#0055AA", wayIds = listOf(railWay)),
+                        TransitOverpassRoute(4L, "bus", ref = "82", colourHex = "#445566", wayIds = listOf(railWay)),
+                    ),
+                ways =
+                    mapOf(
+                        busWay to listOf(GeoPoint(52.360, 4.890), GeoPoint(52.364, 4.894)),
+                        railWay to listOf(GeoPoint(52.360, 4.891), GeoPoint(52.364, 4.895)),
+                    ),
+                stops = emptyList(),
+            )
+        val collections = buildTransitOverpassCollections(listOf(cell))
+        val byRel = collections.routeFeatures.features.mapNotNull { parseTransitRouteFeature(it.properties) }
+        // On busWay, day bus X1 must beat night bus N82 even though N82 has a colour and sorts alphabetically earlier.
+        val busCorridor = byRel.first { it.relId == 2L || it.relId == 1L }
+        assertEquals("X1", busCorridor.ref)
+        assertEquals(listOf("X1", "N82"), busCorridor.refs)
+
+        // On railWay, train N1 and bus 82 keep their separate mode corridors and train N1 stays train mode.
+        val trainCorridor = byRel.first { it.relId == 3L }
+        assertEquals("N1", trainCorridor.ref)
+        assertEquals("train", trainCorridor.modeRaw)
+        val railWayBus = byRel.first { it.relId == 4L }
+        assertEquals("82", railWayBus.ref)
+        assertEquals("bus", railWayBus.modeRaw)
+    }
+
+    @Test
+    fun ferryPierAndTrainStationWithSameNameWithin150mStaySeparateStops() {
+        val box = gridCellOf(47.050, 8.310)
+        val cell =
+            TransitOverpassCell(
+                cell = box,
+                routes = emptyList(),
+                ways = emptyMap(),
+                stops =
+                    listOf(
+                        TransitOverpassStop(OsmId(OsmType.Node, 100L), "Luzern", GeoPoint(47.0502, 8.3102), "train", rank = 1),
+                        TransitOverpassStop(OsmId(OsmType.Node, 200L), "Luzern", GeoPoint(47.0505, 8.3108), "ferry", rank = 1),
+                    ),
+            )
+        val collections = buildTransitOverpassCollections(listOf(cell))
+        val parsedStops =
+            collections.stopFeatures.features.mapNotNull { feat ->
+                val coords = feat.geometry.coordinates
+                parseTransitStopFeature(feat.properties, GeoPoint(coords.latitude, coords.longitude))
+            }
+        assertEquals(2, parsedStops.size)
+        assertEquals(setOf("train", "ferry"), parsedStops.map { it.modeRaw }.toSet())
+    }
 }

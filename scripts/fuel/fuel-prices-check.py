@@ -426,6 +426,882 @@ class BuildFuelPricesTest(unittest.TestCase):
             )
             self.assertEqual(["it-old00000.json.gz"], obsolete)
 
+    def test_dk_merges_ok_shell_and_q8_with_dkk_currency_and_prev_coords(self):
+        ok_payload = {
+            "items": [
+                {
+                    "facility_number": 1034,
+                    "street": "Bramhalevej",
+                    "house_number": "2",
+                    "postal_code": 6100,
+                    "city": "Haderslev",
+                    "coordinates": {"latitude": 55.295925, "longitude": 9.424641},
+                    "last_updated_time": "2026-12-29T14:31:44.0398996+01:00",
+                    "prices": [
+                        {"product_name": "Blyfri 95", "price": 13.49},
+                        {"product_name": "Svovlfri Diesel", "price": 14.49},
+                        {"product_name": "Oktan 100", "price": 15.99},
+                        {"product_name": "Bogus", "price": 120.0},
+                    ],
+                },
+            ]
+        }
+        shell_rows = [
+            {
+                "stationId": "D820",
+                "brand": "Shell",
+                "street": "ØSTERGADE 1",
+                "houseNumber": None,
+                "postalCode": "4171",
+                "city": "GLUMSØ",
+                "coordinates": {"latitude": "55.353391", "longitude": "11.691900"},
+                "prices": [
+                    {
+                        "fuelType": "Autodiesel",
+                        "octane": None,
+                        "productName": "FuelSave Diesel",
+                        "price": "14.59",
+                        "currency": "DKK",
+                        "lastUpdated": "2026-12-28T10:50:00.000",
+                    },
+                    {
+                        "fuelType": "Autodiesel",
+                        "octane": None,
+                        "productName": "V-Power Diesel",
+                        "price": "15.59",
+                        "currency": "DKK",
+                        "lastUpdated": "2026-12-28T10:50:00.000",
+                    },
+                    {
+                        "fuelType": "Autobenzin",
+                        "octane": "98",
+                        "productName": "V-Power",
+                        "price": "16.09",
+                        "currency": "DKK",
+                        "lastUpdated": "2026-12-28T10:50:00.000",
+                    },
+                ],
+            }
+        ]
+        q8_prices = {
+            "data": {
+                "stationsPrices": [
+                    {
+                        "stationId": "8001",
+                        "stationName": "F24",
+                        "address": "Dronningemaen 34 Svendborg 5700 Danmark",
+                        "products": [
+                            {"productId": "1", "productName": "GoEasy 95 Extra E5", "price": 14.89, "unit": "L", "priceChangeDate": "2026-12-22T00:01:00Z"},
+                            {"productId": "2", "productName": "GoEasy 95 E10", "price": 13.49, "unit": "L", "priceChangeDate": "2026-12-22T00:01:00Z"},
+                            {"productId": "5", "productName": "Neste MY (HVO100)", "price": 24.99, "unit": "L", "priceChangeDate": "2026-12-29T00:01:00Z"},
+                            {"productId": "6", "productName": "GoEasy Diesel", "price": 14.49, "unit": "L", "priceChangeDate": "2026-12-29T00:01:00Z"},
+                            {"productId": "8", "productName": "GoEasy Diesel Extra", "price": 15.79, "unit": "L", "priceChangeDate": "2026-12-29T00:01:00Z"},
+                            {"productId": "14", "productName": "AdBlue", "price": 10.14, "unit": "L", "priceChangeDate": "2026-12-01T09:18:00Z"},
+                            {"productId": "9", "productName": "HPC", "price": 3.5, "unit": "kWh", "priceChangeDate": "2026-12-29T00:01:00Z"},
+                        ],
+                    },
+                    {
+                        "stationId": "8003",
+                        "stationName": "Q8 Service",
+                        "address": "Hummeltoftevej 45 Virum 2830 Danmark",
+                        "products": [
+                            {"productId": "6", "productName": "GoEasy Diesel", "price": 14.69, "unit": "L", "priceChangeDate": "2026-12-29T00:01:00Z"},
+                        ],
+                    },
+                ]
+            }
+        }
+        q8_details = [
+            {
+                "street": "Hummeltoftevej 45",
+                "postalCode": "2830",
+                "city": "Virum",
+                "latitude": 55.79504,
+                "longitude": 12.46311,
+                "network": "Q8",
+            }
+        ]
+        prev_q8_coords = {
+            "q8:8001": (55.0598, 10.6134, "Dronningemaen 34 Svendborg 5700"),
+        }
+        out = MOD.parse_dk_payloads(
+            ok_payload=ok_payload,
+            shell_rows=shell_rows,
+            q8_prices_payload=q8_prices,
+            q8_details=q8_details,
+            prev_q8_coords=prev_q8_coords,
+            fetched_at=1_798_555_000,
+        )
+        self.assertEqual("dk", out["country"])
+        self.assertEqual("DKK", out["currency"])
+        self.assertEqual(4, len(out["stations"]))
+        by_id = {s["id"]: s for s in out["stations"]}
+        self.assertEqual("OK", by_id["ok:1034"]["brand"])
+        self.assertEqual(
+            {"petrol95": 13.49, "diesel": 14.49, "petrol100": 15.99},
+            {p["grade"]: p["price"] for p in by_id["ok:1034"]["prices"]},
+        )
+        self.assertEqual("Shell", by_id["shell:D820"]["brand"])
+        self.assertEqual(
+            {"diesel": 14.59, "diesel_plus": 15.59, "petrol98": 16.09},
+            {p["grade"]: p["price"] for p in by_id["shell:D820"]["prices"]},
+        )
+        self.assertEqual("F24", by_id["q8:8001"]["brand"])
+        self.assertAlmostEqual(55.0598, by_id["q8:8001"]["lat"], places=4)
+        self.assertEqual(
+            {"petrol95": 14.89, "e10": 13.49, "hvo": 24.99, "diesel": 14.49, "diesel_plus": 15.79, "adblue": 10.14},
+            {p["grade"]: p["price"] for p in by_id["q8:8001"]["prices"]},
+        )
+        self.assertEqual("Q8", by_id["q8:8003"]["brand"])
+        self.assertAlmostEqual(55.79504, by_id["q8:8003"]["lat"], places=5)
+        self.assertEqual("EUR", MOD.SOURCES["fr"]["currency"])
+        self.assertEqual("DKK", MOD.SOURCES["dk"]["currency"])
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = MOD.write_country_gz(Path(tmp), "dk", out)
+            self.assertEqual("DKK", entry["currency"])
+
+    def test_dk_fuel_edge_cases_address_boundaries_and_warm_cache(self):
+        self.assertEqual(("hvo", "L"), MOD.normalize_dk_ok_fuel("HVO100"))
+        self.assertEqual(("e10", "L"), MOD.normalize_dk_ok_fuel("Blyfri 95 E10"))
+        self.assertEqual(("adblue", "L"), MOD.normalize_dk_ok_fuel("AdBlue"))
+
+        # Boundary-aware address matching: "Vej 1" must not match "Vej 12" (would miss -> omitted, never wrong station).
+        q8_prices = {
+            "data": {
+                "stationsPrices": [
+                    {
+                        "stationId": "9001",
+                        "stationName": "F24",
+                        "address": "Vej 12 Odense 5000 Danmark",
+                        "products": [{"productId": "6", "productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                    }
+                ]
+            }
+        }
+        out = MOD.parse_dk_payloads(
+            ok_payload={"items": []},
+            shell_rows=[],
+            q8_prices_payload=q8_prices,
+            q8_details=[{"street": "Vej 1", "postalCode": "5000", "latitude": 55.4, "longitude": 10.4}],
+            fetched_at=1_798_555_000,
+        )
+        self.assertEqual([], out["stations"])
+
+        # Warm fetch_dk reuses prev_q8_coords without calling GetAllStations / GetStationDetails,
+        # even when an EV-only (kWh) Q8 station is absent from the saved fuel bundle.
+        with tempfile.TemporaryDirectory() as tmp:
+            prev = Path(tmp)
+            prev_payload = {
+                "country": "dk",
+                "currency": "DKK",
+                "fetchedAt": 1000,
+                "sourceUpdatedAt": 1000,
+                "stations": [
+                    {"id": "q8:8001", "lat": 55.0598, "lon": 10.6134, "brand": "F24", "address": "Dronningemaen 34 Svendborg 5700", "prices": [{"grade": "diesel", "price": 14.49}]},
+                ],
+            }
+            prev_entry = MOD.write_country_gz(prev, "dk", prev_payload)
+            asked_urls: list[str] = []
+            orig_get = MOD.http_get
+            orig_post = MOD.http_post_json
+
+            def fake_get(url, timeout=40, retries=3):
+                asked_urls.append(url)
+                if "ok.dk" in url:
+                    return {}, b'{"items": []}'
+                if "geoapp.me" in url:
+                    return {}, b"[]"
+                if "q8.dk" in url:
+                    return {}, json.dumps(
+                        {
+                            "data": {
+                                "stationsPrices": [
+                                    {
+                                        "stationId": "8001",
+                                        "stationName": "F24",
+                                        "address": "Dronningemaen 34 Svendborg 5700 Danmark",
+                                        "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                                    },
+                                    {
+                                        "stationId": "8099",
+                                        "stationName": "Q8 Service",
+                                        "address": "Ladestation 1 Odense 5000 Danmark",
+                                        "products": [{"productName": "HPC", "price": 3.5, "unit": "kWh"}],
+                                    },
+                                ]
+                            }
+                        }
+                    ).encode("utf-8")
+                raise AssertionError(f"Unexpected GET {url}")
+
+            def fail_post(url, body, timeout=25, retries=3):
+                raise AssertionError(f"Unexpected POST {url}")
+
+            MOD.http_get = fake_get
+            MOD.http_post_json = fail_post
+            try:
+                res = MOD.fetch_dk(2000, previous_dir=prev, prev_entry=prev_entry)
+            finally:
+                MOD.http_get = orig_get
+                MOD.http_post_json = orig_post
+            self.assertEqual(1, len(res["stations"]))
+            self.assertEqual("q8:8001", res["stations"][0]["id"])
+            self.assertEqual(3, len(asked_urls))
+
+    def test_dk_shell_down_keeps_old_shell_stations_and_fails_only_when_all_three_fail(self):
+        def make_ok(price: float) -> bytes:
+            return json.dumps({
+                "items": [{
+                    "facility_number": "1",
+                    "street": "Hovedgaden",
+                    "house_number": "1",
+                    "postal_code": "4000",
+                    "city": "Roskilde",
+                    "coordinates": {"latitude": 55.64, "longitude": 12.08},
+                    "last_updated_time": "2026-12-29T12:00:00+00:00",
+                    "prices": [{"product_name": "Blyfri 95", "price": price}],
+                }]
+            }).encode("utf-8")
+
+        def make_q8(price: float) -> bytes:
+            return json.dumps({
+                "data": {
+                    "stationsPrices": [{
+                        "stationId": "8001",
+                        "stationName": "Q8 Service",
+                        "address": "Hummeltoftevej 45 Virum 2830 Danmark",
+                        "products": [{"productName": "GoEasy Diesel", "price": price, "unit": "L", "priceChangeDate": "2026-12-29T12:00:00Z"}],
+                    }]
+                }
+            }).encode("utf-8")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            prev = Path(tmp)
+            prev_payload = {
+                "country": "dk",
+                "currency": "DKK",
+                "fetchedAt": 1000,
+                "sourceUpdatedAt": 1000,
+                "stations": [
+                    {"id": "ok:1", "lat": 55.64, "lon": 12.08, "brand": "OK", "prices": [{"grade": "petrol95", "price": 13.99, "at": 1000}]},
+                    {"id": "shell:D1", "lat": 55.65, "lon": 12.09, "brand": "Shell", "prices": [{"grade": "diesel", "price": 14.19, "at": 1000}]},
+                    {"id": "q8:8001", "lat": 55.79504, "lon": 12.46311, "brand": "Q8", "address": "Hummeltoftevej 45 Virum 2830", "prices": [{"grade": "diesel", "price": 14.29, "at": 1000}]},
+                ],
+            }
+            prev_entry = MOD.write_country_gz(prev, "dk", prev_payload)
+
+            orig_get = MOD.http_get
+            shell_mode = "down"
+
+            def fake_get(url, timeout=40, retries=3):
+                if "ok.dk" in url:
+                    return {}, make_ok(13.29) if shell_mode == "down" else (_ for _ in ()).throw(RuntimeError("ok down"))
+                if "geoapp.me" in url:
+                    if shell_mode == "down":
+                        raise RuntimeError("shell down")
+                    if shell_mode == "all_down":
+                        raise RuntimeError("shell down")
+                    return {}, b"[]"
+                if "q8.dk" in url:
+                    return {}, make_q8(14.09) if shell_mode == "down" else (_ for _ in ()).throw(RuntimeError("q8 down"))
+                raise AssertionError(f"Unexpected GET {url}")
+
+            MOD.http_get = fake_get
+            try:
+                res = MOD.fetch_dk(2000, previous_dir=prev, prev_entry=prev_entry)
+                by_id = {s["id"]: s for s in res["stations"]}
+                self.assertEqual({"ok:1", "shell:D1", "q8:8001"}, set(by_id.keys()))
+                self.assertEqual(13.29, by_id["ok:1"]["prices"][0]["price"])
+                self.assertEqual(14.09, by_id["q8:8001"]["prices"][0]["price"])
+                # Shell kept its old station and old price timestamp.
+                self.assertEqual(14.19, by_id["shell:D1"]["prices"][0]["price"])
+                self.assertEqual(1000, by_id["shell:D1"]["prices"][0]["at"])
+
+                shell_mode = "all_down"
+                with self.assertRaises(Exception):
+                    MOD.fetch_dk(3000, previous_dir=prev, prev_entry=prev_entry)
+            finally:
+                MOD.http_get = orig_get
+
+    def test_all_three_dk_down_for_4_days_publishes_other_countries_and_ends_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prev = root / "prev"
+            out = root / "out"
+            stale_file = root / "stale.txt"
+            prev.mkdir()
+            dk_prev = {"country": "dk", "currency": "DKK", "fetchedAt": 1_000_000, "sourceUpdatedAt": 1_000_000, "stations": [{"id": "ok:1", "lat": 55.64, "lon": 12.08, "prices": [{"grade": "diesel", "price": 14.5}]}]}
+            dk_entry = MOD.write_country_gz(prev, "dk", dk_prev)
+            si_prev = {"country": "si", "currency": "EUR", "fetchedAt": 1_000_000, "sourceUpdatedAt": 1_000_000, "stations": [{"id": "1", "lat": 46.05, "lon": 14.5, "prices": [{"grade": "diesel", "price": 1.65}]}]}
+            si_entry = MOD.write_country_gz(prev, "si", si_prev)
+            (prev / "fuel-manifest.json").write_text(json.dumps({"version": 1, "builtAt": 1_000_000, "countries": [dk_entry, si_entry]}))
+
+            orig_dk = MOD.FETCHERS["dk"]
+            orig_si = MOD.FETCHERS["si"]
+            try:
+                MOD.FETCHERS["dk"] = lambda _now, **_kw: (_ for _ in ()).throw(RuntimeError("all dk chains down"))
+                MOD.FETCHERS["si"] = lambda now: {"country": "si", "currency": "EUR", "fetchedAt": now, "sourceUpdatedAt": now, "stations": [{"id": "1", "lat": 46.05, "lon": 14.5, "prices": [{"grade": "diesel", "price": 1.59}]}]}
+                now_4d = 1_000_000 + 4 * 86400
+                manifest = MOD.build(["dk", "si"], out, prev, now_epoch=now_4d, stale_file=stale_file)
+            finally:
+                MOD.FETCHERS["dk"] = orig_dk
+                MOD.FETCHERS["si"] = orig_si
+
+            self.assertEqual({"dk", "si"}, {c["country"] for c in manifest["countries"]})
+            self.assertTrue((out / "fuel-manifest.json").is_file())
+            si_out = next(c for c in manifest["countries"] if c["country"] == "si")
+            self.assertEqual(now_4d, si_out["fetchedAt"])
+            self.assertEqual("dk", stale_file.read_text(encoding="utf-8").strip())
+
+            workflow_text = (HERE.parent.parent / ".github" / "workflows" / "fuel-prices.yml").read_text(encoding="utf-8")
+            self.assertIn("--stale-file", workflow_text)
+            fail_step = "fail if any country fallback is older than 3 days"
+            self.assertLess(workflow_text.index("publish fuel-prices release"), workflow_text.index(fail_step))
+            self.assertLess(workflow_text.index(fail_step), workflow_text.rindex("stale-countries.txt"))
+
+    def test_dk_unmatched_q8_skips_details_for_24h_and_retries_only_missing_positions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prev = Path(tmp)
+            out_dir = prev / "out"
+            out_dir.mkdir()
+            orig_get = MOD.http_get
+            orig_post = MOD.http_post_json
+            post_calls: list[tuple[str, object]] = []
+
+            def fake_get(url, timeout=40, retries=3):
+                if "ok.dk" in url:
+                    return {}, b'{"items": []}'
+                if "geoapp.me" in url:
+                    return {}, b"[]"
+                if "q8.dk" in url:
+                    return {}, json.dumps({
+                        "data": {
+                            "stationsPrices": [
+                                {
+                                    "stationId": "8001",
+                                    "stationName": "Q8 Service",
+                                    "address": "Hummeltoftevej 45 Virum 2830 Danmark",
+                                    "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                                },
+                                {
+                                    "stationId": "8099",
+                                    "stationName": "F24",
+                                    "address": "Unmatchedvej 99 Ukendt 9999 Danmark",
+                                    "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                                },
+                            ]
+                        }
+                    }).encode("utf-8")
+                raise AssertionError(f"Unexpected GET {url}")
+
+            def fake_post(url, body, timeout=25, retries=3):
+                post_calls.append((url, body))
+                if "GetAllStations" in url:
+                    return {
+                        "data": {
+                            "stations": [
+                                ["101", 12.46311, 55.79504, "Q8", "Virum"],
+                                ["102", 10.12345, 56.12345, "F24", "Aarhus"],
+                            ]
+                        }
+                    }
+                if "GetStationDetails" in url:
+                    if body["Id"] == "101":
+                        return {"data": {"street": "Hummeltoftevej 45", "postalCode": "2830", "latitude": 55.79504, "longitude": 12.46311, "network": "Q8"}}
+                    return {"data": {"street": "Andenvej 1", "postalCode": "8000", "latitude": 56.12345, "longitude": 10.12345, "network": "F24"}}
+                raise AssertionError(f"Unexpected POST {url}")
+
+            MOD.http_get = fake_get
+            MOD.http_post_json = fake_post
+            try:
+                # Run 1 (cold start): queries GetAllStations + details for both 101 and 102.
+                res1 = MOD.fetch_dk(1_000_000)
+                entry1 = MOD.write_country_gz(out_dir, "dk", res1)
+                self.assertEqual(["q8:8001"], [s["id"] for s in res1["stations"]])
+                self.assertEqual(3, len(post_calls))
+
+                # Run 2 (+2 h): unmatched 8099 is in cooldown -> zero GetAllStations / GetStationDetails calls.
+                post_calls.clear()
+                res2 = MOD.fetch_dk(1_000_000 + 7200, previous_dir=out_dir, prev_entry=entry1)
+                entry2 = MOD.write_country_gz(out_dir, "dk", res2)
+                self.assertEqual([], post_calls)
+
+                # Run 3 (+24 h): retries details ONLY for id 102 (101 already has a known position).
+                post_calls.clear()
+                MOD.fetch_dk(1_000_000 + 86400, previous_dir=out_dir, prev_entry=entry2)
+                detail_ids = [b["Id"] for u, b in post_calls if "GetStationDetails" in u]
+                self.assertEqual(["102"], detail_ids)
+            finally:
+                MOD.http_get = orig_get
+                MOD.http_post_json = orig_post
+
+    def test_dk_q8_address_match_and_duplicate_position_rules(self):
+        q8_prices = {
+            "data": {
+                "stationsPrices": [
+                    {
+                        "stationId": "1",
+                        "stationName": "F24",
+                        "address": "Vej 12 A Odense 5000 Danmark",
+                        "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                    },
+                    {
+                        "stationId": "2",
+                        "stationName": "Q8 Service",
+                        "address": "Motorvejen nord Roskilde 4000 Danmark",
+                        "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                    },
+                    {
+                        "stationId": "3",
+                        "stationName": "Q8 Service",
+                        "address": "Bygade 5 Aarhus 8000 Danmark",
+                        "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                    },
+                    {
+                        "stationId": "4",
+                        "stationName": "F24",
+                        "address": "Bygade 5 Aarhus 8000 Danmark",
+                        "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                    },
+                    {
+                        "stationId": "5",
+                        "stationName": "Q8 Service",
+                        "address": "Kongevej 10 Kolding 6000 Danmark",
+                        "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                    },
+                    {
+                        "stationId": "6",
+                        "stationName": "Q8 Service",
+                        "address": "Kongevej 10 Kolding 6000 Danmark",
+                        "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                    },
+                ]
+            }
+        }
+        q8_details = [
+            # "Vej 12" must NOT match "Vej 12 A Odense 5000"
+            {"street": "Vej 12", "postalCode": "5000", "latitude": 55.4, "longitude": 10.4, "network": "F24"},
+            # Street without a house number must match nothing
+            {"street": "Motorvejen Nord", "postalCode": "4000", "latitude": 55.62, "longitude": 12.09, "network": "Q8"},
+            # Same position with one Q8 and one F24 by network -> keep both
+            {"street": "Bygade 5", "postalCode": "8000", "latitude": 56.15, "longitude": 10.20, "network": "Q8"},
+            {"street": "Bygade 5", "postalCode": "8000", "latitude": 56.15, "longitude": 10.20, "network": "F24"},
+            # Same position both Q8 -> drop both
+            {"street": "Kongevej 10", "postalCode": "6000", "latitude": 55.49, "longitude": 9.47, "network": "Q8"},
+        ]
+        out = MOD.parse_dk_payloads({"items": []}, [], q8_prices, q8_details=q8_details, fetched_at=1_798_555_000)
+        self.assertEqual({"q8:3", "q8:4"}, {s["id"] for s in out["stations"]})
+
+    def test_dk_wrong_shapes_do_not_crash_and_20mb_limit_enforced(self):
+        # Direct parser calls with wrong shapes do not crash
+        for bad in ([], "error", 42, None):
+            out = MOD.parse_dk_payloads(bad, bad, bad, fetched_at=1_000_000)
+            self.assertEqual([], out["stations"])
+
+        # In fetch_dk, a wrong-shape feed counts as that chain's failure and keeps previous stations
+        with tempfile.TemporaryDirectory() as tmp:
+            prev = Path(tmp)
+            prev_entry = MOD.write_country_gz(prev, "dk", {
+                "country": "dk", "currency": "DKK", "fetchedAt": 1000, "sourceUpdatedAt": 1000,
+                "stations": [
+                    {"id": "ok:1", "lat": 55.64, "lon": 12.08, "brand": "OK", "prices": [{"grade": "diesel", "price": 14.5, "at": 1000}]},
+                    {"id": "shell:D1", "lat": 55.65, "lon": 12.09, "brand": "Shell", "prices": [{"grade": "diesel", "price": 14.6, "at": 1000}]},
+                ],
+            })
+            orig_get = MOD.http_get
+
+            def bad_shape_get(url, timeout=40, retries=3):
+                if "ok.dk" in url:
+                    return {}, b'{"items":[{"facility_number":"1","coordinates":{"latitude":55.64,"longitude":12.08},"prices":[{"product_name":"Diesel","price":14.1}]}]}'
+                if "geoapp.me" in url:
+                    return {}, b'"error"'
+                return {}, b"[]"
+
+            MOD.http_get = bad_shape_get
+            try:
+                res = MOD.fetch_dk(2000, previous_dir=prev, prev_entry=prev_entry)
+            finally:
+                MOD.http_get = orig_get
+            by_id = {s["id"]: s for s in res["stations"]}
+            self.assertEqual(14.1, by_id["ok:1"]["prices"][0]["price"])
+            self.assertEqual(14.6, by_id["shell:D1"]["prices"][0]["price"])
+
+        # 20 MB cap on unpacked gzip response in http_post_json and http_get
+        big_gz = gzip.compress(b'{"a":"' + b"x" * (20 * 1024 * 1024 + 100) + b'"}', compresslevel=1)
+
+        class FakeResp:
+            headers = {"Content-Encoding": "gzip"}
+            def __init__(self, data: bytes):
+                self._bio = io.BytesIO(data)
+            def read(self, n: int = -1):
+                return self._bio.read(n)
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        orig_urlopen = MOD.urllib.request.urlopen
+        MOD.urllib.request.urlopen = lambda req, timeout=0: FakeResp(big_gz)
+        try:
+            with self.assertRaises(ValueError):
+                MOD.http_post_json("https://example.invalid/", {}, retries=1)
+            with self.assertRaises(ValueError):
+                MOD.http_get("https://example.invalid/", retries=1)
+        finally:
+            MOD.urllib.request.urlopen = orig_urlopen
+
+    def test_dk_lows_bool_dkk_min_price_and_diesel_before_octane(self):
+        self.assertIsNone(MOD.parse_decimal(True, "DKK"))
+        self.assertIsNone(MOD.parse_decimal(False, "EUR"))
+        self.assertIsNone(MOD.parse_decimal(2.99, "DKK"))
+        self.assertEqual(3.0, MOD.parse_decimal(3.0, "DKK"))
+        self.assertEqual(("diesel", "L"), MOD.normalize_dk_ok_fuel("Diesel B100"))
+        self.assertEqual(("diesel", "L"), MOD.normalize_dk_q8_fuel("Diesel B100", "L"))
+        self.assertEqual(("diesel", "L"), MOD.normalize_dk_q8_fuel("Diesel 98", "L"))
+        self.assertIsNone(MOD.normalize_dk_q8_fuel("GoEasy 98", "kW"))
+
+    def test_dk_edge_cases_abort_cap_digit_street_prev_collision_and_fr_over_20mb(self):
+        # 1. Digit-containing street name without a house number ("10. juli vej") matches nothing.
+        self.assertFalse(MOD._dk_street_matches_addr("10. juli vej", "10. juli vej 12 kolding 6000"))
+        self.assertTrue(MOD._dk_street_matches_addr("tårnvej 300/tæbyvej", "tårnvej 300/tæbyvej rødovre 2610"))
+
+        # 2. Mixed prev_q8_coords + q8_details collision: Q8+Q8 dropped, Q8(prev)+F24(detail) kept.
+        q8_prices = {
+            "data": {
+                "stationsPrices": [
+                    {"stationId": "1", "stationName": "Q8 Service", "address": "Bygade 5 Aarhus 8000 Danmark", "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}]},
+                    {"stationId": "2", "stationName": "F24", "address": "Bygade 5 Aarhus 8000 Danmark", "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}]},
+                    {"stationId": "3", "stationName": "Q8 Service", "address": "Kongevej 10 Kolding 6000 Danmark", "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}]},
+                    {"stationId": "4", "stationName": "Q8 Service", "address": "Kongevej 10b Kolding 6000 Danmark", "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}]},
+                ]
+            }
+        }
+        prev_coords = {
+            "q8:1": (56.15, 10.20, "Bygade 5 Aarhus 8000", "Q8"),
+            "q8:3": (55.49, 9.47, "Kongevej 10 Kolding 6000", "Q8"),
+        }
+        details = [
+            {"street": "Bygade 5", "postalCode": "8000", "latitude": 56.15, "longitude": 10.20, "network": "F24"},
+            {"street": "Kongevej 10b", "postalCode": "6000", "latitude": 55.49, "longitude": 9.47, "network": "Q8"},
+        ]
+        out = MOD.parse_dk_payloads({"items": []}, [], q8_prices, q8_details=details, prev_q8_coords=prev_coords, fetched_at=1_798_555_000)
+        self.assertEqual({"q8:1", "q8:2"}, {s["id"] for s in out["stations"]})
+
+        # 3. _fetch_q8_details caps at 600 and aborted sweep leaves unmatched station retriable (not in q8Misses).
+        orig_post = MOD.http_post_json
+        seen_ids: list[str] = []
+        def cap_post(url, body, timeout=25, retries=3):
+            seen_ids.append(body["Id"])
+            return {"data": {"street": f"Vej {body['Id']}", "postalCode": "8000", "latitude": 56.0, "longitude": 10.0, "network": "Q8"}}
+        MOD.http_post_json = cap_post
+        try:
+            many_rows = [[str(i), 10.0 + i * 0.001, 56.0, "Q8", "Aarhus"] for i in range(650)]
+            fetched, complete = MOD._fetch_q8_details(many_rows, known_positions=[])
+            self.assertEqual(600, len(fetched))
+            self.assertEqual(600, len(seen_ids))
+            self.assertFalse(complete)
+
+            MOD.http_post_json = lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("details down"))
+            fetched_err, complete_err = MOD._fetch_q8_details([[str(i), 10.0, 56.0, "Q8", "X"] for i in range(15)], known_positions=[])
+            self.assertEqual([], fetched_err)
+            self.assertFalse(complete_err)
+        finally:
+            MOD.http_post_json = orig_post
+
+        # 4. Single chain < 70% inside fetch_dk keeps that chain's previous stations.
+        with tempfile.TemporaryDirectory() as tmp:
+            prev = Path(tmp)
+            prev_entry = MOD.write_country_gz(prev, "dk", {
+                "country": "dk", "currency": "DKK", "fetchedAt": 1000, "sourceUpdatedAt": 1000,
+                "stations": [
+                    {"id": "ok:1", "lat": 55.64, "lon": 12.08, "brand": "OK", "prices": [{"grade": "diesel", "price": 14.5, "at": 1000}]},
+                    {"id": "shell:D1", "lat": 55.65, "lon": 12.09, "brand": "Shell", "prices": [{"grade": "diesel", "price": 14.6, "at": 1000}]},
+                    {"id": "shell:D2", "lat": 55.66, "lon": 12.10, "brand": "Shell", "prices": [{"grade": "diesel", "price": 14.7, "at": 1000}]},
+                ],
+            })
+            orig_get = MOD.http_get
+            def partial_shell_get(url, timeout=40, retries=3):
+                if "ok.dk" in url:
+                    return {}, b'{"items":[{"facility_number":"1","coordinates":{"latitude":55.64,"longitude":12.08},"prices":[{"product_name":"Diesel","price":14.1}]}]}'
+                if "geoapp.me" in url:
+                    # 1 of 2 = 50% (< 70%) -> keep Shell's 2 old stations
+                    return {}, b'[{"stationId":"D1","coordinates":{"latitude":55.65,"longitude":12.09},"prices":[{"fuelType":"Autodiesel","productName":"Diesel","price":"13.9"}]}]'
+                return {}, b'{"data":{"stationsPrices":[]}}'
+            MOD.http_get = partial_shell_get
+            try:
+                res = MOD.fetch_dk(2000, previous_dir=prev, prev_entry=prev_entry)
+            finally:
+                MOD.http_get = orig_get
+            by_id = {s["id"]: s for s in res["stations"]}
+            self.assertEqual({"ok:1", "shell:D1", "shell:D2"}, set(by_id.keys()))
+            self.assertEqual(14.6, by_id["shell:D1"]["prices"][0]["price"])
+
+        # 5. fetch_fr handles >20 MB unpacked gzip payload.
+        fr_payload = json.dumps([
+            {"id": 1, "latitude": "4885660", "longitude": "235220", "gazole_prix": "1.89", "adresse": "X" * 5000}
+            for _ in range(4400)
+        ]).encode("utf-8")
+        self.assertGreater(len(fr_payload), 20 * 1024 * 1024)
+        fr_gz = gzip.compress(fr_payload, compresslevel=1)
+        orig_get = MOD.http_get
+        def fake_fr_get(url, timeout=40, retries=3, max_bytes=MOD.MAX_HTTP_BYTES, max_unpacked_bytes=MOD.MAX_HTTP_BYTES):
+            if "exports/json" in url:
+                self.assertGreater(max_unpacked_bytes, 20 * 1024 * 1024)
+                return {}, MOD._gunzip_limited(fr_gz, max_unpacked_bytes)
+            return {}, b"{}"
+        MOD.http_get = fake_fr_get
+        try:
+            fr_out = MOD.fetch_fr(1_000_000)
+            self.assertEqual(4400, len(fr_out["stations"]))
+        finally:
+            MOD.http_get = orig_get
+
+    def test_dk_single_chain_stale_4_days_backfills_time_publishes_all_and_recovers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run1_dir = root / "run1"
+            run2_dir = root / "run2"
+            run3_dir = root / "run3"
+            run4_dir = root / "run4"
+            stale1 = root / "stale1.txt"
+            stale2 = root / "stale2.txt"
+            stale3 = root / "stale3.txt"
+            stale4 = root / "stale4.txt"
+
+            t0 = 1_000_000
+            t1 = t0 + 86400
+            t4 = t0 + 4 * 86400
+            t4_recover = t4 + 7200
+
+            shell_up = True
+            shell_price = 14.19
+            ok_price = 13.49
+            q8_price = 14.29
+
+            orig_get = MOD.http_get
+            orig_si = MOD.FETCHERS["si"]
+
+            def fake_get(url, timeout=40, retries=3):
+                if "ok.dk" in url:
+                    return {}, json.dumps({
+                        "items": [{
+                            "facility_number": "1",
+                            "street": "Hovedgaden",
+                            "house_number": "1",
+                            "postal_code": "4000",
+                            "city": "Roskilde",
+                            "coordinates": {"latitude": 55.64, "longitude": 12.08},
+                            "last_updated_time": "2026-12-29T12:00:00+00:00",
+                            "prices": [{"product_name": "Blyfri 95", "price": ok_price}],
+                        }]
+                    }).encode("utf-8")
+                if "geoapp.me" in url:
+                    if not shell_up:
+                        raise RuntimeError("shell down")
+                    return {}, json.dumps([{
+                        "stationId": "D1",
+                        "coordinates": {"latitude": 55.65, "longitude": 12.09},
+                        "prices": [{"fuelType": "Autodiesel", "productName": "Diesel", "price": str(shell_price)}],
+                    }]).encode("utf-8")
+                if "q8.dk" in url:
+                    return {}, json.dumps({
+                        "data": {
+                            "stationsPrices": [{
+                                "stationId": "8001",
+                                "stationName": "Q8 Service",
+                                "address": "Hummeltoftevej 45 Virum 2830 Danmark",
+                                "products": [{"productName": "GoEasy Diesel", "price": q8_price, "unit": "L", "priceChangeDate": "2026-12-29T12:00:00Z"}],
+                            }]
+                        }
+                    }).encode("utf-8")
+                raise AssertionError(f"Unexpected GET {url}")
+
+            orig_post = MOD.http_post_json
+
+            def fake_post(url, body, timeout=25, retries=3):
+                if "GetAllStations" in url:
+                    return {"data": {"stations": [["101", 12.46311, 55.79504, "Q8", "Virum"]]}}
+                if "GetStationDetails" in url:
+                    return {"data": {"street": "Hummeltoftevej 45", "postalCode": "2830", "latitude": 55.79504, "longitude": 12.46311, "network": "Q8"}}
+                raise AssertionError(f"Unexpected POST {url}")
+
+            MOD.http_get = fake_get
+            MOD.http_post_json = fake_post
+            MOD.FETCHERS["si"] = lambda now: {
+                "country": "si",
+                "currency": "EUR",
+                "fetchedAt": now,
+                "sourceUpdatedAt": now,
+                "stations": [{"id": "1", "lat": 46.05, "lon": 14.5, "prices": [{"grade": "diesel", "price": 1.61, "at": now}]}],
+            }
+            try:
+                # Run 1: all 3 Danish chains succeed; Shell price has no own "at" timestamp.
+                m1 = MOD.build(["dk", "si"], run1_dir, None, now_epoch=t0, stale_file=stale1)
+                self.assertEqual("", stale1.read_text(encoding="utf-8").strip())
+                dk1_entry = next(c for c in m1["countries"] if c["country"] == "dk")
+                dk1_json = json.loads(gzip.decompress((run1_dir / dk1_entry["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t0, "shell": t0, "q8": t0}, dk1_json.get("chainFetchedAt"))
+
+                # Run 2 (+1d): Shell down, OK and Q8 updated. Still <= 3 days -> green, Shell price gets at=t0.
+                shell_up = False
+                ok_price = 13.59
+                q8_price = 14.39
+                m2 = MOD.build(["dk", "si"], run2_dir, run1_dir, now_epoch=t1, stale_file=stale2)
+                self.assertEqual("", stale2.read_text(encoding="utf-8").strip())
+                dk2_entry = next(c for c in m2["countries"] if c["country"] == "dk")
+                dk2_json = json.loads(gzip.decompress((run2_dir / dk2_entry["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t1, "shell": t0, "q8": t1}, dk2_json.get("chainFetchedAt"))
+                dk2_by_id = {s["id"]: s for s in dk2_json["stations"]}
+                self.assertEqual(t0, dk2_by_id["shell:D1"]["prices"][0].get("at"))
+
+                # Run 3 (+4d): Shell still down, OK and Q8 updated -> all countries published, Shell kept with at=t0, red with dk:shell.
+                ok_price = 13.69
+                q8_price = 14.49
+                m3 = MOD.build(["dk", "si"], run3_dir, run2_dir, now_epoch=t4, stale_file=stale3)
+                self.assertEqual({"dk", "si"}, {c["country"] for c in m3["countries"]})
+                self.assertTrue((run3_dir / "fuel-manifest.json").is_file())
+                si3_entry = next(c for c in m3["countries"] if c["country"] == "si")
+                self.assertEqual(t4, si3_entry["fetchedAt"])
+                dk3_entry = next(c for c in m3["countries"] if c["country"] == "dk")
+                self.assertEqual(t4, dk3_entry["fetchedAt"])
+                dk3_json = json.loads(gzip.decompress((run3_dir / dk3_entry["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t4, "shell": t0, "q8": t4}, dk3_json.get("chainFetchedAt"))
+                dk3_by_id = {s["id"]: s for s in dk3_json["stations"]}
+                self.assertEqual({"ok:1", "shell:D1", "q8:8001"}, set(dk3_by_id.keys()))
+                self.assertEqual(14.19, dk3_by_id["shell:D1"]["prices"][0]["price"])
+                self.assertEqual(t0, dk3_by_id["shell:D1"]["prices"][0].get("at"))
+                self.assertEqual(13.69, dk3_by_id["ok:1"]["prices"][0]["price"])
+                self.assertEqual(14.49, dk3_by_id["q8:8001"]["prices"][0]["price"])
+                self.assertEqual("dk:shell", stale3.read_text(encoding="utf-8").strip())
+
+                # Without --stale-file, build() raises with dk:shell.
+                with self.assertRaises(RuntimeError) as ctx:
+                    MOD.build(["dk", "si"], root / "run3_nostale", run2_dir, now_epoch=t4)
+                self.assertIn("dk:shell", str(ctx.exception))
+
+                # Run 4 (+4d + 2h): Shell recovers -> green again, fresh Shell price and chainFetchedAt.
+                shell_up = True
+                shell_price = 14.05
+                m4 = MOD.build(["dk", "si"], run4_dir, run3_dir, now_epoch=t4_recover, stale_file=stale4)
+                self.assertEqual("", stale4.read_text(encoding="utf-8").strip())
+                dk4_entry = next(c for c in m4["countries"] if c["country"] == "dk")
+                dk4_json = json.loads(gzip.decompress((run4_dir / dk4_entry["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t4_recover, "shell": t4_recover, "q8": t4_recover}, dk4_json.get("chainFetchedAt"))
+                dk4_by_id = {s["id"]: s for s in dk4_json["stations"]}
+                self.assertEqual(14.05, dk4_by_id["shell:D1"]["prices"][0]["price"])
+            finally:
+                MOD.http_get = orig_get
+                MOD.http_post_json = orig_post
+                MOD.FETCHERS["si"] = orig_si
+
+    def test_dk_older_file_without_chain_times_uses_file_fetched_at(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prev = root / "prev"
+            out_2d = root / "out_2d"
+            out_4d = root / "out_4d"
+            stale_2d = root / "stale_2d.txt"
+            stale_4d = root / "stale_4d.txt"
+            prev.mkdir()
+
+            t0 = 1_000_000
+            legacy_dk = {
+                "country": "dk",
+                "currency": "DKK",
+                "fetchedAt": t0,
+                "sourceUpdatedAt": t0,
+                "stations": [
+                    {"id": "ok:1", "lat": 55.64, "lon": 12.08, "brand": "OK", "prices": [{"grade": "petrol95", "price": 13.49}]},
+                    {"id": "shell:D1", "lat": 55.65, "lon": 12.09, "brand": "Shell", "prices": [{"grade": "diesel", "price": 14.19}]},
+                ],
+            }
+            dk_entry = MOD.write_country_gz(prev, "dk", legacy_dk)
+            (prev / "fuel-manifest.json").write_text(json.dumps({"version": 1, "builtAt": t0, "countries": [dk_entry]}))
+
+            orig_get = MOD.http_get
+
+            def fake_get(url, timeout=40, retries=3):
+                if "ok.dk" in url:
+                    return {}, json.dumps({
+                        "items": [{
+                            "facility_number": "1",
+                            "street": "Hovedgaden",
+                            "house_number": "1",
+                            "postal_code": "4000",
+                            "city": "Roskilde",
+                            "coordinates": {"latitude": 55.64, "longitude": 12.08},
+                            "prices": [{"product_name": "Blyfri 95", "price": 13.59}],
+                        }]
+                    }).encode("utf-8")
+                if "geoapp.me" in url:
+                    raise RuntimeError("shell down")
+                if "q8.dk" in url:
+                    return {}, b'{"data":{"stationsPrices":[]}}'
+                raise AssertionError(f"Unexpected GET {url}")
+
+            MOD.http_get = fake_get
+            try:
+                t2 = t0 + 2 * 86400
+                m2 = MOD.build(["dk"], out_2d, prev, now_epoch=t2, stale_file=stale_2d)
+                self.assertEqual("", stale_2d.read_text(encoding="utf-8").strip())
+                dk2_json = json.loads(gzip.decompress((out_2d / m2["countries"][0]["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t2, "shell": t0}, dk2_json.get("chainFetchedAt"))
+                shell2 = next(s for s in dk2_json["stations"] if s["id"] == "shell:D1")
+                self.assertEqual(t0, shell2["prices"][0].get("at"))
+
+                t4 = t0 + 4 * 86400
+                m4 = MOD.build(["dk"], out_4d, prev, now_epoch=t4, stale_file=stale_4d)
+                self.assertEqual("dk:shell", stale_4d.read_text(encoding="utf-8").strip())
+                dk4_json = json.loads(gzip.decompress((out_4d / m4["countries"][0]["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t4, "shell": t0}, dk4_json.get("chainFetchedAt"))
+                shell4 = next(s for s in dk4_json["stations"] if s["id"] == "shell:D1")
+                self.assertEqual(t0, shell4["prices"][0].get("at"))
+            finally:
+                MOD.http_get = orig_get
+
+    def test_dk_danish_house_letter_and_fr_uncompressed_over_20mb(self):
+        # "Vej 12" must NOT match "Vej 12 Ø Odense 5000", while "Vej 12 Århus 8000" matches.
+        self.assertFalse(MOD._dk_street_matches_addr("vej 12", "vej 12 ø odense 5000"))
+        self.assertTrue(MOD._dk_street_matches_addr("vej 12", "vej 12 århus 8000"))
+        self.assertTrue(MOD._dk_street_matches_addr("vej 12 ø", "vej 12 ø odense 5000"))
+
+        # Uncompressed >20 MB France payload succeeds through real _http_request / _read_limited.
+        fr_payload = json.dumps([
+            {"id": 1, "latitude": "4885660", "longitude": "235220", "gazole_prix": "1.89", "adresse": "X" * 5000}
+            for _ in range(4400)
+        ]).encode("utf-8")
+        self.assertGreater(len(fr_payload), 20 * 1024 * 1024)
+
+        class FakeResp:
+            headers = {}
+
+            def __init__(self, data: bytes):
+                self._bio = io.BytesIO(data)
+
+            def read(self, n: int = -1):
+                return self._bio.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        orig_urlopen = MOD.urllib.request.urlopen
+
+        def fake_urlopen(req, timeout=0):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if "exports/json" in url:
+                return FakeResp(fr_payload)
+            return FakeResp(b"{}")
+
+        MOD.urllib.request.urlopen = fake_urlopen
+        try:
+            fr_out = MOD.fetch_fr(1_000_000)
+            self.assertEqual(4400, len(fr_out["stations"]))
+        finally:
+            MOD.urllib.request.urlopen = orig_urlopen
+
 
 if __name__ == "__main__":
     unittest.main()

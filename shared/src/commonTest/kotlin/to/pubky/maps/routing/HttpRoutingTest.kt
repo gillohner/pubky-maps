@@ -17,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.Fixtures
@@ -547,5 +548,123 @@ class HttpRoutingTest {
                 OptimizedRouteAnswer.Unreachable,
                 onlyOver.optimizeRoute(listOf(from, GeoPoint(47.375, 8.543), to), TravelMode.Car),
             )
+        }
+
+    @Test
+    fun baselineRoutePostsWithoutAvoidFlagsPreservesDimensionsRespectsSpacingAndPrefersRouteServer() =
+        runTest {
+            val postedBodies = ArrayList<String>()
+            val postedHosts = ArrayList<String>()
+            val postTimes = ArrayList<Long>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        postTimes += testScheduler.currentTime
+                        postedHosts += request.url.host
+                        postedBodies += (request.body as TextContent).text
+                        respond(Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json"), HttpStatusCode.OK, json)
+                    },
+                )
+            val activeVehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, avoidTolls = true, avoidMotorways = true)
+            val routing =
+                HttpRouting(
+                    client,
+                    { listOf("https://a.test", "https://b.test") },
+                    timeSource = testScheduler.timeSource,
+                )
+            val baselineClient = assertIs<AvoidBaselineRouting>(routing)
+
+            assertIs<RouteAnswer.Found>(routing.route(listOf(from, to), TravelMode.Car, activeVehicle))
+            assertIs<RouteAnswer.Found>(
+                baselineClient.baselineRoute(listOf(from, to), activeVehicle.withoutAvoidsForRouting(), "https://b.test"),
+            )
+            assertIs<RouteAnswer.Found>(
+                baselineClient.baselineRoute(listOf(from, to), activeVehicle.withoutAvoidsForRouting(), "https://b.test"),
+            )
+
+            assertEquals(3, postedBodies.size)
+            assertEquals(listOf("a.test", "b.test", "b.test"), postedHosts)
+            assertEquals(listOf(0L, 0L, 1_000L), postTimes)
+            assertTrue("\"use_tolls\":0.0" in postedBodies[0])
+            assertTrue("\"height\":3.2" in postedBodies[1])
+            assertTrue("use_tolls" !in postedBodies[1])
+            assertTrue("use_ferry" !in postedBodies[1])
+            assertTrue("use_highways" !in postedBodies[1])
+        }
+
+    @Test
+    fun baselineRouteAsksOnlyPreferredServerAndNeverFallsBackOnFailureOrRemoval() =
+        runTest {
+            val postedHosts = ArrayList<String>()
+            var bStatus = HttpStatusCode.InternalServerError
+            var bBody = ""
+            var currentServers = listOf("https://a.test", "https://b.test")
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        postedHosts += request.url.host
+                        when (request.url.host) {
+                            "b.test" -> respond(bBody, bStatus, json)
+                            else -> respond(Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json"), HttpStatusCode.OK, json)
+                        }
+                    },
+                )
+            val routing =
+                HttpRouting(
+                    client,
+                    { currentServers },
+                    timeSource = testScheduler.timeSource,
+                )
+            val baselineClient = assertIs<AvoidBaselineRouting>(routing)
+
+            assertEquals(
+                RouteAnswer.Unreachable,
+                baselineClient.baselineRoute(listOf(from, to), VehicleProfile.Default, "https://b.test"),
+            )
+            assertEquals(listOf("b.test"), postedHosts)
+
+            postedHosts.clear()
+            bStatus = HttpStatusCode.BadRequest
+            bBody = """{"error_code":171,"error":"No suitable edges near location"}"""
+            assertEquals(
+                RouteAnswer.NoRoute(NoRouteReason.NoRoadNear),
+                baselineClient.baselineRoute(listOf(from, to), VehicleProfile.Default, "https://b.test"),
+            )
+            assertEquals(listOf("b.test"), postedHosts)
+
+            postedHosts.clear()
+            currentServers = listOf("https://a.test")
+            assertEquals(
+                RouteAnswer.Unreachable,
+                baselineClient.baselineRoute(listOf(from, to), VehicleProfile.Default, "https://b.test"),
+            )
+            assertTrue(postedHosts.isEmpty())
+
+            // Null preferredServer still falls back across configured servers.
+            postedHosts.clear()
+            currentServers = listOf("https://b.test", "https://a.test")
+            bStatus = HttpStatusCode.InternalServerError
+            bBody = ""
+            val fallbackFound =
+                assertIs<RouteAnswer.Found>(
+                    baselineClient.baselineRoute(listOf(from, to), VehicleProfile.Default, null),
+                )
+            assertEquals("https://a.test", fallbackFound.server)
+            assertEquals(listOf("b.test", "a.test"), postedHosts)
+
+            // 429 on preferredServer cools down that server without falling back to another server.
+            postedHosts.clear()
+            bStatus = HttpStatusCode.TooManyRequests
+            assertEquals(
+                RouteAnswer.Unreachable,
+                baselineClient.baselineRoute(listOf(from, to), VehicleProfile.Default, "https://b.test"),
+            )
+            assertEquals(listOf("b.test"), postedHosts)
+            postedHosts.clear()
+            assertEquals(
+                RouteAnswer.Unreachable,
+                baselineClient.baselineRoute(listOf(from, to), VehicleProfile.Default, "https://b.test"),
+            )
+            assertTrue(postedHosts.isEmpty())
         }
 }

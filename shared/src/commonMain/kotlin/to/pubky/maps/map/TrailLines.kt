@@ -25,6 +25,7 @@ import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.TrailConditionsLayer
 import to.pubky.maps.place.TrailDifficultyTier
@@ -78,7 +79,7 @@ internal val trailTierLayers: List<TrailTierLayer> = TrailDifficultyTier.entries
  * stay above. Tapping a trail opens its place page at the tapped point.
  */
 @Composable
-internal fun TrailLines(
+fun TrailLines(
     trails: List<TrailWay>,
     under: String?,
     onSelect: (TrailWay, GeoPoint?) -> Unit,
@@ -96,7 +97,7 @@ private fun TrailLineLayers(
     onSelect: (TrailWay, GeoPoint?) -> Unit,
 ) {
     val source = rememberGeoJsonSource(GeoJsonData.Features(remember(trails) { trailLineFeatures(trails) }))
-    val minZoom = TrailConditionsLayer.MIN_ZOOM.toFloat()
+    val minZoom = layerMinZoom(TrailConditionsLayer.MIN_ZOOM)
     for (layer in trailTierLayers) {
         val tier = layer.tier
         val (lineColor, casingColor) = tier.lineColors()

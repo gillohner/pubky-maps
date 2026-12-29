@@ -148,12 +148,227 @@ class FuelPricesTest {
         assertEquals("€1.649/L", formatEuroPrice(1.649, "L", includeLiterUnit = true))
         assertEquals("€1.649", formatEuroPrice(1.649, "L", includeLiterUnit = false))
         assertEquals("€1.420/kg", formatEuroPrice(1.42, "kg", includeLiterUnit = false))
+        assertEquals("13.49 kr/L", formatFuelPrice(13.49, "L", includeLiterUnit = true, currency = "DKK"))
+        assertEquals("13.49 kr", formatFuelPrice(13.49, "L", includeLiterUnit = false, currency = "DKK"))
+        assertEquals("12.50 kr/kg", formatFuelPrice(12.5, "kg", includeLiterUnit = false, currency = "DKK"))
+        assertEquals("15.49 SEK", formatFuelPrice(15.49, "L", includeLiterUnit = false, currency = "SEK"))
+        assertEquals("15.49 SEK/L", formatFuelPrice(15.49, "L", includeLiterUnit = true, currency = "SEK"))
 
         val now = 1_798_326_000L
         val utc = TimeZone.UTC
         assertTrue(formatFuelTimestamp(now - 1_800L, now, utc).startsWith("Today "))
         assertTrue(formatFuelTimestamp(now - 24 * 3600L, now, utc).startsWith("Yesterday "))
     }
+
+    @Test
+    fun parseFuelCountryEnforcesDkkMinimumThree() {
+        val raw =
+            """
+            {
+              "country": "dk",
+              "currency": "DKK",
+              "fetchedAt": 1798551590,
+              "stations": [
+                {
+                  "id": "ok:1",
+                  "lat": 55.74512,
+                  "lon": 12.48533,
+                  "brand": "OK",
+                  "prices": [
+                    {"grade": "diesel", "price": 2.99},
+                    {"grade": "petrol95", "price": 3.00}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val stations = parseFuelCountryJson(raw, expectedCountry = "dk")
+        assertEquals(1, stations.size)
+        assertEquals(listOf(FuelGrade.Petrol95), stations[0].prices.map { it.grade })
+        val direct =
+            FuelStation(
+                id = "ok:2",
+                country = "dk",
+                lat = 55.74512,
+                lon = 12.48533,
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Diesel, 2.99, currency = "DKK"),
+                        FuelPriceEntry(FuelGrade.Petrol95, 3.00, currency = "DKK"),
+                    ),
+            )
+        assertNull(direct.bestPriceFor(FuelGrade.Diesel))
+        assertEquals(3.00, direct.bestPriceFor(FuelGrade.Petrol95)?.price)
+    }
+
+    @Test
+    fun cheapestSortNormalizesDkkAndEurAcrossCategoryLinearAndAlongRoute() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val borderBox = GeoBox(west = 9.20, south = 54.70, east = 9.60, north = 55.00)
+            val area = SearchArea(centre = GeoPoint(54.85, 9.40), zoom = 11.0, halfDiagonalMeters = 15_000.0, view = borderBox)
+            val dkMeta =
+                FuelCountryMeta(
+                    country = "dk",
+                    sourceName = "OK, Shell & Q8/F24",
+                    sourceUrl = "https://www.retsinformation.dk/eli/lta/2025/1351",
+                    currency = "DKK",
+                    rhythmHours = 24,
+                    priceRhythmHours = 168,
+                    fetchedAt = 1_798_551_590L,
+                    file = "dk.json.gz",
+                )
+            val dkStation =
+                FuelStation(
+                    id = "ok:1",
+                    country = "dk",
+                    lat = 54.86,
+                    lon = 9.41,
+                    brand = "OK Padborg",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 13.49, currency = "DKK")),
+                )
+            val deStation =
+                FuelStation(
+                    id = "de:1",
+                    country = "fr",
+                    lat = 54.84,
+                    lon = 9.39,
+                    brand = "Euro Flensburg",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 1.95, currency = "EUR")),
+                )
+            val dkOsm =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 701),
+                    name = "OK Padborg",
+                    point = GeoPoint(54.86, 9.41),
+                    category = "Petrol station",
+                    key = "amenity",
+                    value = "fuel",
+                    facts = mapOf("amenity" to "fuel", "brand" to "OK Padborg"),
+                )
+            val deOsm =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 702),
+                    name = "Euro Flensburg",
+                    point = GeoPoint(54.84, 9.39),
+                    category = "Petrol station",
+                    key = "amenity",
+                    value = "fuel",
+                    facts = mapOf("amenity" to "fuel", "brand" to "Euro Flensburg"),
+                )
+            val fuelCountries =
+                mapOf(
+                    "dk" to LoadedFuelCountry(dkMeta, listOf(dkStation)),
+                    "fr" to LoadedFuelCountry(frMeta, listOf(deStation)),
+                )
+            val category = SearchCategory(tags = listOf(OsmTag("amenity", "fuel")), kind = PlaceKind.Fuel)
+
+            // 1. Category search Cheapest (13.49 DKK / 7.46 ≈ €1.808 < €1.95)
+            val catRanked =
+                SearchRanking.rankWithMeta(
+                    query = "Petrol stations",
+                    area = area,
+                    photon = emptyList(),
+                    pinakes = emptyList(),
+                    overpass = listOf(dkOsm, deOsm),
+                    scope = SearchScope.ThisArea,
+                    filters = SearchFilters(cheapestFuel = true, fuelGrade = FuelGrade.Petrol95),
+                    category = category,
+                    fuelCountries = fuelCountries,
+                )
+            assertEquals(
+                "OK Padborg",
+                catRanked.results
+                    .first()
+                    .place.name,
+            )
+
+            // 2. Linear search Cheapest
+            val linearRanked =
+                SearchRanking.rankWithMeta(
+                    query = "Fuel",
+                    area = area,
+                    photon = emptyList(),
+                    pinakes = emptyList(),
+                    overpass = emptyList(),
+                    offline = listOf(dkOsm, deOsm),
+                    scope = SearchScope.ThisArea,
+                    filters = SearchFilters(cheapestFuel = true, fuelGrade = FuelGrade.Petrol95),
+                    category = null,
+                    fuelCountries = fuelCountries,
+                )
+            assertEquals(
+                "OK Padborg",
+                linearRanked.results
+                    .first()
+                    .place.name,
+            )
+
+            // 3. Along-route Cheapest
+            val route =
+                Route(
+                    points = listOf(GeoPoint(54.83, 9.40), GeoPoint(54.87, 9.40)),
+                    meters = 4_400.0,
+                    seconds = 240.0,
+                    steps = emptyList(),
+                )
+            val dirs =
+                Directions(
+                    placeUri = "osm:relation/1",
+                    place = GeoPoint(54.87, 9.40),
+                    mode = TravelMode.Car,
+                    position = GeoPoint(54.83, 9.40),
+                    status = RouteStatus.Found(route, "https://valhalla.example"),
+                )
+            val placeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<to.pubky.maps.search.CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(deOsm, dkOsm), "https://overpass.example")
+                }
+            val fuelLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea) = listOf("dk", "fr")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("dk", "fr")
+
+                    override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(fuelCountries)
+
+                    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+                }
+            val along =
+                AlongRouteController(
+                    sources = AlongRouteSearch(placeSearch, fuelPrices = fuelLookup, io = dispatcher),
+                    detourSeconds = { pts -> pts.map { 60.0 } },
+                    scope = this,
+                )
+            along.pickTile(AlongRouteTile.Fuel, dirs)
+            advanceUntilIdle()
+            along.toggleCheapestFuel()
+            assertEquals(
+                "OK Padborg",
+                along.state.value.results
+                    .first()
+                    .result.place.name,
+            )
+        }
 
     @Test
     fun matchesOsmStationByBrandAndDistanceAndRejectsBrandConflict() {
@@ -257,13 +472,11 @@ class FuelPricesTest {
 
             // Dead source with empty cache fails cleanly.
             val failedAns = repo.loadCountries(listOf("fr"))
-            assertTrue(failedAns.failed)
             assertTrue(failedAns.countries.isEmpty())
 
             // Adding working fallback fills cache.
             currentServers = listOf("https://dead.example", "https://good.example")
             val okAns = repo.loadCountries(listOf("fr"))
-            assertFalse(okAns.failed)
             assertEquals(
                 1.75,
                 okAns.countries["fr"]
@@ -278,7 +491,6 @@ class FuelPricesTest {
             val callsBefore = askedServers.size
             offline = true
             val offlineAns = repo.loadCountries(listOf("fr"))
-            assertFalse(offlineAns.failed)
             assertEquals(callsBefore, askedServers.size)
             assertEquals(1, offlineAns.countries["fr"]?.stations?.size)
         }
@@ -392,16 +604,19 @@ class FuelPricesTest {
                 }
             var fuelLoadCalls = 0
             var fuelFail = false
+            val fuelAreas = mutableListOf<GeoPoint>()
             val fuelLookup =
                 object : FuelPriceLookup {
-                    override suspend fun countriesForArea(area: SearchArea): List<String> =
-                        if (area.centre.lat in 48.0..49.0) listOf("fr") else emptyList()
+                    override suspend fun countriesForArea(area: SearchArea): List<String> {
+                        fuelAreas += area.centre
+                        return if (area.centre.lat in 48.0..49.0) listOf("fr") else emptyList()
+                    }
 
                     override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = emptyList()
 
                     override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer {
                         fuelLoadCalls++
-                        if (fuelFail) return FuelCountriesAnswer(failed = true)
+                        if (fuelFail) return FuelCountriesAnswer()
                         return FuelCountriesAnswer(
                             mapOf(
                                 "fr" to
@@ -474,14 +689,15 @@ class FuelPricesTest {
                     .isEmpty(),
             )
 
-            // Outside the 7 countries (Tokyo), fuel source is not queried at all.
+            // Outside the 7 countries (Tokyo), no country file is loaded, even with a working fuel source.
+            fuelFail = false
+            val callsBeforeTokyo = fuelLoadCalls
             val tokyoArea = SearchArea(centre = tokyo, zoom = 14.0, halfDiagonalMeters = 2_000.0)
-            controller.searchKind(
-                to.pubky.maps.search
-                    .SearchGridKind("Petrol stations"),
-                tokyoArea,
-            )
+            controller.mapMovedByUser()
+            controller.searchThisArea(tokyoArea)
             advanceUntilIdle()
+            assertEquals(tokyo, fuelAreas.last())
+            assertEquals(callsBeforeTokyo, fuelLoadCalls)
             assertTrue(
                 controller.state.value.availableFuelGrades
                     .isEmpty(),
@@ -1154,7 +1370,6 @@ class FuelPricesTest {
 
             // 1. First manifest points to stale v1 whose bytes mismatch -> refreshes manifest once and succeeds with v2!
             val ok = repo.loadCountries(listOf("it"))
-            assertFalse(ok.failed)
             assertEquals(2, manifestCalls)
             assertEquals(
                 1.71,
@@ -1171,7 +1386,6 @@ class FuelPricesTest {
             manifestSequence =
                 ArrayDeque(listOf(FuelManifest(1, now + 120, listOf(metaV3Bad)), FuelManifest(1, now + 120, listOf(metaV3Bad))))
             val kept = repo.loadCountries(listOf("it"))
-            assertFalse(kept.failed)
             assertEquals(4, manifestCalls) // 1 initial + 1 retry -> 2 more calls
             assertEquals(
                 1.71,
@@ -1196,7 +1410,6 @@ class FuelPricesTest {
             manifestSequence =
                 ArrayDeque(listOf(FuelManifest(1, now + 120, listOf(metaV3Bad)), FuelManifest(1, now + 120, listOf(metaV3Bad))))
             val failed = coldRepo.loadCountries(listOf("it"))
-            assertTrue(failed.failed)
             assertTrue(failed.countries.isEmpty())
             assertEquals(6, manifestCalls)
         }
@@ -1247,7 +1460,7 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
             val res = repo.loadCountries(listOf("it"))
-            assertTrue(res.failed)
+            assertTrue(res.countries.isEmpty())
             assertEquals(0, fileCalls)
         }
 
@@ -1800,14 +2013,12 @@ class FuelPricesTest {
 
             // 1. Initial load caches M1 in memory.
             val first = repo.loadCountries(listOf("fr"))
-            assertFalse(first.failed)
             assertEquals(1, manifestCalls)
 
             // 2. 20 minutes later (within 30-min manifest TTL), CI replaced M1 -> M2 and pruned old files.
             activeManifest = m2
             clockMs += 20L * 60L * 1000L
             val second = repo.loadCountries(listOf("it", "es"))
-            assertFalse(second.failed)
             assertEquals(2, manifestCalls)
             assertEquals(
                 1.72,
@@ -1833,7 +2044,7 @@ class FuelPricesTest {
             ptUnreachable = true
             clockMs += 5L * 60L * 1000L // still within 30-min manifest TTL since refresh
             val third = repo.loadCountries(listOf("pt"))
-            assertTrue(third.failed)
+            assertTrue(third.countries.isEmpty())
             assertEquals(2, manifestCalls)
         }
 
@@ -1915,7 +2126,6 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
             val initial = repo.loadCountries(listOf("fr"))
-            assertFalse(initial.failed)
             assertEquals(
                 1.75,
                 initial.countries["fr"]
@@ -1930,7 +2140,6 @@ class FuelPricesTest {
             activeManifest = FuelManifest(1, now + 60, listOf(metaV2Corrupt))
             clockMs += 35L * 60L * 1000L
             val afterCorrupt = repo.loadCountries(listOf("fr"))
-            assertFalse(afterCorrupt.failed)
             assertEquals(
                 1.75,
                 afterCorrupt.countries["fr"]
@@ -2030,7 +2239,7 @@ class FuelPricesTest {
     }
 
     @Test
-    fun failedManifestRefreshMarksUncachedCountryFailedAndCaseInsensitiveShaReusesMemory() =
+    fun failedManifestRefreshLoadsNoUncachedCountryAndCaseInsensitiveShaReusesMemory() =
         runTest {
             val now = 1_798_326_000L
             val frPayload =
@@ -2052,12 +2261,16 @@ class FuelPricesTest {
                 SourceAnswer.Answered(FuelManifest(1, now, listOf(metaFrLower)), "https://fuel.example")
             var fileFetches = 0
             var gunzipCalls = 0
+            var manifestAsks = 0
             var clockMs = now * 1000L
             val repo =
                 FuelPriceRepository(
                     source =
                         object : FuelPriceSource {
-                            override suspend fun manifest(servers: List<String>) = manifestAnswer
+                            override suspend fun manifest(servers: List<String>): SourceAnswer<FuelManifest> {
+                                manifestAsks++
+                                return manifestAnswer
+                            }
 
                             override suspend fun countryFile(
                                 servers: List<String>,
@@ -2078,23 +2291,25 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
 
-            assertFalse(repo.loadCountries(listOf("fr")).failed)
+            assertEquals(setOf("fr"), repo.loadCountries(listOf("fr")).countries.keys)
             assertEquals(1, fileFetches)
             assertEquals(1, gunzipCalls)
 
             // Same SHA in uppercase hex with unchanged fetchedAt reuses in-memory country without re-fetching or re-decoding.
             clockMs += 35L * 60L * 1000L
             manifestAnswer = SourceAnswer.Answered(FuelManifest(1, now, listOf(metaFrUpper)), "https://fuel.example")
-            assertFalse(repo.loadCountries(listOf("fr")).failed)
+            assertEquals(setOf("fr"), repo.loadCountries(listOf("fr")).countries.keys)
             assertEquals(1, fileFetches)
             assertEquals(1, gunzipCalls)
 
-            // Stale manifest cached (only fr), manifest refresh fails, user asks for es -> failed = true.
+            // Stale manifest cached (only fr), manifest refresh fails, user asks for es: nothing loaded, no file asked.
             clockMs += 35L * 60L * 1000L
             manifestAnswer = SourceAnswer.Unreachable
+            val asksBeforeEs = manifestAsks
             val esResult = repo.loadCountries(listOf("es"))
             assertTrue(esResult.countries.isEmpty())
-            assertTrue(esResult.failed)
+            assertEquals(asksBeforeEs + 1, manifestAsks)
+            assertEquals(1, fileFetches)
         }
 
     @Test
@@ -2259,35 +2474,40 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
 
-            // 1. Live manifest omits Spain ("es"): no prices loaded, failed stays false.
+            // 1. Live manifest omits Spain ("es"): no prices loaded.
             val esOnly = repo.loadCountries(listOf("es"))
-            assertFalse(esOnly.failed)
             assertTrue(esOnly.countries.isEmpty())
 
-            // 2. Border query requesting both France and Spain loads France and keeps failed false.
+            // 2. Border query requesting both France and Spain loads France.
             val border = repo.loadCountries(listOf("fr", "es"))
-            assertFalse(border.failed)
             assertEquals(setOf("fr"), border.countries.keys)
 
-            // 3. Offline mode never marks a missing server entry as failed.
+            // 3. Offline mode loads nothing for a country without a kept file.
             offline = true
             val offlineRes = repo.loadCountries(listOf("es"))
-            assertFalse(offlineRes.failed)
             assertTrue(offlineRes.countries.isEmpty())
             offline = false
 
-            // 4. When manifest refresh fails with a stale disk manifest missing "es", it is a server failure (not omission).
+            // 4. When manifest refresh fails with a stale disk manifest missing "es", the manifest is asked once and no file.
+            var failingManifestAsks = 0
+            var failingFileAsks = 0
             val failingRepo =
                 FuelPriceRepository(
                     source =
                         object : FuelPriceSource {
-                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Unreachable
+                            override suspend fun manifest(servers: List<String>): SourceAnswer<FuelManifest> {
+                                failingManifestAsks++
+                                return SourceAnswer.Unreachable
+                            }
 
                             override suspend fun countryFile(
                                 servers: List<String>,
                                 file: String,
                                 expectedSha256: String,
-                            ) = SourceAnswer.Unreachable
+                            ): SourceAnswer<ByteArray> {
+                                failingFileAsks++
+                                return SourceAnswer.Unreachable
+                            }
                         },
                     cache = disk,
                     servers = { listOf("https://fuel.example") },
@@ -2296,7 +2516,9 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
             val failedRes = failingRepo.loadCountries(listOf("es"))
-            assertTrue(failedRes.failed)
+            assertTrue(failedRes.countries.isEmpty())
+            assertEquals(1, failingManifestAsks)
+            assertEquals(0, failingFileAsks)
 
             // 4b. Cached Spain bundle on disk is kept even if the live manifest omits Spain.
             val cachedEsDisk = ShaCheckingFakeDiskCache()
@@ -2328,10 +2550,9 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
             val keptEs = cachedOmittedRepo.loadCountries(listOf("es"))
-            assertFalse(keptEs.failed)
             assertEquals(1, keptEs.countries["es"]?.stations?.size)
 
-            // 4c. When a manifest initially lists "es", bundle returns 404, and forced refresh omits "es", failed stays false.
+            // 4c. When a manifest initially lists "es", bundle returns 404, and forced refresh omits "es", nothing is loaded.
             var manifestCalls = 0
             val transitionRepo =
                 FuelPriceRepository(
@@ -2362,7 +2583,6 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
             val transitioned = transitionRepo.loadCountries(listOf("es"))
-            assertFalse(transitioned.failed)
             assertTrue(transitioned.countries.isEmpty())
 
             // 5. SearchController keeps Madrid OSM petrol station cleanly without grades when manifest omits Spain.
@@ -2597,7 +2817,7 @@ class FuelPricesTest {
 
                     override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
 
-                    override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(failed = true)
+                    override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer()
 
                     override suspend fun lookupForPlace(place: PlaceRef) = null
                 }
@@ -2660,6 +2880,133 @@ class FuelPricesTest {
             )
             assertNull(failingPages.state.value?.fuelPrices)
         }
+
+    @Test
+    fun parsesDkkPricesAboveTenWhileEnforcingEurCapAndMatchesDanishStations() {
+        val dkJson =
+            """
+            {
+              "country": "dk",
+              "fetchedAt": 1798551590,
+              "stations": [
+                {
+                  "id": "ok:1034",
+                  "lat": 55.29592,
+                  "lon": 9.42464,
+                  "brand": "OK",
+                  "prices": [
+                    {"grade": "petrol95", "price": 13.49},
+                    {"grade": "diesel", "price": 14.49},
+                    {"grade": "hvo", "price": 31.39},
+                    {"grade": "petrol100", "price": 105.0}
+                  ]
+                },
+                {
+                  "id": "q8:8001",
+                  "lat": 55.29700,
+                  "lon": 9.42464,
+                  "brand": "F24",
+                  "prices": [{"grade": "e10", "price": 13.49}]
+                }
+              ]
+            }
+            """.trimIndent()
+        val dkStations = parseFuelCountryJson(dkJson, expectedCountry = "dk")
+        assertEquals(2, dkStations.size)
+        assertEquals(
+            listOf(FuelGrade.Petrol95, FuelGrade.Diesel, FuelGrade.Hvo),
+            dkStations[0].prices.map { it.grade },
+        )
+        assertEquals("DKK", dkStations[0].prices[0].currency)
+        assertEquals("13.49 kr/L", dkStations[0].prices[0].formattedPrice(includeLiterUnit = true))
+        assertEquals("13.49 kr", dkStations[0].prices[0].formattedPrice(includeLiterUnit = false))
+
+        // EUR feeds must still drop prices above 10.0 EUR/L.
+        val frTooHighJson =
+            """
+            {
+              "country": "fr",
+              "fetchedAt": 1798551590,
+              "stations": [
+                {"id": "1", "lat": 48.85, "lon": 2.35, "prices": [{"grade": "diesel", "price": 13.49}]}
+              ]
+            }
+            """.trimIndent()
+        assertTrue(parseFuelCountryJson(frTooHighJson, expectedCountry = "fr").isEmpty())
+
+        // Old manifests without currency field still default to EUR cleanly.
+        val legacyManifest =
+            parseFuelManifest(
+                """
+                {
+                  "version": 1,
+                  "builtAt": 1,
+                  "countries": [
+                    {
+                      "country": "fr",
+                      "sourceName": "FR",
+                      "sourceUrl": "https://prix.example",
+                      "rhythmHours": 24,
+                      "priceRhythmHours": 168,
+                      "fetchedAt": 1,
+                      "file": "fr.json.gz"
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            )
+        assertEquals("EUR", legacyManifest.countries.single().currency)
+
+        // Brand matching works for OK, F24, and Danish characters (ø -> o).
+        assertEquals("soborg", normalizeFuelBrand("Søborg"))
+        val dkMeta =
+            FuelCountryMeta(
+                country = "dk",
+                sourceName = "OK, Shell & Q8/F24 (BEK 1351/2025)",
+                sourceUrl = "https://www.retsinformation.dk/eli/lta/2025/1351",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = 1_798_551_590L,
+                file = "dk.json.gz",
+                currency = "DKK",
+            )
+        val extraDanishStation =
+            FuelStation(
+                id = "dk:soborg-1",
+                country = "dk",
+                lat = 55.74600,
+                lon = 12.48600,
+                brand = "Søborg",
+                prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 14.39, currency = "DKK")),
+            )
+        val loaded = mapOf("dk" to LoadedFuelCountry(dkMeta, dkStations + extraDanishStation))
+        val osmOk =
+            OsmFuelCandidate(
+                key = "https://www.openstreetmap.org/node/1",
+                point = GeoPoint(55.29595, 9.42465),
+                name = "OK Søborg",
+            )
+        val osmF24 =
+            OsmFuelCandidate(
+                key = "https://www.openstreetmap.org/node/2",
+                point = GeoPoint(55.29705, 9.42465),
+                name = "F24 Tank",
+            )
+        val osmSoborg =
+            OsmFuelCandidate(
+                key = "https://www.openstreetmap.org/node/3",
+                point = GeoPoint(55.74680, 12.48600), // ~89 m north, relies on brand match ("Søborg" vs "Soborg")
+                brand = "Soborg",
+            )
+        val match = matchFuelStations(listOf(osmOk, osmF24, osmSoborg), loaded)
+        assertEquals("ok:1034", match.matchedByOsmKey[osmOk.key]?.station?.id)
+        assertEquals("q8:8001", match.matchedByOsmKey[osmF24.key]?.station?.id)
+        assertEquals("dk:soborg-1", match.matchedByOsmKey[osmSoborg.key]?.station?.id)
+        assertEquals(
+            "Diesel 14.49 kr · Petrol 95 13.49 kr",
+            fuelSummaryText(match.matchedByOsmKey.getValue(osmOk.key), FuelGrade.Diesel, 1_798_551_600L),
+        )
+    }
 
     private class ShaCheckingFakeDiskCache : FuelPriceDiskCache {
         private var manifestJson: String? = null

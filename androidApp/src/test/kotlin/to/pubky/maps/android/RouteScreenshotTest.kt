@@ -455,4 +455,36 @@ class RouteScreenshotTest {
     @Test
     fun vehicleTollLargeFontPhoneLight() =
         capture("route-plan-toll", Device.Phone, dark = false, largeFont = true) { RouteScreen(tolledVehicleRoute) }
+
+    private val avoidCostRoute =
+        RouteFixtures.ui(
+            RouteFixtures
+                .directions(
+                    status =
+                        RouteStatus.Found(
+                            RouteFixtures.route.copy(seconds = 21_486.0, meters = 426_000.0),
+                            "https://valhalla1.openstreetmap.de",
+                        ),
+                    mode = TravelMode.Car,
+                ).copy(
+                    vehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, avoidTolls = true),
+                    avoidBaselineSeconds = 12_276.0,
+                ),
+        )
+
+    @Test
+    fun avoidCostPhoneLight() = capture("route-plan-avoid-cost", Device.Phone, dark = false) { RouteScreen(avoidCostRoute) }
+
+    @Test
+    fun avoidCostPhoneDark() = capture("route-plan-avoid-cost", Device.Phone, dark = true) { RouteScreen(avoidCostRoute) }
+
+    @Test
+    fun avoidCostTabletLight() = capture("route-plan-avoid-cost", Device.Tablet, dark = false) { RouteScreen(avoidCostRoute) }
+
+    @Test
+    fun avoidCostTabletDark() = capture("route-plan-avoid-cost", Device.Tablet, dark = true) { RouteScreen(avoidCostRoute) }
+
+    @Test
+    fun avoidCostLargeFontPhoneLight() =
+        capture("route-plan-avoid-cost", Device.Phone, dark = false, largeFont = true) { RouteScreen(avoidCostRoute) }
 }

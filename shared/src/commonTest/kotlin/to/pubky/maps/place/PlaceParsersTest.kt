@@ -1,5 +1,8 @@
 package to.pubky.maps.place
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.search.SearchJson
@@ -56,6 +59,74 @@ class PlaceParsersTest {
         // Its OSM element is an exact "Also on" link (people referenced it).
         assertTrue(card.alsoOn.any { it.uri == "https://www.openstreetmap.org/way/36916418" && !it.derived })
         assertNull(card.address)
+    }
+
+    @Test
+    fun aCardImageIsLoadedOnlyOverHttpsFromAPublicName() {
+        fun cardJson(
+            image: String,
+            extra: String = "",
+        ): String =
+            SearchJson.encodeToString(
+                JsonObject.serializer(),
+                buildJsonObject {
+                    put("id", JsonPrimitive("c1"))
+                    put("uri", JsonPrimitive("https://www.openstreetmap.org/node/1"))
+                    put("name", JsonPrimitive("Café Example"))
+                    put("image", JsonPrimitive(image))
+                    if (extra == "ok") put("status", JsonPrimitive("ok"))
+                },
+            )
+
+        assertEquals(
+            "https://cdn.example.ch/photo.jpg",
+            parsePinakesCard(cardJson("  HTTPS://cdn.example.ch/photo.jpg  ")).image,
+        )
+        assertEquals(
+            "https://cdn.example.ch:8443/photo.jpg",
+            parsePinakesCard(cardJson("https://cdn.example.ch:8443/photo.jpg")).image,
+        )
+
+        for (bad in listOf(
+            "http://cdn.example.ch/photo.jpg",
+            "https://localhost/photo.jpg",
+            "https://LOCALHOST/photo.jpg",
+            "https://localhost./photo.jpg",
+            "https://a.localhost/photo.jpg",
+            "https://router/photo.jpg",
+            "https://nas.local/photo.jpg",
+            "https://host.internal/photo.jpg",
+            "https://host.lan/photo.jpg",
+            "https://host.home/photo.jpg",
+            "https://1.0.0.127.in-addr.arpa/photo.jpg",
+            "https://a.b\u3002localhost/photo.jpg",
+            "https://a.b\uFF0Elocalhost/photo.jpg",
+            "https://a.b\uFF61localhost/photo.jpg",
+            "https://a%2Elocalhost/photo.jpg",
+            "https://127.0.0.1/photo.jpg",
+            "https://127.1/photo.jpg",
+            "https://127.0.0.1./photo.jpg",
+            "https://2130706433/photo.jpg",
+            "https://0x7f.0x0.0x0.0x1/photo.jpg",
+            "https://10.0.0.1/photo.jpg",
+            "https://192.168.1.1:8443/photo.jpg",
+            "https://[::1]/photo.jpg",
+            "https://[::ffff:127.0.0.1]:8443/photo.jpg",
+            "https://user@cdn.example.ch/photo.jpg",
+            "https://cdn.example.ch\\evil/photo.jpg",
+            "https:///photo.jpg",
+            "https://cdn.example.ch/a b.jpg",
+        )) {
+            assertNull(parsePinakesCard(cardJson(bad)).image, bad)
+        }
+
+        val badLocal = cardJson("https://127.0.0.1/photo.jpg", extra = "ok")
+        assertEquals("Café Example", parseKnownCard(badLocal)?.name)
+        assertNull(parseKnownCard(badLocal)?.image)
+        assertEquals("Café Example", parseResolvedCard(badLocal)?.name)
+        assertNull(parseResolvedCard(badLocal)?.image)
+        val batch = parsePinakesCards("""[${cardJson("https://127.0.0.1/photo.jpg")},${cardJson("https://cdn.example.ch/ok.jpg")}]""")
+        assertEquals(listOf(null, "https://cdn.example.ch/ok.jpg"), batch.map { it.image })
     }
 
     @Test

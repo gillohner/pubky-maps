@@ -25,6 +25,7 @@ import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.place.MotorhomeKind
 import to.pubky.maps.place.MotorhomeLayer
 import to.pubky.maps.place.MotorhomePlace
@@ -116,8 +117,8 @@ private fun MotorhomeLayers(
             PlaceDotLayer(
                 id = layer.dotId,
                 source = source,
-                minZoom = MotorhomeLayer.MIN_ZOOM.toFloat(),
-                maxZoom = MotorhomeLayer.BADGE_MIN_ZOOM.toFloat(),
+                minZoom = layerMinZoom(MotorhomeLayer.MIN_ZOOM),
+                maxZoom = layerMinZoom(MotorhomeLayer.BADGE_MIN_ZOOM),
                 filter = feature[KIND].asString() eq const(kind.name),
                 color = fill,
                 onClick = onClick,
@@ -125,7 +126,7 @@ private fun MotorhomeLayers(
             SymbolLayer(
                 id = layer.id,
                 source = source,
-                minZoom = MotorhomeLayer.BADGE_MIN_ZOOM.toFloat(),
+                minZoom = layerMinZoom(MotorhomeLayer.BADGE_MIN_ZOOM),
                 filter = feature[KIND].asString() eq const(kind.name),
                 iconImage = image(painter, MotorhomePinSize),
                 iconAllowOverlap = const(layer.allowOverlap),

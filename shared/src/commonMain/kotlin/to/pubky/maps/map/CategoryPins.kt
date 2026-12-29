@@ -173,7 +173,7 @@ internal fun categoryPinResult(
             properties + ("name" to fallback)
         }
     val place = tappedPlace(id, props, mapPoint(lat, lon)) ?: return null
-    return SearchResult(place = place, kind = kindOfTileFeature(props), inView = true)
+    return SearchResult(place = place, kind = kindOfTileFeature(props), inView = true, fromMapData = true)
 }
 
 /**

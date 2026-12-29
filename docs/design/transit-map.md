@@ -153,9 +153,11 @@ Measured live against the app's three `Service.Overpass` servers (`ovp.dresel.sy
     indigo/teal, tram red `#C62828` / `#EF5350`, bus amber/slate thinner at `z13+`, ferry cyan
     dashed), with subtle dark/light casings so colours hold over Satellite.
   - `SymbolLayer` for upright `ref` pills/labels (`text-rotation-alignment: viewport`) along
-    corridors (`symbol-placement: line` or midpoint placement with `symbol-spacing` deduplication).
-  - `transit_stops` `SymbolLayer` from `z13` (stations from `z11`) with `onClick` opening the
-    matching `OsmId` place page (showing Departures).
+    corridors (`symbol-placement: line` with `symbol-sort-key` ordering rail/subway/ferry/tram
+    before day buses and night buses last, plus `symbol-spacing` deduplication).
+  - `transit_stops` `SymbolLayer` from `z13` (stations and ferry piers with a dedicated ferry badge
+    from `z10` in packs, `z14` outside packs) with `onClick` opening the matching `OsmId` place
+    page (showing Departures).
 
 ## Build order
 

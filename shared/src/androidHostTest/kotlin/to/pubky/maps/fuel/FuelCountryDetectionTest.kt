@@ -21,7 +21,6 @@ import java.nio.file.Files
 import java.util.zip.GZIPOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -77,6 +76,7 @@ class FuelCountryDetectionTest {
                     "pt" to GeoPoint(38.7223, -9.1393), // Lisbon
                     "si" to GeoPoint(46.0569, 14.5058), // Ljubljana
                     "hr" to GeoPoint(45.8150, 15.9819), // Zagreb
+                    "dk" to GeoPoint(55.6761, 12.5683), // Copenhagen
                 )
             for ((expectedCc, pt) in supportedCities) {
                 assertEquals(
@@ -85,6 +85,11 @@ class FuelCountryDetectionTest {
                     "Expected $expectedCc at $pt",
                 )
             }
+            assertEquals(
+                listOf("dk"),
+                repo.countriesForArea(SearchArea(centre = GeoPoint(55.1036, 14.7066), zoom = 14.0, halfDiagonalMeters = 2_000.0)),
+                "Expected dk on Bornholm",
+            )
 
             val unsupportedCitySet =
                 listOf(
@@ -155,7 +160,6 @@ class FuelCountryDetectionTest {
                         io = StandardTestDispatcher(testScheduler),
                     )
                 val res = repo.loadCountries(listOf("at"))
-                assertFalse(res.failed)
                 assertEquals(
                     1.659,
                     res.countries["at"]
@@ -246,5 +250,109 @@ class FuelCountryDetectionTest {
                     osm = OsmId(OsmType.Node, 802),
                 )
             assertNull(repo.lookupForPlace(tokyoStation))
+        }
+
+    @Test
+    fun loadsDanishBundleWithDkkPricesAndMatchesDanishBrands() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerBundledSearchAssets()
+            val payload =
+                """
+                {
+                  "country": "dk",
+                  "currency": "DKK",
+                  "fetchedAt": 1798551590,
+                  "sourceUpdatedAt": 1798551418,
+                  "stations": [
+                    {
+                      "id": "ok:1033",
+                      "lat": 55.74512,
+                      "lon": 12.48533,
+                      "brand": "OK",
+                      "address": "Buddinge Hovedgade 125, 2860 Søborg",
+                      "prices": [
+                        {"grade": "petrol95", "price": 13.49, "at": 1798551418},
+                        {"grade": "diesel", "price": 14.49, "at": 1798551418}
+                      ]
+                    },
+                    {
+                      "id": "q8:8001",
+                      "lat": 55.67610,
+                      "lon": 12.56830,
+                      "brand": "F24",
+                      "address": "Vesterbrogade 10, København V 1620",
+                      "prices": [
+                        {"grade": "e10", "price": 13.49, "at": 1798551418},
+                        {"grade": "hvo", "price": 24.99, "at": 1798551418}
+                      ]
+                    }
+                  ]
+                }
+                """.trimIndent()
+            val gz = gzip(payload)
+            val sha = gz.toByteString().sha256().hex()
+            val meta =
+                FuelCountryMeta(
+                    country = "dk",
+                    sourceName = "OK, Shell & Q8/F24 (BEK 1351/2025)",
+                    sourceUrl = "https://www.retsinformation.dk/eli/lta/2025/1351",
+                    currency = "DKK",
+                    rhythmHours = 24,
+                    priceRhythmHours = 168,
+                    fetchedAt = 1_798_551_590L,
+                    sourceUpdatedAt = 1_798_551_418L,
+                    stationCount = 2,
+                    file = "dk-${sha.take(8)}.json.gz",
+                    sha256 = sha,
+                    sizeBytes = gz.size.toLong(),
+                )
+            val manifest = FuelManifest(version = 1, builtAt = 1_798_551_590L, countries = listOf(meta))
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Answered(manifest, "https://fuel.example")
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Answered(gz, "https://fuel.example")
+                        },
+                    cache = null,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = ::inflateZlibOrGzip,
+                    nowMillis = { 1_798_551_600_000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val okPlace =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/27132331",
+                    name = "OK Søborg",
+                    point = GeoPoint(55.74530, 12.48540),
+                    osm = OsmId(OsmType.Node, 27132331),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "OK"),
+                )
+            val found = repo.lookupForPlace(okPlace)
+            assertEquals("ok:1033", found?.station?.id)
+            assertEquals("13.49 kr/L", found?.bestPriceFor(FuelGrade.Petrol95)?.formattedPrice(includeLiterUnit = true))
+            assertEquals("14.49 kr", found?.bestPriceFor(FuelGrade.Diesel)?.formattedPrice(includeLiterUnit = false))
+
+            val f24Place =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/27351351",
+                    name = "F24 København",
+                    point = GeoPoint(55.67620, 12.56840),
+                    osm = OsmId(OsmType.Node, 27351351),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "F24"),
+                )
+            val f24Found = repo.lookupForPlace(f24Place)
+            assertEquals("q8:8001", f24Found?.station?.id)
+            assertEquals("24.99 kr/L", f24Found?.bestPriceFor(FuelGrade.Hvo)?.formattedPrice(includeLiterUnit = true))
         }
 }

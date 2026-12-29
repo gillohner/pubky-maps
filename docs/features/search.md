@@ -137,8 +137,18 @@ Results show in the list and as pins with an icon of their kind.
   the results' place where it rests, without rising from the bottom edge again; Back slides it out
   and the results' sheet rises. On a wide screen search, the results and the place change inside
   the one panel beside the map.
-- Photon is credited in the map's Map data panel while results are on the map, under the results
-  on a search page that covers the map, and in Settings → Map data.
+- The sources of the listed results are credited in the map's Map data panel while results are on
+  the map and under the results on a search page that covers the map; Settings → Map data names
+  Photon with the map's other credits. Each listed row's source is credited: Photon for its rows,
+  the map's credits for rows from the offline maps or the map's marks (also any row that shows
+  opening hours or tags the offline maps keep for its place), OpenStreetMap for kinds of place from
+  Overpass and for OpenStreetMap places people referenced on Pubky, a fuel station's price feed,
+  Overture and live charger feeds for theirs. Rows with no source to credit (typed coordinates,
+  Pubky web pages) add none. Rows from a downloaded region listed while Photon still loads credit
+  the map, not Photon. A fuel station or live charger opened again from the recent places, which
+  comes without its prices or status, is credited with the fuel price or charger servers' credits.
+  A feed's own credit is shown only with a name and a web (`http(s)`) address; a fuel feed that
+  names anything else is credited with the fuel price servers' credits instead.
 - The pins fade in and settle 8 dp down into place in 200 ms when the results come on the map
   (the first pins of a search, and each time a phone's search page uncovers them). The picked
   result's pin is larger, on a ring that grows in under it in 250 ms.
@@ -219,8 +229,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   (when live charger status is available for any station in the list) **Available now**
   dropdown/filter chips that filter results
   and the visible list locally without re-asking Overpass. Petrol station searches (`fuel`) and
-  named fuel station results in supported countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`) also
-  attach official fuel prices off the main thread from a per-country spatial grid, matching
+  named fuel station results in supported countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`)
+  also attach official fuel prices off the main thread from a per-country spatial grid, matching
   OpenStreetMap stations 1-to-1 by distance and brand (without repeating OpenStreetMap fuel grade
   names underneath the price line while keeping operator/payment facts) and adding
   unmatched feed stations in view as their own pins. They offer a **Cheapest** chip and a **Fuel** grade

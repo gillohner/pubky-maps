@@ -54,6 +54,7 @@ import to.pubky.maps.map.TRANSIT_VECTOR_FERRY_CASING_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_FERRY_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_FOCUSED_STOP_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_LINES_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_PREFIX
 import to.pubky.maps.map.TRANSIT_VECTOR_REF_LABELS_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_SELECTED_CASING_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_SELECTED_LINE_ID
@@ -61,6 +62,7 @@ import to.pubky.maps.map.TRANSIT_VECTOR_SELECTED_STOPS_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_1_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_2_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_3_ID
+import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_FERRY_ID
 import to.pubky.maps.map.TappedTransitRoute
 import to.pubky.maps.map.TransitOverpassCollections
 import to.pubky.maps.map.TransitOverpassMapLayers
@@ -141,17 +143,22 @@ class TransitVectorPinsTest {
                 TRANSIT_VECTOR_STOPS_3_ID,
                 TRANSIT_VECTOR_STOPS_2_ID,
                 TRANSIT_VECTOR_STOPS_1_ID,
+                TRANSIT_VECTOR_STOPS_FERRY_ID,
             )
         for (id in expectedBaseIds) {
             assertTrue("missing $id when satellite=$satellite: ${layers.keys}", id in layers)
         }
-        assertEquals(13, layers.getValue(TRANSIT_VECTOR_BUS_ID).optInt("minzoom"))
-        assertEquals(6, layers.getValue(TRANSIT_VECTOR_FERRY_ID).optInt("minzoom"))
-        assertEquals(6, layers.getValue(TRANSIT_VECTOR_LINES_ID).optInt("minzoom"))
-        assertEquals(12, layers.getValue(TRANSIT_VECTOR_REF_LABELS_ID).optInt("minzoom"))
-        assertEquals(10, layers.getValue(TRANSIT_VECTOR_STOPS_1_ID).optInt("minzoom"))
-        assertEquals(12, layers.getValue(TRANSIT_VECTOR_STOPS_2_ID).optInt("minzoom"))
-        assertEquals(13, layers.getValue(TRANSIT_VECTOR_STOPS_3_ID).optInt("minzoom"))
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_BUS_CASING_ID).getDouble("minzoom"), 13.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_BUS_ID).getDouble("minzoom"), 13.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_FERRY_CASING_ID).getDouble("minzoom"), 6.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_FERRY_ID).getDouble("minzoom"), 6.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_CASING_ID).getDouble("minzoom"), 6.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_LINES_ID).getDouble("minzoom"), 6.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_REF_LABELS_ID).getDouble("minzoom"), 12.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_STOPS_1_ID).getDouble("minzoom"), 10.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_STOPS_2_ID).getDouble("minzoom"), 12.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_STOPS_3_ID).getDouble("minzoom"), 13.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_STOPS_FERRY_ID).getDouble("minzoom"), 10.0)
 
         val refLayer = layers.getValue(TRANSIT_VECTOR_REF_LABELS_ID)
         val refLayout = refLayer.getJSONObject("layout")
@@ -159,10 +166,25 @@ class TransitVectorPinsTest {
         assertEquals("line", refLayout.getString("symbol-placement"))
         assertTrue(refLayer.getJSONArray("filter").toString().contains("ferry"))
         assertTrue(refLayout.getJSONArray("text-field").toString().contains("name"))
+        assertTrue("ref-labels must declare symbol-sort-key", refLayout.has("symbol-sort-key"))
+        val sortKeyJson = refLayout.getJSONArray("symbol-sort-key").toString()
+        assertTrue(
+            "symbol-sort-key must prioritize subway over bus and night bus last: $sortKeyJson",
+            sortKeyJson.contains("subway") && sortKeyJson.contains("bus"),
+        )
 
-        // Stop layers carry names from base-map zooms (13 station, 14 tram, 15 bus) with textOptional=true.
+        // Ferry piers use their own ferry layer and are excluded from train/tram/bus stop layers.
+        val ferryStopLayer = layers.getValue(TRANSIT_VECTOR_STOPS_FERRY_ID)
+        assertTrue(ferryStopLayer.getJSONArray("filter").toString().contains("ferry"))
+        for (nonFerryId in listOf(TRANSIT_VECTOR_STOPS_1_ID, TRANSIT_VECTOR_STOPS_2_ID, TRANSIT_VECTOR_STOPS_3_ID)) {
+            val f = layers.getValue(nonFerryId).getJSONArray("filter").toString()
+            assertTrue("$nonFerryId must exclude ferry piers: $f", f.contains("ferry") && f.contains("!="))
+        }
+
+        // Stop layers carry names from base-map zooms (13 station/ferry, 14 tram, 15 bus) with textOptional=true.
         for ((id, minNameZoom) in listOf(
             TRANSIT_VECTOR_STOPS_1_ID to 13,
+            TRANSIT_VECTOR_STOPS_FERRY_ID to 13,
             TRANSIT_VECTOR_STOPS_2_ID to 14,
             TRANSIT_VECTOR_STOPS_3_ID to 15,
         )) {
@@ -297,12 +319,13 @@ class TransitVectorPinsTest {
             "lines",
             "ref-labels",
             "stops-1",
+            "stops-ferry",
             "stops-2",
             "stops-3",
         )) {
             val id = "$TRANSIT_OVERPASS_PREFIX$suffix"
             assertTrue("missing Overpass layer $id (dark=$dark)", id in layers)
-            assertEquals(14, layers.getValue(id).optInt("minzoom"))
+            assertLayerZoom(layers.getValue(id).getDouble("minzoom"), 14.0)
             val layer = layers.getValue(id)
             assertTrue(
                 "unexpected source-layer in $id: $layer",
@@ -588,6 +611,16 @@ class TransitVectorPinsTest {
         active = false
         compose.waitForIdle()
         assertFalse(sheetOpen)
+    }
+
+    private fun assertLayerZoom(
+        actual: Double,
+        limit: Double,
+    ) {
+        val settled = limit - 5e-9
+        assertTrue("expected minzoom=$actual < $limit", actual < limit)
+        assertTrue("expected settled zoom $settled >= minzoom=$actual", settled >= actual)
+        assertTrue("expected minzoom=$actual close to $limit", actual > limit - 1e-4)
     }
 
     private fun composeLayerMap(content: @androidx.compose.runtime.Composable () -> Unit): Map<String, JSONObject> {

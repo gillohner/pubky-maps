@@ -723,6 +723,74 @@ class ChargerAndFuelUiTest {
     }
 
     @Test
+    fun danishFuelPageDisplaysDkkPricesAndLegalSourceLink() {
+        val openedUrls = mutableListOf<String>()
+        val dkMeta =
+            FuelCountryMeta(
+                country = "dk",
+                sourceName = "OK, Shell & Q8/F24 (BEK 1351/2025)",
+                sourceUrl = "https://www.retsinformation.dk/eli/lta/2025/1351",
+                currency = "DKK",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = 1_796_996_400L,
+                file = "dk.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "ok:1033",
+                country = "dk",
+                lat = 55.74512,
+                lon = 12.48533,
+                brand = "OK",
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Diesel, 14.49, updatedAtEpochSec = 1_796_996_000L, currency = "DKK"),
+                        FuelPriceEntry(FuelGrade.Petrol95, 13.49, updatedAtEpochSec = 1_796_996_000L, currency = "DKK"),
+                    ),
+            )
+        val page =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/27132331",
+                        name = "OK",
+                        point = GeoPoint(55.74512, 12.48533),
+                        osm = OsmId(OsmType.Node, 27132331),
+                        source = PlaceSource.Map,
+                        address = "Buddinge Hovedgade 125, 2860 Søborg",
+                        category = "Petrol station",
+                    ),
+                loading = emptySet(),
+                fuelPrices = FuelStationPrices(station, dkMeta),
+            )
+        val actions = signedOutActions.copy(onOpenLink = { openedUrls += it })
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(page, fixedPlaceContext(), actions = actions, stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Fuel prices").assertIsDisplayed()
+        compose.onNodeWithText("14.49 kr/L").assertIsDisplayed()
+        compose.onNodeWithText("13.49 kr/L").assertIsDisplayed()
+        compose.onNodeWithText("Source: OK, Shell & Q8/F24 (BEK 1351/2025)").performClick()
+        assertEquals(listOf("https://www.retsinformation.dk/eli/lta/2025/1351"), openedUrls)
+    }
+
+    @Test
     fun standaloneFuelStationShowsPricesAndHidesOsmWriteActions() {
         val esMeta =
             FuelCountryMeta(
@@ -882,7 +950,7 @@ class ChargerAndFuelUiTest {
 
                 override suspend fun loadCountries(countries: List<String>) =
                     if (fuelFail) {
-                        FuelCountriesAnswer(failed = true)
+                        FuelCountriesAnswer()
                     } else {
                         FuelCountriesAnswer(
                             mapOf(
@@ -1928,7 +1996,7 @@ class ChargerAndFuelUiTest {
 
                 override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
 
-                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(failed = true)
+                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer()
 
                 override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = error("fuel prices unreachable")
             }
@@ -2014,7 +2082,7 @@ class ChargerAndFuelUiTest {
 
                 override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
 
-                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(failed = true)
+                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer()
 
                 override suspend fun lookupForPlace(place: PlaceRef) = null
             }

@@ -113,6 +113,10 @@ private val BRAND_ALIASES: Map<String, String> =
         "bp" to "bp",
         "q8" to "q8",
         "kuwait petroleum" to "q8",
+        "f24" to "f24",
+        "ok" to "ok",
+        "ok plus" to "ok",
+        "ok benzin" to "ok",
         "repsol" to "repsol",
         "galp" to "galp",
         "tamoil" to "tamoil",
@@ -338,7 +342,7 @@ private fun stripAccents(text: String): String =
                     'è', 'é', 'ê', 'ë' -> 'e'
                     'ì', 'í', 'î', 'ï' -> 'i'
                     'ñ' -> 'n'
-                    'ò', 'ó', 'ô', 'õ', 'ö' -> 'o'
+                    'ò', 'ó', 'ô', 'õ', 'ö', 'ø' -> 'o'
                     'š' -> 's'
                     'ù', 'ú', 'û', 'ü' -> 'u'
                     'ý', 'ÿ' -> 'y'

@@ -80,7 +80,7 @@ class DirectionsControllerTest {
             c.start("osm:node/1", kunsthaus, here)
             assertEquals(RouteStatus.Finding, c.directions.value?.status)
             advanceUntilIdle()
-            assertEquals(RouteStatus.Found(route, "https://v.test"), c.directions.value?.status)
+            assertEquals(RouteStatus.Found(route, "https://v.test", listOf(here, kunsthaus)), c.directions.value?.status)
             assertEquals(listOf(Triple(here, kunsthaus, TravelMode.Car)), routing.asked)
         }
 
@@ -204,7 +204,7 @@ class DirectionsControllerTest {
             c.routeFitted(car)
             // Back from Settings the same route is not fitted again over the user's pan.
             assertNull(c.directions.value?.routeToFit)
-            assertEquals(RouteStatus.Found(car, "s"), c.directions.value?.status)
+            assertEquals(RouteStatus.Found(car, "s", listOf(here, kunsthaus)), c.directions.value?.status)
 
             // Another mode's route is fitted once more; a fit reported late for the car's route does not count for it.
             c.selectMode(TravelMode.Walk)
@@ -1007,14 +1007,14 @@ class DirectionsControllerTest {
             c.routeAgainFrom(off)
             // The route the user is on stays on the map, and where they are on it, until the new one comes.
             val asking = assertNotNull(c.directions.value)
-            assertEquals(RouteStatus.Found(route, "s"), asking.status)
+            assertEquals(RouteStatus.Found(route, "s", listOf(here, kunsthaus)), asking.status)
             assertTrue(asking.rerouting)
             assertEquals(true, asking.progress?.offRoute)
             advanceUntilIdle()
             assertEquals(Triple(off, kunsthaus, TravelMode.Car), routing.asked.last())
             val d = assertNotNull(c.directions.value)
             assertTrue(d.guiding)
-            assertEquals(RouteStatus.Found(again, "s"), d.status)
+            assertEquals(RouteStatus.Found(again, "s", listOf(off, kunsthaus)), d.status)
             assertEquals(false, d.rerouting)
             assertEquals(false, d.progress?.offRoute)
             assertEquals(400.0, d.progress?.secondsLeft ?: 0.0, 1.0)
@@ -1084,7 +1084,7 @@ class DirectionsControllerTest {
             assertEquals(Triple(further, kunsthaus, TravelMode.Car), routing.asked.last())
             val asking = assertNotNull(c.directions.value)
             assertTrue(asking.rerouting)
-            assertEquals(RouteStatus.Found(route, "s"), asking.status)
+            assertEquals(RouteStatus.Found(route, "s", listOf(here, kunsthaus)), asking.status)
             // Positions meanwhile still go on the route the user is on, and ask nothing more.
             c.guide(off)
             assertEquals(2, routing.asked.size)
@@ -1093,7 +1093,7 @@ class DirectionsControllerTest {
             gate.complete(Unit)
             advanceUntilIdle()
             val d = assertNotNull(c.directions.value)
-            assertEquals(RouteStatus.Found(again, "s"), d.status)
+            assertEquals(RouteStatus.Found(again, "s", listOf(further, kunsthaus)), d.status)
             assertEquals(false, d.rerouting)
             assertEquals(false, d.progress?.offRoute)
             assertTrue(d.guiding)
@@ -1152,7 +1152,7 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             val d = assertNotNull(c.directions.value)
             assertEquals(false, d.rerouting)
-            assertEquals(RouteStatus.Found(route, "s"), d.status)
+            assertEquals(RouteStatus.Found(route, "s", listOf(here, kunsthaus)), d.status)
             assertEquals(false, d.progress?.offRoute)
         }
 
@@ -1171,7 +1171,7 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             val d = assertNotNull(c.directions.value)
             assertTrue(d.guiding)
-            assertEquals(RouteStatus.Found(route, "s"), d.status)
+            assertEquals(RouteStatus.Found(route, "s", listOf(here, kunsthaus)), d.status)
             assertEquals(false, d.rerouting)
             assertEquals(RouteStatus.Unreachable, d.noNewRoute)
             assertTrue(ServicePart.Routing in health.missing.value)
@@ -2233,4 +2233,610 @@ class DirectionsControllerTest {
         }
         advanceUntilIdle()
     }
+
+    @Test
+    fun avoidBaselineCachesFromDefaultRouteFetchesAfterTraceAndCancelsOnGuidanceOrModeSwitch() =
+        runTest {
+            var currentVehicle = VehicleProfile.Default
+            val baselineCalls = ArrayList<Pair<List<GeoPoint>, VehicleProfile>>()
+            val traceOrder = ArrayList<String>()
+            var baselineGate = CompletableDeferred<Unit>()
+            var traceGate: CompletableDeferred<Unit>? = null
+            var baselineAnswer: RouteAnswer = RouteAnswer.Found(route.copy(seconds = 12_276.0), "https://valhalla.test")
+            val avoidRoute = route.copy(seconds = 21_486.0, hasToll = false)
+            val routing =
+                object : Routing, VehicleRouting, TollTraceRouting, AvoidBaselineRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = route(points, mode, VehicleProfile.Default)
+
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer =
+                        if (vehicle.hasAvoids) {
+                            RouteAnswer.Found(avoidRoute, "https://valhalla.test")
+                        } else {
+                            RouteAnswer.Found(route.copy(seconds = 12_276.0), "https://valhalla.test")
+                        }
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String {
+                        traceOrder += "trace"
+                        traceGate?.await()
+                        return """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                            """"edges":[{"toll":false,"length":1.4,"begin_shape_index":0,"end_shape_index":1,"end_node":{"admin_index":0}}]}"""
+                    }
+
+                    override suspend fun baselineRoute(
+                        points: List<GeoPoint>,
+                        vehicleWithoutAvoids: VehicleProfile,
+                        preferredServer: String?,
+                    ): RouteAnswer {
+                        traceOrder += "baseline"
+                        baselineCalls += points to vehicleWithoutAvoids
+                        baselineGate.await()
+                        return baselineAnswer
+                    }
+                }
+
+            val health = ServiceHealth()
+            val dispatcher = kotlin.coroutines.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+            val c1 =
+                DirectionsController(
+                    routing,
+                    this,
+                    health = health,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { currentVehicle },
+                    work = dispatcher,
+                )
+
+            // 1. Default route caches baseline; toggling avoidTolls -> avoidTolls+avoidMotorways hits cache with 0 baseline calls.
+            c1.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            assertNull(c1.directions.value?.avoidBaselineSeconds)
+
+            currentVehicle = VehicleProfile(avoidTolls = true)
+            c1.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertEquals(12_276.0, c1.directions.value?.avoidBaselineSeconds)
+            assertEquals("+2 h 33 min without tolls", routeAvoidCostLine(c1.directions.value!!, avoidRoute))
+            assertTrue(baselineCalls.isEmpty())
+
+            currentVehicle = VehicleProfile(avoidTolls = true, avoidMotorways = true)
+            c1.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertEquals(12_276.0, c1.directions.value?.avoidBaselineSeconds)
+            assertEquals("+2 h 33 min without tolls or motorways", routeAvoidCostLine(c1.directions.value!!, avoidRoute))
+            assertTrue(baselineCalls.isEmpty())
+
+            // Turning avoids off clears the baseline cost, and switching to Bike clears it (and cancels in-flight fetches).
+            currentVehicle = VehicleProfile.Default
+            c1.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertNull(c1.directions.value?.avoidBaselineSeconds)
+
+            currentVehicle = VehicleProfile(avoidTolls = true)
+            c1.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertEquals(12_276.0, c1.directions.value?.avoidBaselineSeconds)
+            c1.selectMode(TravelMode.Bike)
+            advanceUntilIdle()
+            assertNull(c1.directions.value?.avoidBaselineSeconds)
+
+            // 2. Starting directly with avoids ON + >3.5 t motorhome runs trace first, then baseline off-blocking.
+            traceOrder.clear()
+            val pendingTrace = CompletableDeferred<Unit>()
+            traceGate = pendingTrace
+            val motorhomeTolls =
+                VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, weightTonnes = 4.2, avoidTolls = true)
+            var active2 = motorhomeTolls
+            val c2 =
+                DirectionsController(
+                    routing,
+                    this,
+                    health = health,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { active2 },
+                    work = dispatcher,
+                )
+            c2.start("osm:node/1", kunsthaus, here)
+            runCurrent()
+            val pending = c2.directions.value!!
+            assertIs<RouteStatus.Found>(pending.status)
+            assertTrue(pending.tollsPending)
+            assertNull(pending.avoidBaselineSeconds)
+            assertNull(routeAvoidCostLine(pending, avoidRoute))
+
+            traceGate = null
+            pendingTrace.complete(Unit)
+            baselineGate.complete(Unit)
+            advanceUntilIdle()
+            val settled = c2.directions.value!!
+            assertEquals(listOf("trace", "baseline"), traceOrder)
+            assertEquals(
+                listOf(listOf(here, kunsthaus) to VehicleProfile(heightMeters = 3.2, weightTonnes = 4.2)),
+                baselineCalls,
+            )
+            assertEquals(setOf("CH"), settled.routeCountries)
+            assertEquals(12_276.0, settled.avoidBaselineSeconds)
+            assertEquals("+2 h 33 min without tolls", routeAvoidCostLine(settled, avoidRoute))
+
+            // 3. Starting guidance cancels in-flight baseline without polluting Routing health; ending guidance resumes it,
+            // switching to Bike cancels an in-flight baseline, and failed baseline never trips health.
+            baselineCalls.clear()
+            baselineGate = CompletableDeferred()
+            active2 = VehicleProfile(avoidFerries = true)
+            c2.onVehicleChanged(active2)
+            runCurrent()
+            c2.startGuidance(here)
+            runCurrent()
+            baselineGate.complete(Unit)
+            advanceUntilIdle()
+            assertNull(c2.directions.value?.avoidBaselineSeconds)
+
+            baselineGate = CompletableDeferred()
+            c2.endGuidance()
+            runCurrent()
+            baselineGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(12_276.0, c2.directions.value?.avoidBaselineSeconds)
+
+            baselineCalls.clear()
+            baselineGate = CompletableDeferred()
+            active2 = VehicleProfile(avoidTolls = true, avoidFerries = true)
+            c2.onVehicleChanged(active2)
+            runCurrent()
+            c2.selectMode(TravelMode.Bike)
+            runCurrent()
+            baselineGate.complete(Unit)
+            advanceUntilIdle()
+            assertNull(c2.directions.value?.avoidBaselineSeconds)
+            assertTrue(baselineCalls.isEmpty())
+            c2.selectMode(TravelMode.Car)
+            advanceUntilIdle()
+
+            baselineAnswer = RouteAnswer.Unreachable
+            active2 = VehicleProfile(widthMeters = 2.4, avoidMotorways = true)
+            c2.onVehicleChanged(active2)
+            advanceUntilIdle()
+            assertEquals(emptySet(), health.missing.value)
+            assertNull(c2.directions.value?.avoidBaselineSeconds)
+        }
+
+    @Test
+    fun optimizeStopsUpdatesAvoidBaselineForReorderedStops() =
+        runTest {
+            val stopA = RouteStop("osm:node/10", GeoPoint(47.3750, 8.5420), "A")
+            val stopB = RouteStop("osm:node/11", GeoPoint(47.3725, 8.5450), "B")
+            val stopC = RouteStop("osm:node/12", GeoPoint(47.3715, 8.5470), "C")
+            val optRoute = route.copy(seconds = 3_600.0)
+            val seenBaselinePoints = ArrayList<List<GeoPoint>>()
+            val routing =
+                object : Routing, VehicleRouting, OptimizedRouting, AvoidBaselineRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(optRoute, "s")
+
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer = RouteAnswer.Found(optRoute, "s")
+
+                    override suspend fun optimizeRoute(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): OptimizedRouteAnswer = OptimizedRouteAnswer.Found(optRoute, listOf(2, 0, 1), "s")
+
+                    override suspend fun optimizeRoute(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): OptimizedRouteAnswer = optimizeRoute(points, mode, VehicleProfile.Default)
+
+                    override suspend fun baselineRoute(
+                        points: List<GeoPoint>,
+                        vehicleWithoutAvoids: VehicleProfile,
+                        preferredServer: String?,
+                    ): RouteAnswer {
+                        seenBaselinePoints += points
+                        return RouteAnswer.Found(optRoute.copy(seconds = 2_400.0), "s")
+                    }
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { VehicleProfile(avoidTolls = true) },
+                )
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stopA, stopB, stopC))
+            advanceUntilIdle()
+            seenBaselinePoints.clear()
+
+            c.optimizeStops()
+            advanceUntilIdle()
+            val expectedOrder = listOf(here, stopC.point, stopA.point, stopB.point, kunsthaus)
+            assertEquals(listOf(expectedOrder), seenBaselinePoints)
+            assertEquals(2_400.0, c.directions.value?.avoidBaselineSeconds)
+            assertEquals("+20 min without tolls", routeAvoidCostLine(c.directions.value!!, optRoute))
+        }
+
+    @Test
+    fun endGuidanceRequestsAvoidBaselineWithShownRoutesPointsAfterStopReached() =
+        runTest {
+            val stop1 = RouteStop("osm:node/21", GeoPoint(47.3750, 8.5420), "Stop 1")
+            val stop2 = RouteStop("osm:node/22", GeoPoint(47.3725, 8.5450), "Stop 2")
+            val fullPoints = listOf(here, stop1.point, stop2.point, kunsthaus)
+            val fullRoute =
+                Route(
+                    points = fullPoints,
+                    seconds = 2_400.0,
+                    meters = 20_000.0,
+                    legs =
+                        listOf(
+                            RouteLeg(seconds = 600.0, meters = 5_000.0, stepRange = 0 until 0, endPointIndex = 1),
+                            RouteLeg(seconds = 900.0, meters = 7_500.0, stepRange = 0 until 0, endPointIndex = 2),
+                            RouteLeg(seconds = 900.0, meters = 7_500.0, stepRange = 0 until 0, endPointIndex = 3),
+                        ),
+                )
+            val baselineGate = CompletableDeferred<Unit>()
+            val baselinePoints = ArrayList<List<GeoPoint>>()
+            val routing =
+                object : Routing, VehicleRouting, AvoidBaselineRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(fullRoute, "https://v1.test")
+
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer = RouteAnswer.Found(fullRoute, "https://v1.test")
+
+                    override suspend fun baselineRoute(
+                        points: List<GeoPoint>,
+                        vehicleWithoutAvoids: VehicleProfile,
+                        preferredServer: String?,
+                    ): RouteAnswer {
+                        baselineGate.await()
+                        baselinePoints += points
+                        return RouteAnswer.Found(fullRoute.copy(seconds = 1_800.0), "https://v1.test")
+                    }
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { VehicleProfile(avoidTolls = true) },
+                )
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2))
+            runCurrent()
+            // Start guidance before the initial baseline settles, reach Stop 1 without rerouting, then end guidance.
+            c.startGuidance(here)
+            c.guide(stop1.point)
+            assertEquals(1, c.directions.value?.reachedStops)
+
+            c.endGuidance()
+            baselineGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf(fullPoints), baselinePoints)
+            assertEquals<Double?>(1_800.0, c.directions.value?.avoidBaselineSeconds)
+        }
+
+    @Test
+    fun endGuidanceAfterGuidedRerouteRequestsBaselineWithReroutedPoints() =
+        runTest {
+            val stop1 = RouteStop("osm:node/21", GeoPoint(47.3750, 8.5420), "Stop 1")
+            val stop2 = RouteStop("osm:node/22", GeoPoint(47.3725, 8.5450), "Stop 2")
+            val initialPoints = listOf(here, stop1.point, stop2.point, kunsthaus)
+            val initialRoute =
+                Route(
+                    points = initialPoints,
+                    seconds = 2_400.0,
+                    meters = 20_000.0,
+                    legs =
+                        listOf(
+                            RouteLeg(seconds = 600.0, meters = 5_000.0, stepRange = 0 until 0, endPointIndex = 1),
+                            RouteLeg(seconds = 900.0, meters = 7_500.0, stepRange = 0 until 0, endPointIndex = 2),
+                            RouteLeg(seconds = 900.0, meters = 7_500.0, stepRange = 0 until 0, endPointIndex = 3),
+                        ),
+                )
+            val rerouteOrigin = GeoPoint(47.3760, 8.5410)
+            val reroutedPoints = listOf(rerouteOrigin, stop2.point, kunsthaus)
+            val reroutedRoute =
+                Route(
+                    points = reroutedPoints,
+                    seconds = 1_800.0,
+                    meters = 15_000.0,
+                    legs =
+                        listOf(
+                            RouteLeg(seconds = 900.0, meters = 7_500.0, stepRange = 0 until 0, endPointIndex = 1),
+                            RouteLeg(seconds = 900.0, meters = 7_500.0, stepRange = 0 until 0, endPointIndex = 2),
+                        ),
+                )
+            val baselinePoints = ArrayList<List<GeoPoint>>()
+            val routing =
+                object : Routing, VehicleRouting, AvoidBaselineRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = route(points, mode, VehicleProfile.Default)
+
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer =
+                        if (points == initialPoints) {
+                            RouteAnswer.Found(initialRoute, "https://v1.test")
+                        } else {
+                            RouteAnswer.Found(reroutedRoute, "https://v1.test")
+                        }
+
+                    override suspend fun baselineRoute(
+                        points: List<GeoPoint>,
+                        vehicleWithoutAvoids: VehicleProfile,
+                        preferredServer: String?,
+                    ): RouteAnswer {
+                        baselinePoints += points
+                        val secs = if (points == initialPoints) 1_900.0 else 1_200.0
+                        return RouteAnswer.Found(reroutedRoute.copy(seconds = secs), "https://v1.test")
+                    }
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { VehicleProfile(avoidTolls = true) },
+                )
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(stop1, stop2))
+            advanceUntilIdle()
+            assertEquals(listOf(initialPoints), baselinePoints)
+            baselinePoints.clear()
+
+            c.startGuidance(here)
+            c.guide(stop1.point)
+            assertEquals(1, c.directions.value?.reachedStops)
+            c.routeAgainFrom(rerouteOrigin)
+            advanceUntilIdle()
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+
+            // Reach Stop 2 along the rerouted route, then end guidance: baseline must match the rerouted route's points.
+            c.guide(stop2.point)
+            assertEquals(1, c.directions.value?.reachedStops)
+            c.endGuidance()
+            advanceUntilIdle()
+            assertEquals(listOf(reroutedPoints), baselinePoints)
+            assertEquals<Double?>(1_200.0, c.directions.value?.avoidBaselineSeconds)
+        }
+
+    @Test
+    fun avoidBaselineCacheIsolatesDifferentRoutingServers() =
+        runTest {
+            var currentVehicle = VehicleProfile.Default
+            var activeServer = "https://v1.test"
+            var baselineServerOverride: String? = null
+            val baselineCalls = ArrayList<Pair<String?, List<GeoPoint>>>()
+            val routing =
+                object : Routing, VehicleRouting, AvoidBaselineRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = route(points, mode, VehicleProfile.Default)
+
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer {
+                        val seconds =
+                            when (activeServer) {
+                                "https://v1.test" -> if (vehicle.hasAvoids) 3_600.0 else 1_800.0
+                                else -> if (vehicle.hasAvoids) 4_200.0 else 3_000.0
+                            }
+                        return RouteAnswer.Found(route.copy(seconds = seconds), activeServer)
+                    }
+
+                    override suspend fun baselineRoute(
+                        points: List<GeoPoint>,
+                        vehicleWithoutAvoids: VehicleProfile,
+                        preferredServer: String?,
+                    ): RouteAnswer {
+                        baselineCalls += preferredServer to points
+                        val answerServer = baselineServerOverride ?: preferredServer ?: activeServer
+                        val seconds = if (answerServer == "https://v1.test") 1_800.0 else 3_000.0
+                        return RouteAnswer.Found(route.copy(seconds = seconds), answerServer)
+                    }
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { currentVehicle },
+                )
+            // Un-avoided route on server 1 caches baseline 1_800.0 for server 1.
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+
+            // Switch to server 2 and turn on avoidTolls: must NOT reuse server 1's cached baseline.
+            activeServer = "https://v2.test"
+            currentVehicle = VehicleProfile(avoidTolls = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+
+            assertEquals<Double?>(3_000.0, c.directions.value?.avoidBaselineSeconds)
+            assertEquals(listOf<Pair<String?, List<GeoPoint>>>("https://v2.test" to listOf(here, kunsthaus)), baselineCalls)
+
+            // If baseline falls over to a different server than the avoid route's server, do not compare across servers.
+            activeServer = "https://v3.test"
+            baselineServerOverride = "https://v1.test"
+            currentVehicle = VehicleProfile(avoidMotorways = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+        }
+
+    @Test
+    fun avoidBaselineIsNotRequestedWhenRouteKeepsAvoidedTollFerryMotorwayOrTolledCountry() =
+        runTest {
+            var currentVehicle = VehicleProfile(avoidTolls = true)
+            var currentRoute = route.copy(seconds = 3_600.0, hasToll = true)
+            var traceJson =
+                """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                    """"edges":[{"toll":false,"length":1.4,"begin_shape_index":0,"end_shape_index":1,"end_node":{"admin_index":0}}]}"""
+            val traceCalls = ArrayList<String>()
+            val baselineCalls = ArrayList<List<GeoPoint>>()
+            val routing =
+                object : Routing, VehicleRouting, TollTraceRouting, AvoidBaselineRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = route(points, mode, VehicleProfile.Default)
+
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer = RouteAnswer.Found(currentRoute, "https://v1.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String? {
+                        traceCalls += encodedPolyline
+                        return traceJson
+                    }
+
+                    override suspend fun baselineRoute(
+                        points: List<GeoPoint>,
+                        vehicleWithoutAvoids: VehicleProfile,
+                        preferredServer: String?,
+                    ): RouteAnswer {
+                        baselineCalls += points
+                        return RouteAnswer.Found(currentRoute.copy(seconds = 2_400.0), "https://v1.test")
+                    }
+                }
+            val dispatcher = kotlin.coroutines.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { currentVehicle },
+                    work = dispatcher,
+                )
+
+            // 1. hasToll with avoidTolls skips baseline immediately.
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+
+            // 2. Heavy vehicle trace finishes with a tolled country while route.hasToll == false: skips baseline after trace.
+            traceCalls.clear()
+            currentRoute = route.copy(seconds = 3_600.0, hasToll = false)
+            traceJson =
+                """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                """"edges":[{"toll":true,"length":1.4,"begin_shape_index":0,"end_shape_index":1,"end_node":{"admin_index":0}}]}"""
+            currentVehicle = VehicleProfile(weightTonnes = 4.2, avoidTolls = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertEquals(1, traceCalls.size)
+            assertEquals(setOf("CH"), c.directions.value?.tolledCountries)
+            assertTrue(baselineCalls.isEmpty())
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+
+            // 3. Ending guidance after a tolled-country trace still skips baseline.
+            c.startGuidance(here)
+            c.endGuidance()
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+
+            // 4. Ferry flag and Turn.Ferry step with avoidFerries skip baseline.
+            currentRoute = route.copy(seconds = 3_600.0, hasFerry = true)
+            currentVehicle = VehicleProfile(avoidFerries = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+
+            currentRoute =
+                route.copy(
+                    seconds = 3_600.0,
+                    hasFerry = false,
+                    steps = listOf(RouteStep("Board ferry", Turn.Ferry, 1_000.0, here)),
+                )
+            c.start("osm:node/2", kunsthaus, here)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+
+            // 5. Highway flag with avoidMotorways skips baseline, including after endGuidance.
+            currentRoute = route.copy(seconds = 3_600.0, hasHighway = true)
+            currentVehicle = VehicleProfile(avoidMotorways = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+
+            c.startGuidance(here)
+            c.endGuidance()
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+
+            // 6. Cached baseline is cleared when an avoided feature or tolled country remains on the route.
+            val cachedPlace = "osm:node/4"
+            currentRoute = route.copy(seconds = 2_400.0, hasToll = false, hasFerry = false, hasHighway = false)
+            currentVehicle = VehicleProfile(weightTonnes = 4.2)
+            c.start(cachedPlace, kunsthaus, here)
+            advanceUntilIdle()
+            baselineCalls.clear()
+
+            // Route has hasToll = true: applyCarRouteExtras and endGuidance drop the cached baseline without querying.
+            currentRoute = route.copy(seconds = 3_600.0, hasToll = true)
+            currentVehicle = VehicleProfile(weightTonnes = 4.2, avoidTolls = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+            c.startGuidance(here)
+            c.endGuidance()
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+
+            // Route has hasToll = false, then trace finds CH tolledCountries: launchTollTrace + endGuidance clear cached baseline.
+            currentRoute = route.copy(seconds = 3_600.0, hasToll = false)
+            traceJson =
+                """{"units":"kilometers","admins":[{"country_code":"CH"}],""" +
+                """"edges":[{"toll":true,"length":1.4,"begin_shape_index":0,"end_shape_index":1,"end_node":{"admin_index":0}}]}"""
+            c.start(cachedPlace, kunsthaus, here)
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+            assertEquals(setOf("CH"), c.directions.value?.tolledCountries)
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+            c.startGuidance(here)
+            c.endGuidance()
+            advanceUntilIdle()
+            assertTrue(baselineCalls.isEmpty())
+            assertNull(c.directions.value?.avoidBaselineSeconds)
+
+            // 7. When avoided features are absent, baseline still runs.
+            currentVehicle = VehicleProfile(avoidTolls = true)
+            currentRoute = route.copy(seconds = 3_600.0, hasToll = false, hasFerry = false, hasHighway = false)
+            c.start("osm:node/3", kunsthaus, here)
+            advanceUntilIdle()
+            assertEquals(1, baselineCalls.size)
+            assertEquals(2_400.0, c.directions.value?.avoidBaselineSeconds)
+        }
 }

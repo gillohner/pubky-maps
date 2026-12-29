@@ -688,6 +688,48 @@ class RoutePlanningTest {
         val fullSheetTop = compose.onNodeWithTag("sheet").getUnclippedBoundsInRoot().top
         assertEquals("at Full the uncovered map reaches the sheet's top", fullSheetTop.value, uncovered!!.bottom.value, 1f)
     }
+
+    @Test
+    fun routeSummaryShowsAvoidCostWithoutRepeatingAvoidsAndKeepsDimensions() {
+        val tolledRoute = RouteFixtures.route.copy(seconds = 21_486.0, meters = 426_000.0)
+        val costDirections =
+            RouteFixtures
+                .directions(
+                    status = RouteStatus.Found(tolledRoute, "https://valhalla1.openstreetmap.de"),
+                    mode = TravelMode.Car,
+                ).copy(
+                    vehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, avoidTolls = true),
+                    avoidBaselineSeconds = 12_276.0,
+                )
+        var ui by mutableStateOf(RouteFixtures.ui(costDirections))
+        compose.setContent { PubkyMapsTheme { RouteScreen(ui, SheetStop.Lowest, { }) } }
+        compose.onNodeWithText("+2 h 33 min without tolls").assertIsDisplayed()
+        compose.onNodeWithText("Checked for 3.2 m").assertIsDisplayed()
+        compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertDoesNotExist()
+        compose.onNodeWithText("Avoids tolls").assertDoesNotExist()
+
+        // Without a baseline or under 1 minute extra, the summary falls back to listing active avoids.
+        ui = RouteFixtures.ui(costDirections.copy(avoidBaselineSeconds = 21_486.0))
+        compose.waitForIdle()
+        compose.onNodeWithText("+2 h 33 min without tolls").assertDoesNotExist()
+        compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertIsDisplayed()
+
+        // While /trace_attributes is pending or when an avoided road type remains on the route, omit the cost line.
+        ui = RouteFixtures.ui(costDirections.copy(tollsPending = true))
+        compose.waitForIdle()
+        compose.onNodeWithText("+2 h 33 min without tolls").assertDoesNotExist()
+        compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertIsDisplayed()
+
+        val unavoidedTolledRoute = tolledRoute.copy(hasToll = true)
+        ui =
+            RouteFixtures.ui(
+                costDirections.copy(status = RouteStatus.Found(unavoidedTolledRoute, "https://valhalla1.openstreetmap.de")),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Tolls on route — could not avoid").assertIsDisplayed()
+        compose.onNodeWithText("+2 h 33 min without tolls").assertDoesNotExist()
+        compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertIsDisplayed()
+    }
 }
 
 /** Route planning on a wide screen: the route panel over the side panel, which holds the route's time, Start, More and the steps. */

@@ -25,6 +25,7 @@ import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.VeganLayer
 import to.pubky.maps.place.VeganPlace
@@ -120,8 +121,8 @@ private fun VeganLayers(
             PlaceDotLayer(
                 id = layer.dotId,
                 source = source,
-                minZoom = VeganLayer.MIN_ZOOM.toFloat(),
-                maxZoom = VeganLayer.BADGE_MIN_ZOOM.toFloat(),
+                minZoom = layerMinZoom(VeganLayer.MIN_ZOOM),
+                maxZoom = layerMinZoom(VeganLayer.BADGE_MIN_ZOOM),
                 filter = feature[VEGAN].asString() eq const(vegan.name),
                 color = fill,
                 onClick = onClick,
@@ -129,7 +130,7 @@ private fun VeganLayers(
             SymbolLayer(
                 id = layer.id,
                 source = source,
-                minZoom = VeganLayer.BADGE_MIN_ZOOM.toFloat(),
+                minZoom = layerMinZoom(VeganLayer.BADGE_MIN_ZOOM),
                 filter = feature[VEGAN].asString() eq const(vegan.name),
                 iconImage = image(painter, VeganPinSize),
                 iconAllowOverlap = const(layer.allowOverlap),

@@ -22,23 +22,44 @@ import kotlin.coroutines.CoroutineContext
  *
  * Clearing the two "posted" flags is enough: the dispatcher's queues keep what the reset left there, and
  * the next coroutine or frame asked for posts the dispatcher again and runs it all. Posting from here
- * does not work, as Robolectric resets the loopers after this hook. For the same reason, work another
- * thread dispatches in the moment between this hook and that reset still gets stuck; Robolectric has no
- * later hook. It reads Compose's private fields; a Compose that renames them fails every test of the
- * module at once, which says where to look.
+ * does not work, as Robolectric resets the loopers after this hook. Work another thread dispatches in
+ * the moment between this hook and that reset (a `delay` of the test before, which resumes from
+ * kotlinx' timer thread) still gets stuck, and Robolectric has no later hook: [ScreenshotTheme] calls
+ * [revive] again as a capture's first composition starts, after the reset. It reads Compose's private
+ * fields; a Compose that renames them fails every test of the module at once, which says where to look.
  */
 class ComposeDispatcherRevival : TestEnvironmentLifecyclePlugin {
     override fun onSetupApplicationState() {
-        // Before any test made it, nothing can be waiting.
-        val made = field("Main\$delegate").get(null) as Lazy<*>
-        if (!made.isInitialized()) return
-        val dispatcher = (made.value as CoroutineContext)[ContinuationInterceptor] as AndroidUiDispatcher
-        // Other threads dispatch under this lock too.
-        synchronized(field("lock").get(dispatcher)) {
-            field("scheduledTrampolineDispatch").setBoolean(dispatcher, false)
-            field("scheduledFrameDispatch").setBoolean(dispatcher, false)
-        }
+        revive()
     }
 
-    private fun field(name: String) = AndroidUiDispatcher::class.java.getDeclaredField(name).apply { isAccessible = true }
+    companion object {
+        /**
+         * Clears the main-thread dispatcher's two "posted" flags, if a test made the dispatcher. Safe while a
+         * post of this test is still waiting: the next dispatch posts a second time, so the dispatcher runs
+         * once more from the looper and once more in the same vsync. That second frame callback runs the
+         * frame work asked for during the first again, at the same frame time, which moves no animation.
+         * Returns whether the dispatcher was made, so a composition can `remember` the call.
+         */
+        fun revive(): Boolean = setPosted(false)
+
+        /**
+         * Sets both "posted" flags to [posted]; `true` is what a reset that threw the posts away leaves (for
+         * tests). Returns false, and does nothing, when no test made the dispatcher yet.
+         */
+        internal fun setPosted(posted: Boolean): Boolean {
+            // Before any test made it, nothing can be waiting.
+            val made = field("Main\$delegate").get(null) as Lazy<*>
+            if (!made.isInitialized()) return false
+            val dispatcher = (made.value as CoroutineContext)[ContinuationInterceptor] as AndroidUiDispatcher
+            // Other threads dispatch under this lock too.
+            synchronized(field("lock").get(dispatcher)) {
+                field("scheduledTrampolineDispatch").setBoolean(dispatcher, posted)
+                field("scheduledFrameDispatch").setBoolean(dispatcher, posted)
+            }
+            return true
+        }
+
+        private fun field(name: String) = AndroidUiDispatcher::class.java.getDeclaredField(name).apply { isAccessible = true }
+    }
 }

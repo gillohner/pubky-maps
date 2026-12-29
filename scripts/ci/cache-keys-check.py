@@ -15,6 +15,9 @@ runners get "429 Too Many Requests". So:
   cache's name: the cache keeps ~/.cargo/bin and a key that is found is never saved again, so under a
   name without the version a new cargo-ndk was built again in every run. A job reads a cache of that
   action through the action too, since rust-cache with the bare name would never find it;
+- the action itself names its cache <cache-key>-cargo-ndk-<version>, keeps ~/.cargo/bin, saves it
+  only as its save input says and only with android on, writes the version for every job and
+  installs cargo-ndk at that same version whenever android is on;
 - a job that runs the Robolectric tests (gradlew check or test...) caches the Android jars Robolectric
   downloads into ~/.m2;
 - that cache's key hashes the Robolectric version (gradle/libs.versions.toml) and the Android version
@@ -135,14 +138,84 @@ def downloads(job_steps):
     return retried, tests
 
 
+# cargo, a +toolchain or flags (also with a value: --config x, --color always), install or binstall.
+CARGO_INSTALL = (r"(?:\bcargo(?:[ \t]+(?:\+\S+|-\S+(?:[ \t]+[^\s-]\S*)?))*[ \t]+b?install|\bcargo-binstall)\b"
+                 r"[^\n]*(?<![\w-])cargo-ndk(?![\w-])")
+NDK_CACHE_NAME = r"-cargo-ndk-.+$"
+
+
 def installs_cargo_ndk(job_text, scripts=None):
-    """Whether a job installs cargo-ndk (cargo install or binstall, an install action's tool list),
-    also from a scripts/ci/*.sh it runs."""
+    """Whether a job installs cargo-ndk (cargo install or binstall, also with a +toolchain or flags
+    before the command, an install action's tool list on one line or several), also from a
+    scripts/ci/*.sh it runs, or an action's crate: cargo-ndk."""
     job_text = uncommented(job_text)
     texts = [job_text] + [uncommented(text) for path, text in sorted((scripts or {}).items()) if path in job_text]
     joined = re.sub(r"\\[ \t]*\n", " ", "\n".join(texts))
-    return bool(re.search(r"\bcargo[ \t]+(?:b?install)\b[^\n]*\bcargo-ndk\b", joined)
-                or re.search(r"(?m)^[ \t]*tool:[^\n]*\bcargo-ndk\b", joined))
+    tools = [tool for step in steps(job_text) for name in ("tool", "crate") for line in field(step, name)
+             for tool in re.split(r"[\s,]+", line)]
+    return bool(re.search(CARGO_INSTALL, joined)
+                or any(re.sub(r"@.*", "", tool) == "cargo-ndk" for tool in tools))
+
+
+ACTION = ".github/actions/rust-android/action.yml"
+ACTION_KEY = "${{ inputs.cache-key }}-cargo-ndk-${{ steps.cargo-ndk.outputs.version }}"
+ACTION_VERSION = "${{ steps.cargo-ndk.outputs.version }}"
+ACTION_SAVE = "${{ inputs.save == 'true' && inputs.android == 'true' }}"
+ACTION_ANDROID = "inputs.android == 'true'"
+
+
+def condition(text):
+    """An `if:` condition as GitHub reads it: without ${{ }}, double quotes as single, one space."""
+    text = re.sub(r"^\$\{\{(.*)\}\}$", r"\1", (text or "").strip())
+    return re.sub(r"\s+", " ", text.replace('"', "'")).strip()
+
+
+def action_problems(text):
+    """Problems with .github/actions/rust-android (its text, or None when it is missing): the cargo
+    cache it reads and saves must be named <cache-key>-cargo-ndk-<version>, keep ~/.cargo/bin and be
+    saved only as its save input says and only with the Android tools, and cargo-ndk must be
+    installed at that same version whenever the job builds for Android."""
+    if text is None:
+        return [f"{ACTION}: missing"]
+    problems = []
+    action_steps = steps(text)
+    caches = [step for step in action_steps if "Swatinem/rust-cache@" in (value(step, "uses") or "")]
+    if len(caches) != 1:
+        problems.append(f"{ACTION}: {len(caches)} rust-cache steps, not one")
+    for step in caches:
+        if value(step, "shared-key") != ACTION_KEY:
+            problems.append(f"{ACTION}: the cargo cache is named {value(step, 'shared-key')!r}, not {ACTION_KEY!r}")
+        if (value(step, "cache-bin") or "").lower() != "true":
+            problems.append(f"{ACTION}: the cargo cache does not say it keeps ~/.cargo/bin (cache-bin: true)")
+        if value(step, "if"):
+            problems.append(f"{ACTION}: the cargo cache is read only if {value(step, 'if')}")
+        if re.sub(r"\s+", " ", value(step, "save-if") or "") != ACTION_SAVE:
+            problems.append(f"{ACTION}: the cargo cache is not saved only as the save input says and with "
+                            f"cargo-ndk (save-if: {ACTION_SAVE})")
+    versions = [step for step in action_steps if value(step, "id") == "cargo-ndk"]
+    for step in versions:
+        # Without its output every job, Android or not, would read a cache named <cache-key>-cargo-ndk-.
+        if value(step, "if"):
+            problems.append(f"{ACTION}: the cargo-ndk version is written only if {value(step, 'if')}")
+    if not any(re.search(r"\bversion=\d+\.\d+\.\d+\b", " ".join(field(step, "run"))) for step in versions):
+        problems.append(f"{ACTION}: no step with id cargo-ndk writes version=<x.y.z> to its outputs")
+    # Each command of a step's run lines (comments left out), split at ; && || | and line ends.
+    commands = [(step, command) for step in action_steps
+                for command in re.split(r"\|\||&&|[;|\n]", re.sub(r"\\[ \t]*\n", " ", uncommented("\n".join(field(step, "run")) + "\n")))
+                if re.search(CARGO_INSTALL, command)]
+    if not commands:
+        problems.append(f"{ACTION}: does not install cargo-ndk")
+    for step in dict.fromkeys(step for step, _ in commands):
+        if (condition(value(step, "if")) or ACTION_ANDROID) != ACTION_ANDROID:
+            problems.append(f"{ACTION}: cargo-ndk is installed only if {value(step, 'if')}, not whenever {ACTION_ANDROID}")
+    for step, command in commands:
+        # --version "$VERSION" with VERSION: ${{ steps.cargo-ndk.outputs.version }}, or that output itself.
+        version = re.search(r"--version[ \t=]+[\"']?(\$\{\{[^}]*\}\}|\$\{?(\w+)\}?|[^\s\"']+)", command)
+        given = version and re.sub(r"\s+", " ", version.group(1))
+        named = version and version.group(2) and value(step, version.group(2)) == ACTION_VERSION
+        if given != ACTION_VERSION and not named:
+            problems.append(f"{ACTION}: installs cargo-ndk at another version than its cargo cache's name: {command.strip()}")
+    return problems
 
 
 def check(workflows, scripts=None):
@@ -171,6 +244,10 @@ def check(workflows, scripts=None):
             for step in steps(job_text):
                 uses = value(step, "uses") or ""
                 saves = (value(step, "save") or value(step, "save-if") or "true").lower() != "false"
+                # The action saves nothing for a job that has no Android tools (android: false); an
+                # android input from an expression counts as on, so the job still counts as a saver.
+                if "./.github/actions/rust-android" in uses and (value(step, "android") or "").lower() == "false":
+                    saves = False
                 if re.search(r"actions/cache(/save|/restore)?@", uses):
                     paths = field(step, "path")
                     if any(ROBOLECTRIC_JARS.startswith(p.rstrip("/")) for p in paths):
@@ -197,10 +274,13 @@ def check(workflows, scripts=None):
                 name = None
                 if "./.github/actions/rust-android" in uses:
                     name = value(step, "cache-key")
-                    android_caches.add(name)
+                    if name:
+                        android_caches.add(name)
                 elif "Swatinem/rust-cache@" in uses:
+                    # Without shared-key, rust-cache names the cache after the job: no other job's.
                     name = value(step, "shared-key")
-                    direct_caches.append((name, where))
+                    if name:
+                        direct_caches.append((name, where))
                 if name and saves:
                     cargo.setdefault(name, []).append(where)
             if runs_tests and not any(ROBOLECTRIC_JARS.startswith(p.rstrip("/")) for p in cached):
@@ -212,7 +292,7 @@ def check(workflows, scripts=None):
                 problems.append(f"{where}: runs check or the tests before it downloads the libraries")
     for name, users in list(cargo.items()):
         # The action saves under <cache-key>-cargo-ndk-<version>: a direct save of that name is the same cache.
-        base = re.sub(r"-cargo-ndk-[^-]*$", "", name)
+        base = re.sub(NDK_CACHE_NAME, "", name)
         if base != name and base in android_caches:
             cargo.setdefault(base, []).extend(users)
             del cargo[name]
@@ -220,7 +300,7 @@ def check(workflows, scripts=None):
         if len(users) > 1:
             problems.append(f"the cargo cache {name!r} is saved by {', '.join(users)}")
     for name, where in direct_caches:
-        if name in android_caches or re.sub(r"-cargo-ndk-[^-]*$", "", name) in android_caches:
+        if name in android_caches or re.sub(NDK_CACHE_NAME, "", name) in android_caches:
             problems.append(f"{where}: reads the cargo cache {name!r} with rust-cache, without the cargo-ndk "
                             "version ./.github/actions/rust-android adds to its name")
     return problems
@@ -348,6 +428,33 @@ jobs:
   ndk3:
     steps:
       - run: scripts/ci/ndk.sh
+  ndk4:
+    steps:
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: |
+            cargo-nextest
+            cargo-ndk@4.1.2
+  ndk5:
+    steps:
+      - run: cargo +stable install --locked cargo-ndk
+  ndk6:
+    steps:
+      - run: cargo-binstall --no-confirm cargo-ndk@4.1.2
+  ndk7:
+    steps:
+      - run: cargo --config net.retry=5 install cargo-ndk
+  ndk8:
+    steps:
+      - uses: baptiste0928/cargo-install@v3
+        with:
+          crate: cargo-ndk
+  core3:
+    steps:
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-app-cargo-ndk-4.1.2-rc.1
+          save-if: false
 """
 
 OWN = """on: push
@@ -379,6 +486,14 @@ jobs: # one saver per cache
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: core-host
+      # Without shared-key, the cache is named after the job.
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: >-
+            cargo-nextest
+            cargo-ndk-ish
+      - run: cargo -q install cargo-nextest
   release:
     steps:
       - uses: ./.github/actions/rust-android
@@ -396,6 +511,18 @@ jobs: # one saver per cache
             ~/.gradle/caches/modules-2
           key: gradle-a-build-${{ hashFiles('x') }}
       - run: ./gradlew assembleRelease -Pnot-a-check=1
+  apk:
+    steps:
+      - uses: ./.github/actions/rust-android
+        with:
+          cache-key: android-app
+  # Leaves save on, but the action saves nothing without the Android tools: apk stays the one saver.
+  host:
+    steps:
+      - uses: ./.github/actions/rust-android
+        with:
+          cache-key: android-app
+          android: "false"
   bench:
     strategy:
       matrix:
@@ -426,6 +553,64 @@ OFFLINE = {"scripts/ci/f.sh": "(cd x && ./gradlew --offline :baselineprofile:con
                               "    -Pa=b) || status=$?\n"}
 
 
+ACTION_FIXTURE = """name: Rust for the Android build
+runs:
+  using: composite
+  steps:
+    - id: cargo-ndk
+      shell: bash
+      run: echo "version=4.1.2" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.cache-key }}-cargo-ndk-${{ steps.cargo-ndk.outputs.version }}
+        cache-bin: true
+        save-if: ${{ inputs.save == 'true' && inputs.android == 'true' }}
+    - name: cargo-ndk
+      if: inputs.android == 'true'
+      shell: bash
+      env:
+        VERSION: ${{ steps.cargo-ndk.outputs.version }}
+      run: |
+        # Installs cargo-ndk only when the cached one is another version.
+        [ "$(cargo-ndk --version 2>/dev/null || true)" = "cargo-ndk $VERSION" ] || cargo install cargo-ndk --locked --force --version "$VERSION"
+"""
+
+# (a change to ACTION_FIXTURE, the start of the problem it must give, or None when it is fine)
+ACTION_CHANGES = [
+    (("-cargo-ndk-${{ steps.cargo-ndk.outputs.version }}", ""), "the cargo cache is named"),
+    (("cache-bin: true", "cache-bin: false"), "the cargo cache does not say it keeps"),
+    (("        cache-bin: true\n", ""), "the cargo cache does not say it keeps"),
+    (("    - uses: Swatinem/rust-cache@v2\n", "    - uses: Swatinem/rust-cache@v2\n      if: inputs.android == 'true'\n"),
+     "the cargo cache is read only if"),
+    (("save-if: ${{ inputs.save == 'true' && inputs.android == 'true' }}", "save-if: true"),
+     "the cargo cache is not saved only as"),
+    (("save-if: ${{ inputs.save == 'true' && inputs.android == 'true' }}", "save-if: ${{ inputs.save }}"),
+     "the cargo cache is not saved only as"),
+    (("save-if: ${{ inputs.save == 'true' && inputs.android == 'true' }}",
+      "save-if: ${{ inputs.save == 'true'  &&  inputs.android == 'true' }}"), None),
+    (("    - id: cargo-ndk\n", "    - id: cargo-ndk\n      if: inputs.android == 'true'\n"),
+     "the cargo-ndk version is written only if"),
+    (("      if: inputs.android == 'true'\n      shell: bash\n      env:",
+      "      if: inputs.android == 'true' && inputs.save == 'true'\n      shell: bash\n      env:"),
+     "cargo-ndk is installed only if"),
+    (("      if: inputs.android == 'true'\n      shell: bash\n      env:", "      shell: bash\n      env:"), None),
+    (("      if: inputs.android == 'true'\n      shell: bash\n      env:",
+      "      if: ${{ inputs.android == \"true\" }}\n      shell: bash\n      env:"), None),
+    (("--version \"$VERSION\"", "--version 4.1.3"), "installs cargo-ndk at another version"),
+    (("VERSION: ${{ steps.cargo-ndk.outputs.version }}", "VERSION: 4.1.3"), "installs cargo-ndk at another version"),
+    (("--version \"$VERSION\"", ""), "installs cargo-ndk at another version"),
+    (("--version \"$VERSION\"", "--version \"$VERSION\" || cargo install cargo-ndk --locked"),
+     "installs cargo-ndk at another version"),
+    (("--force --version \"$VERSION\"", "--force; cargo-ndk --version \"$VERSION\""), "installs cargo-ndk at another version"),
+    (("# Installs cargo-ndk only", "# A cargo install cargo-ndk only"), None),
+    (("- id: cargo-ndk", "- id: ndk"), "no step with id cargo-ndk"),
+    (("cargo install cargo-ndk", "cargo install cargo-make"), "does not install cargo-ndk"),
+    (("--version \"$VERSION\"", "--version ${{ steps.cargo-ndk.outputs.version }}"), None),
+    (("--version \"$VERSION\"", "--version=\"${VERSION}\""), None),
+]
+
+
 def self_check():
     """The check finds each problem in SHARED, written in several YAML forms, and none in OWN."""
     found = check({"a": SHARED}, SCRIPTS)
@@ -446,14 +631,30 @@ def self_check():
                      "a.yml job core2: reads the cargo cache 'android-app-cargo-ndk-4.1.2' with rust-cache",
                      "the cargo cache 'android-app' is saved by a.yml job build, a.yml job release, a.yml job core2",
                      "a.yml job ndk1: installs cargo-ndk itself", "a.yml job ndk2: installs cargo-ndk itself",
-                     "a.yml job ndk3: installs cargo-ndk itself"):
+                     "a.yml job ndk3: installs cargo-ndk itself", "a.yml job ndk4: installs cargo-ndk itself",
+                     "a.yml job ndk5: installs cargo-ndk itself", "a.yml job ndk6: installs cargo-ndk itself",
+                     "a.yml job ndk7: installs cargo-ndk itself", "a.yml job ndk8: installs cargo-ndk itself",
+                     "a.yml job core3: reads the cargo cache 'android-app-cargo-ndk-4.1.2-rc.1' with rust-cache"):
         if not any(expected in p for p in found):
             failures.append(f"self-check: not found: {expected} (found {found})")
-    if len(found) != 19:
-        failures.append(f"self-check: expected 19 problems, found {found}")
+    if len(found) != 25:
+        failures.append(f"self-check: expected 25 problems, found {found}")
     wrong = check({"a": OWN}, OFFLINE)
     if wrong:
         failures.append(f"self-check: a correct workflow was refused: {wrong}")
+    if action_problems(ACTION_FIXTURE):
+        failures.append(f"self-check: a correct action was refused: {action_problems(ACTION_FIXTURE)}")
+    if action_problems(None) != [f"{ACTION}: missing"]:
+        failures.append("self-check: a missing action was accepted")
+    for (old, new), expected in ACTION_CHANGES:
+        if old not in ACTION_FIXTURE:
+            failures.append(f"self-check: {old!r} is not in ACTION_FIXTURE")
+            continue
+        found = [p.removeprefix(f"{ACTION}: ") for p in action_problems(ACTION_FIXTURE.replace(old, new))]
+        if expected is None and found:
+            failures.append(f"self-check: {old!r} -> {new!r} was refused: {found}")
+        elif expected is not None and not any(p.startswith(expected) for p in found):
+            failures.append(f"self-check: {old!r} -> {new!r} gave {found}, not {expected!r}")
     sources = {
         "A.kt": "@RunWith(X::class)\n@Config(qualifiers = \"w412dp-h915dp\", sdk = [36])\nclass A",
         "B.kt": "@Config(\n    sdk = [35],\n    qualifiers = q(\"x\"),\n)\nclass B",
@@ -483,7 +684,9 @@ def main(args):
     sources = {str(f): f.read_text() for pattern in TEST_SOURCES for f in sorted(Path(".").glob(pattern))}
     others = [str(f) for f in sorted(Path("androidApp/src").glob("**/robolectric.properties")) if f != properties]
     scripts = {str(f): f.read_text() for f in sorted(Path("scripts/ci").glob("*.sh"))}
+    action = Path(ACTION)
     failures = (self_check() + check({f.stem: f.read_text() for f in files}, scripts)
+                + action_problems(action.read_text() if action.exists() else None)
                 + sdk_problems(properties.read_text() if properties.exists() else None, sources, others))
     for f in failures:
         print("FAIL " + f)

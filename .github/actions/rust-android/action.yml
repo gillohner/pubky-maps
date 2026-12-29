@@ -1,13 +1,21 @@
 name: Rust for the Android build
 description: >-
   Rust with the Android targets, cargo-ndk and the runner's NDK, so Gradle can build the Rust core
-  (Kotlin bindings from a host build, jniLibs with cargo-ndk). The cargo build is cached.
+  (Kotlin bindings from a host build, jniLibs with cargo-ndk); with android 'false', Rust for this
+  machine only. The cargo build is cached.
 inputs:
   cache-key:
     description: Name of the cargo cache (jobs that build the same things share one)
     required: true
   save:
-    description: Whether this job saves the cargo cache ('false' to only read it; one job saves each)
+    description: >-
+      Whether this job saves the cargo cache ('false' to only read it; one job saves each). A job
+      with android 'false' never saves it: its ~/.cargo/bin has no cargo-ndk.
+    default: "true"
+  android:
+    description: >-
+      'false' for a job that only builds for this machine: no Android targets, cargo-ndk or NDK. It
+      reads the same cargo cache, whose key does not depend on the targets installed.
     default: "true"
 runs:
   using: composite
@@ -21,13 +29,16 @@ runs:
     - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: stable
-        targets: aarch64-linux-android, x86_64-linux-android
+        targets: ${{ inputs.android == 'true' && 'aarch64-linux-android, x86_64-linux-android' || '' }}
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: ${{ inputs.cache-key }}-cargo-ndk-${{ steps.cargo-ndk.outputs.version }}
         cache-bin: true
-        save-if: ${{ inputs.save }}
+        # A cache saved without cargo-ndk would keep its name, so every Android job after it would
+        # build cargo-ndk again (a key that is found is not saved again).
+        save-if: ${{ inputs.save == 'true' && inputs.android == 'true' }}
     - name: cargo-ndk and the NDK
+      if: inputs.android == 'true'
       shell: bash
       env:
         VERSION: ${{ steps.cargo-ndk.outputs.version }}

@@ -66,7 +66,7 @@ private fun PinakesCardRead.info(): PlaceCardInfo {
         lat = validPoint?.lat,
         lon = validPoint?.lon,
         description = card.description?.trim()?.ifEmpty { null },
-        image = card.image?.takeIf { it.startsWith("https://") },
+        image = card.image?.let { photoLink(it) },
         credits =
             card.credits.map {
                 PlaceCredit(

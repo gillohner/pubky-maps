@@ -23,6 +23,7 @@ import org.maplibre.compose.sources.VectorSource
 import org.maplibre.compose.sources.getBaseSource
 import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.Point
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.ui.MapColors
 
@@ -190,7 +191,7 @@ private fun OutdoorLayers(
                             id = "$OUTDOOR_LAYER_PREFIX$index-${kind.name.lowercase()}",
                             source = source,
                             sourceLayer = poiSource.sourceLayer,
-                            minZoom = OUTDOOR_MIN_ZOOM.toFloat(),
+                            minZoom = layerMinZoom(OUTDOOR_MIN_ZOOM),
                             filter = expressionOf(filter),
                             iconImage = image(painter, OutdoorPinSize),
                             sortKey = expressionOf(poiRank),

@@ -587,12 +587,20 @@ layer_switch "Vegan" false
 # badge and the forest badges; tapping the cell badge opens the Foraging forecast sheet. In Northern
 # winter (Dec–Feb) Foraging is hidden in Zürich's panel and shown in the Southern Hemisphere (Sydney),
 # so it is turned on there and the map goes back to Zürich.
+# A typed point goes to the middle of the map its Coordinates card leaves above it, or to the whole
+# map's middle when that room has not settled within 600 ms; Back leaves the map there. From
+# 47.35, 8.55 the room's middle left one recorded forest in view, beside a road shield at the top,
+# and it was not drawn (run 52063549600). foraging-view-check.py keeps two recorded forests and the
+# cell's badge inside the counted region for both. Back waits for the move: during the room's wait
+# it would cancel it and leave the map where it was.
+foraging_geo="47.3558,8.5554"
 xy=$(wait_for "Search" 10) || fail "no search bar for Foraging"
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
-adb shell input text "'geo:47.35,8.55?z=14'"
+adb shell input text "'geo:$foraging_geo?z=14'"
 adb shell input keyevent KEYCODE_ENTER
 wait_for "Coordinates" 15 > /dev/null || fail "Foraging cell geo link did not open a card"
+sleep 3  # the move: up to 600 ms for the card's room, then a flight of up to 1.2 s (slow emulator frames)
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "no search bar after Foraging coordinates"
 sleep 5
@@ -619,15 +627,17 @@ else
     adb shell input text "'geo:-33.86,151.21?z=14'"
     adb shell input keyevent KEYCODE_ENTER
     wait_for "Coordinates" 15 > /dev/null || fail "Sydney geo link did not open a card"
+    sleep 3  # the move: up to 600 ms for the card's room, then a flight of up to 1.2 s (slow emulator frames)
     adb shell input keyevent KEYCODE_BACK
     wait_for "Search" 10 > /dev/null || fail "no search bar after Sydney coordinates"
     layer_switch "Foraging" true
     xy=$(wait_for "Search" 10) || fail "no search bar returning to Zürich"
     tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open returning to Zürich"
     sleep 1
-    adb shell input text "'geo:47.35,8.55?z=14'"
+    adb shell input text "'geo:$foraging_geo?z=14'"
     adb shell input keyevent KEYCODE_ENTER
     wait_for "Coordinates" 15 > /dev/null || fail "Foraging cell geo link did not open a card on return"
+    sleep 3  # the move: up to 600 ms for the card's room, then a flight of up to 1.2 s (slow emulator frames)
     adb shell input keyevent KEYCODE_BACK
     wait_for "Search" 10 > /dev/null || fail "no search bar after returning to Zürich"
     # Typed coordinates never leave the phone: a layer that is already on asks nothing there until the
@@ -644,23 +654,41 @@ for take in 1 2 3 4 5 6; do
     [ "$((badges - before))" -ge 1 ] && break
 done
 check_alive "foraging"
-[ "$((badges - before))" -ge 1 ] || fail "no foraging badge drawn over 47.35, 8.55 (foraging.png)"
+[ "$((badges - before))" -ge 1 ] || fail "no foraging badge drawn over $foraging_geo (foraging.png)"
 forest_spots() {
     python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 \
         '#2E7D32,#29702D,#165B4A,#145243,#5F6B17,#556015' 250
 }
-forest_before=$(head -1 <<< "$(forest_spots foraging-before)") || fail "png_spots could not read foraging-before.png for forests"
-forest_badges=0
-for take in 1 2 3 4 5 6; do
-    if grep -q '"leaf_type": true' "$log"; then
+found_forests=$(forest_spots foraging-before) || fail "png_spots could not read foraging-before.png for forests"
+forest_before=$(head -1 <<< "$found_forests")
+# The 1/64° cell the fixture server answers with recorded forests (FORAGING_FOREST_CELL); the
+# shots wait for the app to have asked it, not any forest cell.
+forest_cell="47.343750,8.546875,47.359375,8.562500"
+# grep -c, not -q: it reads to the end, so pipefail never sees the first grep cut off.
+forest_asked() { grep -F "\"bbox\": \"$forest_cell\"" "$log" | grep -c '"leaf_type": true' > /dev/null; }
+wait_for_forest_badges() {
+    local take found_forests
+    forest_badges=0
+    for take in 1 2 3 4 5 6; do
+        if forest_asked; then
+            screenshot foraging-forests
+            found_forests=$(forest_spots foraging-forests) || fail "png_spots could not read foraging-forests.png"
+            forest_badges=$(head -1 <<< "$found_forests")
+            echo "foraging forest badges, take $take: $forest_badges (before: $forest_before)"
+            [ "$((forest_badges - forest_before))" -ge 1 ] && return 0
+        fi
+        sleep 2
+    done
+    forest_asked || fail "Foraging never asked Overpass for the recorded forest cell $forest_cell (the map left it?)"
+    if [ "$((forest_badges - forest_before))" -lt 1 ]; then
         screenshot foraging-forests
-        forest_badges=$(head -1 <<< "$(forest_spots foraging-forests)") || fail "png_spots could not read foraging-forests.png"
-        echo "foraging forest badges, take $take: $forest_badges (before: $forest_before)"
-        [ "$((forest_badges - forest_before))" -ge 1 ] && break
+        found_forests=$(forest_spots foraging-forests) || fail "png_spots could not read foraging-forests.png"
+        forest_badges=$(head -1 <<< "$found_forests")
+        echo "foraging forest badges, final: $forest_badges (before: $forest_before)"
     fi
-    sleep 2
-done
-[ "$((forest_badges - forest_before))" -ge 1 ] || fail "no foraging forest type badge drawn at zoom 14 (foraging-forests.png)"
+    [ "$((forest_badges - forest_before))" -ge 1 ] || fail "no foraging forest type badge drawn at zoom 14 after the forest cell's answer (foraging-forests.png)"
+}
+wait_for_forest_badges
 python3 -I -c "
 import json, sys
 asked = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]

@@ -35,6 +35,7 @@ import org.maplibre.compose.map.MapState
 import org.maplibre.compose.map.StyleLoadState
 import org.maplibre.compose.sources.VectorSource
 import org.maplibre.compose.sources.getBaseSource
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.ui.MapColors
 
 /**
@@ -197,7 +198,7 @@ private fun AddedPoiLayers(
             id = layer.id,
             source = source,
             sourceLayer = OMT_POI_LAYER,
-            minZoom = layer.minZoom.toFloat(),
+            minZoom = layerMinZoom(layer.minZoom),
             filter = expressionOf(layerFilter),
             sortKey = expressionOf(layer.sortKey),
             iconImage = image(expressionOf<StringValue>(layer.iconImage)),

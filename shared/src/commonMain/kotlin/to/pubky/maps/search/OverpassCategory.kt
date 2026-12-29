@@ -542,6 +542,7 @@ internal fun parseOverpassCategoryResult(
                 openingHours = openingHours,
                 facts = facts,
                 askedPlugs = hasCharger,
+                fromOverpass = true,
             )
     }
     val probed = roads ?: return null

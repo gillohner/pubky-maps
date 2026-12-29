@@ -20,6 +20,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.BITCOIN_CLUSTERS_LAYER_ID
@@ -29,7 +30,12 @@ import to.pubky.maps.map.BITCOIN_OSM_LAYER_ID
 import to.pubky.maps.map.BITCOIN_PLACES_LAYER_ID
 import to.pubky.maps.map.BitcoinOsmPins
 import to.pubky.maps.map.BitcoinPins
+import to.pubky.maps.map.ForagingFindPins
+import to.pubky.maps.map.ForagingForestPins
+import to.pubky.maps.map.ForagingPins
 import to.pubky.maps.map.MotorhomePins
+import to.pubky.maps.map.StreetPhotoCoverage
+import to.pubky.maps.map.TrailLines
 import to.pubky.maps.map.VeganPins
 import to.pubky.maps.map.WheelchairPins
 import to.pubky.maps.map.motorhomeBadgeLayers
@@ -37,9 +43,23 @@ import to.pubky.maps.map.veganBadgeLayers
 import to.pubky.maps.map.wheelchairBadgeLayers
 import to.pubky.maps.place.BitcoinLayer
 import to.pubky.maps.place.BitcoinPlace
+import to.pubky.maps.place.ForagingCell
+import to.pubky.maps.place.ForagingFindArea
+import to.pubky.maps.place.ForagingFindCell
+import to.pubky.maps.place.ForagingFindLayer
+import to.pubky.maps.place.ForagingForecast
+import to.pubky.maps.place.ForagingForest
+import to.pubky.maps.place.ForagingForestLayer
+import to.pubky.maps.place.ForagingLayer
+import to.pubky.maps.place.ForagingRating
+import to.pubky.maps.place.ForestType
 import to.pubky.maps.place.MotorhomeKind
 import to.pubky.maps.place.MotorhomeLayer
 import to.pubky.maps.place.MotorhomePlace
+import to.pubky.maps.place.SacScale
+import to.pubky.maps.place.StreetPhotoTiles
+import to.pubky.maps.place.TrailConditionsLayer
+import to.pubky.maps.place.TrailWay
 import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.VeganLayer
 import to.pubky.maps.place.VeganPlace
@@ -49,8 +69,9 @@ import to.pubky.maps.place.WheelchairPlace
 import java.lang.reflect.Proxy
 
 /**
- * Checks [BitcoinPins], [BitcoinOsmPins], [WheelchairPins], and [VeganPins] MapLibre layer
- * definitions via a subcomposition backed by maplibre-compose's
+ * Checks [BitcoinPins], [BitcoinOsmPins], [WheelchairPins], [VeganPins], [MotorhomePins],
+ * [ForagingPins], [ForagingForestPins], [ForagingFindPins], [TrailLines], and
+ * [StreetPhotoCoverage] MapLibre layer definitions via a subcomposition backed by maplibre-compose's
  * [org.maplibre.compose.style.MapNodeApplier] under Robolectric.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -71,13 +92,13 @@ class BitcoinPinsTest {
 
         val dotLayer = layers.requireLayer(BITCOIN_OSM_DOTS_LAYER_ID)
         assertEquals("circle", dotLayer.getString("type"))
-        assertEquals(BitcoinLayer.MIN_OSM_ZOOM, dotLayer.getDouble("minzoom"), 0.0)
-        assertEquals(BitcoinLayer.BADGE_MIN_ZOOM, dotLayer.getDouble("maxzoom"), 0.0)
+        assertLayerZoom(dotLayer.getDouble("minzoom"), BitcoinLayer.MIN_OSM_ZOOM)
+        assertLayerZoom(dotLayer.getDouble("maxzoom"), BitcoinLayer.BADGE_MIN_ZOOM, "maxzoom")
 
         val osmLayer = layers.requireLayer(BITCOIN_OSM_LAYER_ID)
         assertEquals("symbol", osmLayer.getString("type"))
         assertTrue("expected minzoom on $BITCOIN_OSM_LAYER_ID: $osmLayer", osmLayer.has("minzoom"))
-        assertEquals(BitcoinLayer.BADGE_MIN_ZOOM, osmLayer.getDouble("minzoom"), 0.0)
+        assertLayerZoom(osmLayer.getDouble("minzoom"), BitcoinLayer.BADGE_MIN_ZOOM)
     }
 
     @Test
@@ -88,11 +109,11 @@ class BitcoinPinsTest {
         assertEquals("circle", layers.requireLayer(BITCOIN_CLUSTERS_LAYER_ID).getString("type"))
         val dotLayer = layers.requireLayer(BITCOIN_DOTS_LAYER_ID)
         assertEquals("circle", dotLayer.getString("type"))
-        assertEquals(BitcoinLayer.BADGE_MIN_ZOOM, dotLayer.getDouble("maxzoom"), 0.0)
+        assertLayerZoom(dotLayer.getDouble("maxzoom"), BitcoinLayer.BADGE_MIN_ZOOM, "maxzoom")
 
         val badgeLayer = layers.requireLayer(BITCOIN_PLACES_LAYER_ID)
         assertEquals("symbol", badgeLayer.getString("type"))
-        assertEquals(BitcoinLayer.BADGE_MIN_ZOOM, badgeLayer.getDouble("minzoom"), 0.0)
+        assertLayerZoom(badgeLayer.getDouble("minzoom"), BitcoinLayer.BADGE_MIN_ZOOM)
     }
 
     @Test
@@ -106,12 +127,12 @@ class BitcoinPinsTest {
         for (layer in wheelchairBadgeLayers) {
             val dot = wheelchairLayers.requireLayer(layer.dotId)
             assertEquals("circle", dot.getString("type"))
-            assertEquals(WheelchairLayer.MIN_ZOOM, dot.getDouble("minzoom"), 0.0)
-            assertEquals(WheelchairLayer.BADGE_MIN_ZOOM, dot.getDouble("maxzoom"), 0.0)
+            assertLayerZoom(dot.getDouble("minzoom"), WheelchairLayer.MIN_ZOOM)
+            assertLayerZoom(dot.getDouble("maxzoom"), WheelchairLayer.BADGE_MIN_ZOOM, "maxzoom")
 
             val badge = wheelchairLayers.requireLayer(layer.id)
             assertEquals("symbol", badge.getString("type"))
-            assertEquals(WheelchairLayer.BADGE_MIN_ZOOM, badge.getDouble("minzoom"), 0.0)
+            assertLayerZoom(badge.getDouble("minzoom"), WheelchairLayer.BADGE_MIN_ZOOM)
         }
     }
 
@@ -125,12 +146,12 @@ class BitcoinPinsTest {
         for (layer in veganBadgeLayers) {
             val dot = veganLayers.requireLayer(layer.dotId)
             assertEquals("circle", dot.getString("type"))
-            assertEquals(VeganLayer.MIN_ZOOM, dot.getDouble("minzoom"), 0.0)
-            assertEquals(VeganLayer.BADGE_MIN_ZOOM, dot.getDouble("maxzoom"), 0.0)
+            assertLayerZoom(dot.getDouble("minzoom"), VeganLayer.MIN_ZOOM)
+            assertLayerZoom(dot.getDouble("maxzoom"), VeganLayer.BADGE_MIN_ZOOM, "maxzoom")
 
             val badge = veganLayers.requireLayer(layer.id)
             assertEquals("symbol", badge.getString("type"))
-            assertEquals(VeganLayer.BADGE_MIN_ZOOM, badge.getDouble("minzoom"), 0.0)
+            assertLayerZoom(badge.getDouble("minzoom"), VeganLayer.BADGE_MIN_ZOOM)
         }
     }
 
@@ -145,13 +166,80 @@ class BitcoinPinsTest {
         for (layer in motorhomeBadgeLayers) {
             val dot = motorhomeLayers.requireLayer(layer.dotId)
             assertEquals("circle", dot.getString("type"))
-            assertEquals(MotorhomeLayer.MIN_ZOOM, dot.getDouble("minzoom"), 0.0)
-            assertEquals(MotorhomeLayer.BADGE_MIN_ZOOM, dot.getDouble("maxzoom"), 0.0)
+            assertLayerZoom(dot.getDouble("minzoom"), MotorhomeLayer.MIN_ZOOM)
+            assertLayerZoom(dot.getDouble("maxzoom"), MotorhomeLayer.BADGE_MIN_ZOOM, "maxzoom")
 
             val badge = motorhomeLayers.requireLayer(layer.id)
             assertEquals("symbol", badge.getString("type"))
-            assertEquals(MotorhomeLayer.BADGE_MIN_ZOOM, badge.getDouble("minzoom"), 0.0)
+            assertLayerZoom(badge.getDouble("minzoom"), MotorhomeLayer.BADGE_MIN_ZOOM)
         }
+    }
+
+    @Test
+    fun foragingLayersAcceptSettledReachesZooms() {
+        val forests =
+            listOf(ForagingForest(OsmId(OsmType.Way, 978246195), 47.349, 8.555, "Sihlwald", ForestType.Broadleaved))
+        val forecasts =
+            listOf(ForagingForecast(ForagingCell(473, 85), 72, ForagingRating.Good, 20.0, 8.0, 14.0, 9.0, emptyList(), 0L))
+        val finds = listOf(ForagingFindArea(ForagingFindCell(4735, 855), 1))
+        val layers =
+            composeLayerMap(waitForNonEmpty = true) {
+                ForagingForestPins(forests = forests, under = null, onSelect = {})
+                ForagingPins(forecasts = forecasts, under = null, onSelect = {})
+                ForagingFindPins(finds = finds, under = null, onSelect = {})
+            }
+        for (type in ForestType.entries) {
+            val layer = layers.requireLayer("pubky-foraging-forest-${type.name.lowercase()}")
+            assertEquals("symbol", layer.getString("type"))
+            assertLayerZoom(layer.getDouble("minzoom"), ForagingForestLayer.MIN_ZOOM)
+        }
+        for (rating in ForagingRating.entries) {
+            assertLayerZoom(
+                layers.requireLayer("pubky-foraging-heat-${rating.name.lowercase()}").getDouble("minzoom"),
+                ForagingLayer.MIN_ZOOM,
+            )
+            assertLayerZoom(
+                layers.requireLayer("pubky-foraging-badge-${rating.name.lowercase()}").getDouble("minzoom"),
+                ForagingLayer.MIN_ZOOM,
+            )
+        }
+        assertLayerZoom(layers.requireLayer("pubky-foraging-find-cells").getDouble("minzoom"), ForagingFindLayer.MIN_ZOOM)
+        assertLayerZoom(layers.requireLayer("pubky-foraging-find-badges").getDouble("minzoom"), ForagingFindLayer.MIN_ZOOM)
+    }
+
+    @Test
+    fun trailAndStreetPhotoLayersAcceptSettledReachesZooms() {
+        val trails =
+            listOf(TrailWay(OsmId(OsmType.Way, 10), listOf(GeoPoint(47.35, 8.55), GeoPoint(47.351, 8.551)), "Trail", SacScale.Hiking))
+        val layers =
+            composeLayerMap(waitForNonEmpty = true) {
+                TrailLines(trails = trails, under = null, onSelect = { _, _ -> })
+                StreetPhotoCoverage(
+                    tiles = StreetPhotoTiles("https://panoramax.example/{z}/{x}/{y}.mvt", 15, "panoramax.example"),
+                    overlayAnchor = null,
+                )
+            }
+        for (tier in listOf("easy", "mountain", "alpine")) {
+            assertLayerZoom(layers.requireLayer("pubky-trail-$tier-casing").getDouble("minzoom"), TrailConditionsLayer.MIN_ZOOM)
+            assertLayerZoom(layers.requireLayer("pubky-trail-$tier").getDouble("minzoom"), TrailConditionsLayer.MIN_ZOOM)
+        }
+        val grid = layers.requireLayer("street-photos-grid")
+        assertLayerZoom(grid.getDouble("minzoom"), 3.0)
+        assertLayerZoom(grid.getDouble("maxzoom"), 7.0, "maxzoom")
+        assertLayerZoom(layers.requireLayer("street-photos-sequences").getDouble("minzoom"), 7.0)
+        assertLayerZoom(layers.requireLayer("street-photos-panoramas").getDouble("minzoom"), 16.0)
+        assertLayerZoom(layers.requireLayer("street-photos-pictures").getDouble("minzoom"), 16.0)
+    }
+
+    private fun assertLayerZoom(
+        actual: Double,
+        limit: Double,
+        name: String = "minzoom",
+    ) {
+        val settled = limit - 5e-9
+        assertTrue("expected $name=$actual < $limit", actual < limit)
+        assertTrue("expected settled zoom $settled >= $name=$actual (MapLibre hides layer when minzoom=$limit)", settled >= actual)
+        assertTrue("expected $name=$actual close to $limit", actual > limit - 1e-4)
     }
 
     @Test

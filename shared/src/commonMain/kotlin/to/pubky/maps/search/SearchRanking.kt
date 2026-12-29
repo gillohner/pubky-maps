@@ -5,6 +5,7 @@ import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.fuel.OsmFuelCandidate
 import to.pubky.maps.fuel.availableFuelGrades
+import to.pubky.maps.fuel.cheapestEuroPriceForSort
 import to.pubky.maps.fuel.matchFuelStations
 import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
@@ -96,6 +97,12 @@ data class SearchResult(
     val chargerStatus: LiveChargerStatus? = null,
     /** True once a loaded live charger feed was evaluated 1-to-1 against this row in search. */
     val chargerStatusResolved: Boolean = false,
+    /**
+     * True when the row's place, or the place merged into it, comes from the map's own data (a
+     * downloaded region or offline area, the kept map tiles, a mark of the base map), or the row was
+     * given an offline map's kept details ([withFacts]): the results credit the map for it.
+     */
+    val fromMapData: Boolean = false,
 ) {
     /** True when people referenced the place on Pubky (Pinakes knows it). */
     val onPubky: Boolean get() = pinakesRank != null
@@ -391,9 +398,7 @@ object SearchRanking {
                     val comparator =
                         if (filters.cheapestFuel && activeGrade != null) {
                             compareBy<Pair<SearchResult, Boolean>> {
-                                it.first.fuelPrices
-                                    ?.bestPriceFor(activeGrade)
-                                    ?.price ?: Double.POSITIVE_INFINITY
+                                it.first.fuelPrices.cheapestEuroPriceForSort(activeGrade)
                             }.thenByDescending { it.second }
                                 .thenByDescending { it.first.score }
                                 .thenBy { it.first.place.title }
@@ -541,7 +546,7 @@ object SearchRanking {
                     val linearComparator =
                         if (filters.cheapestFuel && activeGrade != null) {
                             compareBy<SearchResult> {
-                                it.fuelPrices?.bestPriceFor(activeGrade)?.price ?: Double.POSITIVE_INFINITY
+                                it.fuelPrices.cheapestEuroPriceForSort(activeGrade)
                             }.thenByDescending { it.score }
                                 .thenBy { it.place.title }
                         } else {
@@ -832,6 +837,7 @@ object SearchRanking {
                         openingHours = prev.openingHours ?: place.openingHours,
                         facts = if (place.facts.isEmpty()) prev.facts else place.facts + prev.facts,
                         askedPlugs = prev.askedPlugs || place.askedPlugs,
+                        fromOverpass = prev.fromOverpass && place.fromOverpass,
                     )
                 }
         }
@@ -856,6 +862,7 @@ object SearchRanking {
                             ),
                         openingHours = base.openingHours ?: extra.openingHours ?: details?.openingHours,
                         osmDetails = details,
+                        fromMapData = !extra.fromOverpass,
                     )
                 } else {
                     base
@@ -974,6 +981,7 @@ object SearchRanking {
             openingHours = place.openingHours ?: details?.openingHours,
             otherWords = place.otherWords,
             osmDetails = details,
+            fromMapData = !place.fromOverpass,
         )
     }
 
@@ -1026,6 +1034,7 @@ object SearchRanking {
             openingHours = place.openingHours ?: details?.openingHours,
             otherWords = place.otherWords,
             osmDetails = details,
+            fromMapData = !place.fromOverpass,
         )
     }
 
@@ -1452,6 +1461,12 @@ private val FOLDS: Map<Char, String> =
         put('ł', "l")
     }
 
+/**
+ * This row with the OSM tags, opening hours and plug columns the offline maps (downloaded regions,
+ * offline areas) keep for its element ([KeptOpeningHours]). A row given any of them is marked
+ * [SearchResult.fromMapData], so the results credit the map for it, as when [SearchRanking.merge]
+ * joins an offline map's place.
+ */
 internal fun SearchResult.withFacts(
     keptFacts: Map<OsmId, Map<String, String>> = emptyMap(),
     keptHours: Map<OsmId, String> = emptyMap(),
@@ -1466,8 +1481,11 @@ internal fun SearchResult.withFacts(
             else -> extra + place.facts
         }
     val details = if (merged.isEmpty()) osmDetails else OsmDetails.from(merged)
-    val hour = openingHours ?: details?.openingHours ?: osm?.let(keptHours::get)
+    val keptHour = osm?.let(keptHours::get)
+    val hour = openingHours ?: details?.openingHours ?: keptHour
     val askedPlugs = place.askedPlugs || (osm != null && osm in keptAskedPlugs)
+    val usesKeptHour = openingHours == null && details?.openingHours == null && keptHour != null
+    val usesKept = merged != place.facts || usesKeptHour || askedPlugs != place.askedPlugs
     val category =
         if (place.source == PlaceSource.Coordinates) {
             place.category
@@ -1483,7 +1501,7 @@ internal fun SearchResult.withFacts(
     return if (nextPlace === place && hour == openingHours && details == osmDetails) {
         this
     } else {
-        copy(place = nextPlace, openingHours = hour, osmDetails = details)
+        copy(place = nextPlace, openingHours = hour, osmDetails = details, fromMapData = fromMapData || usesKept)
     }
 }
 

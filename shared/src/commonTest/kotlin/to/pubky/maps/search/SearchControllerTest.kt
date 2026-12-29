@@ -751,6 +751,23 @@ class SearchControllerTest {
         }
 
     @Test
+    fun aPhotonRowShowingKeptHoursIsMarkedAsMapData() =
+        runTest {
+            val photon = Fixtures.photon("kunsthaus")
+            val withHours = photon.mapNotNull { it.osm }.first()
+            keptHours = mapOf(withHours to "Tu-Su 10:00-18:00")
+            val c = controller()
+            c.onQueryChange("kunsthaus", area)
+            advanceUntilIdle()
+            val results = c.state.value.results
+            val row = results.single { it.place.osm == withHours }
+            assertEquals("Tu-Su 10:00-18:00", row.openingHours)
+            // The results credit the offline maps for it (searchCredits), and Photon alone for the others.
+            assertTrue(row.fromMapData)
+            assertTrue(results.filter { it.place.osm != withHours }.none { it.fromMapData })
+        }
+
+    @Test
     fun unreadableKeptHoursLeaveTheRowsWithout() =
         runTest {
             keptHoursFail = true

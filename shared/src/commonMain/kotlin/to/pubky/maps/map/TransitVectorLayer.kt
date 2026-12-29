@@ -38,7 +38,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import org.maplibre.compose.expressions.ast.Expression
+import org.maplibre.compose.expressions.dsl.and
 import org.maplibre.compose.expressions.dsl.asNumber
+import org.maplibre.compose.expressions.dsl.asString
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.eq
 import org.maplibre.compose.expressions.dsl.feature
@@ -46,6 +48,7 @@ import org.maplibre.compose.expressions.dsl.format
 import org.maplibre.compose.expressions.dsl.image
 import org.maplibre.compose.expressions.dsl.interpolate
 import org.maplibre.compose.expressions.dsl.linear
+import org.maplibre.compose.expressions.dsl.neq
 import org.maplibre.compose.expressions.dsl.span
 import org.maplibre.compose.expressions.dsl.textOffset
 import org.maplibre.compose.expressions.dsl.zoom
@@ -54,6 +57,7 @@ import org.maplibre.compose.expressions.value.ColorValue
 import org.maplibre.compose.expressions.value.FormattedValue
 import org.maplibre.compose.expressions.value.LineCap
 import org.maplibre.compose.expressions.value.LineJoin
+import org.maplibre.compose.expressions.value.NumberValue
 import org.maplibre.compose.expressions.value.StringValue
 import org.maplibre.compose.expressions.value.SymbolAnchor
 import org.maplibre.compose.expressions.value.SymbolPlacement
@@ -84,6 +88,7 @@ import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -106,6 +111,7 @@ import to.pubky.maps.routing.parseRgbHexColor
 import to.pubky.maps.routing.toHexRgb
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import to.pubky.maps.ui.FERRY_GLYPH
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.TRAIN_GLYPH
 import to.pubky.maps.ui.TRAM_GLYPH
@@ -120,6 +126,7 @@ const val TRANSIT_VECTOR_CASING_ID = "${TRANSIT_VECTOR_PREFIX}casing"
 const val TRANSIT_VECTOR_LINES_ID = "${TRANSIT_VECTOR_PREFIX}lines"
 const val TRANSIT_VECTOR_REF_LABELS_ID = "${TRANSIT_VECTOR_PREFIX}ref-labels"
 const val TRANSIT_VECTOR_STOPS_1_ID = "${TRANSIT_VECTOR_PREFIX}stops-1"
+const val TRANSIT_VECTOR_STOPS_FERRY_ID = "${TRANSIT_VECTOR_PREFIX}stops-ferry"
 const val TRANSIT_VECTOR_STOPS_2_ID = "${TRANSIT_VECTOR_PREFIX}stops-2"
 const val TRANSIT_VECTOR_STOPS_3_ID = "${TRANSIT_VECTOR_PREFIX}stops-3"
 const val TRANSIT_VECTOR_SELECTED_CASING_ID = "${TRANSIT_VECTOR_PREFIX}selected-casing"
@@ -141,6 +148,7 @@ internal data class TransitLayerIds(
     val lines: String = "${prefix}lines",
     val refLabels: String = "${prefix}ref-labels",
     val stops1: String = "${prefix}stops-1",
+    val stopsFerry: String = "${prefix}stops-ferry",
     val stops2: String = "${prefix}stops-2",
     val stops3: String = "${prefix}stops-3",
     val selectedCasing: String = "${prefix}selected-casing",
@@ -321,6 +329,8 @@ private fun transitLineColorExpr(dark: Boolean): JsonArray {
                 "match",
                 expr("get", "mode"),
                 "train",
+                transitModeFallbackHex(TransitLegMode.Rail, dark),
+                "rail",
                 transitModeFallbackHex(TransitLegMode.Rail, dark),
                 "light_rail",
                 transitModeFallbackHex(TransitLegMode.RegionalRail, dark),
@@ -647,9 +657,11 @@ internal class TransitLayerStyle(
     val railFilter: Expression<BooleanValue>,
     val refLabelFilter: Expression<BooleanValue>,
     val refLabelTextField: Expression<FormattedValue>,
+    val refLabelSortKey: Expression<NumberValue<Number>>,
     val hasFont: Boolean,
     val fontStack: List<String>,
     val stationPainter: androidx.compose.ui.graphics.painter.Painter,
+    val ferryPainter: androidx.compose.ui.graphics.painter.Painter,
     val tramPainter: androidx.compose.ui.graphics.painter.Painter,
     val busDotPainter: androidx.compose.ui.graphics.painter.Painter,
     val stopNameColor: Color,
@@ -716,6 +728,19 @@ internal fun rememberTransitLayerStyle(
                 circleGlyphBadge("TransitStation", MapColors.TransitLayer, Color.White, TRAIN_GLYPH, size = StationBadgeSize.width)
             },
         )
+    val ferryPainter =
+        rememberVectorPainter(
+            remember {
+                circleGlyphBadge(
+                    "TransitFerryStop",
+                    MapColors.TransitFerry,
+                    Color.White,
+                    FERRY_GLYPH,
+                    size = StationBadgeSize.width,
+                    glyphScale = 0.64f,
+                )
+            },
+        )
     val tramPainter =
         rememberVectorPainter(
             remember {
@@ -742,6 +767,7 @@ internal fun rememberTransitLayerStyle(
         remember(hasFont) {
             format(span(if (hasFont) refLabelText else const("")))
         }
+    val refLabelSortKey = remember { expressionOf<NumberValue<Number>>(refLabelSortKeyExpr()) }
     val stationTextField = remember(hasFont) { stopNameTextField(STATION_NAME_MIN_ZOOM, hasFont) }
     val tramTextField = remember(hasFont) { stopNameTextField(TRAM_NAME_MIN_ZOOM, hasFont) }
     val busTextField = remember(hasFont) { stopNameTextField(BUS_NAME_MIN_ZOOM, hasFont) }
@@ -754,9 +780,11 @@ internal fun rememberTransitLayerStyle(
         railFilter = railFilter,
         refLabelFilter = refLabelFilter,
         refLabelTextField = refLabelTextField,
+        refLabelSortKey = refLabelSortKey,
         hasFont = hasFont,
         fontStack = fontStack,
         stationPainter = stationPainter,
+        ferryPainter = ferryPainter,
         tramPainter = tramPainter,
         busDotPainter = busDotPainter,
         stopNameColor = stopNameColor,
@@ -802,13 +830,13 @@ fun TransitVectorMapLayers(
             overlayAnchor = overlayAnchor,
             stopsAnchor = stopsAnchor,
             style = style,
-            railMinZoom = 6f,
-            ferryMinZoom = 6f,
-            busMinZoom = 13f,
-            refLabelsMinZoom = 12f,
-            stops1MinZoom = 10f,
-            stops2MinZoom = 12f,
-            stops3MinZoom = 13f,
+            railMinZoom = layerMinZoom(6),
+            ferryMinZoom = layerMinZoom(6),
+            busMinZoom = layerMinZoom(13),
+            refLabelsMinZoom = layerMinZoom(12),
+            stops1MinZoom = layerMinZoom(10),
+            stops2MinZoom = layerMinZoom(12),
+            stops3MinZoom = layerMinZoom(13),
             onSelectStop = onSelectStop,
         )
     }
@@ -913,6 +941,7 @@ internal fun TransitCorridorAndStopLayers(
             sourceLayer = routesSourceLayer,
             minZoom = refLabelsMinZoom,
             filter = style.refLabelFilter,
+            sortKey = style.refLabelSortKey,
             textField = style.refLabelTextField,
             textFont = const(style.fontStack),
             textColor = const(if (style.darkOrSatellite) Color.White else MapColors.TransitBadgeDarkText),
@@ -936,12 +965,13 @@ internal fun TransitCorridorAndStopLayers(
                 ClickResult.Pass
             }
         }
+        val notFerry = feature["mode"].asString(const("")) neq const("ferry")
         TransitStopSymbol(
             id = ids.stops3,
             source = stopsSource,
             sourceLayer = stopsSourceLayer,
             minZoom = stops3MinZoom,
-            filter = feature["rank"].asNumber() eq const(3),
+            filter = (feature["rank"].asNumber() eq const(3)) and notFerry,
             iconImage = image(style.busDotPainter, BusDotSize),
             textField = style.busTextField,
             textFont = const(style.fontStack),
@@ -958,7 +988,7 @@ internal fun TransitCorridorAndStopLayers(
             source = stopsSource,
             sourceLayer = stopsSourceLayer,
             minZoom = stops2MinZoom,
-            filter = feature["rank"].asNumber() eq const(2),
+            filter = (feature["rank"].asNumber() eq const(2)) and notFerry,
             iconImage = image(style.tramPainter, TramBadgeSize),
             textField = style.tramTextField,
             textFont = const(style.fontStack),
@@ -971,11 +1001,28 @@ internal fun TransitCorridorAndStopLayers(
             onClick = stopClick,
         )
         TransitStopSymbol(
+            id = ids.stopsFerry,
+            source = stopsSource,
+            sourceLayer = stopsSourceLayer,
+            minZoom = stops1MinZoom,
+            filter = feature["mode"].asString() eq const("ferry"),
+            iconImage = image(style.ferryPainter, StationBadgeSize),
+            textField = style.stationTextField,
+            textFont = const(style.fontStack),
+            textSize = const(12.sp),
+            textColor = const(style.stopNameColor),
+            textHaloColor = const(style.stopHaloColor),
+            textHaloWidth = const(style.stopHaloWidth),
+            textAnchor = const(SymbolAnchor.Left),
+            textOffset = textOffset(0.9.em, 0.em),
+            onClick = stopClick,
+        )
+        TransitStopSymbol(
             id = ids.stops1,
             source = stopsSource,
             sourceLayer = stopsSourceLayer,
             minZoom = stops1MinZoom,
-            filter = feature["rank"].asNumber() eq const(1),
+            filter = (feature["rank"].asNumber() eq const(1)) and notFerry,
             iconImage = image(style.stationPainter, StationBadgeSize),
             textField = style.stationTextField,
             textFont = const(style.fontStack),
@@ -1072,6 +1119,7 @@ private fun TransitRefSymbol(
     sourceLayer: String,
     minZoom: Float,
     filter: Expression<BooleanValue>,
+    sortKey: Expression<NumberValue<Number>>,
     textField: Expression<FormattedValue>,
     textFont: Expression<org.maplibre.compose.expressions.value.ListValue<StringValue>>,
     textColor: Expression<ColorValue>,
@@ -1086,6 +1134,7 @@ private fun TransitRefSymbol(
                 sourceLayer = sourceLayer,
                 minZoom = minZoom,
                 filter = filter,
+                sortKey = sortKey,
                 textField = textField,
                 textFont = textFont,
                 textSize = size,
@@ -1106,6 +1155,7 @@ private fun TransitRefSymbol(
                 source = source,
                 minZoom = minZoom,
                 filter = filter,
+                sortKey = sortKey,
                 textField = textField,
                 textFont = textFont,
                 textSize = size,
@@ -1299,6 +1349,65 @@ private fun TransitAnchor(
     }
 }
 
+internal fun isNightBusRef(ref: String?): Boolean {
+    val trimmed = ref?.trim() ?: return false
+    if (trimmed.length < 2) return false
+    if (trimmed[0] != 'N' && trimmed[0] != 'n') return false
+    return trimmed
+        .substring(1)
+        .trimStart()
+        .firstOrNull()
+        ?.isDigit() == true
+}
+
+/**
+ * Orders corridor line labels so rail, subway, light rail, ferry and tram lines win placement over
+ * buses on shared corridors, and day buses place before night buses (`N` + digit).
+ */
+internal fun refLabelSortKeyExpr(): JsonArray {
+    val ref = expr("coalesce", expr("to-string", expr("get", "ref")), "")
+    val upRef = expr("upcase", ref)
+    val isNightBus =
+        expr(
+            "all",
+            expr(">=", expr("length", upRef), 2),
+            expr("==", expr("slice", upRef, 0, 1), "N"),
+            expr(
+                "any",
+                expr("in", expr("slice", upRef, 1, 2), "0123456789"),
+                expr(
+                    "all",
+                    expr(">=", expr("length", upRef), 3),
+                    expr("==", expr("slice", upRef, 1, 2), " "),
+                    expr("in", expr("slice", upRef, 2, 3), "0123456789"),
+                ),
+            ),
+        )
+    return expr(
+        "match",
+        expr("get", "mode"),
+        "train",
+        0,
+        "rail",
+        0,
+        "subway",
+        1,
+        "light_rail",
+        2,
+        "monorail",
+        2,
+        "ferry",
+        3,
+        "tram",
+        4,
+        "trolleybus",
+        expr("case", isNightBus, 6, 5),
+        "bus",
+        expr("case", isNightBus, 6, 5),
+        7,
+    )
+}
+
 internal fun stopNameTextFieldExpr(minLabelZoom: Int): JsonArray =
     expr(
         "step",
@@ -1324,9 +1433,11 @@ internal suspend fun MapState.transitStopAt(offset: DpOffset): PlaceRef? {
     val stopLayers =
         setOf(
             TRANSIT_VECTOR_IDS.stops1,
+            TRANSIT_VECTOR_IDS.stopsFerry,
             TRANSIT_VECTOR_IDS.stops2,
             TRANSIT_VECTOR_IDS.stops3,
             TRANSIT_OVERPASS_IDS.stops1,
+            TRANSIT_OVERPASS_IDS.stopsFerry,
             TRANSIT_OVERPASS_IDS.stops2,
             TRANSIT_OVERPASS_IDS.stops3,
         ).filter { id -> style.layers.any { it.id == id } }
