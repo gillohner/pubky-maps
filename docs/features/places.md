@@ -239,7 +239,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     at first (**Show all N reviews** opens the rest in place), each showing reviewer name (or
     "Anonymous"), date, 5-star rating, review text, attached photos (auto-loading thumbnails
     only from `files.mangrove.reviews`; images on other HTTPS hosts show a **Load photo** tile with
-    their host name and load only when tapped), **Read on Mangrove** as a text button and
+    their host name and load only when tapped; all review photos refuse HTTP redirects to another
+    host), **Read on Mangrove** as a text button and
     clickable licence credits (such as CC BY 4.0 or CC BY-SA 4.0). Only publicly known places
     (OpenStreetMap places, Photon results, Pinakes places, Overture places with a stored
     `place.uri`, and web links with a Pinakes card) ask Mangrove; dropped pins, typed coordinates,
@@ -370,7 +371,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`: per-country official fuel prices, station matching, and freshness checks.
 - `place/FollowedPlaces.kt`: bounded direct homeserver fallback for followed users' public Tags and Posts.
 - `place/Wikipedia.kt`: Wikipedia introductions and Wikivoyage travel guides in the phone's language (else English).
-- `place/MangroveReviews.kt`: read-only open reviews from Mangrove (`mangrove.reviews`).
+- `place/MangroveReviews.kt`, `net/ImageLoading.kt`: read-only open reviews from Mangrove (`mangrove.reviews`) and same-origin redirect enforcement for review photos.
 - `ui/MapSheet.kt`, `ui/SheetStops.kt`: the sheet, its stops and its rules; `ui/SidePanel.kt`: the
   panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.
