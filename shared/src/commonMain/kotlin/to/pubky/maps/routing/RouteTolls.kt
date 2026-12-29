@@ -307,7 +307,7 @@ private fun shouldMergeTollSpans(
     return true
 }
 
-/** Splits [start]..[end] into overlapping sub-ranges within [maxPoints] and [maxMeters], skipping single segments past [maxMeters]. */
+/** Splits [start]..[end] into overlapping sub-ranges within [maxPoints] and [maxMeters]. */
 internal fun splitTraceRange(
     points: List<GeoPoint>,
     start: Int,
@@ -315,7 +315,6 @@ internal fun splitTraceRange(
     maxPoints: Int = MAX_TRACE_POINTS,
     maxMeters: Double = MAX_TRACE_METERS,
 ): List<IntRange> {
-    if (maxPoints < 2 || maxMeters <= 0.0 || points.size < 2) return emptyList()
     val s = start.coerceIn(0, points.lastIndex)
     val e = end.coerceIn(s, points.lastIndex)
     if (e <= s) return emptyList()
@@ -324,14 +323,6 @@ internal fun splitTraceRange(
     var accMeters = 0.0
     for (i in (s + 1)..e) {
         val segMeters = metersBetween(points[i - 1], points[i])
-        if (!segMeters.isFinite() || segMeters > maxMeters) {
-            if (chunkStart < i - 1) {
-                out += chunkStart..(i - 1)
-            }
-            chunkStart = i
-            accMeters = 0.0
-            continue
-        }
         val tooManyPoints = (i - chunkStart + 1) >= maxPoints
         val tooFar = i > chunkStart + 1 && (accMeters + segMeters) > maxMeters
         if (tooFar) {
