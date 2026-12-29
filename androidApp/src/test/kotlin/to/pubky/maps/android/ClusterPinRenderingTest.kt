@@ -42,6 +42,8 @@ import to.pubky.maps.map.ClusterLayerKind
 import to.pubky.maps.map.ClusterPinPainter
 import to.pubky.maps.map.cappedClusterFontScale
 import to.pubky.maps.map.clusterPillSize
+import to.pubky.maps.map.measureClusterCount
+import to.pubky.maps.map.rememberClusterTextMeasurer
 import to.pubky.maps.map.renderClusterBitmap
 import java.util.concurrent.Executors
 import kotlin.coroutines.CoroutineContext
@@ -257,5 +259,38 @@ class ClusterPinRenderingTest {
         for (kind in ClusterLayerKind.entries) {
             assertNotSame(kind.createGlyphPath(), kind.createGlyphPath())
         }
+    }
+
+    @Test
+    fun clusterCountMeasurementsDoNotShareParagraphAcrossColorsOrCache() {
+        lateinit var cachedMeasurer: TextMeasurer
+        lateinit var clusterMeasurer: TextMeasurer
+        val density = Density(density = 2f, fontScale = 1f)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides density) {
+                cachedMeasurer = rememberTextMeasurer()
+                clusterMeasurer = rememberClusterTextMeasurer()
+            }
+        }
+        compose.waitForIdle()
+
+        val pubkyStyle =
+            with(density) {
+                TextStyle(
+                    color = ClusterLayerKind.PubkyPlaces.foregroundColor,
+                    fontSize = 12f.dp.toSp(),
+                    fontWeight = FontWeight.Bold,
+                    textDirection = TextDirection.Ltr,
+                )
+            }
+        val bitcoinStyle = pubkyStyle.copy(color = ClusterLayerKind.Bitcoin.foregroundColor)
+
+        val first = measureClusterCount(cachedMeasurer, "14", pubkyStyle, density, LayoutDirection.Ltr)
+        val second = measureClusterCount(cachedMeasurer, "14", bitcoinStyle, density, LayoutDirection.Ltr)
+        assertNotSame(first.multiParagraph, second.multiParagraph)
+
+        val uncachedFirst = clusterMeasurer.measure("14", pubkyStyle, density = density, layoutDirection = LayoutDirection.Ltr)
+        val uncachedSecond = clusterMeasurer.measure("14", bitcoinStyle, density = density, layoutDirection = LayoutDirection.Ltr)
+        assertNotSame(uncachedFirst.multiParagraph, uncachedSecond.multiParagraph)
     }
 }

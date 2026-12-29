@@ -325,7 +325,7 @@ class ClusterPinPainter(
 internal fun ClusterImageResolverEffect(mapState: MapState) {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
-    val textMeasurer = rememberTextMeasurer()
+    val textMeasurer = rememberClusterTextMeasurer()
     val cache = remember(density, layoutDirection) { ClusterImageCache<ResolvedStyleImage>() }
     val resolver =
         remember(density, layoutDirection, textMeasurer, cache) {
@@ -434,9 +434,10 @@ private suspend fun <T> measureAndPaintCluster(
         }
     val measured =
         withContext(measureDispatcher) {
-            textMeasurer.measure(
-                countLabel,
-                style,
+            measureClusterCount(
+                textMeasurer = textMeasurer,
+                countLabel = countLabel,
+                style = style,
                 density = renderDensity,
                 layoutDirection = layoutDirection,
             )
@@ -469,6 +470,26 @@ private suspend fun <T> measureAndPaintCluster(
         transform(bitmap)
     }
 }
+
+/** Creates a cluster [TextMeasurer] whose layout cache is disabled so each badge owns its paragraph. */
+@Composable
+fun rememberClusterTextMeasurer(): TextMeasurer = rememberTextMeasurer(cacheSize = 0)
+
+/** Measures a cluster count label without sharing cached paragraphs across badge colours. */
+fun measureClusterCount(
+    textMeasurer: TextMeasurer,
+    countLabel: String,
+    style: TextStyle,
+    density: Density,
+    layoutDirection: LayoutDirection,
+): TextLayoutResult =
+    textMeasurer.measure(
+        countLabel,
+        style,
+        skipCache = true,
+        density = density,
+        layoutDirection = layoutDirection,
+    )
 
 /** Animates the camera to expand [tap] so the grouped places open up. */
 @Composable
