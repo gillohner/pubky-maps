@@ -666,9 +666,17 @@ fun AlongRouteSearchLifecycleEffect(
         if (previousRoute != null && guidedRoute != null && guidedRoute != previousRoute && currentSearch.showingResults) {
             val currentOpen = latestOpen ?: return@LaunchedEffect
             when {
-                currentSearch.activeTile != null -> alongController.pickTile(currentSearch.activeTile, currentOpen)
-                currentSearch.query.isNotBlank() -> alongController.searchText(currentSearch.query, currentOpen)
-                else -> alongController.close()
+                currentSearch.activeTile != null -> {
+                    alongController.pickTile(currentSearch.activeTile, currentOpen, preserveFuelFilter = true)
+                }
+
+                currentSearch.query.isNotBlank() -> {
+                    alongController.searchText(currentSearch.query, currentOpen, preserveFuelFilter = true)
+                }
+
+                else -> {
+                    alongController.close()
+                }
             }
         }
     }

@@ -393,7 +393,8 @@ planning fades out under them; when it ends they slide out again and route plann
   row stay hidden so nothing overlaps on landscape phones or at large fonts; while results are
   shown, prior search and category pins on the map hide, panning offers **Re-centre** to frame the
   results again (when pins are present), a reroute or **Route again** re-runs the open search on
-  the new route, and arriving closes the search so the arrival banner and **End** appear.
+  the new route (keeping **Cheapest** and the chosen fuel grade), and arriving closes the search so
+  the arrival banner and **End** appear.
 - Tapping **Add stop** on a searched station or on a place tapped on the map inserts it as the next
 >>>>>>> 65040425 (feat(guidance): show along-route stops as map pins above low sheet)
   stop, rebuilds the route from your position, and speaks a confirmation.

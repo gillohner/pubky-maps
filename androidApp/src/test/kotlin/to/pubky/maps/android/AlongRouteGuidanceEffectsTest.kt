@@ -28,6 +28,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import to.pubky.maps.fuel.FuelCountriesAnswer
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelPriceLookup
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -127,6 +135,7 @@ class AlongRouteGuidanceEffectsTest {
                 onFocusPlace = { _ -> },
             )
         }
+        compose.waitForIdle()
         compose.waitUntil(5_000) { startedBounds == 1 }
 
         // Detours arrive mid-flight for the same URI set: must not cancel the active move.
@@ -141,6 +150,7 @@ class AlongRouteGuidanceEffectsTest {
         assertEquals(0, cancelledBounds)
 
         compose.runOnIdle { firstMoveGate.complete(Unit) }
+        compose.waitForIdle()
         compose.waitUntil(5_000) { completedBounds == 1 }
 
         // Start a second move (Back from picked station) and inject a new station mid-flight: must restart and frame the new station.
@@ -152,6 +162,7 @@ class AlongRouteGuidanceEffectsTest {
         compose.runOnIdle {
             stateHolder.value = stateHolder.value.copy(selectedUri = null)
         }
+        compose.waitForIdle()
         compose.waitUntil(5_000) { startedBounds == 2 }
 
         compose.runOnIdle {
@@ -165,8 +176,10 @@ class AlongRouteGuidanceEffectsTest {
                         ),
                 )
         }
+        compose.waitForIdle()
         compose.waitUntil(5_000) { startedBounds == 3 && cancelledBounds == 1 }
         compose.runOnIdle { firstMoveGate.complete(Unit) }
+        compose.waitForIdle()
         compose.waitUntil(5_000) { completedBounds == 2 }
         assertTrue("expected fitted box to include station 3 at 45.55: $lastFittedBox", lastFittedBox!!.north >= 45.55)
     }
@@ -438,10 +451,12 @@ class AlongRouteGuidanceEffectsTest {
                 onFocusPlace = { focus -> updates += focus },
             )
         }
+        compose.waitForIdle()
         compose.waitUntil(5_000) { updates.size == 1 }
         assertEquals(136.dp, updates.last().top)
 
         compose.runOnIdle { viewportSize.value = DpSize(580.dp, 360.dp) }
+        compose.waitForIdle()
         compose.waitUntil(5_000) { updates.size == 2 }
         val compactPad = updates.last()
         assertTrue(
@@ -450,6 +465,7 @@ class AlongRouteGuidanceEffectsTest {
         )
 
         compose.runOnIdle { viewportSize.value = DpSize(915.dp, 412.dp) }
+        compose.waitForIdle()
         compose.waitUntil(5_000) { updates.size == 3 }
         val widePad = updates.last()
         assertTrue(widePad.left > 300.dp)
@@ -508,13 +524,215 @@ class AlongRouteGuidanceEffectsTest {
                 ) {}
             }
         }
+        compose.waitForIdle()
         compose.waitUntil(5_000) { boundsCalls == 1 }
         compose.onNodeWithContentDescription("Re-centre").assertDoesNotExist()
 
         compose.runOnIdle { following = false }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Re-centre").assertIsDisplayed().performClick()
+        compose.waitForIdle()
         compose.waitUntil(5_000) { boundsCalls == 2 }
         assertTrue(following)
+    }
+
+    @Test
+    fun rerouteWithOpenFuelTileKeepsCheapestAndChosenFuelGrade() {
+        val origin = GeoPoint(47.3700, 8.5400)
+        val rerouteOrigin = GeoPoint(47.3710, 8.5450)
+        val dest = GeoPoint(47.3800, 8.5400)
+        val routeA = Route(points = listOf(origin, dest), meters = 1100.0, seconds = 120.0, steps = emptyList())
+        val routeB = Route(points = listOf(rerouteOrigin, dest), meters = 1400.0, seconds = 150.0, steps = emptyList())
+        var returnRouteB = false
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+
+                override suspend fun overpassCorridor(
+                    category: SearchCategory,
+                    bands: List<CorridorBand>,
+                    box: GeoBox,
+                    centre: GeoPoint,
+                ) = SourceAnswer.Answered(
+                    listOf(
+                        OfflinePlace(
+                            osm = OsmId(OsmType.Node, 101),
+                            name = "Near Station",
+                            point = GeoPoint(47.3730, 8.5405),
+                            category = "Petrol station",
+                            key = "amenity",
+                            value = "fuel",
+                        ),
+                        OfflinePlace(
+                            osm = OsmId(OsmType.Node, 102),
+                            name = "Cheap Station",
+                            point = GeoPoint(47.3760, 8.5410),
+                            category = "Petrol station",
+                            key = "amenity",
+                            value = "fuel",
+                        ),
+                    ),
+                    "overpass",
+                )
+            }
+        val chMeta =
+            FuelCountryMeta(
+                country = "ch",
+                sourceName = "Test Fuel",
+                sourceUrl = "https://fuel.test/",
+                rhythmHours = 6,
+                priceRhythmHours = 24,
+                fetchedAt = 1_798_326_000L,
+                file = "ch.json.gz",
+            )
+        val fuelLookup =
+            object : FuelPriceLookup {
+                override suspend fun countriesForArea(area: SearchArea): List<String> = emptyList()
+
+                override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = listOf("ch")
+
+                override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer =
+                    FuelCountriesAnswer(
+                        mapOf(
+                            "ch" to
+                                LoadedFuelCountry(
+                                    chMeta,
+                                    listOf(
+                                        FuelStation(
+                                            "s1",
+                                            "ch",
+                                            47.3730,
+                                            8.5405,
+                                            brand = "Near Station",
+                                            prices =
+                                                listOf(
+                                                    FuelPriceEntry(FuelGrade.Petrol95, 1.799, selfServe = true),
+                                                    FuelPriceEntry(FuelGrade.Diesel, 1.899, selfServe = true),
+                                                ),
+                                        ),
+                                        FuelStation(
+                                            "s2",
+                                            "ch",
+                                            47.3760,
+                                            8.5410,
+                                            brand = "Cheap Station",
+                                            prices =
+                                                listOf(
+                                                    FuelPriceEntry(FuelGrade.Petrol95, 1.859, selfServe = true),
+                                                    FuelPriceEntry(FuelGrade.Diesel, 1.649, selfServe = true),
+                                                ),
+                                        ),
+                                    ),
+                                ),
+                        ),
+                    )
+
+                override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+            }
+        lateinit var directions: DirectionsController
+        lateinit var alongController: AlongRouteController
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            directions =
+                remember {
+                    DirectionsController(
+                        Routing { _, _ -> RouteAnswer.Found(if (returnRouteB) routeB else routeA, "valhalla") },
+                        scope,
+                    )
+                }
+            alongController =
+                remember {
+                    AlongRouteController(
+                        AlongRouteSearch(search, fuelPrices = fuelLookup, io = Dispatchers.Unconfined),
+                        { pts -> pts.mapIndexed { i, _ -> (i + 1) * 60.0 } },
+                        scope,
+                    )
+                }
+            val open by directions.directions.collectAsState()
+            val alongState by alongController.state.collectAsState()
+            LaunchedEffect(Unit) {
+                directions.start("osm:node/99", dest, origin, mode = TravelMode.Car)
+            }
+            AlongRouteSearchLifecycleEffect(
+                guiding = open?.guiding == true,
+                isTransit = open?.mode == TravelMode.Transit,
+                arrived = open?.progress?.arrived == true,
+                open = open,
+                alongController = alongController,
+                alongState = alongState,
+                onClearGuidedTappedPlace = {},
+            )
+        }
+        compose.waitUntil(5_000) { directions.directions.value?.status is RouteStatus.Found }
+        compose.runOnIdle {
+            directions.startGuidance(origin)
+            alongController.open()
+            alongController.pickTile(AlongRouteTile.Fuel, directions.directions.value!!)
+        }
+        compose.waitUntil(5_000) { !alongController.state.value.loading && alongController.state.value.results.size == 2 }
+        compose.runOnIdle {
+            alongController.setFuelGrade(FuelGrade.Petrol95)
+            alongController.toggleCheapestFuel()
+        }
+        compose.waitForIdle()
+        assertTrue(alongController.state.value.sortByCheapest)
+        assertEquals(FuelGrade.Petrol95, alongController.state.value.activeFuelGrade)
+
+        compose.runOnIdle {
+            returnRouteB = true
+            directions.routeAgainFrom(rerouteOrigin)
+        }
+        compose.waitUntil(5_000) { (directions.directions.value?.status as? RouteStatus.Found)?.route == routeB }
+        compose.waitUntil(5_000) { !alongController.state.value.loading && alongController.state.value.results.size == 2 }
+        compose.waitForIdle()
+        assertTrue(alongController.state.value.sortByCheapest)
+        assertEquals(FuelGrade.Petrol95, alongController.state.value.activeFuelGrade)
+        assertEquals(
+            "Near Station",
+            alongController.state.value.results
+                .first()
+                .result.place.name,
+        )
+        compose.runOnIdle {
+            alongController.setFuelGrade(FuelGrade.Diesel)
+        }
+        compose.waitForIdle()
+        assertEquals(FuelGrade.Diesel, alongController.state.value.activeFuelGrade)
+        assertEquals(
+            "Cheap Station",
+            alongController.state.value.results
+                .first()
+                .result.place.name,
+        )
+
+        // Also verify rerouting with Cheapest + Diesel chosen keeps both Cheapest and Diesel.
+        compose.runOnIdle {
+            returnRouteB = false
+            directions.routeAgainFrom(origin)
+        }
+        compose.waitUntil(5_000) { (directions.directions.value?.status as? RouteStatus.Found)?.route == routeA }
+        compose.waitUntil(5_000) { !alongController.state.value.loading && alongController.state.value.results.size == 2 }
+        compose.waitForIdle()
+        assertTrue(alongController.state.value.sortByCheapest)
+        assertEquals(FuelGrade.Diesel, alongController.state.value.activeFuelGrade)
+        assertEquals(
+            "Cheap Station",
+            alongController.state.value.results
+                .first()
+                .result.place.name,
+        )
     }
 }

@@ -184,7 +184,7 @@ class AlongRoutePinsTest {
             val layer = unpickedLayers["$ALONG_ROUTE_PIN_PREFIX$uri"]
             assertNotNull("missing layer for pin $uri in ${unpickedLayers.keys}", layer)
             assertEquals("symbol", layer!!.getString("type"))
-            val filterJson = layer.getJSONArray("filter").toString()
+            val filterJson = layer.getJSONArray("filter").toString().replace("\\/", "/")
             assertTrue("expected tap-key filter for $uri, got $filterJson", filterJson.contains(uri))
         }
         assertTrue(!unpickedLayers.containsKey(ALONG_ROUTE_SELECTED_LAYER_ID))
@@ -294,16 +294,44 @@ class AlongRoutePinsTest {
                     )
                 }
             }
-        assertTrue(layersBefore["${ALONG_ROUTE_PIN_PREFIX}osm:node/1"]!!.getJSONArray("filter").toString().contains("osm:node/1"))
-        assertTrue(layersBefore["${ALONG_ROUTE_PIN_PREFIX}osm:node/2"]!!.getJSONArray("filter").toString().contains("osm:node/2"))
+        assertTrue(
+            layersBefore["${ALONG_ROUTE_PIN_PREFIX}osm:node/1"]!!
+                .getJSONArray(
+                    "filter",
+                ).toString()
+                .replace("\\/", "/")
+                .contains("osm:node/1"),
+        )
+        assertTrue(
+            layersBefore["${ALONG_ROUTE_PIN_PREFIX}osm:node/2"]!!
+                .getJSONArray(
+                    "filter",
+                ).toString()
+                .replace("\\/", "/")
+                .contains("osm:node/2"),
+        )
 
         compose.runOnIdle {
             stateHolder.value = stateHolder.value.copy(results = first.reversed())
         }
         compose.waitForIdle()
         val layersAfter = readLayers()
-        assertTrue(layersAfter["${ALONG_ROUTE_PIN_PREFIX}osm:node/1"]!!.getJSONArray("filter").toString().contains("osm:node/1"))
-        assertTrue(layersAfter["${ALONG_ROUTE_PIN_PREFIX}osm:node/2"]!!.getJSONArray("filter").toString().contains("osm:node/2"))
+        assertTrue(
+            layersAfter["${ALONG_ROUTE_PIN_PREFIX}osm:node/1"]!!
+                .getJSONArray(
+                    "filter",
+                ).toString()
+                .replace("\\/", "/")
+                .contains("osm:node/1"),
+        )
+        assertTrue(
+            layersAfter["${ALONG_ROUTE_PIN_PREFIX}osm:node/2"]!!
+                .getJSONArray(
+                    "filter",
+                ).toString()
+                .replace("\\/", "/")
+                .contains("osm:node/2"),
+        )
     }
 
     @Test
@@ -446,6 +474,7 @@ class AlongRoutePinsTest {
                             overlayHostCompositions += 1
                             MapPinAndRouteOverlays(
                                 routePoints = listOf(GeoPoint(45.45, 9.18), GeoPoint(45.48, 9.21)),
+                                routeKey = "1/test",
                                 routeDrawn = true,
                                 onRouteDrawn = {},
                                 routeStart = GeoPoint(45.45, 9.18),
@@ -500,6 +529,7 @@ class AlongRoutePinsTest {
                     results = alongResults,
                 )
         }
+        compose.waitForIdle()
         compose.waitUntil(5_000) {
             val layers = readLayers()
             layers.containsKey("${ALONG_ROUTE_PIN_PREFIX}osm:node/1") &&
@@ -518,6 +548,7 @@ class AlongRoutePinsTest {
         compose.runOnIdle {
             alongStateHolder.value = AlongRouteState(open = false)
         }
+        compose.waitForIdle()
         compose.waitUntil(5_000) { readLayers().containsKey("${SEARCH_RESULTS_LAYER_PREFIX}cafe") }
     }
 

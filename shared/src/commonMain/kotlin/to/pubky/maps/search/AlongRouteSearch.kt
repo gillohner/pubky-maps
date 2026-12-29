@@ -325,26 +325,29 @@ class AlongRouteController(
     fun pickTile(
         tile: AlongRouteTile,
         directions: Directions,
+        preserveFuelFilter: Boolean = false,
     ) {
-        runSearch(query = tile.label, tile = tile, directions = directions)
+        runSearch(query = tile.label, tile = tile, directions = directions, preserveFuelFilter = preserveFuelFilter)
     }
 
     fun searchText(
         text: String,
         directions: Directions,
+        preserveFuelFilter: Boolean = false,
     ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
             backToTiles()
             return
         }
-        runSearch(query = trimmed, tile = null, directions = directions)
+        runSearch(query = trimmed, tile = null, directions = directions, preserveFuelFilter = preserveFuelFilter)
     }
 
     private fun runSearch(
         query: String,
         tile: AlongRouteTile?,
         directions: Directions,
+        preserveFuelFilter: Boolean = false,
     ) {
         val route = (directions.status as? RouteStatus.Found)?.route
         val ahead =
@@ -354,6 +357,10 @@ class AlongRouteController(
                 listOfNotNull(directions.position, directions.place)
             }
         if (ahead.isEmpty()) return
+        val startHeading = routeStartHeading(route, directions.progress)
+        val priorState = _state.value
+        val preservedCheapest = preserveFuelFilter && priorState.sortByCheapest
+        val preservedGrade = if (preserveFuelFilter) priorState.activeFuelGrade else null
         val bands = corridorBands(ahead)
         val box = corridorBox(ahead, CORRIDOR_RADIUS_METERS)
         val centre = ahead.first()
@@ -378,6 +385,8 @@ class AlongRouteController(
                 selectedUri = null,
                 searchId = searchId,
                 unreachable = false,
+                sortByCheapest = preservedCheapest,
+                activeFuelGrade = preservedGrade,
             )
         job =
             scope.launch {
@@ -484,7 +493,7 @@ class AlongRouteController(
                         withContext(sources.io) {
                             val withFuel = attachCorridorFuelPrices(withLiveStatus, fuelCountries, ahead)
                             val grades = availableFuelGrades(withFuel.mapNotNull { it.fuelPrices })
-                            val active =
+                            val defaultGrade =
                                 preferredFuelGradeForQuery(
                                     query,
                                     grades,
@@ -495,17 +504,23 @@ class AlongRouteController(
                                             ?.toSet()
                                             .orEmpty(),
                                 )
-                            val hits = rankCorridorCandidates(withFuel, ahead).map { it.copy(fuelPrices = it.result.fuelPrices) }
+                            val active = preservedGrade?.takeIf { it in grades } ?: defaultGrade
+                            val hits =
+                                rankCorridorCandidates(withFuel, ahead, startHeading).map { it.copy(fuelPrices = it.result.fuelPrices) }
                             Triple(grades, active, hits)
                         }
                     } else {
-                        val hits = rankCorridorCandidates(withLiveStatus, ahead).map { it.copy(fuelPrices = it.result.fuelPrices) }
+                        val hits =
+                            rankCorridorCandidates(withLiveStatus, ahead, startHeading).map {
+                                it.copy(fuelPrices = it.result.fuelPrices)
+                            }
                         Triple(emptyList(), null, hits)
                     }
                 allCorridorHits = corridorHits
                 val queriedOnline = listOfNotNull(fetched.photon, fetched.pinakes, fetched.overpass)
                 val allOnlineDown = queriedOnline.isNotEmpty() && queriedOnline.all { it is SourceAnswer.Unreachable }
-                val initialTop = corridorHits.take(MAX_ALONG_RESULTS)
+                val keepCheapest = preservedCheapest && availableGrades.isNotEmpty()
+                val initialTop = orderCorridorResults(corridorHits, keepCheapest, activeGrade).take(MAX_ALONG_RESULTS)
                 val needsDetours = initialTop.take(MAX_DETOUR_CANDIDATES)
                 _state.value =
                     AlongRouteState(
@@ -518,6 +533,7 @@ class AlongRouteController(
                         selectedUri = null,
                         searchId = searchId,
                         unreachable = initialTop.isEmpty() && allOnlineDown && fetched.offline.isNullOrEmpty(),
+                        sortByCheapest = keepCheapest,
                         availableFuelGrades = availableGrades,
                         activeFuelGrade = activeGrade,
                     )
@@ -583,8 +599,27 @@ private fun SearchResult.withHours(hours: Map<OsmId, String>): SearchResult {
 }
 
 /**
+ * Direction of travel along the active route segment of [route] for [progress], or null when
+ * [progress] is unavailable or [route] has fewer than two points.
+ */
+internal fun routeStartHeading(
+    route: Route?,
+    progress: RouteProgress?,
+): Pair<GeoPoint, GeoPoint>? {
+    val pts = route?.points ?: return null
+    if (progress == null || pts.size < 2) return null
+    val seg = progress.segment.coerceIn(0, pts.lastIndex - 1)
+    val a = pts[seg]
+    val b = pts[seg + 1]
+    if (metersBetween(a, b) > 0.0) return a to b
+    val next = pts.drop(seg + 1).firstOrNull { metersBetween(a, it) > 0.0 } ?: return null
+    return a to next
+}
+
+/**
  * Extracts the remaining points of [route] ahead of [progress] / [position] up to [maxMeters],
- * keeping at least two points when available.
+ * starting from [position] projected onto the active [progress] segment when available and keeping
+ * at least two points when available.
  */
 internal fun routePointsAhead(
     route: Route,
@@ -594,11 +629,42 @@ internal fun routePointsAhead(
 ): List<GeoPoint> {
     val pts = route.points
     if (pts.isEmpty()) return emptyList()
-    val startSegment = (progress?.segment ?: 0).coerceIn(0, pts.lastIndex)
     val out = ArrayList<GeoPoint>()
-    out += position ?: pts[startSegment]
+    val nextIndex =
+        if (progress != null && pts.size >= 2) {
+            val seg = progress.segment.coerceIn(0, pts.lastIndex - 1)
+            val segStart = pts[seg]
+            val segEnd = pts[seg + 1]
+            val start =
+                if (position != null) {
+                    val t = distanceToSegmentMeters(position, segStart, segEnd).second
+                    when {
+                        t <= 0.0 -> {
+                            segStart
+                        }
+
+                        t >= 1.0 -> {
+                            segEnd
+                        }
+
+                        else -> {
+                            GeoPoint(
+                                segStart.lat + t * (segEnd.lat - segStart.lat),
+                                segStart.lon + t * (segEnd.lon - segStart.lon),
+                            )
+                        }
+                    }
+                } else {
+                    segStart
+                }
+            out += start
+            if (start == segEnd && seg + 1 < pts.lastIndex) seg + 2 else seg + 1
+        } else {
+            out += position ?: pts[0]
+            1
+        }
     var acc = 0.0
-    for (i in (startSegment + 1)..pts.lastIndex) {
+    for (i in nextIndex..pts.lastIndex) {
         val prev = out.last()
         val next = pts[i]
         val seg = metersBetween(prev, next)
@@ -905,27 +971,23 @@ internal fun alongRouteImportantOpeningText(
     }
 }
 
-private const val SHORT_FIRST_SEGMENT_METERS = 15.0
-
 /**
  * True when [point] sits strictly behind the start of [polyline] (more than
- * [BEHIND_START_TOLERANCE_METERS] opposite the initial route heading) and is not closer to any
- * forward stretch along the polyline.
+ * [BEHIND_START_TOLERANCE_METERS] opposite [startHeading], or opposite the first two points of
+ * [polyline] when [startHeading] is null) and is not closer to any forward stretch along [polyline].
  */
 internal fun isBehindPolylineStart(
     point: GeoPoint,
     polyline: List<GeoPoint>,
     alongMeters: Double = distanceToPolylineMeters(point, polyline).second,
+    startHeading: Pair<GeoPoint, GeoPoint>? = null,
 ): Boolean {
     if (polyline.size < 2) return false
+    if (alongMeters > 0.0) return false
     val origin = polyline.first()
-    val firstSegMeters = metersBetween(origin, polyline[1])
-    val useRoadTangent = firstSegMeters < SHORT_FIRST_SEGMENT_METERS && polyline.size >= 3
-    if (alongMeters > if (useRoadTangent) firstSegMeters + 1e-6 else 0.0) return false
     val (dirStart, dirEnd) =
-        if (useRoadTangent) {
-            val afterShortFirst = polyline.drop(2).firstOrNull { metersBetween(polyline[1], it) >= 1.0 }
-            if (afterShortFirst != null) polyline[1] to afterShortFirst else origin to polyline[1]
+        if (startHeading != null) {
+            startHeading
         } else {
             val next = polyline.drop(1).firstOrNull { metersBetween(origin, it) >= 1.0 } ?: return false
             origin to next
@@ -945,12 +1007,13 @@ internal fun isBehindPolylineStart(
 internal fun rankCorridorCandidates(
     candidates: List<SearchResult>,
     ahead: List<GeoPoint>,
+    startHeading: Pair<GeoPoint, GeoPoint>? = null,
 ): List<AlongRoutePlace> {
     val measured =
         candidates.mapNotNull { res ->
             val point = res.place.point ?: return@mapNotNull null
             val (perp, along) = distanceToPolylineMeters(point, ahead)
-            if (isBehindPolylineStart(point, ahead, along)) return@mapNotNull null
+            if (isBehindPolylineStart(point, ahead, along, startHeading)) return@mapNotNull null
             AlongRoutePlace(res, detourMeters = perp, alongMeters = along)
         }
     val tight = measured.filter { it.detourMeters <= CORRIDOR_RADIUS_METERS }

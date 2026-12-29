@@ -29,6 +29,7 @@ import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.routeProgress
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -963,17 +964,25 @@ class AlongRouteSearchTest {
 
     @Test
     fun behindStartHandlesLateralGpsOffsetNearFirstVertexAndOmitsZeroMeters() {
-        // Road runs north along lon=8.5400: p1 (3 m north of p0) -> p2 (200 m north).
-        // GPS origin sits 10 m east laterally so [origin -> p1] points mostly west-northwest, not north.
-        val origin = GeoPoint(47.3800, 8.54013)
+        // Road runs north along lon=8.5400: p0 -> p1 (3 m north of driver latitude) -> p2 (200 m north).
+        // Even with 25 m and 45 m lateral GPS offsets near p1, projecting onto segment 0 keeps the
+        // forward heading north, so stations 45 m and 50 m behind are excluded and ahead stations stay.
+        val p0 = GeoPoint(47.3790, 8.5400)
         val p1 = GeoPoint(47.38003, 8.5400)
         val p2 = GeoPoint(47.3820, 8.5400)
-        val ahead = listOf(origin, p1, p2)
-
-        val behindOnRoad = GeoPoint(47.3796, 8.5400) // ~45 m south behind the car
+        val offsetRoute = Route(listOf(p0, p1, p2), seconds = 120.0, meters = 310.0)
+        val behind45 = GeoPoint(47.3796, 8.5400) // ~45 m south behind the car
+        val behind50 = GeoPoint(47.37955, 8.5400) // ~50 m south behind the car
         val besideRoadAhead = GeoPoint(47.3805, 8.5404) // ~55 m north ahead
-        assertTrue(isBehindPolylineStart(behindOnRoad, ahead))
-        assertFalse(isBehindPolylineStart(besideRoadAhead, ahead))
+
+        for (gpsOffset in listOf(GeoPoint(47.3800, 8.54033), GeoPoint(47.3800, 8.54060))) {
+            val progress = routeProgress(offsetRoute, gpsOffset)
+            val ahead = routePointsAhead(offsetRoute, progress, gpsOffset)
+            val heading = routeStartHeading(offsetRoute, progress)
+            assertTrue(isBehindPolylineStart(behind45, ahead, startHeading = heading))
+            assertTrue(isBehindPolylineStart(behind50, ahead, startHeading = heading))
+            assertFalse(isBehindPolylineStart(besideRoadAhead, ahead, startHeading = heading))
+        }
 
         val cafe =
             SearchResult(
@@ -987,14 +996,141 @@ class AlongRouteSearchTest {
     }
 
     @Test
-    fun sharpTurnAheadDoesNotDropPlaceBeforeTurn() {
-        // Route runs 40 m north to a sharp 90° right turn (p1 -> p2 east).
-        // A station 34 m north and 25 m west sits just ahead before the turn, not behind.
-        val origin = GeoPoint(47.3800, 8.5400)
-        val p1 = GeoPoint(47.38036, 8.5400)
-        val p2 = GeoPoint(47.38036, 8.5426)
-        val ahead = listOf(origin, p1, p2)
-        val beforeTurnOutside = GeoPoint(47.38031, 8.53967)
-        assertFalse(isBehindPolylineStart(beforeTurnOutside, ahead))
+    fun sharpTurnAheadDoesNotDropPlaceBeforeTurnAndDropsBehindAtTenAndFortyMeters() {
+        // Route runs 111 m north to a sharp 90° right turn (p1 -> p2 east).
+        // A station 5.5 m before the turn and 25 m west sits just ahead/beside before the turn;
+        // a station 50 m behind the driver is excluded whether 10 m, 40 m, or 0.2 m before the turn.
+        val p0 = GeoPoint(47.3790, 8.5400)
+        val p1 = GeoPoint(47.3800, 8.5400)
+        val p2 = GeoPoint(47.3800, 8.5426)
+        val turnRoute = Route(listOf(p0, p1, p2), seconds = 60.0, meters = 307.0)
+        val beforeTurnOutside = GeoPoint(47.37995, 8.53967)
+
+        val driver10 = GeoPoint(47.37991, 8.5400)
+        val progress10 = routeProgress(turnRoute, driver10)
+        val ahead10 = routePointsAhead(turnRoute, progress10, driver10)
+        val heading10 = routeStartHeading(turnRoute, progress10)
+        val behind50From10 = GeoPoint(47.37946, 8.5400)
+        assertFalse(isBehindPolylineStart(beforeTurnOutside, ahead10, startHeading = heading10))
+        assertTrue(isBehindPolylineStart(behind50From10, ahead10, startHeading = heading10))
+
+        val driver40 = GeoPoint(47.37964, 8.5400)
+        val progress40 = routeProgress(turnRoute, driver40)
+        val ahead40 = routePointsAhead(turnRoute, progress40, driver40)
+        val heading40 = routeStartHeading(turnRoute, progress40)
+        val behind50From40 = GeoPoint(47.37919, 8.5400)
+        assertFalse(isBehindPolylineStart(beforeTurnOutside, ahead40, startHeading = heading40))
+        assertTrue(isBehindPolylineStart(behind50From40, ahead40, startHeading = heading40))
+
+        // Even 0.2 m before the turn vertex, segment 0's heading keeps the behind check aligned with p0 -> p1.
+        val driverNearVertex = GeoPoint(47.379998, 8.5400)
+        val progressNear = routeProgress(turnRoute, driverNearVertex)
+        val aheadNear = routePointsAhead(turnRoute, progressNear, driverNearVertex)
+        val headingNear = routeStartHeading(turnRoute, progressNear)
+        assertFalse(isBehindPolylineStart(beforeTurnOutside, aheadNear, startHeading = headingNear))
+        assertTrue(isBehindPolylineStart(behind50From10, aheadNear, startHeading = headingNear))
+
+        // Without progress, routePointsAhead keeps starting at position and isBehindPolylineStart uses first two points.
+        val aheadNoProgress = routePointsAhead(turnRoute, null, driver40)
+        assertEquals(driver40, aheadNoProgress.first())
+        assertFalse(isBehindPolylineStart(beforeTurnOutside, aheadNoProgress))
+        assertTrue(isBehindPolylineStart(behind50From40, aheadNoProgress))
+
+        // At t == 1.0 across the prime meridian (0.0 lon), start snaps cleanly to segEnd with no 1-ULP stub.
+        val pmStart = GeoPoint(51.5000, -0.0010)
+        val pmTurn = GeoPoint(51.5000, 0.0005)
+        val pmEnd = GeoPoint(51.5020, 0.0005)
+        val pmRoute = Route(listOf(pmStart, pmTurn, pmEnd), seconds = 30.0, meters = 300.0)
+        val pmPos = GeoPoint(51.5000, 0.0006)
+        val pmProgress =
+            RouteProgress(
+                segment = 0,
+                along = 100.0,
+                offBy = 5.0,
+                offRoute = false,
+                arrived = false,
+                nextStep = null,
+                toNextStep = 200.0,
+                metersLeft = 200.0,
+                secondsLeft = 20.0,
+                ahead = 90.0,
+            )
+        val pmAhead = routePointsAhead(pmRoute, pmProgress, pmPos)
+        assertEquals(listOf(pmTurn, pmEnd), pmAhead)
     }
+
+    @Test
+    fun alongControllerExcludesBehindStationsWithLateralGpsOffsetAndKeepsPlaceBeforeSharpTurn() =
+        runTest {
+            val p0 = GeoPoint(47.3790, 8.5400)
+            val p1 = GeoPoint(47.3800, 8.5400)
+            val p2 = GeoPoint(47.3800, 8.5426)
+            val turnRoute = Route(listOf(p0, p1, p2), seconds = 60.0, meters = 307.0)
+            val driverNearTurn = GeoPoint(47.379998, 8.53967) // 0.2 m south of turn, 25 m west laterally
+            val progress = routeProgress(turnRoute, driverNearTurn)
+            val dir =
+                Directions(
+                    placeUri = "osm:node/99",
+                    place = p2,
+                    mode = TravelMode.Car,
+                    position = driverNearTurn,
+                    status = RouteStatus.Found(turnRoute, "https://valhalla.test"),
+                    guiding = true,
+                    progress = progress,
+                )
+            val beforeTurn =
+                OfflinePlace(
+                    name = "Before Turn Cafe",
+                    osm = OsmId(OsmType.Node, 9301),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = GeoPoint(47.37995, 8.53967),
+                )
+            val behind50 =
+                OfflinePlace(
+                    name = "Behind 50m Cafe",
+                    osm = OsmId(OsmType.Node, 9302),
+                    key = "amenity",
+                    value = "cafe",
+                    category = "Café",
+                    point = GeoPoint(47.37950, 8.5400),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(beforeTurn, behind50), "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    AlongRouteSearch(fakeSearch, io = StandardTestDispatcher(testScheduler)),
+                    { pts -> pts.map { 30.0 } },
+                    this,
+                )
+            controller.pickTile(AlongRouteTile.Coffee, dir)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Before Turn Cafe"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+        }
 }
