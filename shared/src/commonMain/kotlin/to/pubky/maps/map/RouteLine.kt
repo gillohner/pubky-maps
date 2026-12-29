@@ -59,9 +59,7 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TravelMode
-import to.pubky.maps.routing.buildAlternativeOptions
-import to.pubky.maps.routing.isTapCloserToAlternative
-import to.pubky.maps.routing.minDistanceToPolylineMeters
+import to.pubky.maps.routing.pickTappedAlternative
 import to.pubky.maps.routing.wrapLongitude
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.Motion
@@ -101,12 +99,7 @@ internal fun routeLineDisplay(
     val sessionKey = routeLineSessionKey(directions)
     return when (val status = directions.status) {
         is RouteStatus.Found -> {
-            val alternatives =
-                if (directions.guiding) {
-                    emptyList()
-                } else {
-                    buildAlternativeOptions(directions.mode, status.routes, status.selectedIndex)
-                }
+            val alternatives = if (directions.guiding) emptyList() else status.alternativeOptions
             RouteLineDisplay(key = sessionKey, points = status.route.points, alternatives = alternatives)
         }
 
@@ -130,13 +123,14 @@ internal fun rememberRouteLineDisplay(directions: Directions?): RouteLineDisplay
     val holder = remember { RouteLineHolder() }
     val keyFields =
         directions?.let {
+            val found = it.status as? RouteStatus.Found
             listOf(
                 it.opening,
                 it.placeUri,
                 it.mode,
                 it.guiding,
-                (it.status as? RouteStatus.Found)?.routes,
-                (it.status as? RouteStatus.Found)?.selectedIndex,
+                found?.route,
+                found?.alternativeOptions,
                 it.status is RouteStatus.Finding,
                 it.status is RouteStatus.Found,
             )
@@ -474,19 +468,18 @@ internal fun RouteAlternativeLines(
                     ?.takeIf { it.latitude in -90.0..90.0 && it.longitude.isFinite() }
                     ?.let { GeoPoint(it.latitude, wrapLongitude(it.longitude)) }
             val candidates =
-                clicked.mapNotNull { feat ->
-                    val idx =
-                        (feat.properties?.get(ALT_INDEX_KEY) as? JsonPrimitive)
-                            ?.content
-                            ?.toIntOrNull()
-                            ?: return@mapNotNull null
-                    currentAlternatives.firstOrNull { it.routeIndex == idx }
-                }
+                clicked
+                    .mapNotNull { feat ->
+                        val idx =
+                            (feat.properties?.get(ALT_INDEX_KEY) as? JsonPrimitive)
+                                ?.content
+                                ?.toIntOrNull()
+                                ?: return@mapNotNull null
+                        currentAlternatives.firstOrNull { it.routeIndex == idx }
+                    }.distinctBy { it.routeIndex }
             val chosen =
                 if (tapPoint != null) {
-                    candidates
-                        .filter { isTapCloserToAlternative(tapPoint, currentSelectedPoints, it.route.points) }
-                        .minByOrNull { option -> minDistanceToPolylineMeters(tapPoint, option.route.points) }
+                    pickTappedAlternative(tapPoint, currentSelectedPoints, candidates)
                 } else {
                     candidates.firstOrNull()
                 }

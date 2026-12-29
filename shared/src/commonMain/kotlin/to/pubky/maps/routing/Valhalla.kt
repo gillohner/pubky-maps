@@ -265,13 +265,15 @@ internal fun parseValhallaRouteWithAlternatives(
 ): ValhallaRouteWithAlternatives {
     val response = ValhallaJson.decodeFromString(ValhallaRouteResponse.serializer(), json)
     val budget = PolylinePointBudget(maxPoints)
-    val primary = parseValhallaTrip(response.trip, units, response.units, budget).route
+    val primary =
+        requireNotNull(parseValhallaTrip(response.trip, units, response.units, budget, requireTwoPoints = true)) {
+            "A route needs two points"
+        }.route
     val rawAlternatives =
-        response.alternates.mapNotNull { alt ->
-            val altTrip = alt.trip
-            val altHasShape = altTrip.legs.any { it.shape.isNotEmpty() }
-            if (!altHasShape) return@mapNotNull null
-            parseValhallaTrip(altTrip, units, alt.units ?: response.units, budget).route
+        response.alternates.orEmpty().mapNotNull { alt ->
+            val altTrip = alt?.trip ?: return@mapNotNull null
+            if (altTrip.legs.none { it.shape.isNotEmpty() }) return@mapNotNull null
+            parseValhallaTrip(altTrip, units, alt.units ?: response.units, budget, requireTwoPoints = false)?.route
         }
     return ValhallaRouteWithAlternatives(
         route = primary,
@@ -286,7 +288,9 @@ internal fun parseValhallaOptimizedRoute(
 ): OptimizedValhallaRoute {
     val response = ValhallaJson.decodeFromString(ValhallaRouteResponse.serializer(), json)
     val budget = PolylinePointBudget(maxPoints)
-    return parseValhallaTrip(response.trip, units, response.units, budget)
+    return requireNotNull(parseValhallaTrip(response.trip, units, response.units, budget, requireTwoPoints = true)) {
+        "A route needs two points"
+    }
 }
 
 private fun parseValhallaTrip(
@@ -294,7 +298,8 @@ private fun parseValhallaTrip(
     units: DistanceUnit,
     responseUnits: String?,
     budget: PolylinePointBudget,
-): OptimizedValhallaRoute {
+    requireTwoPoints: Boolean = true,
+): OptimizedValhallaRoute? {
     val metersPerUnit =
         when (trip.units ?: responseUnits) {
             "miles" -> METERS_PER_MILE
@@ -343,7 +348,10 @@ private fun parseValhallaTrip(
                 hasToll = legHasToll,
             )
     }
-    require(points.size >= 2) { "A route needs two points" }
+    if (points.size < 2) {
+        if (requireTwoPoints) throw IllegalArgumentException("A route needs two points")
+        return null
+    }
     val hasToll = trip.summary.hasToll || legs.any { it.hasToll } || steps.any { it.toll }
     val hasHighway = (trip.summary.hasHighway == true) || trip.legs.any { it.summary?.hasHighway == true }
     val hasHighwayKnown = trip.summary.hasHighway != null || trip.legs.any { it.summary?.hasHighway != null }
@@ -637,12 +645,12 @@ private data class ValhallaMatrixCell(
 private data class ValhallaRouteResponse(
     val trip: ValhallaTrip,
     val units: String? = null,
-    val alternates: List<ValhallaAlternate> = emptyList(),
+    val alternates: List<ValhallaAlternate?>? = null,
 )
 
 @Serializable
 private data class ValhallaAlternate(
-    val trip: ValhallaTrip,
+    val trip: ValhallaTrip? = null,
     val units: String? = null,
 )
 

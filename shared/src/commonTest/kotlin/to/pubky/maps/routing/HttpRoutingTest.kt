@@ -713,4 +713,91 @@ class HttpRoutingTest {
             assertEquals(emptyList(), threePoints.alternatives)
             assertNull(Json.parseToJsonElement(postedBodies[1]).jsonObject["alternates"])
         }
+
+    @Test
+    fun routeWithAlternativesRetriesWithoutAlternatesOn400WithoutNoRouteCodeAndRemembersServer() =
+        runTest {
+            val postedBodies = ArrayList<String>()
+            val okBody = Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json")
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        val body = (request.body as TextContent).text
+                        postedBodies += body
+                        val hasAlternates = Json.parseToJsonElement(body).jsonObject["alternates"] != null
+                        when {
+                            request.url.host == "noroad.test" -> {
+                                respond(
+                                    """{"error_code":171,"error":"No suitable edges near location"}""",
+                                    HttpStatusCode.BadRequest,
+                                    json,
+                                )
+                            }
+
+                            request.url.host == "err163.test" && hasAlternates -> {
+                                respond(
+                                    """{"error_code":163,"error":"Exceeded max alternates"}""",
+                                    HttpStatusCode.BadRequest,
+                                    json,
+                                )
+                            }
+
+                            hasAlternates -> {
+                                respond("Bad Request", HttpStatusCode.BadRequest)
+                            }
+
+                            else -> {
+                                respond(okBody, HttpStatusCode.OK, json)
+                            }
+                        }
+                    },
+                )
+
+            // 1. Server returns HTTP 400 without a code -> retries without alternates via waitTurn -> returns main route.
+            val routing = HttpRouting(client, { listOf("https://noalt.test") }, timeSource = testScheduler.timeSource)
+            val first =
+                assertIs<RouteAnswer.Found>(
+                    routing.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+                )
+            assertEquals("https://noalt.test", first.server)
+            assertEquals(emptyList(), first.alternatives)
+            assertEquals(2, postedBodies.size)
+            assertEquals(
+                2,
+                Json
+                    .parseToJsonElement(postedBodies[0])
+                    .jsonObject["alternates"]!!
+                    .jsonPrimitive.content
+                    .toInt(),
+            )
+            assertNull(Json.parseToJsonElement(postedBodies[1]).jsonObject["alternates"])
+
+            // 2. Subsequent route to the same server omits alternates immediately (only 1 request).
+            val second =
+                assertIs<RouteAnswer.Found>(
+                    routing.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+                )
+            assertEquals("https://noalt.test", second.server)
+            assertEquals(3, postedBodies.size)
+            assertNull(Json.parseToJsonElement(postedBodies[2]).jsonObject["alternates"])
+
+            // 3. Valhalla 163 ("Exceeded max alternates") also retries without alternates and remembers the server.
+            postedBodies.clear()
+            val routing163 = HttpRouting(client, { listOf("https://err163.test") }, timeSource = testScheduler.timeSource)
+            assertIs<RouteAnswer.Found>(routing163.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default))
+            assertEquals(2, postedBodies.size)
+            assertNull(Json.parseToJsonElement(postedBodies[1]).jsonObject["alternates"])
+            assertIs<RouteAnswer.Found>(routing163.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default))
+            assertEquals(3, postedBodies.size)
+            assertNull(Json.parseToJsonElement(postedBodies[2]).jsonObject["alternates"])
+
+            // 4. Known no-route code (171) does not retry without alternates.
+            postedBodies.clear()
+            val noRoadRouting = HttpRouting(client, { listOf("https://noroad.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(
+                RouteAnswer.NoRoute(NoRouteReason.NoRoadNear),
+                noRoadRouting.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+            )
+            assertEquals(1, postedBodies.size)
+        }
 }

@@ -7,6 +7,7 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** Default number of alternative routes asked of Valhalla when planning a 2-point road route. */
 const val DEFAULT_ROUTE_ALTERNATIVES = 2
@@ -29,6 +30,7 @@ private const val LABEL_START_FRACTION = 0.15
 private const val LABEL_END_FRACTION = 0.85
 private const val MAX_REFERENCE_POINTS_FOR_LABEL = 120
 private const val TAP_CLOSER_RATIO = 0.85
+private const val TAP_PRIME_SAMPLES = 128
 
 /** Validated primary and alternative routes parsed from one Valhalla `/route` response. */
 data class ValhallaRouteWithAlternatives(
@@ -321,7 +323,7 @@ private fun sampleVertices(
 
 /**
  * Whether a map tap at [tap] is clearly on the divergent portion of [alternativePoints] rather than
- * on the shared trunk covered by [selectedPoints].
+ * on the shared trunk or dual carriageway covered by [selectedPoints].
  */
 internal fun isTapCloserToAlternative(
     tap: GeoPoint,
@@ -330,21 +332,104 @@ internal fun isTapCloserToAlternative(
 ): Boolean {
     if (alternativePoints.size < 2) return false
     if (selectedPoints.size < 2) return true
-    val distAlt = minDistanceToPolylineMeters(tap, alternativePoints)
     val distSelected = minDistanceToPolylineMeters(tap, selectedPoints)
+    if (distSelected <= ALTERNATIVE_OVERLAP_TOLERANCE_METERS) return false
+    val distAlt = minDistanceToPolylineMeters(tap, alternativePoints)
     return distAlt < distSelected * TAP_CLOSER_RATIO
+}
+
+/**
+ * Picks the closest alternative in [candidates] that is clearly on its own divergent road rather
+ * than within [ALTERNATIVE_OVERLAP_TOLERANCE_METERS] of [selectedPoints], measuring each polyline
+ * at most once per tap.
+ */
+internal fun pickTappedAlternative(
+    tap: GeoPoint,
+    selectedPoints: List<GeoPoint>,
+    candidates: List<AlternativeRouteOption>,
+): AlternativeRouteOption? {
+    if (candidates.isEmpty()) return null
+    if (selectedPoints.size < 2) return candidates.firstOrNull { it.route.points.size >= 2 }
+    val distSelected = minDistanceToPolylineMeters(tap, selectedPoints)
+    if (distSelected <= ALTERNATIVE_OVERLAP_TOLERANCE_METERS) return null
+    val threshold = distSelected * TAP_CLOSER_RATIO
+    var bestOption: AlternativeRouteOption? = null
+    var bestDist = Double.POSITIVE_INFINITY
+    for (option in candidates) {
+        if (option.route.points.size < 2) continue
+        val distAlt = minDistanceToPolylineMeters(tap, option.route.points)
+        if (distAlt < threshold && distAlt < bestDist) {
+            bestDist = distAlt
+            bestOption = option
+        }
+    }
+    return bestOption
 }
 
 internal fun minDistanceToPolylineMeters(
     point: GeoPoint,
     polyline: List<GeoPoint>,
 ): Double {
-    var best = Double.POSITIVE_INFINITY
-    for (i in 0 until polyline.size - 1) {
-        val d = distanceToSegmentMeters(point, polyline[i], polyline[i + 1]).first
-        if (d < best) best = d
+    if (polyline.size < 2) return Double.POSITIVE_INFINITY
+    val radians = PI / 180.0
+    val metersPerDegLat = EARTH_RADIUS_METERS * radians
+    val cosLat = cos(point.lat * radians).coerceAtLeast(0.05)
+    val metersPerDegLon = metersPerDegLat * cosLat
+
+    var bestDistSq = Double.POSITIVE_INFINITY
+    val stride = (polyline.size / TAP_PRIME_SAMPLES).coerceAtLeast(1)
+    var k = 0
+    while (k < polyline.size) {
+        val v = polyline[k]
+        val dx = shortestLonDelta(point.lon, v.lon) * metersPerDegLon
+        val dy = (v.lat - point.lat) * metersPerDegLat
+        val dSq = dx * dx + dy * dy
+        if (dSq < bestDistSq) bestDistSq = dSq
+        k += stride
     }
-    return best
+
+    val initMeters = sqrt(bestDistSq)
+    var bestLatDeg = initMeters / metersPerDegLat + 1e-6
+    val initCos = cos(minOf(89.0, abs(point.lat) + bestLatDeg) * radians).coerceAtLeast(0.05)
+    var bestLonDeg = initMeters / (metersPerDegLat * initCos) + 1e-6
+    val checkLonBox = abs(point.lon) < 170.0
+
+    for (i in 0 until polyline.size - 1) {
+        val a = polyline[i]
+        val b = polyline[i + 1]
+        val maxLat = maxOf(a.lat, b.lat)
+        val minLat = minOf(a.lat, b.lat)
+        if (point.lat - bestLatDeg > maxLat || point.lat + bestLatDeg < minLat) continue
+        if (checkLonBox && bestLonDeg < 10.0 && abs(a.lon) < 170.0 && abs(b.lon) < 170.0) {
+            val maxLon = maxOf(a.lon, b.lon)
+            val minLon = minOf(a.lon, b.lon)
+            if (point.lon - bestLonDeg > maxLon || point.lon + bestLonDeg < minLon) continue
+        }
+        val dSq =
+            if (abs(b.lon - a.lon) > 180.0) {
+                val d = distanceToSegmentMeters(point, a, b).first
+                d * d
+            } else {
+                val aCosLat = cos(a.lat * radians)
+                val bx = shortestLonDelta(a.lon, b.lon) * radians * EARTH_RADIUS_METERS * aCosLat
+                val by = (b.lat - a.lat) * metersPerDegLat
+                val px = shortestLonDelta(a.lon, point.lon) * radians * EARTH_RADIUS_METERS * aCosLat
+                val py = (point.lat - a.lat) * metersPerDegLat
+                val len2 = bx * bx + by * by
+                val t = if (len2 == 0.0) 0.0 else ((px * bx + py * by) / len2).coerceIn(0.0, 1.0)
+                val dx = px - t * bx
+                val dy = py - t * by
+                dx * dx + dy * dy
+            }
+        if (dSq < bestDistSq) {
+            bestDistSq = dSq
+            val bestM = sqrt(bestDistSq)
+            bestLatDeg = bestM / metersPerDegLat + 1e-6
+            val conservativeCos = cos(minOf(89.0, abs(point.lat) + bestLatDeg) * radians).coerceAtLeast(0.05)
+            bestLonDeg = bestM / (metersPerDegLat * conservativeCos) + 1e-6
+        }
+    }
+    return sqrt(bestDistSq)
 }
 
 internal fun wrapLongitude(lon: Double): Double = (((lon + 180.0) % 360.0) + 360.0) % 360.0 - 180.0

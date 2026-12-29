@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
@@ -81,6 +82,7 @@ sealed interface RouteStatus {
         val askedPoints: List<GeoPoint> = emptyList(),
         val routes: List<Route> = listOf(route),
         val selectedIndex: Int = 0,
+        val alternativeOptions: List<AlternativeRouteOption> = emptyList(),
     ) : RouteStatus
 
     /** Public transport planner found [plan]; [selectedIndex] is drawn on the map. */
@@ -453,6 +455,7 @@ class DirectionsController(
     private var request: Job? = null
     private var tollJob: Job? = null
     private var baselineJob: Job? = null
+    private var altOptionsJob: Job? = null
     private val avoidBaselineCache = LinkedHashMap<BaselineKey, Double>()
     private val tollGeoCache = LinkedHashMap<TollGeoKey, RouteTollGeo>()
     private var pagingRequest: Job? = null
@@ -1415,6 +1418,9 @@ class DirectionsController(
         ) {
             launchAvoidBaseline(endedFound.route, endedFound.server, endedPoints, activeVehicle, tollJob)
         }
+        if (endedFound != null && !current.rerouting && endedFound.routes.size > 1 && endedFound.alternativeOptions.isEmpty()) {
+            launchAlternativeOptions(current.request, current.mode, endedFound.routes, endedFound.selectedIndex)
+        }
     }
 
     /** Asks again after a failure, between the same points. */
@@ -1439,11 +1445,13 @@ class DirectionsController(
         tollJob = null
         baselineJob?.cancel()
         baselineJob = null
+        altOptionsJob?.cancel()
+        altOptionsJob = null
         val updated =
             applyCarRouteExtras(
                 base =
                     current.copy(
-                        status = found.copy(route = nextRoute, selectedIndex = index),
+                        status = found.copy(route = nextRoute, selectedIndex = index, alternativeOptions = emptyList()),
                         routeFitted = true,
                         shownStep = null,
                     ),
@@ -1454,6 +1462,7 @@ class DirectionsController(
                 allowBaseline = true,
             )
         state.value = updated
+        launchAlternativeOptions(updated.request, updated.mode, found.routes, index)
         launchCarRouteExtras(
             route = nextRoute,
             server = found.server,
@@ -1462,6 +1471,28 @@ class DirectionsController(
             directions = updated,
             allowBaseline = true,
         )
+    }
+
+    private fun launchAlternativeOptions(
+        requestId: Int,
+        mode: TravelMode,
+        routes: List<Route>,
+        selectedIndex: Int,
+    ) {
+        altOptionsJob?.cancel()
+        if (routes.size <= 1) {
+            altOptionsJob = null
+            return
+        }
+        altOptionsJob =
+            scope.launch {
+                val options = withContext(work) { buildAlternativeOptions(mode, routes, selectedIndex) }
+                val current = state.value ?: return@launch
+                if (current.request != requestId || current.guiding || current.mode != mode) return@launch
+                val currentFound = current.status as? RouteStatus.Found ?: return@launch
+                if (currentFound.selectedIndex != selectedIndex || currentFound.routes != routes) return@launch
+                state.value = current.copy(status = currentFound.copy(alternativeOptions = options))
+            }
     }
 
     /**
@@ -1766,6 +1797,8 @@ class DirectionsController(
         tollJob = null
         baselineJob?.cancel()
         baselineJob = null
+        altOptionsJob?.cancel()
+        altOptionsJob = null
         pagingRequest?.cancel()
         pagingRequest = null
         tripRunRequest?.cancel()
@@ -1785,6 +1818,7 @@ class DirectionsController(
     /** Closes the directions (the place closed, or the user closed them). */
     fun close() {
         cancelJobs()
+        tollGeoCache.clear()
         asking = null
         state.value = null
         health?.recovered(ServicePart.Routing)
@@ -1838,6 +1872,7 @@ class DirectionsController(
         val points = directions.copy(stops = remainingStops).routePoints() ?: return
         val activeVehicle = activeVehicleFor(directions.mode)
         cancelJobs()
+        tollGeoCache.clear()
         // A step tapped on the route before is not one of the next route's.
         val asked =
             directions.copy(
@@ -1875,9 +1910,18 @@ class DirectionsController(
                     state.value = now.copy(status = status)
                 } else {
                     val answer = routeWithAlternatives(points, asked.mode, activeVehicle)
+                    if (asking !== asked || state.value == null) return@launch
+                    val rawStatus = statusOf(answer, points = points)
+                    val status =
+                        if (rawStatus is RouteStatus.Found && rawStatus.routes.size > 1) {
+                            val options =
+                                withContext(work) { buildAlternativeOptions(asked.mode, rawStatus.routes, rawStatus.selectedIndex) }
+                            rawStatus.copy(alternativeOptions = options)
+                        } else {
+                            rawStatus
+                        }
                     val now = state.value
                     if (asking !== asked || now == null) return@launch
-                    val status = statusOf(answer, points = points)
                     if (status is RouteStatus.Found) {
                         val updated =
                             applyCarRouteExtras(
@@ -1975,10 +2019,11 @@ class DirectionsController(
         val key = baselineKeyFor(points, activeVehicle, server)
         val hasAvoids = activeVehicle?.hasAvoids == true
         val keepsAvoided = activeVehicle != null && routeKeepsAvoidedFeature(activeVehicle, route)
+        val isPrimaryRoute = (base.status as? RouteStatus.Found)?.selectedIndex == 0
         val cachedBaseline =
             when {
                 !hasAvoids -> {
-                    if (!base.guiding) cacheAvoidBaseline(key, route.seconds)
+                    if (!base.guiding && isPrimaryRoute) cacheAvoidBaseline(key, route.seconds)
                     null
                 }
 
@@ -2298,8 +2343,8 @@ class DirectionsController(
             when (answer) {
                 is RouteAnswer.Found -> {
                     val allRoutes =
-                        if (points.size == 2) {
-                            listOf(answer.route) + filterRouteAlternatives(answer.route, answer.alternatives)
+                        if (points.size == 2 && answer.alternatives.isNotEmpty()) {
+                            listOf(answer.route) + answer.alternatives
                         } else {
                             listOf(answer.route)
                         }

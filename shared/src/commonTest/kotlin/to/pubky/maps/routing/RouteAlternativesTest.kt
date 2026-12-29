@@ -179,4 +179,36 @@ class RouteAlternativesTest {
         assertTrue(isTapCloserToAlternative(tapNearDistinct, primary.points, distinctAlt.points))
         assertFalse(isTapCloserToAlternative(tapOnPrimary, primary.points, distinctAlt.points))
     }
+
+    @Test
+    fun tapOnSharedDualCarriagewayStaysWithSelectedRouteEvenWhenCloserToAlternativeCarriageway() {
+        val chosen =
+            Route(
+                listOf(GeoPoint(47.3700, 8.5400), GeoPoint(47.3800, 8.5400), GeoPoint(47.3900, 8.5400)),
+                seconds = 600.0,
+                meters = 2_200.0,
+            )
+        // Northbound dual carriageway ~18 m east of chosen along the trunk, then diverges > 100 m east.
+        val alt =
+            Route(
+                listOf(
+                    GeoPoint(47.3700, 8.54024),
+                    GeoPoint(47.3800, 8.54024),
+                    GeoPoint(47.3850, 8.54200),
+                    GeoPoint(47.3900, 8.5400),
+                ),
+                seconds = 660.0,
+                meters = 2_400.0,
+            )
+        // ~3 m from the alternative carriageway and ~15 m from the chosen carriageway on the shared trunk.
+        val tapOnSharedDualCarriageway = GeoPoint(47.3750, 8.54020)
+        assertFalse(isTapCloserToAlternative(tapOnSharedDualCarriageway, chosen.points, alt.points))
+
+        val tapOnDivergentBranch = GeoPoint(47.3850, 8.54200)
+        assertTrue(isTapCloserToAlternative(tapOnDivergentBranch, chosen.points, alt.points))
+
+        val options = buildAlternativeOptions(TravelMode.Car, listOf(chosen, alt), selectedIndex = 0)
+        assertEquals(null, pickTappedAlternative(tapOnSharedDualCarriageway, chosen.points, options))
+        assertEquals(1, pickTappedAlternative(tapOnDivergentBranch, chosen.points, options)?.routeIndex)
+    }
 }

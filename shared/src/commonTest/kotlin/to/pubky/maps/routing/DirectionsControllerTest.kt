@@ -2979,4 +2979,132 @@ class DirectionsControllerTest {
             assertEquals(rerouted, afterReroute.route)
             assertEquals(listOf(rerouted), afterReroute.routes)
         }
+
+    @Test
+    fun pickingSlowerAlternativeWithoutAvoidsDoesNotOverwriteAvoidBaseline() =
+        runTest {
+            val midA = GeoPoint(47.3750, 8.5500)
+            val midB = GeoPoint(47.3700, 8.5320)
+            val mainRoute =
+                Route(
+                    points = listOf(here, midA, kunsthaus),
+                    seconds = 1_800.0,
+                    meters = 10_000.0,
+                    hasToll = true,
+                )
+            val slowerAlt =
+                Route(
+                    points = listOf(here, midB, kunsthaus),
+                    seconds = 2_400.0,
+                    meters = 12_000.0,
+                    hasToll = false,
+                )
+            var currentVehicle = VehicleProfile.Default
+            val routing =
+                object : Routing, VehicleRouting, AlternativeRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = route(points, mode, VehicleProfile.Default)
+
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer = RouteAnswer.Found(slowerAlt, "https://v.test")
+
+                    override suspend fun routeWithAlternatives(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                        maxAlternatives: Int,
+                    ): RouteAnswer =
+                        if (vehicle.avoidTolls) {
+                            RouteAnswer.Found(slowerAlt, "https://v.test")
+                        } else {
+                            RouteAnswer.Found(mainRoute, "https://v.test", alternatives = listOf(slowerAlt))
+                        }
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    vehicle = { currentVehicle },
+                    work = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+                )
+
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            c.selectAlternative(1)
+            advanceUntilIdle()
+            assertEquals(1, assertIs<RouteStatus.Found>(c.directions.value?.status).selectedIndex)
+
+            currentVehicle = VehicleProfile(avoidTolls = true)
+            c.onVehicleChanged(currentVehicle)
+            advanceUntilIdle()
+            val avoided = c.directions.value!!
+            assertEquals(1_800.0, avoided.avoidBaselineSeconds)
+            assertEquals("+10 min without tolls", routeAvoidCostLine(avoided, slowerAlt))
+        }
+
+    @Test
+    fun alternativeOptionsComputeOnWorkDispatcherAndControllerDoesNotRefilterParserOutput() =
+        runTest {
+            val midA = GeoPoint(47.3750, 8.5500)
+            val midB = GeoPoint(47.3700, 8.5320)
+            val routeA = Route(listOf(here, midA, kunsthaus), seconds = 1_000.0, meters = 10_000.0)
+            // Slow > 1.5x route returned directly by AlternativeRouting proves statusOf does not re-run filterRouteAlternatives.
+            val routeB = Route(listOf(here, midB, kunsthaus), seconds = 2_000.0, meters = 12_000.0)
+            val callerDispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+            var workDispatches = 0
+            val countingWork =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        workDispatches += 1
+                        callerDispatcher.dispatch(context, block)
+                    }
+                }
+            val routing =
+                object : Routing, AlternativeRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(routeA, "https://v.test")
+
+                    override suspend fun routeWithAlternatives(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                        maxAlternatives: Int,
+                    ): RouteAnswer = RouteAnswer.Found(routeA, "https://v.test", alternatives = listOf(routeB))
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    work = countingWork,
+                )
+
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            val initial = assertIs<RouteStatus.Found>(c.directions.value?.status)
+            assertEquals(listOf(routeA, routeB), initial.routes)
+            assertEquals(1, initial.alternativeOptions.size)
+            assertEquals(1, initial.alternativeOptions.single().routeIndex)
+            val dispatchesAfterStart = workDispatches
+            assertTrue(dispatchesAfterStart >= 1)
+
+            c.selectAlternative(1)
+            advanceUntilIdle()
+            val picked = assertIs<RouteStatus.Found>(c.directions.value?.status)
+            assertEquals(1, picked.selectedIndex)
+            assertEquals(1, picked.alternativeOptions.size)
+            assertEquals(0, picked.alternativeOptions.single().routeIndex)
+            assertTrue(workDispatches > dispatchesAfterStart)
+        }
 }

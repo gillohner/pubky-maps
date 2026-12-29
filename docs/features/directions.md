@@ -49,7 +49,9 @@ my-location button does (the permission only then) and routes from there to the 
   alternative's line or callout pill switches the chosen route, its summary, steps, tolls and avoid
   cost without moving the camera or replaying the draw-in animation; **Start** guides the picked
   route, and any off-route reroute keeps you on that road without jumping back to another
-  alternative. No extra request is made to invent alternatives when the server returns none (and
+  alternative. When a routing server refuses `alternates` (HTTP 400 without a no-route code), the
+  app asks that server once more without `alternates` and omits `alternates` for it on later routes
+  while the app runs. No extra request is made to invent alternatives when the server returns none (and
   **Avoid motorways** in **Route options** asks at most once when toggled). While recalculating a
   stop edit, mode switch, swap, or route-option change on an already open road route, the existing
   line stays visible on the map and the updated line appears whole at once (as on Android's "Remove

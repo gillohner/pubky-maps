@@ -46,7 +46,7 @@ private const val SAME_DISTANCE_METERS = 5.0
 /** Within a stretch of line, places this much farther than its nearest are as near (the two ends of a turn). */
 private const val TIE_METERS = 0.5
 
-private const val EARTH_RADIUS_METERS = 6_371_000.0
+internal const val EARTH_RADIUS_METERS = 6_371_000.0
 
 /**
  * The user's progress at [position] along [route], where they were last on it [previousAlong]

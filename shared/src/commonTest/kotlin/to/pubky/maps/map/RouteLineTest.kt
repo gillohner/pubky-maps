@@ -7,6 +7,7 @@ import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.buildAlternativeOptions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -111,7 +112,8 @@ class RouteLineTest {
 
     @Test
     fun alternativeRoutesShowInPlanningHideDuringFindingAndGuidanceAndCarryFeatureKeys() {
-        val found = RouteStatus.Found(route, "s", routes = listOf(route, altRoute), selectedIndex = 0)
+        val options = buildAlternativeOptions(TravelMode.Car, listOf(route, altRoute), selectedIndex = 0)
+        val found = RouteStatus.Found(route, "s", routes = listOf(route, altRoute), selectedIndex = 0, alternativeOptions = options)
         val planning = routeLineDisplay(directions(found), previous = null)
         assertEquals(1, planning?.alternatives?.size)
         val altOption = planning!!.alternatives.single()

@@ -629,4 +629,38 @@ class ValhallaTest {
             parseValhallaRouteWithAlternatives(json, maxPoints = 5)
         }
     }
+
+    @Test
+    fun routeWithAlternativesSkipsNullMissingTripAndOnePointAlternatesWithoutDroppingPrimary() {
+        val mainShape = encode(GeoPoint(52.52, 13.405), GeoPoint(52.49, 13.24), GeoPoint(52.39, 13.064))
+        val onePointShape = encode(GeoPoint(52.52, 13.405))
+        val goodAltShape = encode(GeoPoint(52.52, 13.405), GeoPoint(52.41, 13.26), GeoPoint(52.39, 13.064))
+
+        val nullAlternatesJson =
+            """{"trip":{"legs":[{"shape":"$mainShape","summary":{"time":2700.0,"length":35.1}}],""" +
+                """"summary":{"time":2700.0,"length":35.1}},"alternates":null}"""
+        val parsedNull = parseValhallaRouteWithAlternatives(nullAlternatesJson)
+        assertEquals(3, parsedNull.route.points.size)
+        assertEquals(emptyList(), parsedNull.alternatives)
+
+        val brokenEntriesJson =
+            """{"trip":{"legs":[{"shape":"$mainShape","summary":{"time":2700.0,"length":35.1}}],""" +
+                """"summary":{"time":2700.0,"length":35.1}},"alternates":[""" +
+                """null,""" +
+                """{"units":"kilometers"},""" +
+                """{"trip":null},""" +
+                """{"trip":{"legs":[{"shape":"$onePointShape","summary":{"time":100.0,"length":0.1}}],""" +
+                """"summary":{"time":100.0,"length":0.1}}},""" +
+                """{"trip":{"legs":[{"shape":"$goodAltShape","summary":{"time":3420.0,"length":40.3}}],""" +
+                """"summary":{"time":3420.0,"length":40.3}}}]}"""
+        val parsedBroken = parseValhallaRouteWithAlternatives(brokenEntriesJson)
+        assertEquals(3, parsedBroken.route.points.size)
+        assertEquals(1, parsedBroken.alternatives.size)
+        assertEquals(3420.0, parsedBroken.alternatives.single().seconds, 0.001)
+
+        // Point budget overflow inside an alternate must still fail instead of being swallowed.
+        assertFailsWith<IllegalArgumentException> {
+            parseValhallaRouteWithAlternatives(brokenEntriesJson, maxPoints = 5)
+        }
+    }
 }
