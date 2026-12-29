@@ -20,13 +20,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
-import org.maplibre.compose.camera.CameraMoveReason
 import org.maplibre.compose.camera.CameraUpdate
 import org.maplibre.compose.location.LocationMeasurement
 import org.maplibre.compose.location.LocationState
@@ -88,8 +86,8 @@ private const val GUIDANCE_ROOM_AHEAD = 0.4f
 /**
  * A route guiding the user ([Directions.guiding]) on the live map: each position goes to
  * [directions] ([DirectionsController.guide]); the map follows the user at [GUIDANCE_ZOOM], turned to
- * the way the route goes ahead of them and with them low on the screen, until they move it
- * (Re-centre follows again); the screen stays on; guidance speaks its prompts ([VoicePrompts]) while
+ * the way the route goes ahead of them and with them low on the screen, until they move it away
+ * ([GuidanceFollow]; Re-centre follows again); the screen stays on; guidance speaks its prompts ([VoicePrompts]) while
  * [voice] is on and the phone can speak; Back ends the guidance, which turns the map north and takes
  * the room ahead off again. Null while no route guides the user.
  */
@@ -135,11 +133,12 @@ internal fun rememberGuidance(
         speakGuidance(directions.directions, directions.voicePrompts, { currentSpeaker }, { currentVoice }, { currentUnit })
     }
     LaunchedEffect(speaker, voice) { if (!voice) speaker?.stop() }
-    var following by remember { mutableStateOf(true) }
+    val positions = remember(directions) { directions.directions.mapNotNull { it?.position } }
+    val follow =
+        rememberGuidanceFollow(guiding, mapState, positions, busy = alongState?.open == true || guidedTappedPlace != null)
     var guided by remember { mutableStateOf(false) }
     LaunchedEffect(guiding) {
         if (guiding) {
-            following = true
             guided = true
             moves.stopFollowing()
         } else {
@@ -170,13 +169,9 @@ internal fun rememberGuidance(
             .mapNotNull { loc -> loc?.point?.let { it to loc } }
             .collect { (pt, loc) -> directions.guide(pt, loc.accuracyMeters, loc.measuredAt) }
     }
-    // The first value is the reason of the move that is already over.
-    LaunchedEffect(guiding) {
-        if (!guiding) return@LaunchedEffect
-        snapshotFlow { mapState.cameraMoveReason }.drop(1).collect { if (it == CameraMoveReason.Gesture) following = false }
-    }
-    LaunchedEffect(directions, guiding, following) {
-        if (!guiding || !following) return@LaunchedEffect
+    val followsNow = guiding && follow.following && !follow.held
+    LaunchedEffect(directions, followsNow) {
+        if (!followsNow) return@LaunchedEffect
         directions.directions
             .map { d ->
                 d?.position?.let { pos ->
@@ -287,8 +282,8 @@ internal fun rememberGuidance(
         directions = open,
         placeName = placeName,
         arrival = arrival,
-        following = following,
-        onRecenter = { following = true },
+        following = follow.following,
+        onRecenter = follow::recentre,
         onRouteAgain = {
             if (open.mode == TravelMode.Transit) {
                 directions.replanTransit()

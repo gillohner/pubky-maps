@@ -132,6 +132,7 @@ const val SHEET_HANDLE = "Drag handle"
  *   [SheetFlingVelocity] goes to the next stop, never past it), with the sheet spring started at the
  *   finger's speed, and tells [onStopChange]. A tap on the handle steps lowest → half → full → half.
  *   [body] drags it before it scrolls: up until the sheet is at its top, down once it is at its start.
+ *   Only a finger does: a field scrolled into view over the keyboard leaves the sheet to its stops.
  * - With [onClosed], a drag down from the lowest stop closes it: [onStopChange] hears
  *   [SheetStop.Hidden], and [onClosed] once it is off the screen. A [stop] of [SheetStop.Hidden]
  *   (Back) slides it out the same way.
@@ -419,6 +420,28 @@ fun MapSheet(
                         release(velocity)
                     },
                 )
+        // Compose scrolls a focused field into view (the keyboard came) with the same source as a finger's
+        // scroll, and nothing lets go after it: only with a finger on the page does a scroll drag the sheet.
+        val bodyTouch = remember { BodyTouch() }
+        val letGo by rememberUpdatedState { release(0f) }
+        val bodyTouched =
+            Modifier.pointerInput(bodyTouch) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val down = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                        val lifted = bodyTouch.down && !down
+                        bodyTouch.down = down
+                        // The page's fling lets go of the sheet at the finger's speed. Without one (a finger
+                        // that moved the cursor to a hidden line) the sheet is let go here.
+                        if (lifted && dragging) {
+                            scope.launch {
+                                repeat(FLING_WAIT_FRAMES) { withFrameNanos {} }
+                                if (!bodyTouch.down) letGo()
+                            }
+                        }
+                    }
+                }
+            }
         val bodyDrags =
             remember {
                 object : NestedScrollConnection {
@@ -426,6 +449,7 @@ fun MapSheet(
                         available: Offset,
                         source: NestedScrollSource,
                     ): Offset {
+                        if (!bodyTouch.down) return Offset.Zero
                         // Finger up: the sheet rises to its top before the page scrolls.
                         val top = room - currentStops.height(currentStops.stops.last())
                         if (available.y < 0 && source == NestedScrollSource.UserInput && state.offset > top + 0.5f) {
@@ -439,6 +463,7 @@ fun MapSheet(
                         available: Offset,
                         source: NestedScrollSource,
                     ): Offset {
+                        if (!bodyTouch.down) return Offset.Zero
                         // Finger down with the page at its start: the sheet lowers.
                         if (available.y > 0 && source == NestedScrollSource.UserInput) return Offset(0f, dragBy(available.y))
                         return Offset.Zero
@@ -568,6 +593,7 @@ fun MapSheet(
                                             // Not yet open, the sheet has no height: the list is laid out as
                                             // high as the lowest stop can get, so its first row is measured.
                                             .then(if (opened) Modifier else Modifier.measuredAtLeast((maxSheet * 0.5f).roundToInt()))
+                                            .then(bodyTouched)
                                             .nestedScroll(bodyDrags),
                                     ) { body() }
                                 } else if (bodyColumn) {
@@ -597,7 +623,8 @@ fun MapSheet(
                                                 val page = measurable.measure(constraints)
                                                 // The header is in this column when it scrolls with the page: that column stays.
                                                 layout(page.width, page.height) { if (!(pageHidden && pageFades)) page.place(0, 0) }
-                                            }.nestedScroll(bodyDrags)
+                                            }.then(bodyTouched)
+                                            .nestedScroll(bodyDrags)
                                             .verticalScroll(pageScroll),
                                     ) {
                                         Column(
@@ -697,6 +724,14 @@ private class FingerOnScreen {
     var y = Float.NaN
     var followedTo = Float.NaN
 }
+
+/** Whether a finger is on a sheet's body. */
+private class BodyTouch {
+    var down = false
+}
+
+/** How many frames after the finger lifted the page's fling has to let go of the sheet. */
+private const val FLING_WAIT_FRAMES = 2
 
 /** Measured at least [min] px high though its room is lower, and drawn from its top: what does not fit is cut off by its parent. */
 private fun Modifier.measuredAtLeast(min: Int): Modifier =

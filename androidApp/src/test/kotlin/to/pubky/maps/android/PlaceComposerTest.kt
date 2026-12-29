@@ -506,6 +506,46 @@ class PlaceComposerTest {
         assertTrue("Add photos bottom ${addPhotosBounds.bottom} <= keyboard top $keyboardTop", addPhotosBounds.bottom <= keyboardTop)
     }
 
+    /**
+     * The keyboard slides in while the sheet still rises, 10 frames after it opened, as on a phone with animations
+     * on: the field is then scrolled into view on a sheet that is not at its stop yet.
+     */
+    private fun slideKeyboardInUnder(
+        draft: PlaceComposerDraft,
+        fontScale: Float? = null,
+    ) {
+        val imeHeight = 280
+        compose.mainClock.autoAdvance = false
+        showComposer(initialDraft = draft, typedPosts = true, fontScale = fontScale)
+        repeat(10) { compose.mainClock.advanceTimeByFrame() }
+        for (shown in 0..imeHeight step 20) {
+            dispatchIme(shown.dp)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        val keyboardTop = compose.onRoot().getUnclippedBoundsInRoot().bottom - imeHeight.dp
+        val field = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        assertTrue("Field $field over the keyboard's top $keyboardTop", field.bottom <= keyboardTop)
+        val post = compose.onNode(postButton).getUnclippedBoundsInRoot()
+        assertTrue("Post $post over the field $field", post.bottom <= field.top)
+        val star = compose.onNodeWithContentDescription("5 stars").getUnclippedBoundsInRoot()
+        assertTrue("Stars $star over the field $field", star.bottom <= field.top)
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
+    fun aKeyboardThatSlidesInLiftsTheComposerOverIt() = slideKeyboardInUnder(PlaceComposerDraft())
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_SMALL_PHONE-notnight-mdpi")
+    fun onASmallPhoneAKeyboardThatSlidesInLiftsTheComposerOverIt() = slideKeyboardInUnder(PlaceComposerDraft(text = "Cosy"))
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
+    fun atTheLargestFontAKeyboardThatSlidesInLiftsTheComposerOverIt() = slideKeyboardInUnder(PlaceComposerDraft(), fontScale = 2f)
+
     @Test
     @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
     fun phoneImeKeepsPlaceHeaderVisibleAboveComposer() {

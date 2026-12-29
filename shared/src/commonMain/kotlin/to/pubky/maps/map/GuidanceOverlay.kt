@@ -114,7 +114,7 @@ internal fun GuidanceOverlay(
                             enter = scaleIn(Motion.spatialFast(), initialScale = 0.8f) + fadeIn(Motion.effects()),
                             exit = scaleOut(Motion.spatialFast(), targetScale = 0.8f) + fadeOut(Motion.effectsFast()),
                         ) {
-                            MapButton(icon = AppIcons.Navigation, contentDescription = "Re-centre", onClick = ui.onRecenter, tinted = true)
+                            MapButton(icon = AppIcons.Navigation, contentDescription = "Re-centre", onClick = ui.onRecenter, filled = true)
                         }
                         ui.voice?.let { VoiceSwitch(it, ui.onVoiceChange) }
                         if (!searchOpen) {

@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -34,6 +37,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -348,6 +352,59 @@ class MapSheetTest {
         assertEquals(listOf(SheetStop.Hidden), asked)
         assertEquals(1, closed)
         assertEquals(0f, sheetHeight().value, 1f)
+    }
+
+    /** A field scrolled into view comes with a finger's scroll source, but no finger ever lets go of it. */
+    @Test
+    fun aFieldBroughtIntoViewScrollsThePageAndDoesNotTakeTheSheetFromItsStops() {
+        val field = BringIntoViewRequester()
+        stop = SheetStop.Half
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    val scope = rememberCoroutineScope()
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        bottomInset = 0.dp,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(100.dp)
+                                    .testTag("header")
+                                    .clickable { scope.launch { field.bringIntoView() } },
+                            )
+                        },
+                        body = {
+                            Column {
+                                Box(Modifier.fillMaxWidth().height(600.dp))
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(56.dp)
+                                        .bringIntoViewRequester(field)
+                                        .testTag("field"),
+                                )
+                                Box(Modifier.fillMaxWidth().height(600.dp))
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("header").performClick()
+        compose.waitForIdle()
+        assertEquals("the page scrolls, the sheet stays at half", 400f, sheetHeight().value, 1f)
+        compose.onNodeWithTag("field").assertIsDisplayed()
+        ask(SheetStop.Full)
+        compose.waitForIdle()
+        assertEquals("the sheet still goes to a new stop", 800f, sheetHeight().value, 1f)
     }
 
     @Test
