@@ -1441,8 +1441,8 @@ private fun InPart(
 }
 
 /**
- * A round button over the map, 48 dp, its icon in `primary` when [tinted]. While not [enabled] (faded
- * on a sheet that rises) it takes no tap.
+ * A round button over the map, 48 dp, its icon in `primary` when [tinted], the whole button when [filled].
+ * While not [enabled] (faded on a sheet that rises) it takes no tap.
  */
 @Composable
 internal fun MapButton(
@@ -1451,6 +1451,7 @@ internal fun MapButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tinted: Boolean = false,
+    filled: Boolean = false,
     badge: Boolean = false,
     /** What TalkBack says of the button's state after its name; null for none. */
     stateDescription: String? = null,
@@ -1462,9 +1463,14 @@ internal fun MapButton(
             enabled = enabled,
             modifier = Modifier.fillMaxSize().semantics { stateDescription?.let { this.stateDescription = it } },
             shape = CircleShape,
-            color = MapSurfaces.control,
-            border = MapSurfaces.edge,
-            contentColor = if (tinted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (filled) MaterialTheme.colorScheme.primary else MapSurfaces.control,
+            border = MapSurfaces.edge.takeUnless { filled },
+            contentColor =
+                when {
+                    filled -> MaterialTheme.colorScheme.onPrimary
+                    tinted -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
             shadowElevation = Elevation.raised,
         ) {
             Box(contentAlignment = Alignment.Center) {

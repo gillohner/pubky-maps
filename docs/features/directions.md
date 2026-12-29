@@ -280,7 +280,7 @@ planning fades out under them; when it ends they slide out again and route plann
   did ("Arrived at 14:31").
 - Over the bar, at its start, the map's credits chip; its **Map data** names the routing server and
   **Report a map error**. At its end, the round buttons: the voice's switch, a **Search** button
-  to add a stop along the route, and over them **Re-centre** once you moved the map. There is no
+  to add a stop along the route, and over them **Re-centre**, the one filled button, once you moved the map away. There is no
   search bar, Layers button or compass.
 - When intermediate stops lie ahead, the bar shows the next stop with **Skip stop** and expands
   into a **Stops ahead** sheet listing each upcoming stop with **Skip stop**, remove, and **Add
@@ -301,7 +301,10 @@ planning fades out under them; when it ends they slide out again and route plann
   comes back along), it takes the one closest to where you were on it, so one fix that jumped ahead
   is undone by the next.
 - The map follows you at zoom 17, turned the way the route goes, with you low on the screen, until
-  you move it. **Re-centre** follows again.
+  you move it. A light touch does not count: less than 48 dp, 0.4 zoom levels and 15°. **Re-centre**
+  follows again. So does the map by itself, 10 seconds after you last moved it and once you are 25 m
+  further on; standing still, or with a place's card or the search along the route open, it stays
+  where you put it.
 - The screen stays on.
 - While it guides, tapping a place on the map or long-pressing to drop a pin opens a compact card
   over the bar with **Add stop** (keeping guidance running); tapping the empty map dismisses it.
@@ -402,8 +405,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.
 - `routing/Valhalla.kt`, `routing/Routing.kt`: the Valhalla client and server list.
-- `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`, `map/GuidanceOverlay.kt`:
-  guidance.
+- `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`,
+  `map/GuidanceOverlay.kt`: guidance.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
 - `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route (and its stops as `<wpt>`) as a GPX file;
   `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/SharedFiles.kt` writes and shares it.

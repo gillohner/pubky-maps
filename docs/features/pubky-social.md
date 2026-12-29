@@ -137,8 +137,8 @@ Tags go directly on the place page in a row right under the action buttons, on t
 ### Posts and photos
 
 Tapping **Share your experience** at the top of **Posts** (or **Post** under **More**) opens one
-composer bottom sheet over the place page, so the place stays visible above the scrim and
-the keyboard pushes the composer up cleanly. Swiping the sheet down, tapping the scrim or pressing
+composer bottom sheet over the place page, so the place stays visible above the scrim. The keyboard
+pushes the composer up: the stars, the text and **Post** stay over it. Swiping the sheet down, tapping the scrim or pressing
 Back closes it and keeps your draft (text, star rating and attached photos) while that place page
 stays open; text and star rating (plus an active camera/picker flow) also survive an activity
 restart, whereas attached photo previews stay in memory for the current session and need to be
