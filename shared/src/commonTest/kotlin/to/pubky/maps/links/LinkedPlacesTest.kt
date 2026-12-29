@@ -586,7 +586,7 @@ class LinkedPlacesTest {
             runCurrent()
             assertEquals(1, links.asked.size, "must not ask while still disconnected")
             connected = true
-            places.retryUnfollowed(hasNetwork = true)
+            places.retryUnfollowed()
             runCurrent()
             assertEquals(2, links.asked.size)
             assertFalse(
@@ -609,7 +609,7 @@ class LinkedPlacesTest {
             )
             places.close()
             connected = true
-            places.retryUnfollowed(hasNetwork = true)
+            places.retryUnfollowed()
             runCurrent()
             assertEquals(3, links.asked.size, "closed sheet must never retry")
             assertNull(places.state.value.place)
@@ -620,7 +620,7 @@ class LinkedPlacesTest {
             runCurrent()
             places.show(PlaceRef("geo:1,1", "Pin", GeoPoint(1.0, 1.0), null, PlaceSource.Coordinates))
             connected = true
-            places.retryUnfollowed(hasNetwork = true)
+            places.retryUnfollowed()
             runCurrent()
             assertEquals(4, links.asked.size, "replaced sheet must never retry")
 
@@ -629,7 +629,7 @@ class LinkedPlacesTest {
             runCurrent()
             connected = true
             links.gate = CompletableDeferred()
-            places.retryUnfollowed(hasNetwork = true)
+            places.retryUnfollowed()
             runCurrent()
             places.close()
             links.gate!!.complete(Unit)
@@ -683,7 +683,7 @@ class LinkedPlacesTest {
             assertEquals(1, links.asked.size, "must wait for network when offline mode turns off while disconnected")
 
             connected = true
-            places.retryUnfollowed(hasNetwork = true)
+            places.retryUnfollowed()
             runCurrent()
             assertEquals(2, links.asked.size)
             assertFalse(
@@ -875,7 +875,7 @@ class LinkedPlacesTest {
             runCurrent()
             // Hold links.read("hello") on holdableIo while retryUnfollowed arrives.
             offline = false
-            places.retryUnfollowed(listOf("https://p3"), hasNetwork = true)
+            places.retryUnfollowed(listOf("https://p3"))
             runCurrent()
             assertEquals(4, links.asked.size, "missed retry must wait until non-link read finishes")
 
@@ -931,10 +931,10 @@ class LinkedPlacesTest {
             offline = false
             val gate1 = CompletableDeferred<Unit>()
             links.gate = gate1
-            places.retryUnfollowed(listOf("https://p1"), hasNetwork = true)
+            places.retryUnfollowed(listOf("https://p1"))
             runCurrent()
             // VALIDATED arrives before onAvailable completes.
-            places.retryUnfollowed(listOf("https://p2"), hasNetwork = true)
+            places.retryUnfollowed(listOf("https://p2"))
             runCurrent()
             assertEquals(2, links.asked.size)
 
@@ -975,9 +975,9 @@ class LinkedPlacesTest {
             failFirstRetry = false
             val gate3 = CompletableDeferred<Unit>()
             links.gate = gate3
-            places.retryUnfollowed(listOf("https://p1"), hasNetwork = true)
+            places.retryUnfollowed(listOf("https://p1"))
             runCurrent()
-            places.retryUnfollowed(listOf("https://p2"), hasNetwork = true)
+            places.retryUnfollowed(listOf("https://p2"))
             runCurrent()
             links.gate = null
             gate3.complete(Unit)
@@ -1190,4 +1190,178 @@ class LinkedPlacesTest {
                     ?.name,
             )
         }
+
+    /** A short link whose redirect is followed from the [resolvesAt]th request on; its text names no place. */
+    private fun shortLink(resolvesAt: Int): FakeMapLinks {
+        val links = FakeMapLinks()
+        links.opened = {
+            if (links.asked.size >= resolvesAt) {
+                openedLink(source = SHORT_LINK, name = "東京タワー", point = TOKYO_TOWER, provider = LinkProvider.Google)
+            } else {
+                openedLink(source = SHORT_LINK, name = null, point = null, provider = LinkProvider.Google, shortLinkUnfollowed = true)
+            }
+        }
+        links.fromText = { openedLink(source = SHORT_LINK, name = null, point = null, provider = LinkProvider.Google) }
+        return links
+    }
+
+    @Test
+    fun aConnectionThatComesWhileTheLinkIsStillOpeningAsksOnceMore() =
+        runTest(StandardTestDispatcher()) {
+            val links = shortLink(resolvesAt = 2)
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock())
+            val slow = CompletableDeferred<Unit>()
+            links.gate = slow
+            places.open(SHORT_LINK, listOf("https://p1"))
+            runCurrent()
+            places.retryUnfollowed(listOf("https://p2"))
+            runCurrent()
+            assertEquals(1, links.asked.size, "nothing is asked twice at the same time")
+            links.gate = null
+            slow.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(SHORT_LINK to listOf("https://p2")), links.asked.drop(1), "asked once more, with the signal's servers")
+            val place = places.state.value.place!!
+            assertFalse(place.shortLinkUnfollowed)
+            assertEquals("東京タワー", place.name)
+            assertEquals(TOKYO_TOWER, place.point)
+        }
+
+    @Test
+    fun twoSignalsWhileTheLinkIsStillOpeningAskOnceMoreNotTwice() =
+        runTest(StandardTestDispatcher()) {
+            val links = shortLink(resolvesAt = Int.MAX_VALUE)
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock())
+            val slow = CompletableDeferred<Unit>()
+            links.gate = slow
+            places.open(SHORT_LINK, listOf("https://p1"))
+            runCurrent()
+            // onAvailable, then VALIDATED, while the first request still runs.
+            places.retryUnfollowed()
+            places.retryUnfollowed()
+            links.gate = null
+            slow.complete(Unit)
+            runCurrent()
+            assertEquals(2, links.asked.size, "one more request, not one per signal")
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+                "still unfollowed: it waits for the next signal",
+            )
+        }
+
+    @Test
+    fun signalsWhileARetryRunsAskExactlyOnceMore() =
+        runTest(StandardTestDispatcher()) {
+            val links = shortLink(resolvesAt = Int.MAX_VALUE)
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock())
+            places.open(SHORT_LINK, listOf("https://p1"))
+            runCurrent()
+            val retry = CompletableDeferred<Unit>()
+            links.gate = retry
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(2, links.asked.size)
+            places.retryUnfollowed()
+            places.retryUnfollowed()
+            runCurrent()
+            links.gate = null
+            retry.complete(Unit)
+            runCurrent()
+            assertEquals(3, links.asked.size, "the retry ended unfollowed: one more, then it waits")
+            assertTrue(
+                places.state.value.place!!
+                    .shortLinkUnfollowed,
+            )
+        }
+
+    @Test
+    fun offlineModeOrNoConnectionWhenTheRequestWouldStartAsksNothing() =
+        runTest(StandardTestDispatcher()) {
+            var offline = false
+            var connected = true
+            val links = shortLink(resolvesAt = Int.MAX_VALUE)
+            val places =
+                LinkedPlaces(links, backgroundScope, clock = TestClock(), offlineMode = { offline }, connected = { connected })
+
+            fun signalWhileOpening(change: () -> Unit) {
+                val slow = CompletableDeferred<Unit>()
+                links.gate = slow
+                places.open(SHORT_LINK, listOf("https://p1"))
+                testScheduler.runCurrent()
+                places.retryUnfollowed()
+                // The signal came while the phone was online; then the state changed before the request.
+                change()
+                links.gate = null
+                slow.complete(Unit)
+                testScheduler.runCurrent()
+            }
+            signalWhileOpening { connected = false }
+            assertEquals(1, links.asked.size, "no connection at the time of the request")
+
+            connected = true
+            signalWhileOpening { offline = true }
+            assertEquals(2, links.asked.size, "Offline mode on at the time of the request")
+
+            offline = false
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(3, links.asked.size, "the next signal asks")
+        }
+
+    @Test
+    fun aClosedOrReplacedSheetIsNeverAskedAgain() =
+        runTest(StandardTestDispatcher()) {
+            val links = shortLink(resolvesAt = 2)
+            val places = LinkedPlaces(links, backgroundScope, clock = TestClock())
+            val slow = CompletableDeferred<Unit>()
+            links.gate = slow
+            places.open(SHORT_LINK, listOf("https://p1"))
+            runCurrent()
+            places.retryUnfollowed()
+            places.close()
+            links.gate = null
+            slow.complete(Unit)
+            runCurrent()
+            assertEquals(1, links.asked.size, "a closed sheet asks nothing")
+            assertNull(places.state.value.place)
+
+            val other = "geo:-33.8568,151.2153?q=Sydney%20Opera%20House"
+            val opera = GeoPoint(-33.8568, 151.2153)
+            links.opened = { text ->
+                if (text == other) {
+                    openedLink(source = other, name = "Sydney Opera House", point = opera)
+                } else {
+                    openedLink(source = SHORT_LINK, name = null, point = null, provider = LinkProvider.Google, shortLinkUnfollowed = true)
+                }
+            }
+            links.fromText = { text -> links.opened(text)?.copy(shortLinkUnfollowed = false) }
+            val slowAgain = CompletableDeferred<Unit>()
+            links.gate = slowAgain
+            places.open(SHORT_LINK, listOf("https://p1"))
+            runCurrent()
+            places.retryUnfollowed()
+            links.gate = null
+            places.open(other, listOf("https://p1"))
+            slowAgain.complete(Unit)
+            runCurrent()
+            places.retryUnfollowed()
+            runCurrent()
+            assertEquals(listOf(SHORT_LINK, other), links.asked.drop(1).map { it.first }, "the replaced short link is not asked again")
+            assertEquals(
+                "Sydney Opera House",
+                places.state.value.place
+                    ?.name,
+            )
+            assertEquals(
+                opera,
+                places.state.value.place
+                    ?.point,
+            )
+        }
+
+    private companion object {
+        const val SHORT_LINK = "https://maps.app.goo.gl/tokyo"
+        val TOKYO_TOWER = GeoPoint(35.6586, 139.7454)
+    }
 }

@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
@@ -70,28 +69,17 @@ class LinkedPlaces(
     private val io: CoroutineDispatcher? = null,
     private val onPinakesReachable: (Boolean) -> Unit = {},
 ) {
+    /** An open short link that is still unfollowed: asked again when a connection comes. */
     private data class PendingShortLink(
         val text: String,
         val fromText: OpenedLink,
-        val list: List<String>,
         val generation: Int,
-    )
-
-    private data class PendingRetryRequest(
-        val list: List<String>?,
-        val hasNetwork: Boolean,
-    )
-
-    private data class SuspendedPending(
-        val pending: PendingShortLink,
-        val retry: PendingRetryRequest?,
-        val generation: Int,
+        /** [signals] when the last answer for it was asked; another count means a connection came since. */
+        val askedAt: Int,
     )
 
     private val _state = MutableStateFlow(LinkedPlaceState())
     val state: StateFlow<LinkedPlaceState> = _state.asStateFlow()
-
-    private val pendingShortLink = MutableStateFlow<PendingShortLink?>(null)
 
     // Buffered, so a note sent before the map screen collects (it was behind Settings) still shows.
     private val _messages = Channel<String>(capacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -99,11 +87,15 @@ class LinkedPlaces(
     /** One-off notes for the user ("no place in this link"); for one collector, the map screen. */
     val messages: Flow<String> = _messages.receiveAsFlow()
 
+    /** Reads a link or asks a short link again; one at a time, on the main thread. */
     private var job: Job? = null
-    private var retryJob: Job? = null
-    private var activeRetryRequest: PendingRetryRequest? = null
-    private var queuedRetry: PendingRetryRequest? = null
-    private var suspendedPending: SuspendedPending? = null
+    private var pending: PendingShortLink? = null
+
+    /** Grows with every [retryUnfollowed]: a request that ends unfollowed asks again when it grew meanwhile. */
+    private var signals = 0
+
+    /** The Pinakes servers last given to [open] or [retryUnfollowed], for the next retry. */
+    private var servers: List<String> = emptyList()
 
     /** Opens the map link in [text] with the user's Pinakes servers (in order), returning its [LinkedPlaceState.generation]. */
     fun open(
@@ -111,53 +103,22 @@ class LinkedPlaces(
         list: List<String>,
     ): Int {
         job?.cancel()
-        val wasRetrying = retryJob?.isActive == true
-        val activeRetry = activeRetryRequest
-        val pendingQueued = queuedRetry
-        retryJob?.cancel()
-        retryJob = null
-        activeRetryRequest = null
-        queuedRetry = null
-        val takenPending = pendingShortLink.getAndUpdate { null }
-        val previousSuspended = suspendedPending
-        suspendedPending = null
-        val pinakesServers = readablePinakes(list)
+        val askedAt = signals
+        servers = list
         val generation = _state.updateAndGet { it.copy(opening = true, generation = it.generation + 1) }.generation
-        val carriedPending = takenPending ?: previousSuspended?.pending
-        val carriedRetry =
-            if (takenPending != null) {
-                pendingQueued ?: if (wasRetrying) activeRetry ?: PendingRetryRequest(null, hasNetwork = connected()) else null
-            } else {
-                previousSuspended?.retry
-            }
-        if (carriedPending != null) {
-            suspendedPending = SuspendedPending(carriedPending, carriedRetry, generation)
-        }
         job =
             scope.launch {
-                val fromText =
-                    attempt {
-                        val dispatcher = io
-                        if (dispatcher != null) withContext(dispatcher) { links.read(text) } else links.read(text)
-                    }
+                val fromText = attempt { if (io != null) withContext(io) { links.read(text) } else links.read(text) }
                 if (fromText == null) {
                     val current = write(generation) { it.copy(opening = false) }
                     if (current.generation == generation) {
-                        val restore = suspendedPending?.takeIf { it.generation == generation }
-                        suspendedPending = null
-                        if (restore != null && current.place?.shortLinkUnfollowed == true && current.route == null) {
-                            val restoredPending = restore.pending.copy(generation = generation)
-                            pendingShortLink.compareAndSet(null, restoredPending)
-                            val missedRetry = restore.retry
-                            if (missedRetry != null) {
-                                retryUnfollowed(missedRetry.list, hasNetwork = missedRetry.hasNetwork)
-                            }
-                        }
                         _messages.trySend(NOT_A_MAP_LINK)
+                        // The sheet stays as it was, and so does its short link (also a request this open stopped).
+                        val kept = pending
+                        if (kept != null && current.unfollowed()) followUp(kept.copy(generation = generation))
                     }
                     return@launch
                 }
-                if (suspendedPending?.generation == generation) suspendedPending = null
                 // Shown at once when the text names a point, a search, or route stops; a short link
                 // waits for its redirect (its text holds no place).
                 val shownNow =
@@ -165,19 +126,21 @@ class LinkedPlaces(
                         fromText.query != null ||
                         fromText.origin != null ||
                         fromText.waypoints.isNotEmpty()
-                if (shownNow) write(generation) { placed(fromText, generation, placedAt = nextPlacedAt(it)) }
+                if (shownNow) {
+                    write(generation) { placed(fromText, generation, placedAt = nextPlacedAt(it)) }
+                    // The new place replaces the sheet; until then a short link shown there stays armed.
+                    pending = null
+                }
                 val offline = offlineMode()
-                val refined = resolveLink(text, fromText, pinakesServers, offline)
+                val refined = resolveLink(text, fromText, readablePinakes(list), offline)
                 val updated =
                     write(generation) {
                         val moved = !shownNow || refined.point != fromText.point
                         placed(refined, generation, placedAt = if (moved) nextPlacedAt(it) else it.placedAt)
                     }
-                if (updated.generation == generation && updated.place?.shortLinkUnfollowed == true && updated.route == null) {
-                    val nextPending = PendingShortLink(text = text, fromText = fromText, list = list, generation = generation)
-                    pendingShortLink.value = nextPending
-                    if (_state.value.generation != generation) pendingShortLink.compareAndSet(nextPending, null)
-                }
+                if (updated.generation != generation) return@launch
+                pending = null
+                if (updated.unfollowed()) followUp(PendingShortLink(text, fromText, generation, askedAt))
             }
         return generation
     }
@@ -189,12 +152,7 @@ class LinkedPlaces(
      */
     fun show(place: PlaceRef): Int {
         job?.cancel()
-        retryJob?.cancel()
-        retryJob = null
-        activeRetryRequest = null
-        queuedRetry = null
-        suspendedPending = null
-        pendingShortLink.value = null
+        pending = null
         return _state
             .updateAndGet { LinkedPlaceState(place = place, generation = it.generation + 1, placedAt = nextPlacedAt(it)) }
             .generation
@@ -203,111 +161,60 @@ class LinkedPlaces(
     /** Closes the place card. */
     fun close() {
         job?.cancel()
-        retryJob?.cancel()
-        retryJob = null
-        activeRetryRequest = null
-        queuedRetry = null
-        suspendedPending = null
-        pendingShortLink.value = null
+        pending = null
         _state.update { LinkedPlaceState(generation = it.generation + 1, placedAt = it.placedAt) }
     }
 
     /**
-     * Re-asks an open unfollowed short map link once more when a connection returns or Offline mode
-     * goes off, keeping the open place sheet visible until the answer arrives. Does nothing after
-     * the sheet has been closed or replaced, while Offline mode or no-network persists, or queues
-     * one follow-up check if a retry for the same opening is already running.
+     * Says a connection came back or Offline mode went off: an open short link that is still
+     * unfollowed is asked again with [list] (else the last servers), its sheet staying as it is. A
+     * request running now asks once more when it ends unfollowed, however many signals came.
      */
-    fun retryUnfollowed(
-        list: List<String>? = null,
-        hasNetwork: Boolean = connected(),
-    ) {
-        val pending = pendingShortLink.value
-        if (pending == null) {
-            val suspended = suspendedPending ?: return
-            if (!offlineMode() && hasNetwork) {
-                suspendedPending = suspended.copy(retry = PendingRetryRequest(list, hasNetwork))
-            }
+    fun retryUnfollowed(list: List<String>? = null) {
+        signals++
+        if (list != null) servers = list
+        val kept = pending ?: return
+        if (job?.isActive == true) return
+        if (_state.value.let { it.generation != kept.generation || !it.unfollowed() }) {
+            pending = null
             return
         }
-        val current = _state.value
-        if (current.generation != pending.generation ||
-            current.opening ||
-            current.place?.shortLinkUnfollowed != true ||
-            current.route != null
-        ) {
-            pendingShortLink.compareAndSet(pending, null)
-            return
-        }
-        if (offlineMode() || !hasNetwork) return
-        if (retryJob?.isActive == true) {
-            queuedRetry = PendingRetryRequest(list, hasNetwork)
-            return
-        }
-        val servers = list ?: pending.list
-        val pinakesServers = readablePinakes(servers)
-        val generation = pending.generation
-        val request = PendingRetryRequest(servers, hasNetwork)
-        activeRetryRequest = request
-        retryJob =
-            scope.launch {
-                val thisJob = coroutineContext[Job]
-                if (offlineMode()) {
-                    if (activeRetryRequest == request) activeRetryRequest = null
-                    queuedRetry = null
-                    if (retryJob === thisJob) retryJob = null
-                    return@launch
-                }
-                val refined =
-                    resolveLink(
-                        pending.text,
-                        pending.fromText,
-                        pinakesServers,
-                        offline = false,
-                        preserveUnfollowedOnError = true,
-                    )
-                val updated =
-                    write(generation) { state ->
-                        val currentPlace = state.place
-                        val nextPlace = refined.toPlaceRef()
-                        val isRoute = refined.origin != null || refined.waypoints.isNotEmpty()
-                        val moved =
-                            isRoute ||
-                                currentPlace == null ||
-                                nextPlace.point != currentPlace.point ||
-                                nextPlace.query != currentPlace.query
-                        placed(
-                            refined,
-                            generation,
-                            placedAt = if (moved) nextPlacedAt(state) else state.placedAt,
-                        )
-                    }
-                if (activeRetryRequest == request) activeRetryRequest = null
-                val queued = queuedRetry
-                queuedRetry = null
-                if (retryJob === thisJob) retryJob = null
-                if (updated.generation == generation) {
-                    if (updated.place?.shortLinkUnfollowed == true && updated.route == null) {
-                        val refreshed = pending.copy(list = servers)
-                        pendingShortLink.compareAndSet(pending, refreshed)
-                        if (_state.value.generation != generation) {
-                            pendingShortLink.compareAndSet(refreshed, null)
-                        } else if (queued != null) {
-                            retryUnfollowed(queued.list ?: servers, hasNetwork = queued.hasNetwork)
-                        }
-                    } else {
-                        pendingShortLink.compareAndSet(pending, null)
-                    }
-                }
-            }
+        job = scope.launch { followUp(pending ?: return@launch) }
     }
+
+    /**
+     * Keeps [start] armed, and asks it again while a signal came since its last request, there is a
+     * connection and Offline mode is off (both checked at each request).
+     */
+    private suspend fun followUp(start: PendingShortLink) {
+        val generation = start.generation
+        pending = start
+        while (true) {
+            val link = pending?.takeIf { it.generation == generation } ?: return
+            if (link.askedAt == signals || offlineMode() || !connected()) return
+            val asking = signals
+            val refined =
+                resolveLink(link.text, link.fromText, readablePinakes(servers), offline = false, keepUnfollowed = true)
+            val updated =
+                write(generation) { state ->
+                    val next = placed(refined, generation, placedAt = state.placedAt)
+                    val moved =
+                        next.route != null || next.place?.point != state.place?.point || next.place?.query != state.place?.query
+                    if (moved) next.copy(placedAt = nextPlacedAt(state)) else next
+                }
+            if (updated.generation != generation) return
+            pending = if (updated.unfollowed()) pending?.copy(askedAt = asking) else null
+        }
+    }
+
+    private fun LinkedPlaceState.unfollowed(): Boolean = place?.shortLinkUnfollowed == true && route == null
 
     private suspend fun resolveLink(
         text: String,
         fromText: OpenedLink,
         pinakesServers: List<String>,
         offline: Boolean,
-        preserveUnfollowedOnError: Boolean = false,
+        keepUnfollowed: Boolean = false,
     ): OpenedLink {
         val refined =
             try {
@@ -318,7 +225,7 @@ class LinkedPlaces(
                 // No core (it could not be built): the link text is all there is. Keep an already
                 // unfollowed short link flagged during a retry so a later connection change can try again.
                 fromText.copy(
-                    shortLinkUnfollowed = preserveUnfollowedOnError,
+                    shortLinkUnfollowed = keepUnfollowed,
                     coreUnavailable = true,
                 )
             }

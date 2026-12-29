@@ -548,6 +548,6 @@ internal fun onNetworkReturn(
     sendWaitingNow(account, writes, notes, osmEdits)
     scope.launch {
         overpassFallback.clearErrorCooldowns()
-        linkedPlaces.retryUnfollowed(pinakesServers(), hasNetwork = true)
+        linkedPlaces.retryUnfollowed(pinakesServers())
     }
 }
