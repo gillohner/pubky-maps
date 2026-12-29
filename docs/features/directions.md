@@ -77,13 +77,13 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | **Route options** | For **Car**, opens **Avoid motorways**, **Avoid tolls** and **Avoid ferries** switches and **My vehicle**; once avoids are on, the button names them instead |
 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a
-  large font), the start is on a first line and the arrow and the destination on a second; a name is
-  cut with an ellipsis only where it does not fit a line of its own.
+  large font), the start is on a first line and the arrow and the destination on a second; each name
+  wraps up to two lines and is cut with an ellipsis only where it does not fit two lines.
 - Once one or more stops are added, the panel expands into a bounded vertical list (up to 256 dp
   tall at normal font, up to ~333 dp at large fonts, shrinking down to 88 dp on short landscape screens) of the start, numbered stops (`1`–`8`)
   and destination, with a pinned row under it for **Add stop** (while under 8 stops) and **Best order**
   (from 3 stops, keeping the start and destination fixed via Valhalla `/optimized_route`, with an
-  **Undo** snackbar when the order changes), and the swap button beside the list. Stop rows wrap up to two lines so names stay readable at large fonts, and all
+  **Undo** snackbar when the order changes), and the swap button beside the list. End and stop rows wrap up to two lines so names stay readable at large fonts, and all
   leading icons share the scaled badge width. Each stop on the map is marked with its numbered pin
   (`1`–`8`), drawn above search, category, bookmark, and place pins so stop badges stay readable over
   results.
@@ -144,9 +144,10 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     remains on the route, during guidance, or when the baseline cannot be reached (without touching
     routing health).
   - When **Settings → My vehicle** sets dimensions, weight or avoid switches (stored on this phone
-    only and sent to Valhalla in `costing_options.auto`), one line under the arrival time names what
-    was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
-    `Avoids tolls and ferries` when only avoids are on and no avoid cost line is shown), and whenever
+    only and sent to Valhalla in `costing_options.auto`), full-width muted lines below the header
+    name what was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
+    avoid switches are omitted when **Route options** in the top panel or an avoid cost line already
+    names them), and whenever
     sizes or weight are set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing
     My vehicle or an avoid switch re-routes an open car route at once, and if Valhalla refuses or fails
     a route within those sizes, route planning never silently retries without them.

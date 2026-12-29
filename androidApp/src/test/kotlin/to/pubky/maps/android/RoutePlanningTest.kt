@@ -26,12 +26,16 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineDispatcher
@@ -45,6 +49,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.VehicleKind
@@ -53,9 +58,12 @@ import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.LocalRouteGpxDispatcher
+import to.pubky.maps.routing.LocalRouteOptions
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
 import to.pubky.maps.routing.ROUTE_STEPS_LOADING
+import to.pubky.maps.routing.RouteOptions
+import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.TravelMode
@@ -737,6 +745,140 @@ class RoutePlanningTest {
         compose.onNodeWithText("Tolls on route — could not avoid").assertIsDisplayed()
         compose.onNodeWithText("+2 h 33 min without tolls").assertDoesNotExist()
         compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertIsDisplayed()
+    }
+
+    @Test
+    fun routeSummaryKeepsStartBesideTimeAndSpansNotesFullWidth() {
+        val tolledVehicle =
+            RouteFixtures
+                .directions(
+                    status = RouteStatus.Found(RouteFixtures.route, "https://valhalla1.openstreetmap.de"),
+                    mode = TravelMode.Car,
+                ).copy(
+                    vehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, weightTonnes = 4.2, avoidTolls = true),
+                    routeCountries = setOf("CH"),
+                )
+        compose.setContent { PubkyMapsTheme { RouteScreen(RouteFixtures.ui(tolledVehicle), SheetStop.Lowest, { }) } }
+        compose.waitForIdle()
+
+        val startBounds = compose.onNode(hasText("Start") and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val timeBounds = compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val tollBounds =
+            compose.onNodeWithText("Over 3.5 t: Swiss heavy vehicle charge applies").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val noteBounds =
+            compose.onNodeWithText("Not every limit is in OSM — watch road signs.").assertIsDisplayed().getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Start (${startBounds.top}) should sit beside time (${timeBounds.top}) above toll note (${tollBounds.top})",
+            startBounds.bottom <= tollBounds.top + 1.dp,
+        )
+        assertTrue(
+            "Start (${startBounds.left}) should share the header row with time (${timeBounds.right})",
+            startBounds.left >= timeBounds.right,
+        )
+        assertTrue(
+            "Toll note (${tollBounds.right}) should span full sheet width past Start's left (${startBounds.left})",
+            tollBounds.right > startBounds.left,
+        )
+        assertTrue(
+            "Limits note (${noteBounds.right}) should span full sheet width past Start's left (${startBounds.left})",
+            noteBounds.right > startBounds.left,
+        )
+    }
+
+    @Test
+    fun routeSummaryOmitsDuplicateAvoidsWhenRouteOptionsRowIsShown() {
+        val avoidOnlyVehicle = VehicleProfile(avoidMotorways = true)
+        var directions by mutableStateOf(
+            RouteFixtures.directions(mode = TravelMode.Car).copy(vehicle = avoidOnlyVehicle),
+        )
+        compose.setContent {
+            PubkyMapsTheme {
+                CompositionLocalProvider(
+                    LocalRouteOptions provides
+                        RouteOptions(directions.vehicle ?: VehicleProfile.Default, onVehicleChange = {}, onOpenMyVehicle = {}),
+                ) {
+                    RouteScreen(RouteFixtures.ui(directions), SheetStop.Lowest, { })
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        assertEquals(1, compose.onAllNodesWithText("Avoids motorways").fetchSemanticsNodes().size)
+
+        directions =
+            directions.copy(
+                vehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, avoidTolls = true),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Checked for 3.2 m").assertIsDisplayed()
+        compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertDoesNotExist()
+        assertEquals(1, compose.onAllNodesWithText("Avoids tolls").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun routeEndAndWaypointEndWrapInsteadOfEllipsizingAtLargeFont() {
+        RuntimeEnvironment.setFontScale(2f)
+        var stops by mutableStateOf(emptyList<to.pubky.maps.routing.RouteStop>())
+        val longDestination = "Kunsthaus Zürich Ausstellung"
+        val longPage = RouteFixtures.page.copy(place = RouteFixtures.place.copy(name = longDestination))
+        compose.setContent {
+            PubkyMapsTheme {
+                val dirs =
+                    if (stops.isEmpty()) {
+                        RouteFixtures.directions()
+                    } else {
+                        RouteFixtures.directions(status = RouteFixtures.multiStopFound, stops = stops)
+                    }
+                RouteScreen(
+                    RouteFixtures.ui(
+                        dirs,
+                        arrival = if (stops.isEmpty()) "12:05" else "12:09",
+                        legArrivals = if (stops.isEmpty()) emptyList() else listOf("12:03", "12:07", "12:09"),
+                    ),
+                    stop = if (stops.isEmpty()) SheetStop.Lowest else SheetStop.Full,
+                    page = if (stops.isEmpty()) RouteFixtures.page else longPage,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        fun assertWrappedAndNotEllipsized(
+            label: String,
+            node: androidx.compose.ui.semantics.SemanticsNode,
+        ) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            val layout = layouts.single()
+            assertTrue("$label should wrap onto 2 lines", layout.lineCount == 2)
+            assertFalse(
+                "$label must wrap instead of ellipsizing",
+                layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized),
+            )
+        }
+
+        val stackedEnd = compose.onNodeWithText("Kunsthaus Zürich").assertIsDisplayed().fetchSemanticsNode()
+        assertWrappedAndNotEllipsized("stacked RouteEnd", stackedEnd)
+
+        stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)
+        compose.waitForIdle()
+        val panelEnd =
+            compose
+                .onAllNodes(
+                    hasText(longDestination) and !hasAnyAncestor(hasTestTag("sheet")),
+                    useUnmergedTree = true,
+                ).onFirst()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertWrappedAndNotEllipsized("WaypointEndRow", panelEnd)
+        val sheetEnd =
+            compose
+                .onAllNodes(hasText(longDestination) and hasAnyAncestor(hasTestTag("sheet")), useUnmergedTree = true)
+                .onFirst()
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertWrappedAndNotEllipsized("RouteStepList Stops destination", sheetEnd)
     }
 }
 
