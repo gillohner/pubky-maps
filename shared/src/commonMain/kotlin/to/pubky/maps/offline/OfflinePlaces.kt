@@ -42,6 +42,8 @@ data class OfflinePlace(
     val facts: Map<String, String> = emptyMap(),
     /** True when [facts] came from an Overpass query that included EV charger `socket:*` columns. */
     val askedPlugs: Boolean = false,
+    /** True when an Overpass server answered this place, false when the phone's maps hold it. */
+    val fromOverpass: Boolean = false,
 ) {
     /** The kind of place in Photon's words, for its zoom and icon: `house`, `city`, `district`, `locality`, `street`, or null. */
     internal val photonType: String?

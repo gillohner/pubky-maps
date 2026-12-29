@@ -264,32 +264,36 @@ private val SCALE_BAR_SHOWN = 1.5.seconds
 /** What a tap on the offline icon says. */
 internal const val NO_CONNECTION_TEXT = "No connection. The map shows what this phone has kept."
 
-/** The sources of [state]'s results, for Map data: Photon/Pinakes when online, offline map credits when Photon is unreachable, plus Overture when listed. */
+/**
+ * The sources of the rows [state] lists, for Map data and the line under the results: Photon for
+ * its rows, the map's credits for rows from the map's own data on the phone, OpenStreetMap for
+ * other rows of an OpenStreetMap element (Overpass, Pinakes), Overture and live charger feeds for
+ * theirs. Each row names its own source, so rows from a downloaded region listed while Photon still
+ * loads credit the map, not the search server. With no row yet: the search server, or the map's
+ * credits when only the downloaded maps answered.
+ */
 internal fun searchCredits(
     servers: ServerLists,
     state: SearchState,
 ): List<AttributionLink> {
-    val hasOverture = state.listed.any { it.place.source == PlaceSource.Overture }
-    val hasOfflineOnly = state.offlineMaps == SourceState.Answered && state.photon == SourceState.Unreachable
-    val chargerStatuses = state.listed.mapNotNull { it.chargerStatus }
-    val chargerCredits =
-        if (chargerStatuses.isNotEmpty()) {
-            servers
-                .chargerStatusAttribution()
-                .ifEmpty {
-                    chargerStatuses
-                        .map { AttributionLink(label = it.sourceName, url = it.sourceUrl, chipLabel = it.sourceName) }
-                        .distinct()
-                }
-        } else {
-            emptyList()
-        }
-    if (!hasOfflineOnly && !hasOverture && chargerCredits.isEmpty()) return servers.searchAttribution()
+    val rows = state.listed
+    if (rows.isEmpty()) {
+        val offlineOnly = state.offlineMaps == SourceState.Answered && state.photon == SourceState.Unreachable
+        return if (offlineOnly) servers.mapAttribution() else servers.searchAttribution()
+    }
+    val chargerStatuses = rows.mapNotNull { it.chargerStatus }
     return buildList {
-        if (state.photon == SourceState.Answered) addAll(servers.searchAttribution())
-        if (hasOfflineOnly) addAll(servers.mapAttribution())
-        if (hasOverture) addAll(ServerDefaults.overtureAttribution)
-        addAll(chargerCredits)
+        if (rows.any { it.photonRank != null }) addAll(servers.searchAttribution())
+        if (rows.any { it.fromMapData }) addAll(servers.mapAttribution())
+        if (rows.any { it.place.osm != null && it.photonRank == null && !it.fromMapData }) add(ServerDefaults.openStreetMap)
+        if (rows.any { it.place.source == PlaceSource.Overture }) addAll(ServerDefaults.overtureAttribution)
+        if (chargerStatuses.isNotEmpty()) {
+            addAll(
+                servers.chargerStatusAttribution().ifEmpty {
+                    chargerStatuses.map { AttributionLink(label = it.sourceName, url = it.sourceUrl, chipLabel = it.sourceName) }
+                },
+            )
+        }
     }.distinct()
 }
 

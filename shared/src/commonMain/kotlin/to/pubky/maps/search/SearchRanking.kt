@@ -96,6 +96,11 @@ data class SearchResult(
     val chargerStatus: LiveChargerStatus? = null,
     /** True once a loaded live charger feed was evaluated 1-to-1 against this row in search. */
     val chargerStatusResolved: Boolean = false,
+    /**
+     * True when the row's place or details come from the map's own data on the phone (a downloaded
+     * region, the kept map tiles, a mark on the map): the results credit the map for it.
+     */
+    val fromMapData: Boolean = false,
 ) {
     /** True when people referenced the place on Pubky (Pinakes knows it). */
     val onPubky: Boolean get() = pinakesRank != null
@@ -832,6 +837,7 @@ object SearchRanking {
                         openingHours = prev.openingHours ?: place.openingHours,
                         facts = if (place.facts.isEmpty()) prev.facts else place.facts + prev.facts,
                         askedPlugs = prev.askedPlugs || place.askedPlugs,
+                        fromOverpass = prev.fromOverpass && place.fromOverpass,
                     )
                 }
         }
@@ -856,6 +862,7 @@ object SearchRanking {
                             ),
                         openingHours = base.openingHours ?: extra.openingHours ?: details?.openingHours,
                         osmDetails = details,
+                        fromMapData = !extra.fromOverpass,
                     )
                 } else {
                     base
@@ -974,6 +981,7 @@ object SearchRanking {
             openingHours = place.openingHours ?: details?.openingHours,
             otherWords = place.otherWords,
             osmDetails = details,
+            fromMapData = !place.fromOverpass,
         )
     }
 
@@ -1026,6 +1034,7 @@ object SearchRanking {
             openingHours = place.openingHours ?: details?.openingHours,
             otherWords = place.otherWords,
             osmDetails = details,
+            fromMapData = !place.fromOverpass,
         )
     }
 
