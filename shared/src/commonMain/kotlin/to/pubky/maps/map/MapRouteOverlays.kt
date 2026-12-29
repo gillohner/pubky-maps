@@ -68,6 +68,7 @@ import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.reaches
+import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.offline.AreaBounds
@@ -107,7 +108,6 @@ import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.categoryOnMap
-import to.pubky.maps.search.notListed
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
@@ -120,6 +120,8 @@ import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteMessages
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * Runs map-level side effects that observe [mapState] and [styleRetry] (compass turn, Pubky/POI
@@ -379,7 +381,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
     val pinnedResults =
         if (searchPins != null && search != null) {
             remember(searchPins.results, searchPins.selected) {
-                searchPins.selected?.takeIf { notListed(it, searchPins.results) }?.let { searchPins.results + it } ?: searchPins.results
+                pinnedSearchResults(searchPins)
             }
         } else {
             null
@@ -426,6 +428,9 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         pinsUnderPage = pins.pinsUnderPage,
         onSelectSearchResult = pickSearchResult,
         alongRoutePins = pins.alongRoutePins,
+        activeFuelGrade = searchPins?.activeFuelGrade,
+        dark = input.dark,
+        satellite = detailLayers.satelliteActive,
         transitLine = {
             val departureRun = routes.departureRun
             when {
@@ -576,12 +581,27 @@ private fun SearchResultsAndCategoryLayers(
     onSelectSearchResult: (SearchResult) -> Unit,
     categoryPins: @Composable () -> Unit,
     alongRoutePins: State<AlongRoutePinsState?>,
+    activeFuelGrade: FuelGrade? = null,
+    dark: Boolean = false,
+    satellite: Boolean = false,
+    nowEpochSec: Long? = null,
+    nowClock: () -> Instant = { Clock.System.now() },
 ) {
     if (alongRoutePins.value != null) return
     if (searchResults != null) {
         categoryPins()
         // They come in again each time the results come on the map from a phone's search page.
-        SearchPins(searchResults, selectedSearchResult, shownKey = pinsUnderPage, onSelect = onSelectSearchResult)
+        SearchPins(
+            searchResults,
+            selectedSearchResult,
+            shownKey = pinsUnderPage,
+            onSelect = onSelectSearchResult,
+            activeFuelGrade = activeFuelGrade,
+            dark = dark,
+            satellite = satellite,
+            nowEpochSec = nowEpochSec,
+            nowClock = nowClock,
+        )
     }
 }
 
@@ -608,6 +628,11 @@ fun MapPinAndRouteOverlays(
     selectedSearchResult: SearchResult?,
     pinsUnderPage: Boolean,
     onSelectSearchResult: (SearchResult) -> Unit,
+    activeFuelGrade: FuelGrade? = null,
+    dark: Boolean = false,
+    satellite: Boolean = false,
+    nowEpochSec: Long? = null,
+    nowClock: () -> Instant = { Clock.System.now() },
     transitLine: @Composable () -> Unit = {},
     locationIndicator: @Composable () -> Unit = {},
     poiAndDetailLayers: @Composable () -> Unit = {},
@@ -662,6 +687,11 @@ fun MapPinAndRouteOverlays(
         onSelectSearchResult = onSelectSearchResult,
         categoryPins = categoryPins,
         alongRoutePins = alongRoutePins,
+        activeFuelGrade = activeFuelGrade,
+        dark = dark,
+        satellite = satellite,
+        nowEpochSec = nowEpochSec,
+        nowClock = nowClock,
     )
     // Active route markers sit above search, category, saved, and place pins so stop badges stay readable.
     routeStart?.let { RouteStartMark(it) }
@@ -1580,8 +1610,7 @@ private fun MapRouteScreen(
                 map = slots.mapCredits,
                 search =
                     session.searchState
-                        ?.takeIf { it.mode == SearchMode.Results }
-                        ?.let { searchCredits(servers, it) }
+                        ?.let { mapSearchCredits(servers, it) }
                         .orEmpty(),
                 routing =
                     when {
@@ -1807,6 +1836,7 @@ private fun rememberLayerStatusPresentation(
             minZoom = RegionMapFiles.TRANSIT_MIN_ZOOM.toDouble(),
             layerPrefix = TRANSIT_VECTOR_PREFIX,
             targetState = ui.transitVectorDrawnState,
+            wholeMinZoom = true,
         )
     }
 
@@ -2041,12 +2071,36 @@ internal sealed interface RenderedWatchCamera {
     ) : RenderedWatchCamera
 }
 
+internal fun renderedWatchCamera(
+    zoom: Double,
+    isCameraMoving: Boolean,
+    boundsKey: Any?,
+    minZoom: Double,
+    wholeMinZoom: Boolean = false,
+): RenderedWatchCamera {
+    val reached = if (wholeMinZoom) reachesSourceMinZoom(zoom, minZoom) else zoom reaches minZoom
+    return when {
+        !reached -> {
+            RenderedWatchCamera.TooFarOut
+        }
+
+        isCameraMoving -> {
+            RenderedWatchCamera.Moving
+        }
+
+        else -> {
+            RenderedWatchCamera.Rest(zoom = zoom, boundsKey = boundsKey)
+        }
+    }
+}
+
 private suspend fun observeRenderedLayerDrawn(
     mapState: MapState,
     active: Boolean,
     minZoom: Double,
     layerPrefix: String,
     targetState: MutableState<Boolean?>,
+    wholeMinZoom: Boolean = false,
 ) {
     observeRenderedLayerDrawn(
         events =
@@ -2059,24 +2113,14 @@ private suspend fun observeRenderedLayerDrawn(
             },
         active = active,
         cameraState = {
-            val z = mapState.cameraPosition.zoom
-            when {
-                !(z reaches minZoom) -> {
-                    RenderedWatchCamera.TooFarOut
-                }
-
-                mapState.isCameraMoving -> {
-                    RenderedWatchCamera.Moving
-                }
-
-                else -> {
-                    val b = mapState.viewport?.visibleBounds
-                    RenderedWatchCamera.Rest(
-                        zoom = z,
-                        boundsKey = b?.let { "${it.west},${it.south},${it.east},${it.north}" },
-                    )
-                }
-            }
+            val b = mapState.viewport?.visibleBounds
+            renderedWatchCamera(
+                zoom = mapState.cameraPosition.zoom,
+                isCameraMoving = mapState.isCameraMoving,
+                boundsKey = b?.let { "${it.west},${it.south},${it.east},${it.north}" },
+                minZoom = minZoom,
+                wholeMinZoom = wholeMinZoom,
+            )
         },
         hasStyleLayer = { hasStyleLayer(mapState, layerPrefix) },
         queryDrawn = { mapState.hasRenderedLayerFeatures(layerPrefix) },

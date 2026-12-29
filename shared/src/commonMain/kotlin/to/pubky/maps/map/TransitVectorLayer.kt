@@ -818,6 +818,8 @@ fun TransitVectorMapLayers(
     key(transitReloadToken) {
         val source =
             rememberVectorTileSource(listOf(TRANSIT_TILE_URL_TEMPLATE)) {
+                // VectorTileSource uses integer minZoom 6 (packs hold z6..z14), matched by transitStatus
+                // and observeRenderedLayerDrawn(..., wholeMinZoom = true).
                 minZoom = RegionMapFiles.TRANSIT_MIN_ZOOM
                 maxZoom = RegionMapFiles.TRANSIT_MAX_ZOOM
             }

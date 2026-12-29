@@ -3195,4 +3195,190 @@ class FuelPricesTest {
             files[country.lowercase()] = bytes
         }
     }
+
+    @Test
+    fun brandFuelSearchUsesMyVehiclePreferredFuelGrade() =
+        runTest {
+            val station =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 901),
+                    name = "Shell Paris",
+                    point = paris,
+                    category = "Petrol station",
+                    key = "amenity",
+                    value = "fuel",
+                    facts = mapOf("amenity" to "fuel", "brand" to "Shell"),
+                )
+            val feedStation =
+                FuelStation(
+                    id = "shell-901",
+                    country = "fr",
+                    lat = paris.lat,
+                    lon = paris.lon,
+                    brand = "Shell",
+                    prices =
+                        listOf(
+                            FuelPriceEntry(FuelGrade.Diesel, 1.699),
+                            FuelPriceEntry(FuelGrade.Petrol95, 1.849),
+                        ),
+                )
+            val box = GeoBox(west = 2.30, south = 48.83, east = 2.40, north = 48.88)
+            val area = SearchArea(centre = paris, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = box)
+            val ranked =
+                SearchRanking.rankWithMeta(
+                    query = "Shell",
+                    area = area,
+                    photon =
+                        listOf(
+                            PhotonPlace(
+                                osm = station.osm,
+                                name = "Shell Paris",
+                                point = paris,
+                                osmKey = "amenity",
+                                osmValue = "fuel",
+                                type = "other",
+                                street = null,
+                                houseNumber = null,
+                                postcode = null,
+                                city = null,
+                                state = null,
+                                country = null,
+                                rank = 1,
+                            ),
+                        ),
+                    pinakes = emptyList(),
+                    overpass = emptyList(),
+                    scope = SearchScope.AreaFirst,
+                    filters = SearchFilters(),
+                    category = null,
+                    preferredFuel = "fuel:octane_95",
+                    fuelCountries = mapOf("fr" to LoadedFuelCountry(frMeta, listOf(feedStation))),
+                )
+            assertEquals(FuelGrade.Petrol95, ranked.activeFuelGrade)
+
+            val categoryRanked =
+                SearchRanking.rankWithMeta(
+                    query = "fuel",
+                    area = area,
+                    photon = emptyList(),
+                    pinakes = emptyList(),
+                    overpass = listOf(station),
+                    scope = SearchScope.ThisArea,
+                    filters = SearchFilters(),
+                    category = SearchCategory(tags = listOf(OsmTag("amenity", "fuel")), kind = PlaceKind.Fuel),
+                    preferredFuel = "fuel:octane_95",
+                    fuelCountries = mapOf("fr" to LoadedFuelCountry(frMeta, listOf(feedStation))),
+                )
+            assertEquals(FuelGrade.Petrol95, categoryRanked.activeFuelGrade)
+        }
+
+    @Test
+    fun parseFuelCountryNormalizesKnownUnitsAndRejectsHostileUnits() {
+        val raw =
+            """
+            {
+              "country": "pt",
+              "currency": "EUR",
+              "fetchedAt": 1798326000,
+              "stations": [
+                {
+                  "id": "pt-1",
+                  "lat": 38.7223,
+                  "lon": -9.1393,
+                  "brand": "Galp",
+                  "prices": [
+                    {"grade": "diesel", "price": 1.619, "unit": " l "},
+                    {"grade": "cng", "price": 1.420, "unit": " KG "},
+                    {"grade": "cng_m3", "price": 1.250, "unit": " M³ "},
+                    {"grade": "petrol95", "price": 1.749, "unit": "gal\nline2\n${"x".repeat(500)}"},
+                    {"grade": "lng", "price": 1.350, "unit": "bogus"}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val stations = parseFuelCountryJson(raw, expectedCountry = "pt")
+        assertEquals(1, stations.size)
+        val byGrade = stations.single().prices.associateBy { it.grade }
+        assertEquals("L", byGrade.getValue(FuelGrade.Diesel).unit)
+        assertEquals("kg", byGrade.getValue(FuelGrade.Cng).unit)
+        assertEquals("m³", byGrade.getValue(FuelGrade.CngM3).unit)
+        assertEquals("L", byGrade.getValue(FuelGrade.Petrol95).unit)
+        assertEquals("kg", byGrade.getValue(FuelGrade.Lng).unit)
+        assertEquals("€1.619", formatFuelPrice(1.619, unit = " l ", includeLiterUnit = false))
+    }
+
+    @Test
+    fun searchQueryFuelOverridesVehicleFuelAndMissingVehicleFuelShowsNoPrice() {
+        val station =
+            OfflinePlace(
+                osm = OsmId(OsmType.Node, 902),
+                name = "TotalEnergies",
+                point = paris,
+                category = "Petrol station",
+                key = "amenity",
+                value = "fuel",
+                facts = mapOf("amenity" to "fuel", "fuel:diesel" to "yes", "fuel:octane_95" to "yes"),
+            )
+        val feedStation =
+            FuelStation(
+                id = "tot-902",
+                country = "fr",
+                lat = paris.lat,
+                lon = paris.lon,
+                brand = "TotalEnergies",
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Diesel, 1.649),
+                        FuelPriceEntry(FuelGrade.Petrol95, 1.829),
+                        FuelPriceEntry(FuelGrade.E10, 1.799),
+                        FuelPriceEntry(FuelGrade.Petrol98, 1.919),
+                        FuelPriceEntry(FuelGrade.Lpg, 0.999),
+                        FuelPriceEntry(FuelGrade.E85, 0.899),
+                        FuelPriceEntry(FuelGrade.Petrol100, 2.049),
+                        FuelPriceEntry(FuelGrade.Lng, 1.389),
+                        FuelPriceEntry(FuelGrade.Biodiesel, 1.749),
+                    ),
+            )
+        val box = GeoBox(west = 2.30, south = 48.83, east = 2.40, north = 48.88)
+        val area = SearchArea(centre = paris, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = box)
+        val fuelCountries = mapOf("fr" to LoadedFuelCountry(frMeta, listOf(feedStation)))
+
+        fun rankFor(
+            query: String,
+            preferredFuel: String?,
+            category: SearchCategory? = null,
+        ) = SearchRanking.rankWithMeta(
+            query = query,
+            area = area,
+            photon = emptyList(),
+            pinakes = emptyList(),
+            overpass = listOf(station),
+            scope = SearchScope.ThisArea,
+            filters = SearchFilters(),
+            category = category,
+            preferredFuel = preferredFuel,
+            fuelCountries = fuelCountries,
+        )
+
+        // Query wins over My vehicle fuel.
+        assertEquals(FuelGrade.Petrol95, rankFor("petrol 95", "fuel:diesel").activeFuelGrade)
+        assertEquals(FuelGrade.E10, rankFor("e10", "fuel:diesel").activeFuelGrade)
+        assertEquals(FuelGrade.Petrol98, rankFor("petrol 98", "fuel:lpg").activeFuelGrade)
+        assertEquals(FuelGrade.Diesel, rankFor("diesel", "fuel:lpg").activeFuelGrade)
+        assertEquals(FuelGrade.Biodiesel, rankFor("biodiesel", "fuel:diesel").activeFuelGrade)
+
+        // Generic fuel query falls back to My vehicle's fuel mapped via FuelGrade.osmKeys.
+        val fuelCat = SearchCategory(tags = listOf(OsmTag("amenity", "fuel")), kind = PlaceKind.Fuel)
+        assertEquals(FuelGrade.Petrol95, rankFor("fuel", "fuel:e5", fuelCat).activeFuelGrade)
+        assertEquals(FuelGrade.Petrol100, rankFor("fuel", "fuel:octane_100", fuelCat).activeFuelGrade)
+        assertEquals(FuelGrade.E85, rankFor("fuel", "fuel:e85", fuelCat).activeFuelGrade)
+        assertEquals(FuelGrade.Lng, rankFor("fuel", "fuel:lng", fuelCat).activeFuelGrade)
+        assertEquals(FuelGrade.Biodiesel, rankFor("fuel", "fuel:biodiesel", fuelCat).activeFuelGrade)
+        assertEquals(FuelGrade.Diesel, rankFor("fuel", "fuel:HGV_diesel", fuelCat).activeFuelGrade)
+
+        // Vehicle fuels without prices in the feed show no active grade (never fall back to Diesel).
+        assertNull(rankFor("fuel", "fuel:hydrogen", fuelCat).activeFuelGrade)
+        assertNull(rankFor("fuel", "fuel:octane_91", fuelCat).activeFuelGrade)
+    }
 }

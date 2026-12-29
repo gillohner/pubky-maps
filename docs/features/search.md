@@ -239,9 +239,17 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   names underneath the price line while keeping operator/payment facts) and adding
   unmatched feed stations in view as their own pins. They offer a **Cheapest** chip and a **Fuel** grade
   dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `LPG`, `CNG`, etc.) that re-sort before
-  truncating to the 15-result list without re-matching or extra network requests; prices older than their source's
-  rhythm show `(Old)`, and stations without loaded prices keep their OpenStreetMap details with no
-  missing-price message.
+  truncating to the 15-result list without re-matching or extra network requests; from zoom 13 on
+  the map, stations with a fresh price for the active grade draw one-line price pills (`€1.679` or
+  `13.49 kr` with a pump icon, scaled up to `1.3x` font scale and capped in size; no price pill when
+  the searched or vehicle fuel has no prices in the feed) with the cheapest station in view (compared
+  across currencies) highlighted in the app's primary colour and cheapest pins plus the picked pill
+  taking part in symbol placement over pricier and unpriced stations (below zoom 13 all pins keep
+  overlapping); prices older than their source's rhythm show `(Old)` in the list and leave pins
+  within a minute on the map, active fuel searches update when **My vehicle** changes, **Map data**
+  keeps naming the price feed while priced pins remain on the map (including when a station is
+  tapped), and stations without loaded prices keep their OpenStreetMap details with no missing-price
+  message.
   When a plug, power or **Available now**
   filter omits stations that lack live status or plug/kW tags (`"No available charging stations
   in this area"` or `"No available charging stations match your filter"` when nothing matches

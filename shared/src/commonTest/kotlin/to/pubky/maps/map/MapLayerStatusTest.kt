@@ -1,5 +1,8 @@
 package to.pubky.maps.map
 
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.unit.dp
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -23,6 +26,7 @@ import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.regions.RegionMapFiles
 import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.place.BitcoinLayer
 import to.pubky.maps.place.BitcoinLayerState
@@ -1241,6 +1245,136 @@ class MapLayerStatusTest {
             ),
         )
     }
+
+    @Test
+    fun transitVectorJustUnderWholeZoomSixReportsTooFarOutInsteadOfEmpty() {
+        val base = MapLayerChoice(MapType.Default, setOf(MapDetail.Transit), usable = true)
+        val minZoom = RegionMapFiles.TRANSIT_MIN_ZOOM.toDouble()
+        for (justUnder in listOf(layerMinZoom(minZoom).toDouble(), minZoom - 5e-9, minZoom.nextDown())) {
+            val status =
+                detailStatus(
+                    MapDetail.Transit,
+                    MapDetailStatusSignals(
+                        choice = base,
+                        zoom = justUnder,
+                        view = lucerneView,
+                        transitVectorActive = true,
+                        transitVectorDrawn = false,
+                    ),
+                )
+            assertEquals(
+                MapDetailStatus.TooFarOut(minZoom),
+                status,
+                "zoom=$justUnder is below tile source minZoom=$minZoom so must report TooFarOut",
+            )
+            assertEquals("Zoom in", tileStatusLabel(status!!))
+            assertEquals("Zoom in to see transit", layerStatusMessage(MapDetail.Transit, status))
+        }
+        assertEquals(
+            MapDetailStatus.Empty(),
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = minZoom,
+                    view = lucerneView,
+                    transitVectorActive = true,
+                    transitVectorDrawn = false,
+                ),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.Drawn,
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = minZoom,
+                    view = lucerneView,
+                    transitVectorActive = true,
+                    transitVectorDrawn = true,
+                ),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.TooFarOut(minZoom),
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = Double.NaN,
+                    view = lucerneView,
+                    transitVectorActive = true,
+                    transitVectorDrawn = false,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun renderedWatchCameraRespectsWholeMinZoomForVectorSource() =
+        runTest {
+            val minZoom = RegionMapFiles.TRANSIT_MIN_ZOOM.toDouble()
+            for (justUnder in listOf(layerMinZoom(minZoom).toDouble(), minZoom - 5e-9, minZoom.nextDown())) {
+                assertEquals(
+                    RenderedWatchCamera.TooFarOut,
+                    renderedWatchCamera(justUnder, isCameraMoving = false, boundsKey = null, minZoom = minZoom, wholeMinZoom = true),
+                    "wholeMinZoom=true must treat $justUnder as TooFarOut",
+                )
+            }
+            assertEquals(
+                RenderedWatchCamera.TooFarOut,
+                renderedWatchCamera(Double.NaN, isCameraMoving = false, boundsKey = null, minZoom = minZoom, wholeMinZoom = true),
+            )
+            assertIs<RenderedWatchCamera.Rest>(
+                renderedWatchCamera(minZoom - 5e-9, isCameraMoving = false, boundsKey = null, minZoom = minZoom, wholeMinZoom = false),
+            )
+            assertIs<RenderedWatchCamera.Rest>(
+                renderedWatchCamera(minZoom, isCameraMoving = false, boundsKey = null, minZoom = minZoom, wholeMinZoom = true),
+            )
+
+            // End-to-end observer stays null (never resolves Empty) until zoom reaches whole 6.0.
+            val zoomState = mutableDoubleStateOf(minZoom - 5e-9)
+            val events = MutableSharedFlow<RenderedWatchEvent>(extraBufferCapacity = 16)
+            val drawnState = mutableStateOf<Boolean?>(null)
+            var queryCalls = 0
+            val watchJob =
+                backgroundScope.launch {
+                    observeRenderedLayerDrawn(
+                        events = events,
+                        active = true,
+                        cameraState = {
+                            renderedWatchCamera(
+                                zoomState.doubleValue,
+                                isCameraMoving = false,
+                                boundsKey = null,
+                                minZoom = minZoom,
+                                wholeMinZoom = true,
+                            )
+                        },
+                        hasStyleLayer = { true },
+                        queryDrawn = {
+                            queryCalls++
+                            false
+                        },
+                        targetState = drawnState,
+                    )
+                }
+            runCurrent()
+            events.emit(RenderedWatchEvent.Idle)
+            runCurrent()
+            assertNull(drawnState.value)
+            assertEquals(0, queryCalls)
+
+            zoomState.doubleValue = minZoom
+            Snapshot.sendApplyNotifications()
+            runCurrent()
+            events.emit(RenderedWatchEvent.Idle)
+            runCurrent()
+            assertEquals(false, drawnState.value)
+            assertTrue(queryCalls >= 1)
+            watchJob.cancel()
+        }
 
     private fun minZoomOf(detail: MapDetail): Double =
         when (detail) {

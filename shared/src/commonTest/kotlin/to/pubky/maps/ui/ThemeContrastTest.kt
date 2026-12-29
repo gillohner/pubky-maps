@@ -210,4 +210,20 @@ class ThemeContrastTest {
             assertTrue(ratio >= 4.5, "${kind.name} cluster contrast $ratio < 4.5")
         }
     }
+
+    @Test
+    fun fuelPricePinPalettesMeetAaInLightDarkAndSatellite() {
+        val pairs =
+            listOf(
+                "normal light" to (MapColors.TransitBadgeDarkText to Color.White),
+                "normal dark/satellite" to (Color.White to MapColors.TransitDarkSurface),
+                "cheapest light" to (LightColors.onPrimary to LightColors.primary),
+                "cheapest dark" to (DarkColors.onPrimary to DarkColors.primary),
+                "selected" to (Color.White to MapColors.Pin),
+            )
+        for ((name, pair) in pairs) {
+            val ratio = contrast(pair.first, pair.second)
+            assertTrue(ratio >= 4.5, "$name fuel price pin contrast $ratio < 4.5")
+        }
+    }
 }

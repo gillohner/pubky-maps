@@ -378,7 +378,6 @@ class HttpRouting(
                     }
 
                     RoutePostOutcome.RetryWithoutAlternates -> {
-                        mutex.withLock { noAlternatesServers += server }
                         waitTurn(server)
                         client.postLimited(urlFor(server), ResponseLimits.ROUTE_BYTES, block = {
                             contentType(ContentType.Application.Json)
@@ -388,13 +387,18 @@ class HttpRouting(
                             when {
                                 response.status.isSuccess() -> {
                                     val text = response.readLimitedText(ResponseLimits.ROUTE_BYTES)
-                                    onSuccess(text, routeUnits, server, false)
+                                    val result = onSuccess(text, routeUnits, server, false)
+                                    mutex.withLock { noAlternatesServers += server }
+                                    result
                                 }
 
                                 response.status == HttpStatusCode.BadRequest -> {
                                     val text = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
                                     val reason = valhallaErrorCode(text)?.let(::noRouteReason)
-                                    if (reason != null && refusal == null) refusal = reason
+                                    if (reason != null) {
+                                        if (refusal == null) refusal = reason
+                                        mutex.withLock { noAlternatesServers += server }
+                                    }
                                     throw SearchHttpException(response.status.value, null)
                                 }
 

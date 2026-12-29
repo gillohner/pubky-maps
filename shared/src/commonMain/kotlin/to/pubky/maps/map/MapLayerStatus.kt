@@ -147,6 +147,17 @@ data class MapDetailStatusSignals(
     fun isHeld(detail: MapDetail): Boolean = held || detail in heldDetails
 }
 
+/**
+ * Whether [zoom] has reached a MapLibre tile source's whole integer [sourceMinZoom] (`6.0`, etc.).
+ *
+ * Unlike layer `minZoom` (stepped down 1 float ULP by `layerMinZoom`), `VectorTileSource.minZoom`
+ * is an integer and MapLibre loads no tiles below `sourceMinZoom.toDouble()`.
+ */
+internal fun reachesSourceMinZoom(
+    zoom: Double,
+    sourceMinZoom: Number,
+): Boolean = zoom >= sourceMinZoom.toDouble()
+
 /** Evaluates [MapDetailStatus] for every detail currently switched on in [signals]. */
 fun detailStatusesOf(signals: MapDetailStatusSignals): Map<MapDetail, MapDetailStatus> =
     MapDetail.entries.mapNotNull { detail -> detailStatus(detail, signals)?.let { detail to it } }.toMap()
@@ -308,7 +319,7 @@ private fun transitStatus(
         return tileOverlayStatus(Service.Transit, zoom, signals)
     }
     if (signals.transitVectorActive) {
-        if (!(zoom reaches RegionMapFiles.TRANSIT_MIN_ZOOM)) {
+        if (!reachesSourceMinZoom(zoom, RegionMapFiles.TRANSIT_MIN_ZOOM)) {
             return MapDetailStatus.TooFarOut(RegionMapFiles.TRANSIT_MIN_ZOOM.toDouble())
         }
         return when {

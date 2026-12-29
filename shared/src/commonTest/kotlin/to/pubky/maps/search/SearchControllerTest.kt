@@ -4564,6 +4564,122 @@ class SearchControllerTest {
         }
 
     @Test
+    fun onVehicleChangedReranksOpenFuelSearchAndDropsPriceWhenNewFuelMissing() =
+        runTest {
+            val recents = InMemoryRecentSearchStore()
+            val area =
+                SearchArea(GeoPoint(48.8566, 2.3522), zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(2.32, 48.84, 2.39, 48.88))
+            val frMeta =
+                to.pubky.maps.fuel.FuelCountryMeta(
+                    country = "fr",
+                    sourceName = "Prix des carburants",
+                    sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                    rhythmHours = 24,
+                    priceRhythmHours = 168,
+                    fetchedAt = 1_800_000_000L,
+                    file = "fr.json.gz",
+                )
+            val totalStation =
+                to.pubky.maps.fuel.FuelStation(
+                    id = "tot-1",
+                    country = "fr",
+                    lat = 48.8566,
+                    lon = 2.3522,
+                    brand = "Total",
+                    prices =
+                        listOf(
+                            to.pubky.maps.fuel
+                                .FuelPriceEntry(to.pubky.maps.fuel.FuelGrade.Diesel, 1.679),
+                            to.pubky.maps.fuel
+                                .FuelPriceEntry(to.pubky.maps.fuel.FuelGrade.Petrol95, 1.829),
+                        ),
+                )
+            val totalPlace =
+                OfflinePlace(
+                    name = "Total",
+                    osm = OsmId(OsmType.Node, 3001),
+                    key = "amenity",
+                    value = "fuel",
+                    category = "Petrol station",
+                    point = GeoPoint(48.8566, 2.3522),
+                    facts = mapOf("amenity" to "fuel", "fuel:diesel" to "yes", "fuel:octane_95" to "yes"),
+                )
+            var overpassCalls = 0
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "https://pinakes.example")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        overpassCalls++
+                        return SourceAnswer.Answered(listOf(totalPlace), "https://ovp.example")
+                    }
+                }
+            val fuelLookup =
+                object : to.pubky.maps.fuel.FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea) = listOf("fr")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("fr")
+
+                    override suspend fun loadCountries(countries: List<String>) =
+                        to.pubky.maps.fuel.FuelCountriesAnswer(
+                            mapOf(
+                                "fr" to
+                                    to.pubky.maps.fuel
+                                        .LoadedFuelCountry(frMeta, listOf(totalStation)),
+                            ),
+                        )
+
+                    override suspend fun lookupForPlace(place: PlaceRef): to.pubky.maps.fuel.FuelStationPrices? = null
+                }
+            var preferredFuel: String? = "fuel:diesel"
+            val controller =
+                SearchController(
+                    search = search,
+                    recents = recents,
+                    scope = this,
+                    preferredFuel = { preferredFuel },
+                    fuelPrices = fuelLookup,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+            controller.searchKind(SearchGridKind("Petrol stations"), area)
+            advanceUntilIdle()
+            assertEquals(1, overpassCalls)
+            assertEquals(to.pubky.maps.fuel.FuelGrade.Diesel, controller.state.value.activeFuelGrade)
+
+            // Select the station so mode becomes Selected, then switch vehicle fuel to Petrol 95.
+            controller.select(
+                controller.state.value.listed
+                    .single(),
+            )
+            preferredFuel = "fuel:octane_95"
+            controller.onVehicleChanged()
+            assertEquals(SearchMode.Selected, controller.state.value.mode)
+            assertEquals(to.pubky.maps.fuel.FuelGrade.Petrol95, controller.state.value.activeFuelGrade)
+            assertEquals(1, overpassCalls)
+
+            // Switch to Hydrogen (absent from the feed): activeFuelGrade clears rather than falling back to Diesel.
+            preferredFuel = "fuel:hydrogen"
+            controller.onVehicleChanged()
+            assertNull(controller.state.value.activeFuelGrade)
+            assertEquals(1, overpassCalls)
+        }
+
+    @Test
     fun offlineLpgSearchWithoutFuelLpgDetailsExplainsGapInsteadOfClaimingZeroMatches() =
         runTest {
             val search =

@@ -1049,6 +1049,7 @@ class SearchController(
                 val next =
                     candidate.copy(
                         results = again.results,
+                        selected = s.selected?.let { sel -> again.results.firstOrNull { it.place.uri == sel.place.uri } ?: sel },
                         marked = stableMarked,
                         markedTooShort = stableMarkedTooShort,
                         elsewhereLeftOut = ranked.elsewhereLeftOut,
