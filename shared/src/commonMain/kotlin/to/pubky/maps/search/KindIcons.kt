@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.CAMPING_FILLED_GLYPH
@@ -390,9 +391,10 @@ private const val BADGE_GLYPH_SHARE = 0.58f
 fun badgeIcon(
     kind: PlaceKind,
     fill: Color,
+    size: Dp = 24.dp,
 ): ImageVector =
     ImageVector
-        .Builder(name = "Badge$kind", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+        .Builder(name = "Badge$kind", defaultWidth = size, defaultHeight = size, viewportWidth = 24f, viewportHeight = 24f)
         .addPath(
             PathParser().parsePathString(BADGE).toNodes(),
             fill = SolidColor(fill),

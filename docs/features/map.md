@@ -85,7 +85,8 @@ a collection. They come from Pinakes, from zoom 12, clustered.
   again), at most 1,000 places (two pages of 500; fewer from a Pinakes with smaller pages, see
   [Settings](settings-and-servers.md)). MapLibre clusters them up to zoom 15 into teal group badges
   showing the place mark and count (`2`–`99`, or `99+`, scaling up to 1.3× with font size); tapping
-  a group zooms until it opens up.
+  a group zooms until it opens up. Unclustered places without a base-map highlight stay small teal
+  dots below zoom 15 and show 20 dp circular teal badges with their kind's icon from zoom 15.
 - A single Pinakes refusal waits (`Retry-After` on HTTP 429, or 2 s on another error) and asks once
   more automatically while keeping places already on the map; only when the second try fails too
   does the map's notice say "Can't reach Pubky places" (and `Pubky places` become unreachable when no
@@ -116,7 +117,7 @@ drawn highlighted instead of as a dot:
 Highlighted places are placed before the map's own labels, at whatever zoom the map would show
 that point. Zoomed out below 14 they come after the names of towns and districts, which stay. Each
 is drawn even where two of them meet; a name with no room is left out. Tapping one opens its page.
-The other Pubky places stay teal dots.
+The other Pubky places show as small teal dots below zoom 15 and 20 dp kind badges from zoom 15.
 
 How it works: `map/MapPubkyPois.kt` asks the base map's loaded tiles which of the Pubky places
 they hold. It uses MapLibre's `querySourceFeatures` on the style's point-of-interest layer, or on
@@ -294,7 +295,7 @@ sheet:
 | --- | --- | --- |
 | Terrain | Hillshade from elevation tiles, to zoom 12 worldwide and up to zoom 17 in some countries (Mapterhorn), or zoom 15 worldwide (AWS fallback), drawn larger beyond | Terrain map: Mapterhorn, then AWS Terrain Tiles |
 | Satellite | National and regional aerial orthophotos inside their coverage boxes (from zoom 12, or 14 in Veneto and 16 in Hesse; to zoom 20 in Switzerland, Flanders, Veneto, Lombardy, Gothenburg, ACT Canberra, New South Wales, Queensland, Melbourne, Toronto, São Paulo, Rio de Janeiro and Curitiba; 19 in France, all 16 German states, Austria, the Netherlands, Spain, Poland, South Tyrol, Stockholm and Tasmania; 18 in Japan and Finland; 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, Flanders, all 16 German states, Veneto, South Tyrol, Lombardy, Finland (MML), Stockholm, Gothenburg, basemap.at, swisstopo, PDOK, PNOA, Poland (GUGiK), Japan (GSI), ACT Canberra, New South Wales, Queensland, Melbourne, Tasmania, Toronto, São Paulo, Rio de Janeiro, Curitiba, USGS, then Sentinel-2 cloudless 2016 by EOX |
-| Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
+| Pubky places, Bookmarks | Highlighted base-map POIs, cluster badges to zoom 15, small teal dots below zoom 15 and 20 dp kind badges from zoom 15; purple bookmark badges | Pinakes, and the phone |
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
 | Transit | Vector lines by mode/OSM `colour` (ferries dashed, buses/trolleybuses from zoom 13 in region packs and zoom 14 outside them; dark colours lifted on dark and Satellite maps), upright `ref` corridor labels (higher modes placed before buses, night buses last, ferries show their name or nothing), stop symbols and names from base-map zooms (`z13` stations and ferry piers, `z14` trams/hubs, `z15` buses in packs; symbols from `z14` outside packs, with a dedicated blue ferry badge for ferry piers in light, dark and Satellite) replacing base map transit icons while keeping Pubky teal rings, tappable stops opening their canonical OpenStreetMap element with Departures, and tappable lines opening the line sheet & single-chip corridor switcher (outside published packs, stops come in exact relation order on tap from `relation(<id>)`) | Downloaded region packs, Offline regions list (streamed via HTTP Range), Place details and map layers (Overpass `z14+` fallback outside published regions), or a user-set Transit layer raster list |
 | Cycling | Tiles at 90 % opacity, to zoom 18 | Cycling layer: Waymarked Trails |
@@ -691,7 +692,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `net/Connection.kt`: whether the phone has a connection.
 - `map/LastMapView.kt`: the stored view.
 - `map/MapPoiDensity.kt`, `map/PoiDensity.kt`: point-of-interest zooms per style.
-- `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/MapPlacesPins.kt`, `map/ClusterPinPainter.kt`, `map/StyleIcons.kt`: Pubky places, highlights, and bitmap cluster badges.
+- `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/MapPlacesPins.kt`, `map/ClusterPinPainter.kt`, `map/StyleIcons.kt`: Pubky places, highlights, single-pin kind badges, and bitmap cluster badges.
 - `map/MapTap.kt`: which place a tap opens.
 - `map/MapLayers.kt`, `map/MapLayerStatus.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, per-layer active status and map notice messages, style list fallback,
   the list tried again by itself.

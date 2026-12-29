@@ -35,7 +35,10 @@ import to.pubky.maps.map.ForagingForestPins
 import to.pubky.maps.map.ForagingPins
 import to.pubky.maps.map.MapPlacesPins
 import to.pubky.maps.map.MotorhomePins
+import to.pubky.maps.map.PUBKY_BADGE_MIN_ZOOM
 import to.pubky.maps.map.PUBKY_CLUSTERS_LAYER_ID
+import to.pubky.maps.map.PUBKY_PLACES_BADGE_LAYER_PREFIX
+import to.pubky.maps.map.PUBKY_PLACES_DOTS_LAYER_ID
 import to.pubky.maps.map.PubkyPois
 import to.pubky.maps.map.StreetPhotoCoverage
 import to.pubky.maps.map.TrailLines
@@ -138,6 +141,49 @@ class BitcoinPinsTest {
         assertTrue(layout.getBoolean("icon-allow-overlap"))
         assertTrue(layout.getBoolean("icon-ignore-placement"))
         assertTrue(layout.has("symbol-sort-key"))
+    }
+
+    @Test
+    fun pubkyPlaceSinglePinsDrawDotsBelowFifteenAndKindBadgesFromFifteen() {
+        val places =
+            listOf(
+                MapPlace(uri = "https://osm.org/node/1", name = "Café", lat = 47.37, lon = 8.54, type = null, category = "amenity/cafe"),
+                MapPlace(uri = "https://osm.org/relation/2", name = "Museum", lat = 47.371, lon = 8.541, type = "Museum", category = null),
+                MapPlace(
+                    uri = "https://www.wikidata.org/wiki/Q72",
+                    name = "Zürich",
+                    lat = 47.372,
+                    lon = 8.542,
+                    type = null,
+                    category = null,
+                ),
+            )
+        val layers = composeLayerMap(waitForNonEmpty = true) { MapPlacesPins(pois = PubkyPois(dots = places), onSelect = {}) }
+
+        val dotLayer = layers.requireLayer(PUBKY_PLACES_DOTS_LAYER_ID)
+        assertEquals("circle", dotLayer.getString("type"))
+        assertTrue("expected maxzoom on $PUBKY_PLACES_DOTS_LAYER_ID: $dotLayer", dotLayer.has("maxzoom"))
+        assertEquals(PUBKY_BADGE_MIN_ZOOM, dotLayer.getDouble("maxzoom"), 0.01)
+
+        for (kind in listOf("cafe", "culture", "other")) {
+            val badgeLayer = layers.requireLayer("$PUBKY_PLACES_BADGE_LAYER_PREFIX$kind")
+            assertEquals("symbol", badgeLayer.getString("type"))
+            assertLayerZoom(dotLayer, badgeLayer, PUBKY_BADGE_MIN_ZOOM)
+            val layout = badgeLayer.getJSONObject("layout")
+            assertTrue(layout.getBoolean("icon-allow-overlap"))
+            assertTrue(layout.getBoolean("icon-ignore-placement"))
+            val filter = badgeLayer.getJSONArray("filter").toString()
+            assertTrue("expected point_count exclusion in $filter", filter.contains("point_count"))
+            assertTrue("expected $kind match in $filter", filter.contains(kind.replaceFirstChar(Char::uppercase)))
+        }
+
+        val order = layers.keys.toList()
+        val otherIdx = order.indexOf("${PUBKY_PLACES_BADGE_LAYER_PREFIX}other")
+        val cafeIdx = order.indexOf("${PUBKY_PLACES_BADGE_LAYER_PREFIX}cafe")
+        val cultureIdx = order.indexOf("${PUBKY_PLACES_BADGE_LAYER_PREFIX}culture")
+        val clusterIdx = order.indexOf(PUBKY_CLUSTERS_LAYER_ID)
+        assertTrue("expected Other badge under specific badges: $order", otherIdx in 0 until cafeIdx && otherIdx < cultureIdx)
+        assertTrue("expected cluster pills above single-pin badges: $order", clusterIdx > cafeIdx && clusterIdx > cultureIdx)
     }
 
     @Test
