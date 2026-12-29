@@ -673,10 +673,11 @@ when the map, theme, benchmark, its recorded answers, Gradle setup, `android.yml
 Kotlin in `*Test/`), `region-pack` when the region-pack reader, test or MapLibre version changed, and the
 update probe when the updater or the release changed.
 
-Every job that needs cargo-ndk (and the one that reads the build job's cargo cache) gets Rust
-through `.github/actions/rust-android`, which holds the one cargo-ndk version. That version is part
-of the cargo cache's name, so a new cargo-ndk starts a new cache; `scripts/ci/cache-keys-check.py`
-fails a workflow that installs cargo-ndk itself or reads that cache with rust-cache directly.
+Every job that needs cargo-ndk, and the Synonym-blocked job, which only reads the build job's
+cargo cache, gets Rust through `.github/actions/rust-android`, which holds the one cargo-ndk
+version. That version is part of the cargo cache's name, so a new cargo-ndk starts a new cache;
+`scripts/ci/cache-keys-check.py` fails a workflow that installs cargo-ndk itself (also through an
+install action or a script it runs) or reads that cache with rust-cache directly.
 
 Every workflow and composite action pins external actions to 40-character commit SHAs, enforced by
 `scripts/ci/action-pins-check.py` in the build job. Markdown links, `#anchors`, and duplicate

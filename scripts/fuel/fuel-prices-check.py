@@ -377,7 +377,7 @@ class BuildFuelPricesTest(unittest.TestCase):
                 calls = log.read_text(encoding="utf-8") if log.exists() else ""
                 self.assertEqual(downloaded, "release download fuel-prices" in calls, output)
                 self.assertIn(words, output)
-                self.assertNotIn("integer expression", output)
+                self.assertNotRegex(output, r"integer exp")  # "integer expression expected" or, bash 5.3, "integer expected"
 
     def test_prune_keeps_active_and_recent_assets(self):
         assets = [
