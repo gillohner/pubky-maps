@@ -1923,7 +1923,7 @@ class SearchController(
             val offlineCategoryJob =
                 if (category != null && offline != null) {
                     launch {
-                        val places = searchOfflineCategory(category.tags, area, category.requiredFacts)
+                        val places = searchOfflineCategory(category, area)
                         if (places != null) {
                             val missingFactKeys =
                                 places.isEmpty() &&
@@ -2090,14 +2090,13 @@ class SearchController(
         }
     }
 
-    /** The offline maps' places for [tags]; null when there are none to search or they cannot be read. */
+    /** The offline maps' places of [category]; null when there are none to search or they cannot be read. */
     private suspend fun searchOfflineCategory(
-        tags: List<OsmTag>,
+        category: SearchCategory,
         area: SearchArea,
-        requiredFacts: Map<String, Set<String>> = emptyMap(),
     ): List<OfflinePlace>? =
         try {
-            offline?.searchCategory(tags, area, requiredFacts)
+            offline?.searchCategoryByRules(category, area)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

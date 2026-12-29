@@ -174,6 +174,51 @@ class SearchCategoriesTest {
     }
 
     @Test
+    fun overnightNamesMotorhomeSitesCampsitesAndCarParksThatAllowMotorhomes() {
+        for (word in listOf("overnight", "Overnight", "overnight parking", "overnight stay")) {
+            assertEquals(OVERNIGHT_CATEGORY, searchCategoryOf(word), word)
+        }
+        assertEquals(OVERNIGHT_CATEGORY, searchCategoryOf("Übernachten", listOf("de")))
+        assertEquals(OVERNIGHT_CATEGORY, searchCategoryOf("aire", listOf("fr")))
+        assertEquals(OVERNIGHT_CATEGORY, searchCategoryOf("Aires", listOf("fr", "en")))
+        // Bare "aire" outside French starts town and brand names: no category there.
+        assertNull(searchCategoryOf("aire"))
+        assertNull(searchCategoryOf("Übernachten"))
+        assertEquals(
+            listOf("tourism=caravan_site", "tourism=camp_site", "amenity=parking"),
+            tagsOf("overnight"),
+        )
+        // The words that named motorhome sites before still do.
+        assertEquals(listOf("tourism=caravan_site"), tagsOf("stellplatz"))
+        assertEquals(listOf("amenity=parking"), tagsOf("parking"))
+
+        val overnight = OVERNIGHT_CATEGORY
+        // A car park needs its motorhome tag; one that says nothing is no place for the night.
+        assertTrue(overnight.admits("amenity", "parking", mapOf("motorhome" to "yes")))
+        assertTrue(overnight.admits("amenity", "parking", mapOf("motorhome" to "Designated")))
+        assertFalse(overnight.admits("amenity", "parking", emptyMap()))
+        assertFalse(overnight.admits("amenity", "parking", mapOf("motorhome" to "no")))
+        // A campsite stays in unless it turns motorhomes or caravans away.
+        assertTrue(overnight.admits("tourism", "camp_site", emptyMap()))
+        assertFalse(overnight.admits("tourism", "camp_site", mapOf("caravans" to "no")))
+        assertFalse(overnight.admits("tourism", "camp_site", mapOf("motorhome" to "no")))
+        assertTrue(overnight.admits("tourism", "caravan_site", mapOf("motorhome" to "no", "caravans" to "yes")))
+        // Other categories have no rules.
+        assertTrue(searchCategoryOf("parking")!!.admits("amenity", "parking", emptyMap()))
+
+        // The map's tiles hold no motorhome tags: it marks only the motorhome sites, the list has the rest.
+        val results =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "overnight",
+                resultsQuery = "overnight",
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        assertEquals(listOf(OsmTag("tourism", "caravan_site")), results.categoryOnMap?.tags)
+    }
+
+    @Test
     fun aPickNotInTheListGoesByItsPlace() {
         fun result(
             uri: String,

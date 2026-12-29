@@ -254,6 +254,15 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   skips asking Pinakes for all petrol stations by category, hides base-map tile fuel badges that
   lack LPG tags, and reports `"Your offline maps don't say who sells LPG"` when offline maps lack
   kept `fuel:lpg` details.
+- Search **Overnight** (also `overnight stay`, `overnight parking`, `overnight stop`; `Übernachten`
+  or `Übernachtung` when the phone or map language is German; `aire`/`aires` in French) to find
+  where a motorhome can stay the night: motorhome sites, campsites, and car parks tagged as
+  allowing motorhomes (`motorhome=yes` or `designated`). Campsites tagged `motorhome=no` or
+  `caravans=no` are left out; a campsite that says nothing stays in. A car park that says nothing
+  about motorhomes is left out, from every source; offline, a region or area lists a car park only
+  when its kept details carry that tag. The map marks only the motorhome sites of its base tiles (the
+  tiles hold no motorhome tags); the list and its pins have the campsites and car parks too, with
+  the same motorhome details as other motorhome results.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `caravan_site`,
   `sanitary_dump_station`, `water_point`, `shelter`,

@@ -1,5 +1,8 @@
 package to.pubky.maps.search
 
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.OfflinePlaceSearch
+
 /** One OpenStreetMap tag, as `key=value` (`amenity=cafe`). */
 data class OsmTag(
     val key: String,
@@ -16,7 +19,74 @@ data class SearchCategory(
     val kind: PlaceKind,
     val allowsUnnamed: Boolean = false,
     val requiredFacts: Map<String, Set<String>> = emptyMap(),
-)
+    /**
+     * What a place of one of [tags] must or must not carry beyond [requiredFacts]: "Overnight" lists a
+     * car park only when it allows motorhomes, and a campsite unless it turns them away.
+     */
+    val tagFacts: Map<OsmTag, TagFacts> = emptyMap(),
+) {
+    /**
+     * Whether a place tagged [key]=[value] with [facts] belongs to the category by [tagFacts]: a tag
+     * without a rule (or a place of no tag of the category) always does.
+     */
+    fun admits(
+        key: String?,
+        value: String?,
+        facts: Map<String, String>,
+    ): Boolean {
+        if (tagFacts.isEmpty() || key == null || value == null) return true
+        return tagFacts[OsmTag(key, value)]?.admits(facts) ?: true
+    }
+
+    /**
+     * The category as a source without facts can ask it (the map's base tiles, Pinakes): only its
+     * tags without a rule; null when none is left or when [requiredFacts] apply to every place.
+     */
+    internal fun withoutFactRules(): SearchCategory? {
+        if (requiredFacts.isNotEmpty()) return null
+        if (tagFacts.isEmpty()) return this
+        val plain = tags.filter { it !in tagFacts }
+        return if (plain.isEmpty()) null else copy(tags = plain, tagFacts = emptyMap())
+    }
+}
+
+/**
+ * The offline maps' places of [category]. A tag whose rule requires facts ("Overnight"'s car parks)
+ * is asked on its own with them, as LPG is: the offline answers are capped nearest first, and the
+ * many car parks that say nothing about motorhomes would otherwise crowd out the campsites and the
+ * few car parks that do. Null when no ask could be answered.
+ */
+internal suspend fun OfflinePlaceSearch.searchCategoryByRules(
+    category: SearchCategory,
+    area: SearchArea,
+): List<OfflinePlace>? {
+    val ruled = category.tags.filter { category.tagFacts[it]?.required?.isNotEmpty() == true }
+    if (ruled.isEmpty()) return searchCategory(category.tags, area, category.requiredFacts)
+    val asks =
+        listOfNotNull(
+            (category.tags - ruled.toSet()).takeIf { it.isNotEmpty() }?.let { it to category.requiredFacts },
+        ) + ruled.map { tag -> listOf(tag) to category.requiredFacts + category.tagFacts.getValue(tag).required }
+    val answers = asks.map { (tags, facts) -> searchCategory(tags, area, facts) }
+    if (answers.all { it == null }) return null
+    return answers.flatMap { it.orEmpty() }.distinctBy { it.osm ?: it }
+}
+
+/**
+ * The facts a place of one tag of a category must carry ([required]: each key with one of its
+ * values) and must not carry ([refused]: no key with one of its values). A fact the place does not
+ * state fails [required] and passes [refused]: unknown stays in.
+ */
+data class TagFacts(
+    val required: Map<String, Set<String>> = emptyMap(),
+    val refused: Map<String, Set<String>> = emptyMap(),
+) {
+    fun admits(facts: Map<String, String>): Boolean =
+        required.all { (key, allowed) -> facts[key]?.trim()?.lowercase() in allowed } &&
+            refused.none { (key, values) -> facts[key]?.trim()?.lowercase() in values }
+
+    /** The keys the rule reads, which a source must fetch to apply it. */
+    val keys: Set<String> get() = required.keys + refused.keys
+}
 
 /** One tile of the search page's grid: the word it shows, which is also the text its tap searches. */
 data class SearchGridKind(
@@ -195,6 +265,29 @@ private val CARAVAN_SITE_TAG = OsmTag("tourism", "caravan_site")
 private val CAMP_SITE_TAG = OsmTag("tourism", "camp_site")
 private val DUMP_STATION_TAG = OsmTag("amenity", "sanitary_dump_station")
 
+private val PARKING_TAG = OsmTag("amenity", "parking")
+
+/**
+ * Where a motorhome can stay the night: motorhome sites, campsites that do not turn motorhomes or
+ * caravans away, and car parks tagged as allowing motorhomes (`motorhome=yes|designated`), whose
+ * other car parks say nothing about a night.
+ */
+internal val OVERNIGHT_CATEGORY: SearchCategory =
+    searchCategoryForTags(listOf(CARAVAN_SITE_TAG, CAMP_SITE_TAG, PARKING_TAG)).copy(
+        tagFacts =
+            mapOf(
+                CAMP_SITE_TAG to TagFacts(refused = mapOf("motorhome" to setOf("no"), "caravans" to setOf("no"))),
+                PARKING_TAG to TagFacts(required = mapOf("motorhome" to setOf("yes", "designated"))),
+            ),
+    )
+
+/**
+ * The English words that ask for [OVERNIGHT_CATEGORY], whatever language is in view. Bare "aire"
+ * stays French only ([LANGUAGE_EXTRA_CATEGORIES]): elsewhere it is the start of town and brand names.
+ */
+private val OVERNIGHT_WORDS: List<String> =
+    listOf("overnight", "overnight stay", "overnight parking", "overnight stop")
+
 private val LPG_CATEGORY =
     SearchCategory(
         tags = listOf(OsmTag("amenity", "fuel")),
@@ -263,13 +356,15 @@ private val LANGUAGE_EXTRA_CATEGORIES: Map<String, Map<String, SearchCategory>> 
                 "stellplatz" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
                 "stellplatze" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
                 "wohnmobilstellplatz" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "ubernachten" to OVERNIGHT_CATEGORY,
+                "ubernachtung" to OVERNIGHT_CATEGORY,
                 "autogas" to LPG_CATEGORY,
                 "lpg" to LPG_CATEGORY,
             ),
         "fr" to
             mapOf(
-                "aire" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
-                "aires" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
+                "aire" to OVERNIGHT_CATEGORY,
+                "aires" to OVERNIGHT_CATEGORY,
                 "aire de camping car" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
                 "aire de service" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG, DUMP_STATION_TAG)),
                 "gpl" to LPG_CATEGORY,
@@ -332,6 +427,7 @@ private val CATEGORIES_BY_WORDS: Map<String, SearchCategory> =
         for ((words, tags) in OTHER_WORDS) withPlural(normalizeForMatch(words)).forEach { tagged[it] = tags }
         tagged.forEach { (word, tags) -> put(word, searchCategoryForTags(tags)) }
         for (word in LPG_WORDS) put(normalizeForMatch(word), LPG_CATEGORY)
+        for (word in OVERNIGHT_WORDS) put(normalizeForMatch(word), OVERNIGHT_CATEGORY)
     }
 
 internal fun SearchState.effectiveResultsCategory(): SearchCategory? =
@@ -370,7 +466,7 @@ val SearchState.categoryOnMap: SearchCategory?
         if (filters.hasChargerFilter) {
             null
         } else {
-            resolvedCategory()?.takeIf { it.requiredFacts.isEmpty() }
+            resolvedCategory()?.withoutFactRules()
         }
 
 /** One selectable OpenStreetMap place kind for adding a missing place. */
