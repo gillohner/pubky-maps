@@ -279,13 +279,14 @@ class TrackFiles(
     }
 
     /**
-     * Hands the file of the track shown to [to] (the system share sheet) as it came, all of it (also
-     * what the map does not read: times, extensions, more than [Gpx.MAX_WAYPOINTS] waypoints), named
-     * after the card's title. Read from the copy kept on the phone, after the writes asked before it;
-     * when that copy is not the track shown (its write failed) or cannot be read, says so; a track
-     * closed or replaced meanwhile is not shared. A call while the copy is being read does nothing;
-     * [to] writes the file for the share sheet on its own, as for a route's GPX. Keeps ignoring
-     * further taps for [SHARE_COOLDOWN_MS] after [to] starts the share sheet.
+     * Hands the file of the track shown to [to] (the system share sheet) as it came (adding
+     * `<name>` from the card's title when the GPX has none, while keeping times, extensions and
+     * more than [Gpx.MAX_WAYPOINTS] waypoints) or trimmed when [trimEnds] is true, named after the
+     * card's title. Read from the copy kept on the phone, after the writes asked before it; when that
+     * copy is not the track shown (its write failed) or cannot be read, says so; a track closed or
+     * replaced meanwhile is not shared. A call while the copy is being read does nothing; [to]
+     * writes the file for the share sheet on its own, as for a route's GPX. Keeps ignoring further
+     * taps for [SHARE_COOLDOWN_MS] after [to] starts the share sheet.
      */
     fun share(
         trimEnds: Boolean = false,
@@ -307,8 +308,8 @@ class TrackFiles(
                     _messages.trySend(NOT_SHARED)
                 } else {
                     val outgoing =
-                        if (trimEnds) {
-                            withContext(parsing) { trimGpxForShare(text, shown.title, trimEnds = true) }
+                        if (trimEnds || shown.track.name == null) {
+                            withContext(parsing) { trimGpxForShare(text, shown.title, trimEnds = trimEnds) }
                         } else {
                             text
                         }

@@ -993,4 +993,140 @@ class GpxTest {
         // A text of the limit is kept whole.
         assertEquals("y".repeat(Gpx.MAX_DESCRIPTION), Gpx.waypointText("y".repeat(Gpx.MAX_DESCRIPTION)))
     }
+
+    @Test
+    fun uncutShareWritesTitleOnlyWhenGpxHasNoNameAndPreservesEverythingElse() {
+        val withMetaName =
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <gpx version="1.1"><metadata><name>Original</name></metadata><trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/>
+            </trkseg></trk></gpx>
+            """.trimIndent()
+        assertEquals(withMetaName, trimGpxForShare(withMetaName, "Different Title", trimEnds = false))
+
+        val withRteName =
+            """<gpx version="1.1"><rte><name>Cycle Loop</name><rtept lat="47.1" lon="8.1"/><rtept lat="47.2" lon="8.2"/></rte></gpx>"""
+        assertEquals(withRteName, trimGpxForShare(withRteName, "Different Title", trimEnds = false))
+
+        val withGpx10Name =
+            """<gpx version="1.0"><name>Legacy</name><trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk></gpx>"""
+        assertEquals(withGpx10Name, trimGpxForShare(withGpx10Name, "Different Title", trimEnds = false))
+
+        // Existing metadata with copyright + extensions + timestamps keeps every byte outside the inserted <name>.
+        val unnamedWithMeta =
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <gpx version="1.1" creator="A > B">
+              <!-- <metadata> comment -->
+              <metadata>
+                <copyright author="OpenStreetMap contributors"><license>odbl</license></copyright>
+              </metadata>
+              <trk><trkseg>
+                <trkpt lat="47.1" lon="8.1"><ele>410</ele><time>2026-12-27T08:00:00Z</time><extensions><hr>140</hr></extensions></trkpt>
+                <trkpt lat="47.2" lon="8.2"><ele>420</ele><time>2026-12-27T08:05:00Z</time></trkpt>
+              </trkseg></trk>
+            </gpx>
+            """.trimIndent()
+        val namedMeta = assertNotNull(trimGpxForShare(unnamedWithMeta, "A & B <1> \"2\" '3'\u0007", trimEnds = false))
+        assertEquals("A & B <1> \"2\" '3'", Gpx.read(namedMeta)?.name)
+        assertTrue("<name>A &amp; B &lt;1&gt; &quot;2&quot; &apos;3&apos;</name>" in namedMeta)
+        assertTrue("<extensions><hr>140</hr></extensions>" in namedMeta)
+        assertTrue("<time>2026-12-27T08:00:00Z</time>" in namedMeta)
+        assertTrue(namedMeta.indexOf("<name>") < namedMeta.indexOf("<copyright"))
+
+        // Self-closing <metadata/> with attributes and slash inside an attribute value expands cleanly.
+        val selfClosingMeta =
+            """
+            <gpx version="1.1">
+              <metadata id="x/y"/>
+              <trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk>
+            </gpx>
+            """.trimIndent()
+        val expanded = assertNotNull(trimGpxForShare(selfClosingMeta, "Expanded", trimEnds = false))
+        assertEquals("Expanded", Gpx.read(expanded)?.name)
+        assertTrue("<metadata id=\"x/y\">" in expanded)
+        assertTrue("</metadata>" in expanded)
+
+        // Empty <metadata><name/></metadata> and <metadata><name>  </name></metadata> replace in place without duplicates.
+        val emptyNameTag =
+            """<gpx version="1.1"><metadata><name/><desc>Notes</desc></metadata><trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk></gpx>"""
+        val replacedSelfClosing = assertNotNull(trimGpxForShare(emptyNameTag, "Filled", trimEnds = false))
+        assertEquals("Filled", Gpx.read(replacedSelfClosing)?.name)
+        assertEquals(1, Regex("<name>").findAll(replacedSelfClosing).count())
+        assertTrue("<desc>Notes</desc>" in replacedSelfClosing)
+
+        val whitespaceNameTag =
+            """<gpx version="1.1"><metadata><name>   </name></metadata><trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk></gpx>"""
+        val replacedBlank = assertNotNull(trimGpxForShare(whitespaceNameTag, "Filled", trimEnds = false))
+        assertEquals("Filled", Gpx.read(replacedBlank)?.name)
+        assertEquals(1, Regex("<name>").findAll(replacedBlank).count())
+
+        // Nested <extensions><metadata> is ignored; GPX 1.1 gets <metadata><name> before <trk>.
+        val nestedMeta =
+            """
+            <gpx version="1.1">
+              <trk><extensions><metadata/></extensions><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk>
+            </gpx>
+            """.trimIndent()
+        val withRootMeta = assertNotNull(trimGpxForShare(nestedMeta, "Root Meta", trimEnds = false))
+        assertEquals("Root Meta", Gpx.read(withRootMeta)?.name)
+        assertTrue(withRootMeta.indexOf("<metadata>") < withRootMeta.indexOf("<trk>"))
+
+        // GPX 1.0 gets <name> directly under <gpx>, without <metadata>.
+        val gpx10 =
+            """
+            <gpx version="1.0">
+              <trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk>
+            </gpx>
+            """.trimIndent()
+        val namedGpx10 = assertNotNull(trimGpxForShare(gpx10, "Old Format", trimEnds = false))
+        assertEquals("Old Format", Gpx.read(namedGpx10)?.name)
+        assertTrue("<metadata>" !in namedGpx10)
+
+        // Namespaced GPX keeps the namespace prefix on inserted elements.
+        val prefixed =
+            """<gpx:gpx xmlns:gpx="http://www.topografix.com/GPX/1/1"><gpx:trk><gpx:trkseg><gpx:trkpt lat="47.1" lon="8.1"/><gpx:trkpt lat="47.2" lon="8.2"/></gpx:trkseg></gpx:trk></gpx:gpx>"""
+        val namedPrefixed = assertNotNull(trimGpxForShare(prefixed, "Prefixed", trimEnds = false))
+        assertEquals("Prefixed", Gpx.read(namedPrefixed)?.name)
+        assertTrue("<gpx:metadata><gpx:name>Prefixed</gpx:name></gpx:metadata>" in namedPrefixed)
+
+        // Prefixed GPX 1.0 without version="1.0" inserts <gpx:name> directly under <gpx:gpx>, never <gpx:metadata>.
+        val prefixedGpx10 =
+            """<gpx:gpx xmlns:gpx="http://www.topografix.com/GPX/1/0"><gpx:trk><gpx:trkseg><gpx:trkpt lat="47.1" lon="8.1"/><gpx:trkpt lat="47.2" lon="8.2"/></gpx:trkseg></gpx:trk></gpx:gpx>"""
+        val namedPrefixed10 = assertNotNull(trimGpxForShare(prefixedGpx10, "Old Prefixed", trimEnds = false))
+        assertEquals("Old Prefixed", Gpx.read(namedPrefixed10)?.name)
+        assertTrue("<gpx:metadata>" !in namedPrefixed10)
+        assertTrue("<gpx:gpx xmlns:gpx=\"http://www.topografix.com/GPX/1/0\"><gpx:name>Old Prefixed</gpx:name>" in namedPrefixed10)
+
+        // Trailing tags or a second <gpx> after </gpx> do not stop or overwrite root title insertion.
+        val withTrailingTag =
+            """<gpx version="1.1"><trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk></gpx><extra/>"""
+        val namedWithTrailing = assertNotNull(trimGpxForShare(withTrailingTag, "Trailing", trimEnds = false))
+        assertEquals("Trailing", Gpx.read(namedWithTrailing)?.name)
+        assertTrue(namedWithTrailing.startsWith("<gpx version=\"1.1\"><metadata><name>Trailing</name></metadata>"))
+
+        val withSecondGpx =
+            """<gpx version="1.1"><trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk></gpx><gpx version="1.1"><metadata/></gpx>"""
+        val namedWithSecond = assertNotNull(trimGpxForShare(withSecondGpx, "First Root", trimEnds = false))
+        assertEquals("First Root", Gpx.read(namedWithSecond)?.name)
+        assertTrue(namedWithSecond.startsWith("<gpx version=\"1.1\"><metadata><name>First Root</name></metadata>"))
+
+        // Case-insensitive close on blank <name> replaces in place; unclosed <name> inserts cleanly after <metadata>.
+        val caseMismatchBlank =
+            """<gpx version="1.1"><metadata><name>  </NAME></metadata><trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk></gpx>"""
+        val replacedCaseMismatch = assertNotNull(trimGpxForShare(caseMismatchBlank, "Matched", trimEnds = false))
+        assertEquals("Matched", Gpx.read(replacedCaseMismatch)?.name)
+        assertEquals(1, Regex("<name>", RegexOption.IGNORE_CASE).findAll(replacedCaseMismatch).count())
+
+        val unclosedBlank =
+            """<gpx version="1.1"><metadata><name>  </metadata><trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk></gpx>"""
+        val insertedBeforeUnclosed = assertNotNull(trimGpxForShare(unclosedBlank, "Unclosed", trimEnds = false))
+        assertEquals("Unclosed", Gpx.read(insertedBeforeUnclosed)?.name)
+
+        // Blank, control-only title, or non-GPX input returns rawGpx unchanged.
+        assertEquals(unnamedWithMeta, trimGpxForShare(unnamedWithMeta, "   ", trimEnds = false))
+        assertEquals(unnamedWithMeta, trimGpxForShare(unnamedWithMeta, "\u0007", trimEnds = false))
+        assertEquals("not gpx", trimGpxForShare("not gpx", "Title", trimEnds = false))
+    }
 }

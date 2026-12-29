@@ -12,6 +12,10 @@ import kotlinx.coroutines.test.runTest
 import to.pubky.maps.TestClock
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.trackFit
+import to.pubky.maps.routes.PrivateRouteRecord
+import to.pubky.maps.routes.gpxSha256
+import to.pubky.maps.routes.privateRouteOpenedGpx
+import to.pubky.maps.routes.toPrivateRouteDraft
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -398,13 +402,24 @@ class TrackFilesTest {
     @Test
     fun theTrackKeptFromTheLastRunIsShared() =
         runTest(StandardTestDispatcher()) {
-            val files = files(FakeKept(TrackFile.Read("ride.gpx", unnamed))) { error("no file opened in this run") }
-            files.showKept()
+            val namedFiles = files(FakeKept(TrackFile.Read("other.gpx", gpx))) { error("no file opened in this run") }
+            namedFiles.showKept()
             runCurrent()
-            val shared = mutableListOf<SharedFile>()
-            files.share { shared += it }
+            val sharedNamed = mutableListOf<SharedFile>()
+            namedFiles.share { sharedNamed += it }
             runCurrent()
-            assertEquals(listOf(SharedFile("ride.gpx", GPX_MIME_TYPE, unnamed)), shared)
+            assertEquals(listOf(SharedFile("Ride.gpx", GPX_MIME_TYPE, gpx)), sharedNamed)
+
+            val unnamedFiles = files(FakeKept(TrackFile.Read("ride.gpx", unnamed))) { error("no file opened in this run") }
+            unnamedFiles.showKept()
+            runCurrent()
+            val sharedUnnamed = mutableListOf<SharedFile>()
+            unnamedFiles.share { sharedUnnamed += it }
+            runCurrent()
+            val expectedWithName =
+                "<gpx><metadata><name>ride</name></metadata>" +
+                    "<trk><trkseg><trkpt lat=\"1\" lon=\"1\"/><trkpt lat=\"1.01\" lon=\"1\"/></trkseg></trk></gpx>"
+            assertEquals(listOf(SharedFile("ride.gpx", GPX_MIME_TYPE, expectedWithName)), sharedUnnamed)
         }
 
     @Test
@@ -534,5 +549,71 @@ class TrackFilesTest {
             gate.complete(Unit)
             runCurrent()
             assertEquals("Ride" to false, files.state.value?.title to files.opening.value)
+        }
+
+    @Test
+    fun openedPrivateRouteSharedUncutIncludesTitleInsideGpxWithoutChangingKeptCopy() =
+        runTest(StandardTestDispatcher()) {
+            val baseTrack =
+                OpenTrack(
+                    track =
+                        Track(
+                            name = "Morning walk",
+                            lines =
+                                listOf(
+                                    listOf(
+                                        GeoPoint(47.3700, 8.5400),
+                                        GeoPoint(47.3745, 8.5400),
+                                        GeoPoint(47.3790, 8.5400),
+                                    ),
+                                ),
+                        ),
+                    title = "Morning walk",
+                    openedAt = 1L,
+                )
+            val draft = assertNotNull(toPrivateRouteDraft(baseTrack))
+            val renamedRecord =
+                PrivateRouteRecord(
+                    uri = "pubky://8pinbsp3/priv/maps/v1/posts/r1",
+                    path = "/priv/maps/v1/posts/r1/e1.json",
+                    id = "r1",
+                    editId = "e1",
+                    createdAtMs = 100L,
+                    draft = draft.copy(name = "Renamed Evening Hike"),
+                )
+            val openedGpx = assertNotNull(privateRouteOpenedGpx(renamedRecord))
+            assertNull(Gpx.read(openedGpx)?.name)
+
+            val kept = FakeKept()
+            val files = files(kept) { TrackFile.Unreadable }
+            files.openText(name = renamedRecord.draft.name, text = openedGpx, preferName = true)
+            runCurrent()
+
+            val open = assertNotNull(files.state.value)
+            assertEquals("Renamed Evening Hike", open.title)
+            assertNull(open.track.name)
+            assertEquals(gpxSha256(openedGpx), open.gpxHash)
+
+            val shared = mutableListOf<SharedFile>()
+            files.share(trimEnds = false) { shared += it }
+            runCurrent()
+            val file = shared.single()
+            assertEquals("Renamed Evening Hike.gpx", file.name)
+            assertEquals(GPX_MIME_TYPE, file.mimeType)
+            assertEquals("Renamed Evening Hike", Gpx.read(file.text)?.name)
+            assertTrue("<name>Renamed Evening Hike</name>" in file.text)
+            assertTrue("<copyright author=\"OpenStreetMap contributors\">" in file.text)
+            // Kept file stays unnamed so reopening and rename hash matching keep working.
+            assertEquals(openedGpx, files.currentKeptGpx(open.openedAt))
+            assertEquals(openedGpx, kept.file?.text)
+
+            // After an app restart, sharing the kept private route uncut still includes the title.
+            val restarted = files(FakeKept(kept.file)) { TrackFile.Unreadable }
+            restarted.showKept()
+            runCurrent()
+            val restartedShared = mutableListOf<SharedFile>()
+            restarted.share(trimEnds = false) { restartedShared += it }
+            runCurrent()
+            assertEquals(file, restartedShared.single())
         }
 }
