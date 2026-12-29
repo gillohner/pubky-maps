@@ -46,6 +46,7 @@ internal class OverpassCategorySearch(
         val tags: List<OsmTag>,
         val allowsUnnamed: Boolean,
         val requiredFacts: Map<String, Set<String>>,
+        val tagFacts: Map<OsmTag, TagFacts>,
         val centreLatE3: Long,
         val centreLonE3: Long,
         val westE2: Long,
@@ -76,6 +77,7 @@ internal class OverpassCategorySearch(
                 tags = category.tags,
                 allowsUnnamed = category.allowsUnnamed,
                 requiredFacts = category.requiredFacts,
+                tagFacts = category.tagFacts,
                 centreLatE3 = floor(area.centre.lat * 1000.0).roundToLong(),
                 centreLonE3 = floor(area.centre.lon * 1000.0).roundToLong(),
                 westE2 = floor(box.west * 100.0).roundToLong(),
@@ -107,6 +109,7 @@ internal class OverpassCategorySearch(
                 tags = category.tags,
                 allowsUnnamed = category.allowsUnnamed,
                 requiredFacts = category.requiredFacts,
+                tagFacts = category.tagFacts,
                 centreLatE3 = floor(centre.lat * 1000.0).roundToLong(),
                 centreLonE3 = floor(centre.lon * 1000.0).roundToLong(),
                 westE2 = floor(box.west * 100.0).roundToLong(),
@@ -230,7 +233,7 @@ internal fun overpassCategoryQuery(
             .mapIndexed { idx, areaFilter ->
                 val body =
                     category.tags.joinToString("") { tag ->
-                        "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter$factFilter$areaFilter;" +
+                        "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter$factFilter${tagFactFilter(category.tagFacts[tag])}$areaFilter;" +
                             "out center qt ${OverpassCategorySearch.MAX_PLACES};"
                     }
                 val marker = if (idx < rings.lastIndex) "make $RING_LINE;out;" else "make $END_LINE;out;"
@@ -253,7 +256,7 @@ internal fun overpassCorridorQuery(
                 val poly = band.points.joinToString(",") { "${formatCoord(it.lat)},${formatCoord(it.lon)}" }
                 val body =
                     category.tags.joinToString("") { tag ->
-                        "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter$factFilter" +
+                        "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter$factFilter${tagFactFilter(category.tagFacts[tag])}" +
                             "(around:${band.radiusMeters},$poly);out center qt ${band.limit};"
                     }
                 val marker = if (idx < bands.lastIndex) "make $RING_LINE;out;" else "make $END_LINE;out;"
@@ -262,20 +265,60 @@ internal fun overpassCorridorQuery(
     return buildOverpassCsvQuery(category, box, centre, filters)
 }
 
-private fun requiredFactFilter(requiredFacts: Map<String, Set<String>>): String =
-    requiredFacts.entries.joinToString("") { (key, values) ->
-        when {
-            values.isEmpty() -> "[\"$key\"]"
-            values.size == 1 -> "[\"$key\"=\"${values.single()}\"]"
-            else -> "[\"$key\"~\"^(${values.sorted().joinToString("|")})$\"]"
+private val OVERPASS_REGEX_META: Set<Char> =
+    setOf('\\', '.', '^', '$', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|')
+
+private fun overpassString(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"")
+
+private fun overpassRegexLiteral(text: String): String =
+    buildString(text.length) {
+        for (ch in text) {
+            when {
+                ch == '\\' -> append("\\\\\\\\")
+                ch == '"' -> append("\\\"")
+                ch in OVERPASS_REGEX_META -> append("\\\\").append(ch)
+                else -> append(ch)
+            }
         }
     }
+
+private fun requiredFactFilter(requiredFacts: Map<String, Set<String>>): String =
+    requiredFacts.entries.joinToString("") { (key, values) ->
+        val k = overpassString(key)
+        when {
+            values.isEmpty() -> "[\"$k\"]"
+            values.size == 1 -> "[\"$k\"=\"${overpassString(values.single())}\"]"
+            else -> "[\"$k\"~\"^(${values.map(::overpassRegexLiteral).sorted().joinToString("|")})$\"]"
+        }
+    }
+
+/**
+ * The Overpass filter of one tag's [TagFacts], case ignored as [TagFacts.admits] ignores it: each
+ * required key with one of its values, and each refused value absent (`!~` also keeps a place
+ * without the key: unknown stays in).
+ */
+private fun tagFactFilter(rule: TagFacts?): String {
+    if (rule == null) return ""
+
+    fun values(of: Set<String>) = "\"^(${of.map(::overpassRegexLiteral).sorted().joinToString("|")})$\",i"
+    val required =
+        rule.required.entries.joinToString("") { (key, of) ->
+            val k = overpassString(key)
+            if (of.isEmpty()) "[\"$k\"]" else "[\"$k\"~${values(of)}]"
+        }
+    val refused =
+        rule.refused.entries
+            .filter { it.value.isNotEmpty() }
+            .joinToString("") { (key, of) -> "[\"${overpassString(key)}\"!~${values(of)}]" }
+    return required + refused
+}
 
 internal fun extraDetailKeysFor(category: SearchCategory): List<String> {
     val hasCharger = category.tags.any { it.key == "amenity" && it.value == "charging_station" }
     val hasFuel = category.tags.any { it.key == "amenity" && it.value == "fuel" }
     val hasMotorhome = category.tags.any { (it.key to it.value) in MOTORHOME_SEARCH_TAGS }
-    if (!hasCharger && !hasFuel && !hasMotorhome) return emptyList()
+    val ruleKeys = category.tagFacts.values.flatMap { it.keys }
+    if (!hasCharger && !hasFuel && !hasMotorhome) return ruleKeys.distinct()
     return buildList {
         add("fee")
         add("charge")
@@ -296,6 +339,7 @@ internal fun extraDetailKeysFor(category: SearchCategory): List<String> {
         if (hasMotorhome) {
             addAll(MOTORHOME_DETAIL_KEYS)
         }
+        addAll(ruleKeys)
     }.distinct()
 }
 
@@ -482,6 +526,7 @@ internal fun parseOverpassCategoryResult(
                 }
             }
         if (category.requiredFacts.isNotEmpty() && !facts.matchesRequiredFacts(category.requiredFacts)) continue
+        if (!category.admits(matchedTag.key, matchedTag.value, facts)) continue
 
         pendingSeen.add(osm)
         val hasCharger = category.tags.any { it.key == "amenity" && it.value == "charging_station" }

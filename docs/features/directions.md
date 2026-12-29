@@ -36,9 +36,11 @@ my-location button does (the permission only then) and routes from there to the 
   a second, the next server taking over when one fails. Requests ask for `kilometers` or `miles`
   from Settings → Map → **Distance** ([Settings](settings-and-servers.md#map)), and all route, leg,
   step and guidance distances follow that setting.
-- The map draws the route's line, from its start to its end in 600 ms, and fits it into the part
-  the panel and the sheet leave in view. With Android's "Remove animations" the line is there at
-  once, as it is when the map comes back with the route still open.
+- The map draws a new route's line, from its start to its end in 600 ms, and fits it into the
+  part the panel and the sheet leave in view. While recalculating a stop edit, mode switch, swap,
+  or route-option change on an already open road route, the existing line stays visible on the map
+  and the updated line appears whole at once (as on Android's "Remove animations" or when coming
+  back to the map with the route still open).
 - **Back** in the route panel, the system's Back, or a drag of the route sheet down from its lowest
   stop leaves route planning: the place's page is back in the sheet, at the stop it had, and the
   search bar over the map.
@@ -65,7 +67,9 @@ width on a wide screen). It slides down from the top and fades in while the bar 
   and destination, with a pinned row under it for **Add stop** (while under 8 stops) and **Best order**
   (from 3 stops, keeping the start and destination fixed via Valhalla `/optimized_route`, with an
   **Undo** snackbar when the order changes), and the swap button beside the list. Stop rows wrap up to two lines so names stay readable at large fonts, and all
-  leading icons share the scaled badge width. Each stop on the map is marked with its numbered pin (`1`–`8`).
+  leading icons share the scaled badge width. Each stop on the map is marked with its numbered pin
+  (`1`–`8`), drawn above search, category, bookmark, and place pins so stop badges stay readable over
+  results.
 - Each stop row has a drag handle to reorder (with **Move up** and **Move down** TalkBack actions),
   taps to replace that stop via search, and has a remove button that drops the stop with an **Undo**
   snackbar.
@@ -304,9 +308,10 @@ planning fades out under them; when it ends they slide out again and route plann
 
 ### Adding and skipping stops while guiding
 
-- Tap **Search** over the guidance bar to add a stop along the remaining route. It opens on seven
+- Tap **Search** over the guidance bar to add a stop along the remaining route. It opens on eight
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
-  **Groceries**) without opening the keyboard first, plus a borderless search bar with voice input
+  **Groceries**, **Overnight**: motorhome sites, campsites and car parks that allow motorhomes to
+  park, as [Search](search.md) lists them) without opening the keyboard first, plus a borderless search bar with voice input
   where supported; each result shows its `+N min` detour beside the place name with the distance
   ahead and off route below so prices and addresses stay legible at large fonts. Inside the
   Netherlands, **Charging** results also enrich connector summaries and show live availability

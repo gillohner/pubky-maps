@@ -5,6 +5,11 @@ import kotlinx.coroutines.test.runTest
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.OfflinePlaceSearch
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import kotlin.test.BeforeTest
@@ -172,6 +177,185 @@ class SearchCategoriesTest {
         val recent = SearchState(mode = SearchMode.Selected, query = "Kiosk", resultsQuery = "Kiosk")
         assertNull(recent.categoryOnMap)
     }
+
+    @Test
+    fun overnightNamesMotorhomeSitesCampsitesAndCarParksThatAllowMotorhomes() {
+        for (word in listOf("overnight", "Overnight", "overnight parking", "overnight stay")) {
+            assertEquals(OVERNIGHT_CATEGORY, searchCategoryOf(word), word)
+        }
+        assertEquals(OVERNIGHT_CATEGORY, searchCategoryOf("Übernachten", listOf("de")))
+        assertNull(searchCategoryOf("Übernachtung", listOf("de")))
+        assertEquals(OVERNIGHT_CATEGORY, searchCategoryOf("aire", listOf("fr")))
+        assertEquals(OVERNIGHT_CATEGORY, searchCategoryOf("Aires", listOf("fr", "en")))
+        // Bare "aire" outside French starts town and brand names: no category there.
+        assertNull(searchCategoryOf("aire"))
+        assertNull(searchCategoryOf("Übernachten"))
+        assertNull(searchCategoryOf("Übernachtung"))
+        assertEquals(
+            listOf("tourism=caravan_site", "tourism=camp_site", "amenity=parking"),
+            tagsOf("overnight"),
+        )
+        // The words that named motorhome sites before still do.
+        assertEquals(listOf("tourism=caravan_site"), tagsOf("stellplatz"))
+        assertEquals(listOf("amenity=parking"), tagsOf("parking"))
+
+        val overnight = OVERNIGHT_CATEGORY
+        // A car park needs its motorhome tag and must not refuse access, overnight stays or camping.
+        assertTrue(overnight.admits("amenity", "parking", mapOf("motorhome" to "yes")))
+        assertTrue(overnight.admits("amenity", "parking", mapOf("motorhome" to "Designated")))
+        assertTrue(overnight.admits("amenity", "parking", mapOf("motorhome" to "yes", "access" to "permissive")))
+        assertFalse(overnight.admits("amenity", "parking", emptyMap()))
+        assertFalse(overnight.admits("amenity", "parking", mapOf("motorhome" to "no")))
+        assertFalse(overnight.admits("amenity", "parking", mapOf("motorhome" to "yes", "access" to "private")))
+        assertFalse(overnight.admits("amenity", "parking", mapOf("motorhome" to "yes", "access" to "no")))
+        assertFalse(overnight.admits("amenity", "parking", mapOf("motorhome" to "yes", "access" to "customers")))
+        assertFalse(overnight.admits("amenity", "parking", mapOf("motorhome" to "yes", "overnight" to "no")))
+        assertFalse(overnight.admits("amenity", "parking", mapOf("motorhome" to "yes", "camping" to "no")))
+        // A campsite stays in unless it is private/closed or turns motorhomes or caravans away.
+        assertTrue(overnight.admits("tourism", "camp_site", emptyMap()))
+        assertFalse(overnight.admits("tourism", "camp_site", mapOf("access" to "private")))
+        assertFalse(overnight.admits("tourism", "camp_site", mapOf("access" to "no")))
+        assertFalse(overnight.admits("tourism", "camp_site", mapOf("caravans" to "no")))
+        assertFalse(overnight.admits("tourism", "camp_site", mapOf("caravan" to "no")))
+        assertFalse(overnight.admits("tourism", "camp_site", mapOf("motorhome" to "no")))
+        assertTrue(overnight.admits("tourism", "caravan_site", mapOf("motorhome" to "no", "caravans" to "yes")))
+        // Other categories have no rules.
+        assertTrue(searchCategoryOf("parking")!!.admits("amenity", "parking", emptyMap()))
+        // Empty required set checks key presence like matchesRequiredFacts; rule values ignore case.
+        val keyPresent = TagFacts(required = mapOf("motorhome" to emptySet()), refused = mapOf("access" to setOf("Private")))
+        assertTrue(keyPresent.admits(mapOf("motorhome" to "yes")))
+        assertFalse(keyPresent.admits(emptyMap()))
+        assertFalse(keyPresent.admits(mapOf("motorhome" to "yes", "access" to "private")))
+        assertTrue(TagFacts(required = mapOf("motorhome" to setOf("Yes"))).admits(mapOf("motorhome" to "yes")))
+
+        // The map's tiles hold no motorhome tags: it marks only the motorhome sites, the list has the rest.
+        val results =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "overnight",
+                resultsQuery = "overnight",
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        assertEquals(listOf(OsmTag("tourism", "caravan_site")), results.categoryOnMap?.tags)
+    }
+
+    @Test
+    fun searchCategoryByRulesKeepsSurvivingAnswersAndSortsInViewThenNearest() =
+        runTest {
+            val annecy =
+                SearchArea(
+                    centre = GeoPoint(45.899, 6.129),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(6.10, 45.85, 6.20, 45.95),
+                )
+            val camp5kmInView =
+                OfflinePlace(
+                    name = "Camping Lac",
+                    osm = OsmId(OsmType.Node, 1),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(45.855, 6.129),
+                )
+            val camp1kmOutside =
+                OfflinePlace(
+                    name = "Camping Col",
+                    osm = OsmId(OsmType.Node, 2),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(45.899, 6.090),
+                )
+            val parking100mInView =
+                OfflinePlace(
+                    name = "Parking Centre",
+                    osm = OsmId(OsmType.Node, 3),
+                    key = "amenity",
+                    value = "parking",
+                    category = "Parking",
+                    point = GeoPoint(45.8999, 6.129),
+                    facts = mapOf("motorhome" to "yes"),
+                )
+
+            fun categorySearch(answer: suspend (List<OsmTag>, Map<String, Set<String>>) -> List<OfflinePlace>?) =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ): List<OfflinePlace> = emptyList()
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
+                    ): List<OfflinePlace>? = answer(tags, requiredFacts)
+                }
+            val secondThrows =
+                categorySearch { tags, _ ->
+                    if (OsmTag("amenity", "parking") in tags) error("details locked")
+                    listOf(camp5kmInView)
+                }
+            assertEquals(listOf(camp5kmInView), secondThrows.searchCategoryByRules(OVERNIGHT_CATEGORY, annecy))
+
+            val allFail = categorySearch { _, _ -> error("db corrupt") }
+            assertNull(allFail.searchCategoryByRules(OVERNIGHT_CATEGORY, annecy))
+
+            val bothAnswer =
+                categorySearch { tags, _ ->
+                    if (OsmTag("amenity", "parking") in tags) {
+                        listOf(parking100mInView)
+                    } else {
+                        listOf(camp5kmInView, camp1kmOutside)
+                    }
+                }
+            assertEquals(
+                listOf("Parking Centre", "Camping Lac", "Camping Col"),
+                bothAnswer.searchCategoryByRules(OVERNIGHT_CATEGORY, annecy)?.map { it.name },
+            )
+
+            // Shared requiredFacts + tagFacts keys intersect instead of overwriting, and duplicate OSM ids merge facts.
+            val sharedKeyCategory =
+                SearchCategory(
+                    tags = listOf(OsmTag("tourism", "camp_site"), OsmTag("amenity", "parking")),
+                    kind = PlaceKind.Hotel,
+                    requiredFacts = mapOf("access" to setOf("yes", "permissive")),
+                    tagFacts =
+                        mapOf(
+                            OsmTag("amenity", "parking") to
+                                TagFacts(
+                                    required =
+                                        mapOf(
+                                            "access" to setOf("Permissive", "customers"),
+                                            "motorhome" to setOf("Yes"),
+                                        ),
+                                ),
+                        ),
+                )
+            val askedFacts = mutableListOf<Map<String, Set<String>>>()
+            val duplicateMerger =
+                categorySearch { tags, facts ->
+                    askedFacts += facts
+                    if (OsmTag("amenity", "parking") in tags) {
+                        listOf(parking100mInView.copy(facts = mapOf("motorhome" to "yes")))
+                    } else {
+                        listOf(parking100mInView.copy(facts = mapOf("access" to "permissive")))
+                    }
+                }
+            val mergedPlaces = duplicateMerger.searchCategoryByRules(sharedKeyCategory, annecy)
+            assertEquals(
+                listOf(
+                    mapOf("access" to setOf("yes", "permissive")),
+                    mapOf("access" to setOf("permissive"), "motorhome" to setOf("yes")),
+                ),
+                askedFacts,
+            )
+            assertEquals(
+                mapOf("access" to "permissive", "motorhome" to "yes"),
+                mergedPlaces?.single()?.facts,
+            )
+        }
 
     @Test
     fun aPickNotInTheListGoesByItsPlace() {

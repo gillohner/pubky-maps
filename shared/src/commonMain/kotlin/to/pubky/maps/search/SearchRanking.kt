@@ -292,8 +292,12 @@ object SearchRanking {
                     val q = normalizeForMatch(query)
                     val requiredFacts = category.requiredFacts
                     val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
+                    // A kind of place whose tags have rules ("Overnight": car parks only where motorhomes may
+                    // park and not refused; open campsites) leaves out the places those rules refuse.
+                    val catPhoton = photon.photonAdmittedBy(category, keptFacts)
+                    val catOffline = combinedOffline.admittedBy(category, keptFacts)
                     val photonCategoryOsm =
-                        photon
+                        catPhoton
                             .filter { p ->
                                 p.osm != null && p.osmKey != null && p.osmValue != null &&
                                     (p.osmKey to p.osmValue) in categoryTagPairs &&
@@ -304,7 +308,7 @@ object SearchRanking {
                         if (requiredFacts.isNotEmpty()) {
                             emptySet()
                         } else {
-                            photon
+                            catPhoton
                                 .filter { p ->
                                     p.osm == null && p.osmKey != null && p.osmValue != null &&
                                         (p.osmKey to p.osmValue) in categoryTagPairs
@@ -312,7 +316,7 @@ object SearchRanking {
                                 .toSet()
                         }
                     val offlineCategoryOsm =
-                        combinedOffline
+                        catOffline
                             .filter {
                                 it.overtureId == null &&
                                     (it.key to it.value) in categoryTagPairs &&
@@ -325,19 +329,19 @@ object SearchRanking {
                             }.mapNotNull { it.osm }
                             .toSet()
                     val offlineCategoryPoints =
-                        combinedOffline
+                        catOffline
                             .filter {
                                 it.overtureId == null && it.osm == null && (it.key to it.value) in categoryTagPairs &&
                                     (requiredFacts.isEmpty() || it.facts.matchesRequiredFacts(requiredFacts))
                             }.map { it.point }
                             .toSet()
                     val exactSettlementOsm =
-                        photon
+                        catPhoton
                             .filter { p -> p.osm != null && p.isSettlement() && p.name != null && normalizeForMatch(p.name) == q }
                             .mapNotNull { it.osm }
                             .toSet()
                     val exactSettlementPoints =
-                        photon
+                        catPhoton
                             .filter { p -> p.osm == null && p.isSettlement() && p.name != null && normalizeForMatch(p.name) == q }
                             .map { it.point }
                             .toSet()
@@ -362,7 +366,7 @@ object SearchRanking {
                     val isChargingCategory = categoryTagPairs.any { it.first == "amenity" && it.second == "charging_station" }
                     val mergedWithFuel =
                         attachFuelPrices(
-                            merge(photon, byType, combinedOffline).map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) },
+                            merge(catPhoton, byType, catOffline).map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) },
                             fuelCountries,
                             area,
                             category,
@@ -1589,8 +1593,30 @@ private fun List<SearchResult>.applyChargerFilter(filters: SearchFilters): List<
         filter { it.matchesChargerFilter(filters) }
     }
 
+/** The places of [category] its tag rules admit ([SearchCategory.admits]), with the facts kept for them. */
+internal fun List<OfflinePlace>.admittedBy(
+    category: SearchCategory,
+    keptFacts: Map<OsmId, Map<String, String>>,
+): List<OfflinePlace> =
+    if (category.tagFacts.isEmpty()) {
+        this
+    } else {
+        filter { category.admits(it.key, it.value, it.osm?.let(keptFacts::get).orEmpty() + it.facts) }
+    }
+
+/** The Photon answers [category]'s tag rules admit; a place Photon gives no fact of passes only rules that ask none. */
+internal fun List<PhotonPlace>.photonAdmittedBy(
+    category: SearchCategory,
+    keptFacts: Map<OsmId, Map<String, String>>,
+): List<PhotonPlace> =
+    if (category.tagFacts.isEmpty()) {
+        this
+    } else {
+        filter { category.admits(it.osmKey, it.osmValue, it.osm?.let(keptFacts::get).orEmpty()) }
+    }
+
 internal fun Map<String, String>.matchesRequiredFacts(requiredFacts: Map<String, Set<String>>): Boolean =
     requiredFacts.all { (key, allowed) ->
         val value = this[key]?.trim()?.lowercase() ?: return@all false
-        allowed.isEmpty() || value in allowed
+        allowed.isEmpty() || allowed.any { it.trim().lowercase() == value }
     }

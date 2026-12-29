@@ -210,7 +210,7 @@ class GuidanceSearchLargeFontTest {
             }
         }
         compose.waitForIdle()
-        assertShownWhole("Fuel", "Charging", "Food", "Coffee", "Toilets", "Parking", "Groceries")
+        assertShownWhole("Fuel", "Charging", "Food", "Coffee", "Toilets", "Parking", "Groceries", "Overnight")
         compose.onNodeWithContentDescription("Voice search").assertIsDisplayed()
         compose.onNodeWithContentDescription("Search or speak along route").performTextInput("bakery")
         compose.onNodeWithContentDescription("Search or speak along route").performImeAction()

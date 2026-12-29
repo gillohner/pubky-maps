@@ -500,5 +500,7 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.compose.material3)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.coil.compose)
+    testImplementation(libs.ktor.client.mock)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

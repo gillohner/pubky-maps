@@ -330,6 +330,130 @@ class SearchRankingTest {
     }
 
     @Test
+    fun overnightListsOnlyTheCarParksThatSayMotorhomesMayParkFromEverySource() {
+        val bangkok =
+            SearchArea(
+                GeoPoint(13.7563, 100.5018),
+                zoom = 13.0,
+                halfDiagonalMeters = 4_000.0,
+                view = GeoBox(100.48, 13.74, 100.52, 13.77),
+            )
+
+        fun offline(
+            id: Long,
+            name: String,
+            key: String,
+            value: String,
+            facts: Map<String, String> = emptyMap(),
+        ) = OfflinePlace(
+            name = name,
+            osm = OsmId(OsmType.Way, id),
+            key = key,
+            value = value,
+            category = null,
+            point = GeoPoint(13.7560 + id * 0.0001, 100.5020),
+            facts = facts,
+        )
+        val ranked =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = bangkok,
+                photon =
+                    listOf(
+                        photonPlace(11, "ลานจอดรถ Photon", 13.7570, 100.5010, 0, key = "amenity", value = "parking"),
+                        photonPlace(12, "Kept Van Parking", 13.7571, 100.5011, 1, key = "amenity", value = "parking"),
+                        photonPlace(13, "Customers Parking", 13.7572, 100.5012, 2, key = "amenity", value = "parking"),
+                    ),
+                pinakes = emptyList(),
+                offline =
+                    listOf(
+                        offline(1, "ลานจอดรถ Region", "amenity", "parking"),
+                        offline(2, "Tents Only", "tourism", "camp_site", mapOf("caravans" to "no")),
+                        offline(6, "No Caravan Singular", "tourism", "camp_site", mapOf("caravan" to "no")),
+                        offline(7, "Private Camp", "tourism", "camp_site", mapOf("access" to "private")),
+                    ),
+                category = OVERNIGHT_CATEGORY,
+                overpass =
+                    listOf(
+                        offline(3, "RV Park Riverside", "tourism", "caravan_site"),
+                        offline(4, "Riverside Camp", "tourism", "camp_site"),
+                        offline(5, "Night Market Parking", "amenity", "parking", mapOf("motorhome" to "yes")),
+                        offline(8, "Daytime Motorhome Parking", "amenity", "parking", mapOf("motorhome" to "yes", "overnight" to "no")),
+                        offline(9, "No Camping Lot", "amenity", "parking", mapOf("motorhome" to "yes", "camping" to "no")),
+                    ),
+                keptFacts =
+                    mapOf(
+                        OsmId(OsmType.Node, 12) to mapOf("amenity" to "parking", "motorhome" to "designated"),
+                        OsmId(OsmType.Node, 13) to mapOf("amenity" to "parking", "motorhome" to "yes", "access" to "customers"),
+                    ),
+            )
+        assertEquals(
+            setOf("RV Park Riverside", "Riverside Camp", "Night Market Parking", "Kept Van Parking"),
+            ranked.results.map { it.place.title }.toSet(),
+        )
+    }
+
+    @Test
+    fun frenchAireKeepsExactVillageNamedAireBesideOvernightPlaces() {
+        val annecy =
+            SearchArea(
+                GeoPoint(45.899, 6.129),
+                zoom = 13.0,
+                halfDiagonalMeters = 3_000.0,
+                view = GeoBox(6.10, 45.88, 6.16, 45.92),
+            )
+        val frAire = assertNotNull(searchCategoryOf("aire", listOf("fr")))
+        val aireVillage =
+            PhotonPlace(
+                osm = OsmId(OsmType.Relation, 9_001),
+                name = "Aire",
+                point = GeoPoint(43.700, -0.263),
+                osmKey = "place",
+                osmValue = "village",
+                type = "locality",
+                street = null,
+                houseNumber = null,
+                postcode = "40800",
+                city = "Aire-sur-l'Adour",
+                state = "Nouvelle-Aquitaine",
+                country = "France",
+                rank = 0,
+            )
+        val farNonSettlement =
+            photonPlace(9_002, "Aire", 43.710, -0.260, rank = 1, key = "amenity", value = "cafe")
+        val ranked =
+            SearchRanking.rankWithMeta(
+                query = "aire",
+                area = annecy,
+                photon = listOf(aireVillage, farNonSettlement),
+                pinakes = emptyList(),
+                scope = SearchScope.AreaFirst,
+                category = frAire,
+                overpass =
+                    listOf(
+                        OfflinePlace(
+                            "Aire du Lac",
+                            OsmId(OsmType.Node, 1),
+                            "tourism",
+                            "caravan_site",
+                            null,
+                            GeoPoint(45.90, 6.13),
+                        ),
+                        OfflinePlace(
+                            "Camping Plage",
+                            OsmId(OsmType.Node, 2),
+                            "tourism",
+                            "camp_site",
+                            null,
+                            GeoPoint(45.901, 6.131),
+                        ),
+                    ),
+            )
+        assertEquals(setOf("Aire du Lac", "Camping Plage", "Aire"), ranked.results.map { it.place.title }.toSet())
+        assertTrue(ranked.results.none { it.place.osm == OsmId(OsmType.Node, 9_002) })
+    }
+
+    @Test
     fun unnamedCategoryResultsAndFamousAddressesRankCorrectly() {
         val tokyo =
             SearchArea(

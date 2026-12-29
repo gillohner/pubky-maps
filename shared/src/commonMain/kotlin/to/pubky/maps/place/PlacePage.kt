@@ -133,6 +133,7 @@ import to.pubky.maps.fuel.formatFuelUnavailableMessage
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
+import to.pubky.maps.net.SameOriginImageRedirectsKey
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitStopPoint
@@ -544,20 +545,35 @@ val LocalRemoteImageSizeObserver =
  */
 private const val PREVIEW_IMAGE_DECODE_PX = 800
 
+/**
+ * When true, [LocalRemoteImage] rejects HTTP redirects to another origin and isolates cache keys
+ * so a previously cached cross-host redirect cannot be reused.
+ */
+internal val LocalSameOriginImageRedirects = staticCompositionLocalOf { false }
+
 val LocalRemoteImage =
     staticCompositionLocalOf<RemoteImageContent> {
         { url, contentDescription, modifier, placeholder, contentScale, onError ->
             val grey = if (placeholder) ColorPainter(MapSurfaces.skeleton) else null
             val sizeObserver = LocalRemoteImageSizeObserver.current
+            val sameOriginOnly = LocalSameOriginImageRedirects.current
             val model: Any =
-                if (sizeObserver != null) {
+                if (sizeObserver != null || sameOriginOnly) {
                     val platformContext = LocalPlatformContext.current
-                    remember(platformContext, url) {
+                    remember(platformContext, url, sizeObserver != null, sameOriginOnly) {
                         ImageRequest
                             .Builder(platformContext)
                             .data(url)
-                            .size(PREVIEW_IMAGE_DECODE_PX, PREVIEW_IMAGE_DECODE_PX)
-                            .build()
+                            .apply {
+                                if (sizeObserver != null) {
+                                    size(PREVIEW_IMAGE_DECODE_PX, PREVIEW_IMAGE_DECODE_PX)
+                                }
+                                if (sameOriginOnly) {
+                                    extras.set(SameOriginImageRedirectsKey, true)
+                                    memoryCacheKey("same-origin:$url")
+                                    diskCacheKey("same-origin:$url")
+                                }
+                            }.build()
                     }
                 } else {
                     url
@@ -2869,24 +2885,26 @@ private fun MangroveReviewPhotos(
     var loaded by remember(images) { mutableStateOf(emptySet<String>()) }
     val shown = images.distinctBy { it.url }.filterNot { it.url in failed }
     if (shown.isEmpty()) return
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-        items(shown, key = { it.url }) { image ->
-            if (isAutoLoadedMangrovePhotoUrl(image.url) || image.url in loaded) {
-                RemoteImage(
-                    image.url,
-                    contentDescription = image.label ?: "Review photo",
-                    modifier =
-                        Modifier
-                            .size(96.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable(onClickLabel = "Open the photo", role = Role.Button) { actions.onOpenLink(image.url) },
-                    onFailed = { failed = failed + image.url },
-                )
-            } else {
-                ExternalReviewPhotoTile(
-                    image = image,
-                    onLoad = { loaded = loaded + image.url },
-                )
+    CompositionLocalProvider(LocalSameOriginImageRedirects provides true) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            items(shown, key = { it.url }) { image ->
+                if (isAutoLoadedMangrovePhotoUrl(image.url) || image.url in loaded) {
+                    RemoteImage(
+                        image.url,
+                        contentDescription = image.label ?: "Review photo",
+                        modifier =
+                            Modifier
+                                .size(96.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(onClickLabel = "Open the photo", role = Role.Button) { actions.onOpenLink(image.url) },
+                        onFailed = { failed = failed + image.url },
+                    )
+                } else {
+                    ExternalReviewPhotoTile(
+                        image = image,
+                        onLoad = { loaded = loaded + image.url },
+                    )
+                }
             }
         }
     }

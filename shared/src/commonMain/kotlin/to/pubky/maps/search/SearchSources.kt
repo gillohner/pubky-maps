@@ -179,7 +179,7 @@ class HttpPlaceSearch(
         CategoryPresets.ensureLoaded(io)
         CountryLanguages.ensureLoaded(io)
         val category = text?.let { searchCategoryIfLoaded(it, languagesFor(area)) }
-        val pinakesCategory = category?.takeIf { it.requiredFacts.isEmpty() }
+        val pinakesCategory = category?.withoutFactRules()
         val hasTags = allTags.isNotEmpty()
         val type = if (filters.type == SearchTypeFilter.Places || !hasTags) "Place" else "Place,Event"
         val limit = if (hasTags) TAG_SEARCH_PER_ASK else RESULTS_PER_SOURCE

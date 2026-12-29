@@ -1038,4 +1038,80 @@ class OverpassCategoryTest {
         assertEquals("yes", parsedFuel.single().facts["fuel:adblue"])
         assertEquals("yes", parsedFuel.single().facts["payment:dkv"])
     }
+
+    @Test
+    fun overnightAsksCarParksOnlyWhereMotorhomesMayParkAndLeavesOutClosedOrRefusedPlaces() {
+        val annecy = GeoPoint(45.899, 6.129)
+        val box = overpassCategoryBox(SearchArea(annecy, zoom = 13.0, halfDiagonalMeters = 3_000.0))
+        val overnight = assertNotNull(searchCategoryOf("overnight"))
+
+        val query = overpassCategoryQuery(overnight, box, annecy)
+        assertTrue(
+            "nwr[\"amenity\"=\"parking\"][\"motorhome\"~\"^(designated|yes)$\",i]" +
+                "[\"access\"!~\"^(customers|no|private)$\",i][\"overnight\"!~\"^(no)$\",i][\"camping\"!~\"^(no)$\",i](around:" in query,
+            query,
+        )
+        assertTrue(
+            "nwr[\"tourism\"=\"camp_site\"][\"access\"!~\"^(no|private)$\",i]" +
+                "[\"motorhome\"!~\"^(no)$\",i][\"caravans\"!~\"^(no)$\",i][\"caravan\"!~\"^(no)$\",i](around:" in query,
+            query,
+        )
+        assertTrue("nwr[\"tourism\"=\"caravan_site\"](around:" in query, query)
+        val corridor =
+            overpassCorridorQuery(overnight, listOf(CorridorBand(listOf(annecy, GeoPoint(45.95, 6.2)), 2_500, 60)), box, annecy)
+        assertTrue(
+            "nwr[\"amenity\"=\"parking\"][\"motorhome\"~\"^(designated|yes)$\",i]" +
+                "[\"access\"!~\"^(customers|no|private)$\",i][\"overnight\"!~\"^(no)$\",i][\"camping\"!~\"^(no)$\",i](around:2500," in
+                corridor,
+            corridor,
+        )
+
+        // Other categories ask as before.
+        assertTrue("!~" !in overpassCategoryQuery(assertNotNull(searchCategoryOf("parking")), box, annecy))
+
+        // Special characters in tag rule values are escaped for Overpass regexes.
+        val special =
+            SearchCategory(
+                tags = listOf(OsmTag("amenity", "charging_station")),
+                kind = PlaceKind.Fuel,
+                tagFacts = mapOf(OsmTag("amenity", "charging_station") to TagFacts(required = mapOf("socket:type2" to setOf("yes+1")))),
+            )
+        assertTrue("[\"socket:type2\"~\"^(yes\\\\+1)$\",i]" in overpassCategoryQuery(special, box, annecy))
+
+        val extras = extraDetailKeysFor(overnight)
+        assertTrue(listOf("motorhome", "caravans", "caravan", "access", "overnight", "camping").all { it in extras })
+
+        fun row(
+            id: Long,
+            name: String,
+            tourism: String,
+            amenity: String,
+            facts: Map<String, String>,
+        ): String =
+            "node\t$id\t45.9\t6.13\t$name\t\t\t\t\t\t\t\t$tourism\t$amenity\t" +
+                extras.joinToString("\t") { facts[it].orEmpty() }
+        val empty = "\t".repeat(extras.size + 1)
+        val csv =
+            listOf(
+                "probe\t0\t0\t0\t42\t\t\t\t\t\t\t\t$empty",
+                row(1, "Aire du Lac", "caravan_site", "", mapOf("fee" to "yes")),
+                row(2, "Camping Plage", "camp_site", "", emptyMap()),
+                row(3, "Tents Only", "camp_site", "", mapOf("caravans" to "no")),
+                row(4, "No Vans Camping", "camp_site", "", mapOf("motorhome" to "No")),
+                row(5, "Parking du Port", "", "parking", mapOf("motorhome" to "yes")),
+                row(6, "Parking Gare", "", "parking", emptyMap()),
+                row(7, "P+R Sud", "", "parking", mapOf("motorhome" to "no")),
+                row(8, "Camping Privé", "camp_site", "", mapOf("access" to "private")),
+                row(9, "Camping Fermé", "camp_site", "", mapOf("access" to "no")),
+                row(10, "Camping Sans Caravane", "camp_site", "", mapOf("caravan" to "no")),
+                row(11, "Parking Privé", "", "parking", mapOf("motorhome" to "yes", "access" to "private")),
+                row(12, "Parking Clients", "", "parking", mapOf("motorhome" to "yes", "access" to "customers")),
+                row(13, "Parking Jour", "", "parking", mapOf("motorhome" to "yes", "overnight" to "no")),
+                row(14, "Parking Sans Camping", "", "parking", mapOf("motorhome" to "yes", "camping" to "no")),
+                "end\t0\t0\t0\t\t\t\t\t\t\t\t\t$empty",
+            ).joinToString("\n")
+        val parsed = assertNotNull(parseOverpassCategory(csv, overnight, annecy)).places
+        assertEquals(setOf("Aire du Lac", "Camping Plage", "Parking du Port"), parsed.map { it.name }.toSet())
+        assertEquals("yes", parsed.single { it.name == "Parking du Port" }.facts["motorhome"])
+    }
 }

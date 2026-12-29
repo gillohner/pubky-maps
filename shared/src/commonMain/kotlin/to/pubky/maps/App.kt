@@ -28,9 +28,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
-import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
-import coil3.network.ktor3.KtorNetworkFetcherFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -79,6 +77,7 @@ import to.pubky.maps.map.RouteEndChoice
 import to.pubky.maps.map.RouteEndChoiceSaver
 import to.pubky.maps.map.StartView
 import to.pubky.maps.map.StreetMinimap
+import to.pubky.maps.net.appImageLoader
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.OfflineMapsScreen
 import to.pubky.maps.offline.RegionPageScreen
@@ -116,7 +115,6 @@ import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pinakesServerNotes
-import to.pubky.maps.search.searchHttpClient
 import to.pubky.maps.settings.AddServerScreen
 import to.pubky.maps.settings.ExperimentalScreen
 import to.pubky.maps.settings.LicencesRoute
@@ -392,15 +390,10 @@ fun App(
     osmAccount: OsmAccountUi? = null,
 ) {
     val loaded by settingsRepository.settings.collectAsStateWithLifecycle()
-    // Place photos and profile pictures, with the app's User-Agent like every other request. Coil
-    // keeps the first loader for the process, so the client is made once, inside it.
-    setSingletonImageLoaderFactory { context ->
-        val imageClient = searchHttpClient(appInfo.versionName)
-        ImageLoader
-            .Builder(context)
-            .components { add(KtorNetworkFetcherFactory(httpClient = { imageClient })) }
-            .build()
-    }
+    // Place photos and profile pictures, with the app's User-Agent like every other request;
+    // review photos additionally refuse redirects to another origin. Coil keeps the first loader
+    // for the process, so the clients are made once, inside it.
+    setSingletonImageLoaderFactory { context -> appImageLoader(context, appInfo.versionName) }
     val updatesState = updates?.state?.collectAsStateWithLifecycle()?.value
     AppTheme(loaded, onDarkChange) {
         // The settings file is read in a few milliseconds at start-up; until then the window stays

@@ -373,177 +373,240 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
     // On the track's line, under a route and every pin.
     val markPoint = remember(routes.openTrack, routes.trackMark) { trackMarkPoint(routes.openTrack, routes.trackMark) }
     markPoint?.let { TrackProfileMark(it) }
-    // Under the location dot and every pin.
-    routes.routePoints?.let { points ->
-        val routeKey = routes.routeKey
-        RouteLine(
-            points,
-            drawn = routeLineDrawn(routes.drawnRoute, routeKey),
-            onDrawn = { routes.onDrawnRouteChange(routeKey) },
-        )
-    }
-    val departureRun = routes.departureRun
-    when {
-        routes.selectedTransit != null -> {
-            TransitRouteLine(routes.selectedTransit, dark = input.dark, focusedStop = routes.focusedTransitStop)
-        }
-
-        departureRun != null -> {
-            TransitRouteLine(
-                itinerary = departureRun.itinerary,
-                dark = input.dark,
-                focusedStop = departureRun.focusedStop?.point,
-                departureRunMode = true,
-                boardStopIndex = departureRun.boardStopIndex,
-                onSelectStop = routes.onSelectDepartureStop,
-            )
-        }
-    }
-    routes.routeStart?.let { RouteStartMark(it) }
-    RouteStopPins(routes.visibleStops.first, firstNumber = routes.visibleStops.second, onSelect = if (input.guiding) null else openTapped)
-    UserLocationIndicator(input.locationState)
-    // The Pubky places the base map has as points of interest are drawn highlighted; the others are dots.
     val pubkyPois = remember(pins.pubkyPlaces, poiBase, poiTiles.found) { poiTiles.split(pins.pubkyPlaces) }
-    // Under the highlights: a highlighted point is drawn in their place.
-    poiBase?.let {
-        AddedBasePois(
-            it,
-            dark = input.dark,
-            satellite = detailLayers.satelliteActive,
-            hideTransit = routes.transitVectorActive || routes.transitOverpassCollections != null,
-        )
-    }
-    // Over the base map's points of interest, under the highlights; a Pubky place or a
-    // bookmark keeps its own badge.
-    if (poiBase != null && MapDetail.Outdoor in pins.shownDetails) {
-        val drawn =
-            remember(pubkyPois, pins.savedPins) { categoryUnmarkedIds(emptyList(), null, pubkyPois.highlights, pins.savedPins) }
-        OutdoorPins(poiBase, drawn, onSelect = openTapped)
-    }
-    // On the base map's icons of their places, under its street names, the Pubky highlights and every pin.
-    detailLayers.wheelchairPlaces.value?.let { shown ->
-        WheelchairPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
-    }
-    detailLayers.veganPlaces.value?.let { shown ->
-        VeganPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
-    }
-    detailLayers.motorhomePlaces.value?.let { shown ->
-        MotorhomePins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
-    }
-    val foraging = input.foraging
-    foraging.cellsState.value?.let { shown ->
-        ForagingPins(shown, under = poiBase?.streetNames, onSelect = foraging.openCell)
-    }
-    foraging.forestsState.value?.let { shown ->
-        ForagingForestPins(shown, under = poiBase?.streetNames, onSelect = foraging.openForest)
-    }
-    foraging.findsState.value?.let { shown ->
-        ForagingFindPins(shown, under = poiBase?.streetNames, onSelect = foraging.openFind)
-    }
-    foraging.pickedCellState.value?.let { picked ->
-        ForagingFindPickerPin(picked, under = poiBase?.streetNames)
-    }
-    if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
-        PubkyPoiHighlights(
-            poiBase,
-            pubkyPois,
-            poiTiles.icons,
-            dark = input.dark,
-            satellite = detailLayers.satelliteActive,
-            onSelect = { place -> openTapped(place.toPlaceRef()) },
-            onDrawnSources = { poiTiles.drawnSources = it },
-        )
-    }
-    if (pubkyPois.dots.isNotEmpty()) {
-        MapPlacesPins(
-            pubkyPois,
-            onSelect = { place -> openTapped(place.toPlaceRef()) },
-            onCluster = pins.onClusterTarget,
-        )
-    }
-    // Above the Pubky places, under the track's waypoints and the bookmarks.
-    val btcPlaces = detailLayers.btcMapPlaces.value
-    val btcOsmPlaces = detailLayers.bitcoinOsmPlaces.value
-    if (btcPlaces != null || btcOsmPlaces != null) {
-        BitcoinPins(
-            places = btcPlaces.orEmpty(),
-            osmPlaces = btcOsmPlaces.orEmpty(),
-            onSelect = { place -> place.toPlaceRef()?.let(openTapped) },
-            onCluster = pins.onClusterTarget,
-        )
-    }
-    // The open track's waypoints: above the Pubky places, under the bookmarks and the opened place's pin.
-    routes.shownTrack?.waypoints?.takeIf { it.isNotEmpty() }?.let { waypoints ->
-        TrackWaypoints(
-            waypoints,
-            font = poiBase?.font,
-            dark = input.dark || detailLayers.satelliteActive,
-            onSelect = { waypoint -> openTapped(waypointPlace(waypoint)) },
-        )
-    }
-    // Typed posts' current conditions (experimental): composed only while their switch is on.
-    val typed = input.places?.typed
-    if (input.writes.typedPosts && typed != null) {
-        TypedConditionDots(typed, input.writes.controller) { dot ->
-            openTapped(
-                PlaceRef(uri = dot.place, name = null, point = dot.point, osm = osmIdFromUrl(dot.place), source = PlaceSource.Map),
-            )
+    val search = pins.search
+    val searchPins = pins.searchPins
+    val pinnedResults =
+        if (searchPins != null && search != null) {
+            remember(searchPins.results, searchPins.selected) {
+                searchPins.selected?.takeIf { notListed(it, searchPins.results) }?.let { searchPins.results + it } ?: searchPins.results
+            }
+        } else {
+            null
         }
+    val pickSearchResult: (SearchResult) -> Unit = { result ->
+        if (search != null && !mapTapBlocked(input.guiding, input.pickingArea)) search.controller.select(result)
     }
-    // Above the Pubky places, under the opened place's pin (drawn on a saved place when it is opened).
-    when (val shownList = pins.collectionData) {
-        is ShownPlaceList.Collection -> CollectionPins(shownList.places, onSelect = pins.onCollectionPinSelect)
-        is ShownPlaceList.Bookmarks -> BookmarksMapPins(shownList.places, onSelect = pins.onCollectionPinSelect)
-        null -> Unit
-    }
-    if (pins.savedPins.isNotEmpty() && pins.collectionData == null) {
-        SavedPins(
-            pins.savedPins,
-            onSelect = select@{ entry ->
-                if (mapTapBlocked(input.transitGuiding, input.pickingArea)) return@select
-                input.savedPinJob.value?.cancel()
-                val findOverture = input.places?.findOverturePlace
-                if (entry.pointPage || osmIdFromUrl(entry.place) != null || findOverture == null) {
-                    openTapped(entry.toPlaceRef())
-                } else {
-                    val startGen = input.currentLinkedPlace().generation
-                    input.savedPinJob.value =
-                        input.scope.launch {
-                            val ovRef = findOverture.invoke(entry.place)
-                            if (input.currentLinkedPlace().generation != startGen) return@launch
-                            openTapped(ovRef ?: entry.toPlaceRef())
-                        }
+    val routeKey = routes.routeKey
+    MapPinAndRouteOverlays(
+        routePoints = routes.routePoints,
+        routeDrawn = routeLineDrawn(routes.drawnRoute, routeKey),
+        onRouteDrawn = { routes.onDrawnRouteChange(routeKey) },
+        routeStart = routes.routeStart,
+        visibleStops = routes.visibleStops,
+        onSelectStop = if (input.guiding) null else openTapped,
+        markedStep = routes.markedStep,
+        locationIndicator = { UserLocationIndicator(input.locationState) },
+        savedPins = if (pins.collectionData == null) pins.savedPins else emptyList(),
+        onSelectSavedPin = select@{ entry ->
+            if (mapTapBlocked(input.transitGuiding, input.pickingArea)) return@select
+            input.savedPinJob.value?.cancel()
+            val findOverture = input.places?.findOverturePlace
+            if (entry.pointPage || osmIdFromUrl(entry.place) != null || findOverture == null) {
+                openTapped(entry.toPlaceRef())
+            } else {
+                val startGen = input.currentLinkedPlace().generation
+                input.savedPinJob.value =
+                    input.scope.launch {
+                        val ovRef = findOverture.invoke(entry.place)
+                        if (input.currentLinkedPlace().generation != startGen) return@launch
+                        openTapped(ovRef ?: entry.toPlaceRef())
+                    }
+            }
+        },
+        pinnedPoint = pins.pinnedPoint,
+        grownPin = pins.grownPin,
+        onGrownPinChange = pins.onGrownPinChange,
+        searchResults = pinnedResults,
+        selectedSearchResult = searchPins?.selected,
+        pinsUnderPage = pins.pinsUnderPage,
+        onSelectSearchResult = pickSearchResult,
+        transitLine = {
+            val departureRun = routes.departureRun
+            when {
+                routes.selectedTransit != null -> {
+                    TransitRouteLine(routes.selectedTransit, dark = input.dark, focusedStop = routes.focusedTransitStop)
                 }
-            },
-        )
-    }
-    pins.pinnedPoint?.let { point ->
-        PlacePin(point, grown = pins.grownPin == point.pinKey(), onGrown = { pins.onGrownPinChange(point.pinKey()) })
-    }
-    // Above the place's pin: the route's last step (its first, swapped) is at the place.
-    routes.markedStep?.let { RouteStepMark(it) }
-    pins.searchPins?.let { searchPins ->
-        val search = pins.search
-        if (search != null) {
-            val pick = { result: SearchResult -> if (!mapTapBlocked(input.guiding, input.pickingArea)) search.controller.select(result) }
-            // Under the results' pins: every other place of a category search in view.
-            val category = searchPins.categoryOnMap
+
+                departureRun != null -> {
+                    TransitRouteLine(
+                        itinerary = departureRun.itinerary,
+                        dark = input.dark,
+                        focusedStop = departureRun.focusedStop?.point,
+                        departureRunMode = true,
+                        boardStopIndex = departureRun.boardStopIndex,
+                        onSelectStop = routes.onSelectDepartureStop,
+                    )
+                }
+            }
+        },
+        poiAndDetailLayers = {
+            // Under the highlights: a highlighted point is drawn in their place.
+            poiBase?.let {
+                AddedBasePois(
+                    it,
+                    dark = input.dark,
+                    satellite = detailLayers.satelliteActive,
+                    hideTransit = routes.transitVectorActive || routes.transitOverpassCollections != null,
+                )
+            }
+            // Over the base map's points of interest, under the highlights; a Pubky place or a
+            // bookmark keeps its own badge.
+            if (poiBase != null && MapDetail.Outdoor in pins.shownDetails) {
+                val drawn =
+                    remember(pubkyPois, pins.savedPins) { categoryUnmarkedIds(emptyList(), null, pubkyPois.highlights, pins.savedPins) }
+                OutdoorPins(poiBase, drawn, onSelect = openTapped)
+            }
+            // On the base map's icons of their places, under its street names, the Pubky highlights and every pin.
+            detailLayers.wheelchairPlaces.value?.let { shown ->
+                WheelchairPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
+            }
+            detailLayers.veganPlaces.value?.let { shown ->
+                VeganPins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
+            }
+            detailLayers.motorhomePlaces.value?.let { shown ->
+                MotorhomePins(shown, under = poiBase?.streetNames, onSelect = { place -> openTapped(place.toPlaceRef()) })
+            }
+            val foraging = input.foraging
+            foraging.cellsState.value?.let { shown ->
+                ForagingPins(shown, under = poiBase?.streetNames, onSelect = foraging.openCell)
+            }
+            foraging.forestsState.value?.let { shown ->
+                ForagingForestPins(shown, under = poiBase?.streetNames, onSelect = foraging.openForest)
+            }
+            foraging.findsState.value?.let { shown ->
+                ForagingFindPins(shown, under = poiBase?.streetNames, onSelect = foraging.openFind)
+            }
+            foraging.pickedCellState.value?.let { picked ->
+                ForagingFindPickerPin(picked, under = poiBase?.streetNames)
+            }
+            if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
+                PubkyPoiHighlights(
+                    poiBase,
+                    pubkyPois,
+                    poiTiles.icons,
+                    dark = input.dark,
+                    satellite = detailLayers.satelliteActive,
+                    onSelect = { place -> openTapped(place.toPlaceRef()) },
+                    onDrawnSources = { poiTiles.drawnSources = it },
+                )
+            }
+            if (pubkyPois.dots.isNotEmpty()) {
+                MapPlacesPins(
+                    pubkyPois,
+                    onSelect = { place -> openTapped(place.toPlaceRef()) },
+                    onCluster = pins.onClusterTarget,
+                )
+            }
+            // Above the Pubky places, under the track's waypoints and the bookmarks.
+            val btcPlaces = detailLayers.btcMapPlaces.value
+            val btcOsmPlaces = detailLayers.bitcoinOsmPlaces.value
+            if (btcPlaces != null || btcOsmPlaces != null) {
+                BitcoinPins(
+                    places = btcPlaces.orEmpty(),
+                    osmPlaces = btcOsmPlaces.orEmpty(),
+                    onSelect = { place -> place.toPlaceRef()?.let(openTapped) },
+                    onCluster = pins.onClusterTarget,
+                )
+            }
+            // The open track's waypoints: above the Pubky places, under the bookmarks and the opened place's pin.
+            routes.shownTrack?.waypoints?.takeIf { it.isNotEmpty() }?.let { waypoints ->
+                TrackWaypoints(
+                    waypoints,
+                    font = poiBase?.font,
+                    dark = input.dark || detailLayers.satelliteActive,
+                    onSelect = { waypoint -> openTapped(waypointPlace(waypoint)) },
+                )
+            }
+            // Typed posts' current conditions (experimental): composed only while their switch is on.
+            val typed = input.places?.typed
+            if (input.writes.typedPosts && typed != null) {
+                TypedConditionDots(typed, input.writes.controller) { dot ->
+                    openTapped(
+                        PlaceRef(uri = dot.place, name = null, point = dot.point, osm = osmIdFromUrl(dot.place), source = PlaceSource.Map),
+                    )
+                }
+            }
+        },
+        collectionPins = {
+            when (val shownList = pins.collectionData) {
+                is ShownPlaceList.Collection -> CollectionPins(shownList.places, onSelect = pins.onCollectionPinSelect)
+                is ShownPlaceList.Bookmarks -> BookmarksMapPins(shownList.places, onSelect = pins.onCollectionPinSelect)
+                null -> Unit
+            }
+        },
+        categoryPins = {
+            val category = searchPins?.categoryOnMap
             if (poiBase != null && category != null) {
                 val pinned =
                     remember(searchPins.results, searchPins.selected, pubkyPois, pins.savedPins) {
                         categoryUnmarkedIds(searchPins.results, searchPins.selected, pubkyPois.highlights, pins.savedPins)
                     }
-                CategoryPins(poiBase, category, pinned, onSelect = pick)
+                CategoryPins(poiBase, category, pinned, onSelect = pickSearchResult)
             }
-            // A place picked from those marks is no row of the list, and gets its pin too.
-            val pinnedResults =
-                remember(searchPins.results, searchPins.selected) {
-                    searchPins.selected?.takeIf { notListed(it, searchPins.results) }?.let { searchPins.results + it } ?: searchPins.results
-                }
-            // They come in again each time the results come on the map from a phone's search page.
-            SearchPins(pinnedResults, searchPins.selected, shownKey = pins.pinsUnderPage, onSelect = pick)
-        }
+        },
+    )
+}
+
+/**
+ * Draws active route lines, the user location dot, POI/saved/place/search pins, and route
+ * start/stop/step markers in z-order.
+ */
+@Composable
+fun MapPinAndRouteOverlays(
+    routePoints: List<GeoPoint>?,
+    routeDrawn: Boolean,
+    onRouteDrawn: () -> Unit,
+    routeStart: GeoPoint?,
+    visibleStops: Pair<List<RouteStop>, Int>,
+    onSelectStop: ((PlaceRef) -> Unit)?,
+    markedStep: GeoPoint?,
+    savedPins: List<SavedEntry>,
+    onSelectSavedPin: (SavedEntry) -> Unit,
+    pinnedPoint: GeoPoint?,
+    grownPin: String?,
+    onGrownPinChange: (String?) -> Unit,
+    searchResults: List<SearchResult>?,
+    selectedSearchResult: SearchResult?,
+    pinsUnderPage: Boolean,
+    onSelectSearchResult: (SearchResult) -> Unit,
+    transitLine: @Composable () -> Unit = {},
+    locationIndicator: @Composable () -> Unit = {},
+    poiAndDetailLayers: @Composable () -> Unit = {},
+    collectionPins: @Composable () -> Unit = {},
+    categoryPins: @Composable () -> Unit = {},
+) {
+    // Under the location dot and every pin.
+    routePoints?.let { points ->
+        RouteLine(
+            points,
+            drawn = routeDrawn,
+            onDrawn = onRouteDrawn,
+        )
     }
+    transitLine()
+    locationIndicator()
+    poiAndDetailLayers()
+    // Above the Pubky places, under the opened place's pin (drawn on a saved place when it is opened).
+    collectionPins()
+    if (savedPins.isNotEmpty()) {
+        SavedPins(
+            savedPins,
+            onSelect = onSelectSavedPin,
+        )
+    }
+    pinnedPoint?.let { point ->
+        PlacePin(point, grown = grownPin == point.pinKey(), onGrown = { onGrownPinChange(point.pinKey()) })
+    }
+    if (searchResults != null) {
+        categoryPins()
+        // They come in again each time the results come on the map from a phone's search page.
+        SearchPins(searchResults, selectedSearchResult, shownKey = pinsUnderPage, onSelect = onSelectSearchResult)
+    }
+    // Active route markers sit above search, category, saved, and place pins so stop badges stay readable.
+    routeStart?.let { RouteStartMark(it) }
+    RouteStopPins(visibleStops.first, firstNumber = visibleStops.second, onSelect = onSelectStop)
+    markedStep?.let { RouteStepMark(it) }
 }
 
 /** Mutable UI states for [MapRoute] and [MapRouteOverlaysAndScreen], remembered once per map route. */

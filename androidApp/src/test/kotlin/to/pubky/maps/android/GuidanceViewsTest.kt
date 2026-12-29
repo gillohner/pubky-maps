@@ -422,7 +422,7 @@ class GuidanceViewsTest {
         compose.onNodeWithContentDescription("Search along route").assertIsDisplayed().performClick()
         // While search is open, the Search FAB hides.
         compose.onNodeWithContentDescription("Search along route").assertDoesNotExist()
-        for (label in listOf("Fuel", "Charging", "Food", "Coffee", "Toilets", "Parking", "Groceries")) {
+        for (label in listOf("Fuel", "Charging", "Food", "Coffee", "Toilets", "Parking", "Groceries", "Overnight")) {
             compose.onNodeWithText(label).assertIsDisplayed()
         }
         // Voice search updates the input box text and Clear icon.

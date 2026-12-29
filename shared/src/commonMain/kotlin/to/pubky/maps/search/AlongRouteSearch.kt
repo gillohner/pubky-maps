@@ -100,9 +100,17 @@ enum class AlongRouteTile(
     Toilets("Toilets", "toilets", listOf(OsmTag("amenity", "toilets")), allowsUnnamed = true),
     Parking("Parking", "parking", listOf(OsmTag("amenity", "parking")), allowsUnnamed = true),
     Groceries("Groceries", "groceries", listOf(OsmTag("shop", "supermarket"), OsmTag("shop", "convenience"))),
+
+    /** Motorhome sites, campsites, and car parks that allow motorhomes to park ([OVERNIGHT_CATEGORY]). */
+    Overnight("Overnight", "overnight", OVERNIGHT_CATEGORY.tags, allowsUnnamed = true),
     ;
 
-    fun category(): SearchCategory = searchCategoryForTags(tags).copy(allowsUnnamed = allowsUnnamed)
+    fun category(): SearchCategory =
+        if (this == Overnight) {
+            OVERNIGHT_CATEGORY
+        } else {
+            searchCategoryForTags(tags).copy(allowsUnnamed = allowsUnnamed)
+        }
 
     fun icon(): ImageVector =
         when (this) {
@@ -113,6 +121,7 @@ enum class AlongRouteTile(
             Toilets -> AppIcons.Wc
             Parking -> AppIcons.LocalParking
             Groceries -> PlaceKind.Supermarket.icon
+            Overnight -> AppIcons.RvHookup
         }
 }
 
@@ -344,7 +353,7 @@ class AlongRouteController(
                                     )
                                 }
                             val pin = async { sources.placeSearch.pinakes(query, area, viewer, within = box) }
-                            val off = async { sources.offline?.searchCategory(category.tags, area, category.requiredFacts) }
+                            val off = async { sources.offline?.searchCategoryByRules(category, area) }
                             FetchedCorridor(
                                 photon = null,
                                 pinakes = pin.await(),
@@ -354,7 +363,16 @@ class AlongRouteController(
                         } else {
                             val pho = async { sources.placeSearch.photon(query, area, within = box) }
                             val pin = async { sources.placeSearch.pinakes(query, area, viewer, within = box) }
-                            val off = async { sources.offline?.search(query, area) }
+                            val off =
+                                async {
+                                    try {
+                                        sources.offline?.search(query, area)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }
                             FetchedCorridor(
                                 photon = pho.await(),
                                 pinakes = pin.await(),
@@ -363,15 +381,18 @@ class AlongRouteController(
                             )
                         }
                     }
-                val mergedOffline =
-                    fetched.overpass.valueOrEmpty() + fetched.offline.orEmpty()
+                val photon = fetched.photon.valueOrEmpty()
+                val pinakes = fetched.pinakes.pinakesItemsOrEmpty()
+                val offlineAll = fetched.overpass.valueOrEmpty() + fetched.offline.orEmpty()
+                val kept = sources.hours.readDetails(photon.map { it.osm } + pinakes.map { it.osm } + offlineAll.map { it.osm })
+                // "Overnight" leaves out the car parks that do not say motorhomes may park there.
+                val mergedOffline = if (category == null) offlineAll else offlineAll.admittedBy(category, kept.facts)
                 val merged =
                     SearchRanking.merge(
-                        photon = fetched.photon.valueOrEmpty(),
-                        pinakes = fetched.pinakes.pinakesItemsOrEmpty(),
+                        photon = photon,
+                        pinakes = pinakes,
                         offline = mergedOffline,
                     )
-                val kept = sources.hours.readDetails(merged.map { it.place.osm })
                 val withFacts = merged.map { it.withFacts(kept.facts, kept.hours, kept.askedPlugs) }
                 val hasCharging =
                     tile == AlongRouteTile.Charging ||
