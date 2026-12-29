@@ -56,6 +56,7 @@ import to.pubky.maps.search.SearchResult
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
 import java.lang.reflect.Proxy
+import kotlin.time.Instant
 
 /**
  * Verifies route lines stay under pins while route start, numbered stops, and step marks stay above search and saved pins,
@@ -424,6 +425,93 @@ class RouteOverlayOrderTest {
         assertEquals(FUEL_PRICE_PIN_MIN_ZOOM.toDouble(), byId.getValue(SEARCH_SELECTED_LAYER_ID).getDouble("minzoom"), 0.01)
         assertEquals(FUEL_PRICE_PIN_MIN_ZOOM.toDouble(), byId.getValue(SEARCH_SELECTED_PLAIN_LAYER_ID).getDouble("maxzoom"), 0.01)
         assertEquals(true, byId.getValue(SEARCH_SELECTED_LAYER_ID).getJSONObject("layout").getBoolean("icon-allow-overlap"))
+        assertEquals(false, byId.getValue(SEARCH_SELECTED_LAYER_ID).getJSONObject("layout").getBoolean("icon-ignore-placement"))
+
+        // Below zoom 13 plain unpriced pins stay overlapping just as before price pins existed.
+        val plainBelowZoomId = "${SEARCH_RESULTS_LAYER_PREFIX}plain-fuel"
+        assertTrue("plain below-zoom layer missing: $order", plainBelowZoomId in order)
+        assertEquals(FUEL_PRICE_PIN_MIN_ZOOM.toDouble(), byId.getValue(plainBelowZoomId).getDouble("maxzoom"), 0.01)
+        assertEquals(true, byId.getValue(plainBelowZoomId).getJSONObject("layout").getBoolean("icon-allow-overlap"))
+        assertEquals(true, byId.getValue(plainBelowZoomId).getJSONObject("layout").getBoolean("icon-ignore-placement"))
+        assertEquals(FUEL_PRICE_PIN_MIN_ZOOM.toDouble(), byId.getValue(plainLayerId).getDouble("minzoom"), 0.01)
+    }
+
+    @Test
+    fun expiredFuelPriceLeavesPinOnMinuteClockTick() {
+        val minuteBoundaryMs = 1_800_000_000_000L
+        var nowMs = minuteBoundaryMs - 50L
+        val meta =
+            FuelCountryMeta(
+                country = "fr",
+                sourceName = "Prix des carburants",
+                sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                rhythmHours = 24,
+                priceRhythmHours = 1,
+                fetchedAt = (minuteBoundaryMs / 1000L) - 60L,
+                sourceUpdatedAt = (minuteBoundaryMs / 1000L) - 60L,
+                stationCount = 1,
+                file = "fr.json.gz",
+            )
+        val osm = OsmId(OsmType.Node, 44L)
+        val station =
+            FuelStation(
+                id = "st-44",
+                country = "fr",
+                lat = 48.8566,
+                lon = 2.3522,
+                name = "Total Minute",
+                prices =
+                    listOf(
+                        FuelPriceEntry(
+                            FuelGrade.Diesel,
+                            1.679,
+                            // Fresh at nowMs (3600 s old <= 3600 s), expires as soon as minuteBoundaryMs passes.
+                            updatedAtEpochSec = (minuteBoundaryMs / 1000L) - 3_600L,
+                        ),
+                    ),
+            )
+        val result =
+            SearchResult(
+                place = PlaceRef(osm.url, "Total Minute", GeoPoint(station.lat, station.lon), osm, PlaceSource.Map),
+                kind = PlaceKind.Fuel,
+                inView = true,
+                fuelPrices = FuelStationPrices(station, meta),
+            )
+        val priceLayerId = "${SEARCH_RESULTS_LAYER_PREFIX}fuel-${result.place.uri}"
+        val plainLayerId = "${SEARCH_RESULTS_LAYER_PREFIX}fuel"
+        composeOrderedLayers(
+            waitFor = { it.any { (id, _) -> id == priceLayerId } },
+            afterSet = { query ->
+                nowMs = minuteBoundaryMs + 1_000L
+                compose.waitUntil(5_000) {
+                    val ids = query().map { it.first }
+                    priceLayerId !in ids && plainLayerId in ids
+                }
+            },
+        ) {
+            MapPinAndRouteOverlays(
+                routePoints = null,
+                routeKey = null,
+                routeDrawn = true,
+                onRouteDrawn = {},
+                routeStart = null,
+                visibleStops = emptyList<RouteStop>() to 1,
+                onSelectStop = null,
+                markedStep = null,
+                savedPins = emptyList(),
+                onSelectSavedPin = {},
+                pinnedPoint = null,
+                grownPin = null,
+                onGrownPinChange = {},
+                searchResults = listOf(result),
+                selectedSearchResult = null,
+                pinsUnderPage = false,
+                onSelectSearchResult = {},
+                activeFuelGrade = FuelGrade.Diesel,
+                nowEpochSec = null,
+                nowClock = { Instant.fromEpochMilliseconds(nowMs) },
+            )
+        }
     }
 
     private fun composeOrderedLayers(

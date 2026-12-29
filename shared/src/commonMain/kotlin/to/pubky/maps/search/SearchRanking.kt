@@ -468,9 +468,10 @@ object SearchRanking {
                     val activeGrade =
                         filters.fuelGrade?.takeIf { it in availableGrades }
                             ?: preferredFuelGradeForQuery(
-                                query,
-                                availableGrades,
-                                category.requiredFacts.keys + setOfNotNull(preferredFuelTag(preferredFuel)),
+                                query = query,
+                                available = availableGrades,
+                                requiredFactKeys = category.requiredFacts.keys,
+                                preferredFuel = preferredFuel,
                             )
                     val comparator =
                         if (filters.cheapestFuel && activeGrade != null) {
@@ -656,9 +657,9 @@ object SearchRanking {
                     val activeGrade =
                         filters.fuelGrade?.takeIf { it in availableGrades }
                             ?: preferredFuelGradeForQuery(
-                                query,
-                                availableGrades,
-                                setOfNotNull(preferredFuelTag(preferredFuel)),
+                                query = query,
+                                available = availableGrades,
+                                preferredFuel = preferredFuel,
                             )
                     val linearComparator =
                         if (filters.cheapestFuel && activeGrade != null) {
@@ -690,9 +691,6 @@ object SearchRanking {
             }
         return finishLinearRanking(ranked, area.view, scope, filters, showUnknownChargers)
     }
-
-    private fun preferredFuelTag(preferredFuel: String?): String? =
-        preferredFuel?.trim()?.takeIf { it.isNotEmpty() }?.let { if (it.startsWith("fuel:")) it else "fuel:$it" }
 
     private fun finishLinearRanking(
         ranked: List<SearchResult>,

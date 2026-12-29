@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -30,11 +31,14 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.maplibre.compose.expressions.dsl.and
@@ -60,6 +64,7 @@ import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.fuel.FuelPriceEntry
 import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.euroPriceForSort
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
@@ -70,6 +75,7 @@ import to.pubky.maps.ui.MapColors
 import kotlin.math.abs
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 
 /** Minimum map zoom at which fuel search results switch from plain pins to price pills. */
 const val FUEL_PRICE_PIN_MIN_ZOOM = 13f
@@ -79,8 +85,10 @@ internal const val PIN_MAX_FONT_SCALE = 1.3f
 
 private const val CHEAPEST_PRICE_EPSILON = 1e-6
 
-private val FALLBACK_FUEL_PIN_GRADES =
-    listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol98, FuelGrade.Lpg, FuelGrade.Cng)
+private val MAX_UNSELECTED_PILL_WIDTH = 140.dp
+private val MAX_SELECTED_PILL_WIDTH = 160.dp
+private val MAX_UNSELECTED_PILL_BODY_HEIGHT = 38.dp
+private val MAX_SELECTED_PILL_BODY_HEIGHT = 44.dp
 
 /** Size of a pin on the map; the picked one is drawn [SELECTED_SCALE] times as large. */
 private val PinSize = DpSize(24.dp, 30.dp)
@@ -128,15 +136,9 @@ internal fun fuelPinEntry(
     preferredGrade: FuelGrade?,
     nowEpochSec: Long,
 ): FuelPriceEntry? {
-    if (prices == null) return null
-    val entry =
-        if (preferredGrade != null) {
-            prices.bestPriceFor(preferredGrade)
-        } else {
-            FALLBACK_FUEL_PIN_GRADES.firstNotNullOfOrNull { prices.bestPriceFor(it) }
-                ?: prices.orderedPrices().firstOrNull()
-        }
-    if (entry == null || entry.isOld(prices.meta, nowEpochSec)) return null
+    if (prices == null || preferredGrade == null) return null
+    val entry = prices.bestPriceFor(preferredGrade) ?: return null
+    if (entry.isOld(prices.meta, nowEpochSec)) return null
     return entry
 }
 
@@ -146,6 +148,7 @@ internal fun searchFuelPins(
     preferredGrade: FuelGrade?,
     nowEpochSec: Long,
 ): List<SearchFuelPin> {
+    if (preferredGrade == null) return emptyList()
     val candidates =
         results.mapNotNull { result ->
             if (result.place.point == null) return@mapNotNull null
@@ -154,10 +157,27 @@ internal fun searchFuelPins(
     if (candidates.isEmpty()) return emptyList()
     val hasInView = results.any { it.inView == true }
     val scoped = if (hasInView) candidates.filter { it.first.inView != false } else candidates
-    val cheapest = scoped.minOfOrNull { it.second.price }
+    val currencies =
+        scoped.mapTo(HashSet()) {
+            it.second.currency
+                .trim()
+                .uppercase()
+        }
+    val comparablePrice: (FuelPriceEntry) -> Double =
+        if (currencies.size == 1 && currencies.single() !in setOf("EUR", "DKK")) {
+            { it.price }
+        } else {
+            { it.euroPriceForSort() }
+        }
+    val cheapest = scoped.map { comparablePrice(it.second) }.filter { it.isFinite() }.minOrNull()
     return candidates.map { (result, entry) ->
         val eligibleForCheapest = !hasInView || result.inView != false
-        val isCheapest = cheapest != null && eligibleForCheapest && abs(entry.price - cheapest) < CHEAPEST_PRICE_EPSILON
+        val priceForCompare = comparablePrice(entry)
+        val isCheapest =
+            cheapest != null &&
+                eligibleForCheapest &&
+                priceForCompare.isFinite() &&
+                abs(priceForCompare - cheapest) < CHEAPEST_PRICE_EPSILON
         SearchFuelPin(
             result = result,
             entry = entry,
@@ -167,7 +187,19 @@ internal fun searchFuelPins(
     }
 }
 
-/** Bitmap dimensions of a fuel price pill pin, scaled up to [PIN_MAX_FONT_SCALE]. */
+/** Maximum text width in dp inside a fuel price pill bitmap at [scale]. */
+fun searchPinPillMaxTextWidthDp(
+    scale: Float,
+    selected: Boolean,
+): Dp {
+    val padH = (if (selected) 8.dp else 6.dp) * scale
+    val iconSize = (if (selected) 16.dp else 14.dp) * scale
+    val gap = 4.dp * scale
+    val maxWidth = (if (selected) MAX_SELECTED_PILL_WIDTH else MAX_UNSELECTED_PILL_WIDTH) * scale
+    return (maxWidth - padH * 2 - iconSize - gap).coerceAtLeast(1.dp)
+}
+
+/** Bitmap dimensions of a fuel price pill pin, scaled up to [PIN_MAX_FONT_SCALE] and capped to safe bounds. */
 fun searchPinPillSize(
     textWidthDp: Dp,
     textHeightDp: Dp,
@@ -180,9 +212,11 @@ fun searchPinPillSize(
     val padV = (if (selected) 5.dp else 4.dp) * scale
     val stemHeight = if (selected) 7.dp else 6.dp
     val minPillHeight = (if (selected) 31.dp else 26.dp) * scale
+    val maxPillHeight = (if (selected) MAX_SELECTED_PILL_BODY_HEIGHT else MAX_UNSELECTED_PILL_BODY_HEIGHT) * scale
     val minWidth = (if (selected) 56.dp else 48.dp) * scale
-    val pillHeight = maxOf(minPillHeight, textHeightDp + padV * 2)
-    val width = (padH * 2 + iconSize + gap + textWidthDp).coerceAtLeast(minWidth)
+    val maxWidth = (if (selected) MAX_SELECTED_PILL_WIDTH else MAX_UNSELECTED_PILL_WIDTH) * scale
+    val pillHeight = maxOf(minPillHeight, textHeightDp + padV * 2).coerceAtMost(maxPillHeight)
+    val width = (padH * 2 + iconSize + gap + textWidthDp).coerceIn(minWidth, maxWidth)
     return DpSize(width, pillHeight + stemHeight)
 }
 
@@ -246,8 +280,24 @@ internal fun SearchPins(
     dark: Boolean = false,
     satellite: Boolean = false,
     nowEpochSec: Long? = null,
+    nowClock: () -> Instant = { Clock.System.now() },
 ) {
-    val resolvedNow = remember(results, activeFuelGrade, nowEpochSec) { nowEpochSec ?: Clock.System.now().epochSeconds }
+    val hasFuelPrices = remember(results) { results.any { it.fuelPrices != null } }
+    val resolvedNow =
+        when {
+            nowEpochSec != null -> {
+                nowEpochSec
+            }
+
+            hasFuelPrices -> {
+                val minute by remember(nowClock) { minuteClock(nowClock) }.collectAsStateWithLifecycle(nowClock())
+                minute.epochSeconds
+            }
+
+            else -> {
+                0L
+            }
+        }
     val fuelPins = remember(results, activeFuelGrade, resolvedNow) { searchFuelPins(results, activeFuelGrade, resolvedNow) }
     val fuelPinByUri = remember(fuelPins) { fuelPins.associateBy { it.result.place.uri } }
     val pricedUris = remember(fuelPinByUri) { fuelPinByUri.keys }
@@ -309,11 +359,30 @@ internal fun SearchPins(
         val opacity = const(if (settled) 1f else 0f)
         val translate = const(if (settled) DpOffset.Zero else DpOffset(0.dp, -PinDrop))
         // Overture results draw first as smaller, plainer pins under OpenStreetMap results.
+        // Below zoom 13 every unpriced pin keeps overlapping as before price pills existed.
         if (results.any { it.place.source == PlaceSource.Overture && it != picked && it.place.uri !in pricedUris }) {
             val painter = rememberVectorPainter(remember { overturePinIcon(MapColors.OverturePin) })
+            if (hasPricePins) {
+                SymbolLayer(
+                    id = "${SEARCH_RESULTS_LAYER_PREFIX}overture-plain",
+                    source = source,
+                    maxZoom = FUEL_PRICE_PIN_MIN_ZOOM,
+                    filter = feature[OVERTURE].asBoolean() and !feature[SELECTED].asBoolean() and !feature[HAS_PRICE].asBoolean(),
+                    iconImage = image(painter, OverturePinSize),
+                    iconOpacity = opacity,
+                    iconOpacityTransition = fade,
+                    iconAnchor = const(SymbolAnchor.Bottom),
+                    iconAllowOverlap = const(true),
+                    iconIgnorePlacement = const(true),
+                    iconTranslate = translate,
+                    iconTranslateTransition = fade,
+                    onClick = onClick,
+                )
+            }
             SymbolLayer(
                 id = SEARCH_OVERTURE_LAYER_ID,
                 source = source,
+                minZoom = if (hasPricePins) FUEL_PRICE_PIN_MIN_ZOOM else 0f,
                 filter = feature[OVERTURE].asBoolean() and !feature[SELECTED].asBoolean() and !feature[HAS_PRICE].asBoolean(),
                 iconImage = image(painter, OverturePinSize),
                 iconOpacity = opacity,
@@ -326,7 +395,7 @@ internal fun SearchPins(
                 onClick = onClick,
             )
         }
-        // Plain unpriced pins by kind; when fuel price pills exist, plain pins give way to them on collision.
+        // Plain unpriced pins by kind; from zoom 13 when fuel price pills exist, plain pins give way to them on collision.
         val unpricedKinds =
             remember(results, pricedUris) {
                 results
@@ -337,9 +406,31 @@ internal fun SearchPins(
         for (kind in unpricedKinds) {
             key(kind) {
                 val painter = rememberVectorPainter(remember(kind) { pinIcon(kind, MapColors.Pin) })
+                if (hasPricePins) {
+                    SymbolLayer(
+                        id = "${SEARCH_RESULTS_LAYER_PREFIX}plain-${kind.name.lowercase()}",
+                        source = source,
+                        maxZoom = FUEL_PRICE_PIN_MIN_ZOOM,
+                        filter =
+                            (feature[KIND].asString() eq const(kind.name)) and
+                                !feature[OVERTURE].asBoolean() and
+                                !feature[SELECTED].asBoolean() and
+                                !feature[HAS_PRICE].asBoolean(),
+                        iconImage = image(painter, PinSize),
+                        iconOpacity = opacity,
+                        iconOpacityTransition = fade,
+                        iconAnchor = const(SymbolAnchor.Bottom),
+                        iconAllowOverlap = const(true),
+                        iconIgnorePlacement = const(true),
+                        iconTranslate = translate,
+                        iconTranslateTransition = fade,
+                        onClick = onClick,
+                    )
+                }
                 SymbolLayer(
                     id = "$SEARCH_RESULTS_LAYER_PREFIX${kind.name.lowercase()}",
                     source = source,
+                    minZoom = if (hasPricePins) FUEL_PRICE_PIN_MIN_ZOOM else 0f,
                     filter =
                         (feature[KIND].asString() eq const(kind.name)) and
                             !feature[OVERTURE].asBoolean() and
@@ -394,9 +485,14 @@ internal fun SearchPins(
         val orderedPricedPins =
             remember(unpickedPriced) {
                 unpickedPriced.sortedWith(
-                    compareByDescending<SearchFuelPin> { it.entry.price }.thenByDescending { it.result.place.uri },
+                    compareByDescending<SearchFuelPin> { it.entry.euroPriceForSort() }
+                        .thenByDescending { it.entry.price }
+                        .thenByDescending { it.result.place.uri },
                 )
             }
+        val fuelIconPainter = rememberVectorPainter(PlaceKind.Fuel.icon)
+        val unselectedMaxTextWidthPx =
+            with(density) { searchPinPillMaxTextWidthDp(fontScale, selected = false).roundToPx().coerceAtLeast(1) }
         orderedPricedPins.forEach { pin ->
             val uri = pin.result.place.uri
             key("price", uri, pin.label, pin.isCheapest, darkSurface, primaryColor, onPrimaryColor, fontScale, layoutDirection) {
@@ -433,7 +529,17 @@ internal fun SearchPins(
                             textDirection = TextDirection.Ltr,
                         )
                     }
-                val measured = remember(pin.label, style, textMeasurer, layoutDirection) { textMeasurer.measure(pin.label, style) }
+                val measured =
+                    remember(pin.label, style, textMeasurer, layoutDirection, unselectedMaxTextWidthPx) {
+                        textMeasurer.measure(
+                            text = pin.label,
+                            style = style,
+                            overflow = TextOverflow.Clip,
+                            softWrap = false,
+                            maxLines = 1,
+                            constraints = Constraints(maxWidth = unselectedMaxTextWidthPx),
+                        )
+                    }
                 val textWidthDp = with(density) { measured.size.width.toDp() }
                 val textHeightDp = with(density) { measured.size.height.toDp() }
                 val pillSize =
@@ -442,12 +548,11 @@ internal fun SearchPins(
                         textHeightDp,
                         fontScale,
                     ) { searchPinPillSize(textWidthDp, textHeightDp, fontScale, selected = false) }
-                val iconPainter = rememberVectorPainter(PlaceKind.Fuel.icon)
                 val painter =
-                    remember(pin.label, measured, iconPainter, iconTint, fillColor, borderColor, fontScale, layoutDirection) {
+                    remember(pin.label, measured, fuelIconPainter, iconTint, fillColor, borderColor, fontScale, layoutDirection) {
                         SearchPinPillPainter(
                             textLayout = measured,
-                            iconPainter = iconPainter,
+                            iconPainter = fuelIconPainter,
                             iconTint = iconTint,
                             fillColor = fillColor,
                             borderColor = borderColor,
@@ -503,6 +608,8 @@ internal fun SearchPins(
                     )
                 }
                 key("picked-price", picked.place.uri, pickedPrice.label, pickedKind, fontScale, layoutDirection) {
+                    val pickedMaxTextWidthPx =
+                        with(density) { searchPinPillMaxTextWidthDp(fontScale, selected = true).roundToPx().coerceAtLeast(1) }
                     val pickedStyle =
                         with(density) {
                             TextStyle(
@@ -518,7 +625,17 @@ internal fun SearchPins(
                             pickedStyle,
                             textMeasurer,
                             layoutDirection,
-                        ) { textMeasurer.measure(pickedPrice.label, pickedStyle) }
+                            pickedMaxTextWidthPx,
+                        ) {
+                            textMeasurer.measure(
+                                text = pickedPrice.label,
+                                style = pickedStyle,
+                                overflow = TextOverflow.Clip,
+                                softWrap = false,
+                                maxLines = 1,
+                                constraints = Constraints(maxWidth = pickedMaxTextWidthPx),
+                            )
+                        }
                     val textWidthDp = with(density) { measured.size.width.toDp() }
                     val textHeightDp = with(density) { measured.size.height.toDp() }
                     val pillSize =
@@ -527,12 +644,11 @@ internal fun SearchPins(
                             textHeightDp,
                             fontScale,
                         ) { searchPinPillSize(textWidthDp, textHeightDp, fontScale, selected = true) }
-                    val iconPainter = rememberVectorPainter(PlaceKind.Fuel.icon)
                     val painter =
-                        remember(pickedPrice.label, measured, iconPainter, fontScale, layoutDirection) {
+                        remember(pickedPrice.label, measured, fuelIconPainter, fontScale, layoutDirection) {
                             SearchPinPillPainter(
                                 textLayout = measured,
-                                iconPainter = iconPainter,
+                                iconPainter = fuelIconPainter,
                                 iconTint = Color.White,
                                 fillColor = MapColors.Pin,
                                 borderColor = Color.White,
@@ -551,7 +667,8 @@ internal fun SearchPins(
                         iconOpacityTransition = fade,
                         iconAnchor = const(SymbolAnchor.Bottom),
                         iconAllowOverlap = const(true),
-                        iconIgnorePlacement = const(true),
+                        // Take part in placement so unpicked pills yield room around the picked pill.
+                        iconIgnorePlacement = const(false),
                         iconTranslate = translate,
                         iconTranslateTransition = fade,
                         onClick = onClick,
@@ -656,9 +773,12 @@ class SearchPinPillPainter(
                 draw(Size(iconSize, iconSize), colorFilter = ColorFilter.tint(iconTint))
             }
         }
-        drawText(
-            textLayoutResult = textLayout,
-            topLeft = Offset(textLeft, pillCenterY - textLayout.size.height / 2f),
-        )
+        val textClipRight = (size.width - padH).coerceAtLeast(textLeft)
+        clipRect(left = textLeft, top = inset, right = textClipRight, bottom = pillBottom - inset) {
+            drawText(
+                textLayoutResult = textLayout,
+                topLeft = Offset(textLeft, pillCenterY - textLayout.size.height / 2f),
+            )
+        }
     }
 }

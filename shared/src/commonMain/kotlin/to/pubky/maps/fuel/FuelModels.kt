@@ -48,14 +48,16 @@ internal fun maxPlausibleFuelPrice(currency: String): Double =
     if (currency.equals("DKK", ignoreCase = true)) MAX_PLAUSIBLE_DKK_FUEL_PRICE else MAX_PLAUSIBLE_FUEL_PRICE
 
 /** Euro-equivalent price for cheapest-fuel sorting only; never displayed. */
-internal fun FuelStationPrices?.cheapestEuroPriceForSort(grade: FuelGrade): Double {
-    val entry = this?.bestPriceFor(grade) ?: return Double.POSITIVE_INFINITY
-    return when (entry.currency.trim().uppercase()) {
-        "EUR" -> entry.price
-        "DKK" -> entry.price / DKK_PER_EUR_FOR_SORT
+internal fun FuelPriceEntry.euroPriceForSort(): Double =
+    when (currency.trim().uppercase()) {
+        "EUR" -> price
+        "DKK" -> price / DKK_PER_EUR_FOR_SORT
         else -> Double.POSITIVE_INFINITY
     }
-}
+
+/** Euro-equivalent price for cheapest-fuel sorting only; never displayed. */
+internal fun FuelStationPrices?.cheapestEuroPriceForSort(grade: FuelGrade): Double =
+    this?.bestPriceFor(grade)?.euroPriceForSort() ?: Double.POSITIVE_INFINITY
 
 /** Upper timestamp bound (9999-12-31T23:59:59Z) accepted from wire fuel prices. */
 internal const val MAX_FUEL_EPOCH_SEC = 253_402_300_799L
@@ -433,7 +435,7 @@ fun parseFuelCountryJson(
         payload.currency
             ?.trim()
             ?.uppercase()
-            ?.takeIf { it.isNotEmpty() } ?: defaultCurrencyForCountry(country)
+            ?.takeIf { it.length == 3 && it.all { c -> c in 'A'..'Z' } } ?: defaultCurrencyForCountry(country)
     val minPrice = minPlausibleFuelPrice(currency)
     val maxPrice = maxPlausibleFuelPrice(currency)
     return payload.stations.mapNotNull { st ->
@@ -448,7 +450,7 @@ fun parseFuelCountryJson(
                     price = p.price,
                     updatedAtEpochSec = p.at?.takeIf { it in 0L..MAX_FUEL_EPOCH_SEC },
                     selfServe = p.selfServe,
-                    unit = p.unit.ifBlank { grade.defaultUnit },
+                    unit = normalizeFuelUnit(p.unit, grade.defaultUnit),
                     currency = currency,
                 )
             }
@@ -466,6 +468,18 @@ fun parseFuelCountryJson(
     }
 }
 
+/** Normalizes a fuel price unit to `"L"`, `"kg"`, or `"m³"`, falling back to [defaultUnit]. */
+internal fun normalizeFuelUnit(
+    raw: String?,
+    defaultUnit: String,
+): String =
+    when (raw?.trim()?.lowercase()) {
+        "l" -> "L"
+        "kg" -> "kg"
+        "m³" -> "m³"
+        else -> defaultUnit
+    }
+
 /** Formats a fuel price in [currency] (`EUR` 3 decimals with `€`, `DKK` 2 decimals with `kr`, others with ISO code). */
 fun formatFuelPrice(
     price: Double,
@@ -473,7 +487,8 @@ fun formatFuelPrice(
     includeLiterUnit: Boolean = true,
     currency: String = "EUR",
 ): String {
-    val suffix = if (unit == "L" && !includeLiterUnit) "" else "/$unit"
+    val safeUnit = normalizeFuelUnit(unit, defaultUnit = "L")
+    val suffix = if (safeUnit == "L" && !includeLiterUnit) "" else "/$safeUnit"
     val code = currency.trim().uppercase().ifEmpty { "EUR" }
     if (code == "EUR") {
         val millis = (price * 1000.0).roundToLong().coerceAtLeast(0L)
@@ -560,15 +575,21 @@ fun availableFuelGrades(pricesList: List<FuelStationPrices>): List<FuelGrade> {
     return FuelGrade.entries.filter { it in present }
 }
 
-/** Picks the best default [FuelGrade] for a fuel query (e.g. LPG for `"lpg"`, Diesel for `"diesel"`, else Diesel/Petrol 95). */
+/**
+ * Picks the best default [FuelGrade] for a fuel query (`"lpg"`, `"petrol 95"`, etc.), consulting
+ * [preferredFuel] (from My vehicle) only when neither [requiredFactKeys] nor [query] names a fuel.
+ * Returns null when the named or vehicle fuel has no prices in [available] instead of falling back
+ * to Diesel.
+ */
 fun preferredFuelGradeForQuery(
     query: String,
     available: List<FuelGrade>,
     requiredFactKeys: Set<String> = emptySet(),
+    preferredFuel: String? = null,
 ): FuelGrade? {
     if (available.isEmpty()) return null
     val q = query.trim().lowercase()
-    val candidates =
+    val explicitCandidates: List<FuelGrade>? =
         when {
             "fuel:lpg" in requiredFactKeys ||
                 "fuel:lpg=yes" in requiredFactKeys ||
@@ -584,7 +605,15 @@ fun preferredFuelGradeForQuery(
                 listOf(FuelGrade.Cng, FuelGrade.CngM3)
             }
 
-            "fuel:diesel" in requiredFactKeys || q.contains("diesel") || q.contains("gazole") || q.contains("gasolio") ||
+            "fuel:biodiesel" in requiredFactKeys || q.contains("biodiesel") -> {
+                listOf(FuelGrade.Biodiesel)
+            }
+
+            "fuel:diesel" in requiredFactKeys ||
+                "fuel:HGV_diesel" in requiredFactKeys ||
+                q.contains("diesel") ||
+                q.contains("gazole") ||
+                q.contains("gasolio") ||
                 q.contains("gasoleo") ||
                 q.contains("dizel") -> {
                 listOf(FuelGrade.Diesel, FuelGrade.DieselPlus)
@@ -594,12 +623,41 @@ fun preferredFuelGradeForQuery(
                 listOf(FuelGrade.Petrol98)
             }
 
+            "fuel:octane_100" in requiredFactKeys ||
+                q.contains("octane 100") ||
+                q.contains("petrol 100") ||
+                q.contains("super 100") -> {
+                listOf(FuelGrade.Petrol100)
+            }
+
+            "fuel:e85" in requiredFactKeys || q.contains("e85") -> {
+                listOf(FuelGrade.E85)
+            }
+
+            "fuel:lng" in requiredFactKeys || q.contains("lng") -> {
+                listOf(FuelGrade.Lng)
+            }
+
+            "fuel:hydrogen" in requiredFactKeys || q.contains("hydrogen") -> {
+                listOf(FuelGrade.H2)
+            }
+
+            "fuel:hvo" in requiredFactKeys || q.contains("hvo") -> {
+                listOf(FuelGrade.Hvo)
+            }
+
+            "fuel:adblue" in requiredFactKeys || q.contains("adblue") -> {
+                listOf(FuelGrade.AdBlue)
+            }
+
             "fuel:e10" in requiredFactKeys || q.contains("e10") -> {
                 listOf(FuelGrade.E10, FuelGrade.Petrol95)
             }
 
             "fuel:octane_95" in requiredFactKeys ||
+                "fuel:e5" in requiredFactKeys ||
                 q.contains("95") ||
+                q.contains("e5") ||
                 (
                     !q.contains("petrol station") &&
                         (q.contains("petrol") || q.contains("benzin") || q.contains("benzina") || q.contains("gasolina"))
@@ -608,8 +666,21 @@ fun preferredFuelGradeForQuery(
             }
 
             else -> {
-                listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol98, FuelGrade.Lpg, FuelGrade.Cng)
+                FuelGrade.entries.filter { grade -> grade.osmKeys.any { it in requiredFactKeys } }.ifEmpty { null }
             }
         }
-    return candidates.firstOrNull { it in available } ?: available.firstOrNull()
+    if (explicitCandidates != null) {
+        return explicitCandidates.firstOrNull { it in available }
+    }
+    val normalizedPreferred =
+        preferredFuel
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { if (it.startsWith("fuel:")) it else "fuel:$it" }
+    if (normalizedPreferred != null) {
+        val vehicleCandidates = FuelGrade.entries.filter { normalizedPreferred in it.osmKeys }
+        return vehicleCandidates.firstOrNull { it in available }
+    }
+    val defaults = listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol98, FuelGrade.Lpg, FuelGrade.Cng)
+    return defaults.firstOrNull { it in available } ?: available.firstOrNull()
 }

@@ -206,6 +206,7 @@ import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.distanceText
+import to.pubky.maps.search.notListed
 import to.pubky.maps.search.pointsToFit
 import to.pubky.maps.search.rowsTellTime
 import to.pubky.maps.settings.TypedPostsGrant
@@ -293,7 +294,23 @@ internal fun searchCredits(
             add(ServerDefaults.openStreetMap)
         }
         if (rows.any { it.place.source == PlaceSource.Overture }) addAll(ServerDefaults.overtureAttribution)
-        val fuelServers = servers[Service.FuelPrices].flatMap { it.attribution }
+        addAll(fuelCreditsOf(servers, rows))
+        if (chargerStatuses.isNotEmpty() || rows.any { it.place.source == PlaceSource.ChargerStatus }) {
+            addAll(
+                servers.chargerStatusAttribution().ifEmpty {
+                    chargerStatuses.mapNotNull { feedCredit(it.sourceName, it.sourceUrl, chipLabel = it.sourceName) }
+                },
+            )
+        }
+    }.distinct()
+}
+
+internal fun fuelCreditsOf(
+    servers: ServerLists,
+    rows: List<SearchResult>,
+): List<AttributionLink> {
+    val fuelServers = servers[Service.FuelPrices].flatMap { it.attribution }
+    return buildList {
         for (row in rows) {
             val meta = row.fuelPrices?.meta
             val credit = meta?.let { feedCredit(it.sourceName, it.sourceUrl) }
@@ -304,15 +321,27 @@ internal fun searchCredits(
                 addAll(fuelServers)
             }
         }
-        if (chargerStatuses.isNotEmpty() || rows.any { it.place.source == PlaceSource.ChargerStatus }) {
-            addAll(
-                servers.chargerStatusAttribution().ifEmpty {
-                    chargerStatuses.mapNotNull { feedCredit(it.sourceName, it.sourceUrl, chipLabel = it.sourceName) }
-                },
-            )
-        }
     }.distinct()
 }
+
+/** The search pins drawn on the map for [state]: its results plus a tapped result when outside [SearchState.results]. */
+internal fun pinnedSearchResults(state: SearchState): List<SearchResult> =
+    state.selected?.takeIf { notListed(it, state.results) }?.let { state.results + it } ?: state.results
+
+/**
+ * Credits for **Map data** while search pins stay on the map: listed-row credits in [SearchMode.Results]
+ * together with official fuel-price feed credits for every priced pin drawn on the map across
+ * [SearchMode.Results], [SearchMode.Selected], and [SearchMode.Editing].
+ */
+internal fun mapSearchCredits(
+    servers: ServerLists,
+    state: SearchState,
+): List<AttributionLink> =
+    when (state.mode) {
+        SearchMode.Idle -> emptyList()
+        SearchMode.Results -> (searchCredits(servers, state) + fuelCreditsOf(servers, pinnedSearchResults(state))).distinct()
+        SearchMode.Selected, SearchMode.Editing -> fuelCreditsOf(servers, pinnedSearchResults(state))
+    }
 
 /**
  * The credit a fuel or charger feed names for itself in its downloaded file, or null when its name

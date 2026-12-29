@@ -18,6 +18,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -30,6 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.map.SearchPinPillPainter
 import to.pubky.maps.map.cappedSearchPinFontScale
+import to.pubky.maps.map.searchPinPillMaxTextWidthDp
 import to.pubky.maps.map.searchPinPillSize
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -62,7 +65,18 @@ class FuelPinRenderingTest {
                     textDirection = TextDirection.Ltr,
                 )
             }
-        val layout = measurer.measure(label, style, density = density, layoutDirection = layoutDirection)
+        val maxTextWidthPx = with(density) { searchPinPillMaxTextWidthDp(scale, selected).roundToPx().coerceAtLeast(1) }
+        val layout =
+            measurer.measure(
+                text = label,
+                style = style,
+                overflow = TextOverflow.Clip,
+                softWrap = false,
+                maxLines = 1,
+                constraints = Constraints(maxWidth = maxTextWidthPx),
+                density = density,
+                layoutDirection = layoutDirection,
+            )
         val textWidthDp = with(density) { layout.size.width.toDp() }
         val textHeightDp = with(density) { layout.size.height.toDp() }
         val sizeDp = searchPinPillSize(textWidthDp, textHeightDp, scale, selected)
@@ -179,5 +193,17 @@ class FuelPinRenderingTest {
             )
         assertTrue(selected.height > normal.height)
         assertTrue("Selected pin fill missing", MapColors.Pin.toArgb() in selected.pixels())
+
+        val hostile =
+            renderBitmap(
+                measurer,
+                "€1.679/${"X".repeat(500)}\nsecond line\nthird line",
+                fillColor = Color.White,
+                foregroundColor = MapColors.TransitBadgeDarkText,
+                borderColor = MapColors.Pin,
+                fontScale = 1.0f,
+            )
+        assertTrue("Oversized pill width exceeded cap: ${hostile.width}", hostile.width <= 140 * 2)
+        assertTrue("Oversized pill height exceeded cap: ${hostile.height}", hostile.height <= 44 * 2)
     }
 }

@@ -63,6 +63,15 @@ import to.pubky.maps.cache.SqlAccountCache
 import to.pubky.maps.cache.db.CacheDatabase
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.SettingsRepository
+import to.pubky.maps.config.VehicleProfile
+import to.pubky.maps.fuel.FuelCountriesAnswer
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelPriceLookup
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.links.AppLinks
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.InstalledApps
@@ -72,6 +81,9 @@ import to.pubky.maps.links.LinkTarget
 import to.pubky.maps.links.LinkedPlaces
 import to.pubky.maps.links.MapLinks
 import to.pubky.maps.links.OpenedLink
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -80,8 +92,10 @@ import to.pubky.maps.search.PhotonPlace
 import to.pubky.maps.search.PinakesAnswer
 import to.pubky.maps.search.PlaceSearch
 import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SearchCategory
 import to.pubky.maps.search.SearchController
 import to.pubky.maps.search.SearchFilters
+import to.pubky.maps.search.SearchGridKind
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SourceAnswer
@@ -549,6 +563,7 @@ class AccountWiringTest {
     @Composable
     private fun Harness(
         deps: AppDeps,
+        searchOverride: SearchServices? = null,
         onMapUi: (AppMapScreenUi) -> Unit,
     ) {
         val settings by deps.settings.settings.collectAsState()
@@ -562,7 +577,7 @@ class AccountWiringTest {
                 updatesState = null,
                 account = deps.accountUi,
                 links = deps.links,
-                search = deps.search,
+                search = searchOverride ?: deps.search,
                 places = null,
                 writes = deps.writes,
                 offline = null,
@@ -840,5 +855,99 @@ class AccountWiringTest {
 
         compose.onNodeWithText("Test map").assertIsDisplayed()
         assertNull(deps.writes.controller.signInFirst.value)
+    }
+
+    @Test
+    fun changingVehicleFuelUpdatesOpenSearchActiveFuelGrade() {
+        val deps = testAppDeps(signedIn = false, seedAccount = false)
+        deps.settings.update { it.copy(vehicle = VehicleProfile(fuelOrPlug = "fuel:diesel")) }
+        val area = SearchArea(GeoPoint(48.8566, 2.3522), zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(2.32, 48.84, 2.39, 48.88))
+        val frMeta =
+            FuelCountryMeta(
+                country = "fr",
+                sourceName = "Prix des carburants",
+                sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = 1_800_000_000L,
+                file = "fr.json.gz",
+            )
+        val feedStation =
+            FuelStation(
+                id = "st-1",
+                country = "fr",
+                lat = 48.8566,
+                lon = 2.3522,
+                brand = "Total",
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Diesel, 1.679),
+                        FuelPriceEntry(FuelGrade.Petrol95, 1.829),
+                    ),
+            )
+        val osmPlace =
+            OfflinePlace(
+                name = "Total",
+                osm = OsmId(OsmType.Node, 501),
+                key = "amenity",
+                value = "fuel",
+                category = "Petrol station",
+                point = GeoPoint(48.8566, 2.3522),
+                facts = mapOf("amenity" to "fuel"),
+            )
+        val searchImpl =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.test")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "https://pinakes.test")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ) = SourceAnswer.Answered(listOf(osmPlace), "https://ovp.test")
+            }
+        val fuelLookup =
+            object : FuelPriceLookup {
+                override suspend fun countriesForArea(area: SearchArea) = listOf("fr")
+
+                override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("fr")
+
+                override suspend fun loadCountries(countries: List<String>) =
+                    FuelCountriesAnswer(mapOf("fr" to LoadedFuelCountry(frMeta, listOf(feedStation))))
+
+                override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+            }
+        val recents = InMemoryRecentSearchStore()
+        val fuelSearch =
+            SearchController(
+                search = searchImpl,
+                recents = recents,
+                scope = scope,
+                preferredFuel = {
+                    deps.settings.settings.value
+                        ?.vehicle
+                        ?.fuelKey()
+                },
+                fuelPrices = fuelLookup,
+                io = Dispatchers.Unconfined,
+            )
+        compose.setContent { Harness(deps, searchOverride = SearchServices(fuelSearch, recents)) {} }
+        compose.waitForIdle()
+
+        compose.runOnUiThread { fuelSearch.searchKind(SearchGridKind("Petrol stations"), area) }
+        compose.waitUntil(5_000) { fuelSearch.state.value.activeFuelGrade == FuelGrade.Diesel }
+
+        compose.runOnUiThread { deps.settings.update { it.copy(vehicle = VehicleProfile(fuelOrPlug = "fuel:octane_95")) } }
+        compose.waitUntil(5_000) { fuelSearch.state.value.activeFuelGrade == FuelGrade.Petrol95 }
     }
 }

@@ -19,6 +19,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.GeoInput
 import to.pubky.maps.search.PhotonPlace
 import to.pubky.maps.search.PinakesPlace
+import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchRanking
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
@@ -377,5 +378,54 @@ class SearchCreditsTest {
         assertTrue(reopened.fromMapData)
         val credits = searchCredits(servers, listing(listOf(reopened)))
         assertTrue(photonCredits.all { it in credits } && tilesOnly.all { it in credits }, "$credits")
+    }
+
+    @Test
+    fun mapSearchCreditsKeepFuelFeedWhenSelectedEditingOrOutsideListed() {
+        val esCredit = AttributionLink("Ministerio para la Transición Ecológica", "https://geoportalgasolineras.es/")
+        val pricedInView =
+            SearchResult(
+                place = madridStation.toPlaceRef(),
+                inView = true,
+                fuelPrices = FuelStationPrices(madridStation, spainFeed()),
+            )
+        val elsewhereStation =
+            FuelStation(id = "es-2", country = "es", lat = 41.3851, lon = 2.1734, brand = "Cepsa", prices = emptyList())
+        val pricedElsewhere =
+            SearchResult(
+                place = elsewhereStation.toPlaceRef(),
+                inView = false,
+                fuelPrices = FuelStationPrices(elsewhereStation, spainFeed()),
+            )
+        val plainOsm =
+            SearchResult(
+                place = PlaceRef(OsmId(OsmType.Node, 99).url, "Plain station", berlin, OsmId(OsmType.Node, 99), PlaceSource.Map),
+                inView = true,
+            )
+
+        assertEquals(emptyList(), mapSearchCredits(servers, SearchState(mode = SearchMode.Idle, results = listOf(pricedInView))))
+        assertEquals(
+            listOf(esCredit),
+            mapSearchCredits(servers, SearchState(mode = SearchMode.Selected, results = listOf(pricedInView), selected = pricedInView)),
+        )
+        assertEquals(
+            listOf(esCredit),
+            mapSearchCredits(servers, SearchState(mode = SearchMode.Editing, results = listOf(pricedInView))),
+        )
+        // A non-fuel Selected state keeps Map data free of search credits as before.
+        assertEquals(
+            emptyList(),
+            mapSearchCredits(servers, SearchState(mode = SearchMode.Selected, results = listOf(plainOsm), selected = plainOsm)),
+        )
+        // In Results with ThisArea active (only plainOsm listed), a priced pin still in results credits its feed.
+        val resultsWithElsewhereFuel =
+            SearchState(
+                mode = SearchMode.Results,
+                resultsQuery = "petrol station",
+                resultsViewKnown = true,
+                results = listOf(plainOsm, pricedElsewhere),
+                photon = SourceState.Answered,
+            )
+        assertTrue(esCredit in mapSearchCredits(servers, resultsWithElsewhereFuel))
     }
 }

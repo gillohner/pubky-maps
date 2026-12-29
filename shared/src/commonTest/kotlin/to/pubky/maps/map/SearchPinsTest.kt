@@ -88,8 +88,9 @@ class SearchPinsTest {
         assertEquals(1.849, fuelPinEntry(mixedStation.fuelPrices, FuelGrade.Petrol95, nowEpochSec)?.price)
         // Missing preferred grade hides the pin price rather than mixing another grade into a Diesel map.
         assertNull(fuelPinEntry(mixedStation.fuelPrices, FuelGrade.Lpg, nowEpochSec))
-        // Without a preferred grade, falls back in canonical order (Diesel first).
-        assertEquals(1.679, fuelPinEntry(mixedStation.fuelPrices, null, nowEpochSec)?.price)
+        // Without a preferred grade, price pills stay hidden rather than falling back to Diesel.
+        assertNull(fuelPinEntry(mixedStation.fuelPrices, null, nowEpochSec))
+        assertEquals(emptyList(), searchFuelPins(listOf(mixedStation), null, nowEpochSec))
 
         // Price older than priceRhythmHours is omitted on the pin.
         val oldEntryStation =
@@ -218,4 +219,71 @@ class SearchPinsTest {
         assertEquals(1.3f, cappedSearchPinFontScale(2.0f))
         assertEquals(1.0f, cappedSearchPinFontScale(Float.NaN))
     }
+
+    @Test
+    fun searchPinPillSizeCapsWidthAndHeightForOversizedText() {
+        val capped =
+            searchPinPillSize(
+                textWidthDp = 2_000.toDpForTest(),
+                textHeightDp = 400.toDpForTest(),
+                scale = 1.0f,
+                selected = false,
+            )
+        assertTrue(capped.width.value <= 160f, "Expected width <= 160 dp, got ${capped.width}")
+        assertTrue(capped.height.value <= 50f, "Expected height <= 50 dp, got ${capped.height}")
+
+        val cappedSelected =
+            searchPinPillSize(
+                textWidthDp = 2_000.toDpForTest(),
+                textHeightDp = 400.toDpForTest(),
+                scale = 1.3f,
+                selected = true,
+            )
+        assertTrue(cappedSelected.width.value <= 220f, "Expected selected width <= 220 dp, got ${cappedSelected.width}")
+        assertTrue(cappedSelected.height.value <= 70f, "Expected selected height <= 70 dp, got ${cappedSelected.height}")
+    }
+
+    @Test
+    fun danishKronerPinsFormatAndCompareFairlyAgainstEuroOnBorder() {
+        val dkMeta =
+            FuelCountryMeta(
+                country = "dk",
+                sourceName = "OK, Shell & Q8/F24",
+                sourceUrl = "https://www.retsinformation.dk/eli/lta/2025/1351",
+                currency = "DKK",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = nowEpochSec - 3_600L,
+                sourceUpdatedAt = nowEpochSec - 7_200L,
+                stationCount = 1,
+                file = "dk.json.gz",
+            )
+        val dkStation =
+            stationResult(
+                10,
+                "OK Padborg",
+                listOf(FuelPriceEntry(FuelGrade.Petrol95, 13.49, updatedAtEpochSec = nowEpochSec - 600L, currency = "DKK")),
+                meta = dkMeta,
+            )
+        val deStation =
+            stationResult(
+                11,
+                "Euro Flensburg",
+                listOf(FuelPriceEntry(FuelGrade.Petrol95, 1.95, updatedAtEpochSec = nowEpochSec - 600L, currency = "EUR")),
+                meta = freshMeta,
+                latOffset = 0.002,
+            )
+        val pins = searchFuelPins(listOf(dkStation, deStation), FuelGrade.Petrol95, nowEpochSec).associateBy { it.result.place.uri }
+        assertEquals("13.49 kr", pins.getValue(dkStation.place.uri).label)
+        assertEquals("€1.950", pins.getValue(deStation.place.uri).label)
+        // 13.49 DKK / 7.46 ≈ €1.808 < €1.950, so DK wins cheapest rather than raw numeric comparison.
+        assertTrue(pins.getValue(dkStation.place.uri).isCheapest)
+        assertEquals(false, pins.getValue(deStation.place.uri).isCheapest)
+    }
+
+    private fun Int.toDpForTest() =
+        toFloat().let {
+            androidx.compose.ui.unit
+                .Dp(it)
+        }
 }

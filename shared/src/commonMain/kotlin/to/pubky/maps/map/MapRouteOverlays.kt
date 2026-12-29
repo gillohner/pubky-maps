@@ -108,7 +108,6 @@ import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.categoryOnMap
-import to.pubky.maps.search.notListed
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
@@ -121,6 +120,8 @@ import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteMessages
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * Runs map-level side effects that observe [mapState] and [styleRetry] (compass turn, Pubky/POI
@@ -380,7 +381,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
     val pinnedResults =
         if (searchPins != null && search != null) {
             remember(searchPins.results, searchPins.selected) {
-                searchPins.selected?.takeIf { notListed(it, searchPins.results) }?.let { searchPins.results + it } ?: searchPins.results
+                pinnedSearchResults(searchPins)
             }
         } else {
             null
@@ -584,6 +585,7 @@ private fun SearchResultsAndCategoryLayers(
     dark: Boolean = false,
     satellite: Boolean = false,
     nowEpochSec: Long? = null,
+    nowClock: () -> Instant = { Clock.System.now() },
 ) {
     if (alongRoutePins.value != null) return
     if (searchResults != null) {
@@ -598,6 +600,7 @@ private fun SearchResultsAndCategoryLayers(
             dark = dark,
             satellite = satellite,
             nowEpochSec = nowEpochSec,
+            nowClock = nowClock,
         )
     }
 }
@@ -629,6 +632,7 @@ fun MapPinAndRouteOverlays(
     dark: Boolean = false,
     satellite: Boolean = false,
     nowEpochSec: Long? = null,
+    nowClock: () -> Instant = { Clock.System.now() },
     transitLine: @Composable () -> Unit = {},
     locationIndicator: @Composable () -> Unit = {},
     poiAndDetailLayers: @Composable () -> Unit = {},
@@ -687,6 +691,7 @@ fun MapPinAndRouteOverlays(
         dark = dark,
         satellite = satellite,
         nowEpochSec = nowEpochSec,
+        nowClock = nowClock,
     )
     // Active route markers sit above search, category, saved, and place pins so stop badges stay readable.
     routeStart?.let { RouteStartMark(it) }
@@ -1605,8 +1610,7 @@ private fun MapRouteScreen(
                 map = slots.mapCredits,
                 search =
                     session.searchState
-                        ?.takeIf { it.mode == SearchMode.Results }
-                        ?.let { searchCredits(servers, it) }
+                        ?.let { mapSearchCredits(servers, it) }
                         .orEmpty(),
                 routing =
                     when {
