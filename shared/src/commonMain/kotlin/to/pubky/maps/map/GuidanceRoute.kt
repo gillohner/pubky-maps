@@ -28,6 +28,7 @@ import kotlinx.datetime.toLocalDateTime
 import org.maplibre.compose.camera.CameraUpdate
 import org.maplibre.compose.location.LocationMeasurement
 import org.maplibre.compose.location.LocationState
+import org.maplibre.compose.location.rememberSystemSettingsLauncher
 import org.maplibre.compose.map.MapState
 import org.maplibre.compose.util.DpPadding
 import org.maplibre.spatialk.geojson.Position
@@ -216,6 +217,9 @@ internal fun rememberGuidance(
     // Also while the user stands still (at a light or on a train): the arrival and transit progress tick with the clock.
     val now = rememberTransitArrivalNow(directions, guiding)
     if (open == null || !open.guiding) return null
+    // A trip by public transport goes by the timetable, also in a tunnel, and who has arrived needs no position.
+    val trouble = if (isTransit || open.progress?.arrived == true) null else rememberPositionTrouble()
+    val settings = rememberSystemSettingsLauncher()
     val transitFound = open.status as? RouteStatus.TransitFound
     val arrival =
         if (transitFound != null) {
@@ -308,6 +312,21 @@ internal fun rememberGuidance(
         onRemoveStop = if (!isTransit && open.stopsAhead.isNotEmpty()) directions::removeGuidedStop else null,
         guidedPlace = guidedPlaceUi,
         alongRouteSearch = alongSearchUi,
+        positionTrouble = trouble,
+        onFixPosition =
+            when (trouble) {
+                PositionTrouble.Approximate, PositionTrouble.AccessOff -> {
+                    if (settings.canOpenApplicationSettings) ({ settings.openApplicationSettings() }) else null
+                }
+
+                PositionTrouble.LocationOff -> {
+                    if (settings.canOpenLocationServicesSettings) ({ settings.openLocationServicesSettings() }) else null
+                }
+
+                PositionTrouble.NoSignal, null -> {
+                    null
+                }
+            },
     )
 }
 

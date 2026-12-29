@@ -37,6 +37,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.PositionTrouble
 import to.pubky.maps.map.rememberAlongRouteSearchUi
 import to.pubky.maps.map.rememberGuidanceArrival
 import to.pubky.maps.map.rememberPlannedArrivals
@@ -223,6 +224,23 @@ class GuidanceViewsTest {
         compose.onNodeWithContentDescription("Map data", substring = true).performClick()
         compose.onNodeWithText("Report a map error").assertExists()
         compose.onNodeWithText("Routing", substring = true).assertExists()
+    }
+
+    @Test
+    fun aMapThatCannotFollowSaysWhyUnderTheTurnAndOffersTheSettingThatHelps() {
+        guiding(GuidanceFixtures.ui().copy(positionTrouble = PositionTrouble.Approximate, onFixPosition = { tapped += "settings" }))
+        compose.onNodeWithText("150 m").assertIsDisplayed()
+        compose.onNodeWithText("The map can't follow you: only approximate location is allowed").assertIsDisplayed()
+        compose.onNodeWithText("Allow").performClick()
+        assertEquals(listOf("settings"), tapped)
+    }
+
+    @Test
+    fun aMissingSignalIsSaidAndOffersNothingToTap() {
+        guiding(GuidanceFixtures.ui().copy(positionTrouble = PositionTrouble.NoSignal))
+        compose.onNodeWithText("Waiting for a GPS signal").assertIsDisplayed()
+        compose.onNodeWithText("Allow").assertDoesNotExist()
+        compose.onNodeWithText("Turn on").assertDoesNotExist()
     }
 
     @Test

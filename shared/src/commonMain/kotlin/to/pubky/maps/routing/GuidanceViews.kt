@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.map.PositionTrouble
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteState
@@ -128,6 +129,10 @@ data class GuidanceUi(
     val guidedPlace: GuidedPlaceCardUi? = null,
     /** Open along-route search overlay state and callbacks. */
     val alongRouteSearch: GuidanceSearchUi? = null,
+    /** Why the map cannot follow the user now; null while it can. */
+    val positionTrouble: PositionTrouble? = null,
+    /** Opens the setting that helps with [positionTrouble]; null when none does or the phone cannot open it. */
+    val onFixPosition: (() -> Unit)? = null,
 )
 
 /**
