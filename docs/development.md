@@ -273,7 +273,11 @@ touching, and a green badge's tap opening a place "Wheelchair accessible". Vegan
 Sihlporte at zoom 16 against a recorded Overpass answer for the same cell: green badges drawn and a
 badge's tap opening a place saying "Vegan only" or "Vegan options". Foraging over Zürich cell
 (473, 85) against a recorded Open-Meteo answer: the forecast badge drawn and its tap opening the
-Foraging forecast sheet with the Open-Meteo credit. Last, Hiking's `sac_scale` trail conditions over Uetliberg at zoom 14
+Foraging forecast sheet with the Open-Meteo credit, and a forest badge drawn once the app has asked
+for the cell with a recorded Overpass forest answer. A typed point goes to the middle of the room its
+card leaves above it, or of the whole map when that room has not settled within 600 ms; the
+Foraging point keeps two recorded forests and the forecast badge in view either way
+(`scripts/ci/foraging-view-check.py`, build job), and Back waits for the move. Last, Hiking's `sac_scale` trail conditions over Uetliberg at zoom 14
 against a recorded Overpass answer for cell `(543, 3030)`: yellow, red or blue trail lines drawn
 and a trail tap opening its page with its SAC difficulty grade.
 
