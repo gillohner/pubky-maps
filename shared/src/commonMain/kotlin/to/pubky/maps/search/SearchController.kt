@@ -2298,7 +2298,7 @@ class SearchController(
         val requestedFuelCountries = mutableSetOf<String>()
 
         suspend fun loadFuelCountries(countries: List<String>) {
-            if (fuelPrices == null || countries.isEmpty()) return
+            if (fuelPrices == null) return
             val fresh =
                 fuelLoadMutex.withLock {
                     countries.filter { requestedFuelCountries.add(it) }
@@ -2317,10 +2317,7 @@ class SearchController(
         coroutineScope {
             if (fuelPrices != null && askPhoton && isFuelSearch) {
                 launch {
-                    val countries = fuelPrices.countriesForArea(area)
-                    if (countries.isNotEmpty()) {
-                        loadFuelCountries(countries)
-                    }
+                    loadFuelCountries(fuelPrices.countriesForArea(area))
                 }
             }
             val isChargingCategory =
