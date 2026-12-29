@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalCursorBlinkEnabled
 import to.pubky.maps.ui.PubkyMapsTheme
 
@@ -12,8 +13,15 @@ import to.pubky.maps.ui.PubkyMapsTheme
  * second on a busy machine would draw the field without its cursor and fail the comparison
  * (write-lists-new; search-typing is exposed the same way). Captures in a class with a Compose test
  * rule do not need it: the rule's clock drives that delay.
+ *
+ * Its first composition also lets Compose's main-thread dispatcher post itself again
+ * ([ComposeDispatcherRevival.revive]): work sent from another thread just before Robolectric's looper
+ * reset leaves it counting lost posts, and then the capture's effects never run (the likely reason the
+ * place sheet of write-inline-tag-smallphone-dark once stayed hidden, its opening effect never run).
  */
 @Composable
 fun ScreenshotTheme(content: @Composable () -> Unit) {
+    // In the composition, before any effect of the capture is dispatched; once per capture.
+    remember { ComposeDispatcherRevival.revive() }
     CompositionLocalProvider(LocalCursorBlinkEnabled provides false) { PubkyMapsTheme { content() } }
 }
