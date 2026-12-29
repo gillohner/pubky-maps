@@ -884,6 +884,7 @@ fun MapRoute(
                     pinsUnderPage = pinsUnderPage,
                     onClusterTarget = { clusterTarget = it },
                     alongRoutePins = ui.alongRoutePinsState,
+                    mapFuelPins = ui.mapFuelOverlayState,
                 ),
         )
     val mapState =

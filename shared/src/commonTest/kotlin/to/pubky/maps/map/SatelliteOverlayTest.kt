@@ -291,6 +291,7 @@ class SatelliteOverlayTest {
             listOf(
                 SatelliteLayerSpec("${APP_LAYER_PREFIX}places", "circle", "places"),
                 SatelliteLayerSpec("${APP_LAYER_PREFIX}pois-near-0-own", "symbol", "poi"),
+                SatelliteLayerSpec("${MAP_FUEL_LAYER_PREFIX}pill-fuel:it:1", "symbol", null),
                 SatelliteLayerSpec(SAVED_PLACES_LAYER_ID, "symbol", null),
                 SatelliteLayerSpec(ROUTE_LAYER_ID, "line", null),
                 SatelliteLayerSpec("${TILE_LAYER_PREFIX}satellite", "raster", null),

@@ -447,6 +447,8 @@ class AlongRouteController(
         val current = _state.value
         if (grade !in current.availableFuelGrades) return
         userPickedFuelGrade = true
+        sources.fuelPrices?.rememberLastFuelGrade(grade)
+        scope.launch { sources.fuelPrices?.saveLastFuelGrade(grade) }
         val reordered = orderCorridorResults(allCorridorHits, current.sortByCheapest, grade).take(MAX_ALONG_RESULTS)
         val keptSelection = current.selectedUri?.takeIf { target -> reordered.any { it.result.place.uri == target } }
         _state.value = current.copy(activeFuelGrade = grade, results = reordered, selectedUri = keptSelection)

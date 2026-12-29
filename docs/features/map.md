@@ -72,6 +72,26 @@ greys:
 - unnamed points from 17 with a smaller icon;
 - street furniture (benches, waste baskets, fire hydrants, surveillance cameras) from 18.
 
+## Fuel prices on the map
+
+From zoom 15 (`Double.reaches(15)`), when the map rests in a country with station-level official
+fuel price feeds (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, up to 60 nearest stations in view),
+stations holding a fresh price draw a pump-icon price pill (`€1.679` or `13.49 kr`, scaled up to
+`1.3x` font scale) over the map, while tapping a pill opens the station's page.
+
+- The shown grade comes from **Settings → My vehicle**, else the fuel grade last picked in Search or
+  along-route search (saved on the phone off the main thread), else `Diesel`, `Petrol 95` or `E10`.
+  When an EV plug is set in **My vehicle** without a fuel type, or when the chosen vehicle fuel is
+  absent from the stations in view, no ambient price pills draw.
+- The cheapest fresh station in view (compared across currencies) uses the app's primary colour and
+  wins label collisions first; stations with older prices, country-wide legal maximums only (`lu`,
+  `be`), or outside supported countries show no pill and no missing-price notice.
+- Pills hide while search result pins, along-route results, a collection/bookmarks map, or an area
+  picker are active, and an open station's red pin suppresses its own nearby pill while keeping the
+  in-view cheapest highlight accurate.
+- **Map data** credits each shown feed while pills are on the map; in Offline mode or without a
+  connection, only cached country files on the phone are read.
+
 ## Pubky places on the map
 
 The map shows the places people referenced on Pubky: places someone tagged, posted about or put in
@@ -692,7 +712,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `net/Connection.kt`: whether the phone has a connection.
 - `map/LastMapView.kt`: the stored view.
 - `map/MapPoiDensity.kt`, `map/PoiDensity.kt`: point-of-interest zooms per style.
-- `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/MapPlacesPins.kt`, `map/ClusterPinPainter.kt`, `map/StyleIcons.kt`: Pubky places, highlights, single-pin kind badges, and bitmap cluster badges.
+- `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/MapPlacesPins.kt`, `map/MapFuelPins.kt`, `map/ClusterPinPainter.kt`, `map/StyleIcons.kt`: Pubky places, highlights, single-pin kind badges, ambient zoom-15+ fuel price pills, and bitmap cluster badges.
 - `map/MapTap.kt`: which place a tap opens.
 - `map/MapLayers.kt`, `map/MapLayerStatus.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, per-layer active status and map notice messages, style list fallback,
   the list tried again by itself.

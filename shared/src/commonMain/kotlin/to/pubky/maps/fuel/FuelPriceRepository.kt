@@ -10,6 +10,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -35,6 +38,7 @@ import to.pubky.maps.search.geoPointOrNull
 import kotlin.concurrent.Volatile
 
 private const val MANIFEST_FILE = "fuel-manifest.json"
+private const val LAST_GRADE_FILE = "last-fuel-grade.txt"
 private const val MANIFEST_TTL_MS = 30L * 60L * 1000L
 private const val MAX_COUNTRY_UNCOMPRESSED_BYTES = 16 * 1024 * 1024
 private const val FETCH_TIMEOUT_MS = 25_000L
@@ -58,8 +62,21 @@ sealed interface FuelFileFetch {
     data object Unreachable : FuelFileFetch
 }
 
+private val EmptyLastFuelGrade: StateFlow<FuelGrade?> = MutableStateFlow(null)
+
 /** Lookup surface used by Search, AlongRouteSearch, and PlacePageController. */
 interface FuelPriceLookup {
+    /** Most recent explicit fuel grade picked in Search or Along-route search, remembered across searches. */
+    val lastFuelGrade: StateFlow<FuelGrade?> get() = EmptyLastFuelGrade
+
+    /** Updates [lastFuelGrade] in memory immediately without performing disk I/O on the caller thread. */
+    fun rememberLastFuelGrade(grade: FuelGrade?) {}
+
+    /** Updates [lastFuelGrade] and persists it off the main thread. */
+    suspend fun saveLastFuelGrade(grade: FuelGrade) {
+        rememberLastFuelGrade(grade)
+    }
+
     /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`) touching [area]. */
     suspend fun countriesForArea(area: SearchArea): List<String>
 
@@ -131,6 +148,10 @@ interface FuelPriceDiskCache {
         country: String,
         meta: FuelCountryMeta,
     ) {}
+
+    fun readLastFuelGrade(): FuelGrade? = null
+
+    fun writeLastFuelGrade(grade: FuelGrade) {}
 }
 
 /** Validates that [file] matches the exact filename pattern produced by `build-fuel-prices.py` for [country]. */
@@ -287,6 +308,19 @@ class FileFuelPriceDiskCache(
         )
     }
 
+    override fun readLastFuelGrade(): FuelGrade? =
+        try {
+            val path = dir / LAST_GRADE_FILE
+            if (!fileSystem.exists(path)) return null
+            FuelGrade.fromKey(fileSystem.read(path) { readUtf8() }.trim())
+        } catch (_: Exception) {
+            null
+        }
+
+    override fun writeLastFuelGrade(grade: FuelGrade) {
+        writeAtomic(dir / LAST_GRADE_FILE, grade.key.encodeToByteArray())
+    }
+
     private fun writeAtomic(
         target: Path,
         bytes: ByteArray,
@@ -323,8 +357,35 @@ class FuelPriceRepository(
     private var previousDiskManifest: FuelManifest? = null
     private var manifestFetchedAtMs: Long = 0L
     private val inMemory = HashMap<String, LoadedFuelCountry>()
+    private val _lastFuelGrade = MutableStateFlow<FuelGrade?>(null)
+    override val lastFuelGrade: StateFlow<FuelGrade?> = _lastFuelGrade.asStateFlow()
+
+    @Volatile
+    private var lastGradeLoaded = false
+
+    override fun rememberLastFuelGrade(grade: FuelGrade?) {
+        if (grade == null) return
+        _lastFuelGrade.value = grade
+        lastGradeLoaded = true
+    }
+
+    override suspend fun saveLastFuelGrade(grade: FuelGrade) {
+        rememberLastFuelGrade(grade)
+        diskMutex.withLock {
+            val latest = _lastFuelGrade.value ?: grade
+            withContext(io) { cache?.writeLastFuelGrade(latest) }
+        }
+    }
+
+    private suspend fun ensureLastFuelGradeLoaded() {
+        if (lastGradeLoaded || cache == null) return
+        val fromDisk = diskMutex.withLock { withContext(io) { cache.readLastFuelGrade() } }
+        if (fromDisk != null) _lastFuelGrade.compareAndSet(null, fromDisk)
+        lastGradeLoaded = true
+    }
 
     override suspend fun countriesForArea(area: SearchArea): List<String> {
+        ensureLastFuelGradeLoaded()
         withContext(io) { CountryLanguages.ensureLoaded(io) }
         val samplePoints =
             buildList {
@@ -363,6 +424,7 @@ class FuelPriceRepository(
     }
 
     override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer {
+        ensureLastFuelGradeLoaded()
         val wanted = countries.map { it.lowercase() }.filter { it in SUPPORTED_FUEL_COUNTRIES }.distinct()
         if (wanted.isEmpty()) return FuelCountriesAnswer()
         val offline = offlineMode()

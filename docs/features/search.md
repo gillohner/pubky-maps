@@ -240,7 +240,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   names underneath the price line while keeping operator/payment facts) and adding
   unmatched feed stations in view as their own pins. They offer a **Cheapest** chip and a **Fuel** grade
   dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `LPG`, `CNG`, etc.) when at least one
-  station in the results has a real station-level pump price, re-sorting before
+  station in the results has a real station-level pump price (remembering the last picked grade on
+  the phone for ambient [map fuel price pills](map.md#fuel-prices-on-the-map)), re-sorting before
   truncating to the 15-result list without re-matching or extra network requests; Luxembourg (`lu`) and
   Belgium (`be`) show their official legal maximum prices as `"At most: …"` when a station has no own
   station-level price (filtered by known `fuel:*` tags when present, respecting `addr:country` first

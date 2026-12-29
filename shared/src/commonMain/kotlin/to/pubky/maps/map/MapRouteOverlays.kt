@@ -69,6 +69,7 @@ import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.reaches
 import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.fuelStationUri
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.offline.AreaBounds
@@ -271,6 +272,7 @@ internal class MapStylePinState(
     val pinsUnderPage: Boolean,
     val onClusterTarget: (ClusterTap) -> Unit,
     val alongRoutePins: State<AlongRoutePinsState?> = mutableStateOf(null),
+    val mapFuelPins: State<MapFuelOverlayState> = EmptyMapFuelOverlayState,
 )
 
 @Stable
@@ -490,6 +492,14 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             foraging.pickedCellState.value?.let { picked ->
                 ForagingFindPickerPin(picked, under = poiBase?.streetNames)
             }
+            MapFuelPins(
+                overlayState = pins.mapFuelPins,
+                dark = input.dark,
+                satellite = detailLayers.satelliteActive,
+                onSelect = { place ->
+                    if (!mapTapBlocked(input.transitGuiding, input.pickingArea)) openTapped(place)
+                },
+            )
             if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
                 PubkyPoiHighlights(
                     poiBase,
@@ -741,6 +751,7 @@ class MapRouteUiState(
     val tappedTransitRouteDetailsState: MutableState<TransitVectorRouteDetails?> = mutableStateOf(null),
     val transitRouteSheetStopState: MutableState<SheetStop?> = mutableStateOf(null),
     val focusedTransitVectorStopState: MutableState<GeoPoint?> = mutableStateOf(null),
+    val mapFuelOverlayState: MutableState<MapFuelOverlayState> = mutableStateOf(MapFuelOverlayState()),
 ) {
     val pickingArea: Boolean get() = pickingAreaState.value
 
@@ -1084,12 +1095,14 @@ internal fun MapRouteOverlaysAndScreen(
     // After the place page: its Back (close the place) is composed first, so guidance's Back (end the
     // guidance) is the one composed last and gets the system back also when both come in one pass
     // (the activity recreated while guiding).
-    val pageTitle =
+    val currentOpenPage =
         places
             ?.pages
             ?.state
             ?.collectAsStateWithLifecycle()
             ?.value
+    val pageTitle =
+        currentOpenPage
             ?.takeIf { it.place.uri == directionsState?.placeUri }
             ?.title
     val guidancePlaceName =
@@ -1408,11 +1421,29 @@ internal fun MapRouteOverlaysAndScreen(
             )
         }
 
+    val searchPinsActive =
+        session.searchState?.let { it.results.isNotEmpty() || it.selected != null || it.categoryOnMap != null } == true
+    val activeOpenPage = currentOpenPage?.takeIf { it.place.uri == shown?.place?.uri }
+    val suppressedFuelUris =
+        buildSet {
+            shown?.place?.uri?.let(::add)
+            activeOpenPage?.fuelPrices?.let { add(fuelStationUri(it.station.country, it.station.id)) }
+        }
+    MapFuelOverlayEffect(
+        mapState = map.mapState,
+        fuelPrices = places?.fuelPrices,
+        servers = servers,
+        offlineMode = regions.offlineMode,
+        suppressed = ui.alongRouteOpenState.value || map.collectionData != null || ui.pickingArea || searchPinsActive,
+        suppressedUris = suppressedFuelUris,
+        suppressedPoint = shown?.place?.point ?: activeOpenPage?.card?.point,
+        overlayState = ui.mapFuelOverlayState,
+    )
     val satellite = rememberSatelliteImageryState(map.mapState, servers, map.detailLayers.typeTiles.value, map.satelliteWindow)
     val mapCredits =
         mapCreditsOf(
             style = (map.fallback.current ?: map.sources.first()).attribution,
-            layers = map.detailLayers.creditLayers(satellite.credits) + foraging.credits,
+            layers = map.detailLayers.creditLayers(satellite.credits) + foraging.credits + ui.mapFuelOverlayState.value.credits,
             wheelchair = map.detailLayers.wheelchairPlaces.value != null,
             openStreetMap = map.detailLayers.creditOsm || foraging.forestsState.value != null,
         )
