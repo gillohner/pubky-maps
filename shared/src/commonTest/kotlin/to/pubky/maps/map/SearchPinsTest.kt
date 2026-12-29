@@ -90,6 +90,10 @@ class SearchPinsTest {
         assertNull(fuelPinEntry(mixedStation.fuelPrices, FuelGrade.Lpg, nowEpochSec))
         // Without a preferred grade, price pills stay hidden rather than falling back to Diesel.
         assertNull(fuelPinEntry(mixedStation.fuelPrices, null, nowEpochSec))
+        // Country-wide legal maximums never draw as pump-price pills or compete for Cheapest on pins.
+        val countryMax = mixedStation.fuelPrices!!.copy(isCountryMax = true)
+        assertNull(fuelPinEntry(countryMax, FuelGrade.Diesel, nowEpochSec))
+        assertTrue(searchFuelPins(listOf(mixedStation.copy(fuelPrices = countryMax)), FuelGrade.Diesel, nowEpochSec).isEmpty())
         assertEquals(emptyList(), searchFuelPins(listOf(mixedStation), null, nowEpochSec))
 
         // Price older than priceRhythmHours is omitted on the pin.

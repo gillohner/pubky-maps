@@ -239,11 +239,15 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   OpenStreetMap stations 1-to-1 by distance and brand (without repeating OpenStreetMap fuel grade
   names underneath the price line while keeping operator/payment facts) and adding
   unmatched feed stations in view as their own pins. They offer a **Cheapest** chip and a **Fuel** grade
-  dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `LPG`, `CNG`, etc.) that re-sort before
+  dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `LPG`, `CNG`, etc.) when at least one
+  station in the results has a real station-level pump price, re-sorting before
   truncating to the 15-result list without re-matching or extra network requests; Luxembourg (`lu`) and
   Belgium (`be`) show their official legal maximum prices as `"At most: …"` when a station has no own
-  station-level price (filtered by known `fuel:*` tags when present); from zoom 13 on
-  the map, stations with a fresh price for the active grade draw one-line price pills (`€1.679` or
+  station-level price (filtered by known `fuel:*` tags when present, respecting `addr:country` first
+  and withholding legal maximums within 3 km of another country when `addr:country` is absent, while
+  sorting legal-maximum-only stations after real pump prices under **Cheapest** and never enabling
+  **Cheapest** alone); from zoom 13 on
+  the map, stations with a fresh station-level price for the active grade draw one-line price pills (`€1.679` or
   `13.49 kr` with a pump icon, scaled up to `1.3x` font scale and capped in size; no price pill when
   the searched or vehicle fuel has no prices in the feed) with the cheapest station in view (compared
   across currencies) highlighted in the app's primary colour and cheapest pins plus the picked pill

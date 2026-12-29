@@ -1,5 +1,12 @@
 package to.pubky.maps.place
 
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sqrt
+
+private const val BOUNDARY_METERS_PER_DEG_LAT = 111_320.0
+private const val BOUNDARY_MIN_COS_LAT = 0.05
+
 /** A closed polygon ring encoded as interleaved `(lon, lat)` float coordinates. */
 internal class BoundaryRing(
     val coords: FloatArray,
@@ -54,6 +61,38 @@ internal class BoundaryRing(
         }
         return best
     }
+
+    /** Shortest distance in meters from `(lon, lat)` to any segment of this ring. */
+    fun distanceMetersTo(
+        lon: Double,
+        lat: Double,
+    ): Double {
+        val cosLat = cos(lat * PI / 180.0).coerceAtLeast(BOUNDARY_MIN_COS_LAT)
+        val metersPerDegLon = BOUNDARY_METERS_PER_DEG_LAT * cosLat
+        var bestSq = Double.POSITIVE_INFINITY
+        val n = count
+        for (i in 0 until n) {
+            val next = if (i + 1 < n) i + 1 else 0
+            val ax = (coords[2 * i].toDouble() - lon) * metersPerDegLon
+            val ay = (coords[2 * i + 1].toDouble() - lat) * BOUNDARY_METERS_PER_DEG_LAT
+            val bx = (coords[2 * next].toDouble() - lon) * metersPerDegLon
+            val by = (coords[2 * next + 1].toDouble() - lat) * BOUNDARY_METERS_PER_DEG_LAT
+            val dx = bx - ax
+            val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val dSq =
+                if (len2 == 0.0) {
+                    ax * ax + ay * ay
+                } else {
+                    val t = ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+                    val cx = ax + t * dx
+                    val cy = ay + t * dy
+                    cx * cx + cy * cy
+                }
+            if (dSq < bestSq) bestSq = dSq
+        }
+        return sqrt(bestSq)
+    }
 }
 
 /** A bounding-boxed outer ring with optional interior holes. */
@@ -78,6 +117,21 @@ internal class BoundaryPolygon(
         if (!mayContain(lon, lat)) return false
         if (!outer.contains(lon, lat)) return false
         return holes.none { it.contains(lon, lat) }
+    }
+
+    /** True when `(lon, lat)` lies inside this polygon or strictly closer than [radiusMeters] to its boundary. */
+    fun isWithinMeters(
+        lon: Double,
+        lat: Double,
+        radiusMeters: Double,
+    ): Boolean {
+        val cosLat = cos(lat * PI / 180.0).coerceAtLeast(BOUNDARY_MIN_COS_LAT)
+        val padLat = radiusMeters / BOUNDARY_METERS_PER_DEG_LAT
+        val padLon = radiusMeters / (BOUNDARY_METERS_PER_DEG_LAT * cosLat)
+        if (lon !in (west - padLon)..(east + padLon) || lat !in (south - padLat)..(north + padLat)) return false
+        if (contains(lon, lat)) return true
+        if (outer.distanceMetersTo(lon, lat) < radiusMeters) return true
+        return holes.any { it.distanceMetersTo(lon, lat) < radiusMeters }
     }
 }
 

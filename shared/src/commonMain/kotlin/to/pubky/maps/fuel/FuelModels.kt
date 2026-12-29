@@ -56,9 +56,11 @@ internal fun FuelPriceEntry.euroPriceForSort(): Double =
         else -> Double.POSITIVE_INFINITY
     }
 
-/** Euro-equivalent price for cheapest-fuel sorting only; never displayed. */
-internal fun FuelStationPrices?.cheapestEuroPriceForSort(grade: FuelGrade): Double =
-    this?.bestPriceFor(grade)?.euroPriceForSort() ?: Double.POSITIVE_INFINITY
+/** Euro-equivalent price for cheapest-fuel sorting only; never displayed. Country-wide maximums sort as no price. */
+internal fun FuelStationPrices?.cheapestEuroPriceForSort(grade: FuelGrade): Double {
+    if (this == null || isCountryMax) return Double.POSITIVE_INFINITY
+    return bestPriceFor(grade)?.euroPriceForSort() ?: Double.POSITIVE_INFINITY
+}
 
 /** Upper timestamp bound (9999-12-31T23:59:59Z) accepted from wire fuel prices. */
 internal const val MAX_FUEL_EPOCH_SEC = 253_402_300_799L
@@ -451,7 +453,7 @@ private fun parseWireFuelPrices(
             price = p.price,
             updatedAtEpochSec = p.at?.takeIf { it in 0L..MAX_FUEL_EPOCH_SEC },
             selfServe = p.selfServe,
-            unit = p.unit.ifBlank { grade.defaultUnit },
+            unit = normalizeFuelUnit(p.unit, grade.defaultUnit),
             currency = currency,
         )
     }
@@ -488,7 +490,7 @@ fun parseFuelCountryBundle(
                 prices = prices,
             )
         }
-    val maxPrices = parseWireFuelPrices(payload.maxPrices, currency, minPrice, maxPrice)
+    val maxPrices = parseWireFuelPrices(payload.maxPrices, currency, minPrice, maxPrice).distinctBy { it.grade }
     return ParsedFuelCountry(stations = stations, maxPrices = maxPrices)
 }
 
@@ -567,9 +569,18 @@ fun fuelTagSignature(facts: Map<String, String>): String =
         .sortedBy { it.key.lowercase() }
         .joinToString(",") { (k, v) -> "${k.lowercase()}=${v.trim().lowercase()}" }
 
+/** Distance from another country within which an untagged border station withholds legal maximums. */
+internal const val COUNTRY_MAX_BORDER_MARGIN_METERS = 3_000.0
+
+/** Returns an explicit lowercase ISO 3166-1 alpha-2 `addr:country` tag when present and valid. */
+internal fun explicitFuelCountryCode(facts: Map<String, String>): String? =
+    osmTagValue(facts, "addr:country")
+        ?.takeIf { it.length == 2 && it[0] in 'a'..'z' && it[1] in 'a'..'z' }
+
 /**
- * Looks up the country at [point] from loaded country polygons and returns its legal maximum
- * [FuelStationPrices] when that country is present in [countries] with `maxPrices`.
+ * Looks up the country at [point] (honouring `addr:country` first, and withholding country-wide
+ * maximums without `addr:country` within 3 km of another country's border) and returns its legal
+ * maximum [FuelStationPrices] when that country is present in [countries] with `maxPrices`.
  */
 fun countryMaxPricesAt(
     countries: Map<String, LoadedFuelCountry>,
@@ -580,7 +591,17 @@ fun countryMaxPricesAt(
     facts: Map<String, String> = emptyMap(),
 ): FuelStationPrices? {
     val pt = point ?: return null
-    val cc = CountryLanguages.countryCodeIfLoaded(pt)?.lowercase() ?: return null
+    val explicitCc = explicitFuelCountryCode(facts)
+    val cc =
+        if (explicitCc != null) {
+            explicitCc
+        } else {
+            val polyCc = CountryLanguages.countryCodeIfLoaded(pt)?.lowercase() ?: return null
+            if (CountryLanguages.isNearAnotherCountryIfLoaded(pt, polyCc, COUNTRY_MAX_BORDER_MARGIN_METERS)) {
+                return null
+            }
+            polyCc
+        }
     val loaded = countries[cc] ?: return null
     if (loaded.maxPrices.isEmpty()) return null
     return countryMaxPricesForStation(
@@ -695,9 +716,18 @@ fun fuelSummaryText(
     return if (prices.isCountryMax) "At most: $joined" else joined
 }
 
-/** Ordered list of distinct grades available across [pricesList], prioritizing common driver fuels. */
+/**
+ * Ordered list of distinct grades with at least one station-level pump price across [pricesList],
+ * prioritizing common driver fuels. Country-wide legal maximums (`isCountryMax`) are excluded so
+ * they never enable the **Cheapest** sort chip on their own.
+ */
 fun availableFuelGrades(pricesList: List<FuelStationPrices>): List<FuelGrade> {
-    val present = pricesList.flatMapTo(LinkedHashSet()) { sp -> sp.station.prices.map { it.grade } }
+    val present =
+        pricesList
+            .asSequence()
+            .filter { !it.isCountryMax }
+            .flatMap { sp -> sp.station.prices }
+            .mapTo(LinkedHashSet()) { it.grade }
     return FuelGrade.entries.filter { it in present }
 }
 

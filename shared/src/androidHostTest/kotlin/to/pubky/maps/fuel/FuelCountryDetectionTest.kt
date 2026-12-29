@@ -500,4 +500,314 @@ class FuelCountryDetectionTest {
             assertTrue(beCapFound.isCountryMax)
             assertEquals(listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10), beCapFound.orderedPrices().map { it.grade })
         }
+
+    @Test
+    fun borderMaxPricesRespectAddrCountryWithholdWithinThreeKmAndAskStationNeighbourFirst() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerBundledSearchAssets()
+            CountryLanguages.ensureLoaded(StandardTestDispatcher(testScheduler))
+            val now = 1_798_568_941L
+            val luxPayload =
+                """
+                {
+                  "country": "lu",
+                  "currency": "EUR",
+                  "fetchedAt": $now,
+                  "sourceUpdatedAt": $now,
+                  "stations": [],
+                  "maxPrices": [
+                    {"grade": "diesel", "price": 1.745, "at": $now},
+                    {"grade": "petrol95", "price": 1.583, "at": $now}
+                  ]
+                }
+                """.trimIndent()
+            val bePayload =
+                """
+                {
+                  "country": "be",
+                  "currency": "EUR",
+                  "fetchedAt": $now,
+                  "sourceUpdatedAt": $now,
+                  "stations": [],
+                  "maxPrices": [
+                    {"grade": "diesel", "price": 2.093, "at": $now}
+                  ]
+                }
+                """.trimIndent()
+            // Audun-le-Tiche (FR) lies at (49.4730, 5.9570) inside LU's simplified polygon (<3 km from FR).
+            val audunFr = GeoPoint(49.4730, 5.9570)
+            // Remich (LU) lies at (49.5450, 6.3670) inside DE's simplified polygon (<3 km from LU).
+            val remichLu = GeoPoint(49.5450, 6.3670)
+            // Ostend (BE) lies on the coast >30 km from any other country.
+            val ostendBe = GeoPoint(51.2154, 2.9286)
+            val frPayload =
+                """
+                {
+                  "country": "fr",
+                  "currency": "EUR",
+                  "fetchedAt": $now,
+                  "sourceUpdatedAt": $now,
+                  "stations": [
+                    {
+                      "id": "fr-border-1",
+                      "lat": ${audunFr.lat},
+                      "lon": ${audunFr.lon},
+                      "brand": "TotalEnergies",
+                      "prices": [{"grade": "diesel", "price": 1.812, "at": $now}]
+                    }
+                  ]
+                }
+                """.trimIndent()
+            val luGz = gzip(luxPayload)
+            val beGz = gzip(bePayload)
+            val frGz = gzip(frPayload)
+            val luMeta =
+                FuelCountryMeta(
+                    country = "lu",
+                    sourceName = "STATEC",
+                    sourceUrl = "https://data.public.lu/",
+                    rhythmHours = 24,
+                    priceRhythmHours = 720,
+                    fetchedAt = now,
+                    sourceUpdatedAt = now,
+                    file = "lu-${luGz.toByteString().sha256().hex().take(8)}.json.gz",
+                    sha256 = luGz.toByteString().sha256().hex(),
+                    sizeBytes = luGz.size.toLong(),
+                )
+            val beMeta =
+                FuelCountryMeta(
+                    country = "be",
+                    sourceName = "Statbel",
+                    sourceUrl = "https://statbel.fgov.be/",
+                    rhythmHours = 24,
+                    priceRhythmHours = 720,
+                    fetchedAt = now,
+                    sourceUpdatedAt = now,
+                    file = "be-${beGz.toByteString().sha256().hex().take(8)}.json.gz",
+                    sha256 = beGz.toByteString().sha256().hex(),
+                    sizeBytes = beGz.size.toLong(),
+                )
+            val frMeta =
+                FuelCountryMeta(
+                    country = "fr",
+                    sourceName = "Prix carburants",
+                    sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                    rhythmHours = 12,
+                    priceRhythmHours = 72,
+                    fetchedAt = now,
+                    sourceUpdatedAt = now,
+                    stationCount = 1,
+                    file = "fr-${frGz.toByteString().sha256().hex().take(8)}.json.gz",
+                    sha256 = frGz.toByteString().sha256().hex(),
+                    sizeBytes = frGz.size.toLong(),
+                )
+            val loadedMap =
+                mapOf(
+                    "lu" to LoadedFuelCountry(luMeta, emptyList(), maxPrices = parseFuelCountryBundle(luxPayload, "lu").maxPrices),
+                    "be" to LoadedFuelCountry(beMeta, emptyList(), maxPrices = parseFuelCountryBundle(bePayload, "be").maxPrices),
+                    "fr" to LoadedFuelCountry(frMeta, parseFuelCountryBundle(frPayload, "fr").stations),
+                )
+
+            // countryMaxPricesAt: without addr:country inside 3 km border zone -> null.
+            assertNull(countryMaxPricesAt(loadedMap, audunFr, name = "TotalEnergies", facts = mapOf("amenity" to "fuel")))
+            // Explicit addr:country=FR -> null even inside LU simplified polygon.
+            assertNull(
+                countryMaxPricesAt(
+                    loadedMap,
+                    audunFr,
+                    name = "TotalEnergies",
+                    facts = mapOf("amenity" to "fuel", "addr:country" to "FR"),
+                ),
+            )
+            // Explicit addr:country=LU -> LU max even inside DE or border zone.
+            assertEquals(
+                "lu",
+                countryMaxPricesAt(
+                    loadedMap,
+                    audunFr,
+                    name = "Aral",
+                    facts = mapOf("amenity" to "fuel", "addr:country" to "LU"),
+                )?.station?.country,
+            )
+            assertEquals(
+                "lu",
+                countryMaxPricesAt(
+                    loadedMap,
+                    remichLu,
+                    name = "Esso Remich",
+                    facts = mapOf("amenity" to "fuel", "addr:country" to "LU"),
+                )?.station?.country,
+            )
+            // Coastal BE (>3 km from other countries) and inland LU still show max without addr:country.
+            assertEquals(
+                "be",
+                countryMaxPricesAt(
+                    loadedMap,
+                    ostendBe,
+                    name = "Q8 Ostend",
+                    facts = mapOf("amenity" to "fuel"),
+                )?.station?.country,
+            )
+            assertEquals(
+                "lu",
+                countryMaxPricesAt(
+                    loadedMap,
+                    GeoPoint(49.6116, 6.1319),
+                    name = "Aral Luxembourg",
+                    facts = mapOf("amenity" to "fuel"),
+                )?.station?.country,
+            )
+
+            // lookupForPlace near border checks station-level neighbour (FR) before withholding max.
+            val manifest = FuelManifest(version = 1, builtAt = now, countries = listOf(luMeta, beMeta, frMeta))
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Answered(manifest, "https://fuel.example")
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = when {
+                                file.startsWith("lu-") -> SourceAnswer.Answered(luGz, "https://fuel.example")
+                                file.startsWith("be-") -> SourceAnswer.Answered(beGz, "https://fuel.example")
+                                file.startsWith("fr-") -> SourceAnswer.Answered(frGz, "https://fuel.example")
+                                else -> SourceAnswer.Unreachable
+                            }
+                        },
+                    cache = null,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = ::inflateZlibOrGzip,
+                    nowMillis = { now * 1_000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+
+            val audunMatched =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9101",
+                    name = "TotalEnergies Audun-le-Tiche",
+                    point = audunFr,
+                    osm = OsmId(OsmType.Node, 9101),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "TotalEnergies"),
+                )
+            val matchedFr = requireNotNull(repo.lookupForPlace(audunMatched))
+            assertEquals(false, matchedFr.isCountryMax)
+            assertEquals("fr-border-1", matchedFr.station.id)
+
+            // Unmatched station near border without addr:country gets NO LU legal max.
+            val audunUnmatched =
+                audunMatched.copy(
+                    uri = "https://www.openstreetmap.org/node/9102",
+                    name = "Unknown Border Pump",
+                    point = GeoPoint(49.4765, 5.9620),
+                    osm = OsmId(OsmType.Node, 9102),
+                    facts = mapOf("amenity" to "fuel"),
+                )
+            assertNull(repo.lookupForPlace(audunUnmatched))
+
+            // Same border coordinates with explicit addr:country=LU get LU max.
+            val audunConfirmedLu = audunUnmatched.copy(facts = mapOf("amenity" to "fuel", "addr:country" to "LU"))
+            assertTrue(requireNotNull(repo.lookupForPlace(audunConfirmedLu)).isCountryMax)
+
+            val remichConfirmedLu =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9103",
+                    name = "Esso Remich",
+                    point = remichLu,
+                    osm = OsmId(OsmType.Node, 9103),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "addr:country" to "LU"),
+                )
+            assertTrue(requireNotNull(repo.lookupForPlace(remichConfirmedLu)).isCountryMax)
+
+            // PlacePageController re-evaluates fuel prices when card brings addr:country=LU near a border.
+            val cardGate = kotlinx.coroutines.CompletableDeferred<to.pubky.maps.place.PlaceCardInfo>()
+            val placeController =
+                to.pubky.maps.place.PlacePageController(
+                    data =
+                        object : to.pubky.maps.place.PlaceData {
+                            override suspend fun card(uris: List<String>) =
+                                SourceAnswer.Answered(cardGate.await(), "https://pinakes.example")
+
+                            override suspend fun cards(uris: List<String>) =
+                                SourceAnswer.Answered(emptyList<to.pubky.maps.place.PlaceCardInfo>(), "https://pinakes.example")
+
+                            override suspend fun resolve(uri: String) = SourceAnswer.Answered(null, "https://pinakes.example")
+
+                            override suspend fun placesIn(
+                                bbox: to.pubky.maps.place.GeoBox,
+                                cursor: String?,
+                            ) = SourceAnswer.Answered(
+                                to.pubky.maps.place
+                                    .MapPlacesPage(emptyList(), null),
+                                "https://pinakes.example",
+                            )
+
+                            override suspend fun views(
+                                uris: List<String>,
+                                viewer: String?,
+                            ) = SourceAnswer.Answered(emptyList<to.pubky.maps.place.ResourceView>(), "https://nexus.example")
+
+                            override suspend fun posts(
+                                resourceId: String,
+                                embeds: Boolean,
+                                skip: Int,
+                                limit: Int,
+                            ) = SourceAnswer.Answered(emptyList<to.pubky.maps.place.PlacePost>(), "https://nexus.example")
+
+                            override suspend fun people(
+                                ids: List<String>,
+                                viewer: String?,
+                            ) = SourceAnswer.Answered(emptyList<to.pubky.maps.place.PlacePerson>(), "https://nexus.example")
+                        },
+                    cache = null,
+                    viewer = { null },
+                    fuelPrices = repo,
+                    scope = this,
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val borderPoint = requireNotNull(audunUnmatched.point)
+            placeController.open(audunUnmatched)
+            testScheduler.advanceUntilIdle()
+            assertNull(placeController.state.value?.fuelPrices)
+            cardGate.complete(
+                to.pubky.maps.place.PlaceCardInfo(
+                    id = "c-border",
+                    uri = audunUnmatched.uri,
+                    name = audunUnmatched.name,
+                    type = "GasStation",
+                    category = "amenity/fuel",
+                    address = "Luxembourg",
+                    lat = borderPoint.lat,
+                    lon = borderPoint.lon,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = emptyList(),
+                    refs = emptyList(),
+                    collections = 0,
+                    facts = mapOf("amenity" to "fuel", "fuel:diesel" to "yes", "addr:country" to "LU"),
+                ),
+            )
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                "lu",
+                placeController.state.value
+                    ?.fuelPrices
+                    ?.station
+                    ?.country,
+            )
+            assertTrue(
+                placeController.state.value
+                    ?.fuelPrices
+                    ?.isCountryMax == true,
+            )
+        }
 }

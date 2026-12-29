@@ -949,6 +949,7 @@ class SearchController(
     /** Toggles sorting fuel results by cheapest price for the active fuel grade without re-asking servers. */
     fun toggleCheapestFuel() {
         val current = state.value
+        if (!current.filters.cheapestFuel && current.availableFuelGrades.isEmpty()) return
         val next = current.filters.copy(cheapestFuel = !current.filters.cheapestFuel)
         updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = current.showUnknownChargers)
     }
@@ -1708,6 +1709,7 @@ class SearchController(
     private data class FuelCandidateKey(
         val candidate: to.pubky.maps.fuel.OsmFuelCandidate,
         val fuelTagSignature: String,
+        val addrCountry: String,
     )
 
     private data class FuelPrecomputeKey(
@@ -1796,6 +1798,10 @@ class SearchController(
                     fuelTagSignature =
                         to.pubky.maps.fuel
                             .fuelTagSignature(row.place.facts),
+                    addrCountry =
+                        to.pubky.maps.fuel
+                            .explicitFuelCountryCode(row.place.facts)
+                            .orEmpty(),
                 )
             }
     }
@@ -2509,6 +2515,22 @@ class SearchController(
                     },
                 )
             }
+        }
+        val settled = state.value
+        val dropCheapest = settled.filters.cheapestFuel && settled.availableFuelGrades.isEmpty()
+        val dropFuelGrade = settled.filters.fuelGrade != null && settled.filters.fuelGrade !in settled.availableFuelGrades
+        if (dropCheapest || dropFuelGrade) {
+            updateLocalView(
+                nextScope = settled.scope,
+                nextFilters =
+                    settled.filters.copy(
+                        cheapestFuel = if (dropCheapest) false else settled.filters.cheapestFuel,
+                        fuelGrade = if (dropFuelGrade) null else settled.filters.fuelGrade,
+                    ),
+                pickedScope = false,
+                nextShowUnknown = settled.showUnknownChargers,
+                preserveFitted = true,
+            )
         }
     }
 

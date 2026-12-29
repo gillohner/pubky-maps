@@ -68,6 +68,37 @@ object CountryLanguages {
     /** ISO 3166-1 alpha-2 country code for [point] when polygons are already loaded, or null. */
     internal fun countryCodeIfLoaded(point: GeoPoint): String? = findCountryIfLoaded(point)?.code
 
+    /** True when [point] is closer than [radiusMeters] to any other loaded country's boundary. */
+    internal fun isNearAnotherCountryIfLoaded(
+        point: GeoPoint,
+        countryCode: String,
+        radiusMeters: Double,
+    ): Boolean {
+        val all = loaded ?: return false
+        return all.any { other ->
+            !other.code.equals(countryCode, ignoreCase = true) &&
+                other.polygons.any { it.isWithinMeters(point.lon, point.lat, radiusMeters) }
+        }
+    }
+
+    /** ISO 3166-1 alpha-2 country codes within [radiusMeters] of [point] when polygons are loaded (primary match first). */
+    internal fun nearbyCountryCodesIfLoaded(
+        point: GeoPoint,
+        radiusMeters: Double,
+    ): List<String> {
+        val all = loaded ?: return emptyList()
+        val primary = findCountryIn(all, point)?.code
+        val out = ArrayList<String>(4)
+        if (primary != null) out += primary
+        for (country in all) {
+            if (country.code.equals(primary, ignoreCase = true)) continue
+            if (country.polygons.any { it.isWithinMeters(point.lon, point.lat, radiusMeters) }) {
+                out += country.code
+            }
+        }
+        return out
+    }
+
     internal fun isLoaded(): Boolean = loaded != null
 
     /** Clears cached country polygons; intended for tests verifying lazy/off-main loading. */

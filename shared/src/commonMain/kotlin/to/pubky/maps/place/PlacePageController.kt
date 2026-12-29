@@ -704,7 +704,11 @@ class PlacePageController(
         val fuelTagSig =
             to.pubky.maps.fuel
                 .fuelTagSignature(facts)
-        val key = "${place.uri}|${current.card?.name ?: place.name}|${facts["brand"]}|${point.lat},${point.lon}|$fuelTagSig"
+        val addrCountry =
+            to.pubky.maps.fuel
+                .explicitFuelCountryCode(facts)
+                .orEmpty()
+        val key = "${place.uri}|${current.card?.name ?: place.name}|${facts["brand"]}|${point.lat},${point.lon}|$addrCountry|$fuelTagSig"
         if (fuelLookupKey == key) return
         fuelLookupKey = key
         fuelJob?.cancel()

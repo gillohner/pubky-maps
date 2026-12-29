@@ -174,7 +174,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    `pt`, `si`, `hr`, `dk`, `lu`, `be`) when the station matches a feed entry by 1-to-1 distance and brand (or an
    unambiguous single unbranded feed station within 100 m with none within 200 m), falls back to the
    country's legal maximum price (`at most €…/L` and `Legal maximum · Updated …`, filtered by the
-   station's known `fuel:*` tags when present) when the station has no own price in Luxembourg or
+   station's known `fuel:*` tags when present, respecting `addr:country` first and withholding
+   untagged legal maximums within 3 km of another country while checking neighbouring station-level
+   feeds first) when the station has no own price in Luxembourg or
    Belgium, or opens from its own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
    actions), motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump

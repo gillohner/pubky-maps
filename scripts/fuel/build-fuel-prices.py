@@ -1675,12 +1675,15 @@ BE_PRODUCT_GRADES = {
 }
 
 
-def _parse_lu_csv(csv_text: str) -> dict[str, dict[str, object]]:
+def _parse_lu_csv(csv_text: str, fetched_at: int | None = None) -> dict[str, dict[str, object]]:
     reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
     best: dict[str, tuple[tuple[int, str], dict[str, object]]] = {}
     tz = ZoneInfo("Europe/Luxembourg")
     for row in reader:
         if not isinstance(row, dict):
+            continue
+        measure = (row.get("MEASURE") or "").strip().upper()
+        if measure and measure != "PRIX":
             continue
         energy = (row.get("MOTOR_ENERGY") or "").strip().upper()
         grade = LU_ENERGY_TO_GRADE.get(energy)
@@ -1701,6 +1704,8 @@ def _parse_lu_csv(csv_text: str) -> dict[str, dict[str, object]]:
         except ValueError:
             continue
         at = int(dt.timestamp())
+        if fetched_at is not None and at > fetched_at:
+            continue
         price = parse_decimal(row.get("OBS_VALUE"), "EUR")
         if price is None:
             continue
@@ -1719,7 +1724,7 @@ def parse_lu_payloads(
 ) -> dict[str, object]:
     by_grade: dict[str, dict[str, object]] = {}
     for text in (petrol_csv, diesel_csv, lpg_csv):
-        by_grade.update(_parse_lu_csv(text))
+        by_grade.update(_parse_lu_csv(text, fetched_at=fetched_at))
     max_prices = [by_grade[g] for g in ("diesel", "petrol95", "petrol98", "lpg") if g in by_grade]
     return {
         "country": "lu",
@@ -1785,10 +1790,10 @@ def fetch_lu(
     flow_fetched_at: dict[str, int] = {}
     any_fresh = False
     for flow_name, flow_id, flow_grades in LU_FLOWS:
-        url = f"https://lustat.statec.lu/rest/data/LU1,{flow_id}/all?lastNObservations=1"
+        url = f"https://lustat.statec.lu/rest/data/LU1,{flow_id}/all?lastNObservations=5"
         try:
             _, raw = http_get(url, headers=LU_SDMX_HEADERS)
-            parsed = _parse_lu_csv(decode_text(raw))
+            parsed = _parse_lu_csv(decode_text(raw), fetched_at=fetched_at)
             if not parsed:
                 raise ValueError(f"lu {flow_name} returned 0 max prices")
             by_grade.update(parsed)
@@ -1823,7 +1828,7 @@ def fetch_lu(
     }
 
 
-def _parse_be_day(raw: object) -> int | None:
+def _parse_be_day(raw: object, fetched_at: int | None = None) -> int | None:
     if not isinstance(raw, str):
         return None
     m = re.fullmatch(r"(\d{1,2})([A-Za-z]{3})(\d{2,4})", raw.strip())
@@ -1834,9 +1839,22 @@ def _parse_be_day(raw: object) -> int | None:
     if month is None:
         return None
     year_str = m.group(3)
-    year = 2000 + int(year_str) if len(year_str) == 2 else int(year_str)
+    tz = ZoneInfo("Europe/Brussels")
+    if len(year_str) == 2:
+        ref_year = (
+            datetime.fromtimestamp(fetched_at, tz=tz).year
+            if fetched_at is not None
+            else datetime.now(tz=tz).year
+        )
+        year = 2000 + int(year_str)
+        if year > ref_year + 1:
+            year = 1900 + int(year_str)
+    else:
+        year = int(year_str)
+    if year < 2000:
+        return None
     try:
-        dt = datetime(year, month, day, tzinfo=ZoneInfo("Europe/Brussels"))
+        dt = datetime(year, month, day, tzinfo=tz)
     except ValueError:
         return None
     return int(dt.timestamp())
@@ -1859,8 +1877,8 @@ def parse_be_payload(payload: object, fetched_at: int) -> dict[str, object]:
         price = parse_decimal(row.get("Price incl. VAT"), "EUR")
         if price is None:
             continue
-        day_at = _parse_be_day(row.get("Day"))
-        if day_at is None:
+        day_at = _parse_be_day(row.get("Day"), fetched_at=fetched_at)
+        if day_at is None or day_at > fetched_at:
             continue
         prev = best.get(grade)
         if prev is None or day_at > prev[0] or (day_at == prev[0] and price > prev[1]):

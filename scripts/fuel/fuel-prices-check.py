@@ -1351,7 +1351,7 @@ class BuildFuelPricesTest(unittest.TestCase):
                 {"Product": "Road Diesel B7 (€/L)", "Day": "31DEC26", "Price incl. VAT": True},
             ]
         }
-        out = MOD.parse_be_payload(payload, fetched_at=1_798_568_941)
+        out = MOD.parse_be_payload(payload, fetched_at=1_798_585_500)
         self.assertEqual("be", out["country"])
         self.assertEqual([], out["stations"])
         by_grade = {p["grade"]: p for p in out["maxPrices"]}
@@ -1363,6 +1363,63 @@ class BuildFuelPricesTest(unittest.TestCase):
         self.assertEqual(0.956, by_grade["lpg"]["price"])
         self.assertEqual(1_798_585_200, by_grade["diesel"]["at"])
 
+    def test_be_drops_future_days_and_1990s_two_digit_years(self):
+        # 2026-12-29 19:29:01 CET (1798568941): 30DEC26 starts tomorrow (1798585200) and must not win yet.
+        fetched_at = 1_798_568_941
+        payload = {
+            "facts": [
+                {"Product": "Road Diesel B7 (€/L)", "Day": "29DEC26", "Price incl. VAT": 1.999},
+                {"Product": "Road Diesel B7 (€/L)", "Day": "30DEC26", "Price incl. VAT": 2.093},
+                {"Product": "Euro Super 95 E5 (€/L)", "Day": "15MAY98", "Price incl. VAT": 0.912},
+                {"Product": "Euro Super 95 E10 (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.808},
+            ]
+        }
+        out = MOD.parse_be_payload(payload, fetched_at=fetched_at)
+        by_grade = {p["grade"]: p for p in out["maxPrices"]}
+        self.assertEqual(["diesel"], list(by_grade.keys()))
+        self.assertEqual(1.999, by_grade["diesel"]["price"])
+
+    def test_lu_skips_future_periods_non_prix_measure_and_fetches_multiple_observations(self):
+        fetched_at = 1_798_568_941  # 2026-12-29 19:29:01 CET
+        petrol_csv = "\n".join(
+            [
+                "DATAFLOW,MEASURE,UNIT_MEASURE,FREQ,MOTOR_ENERGY,TIME_PERIOD,OBS_VALUE,UNIT_MULT",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,SP95,2026-12-29,1.583,0",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,SP95,2026-12-30,1.699,0",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),HTVA,EUR_LI,I,SP98,2026-12-29,1.400,0",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,SP98,2026-12-22,1.702,0",
+            ]
+        )
+        diesel_csv = "MOTOR_ENERGY,MEASURE,TIME_PERIOD,OBS_VALUE\nDIE,PRIX,2026-12-29,1.745\n"
+        lpg_csv = "MOTOR_ENERGY,MEASURE,TIME_PERIOD,OBS_VALUE\nLPG,PRIX,2026-12-29,0.861\n"
+        out = MOD.parse_lu_payloads(petrol_csv, diesel_csv, lpg_csv, fetched_at=fetched_at)
+        by_grade = {p["grade"]: p for p in out["maxPrices"]}
+        self.assertEqual(1.583, by_grade["petrol95"]["price"])
+        self.assertEqual(1.702, by_grade["petrol98"]["price"])
+
+        seen_urls = []
+        orig_get = MOD.http_get
+
+        def fake_get(url, **kwargs):
+            seen_urls.append(url)
+            if "DF_E5301" in url:
+                return {}, petrol_csv.encode("utf-8")
+            if "DF_E5302" in url:
+                return {}, diesel_csv.encode("utf-8")
+            if "DF_E5305" in url:
+                return {}, lpg_csv.encode("utf-8")
+            raise AssertionError(f"unexpected url: {url}")
+
+        MOD.http_get = fake_get
+        try:
+            MOD.fetch_lu(fetched_at=fetched_at)
+        finally:
+            MOD.http_get = orig_get
+        self.assertEqual(3, len(seen_urls))
+        for url in seen_urls:
+            self.assertNotIn("lastNObservations=1", url)
+            self.assertIn("lastNObservations=5", url)
+
     def test_lu_partial_flow_fallback_and_max_price_drop_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1372,7 +1429,7 @@ class BuildFuelPricesTest(unittest.TestCase):
             out_drop = root / "out_drop"
             stale_2d = root / "stale_2d.txt"
             stale_4d = root / "stale_4d.txt"
-            t0 = 1_798_568_941
+            t0 = 1_798_585_500
 
             petrol_ok = (
                 "MOTOR_ENERGY,TIME_PERIOD,OBS_VALUE\n"
