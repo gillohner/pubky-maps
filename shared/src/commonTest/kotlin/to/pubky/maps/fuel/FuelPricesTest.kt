@@ -3195,4 +3195,80 @@ class FuelPricesTest {
             files[country.lowercase()] = bytes
         }
     }
+
+    @Test
+    fun brandFuelSearchUsesMyVehiclePreferredFuelGrade() =
+        runTest {
+            val station =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 901),
+                    name = "Shell Paris",
+                    point = paris,
+                    category = "Petrol station",
+                    key = "amenity",
+                    value = "fuel",
+                    facts = mapOf("amenity" to "fuel", "brand" to "Shell"),
+                )
+            val feedStation =
+                FuelStation(
+                    id = "shell-901",
+                    country = "fr",
+                    lat = paris.lat,
+                    lon = paris.lon,
+                    brand = "Shell",
+                    prices =
+                        listOf(
+                            FuelPriceEntry(FuelGrade.Diesel, 1.699),
+                            FuelPriceEntry(FuelGrade.Petrol95, 1.849),
+                        ),
+                )
+            val box = GeoBox(west = 2.30, south = 48.83, east = 2.40, north = 48.88)
+            val area = SearchArea(centre = paris, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = box)
+            val ranked =
+                SearchRanking.rankWithMeta(
+                    query = "Shell",
+                    area = area,
+                    photon =
+                        listOf(
+                            PhotonPlace(
+                                osm = station.osm,
+                                name = "Shell Paris",
+                                point = paris,
+                                osmKey = "amenity",
+                                osmValue = "fuel",
+                                type = "other",
+                                street = null,
+                                houseNumber = null,
+                                postcode = null,
+                                city = null,
+                                state = null,
+                                country = null,
+                                rank = 1,
+                            ),
+                        ),
+                    pinakes = emptyList(),
+                    overpass = emptyList(),
+                    scope = SearchScope.AreaFirst,
+                    filters = SearchFilters(),
+                    category = null,
+                    preferredFuel = "fuel:octane_95",
+                    fuelCountries = mapOf("fr" to LoadedFuelCountry(frMeta, listOf(feedStation))),
+                )
+            assertEquals(FuelGrade.Petrol95, ranked.activeFuelGrade)
+
+            val categoryRanked =
+                SearchRanking.rankWithMeta(
+                    query = "fuel",
+                    area = area,
+                    photon = emptyList(),
+                    pinakes = emptyList(),
+                    overpass = listOf(station),
+                    scope = SearchScope.ThisArea,
+                    filters = SearchFilters(),
+                    category = SearchCategory(tags = listOf(OsmTag("amenity", "fuel")), kind = PlaceKind.Fuel),
+                    preferredFuel = "fuel:octane_95",
+                    fuelCountries = mapOf("fr" to LoadedFuelCountry(frMeta, listOf(feedStation))),
+                )
+            assertEquals(FuelGrade.Petrol95, categoryRanked.activeFuelGrade)
+        }
 }

@@ -1,0 +1,221 @@
+package to.pubky.maps.map
+
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.SearchResult
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SearchPinsTest {
+    private val nowEpochSec = 1_800_000_000L
+
+    private val freshMeta =
+        FuelCountryMeta(
+            country = "fr",
+            sourceName = "Prix des carburants",
+            sourceUrl = "https://www.prix-carburants.gouv.fr/",
+            rhythmHours = 24,
+            priceRhythmHours = 168,
+            fetchedAt = nowEpochSec - 3_600L,
+            sourceUpdatedAt = nowEpochSec - 7_200L,
+            stationCount = 4,
+            file = "fr.json.gz",
+            sha256 = "",
+        )
+
+    private val staleFeedMeta =
+        freshMeta.copy(
+            fetchedAt = nowEpochSec - 40 * 3_600L,
+            sourceUpdatedAt = nowEpochSec - 40 * 3_600L,
+        )
+
+    private fun stationResult(
+        id: Long,
+        name: String,
+        prices: List<FuelPriceEntry>?,
+        meta: FuelCountryMeta = freshMeta,
+        inView: Boolean? = true,
+        latOffset: Double = 0.0,
+    ): SearchResult {
+        val osm = OsmId(OsmType.Node, id)
+        val station =
+            FuelStation(
+                id = "st-$id",
+                country = meta.country,
+                lat = 48.8566 + latOffset,
+                lon = 2.3522,
+                name = name,
+                prices = prices.orEmpty(),
+            )
+        return SearchResult(
+            place =
+                PlaceRef(
+                    uri = osm.url,
+                    name = name,
+                    point = GeoPoint(station.lat, station.lon),
+                    osm = osm,
+                    source = PlaceSource.Map,
+                ),
+            kind = PlaceKind.Fuel,
+            inView = inView,
+            fuelPrices = prices?.let { FuelStationPrices(station, meta) },
+        )
+    }
+
+    @Test
+    fun fuelPinEntryUsesPreferredGradeAndHidesOldPrices() {
+        val mixedStation =
+            stationResult(
+                1,
+                "Total",
+                listOf(
+                    FuelPriceEntry(FuelGrade.Petrol95, 1.849, updatedAtEpochSec = nowEpochSec - 1_800L),
+                    FuelPriceEntry(FuelGrade.Diesel, 1.679, updatedAtEpochSec = nowEpochSec - 1_800L),
+                ),
+            )
+        assertEquals(1.679, fuelPinEntry(mixedStation.fuelPrices, FuelGrade.Diesel, nowEpochSec)?.price)
+        assertEquals(1.849, fuelPinEntry(mixedStation.fuelPrices, FuelGrade.Petrol95, nowEpochSec)?.price)
+        // Missing preferred grade hides the pin price rather than mixing another grade into a Diesel map.
+        assertNull(fuelPinEntry(mixedStation.fuelPrices, FuelGrade.Lpg, nowEpochSec))
+        // Without a preferred grade, falls back in canonical order (Diesel first).
+        assertEquals(1.679, fuelPinEntry(mixedStation.fuelPrices, null, nowEpochSec)?.price)
+
+        // Price older than priceRhythmHours is omitted on the pin.
+        val oldEntryStation =
+            stationResult(
+                2,
+                "Esso",
+                listOf(FuelPriceEntry(FuelGrade.Diesel, 1.599, updatedAtEpochSec = nowEpochSec - 200 * 3_600L)),
+            )
+        assertNull(fuelPinEntry(oldEntryStation.fuelPrices, FuelGrade.Diesel, nowEpochSec))
+
+        // Feed older than rhythmHours is omitted on the pin even without individual price timestamps.
+        val oldFeedStation =
+            stationResult(
+                3,
+                "Shell",
+                listOf(FuelPriceEntry(FuelGrade.Diesel, 1.589)),
+                meta = staleFeedMeta,
+            )
+        assertNull(fuelPinEntry(oldFeedStation.fuelPrices, FuelGrade.Diesel, nowEpochSec))
+    }
+
+    @Test
+    fun cheapestFuelPinPrefersInViewStationsAndExcludesStaleOrElsewhereCheaper() {
+        val cheapInView =
+            stationResult(
+                1,
+                "Cheap A",
+                listOf(FuelPriceEntry(FuelGrade.Diesel, 1.649, updatedAtEpochSec = nowEpochSec - 600L)),
+                inView = true,
+            )
+        val cheapTieInView =
+            stationResult(
+                2,
+                "Cheap B",
+                listOf(FuelPriceEntry(FuelGrade.Diesel, 1.649, updatedAtEpochSec = nowEpochSec - 600L)),
+                inView = true,
+                latOffset = 0.002,
+            )
+        val dearerInView =
+            stationResult(
+                3,
+                "Dearer",
+                listOf(FuelPriceEntry(FuelGrade.Diesel, 1.799, updatedAtEpochSec = nowEpochSec - 600L)),
+                inView = true,
+                latOffset = 0.004,
+            )
+        val cheaperElsewhere =
+            stationResult(
+                4,
+                "Far Cheaper",
+                listOf(FuelPriceEntry(FuelGrade.Diesel, 1.499, updatedAtEpochSec = nowEpochSec - 600L)),
+                inView = false,
+                latOffset = 0.5,
+            )
+        val staleEvenCheaper =
+            stationResult(
+                5,
+                "Stale",
+                listOf(FuelPriceEntry(FuelGrade.Diesel, 1.399, updatedAtEpochSec = nowEpochSec - 300 * 3_600L)),
+                inView = true,
+                latOffset = 0.006,
+            )
+        val unpriced = stationResult(6, "Plain", prices = null, inView = true, latOffset = 0.008)
+
+        val pins =
+            searchFuelPins(
+                results = listOf(cheapInView, cheapTieInView, dearerInView, cheaperElsewhere, staleEvenCheaper, unpriced),
+                preferredGrade = FuelGrade.Diesel,
+                nowEpochSec = nowEpochSec,
+            )
+        assertEquals(4, pins.size)
+        val byUri = pins.associateBy { it.result.place.uri }
+        assertTrue(byUri.getValue(cheapInView.place.uri).isCheapest)
+        assertTrue(byUri.getValue(cheapTieInView.place.uri).isCheapest)
+        assertEquals("€1.649", byUri.getValue(cheapInView.place.uri).label)
+        assertEquals(false, byUri.getValue(dearerInView.place.uri).isCheapest)
+        assertEquals(false, byUri.getValue(cheaperElsewhere.place.uri).isCheapest)
+        assertNull(byUri[staleEvenCheaper.place.uri])
+        assertNull(byUri[unpriced.place.uri])
+
+        // If all in-view stations are unpriced, an Elsewhere priced station does not get cheapest highlight.
+        val borderPins =
+            searchFuelPins(
+                results = listOf(unpriced, cheaperElsewhere),
+                preferredGrade = FuelGrade.Diesel,
+                nowEpochSec = nowEpochSec,
+            )
+        assertEquals(1, borderPins.size)
+        assertEquals(false, borderPins.single().isCheapest)
+    }
+
+    @Test
+    fun searchPinFeaturesMarksFreshPricedOnlyAndCapsFontScale() {
+        val priced =
+            stationResult(
+                1,
+                "Priced",
+                listOf(FuelPriceEntry(FuelGrade.Diesel, 1.719, updatedAtEpochSec = nowEpochSec - 600L)),
+            )
+        val unpriced = stationResult(2, "Plain", prices = null)
+        val collection =
+            searchPinFeatures(
+                results = listOf(priced, unpriced),
+                selected = null,
+                pricedUris = setOf(priced.place.uri),
+            )
+        assertEquals(2, collection.features.size)
+        assertEquals(
+            "true",
+            collection.features[0]
+                .properties
+                ?.get("p")
+                ?.toString(),
+        )
+        assertEquals(
+            "false",
+            collection.features[1]
+                .properties
+                ?.get("p")
+                ?.toString(),
+        )
+
+        assertEquals(1.0f, cappedSearchPinFontScale(1.0f))
+        assertEquals(1.0f, cappedSearchPinFontScale(0.8f))
+        assertEquals(1.3f, cappedSearchPinFontScale(1.3f))
+        assertEquals(1.3f, cappedSearchPinFontScale(2.0f))
+        assertEquals(1.0f, cappedSearchPinFontScale(Float.NaN))
+    }
+}

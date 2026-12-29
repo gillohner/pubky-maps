@@ -68,6 +68,7 @@ import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.reaches
+import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkedPlaceState
 import to.pubky.maps.offline.AreaBounds
@@ -426,6 +427,9 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         pinsUnderPage = pins.pinsUnderPage,
         onSelectSearchResult = pickSearchResult,
         alongRoutePins = pins.alongRoutePins,
+        activeFuelGrade = searchPins?.activeFuelGrade,
+        dark = input.dark,
+        satellite = detailLayers.satelliteActive,
         transitLine = {
             val departureRun = routes.departureRun
             when {
@@ -576,12 +580,25 @@ private fun SearchResultsAndCategoryLayers(
     onSelectSearchResult: (SearchResult) -> Unit,
     categoryPins: @Composable () -> Unit,
     alongRoutePins: State<AlongRoutePinsState?>,
+    activeFuelGrade: FuelGrade? = null,
+    dark: Boolean = false,
+    satellite: Boolean = false,
+    nowEpochSec: Long? = null,
 ) {
     if (alongRoutePins.value != null) return
     if (searchResults != null) {
         categoryPins()
         // They come in again each time the results come on the map from a phone's search page.
-        SearchPins(searchResults, selectedSearchResult, shownKey = pinsUnderPage, onSelect = onSelectSearchResult)
+        SearchPins(
+            searchResults,
+            selectedSearchResult,
+            shownKey = pinsUnderPage,
+            onSelect = onSelectSearchResult,
+            activeFuelGrade = activeFuelGrade,
+            dark = dark,
+            satellite = satellite,
+            nowEpochSec = nowEpochSec,
+        )
     }
 }
 
@@ -608,6 +625,10 @@ fun MapPinAndRouteOverlays(
     selectedSearchResult: SearchResult?,
     pinsUnderPage: Boolean,
     onSelectSearchResult: (SearchResult) -> Unit,
+    activeFuelGrade: FuelGrade? = null,
+    dark: Boolean = false,
+    satellite: Boolean = false,
+    nowEpochSec: Long? = null,
     transitLine: @Composable () -> Unit = {},
     locationIndicator: @Composable () -> Unit = {},
     poiAndDetailLayers: @Composable () -> Unit = {},
@@ -662,6 +683,10 @@ fun MapPinAndRouteOverlays(
         onSelectSearchResult = onSelectSearchResult,
         categoryPins = categoryPins,
         alongRoutePins = alongRoutePins,
+        activeFuelGrade = activeFuelGrade,
+        dark = dark,
+        satellite = satellite,
+        nowEpochSec = nowEpochSec,
     )
     // Active route markers sit above search, category, saved, and place pins so stop badges stay readable.
     routeStart?.let { RouteStartMark(it) }

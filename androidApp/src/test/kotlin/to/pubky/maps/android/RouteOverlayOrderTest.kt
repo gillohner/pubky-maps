@@ -21,9 +21,15 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.FUEL_PRICE_PIN_MIN_ZOOM
 import to.pubky.maps.map.LINKED_PLACE_LAYER_ID
 import to.pubky.maps.map.MapPinAndRouteOverlays
 import to.pubky.maps.map.ROUTE_ALT_CASING_LAYER_ID
@@ -38,6 +44,7 @@ import to.pubky.maps.map.RouteStopPins
 import to.pubky.maps.map.SAVED_PLACES_LAYER_ID
 import to.pubky.maps.map.SEARCH_RESULTS_LAYER_PREFIX
 import to.pubky.maps.map.SEARCH_SELECTED_LAYER_ID
+import to.pubky.maps.map.SEARCH_SELECTED_PLAIN_LAYER_ID
 import to.pubky.maps.map.SEARCH_SELECTED_RING_LAYER_ID
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -300,6 +307,123 @@ class RouteOverlayOrderTest {
                 RouteStopPins(stops = stopsState.value, firstNumber = firstNumberState.value, onSelect = {})
             }
         assertEquals(listOf("${ROUTE_STOP_LAYER_PREFIX}1", "${ROUTE_STOP_LAYER_PREFIX}2"), layers.map { it.first })
+    }
+
+    @Test
+    fun fuelSearchPricePinsLayerOrderMinZoomCollisionAndSelection() {
+        val nowEpochSec = 1_800_000_000L
+        val meta =
+            FuelCountryMeta(
+                country = "fr",
+                sourceName = "Prix des carburants",
+                sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = nowEpochSec - 3_600L,
+                sourceUpdatedAt = nowEpochSec - 7_200L,
+                stationCount = 4,
+                file = "fr.json.gz",
+                sha256 = "",
+            )
+
+        fun fuelResult(
+            id: Long,
+            name: String,
+            price: Double?,
+            ageSec: Long = 600L,
+        ): SearchResult {
+            val osm = OsmId(OsmType.Node, id)
+            val point = GeoPoint(48.8566 + id * 0.001, 2.3522)
+            val prices =
+                price?.let {
+                    FuelStationPrices(
+                        station =
+                            FuelStation(
+                                id = "st-$id",
+                                country = "fr",
+                                lat = point.lat,
+                                lon = point.lon,
+                                name = name,
+                                prices = listOf(FuelPriceEntry(FuelGrade.Diesel, it, updatedAtEpochSec = nowEpochSec - ageSec)),
+                            ),
+                        meta = meta,
+                    )
+                }
+            return SearchResult(
+                place = PlaceRef(uri = osm.url, name = name, point = point, osm = osm, source = PlaceSource.Map),
+                kind = PlaceKind.Fuel,
+                inView = true,
+                fuelPrices = prices,
+            )
+        }
+
+        val plain = fuelResult(1L, "Plain Station", price = null)
+        val stale = fuelResult(2L, "Stale Station", price = 1.499, ageSec = 200 * 3_600L)
+        val expensive = fuelResult(3L, "Expensive Station", price = 1.859)
+        val cheapest = fuelResult(4L, "Cheapest Station", price = 1.629)
+        val selected = fuelResult(5L, "Picked Station", price = 1.749)
+
+        val layers =
+            composeOrderedLayers {
+                MapPinAndRouteOverlays(
+                    routePoints = null,
+                    routeKey = null,
+                    routeDrawn = true,
+                    onRouteDrawn = {},
+                    routeStart = null,
+                    visibleStops = emptyList<RouteStop>() to 1,
+                    onSelectStop = null,
+                    markedStep = null,
+                    savedPins = emptyList(),
+                    onSelectSavedPin = {},
+                    pinnedPoint = null,
+                    grownPin = null,
+                    onGrownPinChange = {},
+                    searchResults = listOf(plain, stale, expensive, cheapest, selected),
+                    selectedSearchResult = selected,
+                    pinsUnderPage = false,
+                    onSelectSearchResult = {},
+                    activeFuelGrade = FuelGrade.Diesel,
+                    dark = false,
+                    satellite = false,
+                    nowEpochSec = nowEpochSec,
+                )
+            }
+        val order = layers.map { it.first }
+        val byId = layers.toMap()
+
+        val plainLayerId = "${SEARCH_RESULTS_LAYER_PREFIX}fuel"
+        val pricedBelowZoomId = "${SEARCH_RESULTS_LAYER_PREFIX}priced-plain-fuel"
+        val expensiveLayerId = "${SEARCH_RESULTS_LAYER_PREFIX}fuel-${expensive.place.uri}"
+        val cheapestLayerId = "${SEARCH_RESULTS_LAYER_PREFIX}fuel-${cheapest.place.uri}"
+        val staleLayerId = "${SEARCH_RESULTS_LAYER_PREFIX}fuel-${stale.place.uri}"
+
+        assertTrue("stale price must keep plain pin rather than price pill: $order", staleLayerId !in order)
+        assertTrue("plain unpriced layer missing: $order", plainLayerId in order)
+        assertTrue("priced below-zoom plain fallback missing: $order", pricedBelowZoomId in order)
+        assertTrue("expensive price layer missing: $order", expensiveLayerId in order)
+        assertTrue("cheapest price layer missing: $order", cheapestLayerId in order)
+        assertTrue("selected plain fallback missing: $order", SEARCH_SELECTED_PLAIN_LAYER_ID in order)
+        assertTrue("selected price layer missing: $order", SEARCH_SELECTED_LAYER_ID in order)
+
+        // Plain pins < price pills (expensive before cheapest) < selected pin.
+        val plainIdx = order.indexOf(plainLayerId)
+        val expensiveIdx = order.indexOf(expensiveLayerId)
+        val cheapestIdx = order.indexOf(cheapestLayerId)
+        val selectedIdx = order.indexOf(SEARCH_SELECTED_LAYER_ID)
+        assertTrue("plain pins must sit below price pills: $order", plainIdx < expensiveIdx)
+        assertTrue("expensive pill must compose before cheapest so cheapest wins collision: $order", expensiveIdx < cheapestIdx)
+        assertTrue("selected pill must compose topmost: $order", cheapestIdx < selectedIdx)
+
+        // Price pills start at zoom 13 and participate in collision (allowOverlap=false), whereas selected always shows.
+        assertEquals(FUEL_PRICE_PIN_MIN_ZOOM.toDouble(), byId.getValue(cheapestLayerId).getDouble("minzoom"), 0.01)
+        assertEquals(FUEL_PRICE_PIN_MIN_ZOOM.toDouble(), byId.getValue(pricedBelowZoomId).getDouble("maxzoom"), 0.01)
+        assertEquals(false, byId.getValue(cheapestLayerId).getJSONObject("layout").getBoolean("icon-allow-overlap"))
+        assertEquals(false, byId.getValue(cheapestLayerId).getJSONObject("layout").getBoolean("icon-ignore-placement"))
+        assertEquals(false, byId.getValue(plainLayerId).getJSONObject("layout").getBoolean("icon-allow-overlap"))
+        assertEquals(FUEL_PRICE_PIN_MIN_ZOOM.toDouble(), byId.getValue(SEARCH_SELECTED_LAYER_ID).getDouble("minzoom"), 0.01)
+        assertEquals(FUEL_PRICE_PIN_MIN_ZOOM.toDouble(), byId.getValue(SEARCH_SELECTED_PLAIN_LAYER_ID).getDouble("maxzoom"), 0.01)
+        assertEquals(true, byId.getValue(SEARCH_SELECTED_LAYER_ID).getJSONObject("layout").getBoolean("icon-allow-overlap"))
     }
 
     private fun composeOrderedLayers(
