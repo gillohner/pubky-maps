@@ -23,7 +23,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   on your homeserver under `/priv/maps/v1/posts/` when signed in with **Typed posts (experimental)**
   on and the track has a line, else on this phone), or tap again to remove it with **Undo**. A
   private track opened from **Routes**, on this phone or another one signed in to the same pubky,
-  shows as kept, so the same tap removes it instead of keeping it twice. A
+  shows as kept, so the same tap removes it instead of keeping it twice; a tap on Keep while
+  kept routes are still loading or decoding waits until they settle so it neither writes a second
+  copy nor deletes one that still looked unkept. A
   track kept privately on your homeserver stores its simplified line, up to 98 waypoint coordinates
   and names, and totals (distance, duration, climb) without keeping segment breaks, per-point
   heights or timestamps, waypoint descriptions or links, extensions, or extra waypoints past 98. A

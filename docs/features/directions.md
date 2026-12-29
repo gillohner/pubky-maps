@@ -19,7 +19,9 @@ A place page routes you to the place by car, bike, on foot or by public transpor
 - Tap the bookmark-add icon beside **Start** (TalkBack: "Keep route", or "Kept in Routes") to keep
   the found route under [You](you.md) → **Routes** (privately on your homeserver under
   `/priv/maps/v1/posts/` when signed in with **Typed posts (experimental)** on, else on this phone,
-  with its intermediate stops as GPX waypoints), or tap again to remove it with **Undo**.
+  with its intermediate stops as GPX waypoints), or tap again to remove it with **Undo**; tapping while
+  kept routes are still loading or decoding waits until they settle so it neither writes a second
+  copy nor deletes one that still looked unkept.
 - Tap **More** → **Share as GPX file** (**Share as GPX file?** asks first and offers **Cut first
   and last 200 m**) to send the route (with intermediate stops as GPX waypoints) to a watch, a bike
   computer, another map app or a message, or **Open in** to hand the route to another map app.
