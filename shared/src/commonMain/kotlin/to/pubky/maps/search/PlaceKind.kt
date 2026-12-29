@@ -243,3 +243,26 @@ internal fun overturePlaceKindOf(category: String?): PlaceKind {
         }
     }
 }
+
+/** Plain singular category fallback when an unnamed place has no brand, operator, or category tag. */
+internal fun PlaceKind.alongRouteFallbackLabel(): String =
+    when (this) {
+        PlaceKind.Food -> "Restaurant"
+        PlaceKind.Cafe -> "Café"
+        PlaceKind.Bar -> "Bar"
+        PlaceKind.Bakery -> "Bakery"
+        PlaceKind.Supermarket -> "Supermarket"
+        PlaceKind.Hotel -> "Hotel"
+        PlaceKind.Pharmacy -> "Pharmacy"
+        PlaceKind.Fuel -> "Petrol station"
+        PlaceKind.Transit -> "Transit stop"
+        PlaceKind.Culture -> "Place of interest"
+        PlaceKind.Education -> "School"
+        PlaceKind.Shop -> "Shop"
+        PlaceKind.Nature -> "Park"
+        PlaceKind.Area -> "Area"
+        PlaceKind.Street -> "Street"
+        PlaceKind.Point -> "Location"
+        PlaceKind.Event -> "Event"
+        PlaceKind.Other -> "Place"
+    }

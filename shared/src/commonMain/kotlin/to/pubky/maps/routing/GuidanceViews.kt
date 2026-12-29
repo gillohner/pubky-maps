@@ -90,6 +90,7 @@ data class GuidanceSearchUi(
     val onPickTile: (AlongRouteTile) -> Unit,
     val onSubmitQuery: (String) -> Unit,
     val onPickPlace: (AlongRoutePlace) -> Unit,
+    val onSelectPlace: (String?) -> Unit = {},
     val onVoiceSearch: (() -> Unit)? = null,
     val onToggleCheapestFuel: () -> Unit = {},
     val onFuelGradeChange: (FuelGrade) -> Unit = {},

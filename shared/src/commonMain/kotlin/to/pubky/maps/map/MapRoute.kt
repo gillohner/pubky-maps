@@ -688,7 +688,12 @@ fun MapRoute(
     fun openTapped(place: PlaceRef) {
         if (pickingArea) return
         if (guiding) {
-            if (!transitGuiding && place.point != null) guidedTappedPlace = place
+            if (!transitGuiding && place.point != null && ui.alongRouteSearchUiState.value
+                    ?.state
+                    ?.open != true
+            ) {
+                guidedTappedPlace = place
+            }
             return
         }
         openMapPlace(place)
@@ -830,6 +835,7 @@ fun MapRoute(
                     searchPins = searchPins,
                     pinsUnderPage = pinsUnderPage,
                     onClusterTarget = { clusterTarget = it },
+                    alongRouteSearch = ui.alongRouteSearchUiState,
                 ),
         )
     val mapState =

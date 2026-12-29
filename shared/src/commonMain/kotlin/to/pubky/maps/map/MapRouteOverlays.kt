@@ -93,6 +93,7 @@ import to.pubky.maps.routing.AlternativeRouteOption
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.LastRouteStore
 import to.pubky.maps.routing.RouteStatus
@@ -267,6 +268,7 @@ internal class MapStylePinState(
     val searchPins: SearchState?,
     val pinsUnderPage: Boolean,
     val onClusterTarget: (Position) -> Unit,
+    val alongRouteSearch: State<GuidanceSearchUi?> = mutableStateOf(null),
 )
 
 @Stable
@@ -548,6 +550,11 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             }
         },
     )
+    AlongRoutePins(
+        ui = pins.alongRouteSearch.value,
+        dark = input.dark,
+        satellite = detailLayers.satelliteActive,
+    )
 }
 
 /**
@@ -642,6 +649,7 @@ class MapRouteUiState(
     val savedPinJobState: MutableState<Job?>,
     val onMapRoutePickState: MutableState<((PlaceRef) -> Unit)?>,
     val guidedTappedPlaceState: MutableState<PlaceRef?>,
+    val alongRouteSearchUiState: MutableState<GuidanceSearchUi?> = mutableStateOf(null),
     val mapDataShown: MutableState<Boolean>,
     val uncoveredMapState: MutableState<Pair<String, DpRect>?>,
     val sheetAtTopState: MutableState<Boolean>,
@@ -1046,6 +1054,7 @@ internal fun MapRouteOverlaysAndScreen(
                 snackbarHostState = map.snackbarHostState,
             )
         }
+    SideEffect { ui.alongRouteSearchUiState.value = guidance?.alongRouteSearch }
     // After the place page and the map's search: its Back (close the start search) is composed last.
     val startController = session.startController
     val startSearch =
@@ -1654,6 +1663,9 @@ private fun MapRouteScreen(
                                     val at = event.position
                                     val liveSession = currentSession
                                     if (places == null || mapTapBlocked(liveSession.transitGuiding, ui.pickingArea) ||
+                                        ui.alongRouteSearchUiState.value
+                                            ?.state
+                                            ?.open == true ||
                                         at == null
                                     ) {
                                         return@onEvent ClickResult.Pass
