@@ -659,26 +659,30 @@ class WriteController(
     /**
      * Queues a private `route` post under `/priv/maps/v1/posts/` built from [draft] only when the
      * signed-in account still matches [expectedAccount], notifying [onQueued] with the optimistic
-     * [SavedRoute] (or null when refused, signed out, invalid, or not queued).
+     * [SavedRoute] (or null when refused, signed out, invalid, or not queued). [undoDelete] puts back
+     * a route the user just deleted, also with Experimental off: the switch only decides where new
+     * routes go.
      */
     fun savePrivateRoute(
         draft: PrivateRouteDraft,
         expectedAccount: String,
         routeSignature: String? = null,
         gpxHash: String? = null,
+        undoDelete: Boolean = false,
         onQueued: (SavedRoute?) -> Unit = {},
     ) = enqueue {
         var saved: SavedRoute? = null
         try {
             if (viewer != expectedAccount || currentSignedInKey() != expectedAccount) return@enqueue
-            if (!privateRoutesEnabled()) {
+            if (!undoDelete && !privateRoutesEnabled()) {
                 tell("Typed posts are switched off.")
                 return@enqueue
             }
             val built =
                 build { core, author -> if (author == expectedAccount) core.buildPrivateRoute(author, draft) else null }
                     ?: return@enqueue
-            if (!activePrivateOwner(expectedAccount)) return@enqueue
+            if (viewer != expectedAccount || currentSignedInKey() != expectedAccount) return@enqueue
+            if (!undoDelete && !privateRoutesEnabled()) return@enqueue
             val timestamp = now()
             val op = WriteOp.SavePrivateRoute("", draft, timestamp, built.path, built.uri, built.json, routeSignature, gpxHash)
             if (add(WriteTarget("", null), op)) {

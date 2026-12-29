@@ -67,7 +67,12 @@ data class SavedRoute(
     val kept: Kept = Kept.Phone,
     val pending: Boolean = false,
     val canTrimEnds: Boolean? = null,
-)
+    /** For a private route: SHA-256 of the GPX text opening it hands over, which differs from the file it was kept from. */
+    val openedGpxHash: String? = null,
+) {
+    /** True when an opened GPX file with SHA-256 [hash] is this route: the file it was kept from, or the text it opens as. */
+    fun hasGpxHash(hash: String?): Boolean = hash != null && (gpxHash == hash || openedGpxHash == hash)
+}
 
 /** Normalizes a route name by collapsing whitespace/newlines and trimming safely to [MAX_SAVED_ROUTE_NAME]. */
 fun normalizeSavedRouteName(raw: String): String {

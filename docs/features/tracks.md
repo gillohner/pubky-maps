@@ -22,6 +22,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   waypoints", or "Kept in Routes") to keep the track under [You](you.md) → **Routes** (privately
   on your homeserver under `/priv/maps/v1/posts/` when signed in with **Typed posts (experimental)**
   on and the track has a line, else on this phone), or tap again to remove it with **Undo**. A
+  private track opened from **Routes**, on this phone or another one signed in to the same pubky,
+  shows as kept, so the same tap removes it instead of keeping it twice. A
   track kept privately on your homeserver stores its simplified line, up to 98 waypoint coordinates
   and names, and totals (distance, duration, climb) without keeping segment breaks, per-point
   heights or timestamps, waypoint descriptions or links, extensions, or extra waypoints past 98. A
@@ -31,7 +33,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   waypoints as GPX file"): **Share as GPX file?** asks first and offers **Cut first and last
   200 m** (checked by default for any track with a line when long enough, disabled when too short)
   before handing the file to a friend or an app that leads you along it (OsmAnd, Komoot, a watch's
-  app).
+  app). A private route opened from **Routes** and shared uncut carries its name in the file name
+  only; the cut file has it inside too.
 
 ## How a track opens
 

@@ -82,6 +82,9 @@ Sections appear in this order:
    planned routes and tracks with a line save privately on your homeserver through the outbox and
    cache in `no_backup/private-routes.json`, rebuilding GPX from the `route` post on open, share
    and delete **Undo**; homeserver refreshes skip routes whose newest `editId` is already cached.
+   **Undo** of a deleted private route writes its `route` post again while the same pubky is signed
+   in, also when Experimental was switched off meanwhile; it never becomes a route on this phone,
+   which every account on the phone would see.
    Switching typed posts off hides homeserver routes, clears `private-routes.json` while keeping
    phone-only items, and shows `"Routes on your homeserver are hidden while Experimental is off."`
    on **You** and **Routes** when the account has private routes.

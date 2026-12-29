@@ -421,10 +421,14 @@ internal fun parseGeoUriPoint(uri: String): GeoPoint? {
     return GeoPoint(lat, lon)
 }
 
-/** Builds GPX 1.1 text from a stored [PrivateRouteRecord], optionally trimming 200 m from both ends. */
+/**
+ * Builds GPX 1.1 text from a stored [PrivateRouteRecord], optionally trimming 200 m from both ends,
+ * named after the route unless [named] is false.
+ */
 fun privateRouteToGpx(
     route: PrivateRouteRecord,
     trimEnds: Boolean = false,
+    named: Boolean = true,
 ): String? {
     val points = Polyline5.decodeOrNull(route.draft.line) ?: return null
     val middleWaypoints =
@@ -441,12 +445,18 @@ fun privateRouteToGpx(
         }
     val trimmed = trimPlannedRouteForShare(points, waypoints, trimEnds) ?: return null
     return GpxWriter.multiSegmentTrack(
-        name = route.draft.name,
+        name = route.draft.name.takeIf { named },
         lines = trimmed.lines,
         copyright = if (route.draft.recorded == true) null else GpxWriter.OpenStreetMap,
         waypoints = trimmed.waypoints,
     )
 }
+
+/**
+ * The GPX text opening [route] on the map hands over: without a name (the title goes beside it), so
+ * a rename keeps its hash and a track opened before the rename still matches the route.
+ */
+fun privateRouteOpenedGpx(route: PrivateRouteRecord): String? = privateRouteToGpx(route, trimEnds = false, named = false)
 
 /** Builds a [SharedFile] for sharing [route] as GPX, optionally trimming 200 m from both ends. */
 fun privateRouteShareFile(
@@ -469,7 +479,13 @@ data class DecodedPrivateGeometry(
     val previewWaypoints: List<GeoPoint>,
     val waypointsCount: Int,
     val canTrimEnds: Boolean,
-)
+    val recorded: Boolean?,
+    /** SHA-256 of [privateRouteOpenedGpx]'s text, null before decoding. */
+    val openedGpxHash: String?,
+) {
+    /** True when this geometry was decoded from [draft]'s line, waypoints and kind, so its opened GPX hash still holds. */
+    fun isFor(draft: PrivateRouteDraft): Boolean = line == draft.line && waypoints == draft.waypoints && recorded == draft.recorded
+}
 
 /** Decodes [route]'s polyline and computes preview points and 200 m end-trim eligibility. */
 fun decodePrivateGeometry(route: PrivateRouteRecord): DecodedPrivateGeometry {
@@ -490,12 +506,23 @@ fun decodePrivateGeometry(route: PrivateRouteRecord): DecodedPrivateGeometry {
         previewWaypoints = wpPoints,
         waypointsCount = middleWaypoints.size,
         canTrimEnds = canTrimGpxEnds(if (decoded.size >= 2) listOf(decoded) else emptyList()),
+        recorded = route.draft.recorded,
+        openedGpxHash = privateRouteOpenedGpx(route)?.let(::gpxSha256),
     )
 }
 
 /** Geometry of [route] before it is decoded: no preview and no cut, so no polyline is decoded on the caller's thread. */
 fun undecodedPrivateGeometry(route: PrivateRouteRecord): DecodedPrivateGeometry =
-    DecodedPrivateGeometry(route.draft.line, route.draft.waypoints, emptyList(), emptyList(), 0, false)
+    DecodedPrivateGeometry(
+        route.draft.line,
+        route.draft.waypoints,
+        emptyList(),
+        emptyList(),
+        0,
+        false,
+        route.draft.recorded,
+        null,
+    )
 
 /** Converts a [PrivateRouteRecord] (plus [pending] outbox status and its [decoded] geometry) to a [SavedRoute] row. */
 fun privateRouteToSavedRoute(
@@ -518,6 +545,7 @@ fun privateRouteToSavedRoute(
         previewWaypoints = decoded.previewWaypoints,
         savedAt = route.createdAtMs,
         gpxHash = route.gpxHash,
+        openedGpxHash = decoded.openedGpxHash,
         routeSignature = route.routeSignature,
         uri = route.uri,
         kept = Kept.Private,
