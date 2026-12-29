@@ -1807,6 +1807,7 @@ private fun rememberLayerStatusPresentation(
             minZoom = RegionMapFiles.TRANSIT_MIN_ZOOM.toDouble(),
             layerPrefix = TRANSIT_VECTOR_PREFIX,
             targetState = ui.transitVectorDrawnState,
+            wholeMinZoom = true,
         )
     }
 
@@ -2041,12 +2042,36 @@ internal sealed interface RenderedWatchCamera {
     ) : RenderedWatchCamera
 }
 
+internal fun renderedWatchCamera(
+    zoom: Double,
+    isCameraMoving: Boolean,
+    boundsKey: Any?,
+    minZoom: Double,
+    wholeMinZoom: Boolean = false,
+): RenderedWatchCamera {
+    val reached = if (wholeMinZoom) reachesSourceMinZoom(zoom, minZoom) else zoom reaches minZoom
+    return when {
+        !reached -> {
+            RenderedWatchCamera.TooFarOut
+        }
+
+        isCameraMoving -> {
+            RenderedWatchCamera.Moving
+        }
+
+        else -> {
+            RenderedWatchCamera.Rest(zoom = zoom, boundsKey = boundsKey)
+        }
+    }
+}
+
 private suspend fun observeRenderedLayerDrawn(
     mapState: MapState,
     active: Boolean,
     minZoom: Double,
     layerPrefix: String,
     targetState: MutableState<Boolean?>,
+    wholeMinZoom: Boolean = false,
 ) {
     observeRenderedLayerDrawn(
         events =
@@ -2059,24 +2084,14 @@ private suspend fun observeRenderedLayerDrawn(
             },
         active = active,
         cameraState = {
-            val z = mapState.cameraPosition.zoom
-            when {
-                !(z reaches minZoom) -> {
-                    RenderedWatchCamera.TooFarOut
-                }
-
-                mapState.isCameraMoving -> {
-                    RenderedWatchCamera.Moving
-                }
-
-                else -> {
-                    val b = mapState.viewport?.visibleBounds
-                    RenderedWatchCamera.Rest(
-                        zoom = z,
-                        boundsKey = b?.let { "${it.west},${it.south},${it.east},${it.north}" },
-                    )
-                }
-            }
+            val b = mapState.viewport?.visibleBounds
+            renderedWatchCamera(
+                zoom = mapState.cameraPosition.zoom,
+                isCameraMoving = mapState.isCameraMoving,
+                boundsKey = b?.let { "${it.west},${it.south},${it.east},${it.north}" },
+                minZoom = minZoom,
+                wholeMinZoom = wholeMinZoom,
+            )
         },
         hasStyleLayer = { hasStyleLayer(mapState, layerPrefix) },
         queryDrawn = { mapState.hasRenderedLayerFeatures(layerPrefix) },
