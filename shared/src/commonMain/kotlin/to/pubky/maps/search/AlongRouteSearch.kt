@@ -27,6 +27,7 @@ import to.pubky.maps.fuel.matchFuelStations
 import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
+import to.pubky.maps.map.shortestLongitudeArc
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.ChargerStatusLookup
@@ -44,8 +45,11 @@ import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.cumulativeMeters
 import to.pubky.maps.routing.distanceToSegmentMeters
+import to.pubky.maps.routing.interpolateGeoPoint
 import to.pubky.maps.routing.metersBetween
 import to.pubky.maps.routing.routeProgress
+import to.pubky.maps.routing.shortestLonDelta
+import to.pubky.maps.routing.wrapLongitude
 import to.pubky.maps.ui.AppIcons
 import kotlin.math.PI
 import kotlin.math.cos
@@ -409,17 +413,20 @@ class AlongRouteController(
         if (ahead.isEmpty()) return
         val startHeading = routeStartHeading(route, progress)
         val priorState = _state.value
-        val preservedCheapest = preserveFuelFilter && priorState.sortByCheapest
-        val preservedGrade = if (preserveFuelFilter) priorState.activeFuelGrade else null
+        val sameSearch = priorState.open && priorState.activeTile == tile && priorState.query == query
+        val preservedCheapest = preserveFuelFilter && sameSearch && priorState.sortByCheapest
+        val preservedGrade = if (preserveFuelFilter && sameSearch) priorState.activeFuelGrade else null
         val bands = corridorBands(ahead)
-        val box = corridorBox(ahead, CORRIDOR_RADIUS_METERS)
         val centre = ahead.first()
-        val halfDiag =
-            maxOf(
-                distanceMeters(centre, GeoPoint(box.north, box.east)),
-                CORRIDOR_RADIUS_METERS,
+        val bounds = corridorBounds(ahead, centre, CORRIDOR_RADIUS_METERS)
+        val box = bounds.box
+        val area =
+            SearchArea(
+                centre = centre,
+                zoom = 13.0,
+                halfDiagonalMeters = bounds.halfDiagonalMeters,
+                view = if (bounds.spansAntimeridian) null else box,
             )
-        val area = SearchArea(centre = centre, zoom = 13.0, halfDiagonalMeters = halfDiag, view = box)
         job?.cancel()
         detourJob?.cancel()
         detourJob = null
@@ -472,7 +479,7 @@ class AlongRouteController(
                                         centre,
                                     )
                                 }
-                            val pin = async { sources.placeSearch.pinakes(query, area, viewer, within = box) }
+                            val pin = async { sources.placeSearch.pinakes(query, area, viewer, within = area.view) }
                             val off = async { sources.offline?.searchCategoryByRules(category, area) }
                             FetchedCorridor(
                                 photon = null,
@@ -481,8 +488,8 @@ class AlongRouteController(
                                 offline = off.await(),
                             )
                         } else {
-                            val pho = async { sources.placeSearch.photon(query, area, within = box) }
-                            val pin = async { sources.placeSearch.pinakes(query, area, viewer, within = box) }
+                            val pho = async { sources.placeSearch.photon(query, area, within = area.view) }
+                            val pin = async { sources.placeSearch.pinakes(query, area, viewer, within = area.view) }
                             val off =
                                 async {
                                     try {
@@ -694,8 +701,10 @@ internal fun routeStartHeading(
     val a = pts[seg]
     val b = pts[seg + 1]
     if (metersBetween(a, b) > 0.0) return a to b
-    val next = pts.drop(seg + 1).firstOrNull { metersBetween(a, it) > 0.0 } ?: return null
-    return a to next
+    val next = pts.drop(seg + 1).firstOrNull { metersBetween(a, it) > 0.0 }
+    if (next != null) return a to next
+    val prev = pts.take(seg).lastOrNull { metersBetween(it, a) > 0.0 } ?: return null
+    return prev to a
 }
 
 /**
@@ -719,23 +728,7 @@ internal fun routePointsAhead(
             val segEnd = pts[seg + 1]
             val start =
                 if (position != null) {
-                    val t = distanceToSegmentMeters(position, segStart, segEnd).second
-                    when {
-                        t <= 0.0 -> {
-                            segStart
-                        }
-
-                        t >= 1.0 -> {
-                            segEnd
-                        }
-
-                        else -> {
-                            GeoPoint(
-                                segStart.lat + t * (segEnd.lat - segStart.lat),
-                                segStart.lon + t * (segEnd.lon - segStart.lon),
-                            )
-                        }
-                    }
+                    interpolateGeoPoint(segStart, segEnd, distanceToSegmentMeters(position, segStart, segEnd).second)
                 } else {
                     segStart
                 }
@@ -751,8 +744,7 @@ internal fun routePointsAhead(
         val next = pts[i]
         val seg = metersBetween(prev, next)
         if (acc + seg > maxMeters && out.size >= 1) {
-            val fraction = ((maxMeters - acc) / seg).coerceIn(0.0, 1.0)
-            out += GeoPoint(prev.lat + fraction * (next.lat - prev.lat), prev.lon + fraction * (next.lon - prev.lon))
+            out += interpolateGeoPoint(prev, next, (maxMeters - acc) / seg)
             break
         }
         out += next
@@ -779,34 +771,63 @@ internal fun samplePolyline(
         while (seg < along.size - 2 && along[seg + 1] < target) seg++
         val segLen = along[seg + 1] - along[seg]
         val t = if (segLen <= 0.0) 0.0 else ((target - along[seg]) / segLen).coerceIn(0.0, 1.0)
-        val a = points[seg]
-        val b = points[seg + 1]
-        out += GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+        out += interpolateGeoPoint(points[seg], points[seg + 1], t)
     }
     out += points.last()
     return out
+}
+
+private data class CorridorBounds(
+    val box: GeoBox,
+    val spansAntimeridian: Boolean,
+    val halfDiagonalMeters: Double,
+)
+
+private fun corridorBounds(
+    points: List<GeoPoint>,
+    centre: GeoPoint,
+    bufferMeters: Double = CORRIDOR_RADIUS_METERS,
+): CorridorBounds {
+    val minLat = points.minOf { it.lat }
+    val maxLat = points.maxOf { it.lat }
+    val midLat = (minLat + maxLat) / 2.0
+    val dLat = bufferMeters / METERS_PER_DEGREE_LAT
+    val cosLat = cos(midLat * PI / 180.0).coerceAtLeast(0.2)
+    val dLon = bufferMeters / (METERS_PER_DEGREE_LAT * cosLat)
+    val south = (minLat - dLat).coerceAtLeast(-89.9)
+    val north = (maxLat + dLat).coerceAtMost(89.9)
+    val (arcWest, arcEast) = shortestLongitudeArc(points)
+    val rawWest = arcWest - dLon
+    val rawEast = arcEast + dLon
+    val spansAntimeridian = rawWest < -180.0 || rawEast > 180.0
+    val box =
+        if (spansAntimeridian) {
+            GeoBox(west = -180.0, south = south, east = 180.0, north = north)
+        } else {
+            GeoBox(west = rawWest, south = south, east = rawEast, north = north)
+        }
+    val halfDiag =
+        if (rawEast - rawWest < 180.0) {
+            val westLon = wrapLongitude(rawWest)
+            val eastLon = wrapLongitude(rawEast)
+            maxOf(
+                distanceMeters(centre, GeoPoint(south, westLon)),
+                distanceMeters(centre, GeoPoint(south, eastLon)),
+                distanceMeters(centre, GeoPoint(north, westLon)),
+                distanceMeters(centre, GeoPoint(north, eastLon)),
+                bufferMeters,
+            )
+        } else {
+            maxOf(points.maxOf { distanceMeters(centre, it) } + bufferMeters, bufferMeters)
+        }
+    return CorridorBounds(box = box, spansAntimeridian = spansAntimeridian, halfDiagonalMeters = halfDiag)
 }
 
 /** Bounding box enclosing [points] expanded by [bufferMeters] on every side. */
 internal fun corridorBox(
     points: List<GeoPoint>,
     bufferMeters: Double = CORRIDOR_RADIUS_METERS,
-): GeoBox {
-    val minLat = points.minOf { it.lat }
-    val maxLat = points.maxOf { it.lat }
-    val minLon = points.minOf { it.lon }
-    val maxLon = points.maxOf { it.lon }
-    val midLat = (minLat + maxLat) / 2.0
-    val dLat = bufferMeters / METERS_PER_DEGREE_LAT
-    val cosLat = cos(midLat * PI / 180.0).coerceAtLeast(0.2)
-    val dLon = bufferMeters / (METERS_PER_DEGREE_LAT * cosLat)
-    return GeoBox(
-        west = (minLon - dLon).coerceAtLeast(-180.0),
-        south = (minLat - dLat).coerceAtLeast(-89.9),
-        east = (maxLon + dLon).coerceAtMost(180.0),
-        north = (maxLat + dLat).coerceAtMost(89.9),
-    )
-}
+): GeoBox = corridorBounds(points, points.first(), bufferMeters).box
 
 /** Returns `(perpendicularMeters, alongMeters)` from [point] to the closest point on [polyline]. */
 internal fun distanceToPolylineMeters(
@@ -890,9 +911,7 @@ private fun pointAtDistance(
     while (i < along.size - 2 && along[i + 1] < targetMeters) i++
     val seg = along[i + 1] - along[i]
     val t = if (seg <= 0.0) 0.0 else ((targetMeters - along[i]) / seg).coerceIn(0.0, 1.0)
-    val a = points[i]
-    val b = points[i + 1]
-    return GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+    return interpolateGeoPoint(points[i], points[i + 1], t)
 }
 
 /** Groups perpendicular detours into steps where places within [DETOUR_STEP_METERS] rank equally. */
@@ -1089,11 +1108,11 @@ internal fun isBehindPolylineStart(
             origin to next
         }
     val scaleLon = cos(origin.lat * PI / 180.0) * METERS_PER_DEGREE_LAT
-    val dxDir = (dirEnd.lon - dirStart.lon) * scaleLon
+    val dxDir = shortestLonDelta(dirStart.lon, dirEnd.lon) * scaleLon
     val dyDir = (dirEnd.lat - dirStart.lat) * METERS_PER_DEGREE_LAT
     val dirLen = hypot(dxDir, dyDir)
     if (dirLen <= 0.0) return false
-    val dxPt = (point.lon - origin.lon) * scaleLon
+    val dxPt = shortestLonDelta(origin.lon, point.lon) * scaleLon
     val dyPt = (point.lat - origin.lat) * METERS_PER_DEGREE_LAT
     val forwardMeters = (dxPt * dxDir + dyPt * dyDir) / dirLen
     return forwardMeters < -BEHIND_START_TOLERANCE_METERS

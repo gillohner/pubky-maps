@@ -213,6 +213,21 @@ private fun bearingAhead(
     return (atan2(x, y) * 180 / PI + 360) % 360
 }
 
+/** Interpolates between [a] and [b] at fraction [t] in `[0, 1]`, wrapping longitude across the antimeridian. */
+internal fun interpolateGeoPoint(
+    a: GeoPoint,
+    b: GeoPoint,
+    t: Double,
+): GeoPoint {
+    val clamped = t.coerceIn(0.0, 1.0)
+    if (clamped == 0.0) return a
+    if (clamped == 1.0) return b
+    return GeoPoint(
+        (a.lat + clamped * (b.lat - a.lat)).coerceIn(-90.0, 90.0),
+        wrapLongitude(a.lon + clamped * shortestLonDelta(a.lon, b.lon)),
+    )
+}
+
 /** The point [at] metres along the line, on its [segment]. */
 private fun pointAt(
     points: List<GeoPoint>,
@@ -224,7 +239,7 @@ private fun pointAt(
     val b = points[segment + 1]
     val length = along[segment + 1] - along[segment]
     val t = if (length == 0.0) 0.0 else ((at - along[segment]) / length).coerceIn(0.0, 1.0)
-    return GeoPoint(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+    return interpolateGeoPoint(a, b, t)
 }
 
 /**

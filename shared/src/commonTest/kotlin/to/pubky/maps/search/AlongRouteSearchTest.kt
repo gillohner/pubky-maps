@@ -1390,6 +1390,7 @@ class AlongRouteSearchTest {
     /** Ten stations from the fuel file along [fuelRoute], each farther one cheaper. */
     private fun fuelCorridorController(
         scope: TestScope,
+        grades: List<FuelGrade> = listOf(FuelGrade.Diesel),
         detourSeconds: suspend (List<GeoPoint>) -> List<Double?>,
     ): AlongRouteController {
         val meta =
@@ -1410,7 +1411,7 @@ class AlongRouteSearchTest {
                     47.3710 + i * 0.004,
                     8.5402,
                     brand = "Brand $i",
-                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.900 - i * 0.02, selfServe = true)),
+                    prices = grades.map { grade -> FuelPriceEntry(grade, 1.900 - i * 0.02, selfServe = true) },
                 )
             }
         val lookup =
@@ -1535,5 +1536,220 @@ class AlongRouteSearchTest {
             controller.onVehicleChanged()
             advanceUntilIdle()
             assertEquals(2, detourRequests)
+        }
+
+    @Test
+    fun antimeridianCorridorKeepsAheadStationsAndDropsBehindAcrossDateLine() =
+        runTest {
+            val p0 = GeoPoint(-16.8000, 179.9900)
+            val p1 = GeoPoint(-16.8000, -179.9900)
+            val p2 = GeoPoint(-16.8000, -179.9600)
+            val road = Route(listOf(p0, p1, p2), seconds = 300.0, meters = 5_300.0)
+            val driver = GeoPoint(-16.8000, 179.9950)
+            val progress = routeProgress(road, driver)
+
+            val aheadShort = routePointsAhead(road, progress, driver, maxMeters = 1_500.0)
+            assertTrue(aheadShort.size >= 2)
+            assertTrue(kotlin.math.abs(aheadShort.first().lon) > 179.9, "projected start jumped: ${aheadShort.first()}")
+            assertTrue(kotlin.math.abs(aheadShort.last().lon) > 179.9, "truncated end jumped: ${aheadShort.last()}")
+
+            val sampled = samplePolyline(listOf(p0, p1), maxSamples = 3)
+            assertTrue(kotlin.math.abs(sampled[1].lon) > 179.9, "samplePolyline midpoint jumped: ${sampled[1]}")
+
+            val bands = corridorBands(aheadShort)
+            assertTrue(bands.isNotEmpty())
+            assertTrue(
+                bands.all { band -> band.points.all { kotlin.math.abs(it.lon) > 179.9 } },
+                "corridor band point jumped across antimeridian: $bands",
+            )
+
+            val dir =
+                Directions(
+                    placeUri = "osm:node/180",
+                    place = p2,
+                    mode = TravelMode.Car,
+                    position = driver,
+                    status = RouteStatus.Found(road, "https://valhalla.test"),
+                    guiding = true,
+                    progress = progress,
+                )
+            val aheadCafe =
+                OfflinePlace("Taveuni Cafe", OsmId(OsmType.Node, 9501), "amenity", "cafe", "Café", GeoPoint(-16.8000, -179.9950))
+            val behindCafe =
+                OfflinePlace("Behind DateLine Cafe", OsmId(OsmType.Node, 9502), "amenity", "cafe", "Café", GeoPoint(-16.8000, 179.9910))
+            var askedArea: SearchArea? = null
+            var askedPinakesWithin: GeoBox? = GeoBox(-1.0, -1.0, 1.0, 1.0)
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> {
+                        askedArea = area
+                        askedPinakesWithin = within
+                        return SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+                    }
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(aheadCafe, behindCafe), "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    AlongRouteSearch(fakeSearch, io = StandardTestDispatcher(testScheduler)),
+                    { pts -> pts.map { 30.0 } },
+                    this,
+                )
+            controller.pickTile(AlongRouteTile.Coffee, dir)
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("Taveuni Cafe"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+            val capturedArea = assertNotNull(askedArea)
+            assertNull(capturedArea.view)
+            assertNull(askedPinakesWithin)
+            assertTrue(capturedArea.halfDiagonalMeters < 15_000.0, "halfDiagonal=${capturedArea.halfDiagonalMeters}")
+
+            // Heading on the west side (179.990 -> 179.995) with an ahead point across the date line (-179.995).
+            assertFalse(
+                isBehindPolylineStart(
+                    point = GeoPoint(-16.8000, -179.9950),
+                    polyline = listOf(GeoPoint(-16.8000, 179.9950), GeoPoint(-16.8000, -179.9900)),
+                    alongMeters = 0.0,
+                    startHeading = GeoPoint(-16.8000, 179.9900) to GeoPoint(-16.8000, 179.9950),
+                ),
+            )
+            // Normal non-crossing corridorBox stays tight.
+            val zurichBox = corridorBox(listOf(start, end))
+            assertTrue(zurichBox.west > 8.5 && zurichBox.east < 8.6, "zurichBox=$zurichBox")
+        }
+
+    @Test
+    fun routeStartHeadingFallsBackBackwardOnTrailingZeroLengthSegmentAndDropsBehindStations() =
+        runTest {
+            val p0 = GeoPoint(47.3790, 8.5400)
+            val p1 = GeoPoint(47.3800, 8.5400)
+            val duplicateTail = Route(listOf(p0, p1, p1), seconds = 60.0, meters = 111.0)
+            val progress =
+                RouteProgress(
+                    segment = 1,
+                    along = 111.0,
+                    offBy = 0.0,
+                    offRoute = false,
+                    arrived = false,
+                    nextStep = null,
+                    toNextStep = 0.0,
+                    metersLeft = 0.0,
+                    secondsLeft = 0.0,
+                    ahead = 0.0,
+                )
+            assertEquals(p0 to p1, routeStartHeading(duplicateTail, progress))
+
+            val dir =
+                Directions(
+                    placeUri = "osm:node/97",
+                    place = p1,
+                    mode = TravelMode.Car,
+                    position = p1,
+                    status = RouteStatus.Found(duplicateTail, "https://valhalla.test"),
+                    guiding = true,
+                    progress = progress,
+                )
+            val aheadCafe = OfflinePlace("Ahead End Cafe", OsmId(OsmType.Node, 9601), "amenity", "cafe", "Café", GeoPoint(47.3805, 8.5400))
+            val behindCafe =
+                OfflinePlace("Behind End Cafe", OsmId(OsmType.Node, 9602), "amenity", "cafe", "Café", GeoPoint(47.3795, 8.5400))
+            val controller =
+                AlongRouteController(
+                    AlongRouteSearch(corridorSearch(listOf(aheadCafe, behindCafe)), io = StandardTestDispatcher(testScheduler)),
+                    { pts -> pts.map { 30.0 } },
+                    this,
+                )
+            controller.pickTile(AlongRouteTile.Coffee, dir)
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("Ahead End Cafe"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+        }
+
+    @Test
+    fun preserveFuelFilterOnlyCarriesCheapestAndGradeForSameTileAndQuery() =
+        runTest {
+            val controller =
+                fuelCorridorController(
+                    this,
+                    grades = listOf(FuelGrade.Diesel, FuelGrade.Petrol95),
+                ) { pts -> pts.map { 60.0 } }
+
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections)
+            advanceUntilIdle()
+            controller.setFuelGrade(FuelGrade.Petrol95)
+            controller.toggleCheapestFuel()
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+            assertEquals(FuelGrade.Petrol95, controller.state.value.activeFuelGrade)
+
+            // Switching to another tile must not inherit Cheapest or the fuel grade.
+            controller.pickTile(AlongRouteTile.Coffee, fuelDirections, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertFalse(controller.state.value.sortByCheapest)
+            assertNull(controller.state.value.activeFuelGrade)
+
+            // Re-enable on Fuel with Petrol95, then verify switching from tile to text query resets both.
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections)
+            advanceUntilIdle()
+            controller.setFuelGrade(FuelGrade.Petrol95)
+            controller.toggleCheapestFuel()
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+            assertEquals(FuelGrade.Petrol95, controller.state.value.activeFuelGrade)
+            controller.searchText("Fuel", fuelDirections, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertFalse(controller.state.value.sortByCheapest)
+            assertEquals(FuelGrade.Diesel, controller.state.value.activeFuelGrade)
+
+            // Different text query resets, whereas the exact same text query preserves.
+            controller.searchText("petrol station", fuelDirections)
+            advanceUntilIdle()
+            controller.setFuelGrade(FuelGrade.Petrol95)
+            controller.toggleCheapestFuel()
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+            assertEquals(FuelGrade.Petrol95, controller.state.value.activeFuelGrade)
+            controller.searchText("petrol station", fuelDirections, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+            assertEquals(FuelGrade.Petrol95, controller.state.value.activeFuelGrade)
+            controller.searchText("gas station", fuelDirections, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertFalse(controller.state.value.sortByCheapest)
+            assertEquals(FuelGrade.Diesel, controller.state.value.activeFuelGrade)
+
+            // Backing out to tiles clears the active search, so preserveFuelFilter no longer applies.
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections)
+            advanceUntilIdle()
+            controller.toggleCheapestFuel()
+            advanceUntilIdle()
+            controller.backToTiles()
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertFalse(controller.state.value.sortByCheapest)
         }
 }
