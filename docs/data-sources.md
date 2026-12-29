@@ -96,15 +96,19 @@ The app uses only public sources that need no key. Each one is credited where it
   temperature per 0.1° grid cell while the Foraging layer is on, credited in Map data and on the
   forecast sheet.
 - Fuel prices: whole-country open official feeds built into gzipped JSON per country (`fr`, `es`,
-  `it`, `at`, `pt`, `si`, `hr`) and credited on each station's place page:
+  `it`, `at`, `pt`, `si`, `hr`, `dk`) and credited on each station's place page:
   France [data.economie.gouv.fr / Prix des carburants](https://www.prix-carburants.gouv.fr/)
   (Etalab Licence Ouverte 2.0), Spain
   [Ministerio para la Transición Ecológica / Geoportal Gasolineras](https://geoportalgasolineras.es/),
   Italy [MIMIT Osservaprezzi Carburanti](https://carburanti.mise.gov.it/) (IODL 2.0), Austria
   [E-Control Spritpreisrechner](https://www.e-control.at/), Portugal
   [DGEG Preços dos Combustíveis](https://precoscombustiveis.dgeg.gov.pt/), Slovenia
-  [goriva.si / Ministry of the Economy](https://goriva.si/), and Croatia
-  [mzoe-gor.hr](https://mzoe-gor.hr/).
+  [goriva.si / Ministry of the Economy](https://goriva.si/), Croatia
+  [mzoe-gor.hr](https://mzoe-gor.hr/), and Denmark
+  [OK](https://mobility-prices.ok.dk/api/v1/fuel-prices),
+  [Shell](https://shellpumpepriser.geoapp.me/v1/prices) and
+  [Q8/F24](https://beta.q8.dk/Station/GetStationPrices?page=1&pageSize=2000) under
+  [BEK 1351/2025](https://www.retsinformation.dk/eli/lta/2025/1351).
 - Live EV charger status (Netherlands): [NDW Open Data](https://opendata.ndw.nu) (CC0 1.0),
   credited on the live availability section and in the place page's Map data credit.
 - Icons: [Material icons](https://github.com/google/material-design-icons) (Apache-2.0).

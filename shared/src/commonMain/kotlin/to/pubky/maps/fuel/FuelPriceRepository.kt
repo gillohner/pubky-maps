@@ -60,7 +60,7 @@ sealed interface FuelFileFetch {
 
 /** Lookup surface used by Search, AlongRouteSearch, and PlacePageController. */
 interface FuelPriceLookup {
-    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`) touching [area]. */
+    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`) touching [area]. */
     suspend fun countriesForArea(area: SearchArea): List<String>
 
     /** Supported country codes touching [points]. */

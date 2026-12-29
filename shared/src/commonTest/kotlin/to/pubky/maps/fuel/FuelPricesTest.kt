@@ -148,6 +148,9 @@ class FuelPricesTest {
         assertEquals("€1.649/L", formatEuroPrice(1.649, "L", includeLiterUnit = true))
         assertEquals("€1.649", formatEuroPrice(1.649, "L", includeLiterUnit = false))
         assertEquals("€1.420/kg", formatEuroPrice(1.42, "kg", includeLiterUnit = false))
+        assertEquals("13.49 kr/L", formatFuelPrice(13.49, "L", includeLiterUnit = true, currency = "DKK"))
+        assertEquals("13.49 kr", formatFuelPrice(13.49, "L", includeLiterUnit = false, currency = "DKK"))
+        assertEquals("12.50 kr/kg", formatFuelPrice(12.5, "kg", includeLiterUnit = false, currency = "DKK"))
 
         val now = 1_798_326_000L
         val utc = TimeZone.UTC
@@ -2665,6 +2668,133 @@ class FuelPricesTest {
             )
             assertNull(failingPages.state.value?.fuelPrices)
         }
+
+    @Test
+    fun parsesDkkPricesAboveTenWhileEnforcingEurCapAndMatchesDanishStations() {
+        val dkJson =
+            """
+            {
+              "country": "dk",
+              "fetchedAt": 1798551590,
+              "stations": [
+                {
+                  "id": "ok:1034",
+                  "lat": 55.29592,
+                  "lon": 9.42464,
+                  "brand": "OK",
+                  "prices": [
+                    {"grade": "petrol95", "price": 13.49},
+                    {"grade": "diesel", "price": 14.49},
+                    {"grade": "hvo", "price": 31.39},
+                    {"grade": "petrol100", "price": 105.0}
+                  ]
+                },
+                {
+                  "id": "q8:8001",
+                  "lat": 55.29700,
+                  "lon": 9.42464,
+                  "brand": "F24",
+                  "prices": [{"grade": "e10", "price": 13.49}]
+                }
+              ]
+            }
+            """.trimIndent()
+        val dkStations = parseFuelCountryJson(dkJson, expectedCountry = "dk")
+        assertEquals(2, dkStations.size)
+        assertEquals(
+            listOf(FuelGrade.Petrol95, FuelGrade.Diesel, FuelGrade.Hvo),
+            dkStations[0].prices.map { it.grade },
+        )
+        assertEquals("DKK", dkStations[0].prices[0].currency)
+        assertEquals("13.49 kr/L", dkStations[0].prices[0].formattedPrice(includeLiterUnit = true))
+        assertEquals("13.49 kr", dkStations[0].prices[0].formattedPrice(includeLiterUnit = false))
+
+        // EUR feeds must still drop prices above 10.0 EUR/L.
+        val frTooHighJson =
+            """
+            {
+              "country": "fr",
+              "fetchedAt": 1798551590,
+              "stations": [
+                {"id": "1", "lat": 48.85, "lon": 2.35, "prices": [{"grade": "diesel", "price": 13.49}]}
+              ]
+            }
+            """.trimIndent()
+        assertTrue(parseFuelCountryJson(frTooHighJson, expectedCountry = "fr").isEmpty())
+
+        // Old manifests without currency field still default to EUR cleanly.
+        val legacyManifest =
+            parseFuelManifest(
+                """
+                {
+                  "version": 1,
+                  "builtAt": 1,
+                  "countries": [
+                    {
+                      "country": "fr",
+                      "sourceName": "FR",
+                      "sourceUrl": "https://prix.example",
+                      "rhythmHours": 24,
+                      "priceRhythmHours": 168,
+                      "fetchedAt": 1,
+                      "file": "fr.json.gz"
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            )
+        assertEquals("EUR", legacyManifest.countries.single().currency)
+
+        // Brand matching works for OK, F24, and Danish characters (ø -> o).
+        assertEquals("soborg", normalizeFuelBrand("Søborg"))
+        val dkMeta =
+            FuelCountryMeta(
+                country = "dk",
+                sourceName = "OK, Shell & Q8/F24 (BEK 1351/2025)",
+                sourceUrl = "https://www.retsinformation.dk/eli/lta/2025/1351",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = 1_798_551_590L,
+                file = "dk.json.gz",
+                currency = "DKK",
+            )
+        val extraDanishStation =
+            FuelStation(
+                id = "dk:soborg-1",
+                country = "dk",
+                lat = 55.74600,
+                lon = 12.48600,
+                brand = "Søborg",
+                prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 14.39, currency = "DKK")),
+            )
+        val loaded = mapOf("dk" to LoadedFuelCountry(dkMeta, dkStations + extraDanishStation))
+        val osmOk =
+            OsmFuelCandidate(
+                key = "https://www.openstreetmap.org/node/1",
+                point = GeoPoint(55.29595, 9.42465),
+                name = "OK Søborg",
+            )
+        val osmF24 =
+            OsmFuelCandidate(
+                key = "https://www.openstreetmap.org/node/2",
+                point = GeoPoint(55.29705, 9.42465),
+                name = "F24 Tank",
+            )
+        val osmSoborg =
+            OsmFuelCandidate(
+                key = "https://www.openstreetmap.org/node/3",
+                point = GeoPoint(55.74680, 12.48600), // ~89 m north, relies on brand match ("Søborg" vs "Soborg")
+                brand = "Soborg",
+            )
+        val match = matchFuelStations(listOf(osmOk, osmF24, osmSoborg), loaded)
+        assertEquals("ok:1034", match.matchedByOsmKey[osmOk.key]?.station?.id)
+        assertEquals("q8:8001", match.matchedByOsmKey[osmF24.key]?.station?.id)
+        assertEquals("dk:soborg-1", match.matchedByOsmKey[osmSoborg.key]?.station?.id)
+        assertEquals(
+            "Diesel 14.49 kr · Petrol 95 13.49 kr",
+            fuelSummaryText(match.matchedByOsmKey.getValue(osmOk.key), FuelGrade.Diesel, 1_798_551_600L),
+        )
+    }
 
     private class ShaCheckingFakeDiskCache : FuelPriceDiskCache {
         private var manifestJson: String? = null

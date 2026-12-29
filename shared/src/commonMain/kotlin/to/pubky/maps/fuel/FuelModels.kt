@@ -21,18 +21,27 @@ import kotlin.math.roundToLong
 import kotlin.time.Instant
 
 /** Supported keyless European countries whose fuel-price feeds are built into per-country files. */
-val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr")
+val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk")
 
-/** Minimum plausible fuel price in EUR/unit (drops 0.001 placeholders such as goriva.si). */
+/** Minimum plausible fuel price in the country's currency/unit (drops 0.001 placeholders such as goriva.si). */
 internal const val MIN_PLAUSIBLE_FUEL_PRICE = 0.05
 
 /** Maximum plausible fuel price in EUR/unit. */
 internal const val MAX_PLAUSIBLE_FUEL_PRICE = 10.0
 
+/** Maximum plausible fuel price in DKK/unit. */
+internal const val MAX_PLAUSIBLE_DKK_FUEL_PRICE = 100.0
+
+/** Returns the default ISO 4217 currency code for a supported fuel-price [country]. */
+fun defaultCurrencyForCountry(country: String): String = if (country.equals("dk", ignoreCase = true)) "DKK" else "EUR"
+
+internal fun maxPlausibleFuelPrice(currency: String): Double =
+    if (currency.equals("DKK", ignoreCase = true)) MAX_PLAUSIBLE_DKK_FUEL_PRICE else MAX_PLAUSIBLE_FUEL_PRICE
+
 /** Upper timestamp bound (9999-12-31T23:59:59Z) accepted from wire fuel prices. */
 internal const val MAX_FUEL_EPOCH_SEC = 253_402_300_799L
 
-/** Canonical fuel grade across the seven national fuel-price feeds. */
+/** Canonical fuel grade across the national fuel-price feeds. */
 enum class FuelGrade(
     val key: String,
     val label: String,
@@ -68,6 +77,7 @@ data class FuelPriceEntry(
     val updatedAtEpochSec: Long? = null,
     val selfServe: Boolean? = null,
     val unit: String = grade.defaultUnit,
+    val currency: String = "EUR",
 ) {
     /** True when the feed or this individual price is older than [meta]'s reporting rhythm. */
     fun isOld(
@@ -82,8 +92,8 @@ data class FuelPriceEntry(
         return nowEpochSec - priceAt > meta.priceRhythmHours.coerceAtLeast(0) * 3600L
     }
 
-    /** Formats the price for a search row (`€1.649`) or place page (`€1.649/L`). */
-    fun formattedPrice(includeLiterUnit: Boolean = true): String = formatEuroPrice(price, unit, includeLiterUnit)
+    /** Formats the price for a search row (`€1.649` / `13.49 kr`) or place page (`€1.649/L` / `13.49 kr/L`). */
+    fun formattedPrice(includeLiterUnit: Boolean = true): String = formatFuelPrice(price, unit, includeLiterUnit, currency)
 
     /** Label including self-service vs served distinction when the source reports both. */
     fun gradeLabel(): String =
@@ -166,6 +176,7 @@ data class FuelCountryMeta(
     val file: String,
     val sha256: String = "",
     val sizeBytes: Long = 0L,
+    val currency: String = "EUR",
 )
 
 /** Top-level index `fuel-manifest.json`. */
@@ -334,6 +345,7 @@ data class FuelStationPrices(
 @Serializable
 private data class WireFuelCountry(
     val country: String,
+    val currency: String? = null,
     val fetchedAt: Long = 0L,
     val sourceUpdatedAt: Long? = null,
     val stations: List<WireFuelStation> = emptyList(),
@@ -393,19 +405,26 @@ fun parseFuelCountryJson(
     val payload = FuelJson.decodeFromString<WireFuelCountry>(json)
     val country = payload.country.lowercase()
     if (expectedCountry != null && country != expectedCountry.lowercase()) return emptyList()
+    val currency =
+        payload.currency
+            ?.trim()
+            ?.uppercase()
+            ?.takeIf { it.isNotEmpty() } ?: defaultCurrencyForCountry(country)
+    val maxPrice = maxPlausibleFuelPrice(currency)
     return payload.stations.mapNotNull { st ->
         if (st.id.isBlank()) return@mapNotNull null
         if (st.lat !in -90.0..90.0 || st.lon !in -180.0..180.0) return@mapNotNull null
         val prices =
             st.prices.mapNotNull { p ->
                 val grade = FuelGrade.fromKey(p.grade) ?: return@mapNotNull null
-                if (p.price !in MIN_PLAUSIBLE_FUEL_PRICE..MAX_PLAUSIBLE_FUEL_PRICE) return@mapNotNull null
+                if (p.price !in MIN_PLAUSIBLE_FUEL_PRICE..maxPrice) return@mapNotNull null
                 FuelPriceEntry(
                     grade = grade,
                     price = p.price,
                     updatedAtEpochSec = p.at?.takeIf { it in 0L..MAX_FUEL_EPOCH_SEC },
                     selfServe = p.selfServe,
                     unit = p.unit.ifBlank { grade.defaultUnit },
+                    currency = currency,
                 )
             }
         if (prices.isEmpty()) return@mapNotNull null
@@ -422,18 +441,32 @@ fun parseFuelCountryJson(
     }
 }
 
+/** Formats a fuel price in [currency] (`EUR` 3 decimals with `€`, `DKK` 2 decimals with `kr`). */
+fun formatFuelPrice(
+    price: Double,
+    unit: String = "L",
+    includeLiterUnit: Boolean = true,
+    currency: String = "EUR",
+): String {
+    val suffix = if (unit == "L" && !includeLiterUnit) "" else "/$unit"
+    if (currency.equals("DKK", ignoreCase = true)) {
+        val ore = (price * 100.0).roundToLong().coerceAtLeast(0L)
+        val whole = ore / 100L
+        val frac = (ore % 100L).toString().padStart(2, '0')
+        return "$whole.$frac kr$suffix"
+    }
+    val millis = (price * 1000.0).roundToLong().coerceAtLeast(0L)
+    val whole = millis / 1000L
+    val frac = (millis % 1000L).toString().padStart(3, '0')
+    return "€$whole.$frac$suffix"
+}
+
 /** Formats a fuel price in euros with 3 decimal places without JVM-only formatters. */
 fun formatEuroPrice(
     price: Double,
     unit: String = "L",
     includeLiterUnit: Boolean = true,
-): String {
-    val millis = (price * 1000.0).roundToLong().coerceAtLeast(0L)
-    val whole = millis / 1000L
-    val frac = (millis % 1000L).toString().padStart(3, '0')
-    val suffix = if (unit == "L" && !includeLiterUnit) "" else "/$unit"
-    return "€$whole.$frac$suffix"
-}
+): String = formatFuelPrice(price, unit, includeLiterUnit, currency = "EUR")
 
 /** Formats a price timestamp in the station's local time zone (`"Today 08:00"`, `"Yesterday 19:30"`, or `"22 Oct, 09:08"`). */
 fun formatFuelTimestamp(

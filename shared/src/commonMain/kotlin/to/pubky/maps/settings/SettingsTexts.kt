@@ -154,7 +154,7 @@ internal val Service.description: String
             }
 
             Service.FuelPrices -> {
-                "Per-country fuel price feeds for France, Spain, Italy, Austria, Portugal, Slovenia and Croatia. " +
+                "Per-country fuel price feeds for Denmark, France, Spain, Italy, Austria, Portugal, Slovenia and Croatia. " +
                     "The phone downloads whole-country files and never sends your position. Off in Offline mode."
             }
 

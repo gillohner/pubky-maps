@@ -344,8 +344,9 @@ planning fades out under them; when it ends they slide out again and route plann
   detour distance (places within 300 m rank equally, then nearest ahead) and show how far ahead
   (`1.2 km ahead`) and off route they sit immediately, before the routing server adds extra minutes
   (`+4 min`, ordered by minutes then distance ahead) within its 1 request per second limit. For
-  **Fuel** in supported European countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`), official
-  prices attach inline with a **Cheapest** chip and grade dropdown that re-rank corridor stations
+  **Fuel** in supported European countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`),
+  official prices attach inline with a **Cheapest** chip and grade dropdown that re-rank corridor
+  stations
   locally (including unmatched feed stations inside the corridor); stations without loaded prices
   keep their OpenStreetMap details with no missing-price text.
 - While the along-route search is open, the guidance bar hides any open place card and upcoming-stop

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetches and compacts the seven keyless European fuel-price datasets into one gzipped JSON file
+"""Fetches and compacts the keyless European fuel-price datasets into one gzipped JSON file
 per country plus fuel-manifest.json for the Pubky Maps scheduled fuel-prices release.
 
 Usage:
@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import gzip
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import re
@@ -25,48 +26,66 @@ from zoneinfo import ZoneInfo
 USER_AGENT = "PubkyMaps-FuelBuilder/1.0 (+https://github.com/gillohner/pubky-maps)"
 MIN_PLAUSIBLE_PRICE = 0.05
 MAX_PLAUSIBLE_PRICE = 10.0
+MAX_PLAUSIBLE_PRICE_BY_CURRENCY = {
+    "EUR": MAX_PLAUSIBLE_PRICE,
+    "DKK": 100.0,
+}
 
 SOURCES = {
     "fr": {
         "sourceName": "Prix des carburants (data.economie.gouv.fr)",
         "sourceUrl": "https://www.prix-carburants.gouv.fr/",
+        "currency": "EUR",
         "rhythmHours": 24,
         "priceRhythmHours": 168,
     },
     "es": {
         "sourceName": "Ministerio para la Transición Ecológica",
         "sourceUrl": "https://geoportalgasolineras.es/",
+        "currency": "EUR",
         "rhythmHours": 6,
         "priceRhythmHours": 24,
     },
     "it": {
         "sourceName": "MIMIT Osservaprezzi Carburanti",
         "sourceUrl": "https://carburanti.mise.gov.it/",
+        "currency": "EUR",
         "rhythmHours": 60,
         "priceRhythmHours": 168,
     },
     "at": {
         "sourceName": "E-Control Spritpreisrechner",
         "sourceUrl": "https://www.e-control.at/spritpreisrechner",
+        "currency": "EUR",
         "rhythmHours": 12,
         "priceRhythmHours": 24,
     },
     "pt": {
         "sourceName": "DGEG Preços dos Combustíveis",
         "sourceUrl": "https://precoscombustiveis.dgeg.gov.pt/",
+        "currency": "EUR",
         "rhythmHours": 36,
         "priceRhythmHours": 168,
     },
     "si": {
         "sourceName": "goriva.si",
         "sourceUrl": "https://goriva.si/",
+        "currency": "EUR",
         "rhythmHours": 36,
         "priceRhythmHours": 48,
     },
     "hr": {
         "sourceName": "Min2Go (mzoe-gor.hr)",
         "sourceUrl": "https://mzoe-gor.hr/",
+        "currency": "EUR",
         "rhythmHours": 48,
+        "priceRhythmHours": 168,
+    },
+    "dk": {
+        "sourceName": "OK, Shell & Q8/F24 (BEK 1351/2025)",
+        "sourceUrl": "https://www.retsinformation.dk/eli/lta/2025/1351",
+        "currency": "DKK",
+        "rhythmHours": 24,
         "priceRhythmHours": 168,
     },
 }
@@ -79,6 +98,7 @@ COUNTRY_BOUNDS = {
     "pt": (32.0, 42.5, -32.0, -6.0),
     "si": (45.2, 47.0, 13.2, 16.7),
     "hr": (42.2, 46.7, 13.3, 19.6),
+    "dk": (54.4, 57.9, 7.9, 15.3),
 }
 
 
@@ -103,6 +123,34 @@ def http_get(url: str, timeout: int = 40, retries: int = 3) -> tuple[dict[str, s
     raise last_err
 
 
+def http_post_json(url: str, body: dict[str, object], timeout: int = 25, retries: int = 3) -> dict[str, object]:
+    payload = json.dumps(body).encode("utf-8")
+    last_err: Exception | None = None
+    for attempt in range(retries):
+        try:
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Content-Type": "application/json",
+                    "Accept-Encoding": "gzip",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read()
+                if resp.headers.get("Content-Encoding") == "gzip" or raw[:2] == b"\x1f\x8b":
+                    raw = gzip.decompress(raw)
+                return json.loads(raw.decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, OSError, EOFError, ValueError) as err:
+            last_err = err
+            if attempt + 1 < retries:
+                time.sleep(2 * (attempt + 1))
+    assert last_err is not None
+    raise last_err
+
+
 def decode_text(raw: bytes) -> str:
     try:
         return raw.decode("utf-8-sig")
@@ -110,7 +158,7 @@ def decode_text(raw: bytes) -> str:
         return raw.decode("latin-1", errors="replace")
 
 
-def parse_decimal(value: object) -> float | None:
+def parse_decimal(value: object, currency: str = "EUR") -> float | None:
     if value is None:
         return None
     if isinstance(value, (int, float)):
@@ -123,7 +171,8 @@ def parse_decimal(value: object) -> float | None:
             num = float(text)
         except ValueError:
             return None
-    if MIN_PLAUSIBLE_PRICE < num <= MAX_PLAUSIBLE_PRICE:
+    max_price = MAX_PLAUSIBLE_PRICE_BY_CURRENCY.get(currency.upper(), MAX_PLAUSIBLE_PRICE)
+    if MIN_PLAUSIBLE_PRICE < num <= max_price:
         return round(num, 3)
     return None
 
@@ -766,6 +815,363 @@ def fetch_hr(fetched_at: int) -> dict[str, object]:
     return parse_hr_payload(json.loads(decode_text(raw)), fetched_at, last_modified)
 
 
+def parse_iso_dt(raw: str | None) -> int | None:
+    if not raw:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp())
+    except ValueError:
+        return None
+
+
+def _norm_dk_addr(raw: str | None) -> str:
+    return re.sub(r"\s+", " ", (raw or "").strip().lower())
+
+
+def normalize_dk_ok_fuel(name: str) -> tuple[str, str] | None:
+    low = name.strip().lower()
+    if "hvo" in low:
+        return "hvo", "L"
+    if "adblue" in low:
+        return "adblue", "L"
+    if "e10" in low:
+        return "e10", "L"
+    if "blyfri 95" in low or low == "95":
+        return "petrol95", "L"
+    if "98" in low:
+        return "petrol98", "L"
+    if "100" in low:
+        return "petrol100", "L"
+    if "diesel" in low:
+        return "diesel", "L"
+    return None
+
+
+def normalize_dk_shell_fuel(fuel_type: str, octane: object, product_name: str) -> tuple[str, str] | None:
+    ft = fuel_type.strip().lower()
+    pn = product_name.strip().lower()
+    oct_s = str(octane).strip() if octane is not None else ""
+    if "diesel" in ft or "diesel" in pn:
+        if any(tok in pn for tok in ("v-power", "extra", "plus", "supreme")):
+            return "diesel_plus", "L"
+        return "diesel", "L"
+    if "benzin" in ft or "blyfri" in pn or "v-power" in pn:
+        if oct_s == "100" or "100" in pn:
+            return "petrol100", "L"
+        if oct_s == "98" or "98" in pn or "v-power" in pn:
+            return "petrol98", "L"
+        if "e10" in pn:
+            return "e10", "L"
+        if oct_s == "95" or "95" in pn:
+            return "petrol95", "L"
+    return None
+
+
+def normalize_dk_q8_fuel(product_name: str, unit: str) -> tuple[str, str] | None:
+    if unit.strip().lower() == "kwh":
+        return None
+    low = product_name.strip().lower()
+    if "hpc" in low or "ladning" in low:
+        return None
+    if "hvo" in low or "neste my" in low:
+        return "hvo", "L"
+    if "adblue" in low:
+        return "adblue", "L"
+    if "e10" in low and "95" in low:
+        return "e10", "L"
+    if "95" in low:
+        return "petrol95", "L"
+    if "98" in low:
+        return "petrol98", "L"
+    if "100" in low:
+        return "petrol100", "L"
+    if "diesel" in low:
+        if "extra" in low or "plus" in low:
+            return "diesel_plus", "L"
+        return "diesel", "L"
+    return None
+
+
+def _upsert_min_grade_price(by_grade: dict[str, dict[str, object]], grade: str, price: float, at: int | None, unit: str) -> None:
+    existing = by_grade.get(grade)
+    if existing is None or price < float(existing["price"]):  # type: ignore[arg-type]
+        by_grade[grade] = make_price(grade, price, at=at, unit=unit)
+
+
+def parse_dk_payloads(
+    ok_payload: dict[str, object],
+    shell_rows: list[dict[str, object]],
+    q8_prices_payload: dict[str, object],
+    q8_details: list[dict[str, object]] | None = None,
+    prev_q8_coords: dict[str, tuple[float, float, str]] | None = None,
+    fetched_at: int = 0,
+) -> dict[str, object]:
+    stations: list[dict[str, object]] = []
+    max_at = 0
+
+    for row in ok_payload.get("items") or []:  # type: ignore[union-attr]
+        if not isinstance(row, dict):
+            continue
+        sid = clean_text(row.get("facility_number"))
+        coord = row.get("coordinates")
+        if not sid or not isinstance(coord, dict):
+            continue
+        try:
+            lat = float(coord.get("latitude"))  # type: ignore[arg-type]
+            lon = float(coord.get("longitude"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        coords = valid_coords("dk", lat, lon)
+        if not coords:
+            continue
+        at = parse_iso_dt(clean_text(row.get("last_updated_time")))
+        if at and at > max_at:
+            max_at = at
+        by_grade: dict[str, dict[str, object]] = {}
+        for p in row.get("prices") or []:  # type: ignore[union-attr]
+            if not isinstance(p, dict):
+                continue
+            mapped = normalize_dk_ok_fuel(str(p.get("product_name") or ""))
+            if mapped is None:
+                continue
+            price = parse_decimal(p.get("price"), currency="DKK")
+            if price is None:
+                continue
+            grade, unit = mapped
+            _upsert_min_grade_price(by_grade, grade, price, at, unit)
+        if not by_grade:
+            continue
+        street_line = " ".join(p for p in [clean_text(row.get("street")), clean_text(row.get("house_number"))] if p)
+        city_line = " ".join(p for p in [clean_text(row.get("postal_code")), clean_text(row.get("city"))] if p)
+        address = ", ".join(p for p in [street_line, city_line] if p) or None
+        stations.append(make_station(f"ok:{sid}", coords[0], coords[1], "OK", None, address, list(by_grade.values())))
+
+    for row in shell_rows:
+        if not isinstance(row, dict):
+            continue
+        sid = clean_text(row.get("stationId"))
+        coord = row.get("coordinates")
+        if not sid or not isinstance(coord, dict):
+            continue
+        try:
+            lat = float(coord.get("latitude"))  # type: ignore[arg-type]
+            lon = float(coord.get("longitude"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        coords = valid_coords("dk", lat, lon)
+        if not coords:
+            continue
+        by_grade = {}
+        for p in row.get("prices") or []:  # type: ignore[union-attr]
+            if not isinstance(p, dict):
+                continue
+            cur = clean_text(p.get("currency"))
+            if cur and cur.upper() != "DKK":
+                continue
+            mapped = normalize_dk_shell_fuel(
+                str(p.get("fuelType") or ""),
+                p.get("octane"),
+                str(p.get("productName") or ""),
+            )
+            if mapped is None:
+                continue
+            price = parse_decimal(p.get("price"), currency="DKK")
+            if price is None:
+                continue
+            raw_at = clean_text(p.get("lastUpdated"))
+            at = None
+            if raw_at:
+                if raw_at.endswith("Z") or "+" in raw_at[10:]:
+                    at = parse_iso_dt(raw_at)
+                else:
+                    at = parse_local_dt(raw_at[:19], "%Y-%m-%dT%H:%M:%S", "Europe/Copenhagen")
+            if at and at > max_at:
+                max_at = at
+            grade, unit = mapped
+            _upsert_min_grade_price(by_grade, grade, price, at, unit)
+        if not by_grade:
+            continue
+        brand = clean_text(row.get("brand")) or "Shell"
+        street_line = " ".join(p for p in [clean_text(row.get("street")), clean_text(row.get("houseNumber"))] if p)
+        city_line = " ".join(p for p in [clean_text(row.get("postalCode")), clean_text(row.get("city"))] if p)
+        address = ", ".join(p for p in [street_line, city_line] if p) or None
+        stations.append(make_station(f"shell:{sid}", coords[0], coords[1], brand, None, address, list(by_grade.values())))
+
+    detail_entries: list[tuple[str, str, float, float]] = []
+    for d in q8_details or ():
+        if not isinstance(d, dict):
+            continue
+        street_norm = _norm_dk_addr(clean_text(d.get("street")))
+        pc_norm = _norm_dk_addr(clean_text(d.get("postalCode")))
+        try:
+            lat = float(d.get("latitude"))  # type: ignore[arg-type]
+            lon = float(d.get("longitude"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if street_norm and pc_norm:
+            detail_entries.append((street_norm, pc_norm, lat, lon))
+    detail_entries.sort(key=lambda item: len(item[0]), reverse=True)
+
+    q8_rows = ((q8_prices_payload.get("data") or {}) if isinstance(q8_prices_payload, dict) else {}).get("stationsPrices") or []  # type: ignore[union-attr]
+    for row in q8_rows:
+        if not isinstance(row, dict):
+            continue
+        raw_sid = clean_text(row.get("stationId"))
+        if not raw_sid:
+            continue
+        sid = f"q8:{raw_sid}"
+        raw_addr = clean_text(row.get("address")) or ""
+        addr_clean = re.sub(r",?\s*Danmark$", "", raw_addr, flags=re.I).strip() or None
+        norm_addr = _norm_dk_addr(addr_clean)
+        lat_lon: tuple[float, float] | None = None
+        if prev_q8_coords and sid in prev_q8_coords:
+            plat, plon, paddr = prev_q8_coords[sid]
+            if _norm_dk_addr(paddr) == norm_addr:
+                lat_lon = (plat, plon)
+        if lat_lon is None and norm_addr:
+            for st_norm, pc_norm, dlat, dlon in detail_entries:
+                if (
+                    re.search(rf"(?:^|[\s,]){re.escape(pc_norm)}(?:$|[\s,])", norm_addr)
+                    and re.search(rf"(?:^|[\s,]){re.escape(st_norm)}(?:$|[\s,])", norm_addr)
+                ):
+                    lat_lon = (dlat, dlon)
+                    break
+        if lat_lon is None:
+            continue
+        coords = valid_coords("dk", lat_lon[0], lat_lon[1])
+        if not coords:
+            continue
+        by_grade = {}
+        for prod in row.get("products") or []:  # type: ignore[union-attr]
+            if not isinstance(prod, dict):
+                continue
+            mapped = normalize_dk_q8_fuel(str(prod.get("productName") or ""), str(prod.get("unit") or "L"))
+            if mapped is None:
+                continue
+            price = parse_decimal(prod.get("price"), currency="DKK")
+            if price is None:
+                continue
+            at = parse_iso_dt(clean_text(prod.get("priceChangeDate")))
+            if at and at > max_at:
+                max_at = at
+            grade, unit = mapped
+            _upsert_min_grade_price(by_grade, grade, price, at, unit)
+        if not by_grade:
+            continue
+        station_name = clean_text(row.get("stationName")) or "Q8"
+        brand = "F24" if "f24" in station_name.lower() else "Q8"
+        stations.append(make_station(sid, coords[0], coords[1], brand, None, addr_clean, list(by_grade.values())))
+
+    source_updated = max_at if max_at > 0 else fetched_at
+    return {
+        "country": "dk",
+        "currency": "DKK",
+        "fetchedAt": fetched_at,
+        "sourceUpdatedAt": source_updated,
+        "stations": stations,
+    }
+
+
+def _load_prev_q8_coords(previous_dir: Path | None, prev_entry: dict[str, object] | None) -> dict[str, tuple[float, float, str]]:
+    if previous_dir is None or not prev_entry:
+        return {}
+    filename = _safe_country_filename("dk", prev_entry.get("file"))
+    path = previous_dir / filename
+    if not path.is_file():
+        return {}
+    try:
+        prev_json = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
+    except Exception:
+        return {}
+    out: dict[str, tuple[float, float, str]] = {}
+    for st in prev_json.get("stations") or []:
+        if not isinstance(st, dict):
+            continue
+        sid = str(st.get("id") or "")
+        if not sid.startswith("q8:"):
+            continue
+        try:
+            lat = float(st.get("lat"))  # type: ignore[arg-type]
+            lon = float(st.get("lon"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        out[sid] = (lat, lon, str(st.get("address") or ""))
+    return out
+
+
+def fetch_dk(
+    fetched_at: int,
+    previous_dir: Path | None = None,
+    prev_entry: dict[str, object] | None = None,
+) -> dict[str, object]:
+    _, ok_raw = http_get("https://mobility-prices.ok.dk/api/v1/fuel-prices", timeout=40)
+    ok_payload = json.loads(decode_text(ok_raw))
+    _, shell_raw = http_get("https://shellpumpepriser.geoapp.me/v1/prices", timeout=40)
+    shell_rows = json.loads(decode_text(shell_raw))
+    _, q8_raw = http_get("https://beta.q8.dk/Station/GetStationPrices?page=1&pageSize=2000", timeout=40)
+    q8_prices_payload = json.loads(decode_text(q8_raw))
+
+    prev_q8_coords = _load_prev_q8_coords(previous_dir, prev_entry)
+    q8_rows = ((q8_prices_payload.get("data") or {}) if isinstance(q8_prices_payload, dict) else {}).get("stationsPrices") or []
+    needs_details = False
+    for row in q8_rows:
+        if not isinstance(row, dict):
+            continue
+        has_fuel_product = any(
+            isinstance(prod, dict) and normalize_dk_q8_fuel(str(prod.get("productName") or ""), str(prod.get("unit") or "L")) is not None
+            for prod in (row.get("products") or [])
+        )
+        if not has_fuel_product:
+            continue
+        sid = f"q8:{clean_text(row.get('stationId')) or ''}"
+        raw_addr = clean_text(row.get("address")) or ""
+        addr_clean = re.sub(r",?\s*Danmark$", "", raw_addr, flags=re.I).strip()
+        cached = prev_q8_coords.get(sid)
+        if not cached or _norm_dk_addr(cached[2]) != _norm_dk_addr(addr_clean):
+            needs_details = True
+            break
+
+    q8_details: list[dict[str, object]] = []
+    if needs_details:
+        all_resp = http_post_json("https://beta.q8.dk/Station/GetAllStations", {}, timeout=25)
+        all_rows = ((all_resp.get("data") or {}) if isinstance(all_resp, dict) else {}).get("stations") or []
+
+        def fetch_detail(entry: object) -> dict[str, object] | None:
+            if not isinstance(entry, list) or not entry:
+                return None
+            try:
+                res = http_post_json(
+                    "https://beta.q8.dk/Station/GetStationDetails",
+                    {"Id": str(entry[0]), "language": "da", "siteId": "https://beta.q8.dk/"},
+                    timeout=15,
+                    retries=2,
+                )
+                data = res.get("data") if isinstance(res, dict) else None
+                return data if isinstance(data, dict) else None
+            except Exception:
+                return None
+
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            q8_details = [item for item in ex.map(fetch_detail, all_rows) if item is not None]
+
+    return parse_dk_payloads(
+        ok_payload=ok_payload,
+        shell_rows=shell_rows,
+        q8_prices_payload=q8_prices_payload,
+        q8_details=q8_details,
+        prev_q8_coords=prev_q8_coords,
+        fetched_at=fetched_at,
+    )
+
+
 FETCHERS = {
     "fr": fetch_fr,
     "es": fetch_es,
@@ -774,6 +1180,7 @@ FETCHERS = {
     "pt": fetch_pt,
     "si": fetch_si,
     "hr": fetch_hr,
+    "dk": fetch_dk,
 }
 
 
@@ -782,21 +1189,24 @@ MIN_STATION_KEEP_RATIO = 0.7
 
 
 def write_country_gz(out_dir: Path, country: str, payload: dict[str, object]) -> dict[str, object]:
-    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    meta = SOURCES[country]
+    out_payload = dict(payload)
+    out_payload.setdefault("currency", meta["currency"])
+    raw = json.dumps(out_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     gz_bytes = gzip.compress(raw, compresslevel=6, mtime=0)
     sha = hashlib.sha256(gz_bytes).hexdigest()
     filename = f"{country}-{sha[:8]}.json.gz"
     (out_dir / filename).write_bytes(gz_bytes)
-    meta = SOURCES[country]
     return {
         "country": country,
         "sourceName": meta["sourceName"],
         "sourceUrl": meta["sourceUrl"],
+        "currency": meta["currency"],
         "rhythmHours": meta["rhythmHours"],
         "priceRhythmHours": meta["priceRhythmHours"],
-        "fetchedAt": payload["fetchedAt"],
-        "sourceUpdatedAt": payload["sourceUpdatedAt"],
-        "stationCount": len(payload["stations"]),  # type: ignore[arg-type]
+        "fetchedAt": out_payload["fetchedAt"],
+        "sourceUpdatedAt": out_payload["sourceUpdatedAt"],
+        "stationCount": len(out_payload["stations"]),  # type: ignore[arg-type]
         "file": filename,
         "sha256": sha,
         "sizeBytes": len(gz_bytes),
@@ -829,7 +1239,11 @@ def build(countries: list[str], out_dir: Path, previous_dir: Path | None, now_ep
         prev_entry = prev_entries.get(cc)
         prev_count = int(prev_entry.get("stationCount") or 0) if prev_entry else 0
         try:
-            data = fetcher(now_epoch)
+            params = inspect.signature(fetcher).parameters
+            if "previous_dir" in params and "prev_entry" in params:
+                data = fetcher(now_epoch, previous_dir=previous_dir, prev_entry=prev_entry)
+            else:
+                data = fetcher(now_epoch)
             stations = data.get("stations") or []
             if not stations:
                 raise ValueError(f"{cc} returned 0 stations")

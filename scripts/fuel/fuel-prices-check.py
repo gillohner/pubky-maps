@@ -426,6 +426,228 @@ class BuildFuelPricesTest(unittest.TestCase):
             )
             self.assertEqual(["it-old00000.json.gz"], obsolete)
 
+    def test_dk_merges_ok_shell_and_q8_with_dkk_currency_and_prev_coords(self):
+        ok_payload = {
+            "items": [
+                {
+                    "facility_number": 1034,
+                    "street": "Bramhalevej",
+                    "house_number": "2",
+                    "postal_code": 6100,
+                    "city": "Haderslev",
+                    "coordinates": {"latitude": 55.295925, "longitude": 9.424641},
+                    "last_updated_time": "2026-12-29T14:31:44.0398996+01:00",
+                    "prices": [
+                        {"product_name": "Blyfri 95", "price": 13.49},
+                        {"product_name": "Svovlfri Diesel", "price": 14.49},
+                        {"product_name": "Oktan 100", "price": 15.99},
+                        {"product_name": "Bogus", "price": 120.0},
+                    ],
+                },
+            ]
+        }
+        shell_rows = [
+            {
+                "stationId": "D820",
+                "brand": "Shell",
+                "street": "ØSTERGADE 1",
+                "houseNumber": None,
+                "postalCode": "4171",
+                "city": "GLUMSØ",
+                "coordinates": {"latitude": "55.353391", "longitude": "11.691900"},
+                "prices": [
+                    {
+                        "fuelType": "Autodiesel",
+                        "octane": None,
+                        "productName": "FuelSave Diesel",
+                        "price": "14.59",
+                        "currency": "DKK",
+                        "lastUpdated": "2026-12-28T10:50:00.000",
+                    },
+                    {
+                        "fuelType": "Autodiesel",
+                        "octane": None,
+                        "productName": "V-Power Diesel",
+                        "price": "15.59",
+                        "currency": "DKK",
+                        "lastUpdated": "2026-12-28T10:50:00.000",
+                    },
+                    {
+                        "fuelType": "Autobenzin",
+                        "octane": "98",
+                        "productName": "V-Power",
+                        "price": "16.09",
+                        "currency": "DKK",
+                        "lastUpdated": "2026-12-28T10:50:00.000",
+                    },
+                ],
+            }
+        ]
+        q8_prices = {
+            "data": {
+                "stationsPrices": [
+                    {
+                        "stationId": "8001",
+                        "stationName": "F24",
+                        "address": "Dronningemaen 34 Svendborg 5700 Danmark",
+                        "products": [
+                            {"productId": "1", "productName": "GoEasy 95 Extra E5", "price": 14.89, "unit": "L", "priceChangeDate": "2026-12-22T00:01:00Z"},
+                            {"productId": "2", "productName": "GoEasy 95 E10", "price": 13.49, "unit": "L", "priceChangeDate": "2026-12-22T00:01:00Z"},
+                            {"productId": "5", "productName": "Neste MY (HVO100)", "price": 24.99, "unit": "L", "priceChangeDate": "2026-12-29T00:01:00Z"},
+                            {"productId": "6", "productName": "GoEasy Diesel", "price": 14.49, "unit": "L", "priceChangeDate": "2026-12-29T00:01:00Z"},
+                            {"productId": "8", "productName": "GoEasy Diesel Extra", "price": 15.79, "unit": "L", "priceChangeDate": "2026-12-29T00:01:00Z"},
+                            {"productId": "14", "productName": "AdBlue", "price": 10.14, "unit": "L", "priceChangeDate": "2026-12-01T09:18:00Z"},
+                            {"productId": "9", "productName": "HPC", "price": 3.5, "unit": "kWh", "priceChangeDate": "2026-12-29T00:01:00Z"},
+                        ],
+                    },
+                    {
+                        "stationId": "8003",
+                        "stationName": "Q8 Service",
+                        "address": "Hummeltoftevej 45 Virum 2830 Danmark",
+                        "products": [
+                            {"productId": "6", "productName": "GoEasy Diesel", "price": 14.69, "unit": "L", "priceChangeDate": "2026-12-29T00:01:00Z"},
+                        ],
+                    },
+                ]
+            }
+        }
+        q8_details = [
+            {
+                "street": "Hummeltoftevej 45",
+                "postalCode": "2830",
+                "city": "Virum",
+                "latitude": 55.79504,
+                "longitude": 12.46311,
+                "network": "Q8",
+            }
+        ]
+        prev_q8_coords = {
+            "q8:8001": (55.0598, 10.6134, "Dronningemaen 34 Svendborg 5700"),
+        }
+        out = MOD.parse_dk_payloads(
+            ok_payload=ok_payload,
+            shell_rows=shell_rows,
+            q8_prices_payload=q8_prices,
+            q8_details=q8_details,
+            prev_q8_coords=prev_q8_coords,
+            fetched_at=1_798_555_000,
+        )
+        self.assertEqual("dk", out["country"])
+        self.assertEqual("DKK", out["currency"])
+        self.assertEqual(4, len(out["stations"]))
+        by_id = {s["id"]: s for s in out["stations"]}
+        self.assertEqual("OK", by_id["ok:1034"]["brand"])
+        self.assertEqual(
+            {"petrol95": 13.49, "diesel": 14.49, "petrol100": 15.99},
+            {p["grade"]: p["price"] for p in by_id["ok:1034"]["prices"]},
+        )
+        self.assertEqual("Shell", by_id["shell:D820"]["brand"])
+        self.assertEqual(
+            {"diesel": 14.59, "diesel_plus": 15.59, "petrol98": 16.09},
+            {p["grade"]: p["price"] for p in by_id["shell:D820"]["prices"]},
+        )
+        self.assertEqual("F24", by_id["q8:8001"]["brand"])
+        self.assertAlmostEqual(55.0598, by_id["q8:8001"]["lat"], places=4)
+        self.assertEqual(
+            {"petrol95": 14.89, "e10": 13.49, "hvo": 24.99, "diesel": 14.49, "diesel_plus": 15.79, "adblue": 10.14},
+            {p["grade"]: p["price"] for p in by_id["q8:8001"]["prices"]},
+        )
+        self.assertEqual("Q8", by_id["q8:8003"]["brand"])
+        self.assertAlmostEqual(55.79504, by_id["q8:8003"]["lat"], places=5)
+        self.assertEqual("EUR", MOD.SOURCES["fr"]["currency"])
+        self.assertEqual("DKK", MOD.SOURCES["dk"]["currency"])
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = MOD.write_country_gz(Path(tmp), "dk", out)
+            self.assertEqual("DKK", entry["currency"])
+
+    def test_dk_fuel_edge_cases_address_boundaries_and_warm_cache(self):
+        self.assertEqual(("hvo", "L"), MOD.normalize_dk_ok_fuel("HVO100"))
+        self.assertEqual(("e10", "L"), MOD.normalize_dk_ok_fuel("Blyfri 95 E10"))
+        self.assertEqual(("adblue", "L"), MOD.normalize_dk_ok_fuel("AdBlue"))
+
+        # Boundary-aware address matching: "Vej 1" must not match "Vej 12" (would miss -> omitted, never wrong station).
+        q8_prices = {
+            "data": {
+                "stationsPrices": [
+                    {
+                        "stationId": "9001",
+                        "stationName": "F24",
+                        "address": "Vej 12 Odense 5000 Danmark",
+                        "products": [{"productId": "6", "productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                    }
+                ]
+            }
+        }
+        out = MOD.parse_dk_payloads(
+            ok_payload={"items": []},
+            shell_rows=[],
+            q8_prices_payload=q8_prices,
+            q8_details=[{"street": "Vej 1", "postalCode": "5000", "latitude": 55.4, "longitude": 10.4}],
+            fetched_at=1_798_555_000,
+        )
+        self.assertEqual([], out["stations"])
+
+        # Warm fetch_dk reuses prev_q8_coords without calling GetAllStations / GetStationDetails,
+        # even when an EV-only (kWh) Q8 station is absent from the saved fuel bundle.
+        with tempfile.TemporaryDirectory() as tmp:
+            prev = Path(tmp)
+            prev_payload = {
+                "country": "dk",
+                "currency": "DKK",
+                "fetchedAt": 1000,
+                "sourceUpdatedAt": 1000,
+                "stations": [
+                    {"id": "q8:8001", "lat": 55.0598, "lon": 10.6134, "brand": "F24", "address": "Dronningemaen 34 Svendborg 5700", "prices": [{"grade": "diesel", "price": 14.49}]},
+                ],
+            }
+            prev_entry = MOD.write_country_gz(prev, "dk", prev_payload)
+            asked_urls: list[str] = []
+            orig_get = MOD.http_get
+            orig_post = MOD.http_post_json
+
+            def fake_get(url, timeout=40, retries=3):
+                asked_urls.append(url)
+                if "ok.dk" in url:
+                    return {}, b'{"items": []}'
+                if "geoapp.me" in url:
+                    return {}, b"[]"
+                if "q8.dk" in url:
+                    return {}, json.dumps(
+                        {
+                            "data": {
+                                "stationsPrices": [
+                                    {
+                                        "stationId": "8001",
+                                        "stationName": "F24",
+                                        "address": "Dronningemaen 34 Svendborg 5700 Danmark",
+                                        "products": [{"productName": "GoEasy Diesel", "price": 14.49, "unit": "L"}],
+                                    },
+                                    {
+                                        "stationId": "8099",
+                                        "stationName": "Q8 Service",
+                                        "address": "Ladestation 1 Odense 5000 Danmark",
+                                        "products": [{"productName": "HPC", "price": 3.5, "unit": "kWh"}],
+                                    },
+                                ]
+                            }
+                        }
+                    ).encode("utf-8")
+                raise AssertionError(f"Unexpected GET {url}")
+
+            def fail_post(url, body, timeout=25, retries=3):
+                raise AssertionError(f"Unexpected POST {url}")
+
+            MOD.http_get = fake_get
+            MOD.http_post_json = fail_post
+            try:
+                res = MOD.fetch_dk(2000, previous_dir=prev, prev_entry=prev_entry)
+            finally:
+                MOD.http_get = orig_get
+                MOD.http_post_json = orig_post
+            self.assertEqual(1, len(res["stations"]))
+            self.assertEqual("q8:8001", res["stations"][0]["id"])
+            self.assertEqual(3, len(asked_urls))
+
 
 if __name__ == "__main__":
     unittest.main()

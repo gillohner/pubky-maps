@@ -229,8 +229,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   (when live charger status is available for any station in the list) **Available now**
   dropdown/filter chips that filter results
   and the visible list locally without re-asking Overpass. Petrol station searches (`fuel`) and
-  named fuel station results in supported countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`) also
-  attach official fuel prices off the main thread from a per-country spatial grid, matching
+  named fuel station results in supported countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`)
+  also attach official fuel prices off the main thread from a per-country spatial grid, matching
   OpenStreetMap stations 1-to-1 by distance and brand (without repeating OpenStreetMap fuel grade
   names underneath the price line while keeping operator/payment facts) and adding
   unmatched feed stations in view as their own pins. They offer a **Cheapest** chip and a **Fuel** grade
