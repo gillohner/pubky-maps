@@ -7,9 +7,12 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import os
 import re
+import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -325,6 +328,56 @@ class BuildFuelPricesTest(unittest.TestCase):
         download_block = text[text.index("download previous fuel prices"):text.index("build per-country fuel prices")]
         self.assertIn("gh release view fuel-prices", download_block)
         self.assertIn(".assets | length", download_block)
+
+    def test_download_step_reads_the_answer_apart_from_gh_warnings(self):
+        """The step that fetches the previous files, run as GitHub runs it, against a made-up gh
+        that warns on stderr: the warning must not reach the asset count."""
+        text = (HERE.parent.parent / ".github" / "workflows" / "fuel-prices.yml").read_text(encoding="utf-8")
+        step = re.search(r"(?m)^ +- name: download previous fuel prices if present\n(?:(?! +- ).*\n)*", text)
+        self.assertIsNotNone(step)
+        run = re.search(r"(?m)^( +)run: \|\n((?:\1 .*\n|\n)*)", step.group(0))
+        self.assertIsNotNone(run)
+        script = textwrap.dedent(run.group(2))
+        fake_gh = textwrap.dedent("""\
+            #!/bin/sh
+            echo "$*" >> "$GH_LOG"
+            case "$1 $2 $FAKE" in
+              "release view warn") echo "A new release of gh is available: 2.99.0" >&2; echo "$ASSETS" ;;
+              "release view missing") echo "release not found" >&2; exit 1 ;;
+              "release view down") echo "HTTP 502: Bad Gateway" >&2; exit 1 ;;
+              "release download "*) ;;
+              *) echo "unexpected: $*" >&2; exit 3 ;;
+            esac
+            """)
+        cases = [
+            # (fake answer, assets, exit status, previous files downloaded, words in the output)
+            ("warn", "3", 0, True, ""),
+            ("warn", "0", 0, False, "has no assets yet"),
+            ("warn", "{}", 1, False, "gave no asset count"),
+            ("missing", "", 0, False, "No previous fuel-prices release yet."),
+            ("down", "", 1, False, "HTTP 502: Bad Gateway"),
+        ]
+        for fake, assets, status, downloaded, words in cases:
+            with self.subTest(fake=fake, assets=assets), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                (bin_dir / "gh").write_text(fake_gh, encoding="utf-8")
+                (bin_dir / "gh").chmod(0o755)
+                (root / "step.sh").write_text(script, encoding="utf-8")
+                log = root / "gh.log"
+                env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}", GH_LOG=str(log),
+                           FAKE=fake, ASSETS=assets, GITHUB_REPOSITORY="example/repo", RUNNER_TEMP=str(root))
+                work = root / "work"
+                work.mkdir()
+                done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(root / "step.sh")],
+                                      cwd=work, env=env, capture_output=True, text=True, timeout=30)
+                output = done.stdout + done.stderr
+                self.assertEqual(status, done.returncode, output)
+                calls = log.read_text(encoding="utf-8") if log.exists() else ""
+                self.assertEqual(downloaded, "release download fuel-prices" in calls, output)
+                self.assertIn(words, output)
+                self.assertNotIn("integer expression", output)
 
     def test_prune_keeps_active_and_recent_assets(self):
         assets = [

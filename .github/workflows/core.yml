@@ -9,6 +9,7 @@ on:
       - "scripts/build-android.sh"
       - "scripts/gen-kotlin-bindings.sh"
       - ".github/workflows/core.yml"
+      - ".github/actions/rust-android/**"
   pull_request:
     paths:
       - "core/**"
@@ -17,6 +18,7 @@ on:
       - "scripts/build-android.sh"
       - "scripts/gen-kotlin-bindings.sh"
       - ".github/workflows/core.yml"
+      - ".github/actions/rust-android/**"
   # By hand, for a head whose last push changed no core path (the path filter then runs nothing).
   workflow_dispatch:
 
@@ -80,23 +82,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # Rust, the Android targets, the cargo-ndk of the app's build and the runner's NDK (ANDROID_NDK_HOME).
+      - uses: ./.github/actions/rust-android
         with:
-          targets: aarch64-linux-android, x86_64-linux-android
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: core-android
-          cache-bin: true
-      - name: Install cargo-ndk
-        run: |
-          [ "$(cargo-ndk --version 2>/dev/null || true)" = "cargo-ndk 4.1.2" ] || cargo install cargo-ndk --locked --force --version 4.1.2
+          cache-key: core-android
       - name: Build with the runner's NDK
         env:
           ANDROID_API_LEVEL: "26"
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          echo "NDK: $ANDROID_NDK_HOME"
-          scripts/build-android.sh core/jniLibs
+        run: scripts/build-android.sh core/jniLibs
       - name: Check 16 KB page alignment and record sizes
         run: |
           readelf="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"

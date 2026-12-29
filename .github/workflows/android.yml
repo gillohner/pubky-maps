@@ -341,13 +341,11 @@ jobs:
         with:
           name: pubky-maps-debug-apk
           path: apk
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # The build job's cargo cache, under the same name (it carries the cargo-ndk version).
+      - uses: ./.github/actions/rust-android
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: android-app
-          save-if: false
+          cache-key: android-app
+          save: false
       # A stored session for a made-up user on a made-up homeserver (core/examples), made here and
       # never uploaded.
       - name: session fixture

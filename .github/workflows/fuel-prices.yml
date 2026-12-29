@@ -35,18 +35,25 @@ jobs:
       - name: download previous fuel prices if present
         env:
           GH_TOKEN: ${{ github.token }}
+        # gh's answer and its messages are read apart: a warning on a good answer (a newer gh, say)
+        # would otherwise end up in the asset count, and the run would go on without the previous files.
         run: |
           mkdir -p prev
-          if assets=$(gh release view fuel-prices -R "$GITHUB_REPOSITORY" --json assets --jq '.assets | length' 2>&1); then
-            if [ "$assets" -gt 0 ]; then
+          err="$RUNNER_TEMP/gh-release-view.err"
+          if assets=$(gh release view fuel-prices -R "$GITHUB_REPOSITORY" --json assets --jq '.assets | length' 2>"$err"); then
+            cat "$err" >&2
+            if ! [[ "$assets" =~ ^[0-9]+$ ]]; then
+              echo "::error::gh release view gave no asset count: $assets"
+              exit 1
+            elif [ "$assets" -gt 0 ]; then
               gh release download fuel-prices -R "$GITHUB_REPOSITORY" --dir prev
             else
               echo "Previous fuel-prices release has no assets yet."
             fi
-          elif grep -qi "release not found" <<< "$assets"; then
+          elif grep -qi "release not found" "$err"; then
             echo "No previous fuel-prices release yet."
           else
-            echo "$assets" >&2
+            cat "$err" >&2
             exit 1
           fi
       - name: build per-country fuel prices
