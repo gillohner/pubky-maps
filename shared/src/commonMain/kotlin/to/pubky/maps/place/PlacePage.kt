@@ -545,8 +545,8 @@ val LocalRemoteImageSizeObserver =
 private const val PREVIEW_IMAGE_DECODE_PX = 800
 
 /**
- * When true, [LocalRemoteImage] rejects HTTP redirects to another origin and isolates cache keys
- * so a previously cached cross-host redirect cannot be reused.
+ * When true, [LocalRemoteImage] marks requests with [SameOriginImageRedirectsKey] so [appImageLoader]
+ * rejects HTTP redirects to another origin and isolates cache keys inside the loader.
  */
 internal val LocalSameOriginImageRedirects = staticCompositionLocalOf { false }
 
@@ -569,8 +569,6 @@ val LocalRemoteImage =
                                 }
                                 if (sameOriginOnly) {
                                     extras.set(SameOriginImageRedirectsKey, true)
-                                    memoryCacheKey("same-origin:$url")
-                                    diskCacheKey("same-origin:$url")
                                 }
                             }.build()
                     }
