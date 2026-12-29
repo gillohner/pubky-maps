@@ -166,6 +166,10 @@ edited on Settings → Experimental and left out of Server lists (`Service.liste
   carry `OfflineModeGate`, which refuses a request off the phone while the mode is on; the map's
   resource provider answers every map request as a failed connection then. The app sets the mode
   from the stored setting.
+- Image loading (`net/ImageLoading.kt`): Coil `ImageLoader` (`appImageLoader`) keeps normal CDN
+  redirects for general images while enforcing same-origin redirects (`sameOriginImageHttpClient`)
+  and isolated cache keys when requested (`SameOriginImageRedirectsKey`, used by Mangrove review
+  photos).
 - The downloaded regions' style, sprite and glyphs are assets (`androidApp/src/main/assets/regions/`,
   written by `scripts/regions/regions_style.py`); `offline/regions/RegionMapFiles.kt` answers them
   and the packs' tiles under `https://regions.pubky-maps.invalid/`.
