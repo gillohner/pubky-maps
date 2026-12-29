@@ -582,7 +582,8 @@ fun MapRoute(
             ?.value
     val foundRoute = directionsState?.status as? RouteStatus.Found
     val foundTransit = directionsState?.status as? RouteStatus.TransitFound
-    val routePoints by rememberUpdatedState(foundRoute?.route?.points)
+    val routeDisplay = rememberRouteLineDisplay(directionsState)
+    val routePoints by rememberUpdatedState(routeDisplay?.points)
     val selectedTransit by rememberUpdatedState(directionsState?.shownTransitLine)
     val focusedTransitStop by rememberUpdatedState(directionsState?.focusedTransitStop)
     val departureRun by rememberUpdatedState(
@@ -596,7 +597,7 @@ fun MapRoute(
     // The route whose line has drawn in: kept while the map is away (another page, a turned phone), so
     // the line of a route still open stands whole when the map comes back.
     var drawnRoute by rememberSaveable { mutableStateOf<String?>(null) }
-    val routeKey by rememberUpdatedState(directionsState?.let(::routeLineKey))
+    val routeKey by rememberUpdatedState(routeDisplay?.key)
     val markedStep by rememberUpdatedState(directionsState?.markedStep?.at)
     val visibleStops by rememberUpdatedState(visibleRouteStops(directionsState))
     val routeStart by rememberUpdatedState(directionsState?.from?.point)

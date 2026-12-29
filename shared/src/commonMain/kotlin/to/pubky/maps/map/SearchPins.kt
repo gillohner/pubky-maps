@@ -60,10 +60,10 @@ private const val SELECTED = "s"
 private const val OVERTURE = "o"
 
 /** Prefix of the kind-grouped search result pin layers on the map. */
-internal const val SEARCH_RESULTS_LAYER_PREFIX = "search-results-"
+const val SEARCH_RESULTS_LAYER_PREFIX = "search-results-"
 internal const val SEARCH_OVERTURE_LAYER_ID = "search-overture"
-internal const val SEARCH_SELECTED_LAYER_ID = "search-selected"
-internal const val SEARCH_SELECTED_RING_LAYER_ID = "search-selected-ring"
+const val SEARCH_SELECTED_LAYER_ID = "search-selected"
+const val SEARCH_SELECTED_RING_LAYER_ID = "search-selected-ring"
 
 /**
  * The map's pins of [results] that have a point, each with its result's place (for [resultOfPin]),

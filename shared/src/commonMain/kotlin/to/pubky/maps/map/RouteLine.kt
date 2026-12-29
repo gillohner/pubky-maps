@@ -3,6 +3,7 @@ package to.pubky.maps.map
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -21,8 +22,12 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.maplibre.compose.expressions.ast.Expression
+import org.maplibre.compose.expressions.dsl.asString
 import org.maplibre.compose.expressions.dsl.const
+import org.maplibre.compose.expressions.dsl.eq
 import org.maplibre.compose.expressions.dsl.feature
 import org.maplibre.compose.expressions.dsl.image
 import org.maplibre.compose.expressions.dsl.nil
@@ -51,14 +56,57 @@ import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.Motion
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Which route's line the map shows, for whether it has drawn in already: another for each request
- * for a route, and for a new route found while the same one guides the user.
+ * Identifies the open road directions whose line the map shows (`opening` and destination
+ * `placeUri`), so stop edits, Car/Bike/Walk mode switches, swaps, and reroutes keep the existing
+ * drawn state instead of restarting the 600 ms draw-in animation on every recalculation.
  */
 internal fun routeLineKey(directions: Directions): String? =
-    (directions.status as? RouteStatus.Found)?.route?.let { "${directions.opening}/${directions.request}/${it.points.size}/${it.meters}" }
+    if (directions.mode != TravelMode.Transit && directions.status is RouteStatus.Found) {
+        routeLineSessionKey(directions)
+    } else {
+        null
+    }
+
+private fun routeLineSessionKey(directions: Directions): String = "${directions.opening}/${directions.placeUri}"
+
+/** The road route geometry and session key currently shown on the map. */
+internal data class RouteLineDisplay(
+    val key: String,
+    val points: List<GeoPoint>,
+)
+
+/**
+ * Resolves which road route line to show for [directions]: keeps [previous] on screen while
+ * recalculating ([RouteStatus.Finding]) within the same open route (`opening` and `placeUri`),
+ * updates on [RouteStatus.Found], and clears on close, Transit mode, or failed routing states.
+ */
+internal fun routeLineDisplay(
+    directions: Directions?,
+    previous: RouteLineDisplay?,
+): RouteLineDisplay? {
+    if (directions == null || directions.mode == TravelMode.Transit) return null
+    val sessionKey = routeLineSessionKey(directions)
+    return when (val status = directions.status) {
+        is RouteStatus.Found -> RouteLineDisplay(key = sessionKey, points = status.route.points)
+        RouteStatus.Finding -> previous?.takeIf { it.key == sessionKey }
+        else -> null
+    }
+}
+
+private class RouteLineHolder {
+    var current: RouteLineDisplay? = null
+}
+
+/** Remembers the road route line across intermediate [RouteStatus.Finding] transitions for the same open route. */
+@Composable
+internal fun rememberRouteLineDisplay(directions: Directions?): RouteLineDisplay? {
+    val holder = remember { RouteLineHolder() }
+    val display = routeLineDisplay(directions, holder.current)
+    SideEffect { holder.current = display }
+    return display
+}
 
 /**
  * How far along a route's line is drawn, as its gradient's stop: [progress] of the way (0 to 1), or
@@ -102,11 +150,11 @@ fun rememberRouteLineStop(
  * line that had [drawn] before (the map came back from another page, the phone was turned) stands
  * whole at once; [onDrawn] is told when a new one has drawn in.
  */
-internal const val ROUTE_CASING_LAYER_ID = "route-casing"
-internal const val ROUTE_LAYER_ID = "route"
-internal const val ROUTE_STEP_LAYER_ID = "route-step"
-internal const val ROUTE_START_LAYER_ID = "route-start"
-internal const val ROUTE_STOP_LAYER_PREFIX = "route-stop-"
+const val ROUTE_CASING_LAYER_ID = "route-casing"
+const val ROUTE_LAYER_ID = "route"
+const val ROUTE_STEP_LAYER_ID = "route-step"
+const val ROUTE_START_LAYER_ID = "route-start"
+const val ROUTE_STOP_LAYER_PREFIX = "route-stop-"
 
 private val STOP_PIN_SIZE = DpSize(28.dp, 28.dp)
 
@@ -225,31 +273,72 @@ fun numberedPinTextStyle(dpSize: Dp): TextStyle {
     }
 }
 
+private const val ROUTE_STOP_NUMBER = "n"
+
+private fun routeStopTapKey(
+    number: Int,
+    stop: RouteStop,
+): String = "$number:${stop.placeUri}:${stop.point.lat},${stop.point.lon}"
+
+/** GeoJSON features for [stops], numbered from [firstNumber], with stable tap keys for hit testing. */
+internal fun routeStopPinFeatures(
+    stops: List<RouteStop>,
+    firstNumber: Int = 1,
+): FeatureCollection<Point, JsonObject> =
+    FeatureCollection(
+        stops.mapIndexed { index, stop ->
+            val number = firstNumber + index
+            Feature(
+                geometry = Point(Position(longitude = stop.point.lon, latitude = stop.point.lat)),
+                properties =
+                    JsonObject(
+                        mapOf(
+                            tapKeyProperty(routeStopTapKey(number, stop)),
+                            ROUTE_STOP_NUMBER to JsonPrimitive(number.toString()),
+                        ),
+                    ),
+            )
+        },
+    )
+
+/** Finds the [RouteStop] whose numbered pin was tapped from [properties]. */
+internal fun routeStopOfPin(
+    properties: List<JsonObject?>,
+    stops: List<RouteStop>,
+    firstNumber: Int = 1,
+): RouteStop? =
+    tappedItem(
+        properties,
+        stops.mapIndexed { index, stop -> (firstNumber + index) to stop },
+    ) { (number, stop) -> routeStopTapKey(number, stop) }?.second
+
 /**
- * Numbered pins `1`..`8` for the intermediate stops of a planned or guided route, drawn above the
- * route line in [MapColors.Route] with a white border so each stop matches its row in the route
- * panel.
+ * Numbered pins `1`..`8` for the intermediate stops of a planned or guided route, drawn from one
+ * GeoJSON [FeatureCollection] source in [MapColors.Route] circles with white borders so each stop
+ * badge stays readable and matches its row in the route panel.
  */
 @Composable
-internal fun RouteStopPins(
+fun RouteStopPins(
     stops: List<RouteStop>,
     firstNumber: Int = 1,
     onSelect: ((PlaceRef) -> Unit)? = null,
 ) {
     if (stops.isEmpty()) return
+    val features = remember(stops, firstNumber) { routeStopPinFeatures(stops, firstNumber) }
+    val source = rememberGeoJsonSource(GeoJsonData.Features(features))
+    val currentStops by rememberUpdatedState(stops)
+    val currentFirstNumber by rememberUpdatedState(firstNumber)
+    val currentOnSelect by rememberUpdatedState(onSelect)
     val textMeasurer = rememberTextMeasurer()
     val textStyle = numberedPinTextStyle(13.dp)
-    stops.forEachIndexed { index, stop ->
+    stops.indices.forEach { index ->
         val number = firstNumber + index
-        key(number, stop.placeUri, stop.point) {
-            val source =
-                rememberGeoJsonSource(
-                    GeoJsonData.Features(Point(Position(longitude = stop.point.lon, latitude = stop.point.lat))),
-                )
+        val label = number.toString()
+        key(number) {
             val painter =
                 remember(number, textMeasurer, textStyle) {
                     NumberedPinPainter(
-                        label = "$number",
+                        label = label,
                         textMeasurer = textMeasurer,
                         textStyle = textStyle,
                         fillColor = MapColors.Route,
@@ -259,12 +348,15 @@ internal fun RouteStopPins(
             SymbolLayer(
                 id = "$ROUTE_STOP_LAYER_PREFIX$number",
                 source = source,
+                filter = feature[ROUTE_STOP_NUMBER].asString() eq const(label),
                 iconImage = image(painter, STOP_PIN_SIZE),
                 iconAllowOverlap = const(true),
                 iconIgnorePlacement = const(true),
-                onClick = {
-                    if (onSelect != null) {
-                        onSelect(PlaceRef(stop.placeUri, stop.name, stop.point, stop.osm, PlaceSource.Map))
+                onClick = { clicked ->
+                    val select = currentOnSelect ?: return@SymbolLayer ClickResult.Pass
+                    val tapped = routeStopOfPin(clicked.map { it.properties }, currentStops, currentFirstNumber)
+                    if (tapped != null) {
+                        select(PlaceRef(tapped.placeUri, tapped.name, tapped.point, tapped.osm, PlaceSource.Map))
                         ClickResult.Consume
                     } else {
                         ClickResult.Pass

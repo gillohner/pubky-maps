@@ -92,7 +92,7 @@ internal fun savedPointPlace(
  * text and never push the map's own labels away (the place's name stays readable beside the badge).
  * Tapping one opens its place.
  */
-internal const val SAVED_PLACES_LAYER_ID = "saved-places"
+const val SAVED_PLACES_LAYER_ID = "saved-places"
 
 @Composable
 internal fun SavedPins(
