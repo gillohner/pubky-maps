@@ -96,6 +96,7 @@ data class GuidanceSearchUi(
     val onToggleCheapestFuel: () -> Unit = {},
     val onFuelGradeChange: (FuelGrade) -> Unit = {},
     val onToggleOvernightFilter: (OvernightFilter) -> Unit = {},
+    val onToggleNearEvening: () -> Unit = {},
     val now: PlaceClock? = null,
 )
 

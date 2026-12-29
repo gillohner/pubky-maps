@@ -37,6 +37,7 @@ import to.pubky.maps.routing.Turn
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.EveningWindow
 import to.pubky.maps.search.OvernightFilters
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
@@ -531,6 +532,49 @@ class GuidanceScreenshotTest {
     @Test
     fun guidanceAlongRouteOvernightTabletDark() =
         capture("guidance-along-route-overnight", Device.Tablet, dark = true) { Guiding(overnightAlongResultsUi) }
+
+    // "Near 20:00" picked: the campsites around where the route is at 20:00, told from the driver.
+    private val overnightEveningUi =
+        overnightAlongResultsUi.copy(
+            alongRouteSearch =
+                overnightAlongResultsUi.alongRouteSearch!!.let { search ->
+                    search.copy(
+                        state =
+                            search.state.copy(
+                                overnightFilters = OvernightFilters(free = true),
+                                eveningWindow =
+                                    EveningWindow(
+                                        hour = 20,
+                                        targetAlong = 318_000.0,
+                                        startAlong = 303_000.0,
+                                        endAlong = 333_000.0,
+                                        aheadMeters = 318_000.0,
+                                    ),
+                                nearEvening = true,
+                                results =
+                                    search.state.results.map { place ->
+                                        place.copy(alongMeters = 316_400.0, detourSeconds = 240.0)
+                                    },
+                            ),
+                    )
+                },
+        )
+
+    @Test
+    fun guidanceAlongRouteOvernightEveningPhoneLight() =
+        capture("guidance-along-route-overnight-evening", Device.Phone, dark = false) { Guiding(overnightEveningUi) }
+
+    @Test
+    fun guidanceAlongRouteOvernightEveningPhoneDark() =
+        capture("guidance-along-route-overnight-evening", Device.Phone, dark = true) { Guiding(overnightEveningUi) }
+
+    @Test
+    fun guidanceAlongRouteOvernightEveningTabletLight() =
+        capture("guidance-along-route-overnight-evening", Device.Tablet, dark = false) { Guiding(overnightEveningUi) }
+
+    @Test
+    fun guidanceAlongRouteOvernightEveningTabletDark() =
+        capture("guidance-along-route-overnight-evening", Device.Tablet, dark = true) { Guiding(overnightEveningUi) }
 
     @Test
     fun guidanceSearchTilesLandscapePhoneLight() =

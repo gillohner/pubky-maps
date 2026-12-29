@@ -139,7 +139,7 @@ internal fun rememberGuidance(
     val scope = rememberCoroutineScope()
     val alongController =
         remember(alongRouteSearch, directions, scope) {
-            alongRouteSearch?.let { AlongRouteController(it, directions::detourSeconds, scope) }
+            alongRouteSearch?.let { AlongRouteController(it, directions::detourSeconds, scope, directions::detourSecondsFrom) }
         }
     val alongState = alongController?.state?.collectAsStateWithLifecycle()?.value
     AlongRouteVehicleSyncEffect(alongController, directions)
@@ -792,7 +792,8 @@ fun AlongRouteCameraEffects(
         if (fittedAlongKey == fitKey && !forceRecenter) return@LaunchedEffect
         val resultPoints = state.results.mapNotNull { it.result.place.point }
         if (resultPoints.isEmpty()) return@LaunchedEffect
-        val routePos = latestRoutePosition()
+        // Near 20:00 the results are hours ahead: the map frames them alone, not the driver with them.
+        val routePos = if (state.nearEvening) null else latestRoutePosition()
         val boxPoints = if (routePos != null) resultPoints + routePos else resultPoints
         val bounds = fitBoundingBox(boxPoints, marginDegrees = 0.002, minSpanDegrees = 0.01) ?: return@LaunchedEffect
         val fitPadding = alongRouteFitPadding(viewportSize, layoutDirection)
@@ -890,6 +891,10 @@ fun rememberAlongRouteSearchUi(
     val onToggleCheapestFuel = remember(alongController) { alongController::toggleCheapestFuel }
     val onFuelGradeChange = remember(alongController) { { grade: to.pubky.maps.fuel.FuelGrade -> alongController.setFuelGrade(grade) } }
     val onToggleOvernightFilter = remember(alongController) { alongController::toggleOvernightFilter }
+    val onToggleNearEvening =
+        remember(alongController, directions) {
+            { directions.directions.value?.let { alongController.toggleNearEvening(it) } ?: Unit }
+        }
     return GuidanceSearchUi(
         state = alongState,
         onClose = onClose,
@@ -902,6 +907,7 @@ fun rememberAlongRouteSearchUi(
         onToggleCheapestFuel = onToggleCheapestFuel,
         onFuelGradeChange = onFuelGradeChange,
         onToggleOvernightFilter = onToggleOvernightFilter,
+        onToggleNearEvening = onToggleNearEvening,
         now = PlaceClock(now, TimeZone.currentSystemDefault(), tzVersion),
     )
 }

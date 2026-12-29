@@ -21,6 +21,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.search.pointAtDistance
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.abs
@@ -1388,6 +1389,36 @@ class DirectionsController(
             }
         val nextTarget = rejoin ?: current.stopsAhead.firstOrNull()?.point ?: current.place
         return routing.computeDetourSeconds(origin, nextTarget, candidates, current.mode)
+    }
+
+    /**
+     * As [detourSeconds], measured from the point of the route [fromAlong] metres from its start
+     * instead of from the user: a place near where the route is at 20:00 is hours ahead, past what
+     * the server's matrix measures from the user, and its extra time is the same from a point of the
+     * route just before it. The detour rejoins the route as [detourSeconds]' does, else at the end of
+     * the leg [fromAlong] is on.
+     */
+    suspend fun detourSecondsFrom(
+        candidates: List<GeoPoint>,
+        fromAlong: Double,
+    ): List<Double?> {
+        val current = state.value ?: return List(candidates.size) { null }
+        val route =
+            (current.status as? RouteStatus.Found)?.route?.takeIf {
+                it.points.size >= 2 &&
+                    // As in detourSeconds: legs that do not match the stops cannot tell where a stop is.
+                    (it.legs.size == current.stops.size + 1 || (current.stops.isEmpty() && it.legs.isEmpty()))
+            } ?: return List(candidates.size) { null }
+        val along = cumulativeMeters(route.points)
+        val origin = pointAtDistance(route.points, along, fromAlong)
+        val legEnd =
+            route.legs
+                .map { it.endPointIndex }
+                .firstOrNull { it in route.points.indices && along[it] > fromAlong }
+                ?.let(route.points::get)
+                ?: route.points.last()
+        val rejoin = detourRejoinPoint(route, fromAlong, candidates) ?: legEnd
+        return routing.computeDetourSeconds(origin, rejoin, candidates, current.mode)
     }
 
     /**
