@@ -755,7 +755,7 @@ class SearchController(
             markedRows(emptyList(), now.marked + drawn, area, now.results)
         }
         val hidesShort = s.resolvedCategory()?.hidesTooShortForVehicle() == true
-        val vehicleLength = if (hidesShort) vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 } else null
+        val vehicleLength = if (hidesShort) currentVehicleLengthMeters() else null
         val knownShortUris = s.markedTooShort.mapTo(HashSet()) { it.place.uri }
         val visiblePlaces =
             places.filter {
@@ -817,7 +817,7 @@ class SearchController(
             listed = now.takesMarksFor(query) && now.markedArea == area
             if (listed) {
                 val nowHidesShort = now.resolvedCategory()?.hidesTooShortForVehicle() == true
-                val nowLength = if (nowHidesShort) vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 } else null
+                val nowLength = if (nowHidesShort) currentVehicleLengthMeters() else null
                 val rankedDummy =
                     RankedFor(
                         results = now.results,
@@ -1002,63 +1002,28 @@ class SearchController(
             } else {
                 val candidate = s.copy(scope = nextScope, filters = nextFilters, showUnknownChargers = nextShowUnknown)
                 val hidesTooShort = from.category?.hidesTooShortForVehicle() == true
-                val vehicleLength = if (hidesTooShort) vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 } else null
-                val preMarksForRanking =
-                    (candidate.markedTooShort + candidate.marked)
-                        .distinctBy { it.place.uri }
-                        .filter { m -> !hidesTooShort || vehicleLength == null || !m.tooShortForVehicle(vehicleLength) }
-                val ranked =
-                    if (pickedScope) {
-                        val r =
-                            ranked(
-                                from.text,
-                                from.area,
-                                from.answers,
-                                nextScope,
-                                nextFilters,
-                                from.category,
-                                nextShowUnknown,
-                                from.precomputedFuel,
-                                from.precomputedCharger,
-                            )
-                        RankedFor(
-                            r.results,
-                            false,
-                            r.farLeftOut,
-                            r.unknownChargerCount,
-                            r.unknownHasMissingPlugPower,
-                            r.availableFuelGrades,
-                            r.activeFuelGrade,
-                            r.hiddenTooShortCount,
-                            r.hiddenTooShortOsmIds,
-                        )
-                    } else {
-                        rankedFor(
-                            candidate,
-                            s.resultsQuery,
-                            from.text,
-                            from.area,
-                            from.answers,
-                            preMarksForRanking,
-                            from.category,
-                            from.precomputedFuel,
-                            from.precomputedCharger,
-                        )
-                    }
-                // Keep the existing List reference when equal so StateFlow coalescing never desyncs shown.results.
-                val stableResults = if (ranked.results == s.results) s.results else ranked.results
-                val again = from.copy(results = stableResults)
-                listed = again
-                val reconciled =
-                    reconcileMarks(
+                val vehicleLength = if (hidesTooShort) currentVehicleLengthMeters() else null
+                val outcome =
+                    rankAndReconcile(
+                        state = candidate,
+                        prevResults = s.results,
                         currentMarked = candidate.marked,
                         currentMarkedTooShort = candidate.markedTooShort,
-                        ranked = ranked,
-                        area = candidate.markedArea ?: from.area,
-                        scope = nextScope,
-                        hidesTooShort = hidesTooShort,
+                        markedArea = candidate.markedArea ?: from.area,
+                        query = s.resultsQuery,
+                        text = from.text,
+                        area = from.area,
+                        answers = from.answers,
+                        category = from.category,
+                        precomputedFuel = from.precomputedFuel,
+                        precomputedCharger = from.precomputedCharger,
                         vehicleLength = vehicleLength,
+                        pickedScope = pickedScope,
                     )
+                val ranked = outcome.ranked
+                val reconciled = outcome.reconciled
+                val again = from.copy(results = outcome.stableResults)
+                listed = again
                 val stableMarked = if (reconciled.marked == candidate.marked) candidate.marked else reconciled.marked
                 val stableMarkedTooShort =
                     if (reconciled.markedTooShort == candidate.markedTooShort) {
@@ -1530,6 +1495,99 @@ class SearchController(
         markedTooShort = emptyList(),
     )
 
+    private fun currentVehicleLengthMeters(): Double? = vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
+
+    private fun preMarksForRanking(
+        marked: List<SearchResult>,
+        markedTooShort: List<SearchResult>,
+        hidesTooShort: Boolean,
+        vehicleLength: Double?,
+    ): List<SearchResult> =
+        (markedTooShort + marked)
+            .distinctBy { it.place.uri }
+            .filter { m -> !hidesTooShort || vehicleLength == null || !m.tooShortForVehicle(vehicleLength) }
+
+    private class RankedAndReconciled(
+        val ranked: RankedFor,
+        val reconciled: ReconciledMarks,
+        val stableResults: List<SearchResult>,
+    )
+
+    private fun rankAndReconcile(
+        state: SearchState,
+        prevResults: List<SearchResult>,
+        currentMarked: List<SearchResult>,
+        currentMarkedTooShort: List<SearchResult>,
+        markedArea: SearchArea?,
+        query: String,
+        text: String,
+        area: SearchArea,
+        answers: Answers,
+        category: SearchCategory?,
+        precomputedFuel: SearchRanking.PrecomputedFuelMatches?,
+        precomputedCharger: SearchRanking.PrecomputedChargerMatches?,
+        vehicleLength: Double?,
+        pickedScope: Boolean = false,
+        cachedRanked: RankedFor? = null,
+    ): RankedAndReconciled {
+        val hidesTooShort = category?.hidesTooShortForVehicle() == true
+        val preMarks = preMarksForRanking(currentMarked, currentMarkedTooShort, hidesTooShort, vehicleLength)
+        val ranked =
+            cachedRanked
+                ?: if (pickedScope) {
+                    val r =
+                        ranked(
+                            text,
+                            area,
+                            answers,
+                            state.scope,
+                            state.filters,
+                            category,
+                            state.showUnknownChargers,
+                            precomputedFuel,
+                            precomputedCharger,
+                            vehicleLength,
+                        )
+                    RankedFor(
+                        r.results,
+                        false,
+                        r.farLeftOut,
+                        r.unknownChargerCount,
+                        r.unknownHasMissingPlugPower,
+                        r.availableFuelGrades,
+                        r.activeFuelGrade,
+                        r.hiddenTooShortCount,
+                        r.hiddenTooShortOsmIds,
+                    )
+                } else {
+                    rankedFor(
+                        state,
+                        query,
+                        text,
+                        area,
+                        answers,
+                        preMarks,
+                        category,
+                        precomputedFuel,
+                        precomputedCharger,
+                        vehicleLength,
+                    )
+                }
+        val reconciled =
+            reconcileMarks(
+                currentMarked = currentMarked,
+                currentMarkedTooShort = currentMarkedTooShort,
+                ranked = ranked,
+                area = markedArea,
+                scope = state.scope,
+                hidesTooShort = hidesTooShort,
+                vehicleLength = vehicleLength,
+            )
+        // Keep the existing List reference when equal so StateFlow coalescing never desyncs shown.results.
+        val stableResults = if (ranked.results == prevResults) prevResults else ranked.results
+        return RankedAndReconciled(ranked, reconciled, stableResults)
+    }
+
     /** The results [a] give for [text] searched in [area], listed for [scope]. */
     private fun ranked(
         text: String,
@@ -1541,6 +1599,7 @@ class SearchController(
         showUnknownChargers: Boolean = false,
         precomputedFuel: SearchRanking.PrecomputedFuelMatches? = null,
         precomputedCharger: SearchRanking.PrecomputedChargerMatches? = null,
+        vehicleLengthMeters: Double? = currentVehicleLengthMeters(),
     ): SearchRanking.RankedResults {
         val resolvedFuel =
             precomputedFuel ?: if (a.fuelCountries.isNotEmpty()) precomputeFuelForAnswers(a, filters, area, category) else null
@@ -1565,7 +1624,7 @@ class SearchController(
             precomputedFuel = resolvedFuel,
             chargerIndex = a.chargerIndex,
             precomputedCharger = resolvedCharger,
-            vehicleLengthMeters = vehicleLengthMeters(),
+            vehicleLengthMeters = vehicleLengthMeters,
         )
     }
 
@@ -1600,7 +1659,9 @@ class SearchController(
         val shortUris = shortMarks.map { it.place.uri }.toSet()
         val fittingMarked =
             currentMarked.filter { m ->
-                m.place.uri !in shortUris && (m.place.osm == null || m.place.osm !in ranked.hiddenTooShortOsmIds)
+                m.place.uri !in shortUris &&
+                    m.place.uri !in rankedUris &&
+                    (m.place.osm == null || (m.place.osm !in rankedOsmIds && m.place.osm !in ranked.hiddenTooShortOsmIds))
             }
         val restored =
             currentMarkedTooShort.filter { m ->
@@ -1755,6 +1816,7 @@ class SearchController(
         category: SearchCategory?,
         precomputedFuel: SearchRanking.PrecomputedFuelMatches? = null,
         precomputedCharger: SearchRanking.PrecomputedChargerMatches? = null,
+        vehicleLengthMeters: Double? = currentVehicleLengthMeters(),
     ): RankedFor {
         val fuelMatch = precomputedFuel ?: precomputeFuelForAnswers(a, s.filters, area, category)
         val chargerMatch = precomputedCharger ?: precomputeChargerForAnswers(a, s.filters, area, category)
@@ -1762,7 +1824,19 @@ class SearchController(
             !s.asksPinakesOnly(searchQueryText(query)) && s.scope == SearchScope.AreaFirst && !s.fittedElsewhere &&
                 listsAreaByDefault(query, area.view != null, s.scopePickedFor, category)
         if (!byDefault) {
-            val res = ranked(text, area, a, s.scope, s.filters, category, s.showUnknownChargers, fuelMatch, chargerMatch)
+            val res =
+                ranked(
+                    text,
+                    area,
+                    a,
+                    s.scope,
+                    s.filters,
+                    category,
+                    s.showUnknownChargers,
+                    fuelMatch,
+                    chargerMatch,
+                    vehicleLengthMeters,
+                )
             return RankedFor(
                 res.results,
                 false,
@@ -1775,11 +1849,36 @@ class SearchController(
                 res.hiddenTooShortOsmIds,
             )
         }
-        val both = ranked(text, area, a, SearchScope.AreaFirst, s.filters, category, s.showUnknownChargers, fuelMatch, chargerMatch)
-        val inArea = ranked(text, area, a, SearchScope.ThisArea, s.filters, category, s.showUnknownChargers, fuelMatch, chargerMatch)
+        val both =
+            ranked(
+                text,
+                area,
+                a,
+                SearchScope.AreaFirst,
+                s.filters,
+                category,
+                s.showUnknownChargers,
+                fuelMatch,
+                chargerMatch,
+                vehicleLengthMeters,
+            )
+        val inArea =
+            ranked(
+                text,
+                area,
+                a,
+                SearchScope.ThisArea,
+                s.filters,
+                category,
+                s.showUnknownChargers,
+                fuelMatch,
+                chargerMatch,
+                vehicleLengthMeters,
+            )
         // The rows "Search this area" keeps of the area before are no place in this one; ignore
-        // untagged tile badges once an EV plug/power filter is active.
-        if (inArea.matchingCount == 0 && (s.filters.hasChargerFilter || marked.none { it.liesIn(area) })) {
+        // untagged tile badges once an EV plug/power filter is active, or when Overpass already hid them.
+        val survivingMarked = marked.filter { m -> m.place.osm == null || m.place.osm !in inArea.hiddenTooShortOsmIds }
+        if (inArea.matchingCount == 0 && (s.filters.hasChargerFilter || survivingMarked.none { it.liesIn(area) })) {
             return RankedFor(
                 both.results,
                 false,
@@ -1903,12 +2002,22 @@ class SearchController(
             publishMutex.withLock {
                 val snapshotState = state.value
                 if (!snapshotState.stillFor(query)) return@withLock
+                val hidesTooShort = category?.hidesTooShortForVehicle() == true
+                val snapshotLength = if (hidesTooShort) currentVehicleLengthMeters() else null
                 val snapshotMarked =
                     if (!pinakesOnly && snapshotState.resultsQuery.trim() == query.trim()) {
                         snapshotState.marked
                     } else {
                         emptyList()
                     }
+                val snapshotMarkedTooShort =
+                    if (!pinakesOnly && snapshotState.resultsQuery.trim() == query.trim()) {
+                        snapshotState.markedTooShort
+                    } else {
+                        emptyList()
+                    }
+                val snapshotPreMarks =
+                    preMarksForRanking(snapshotMarked, snapshotMarkedTooShort, hidesTooShort, snapshotLength)
                 val (prePair, preRanked) =
                     withContext(io) {
                         val cands = if (a.fuelCountries.isEmpty()) emptyList() else fuelCandidatesForAnswers(a, snapshotState.filters)
@@ -1973,7 +2082,19 @@ class SearchController(
                                     }
                                 }
                             }
-                        val r = rankedFor(snapshotState, query, text, area, a, snapshotMarked, category, pre, preCharger)
+                        val r =
+                            rankedFor(
+                                snapshotState,
+                                query,
+                                text,
+                                area,
+                                a,
+                                snapshotPreMarks,
+                                category,
+                                pre,
+                                preCharger,
+                                snapshotLength,
+                            )
                         (pre to preCharger) to r
                     }
                 val (preFuel, preCharger) = prePair
@@ -1981,34 +2102,45 @@ class SearchController(
                 _state.update {
                     if (!it.stillFor(query)) return@update it
                     // The marks of another text's search are no places of this one.
+                    val currentLength = if (hidesTooShort) currentVehicleLengthMeters() else null
                     val baseMarked = if (!pinakesOnly && it.resultsQuery.trim() == query.trim()) it.marked else emptyList()
                     val baseMarkedTooShort =
                         if (!pinakesOnly && it.resultsQuery.trim() == query.trim()) it.markedTooShort else emptyList()
-                    val ranked =
+                    val currentPreMarks =
+                        preMarksForRanking(baseMarked, baseMarkedTooShort, hidesTooShort, currentLength)
+                    val cachedRanked =
                         if (it.filters == snapshotState.filters &&
                             it.scope == snapshotState.scope &&
                             it.showUnknownChargers == snapshotState.showUnknownChargers &&
                             it.fittedElsewhere == snapshotState.fittedElsewhere &&
                             it.scopePickedFor == snapshotState.scopePickedFor &&
-                            baseMarked == snapshotMarked
+                            currentPreMarks == snapshotPreMarks &&
+                            currentLength == snapshotLength
                         ) {
                             preRanked
                         } else {
-                            rankedFor(it, query, text, area, a, baseMarked, category, preFuel, preCharger)
+                            null
                         }
-                    val reconciled =
-                        reconcileMarks(
+                    val outcome =
+                        rankAndReconcile(
+                            state = it,
+                            prevResults = it.results,
                             currentMarked = baseMarked,
                             currentMarkedTooShort = baseMarkedTooShort,
-                            ranked = ranked,
-                            area = it.markedArea ?: area,
-                            scope = it.scope,
-                            hidesTooShort = category?.hidesTooShortForVehicle() == true,
-                            vehicleLength = vehicleLengthMeters()?.takeIf { len -> len.isFinite() && len > 0.0 },
+                            markedArea = it.markedArea ?: area,
+                            query = query,
+                            text = text,
+                            area = area,
+                            answers = a,
+                            category = category,
+                            precomputedFuel = preFuel,
+                            precomputedCharger = preCharger,
+                            vehicleLength = currentLength,
+                            cachedRanked = cachedRanked,
                         )
-                    // Keep the existing List reference when equal so StateFlow coalescing never desyncs shown.results.
-                    val stableResults = if (ranked.results == it.results) it.results else ranked.results
-                    val now = Shown(text, area, a, stableResults, category, preFuel, preCharger)
+                    val ranked = outcome.ranked
+                    val reconciled = outcome.reconciled
+                    val now = Shown(text, area, a, outcome.stableResults, category, preFuel, preCharger)
                     listed = now
                     val next =
                         it.copy(
