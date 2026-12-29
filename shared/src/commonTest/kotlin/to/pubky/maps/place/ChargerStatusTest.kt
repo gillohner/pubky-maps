@@ -1424,6 +1424,19 @@ class ChargerStatusTest {
             )
         assertTrue(ServerDefaults.ndwChargers in withNdw)
 
+        val loadingPhotonCredits =
+            searchCredits(
+                ServerDefaults.lists,
+                SearchState(photon = SourceState.Loading, offlineMaps = SourceState.Answered),
+            )
+        assertEquals(ServerDefaults.lists.searchAttribution(), loadingPhotonCredits)
+        val offlinePhotonCredits =
+            searchCredits(
+                ServerDefaults.lists,
+                SearchState(photon = SourceState.Unreachable, offlineMaps = SourceState.Answered),
+            )
+        assertEquals(ServerDefaults.lists.mapAttribution(), offlinePhotonCredits)
+
         val outageKey =
             firstRowKey(
                 SearchState(

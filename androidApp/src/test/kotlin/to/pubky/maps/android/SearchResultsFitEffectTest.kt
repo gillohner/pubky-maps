@@ -11,10 +11,16 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -27,12 +33,16 @@ import org.robolectric.RobolectricTestRunner
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.CATEGORY_MARKS_WAIT_LIMIT
+import to.pubky.maps.map.ListCategoryMarksEffect
 import to.pubky.maps.map.SearchResultsFitEffect
 import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.InMemoryRecentSearchStore
+import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.PhotonPlace
 import to.pubky.maps.search.PinakesAnswer
 import to.pubky.maps.search.PinakesPlace
@@ -375,8 +385,13 @@ class SearchResultsFitEffectTest {
         assertNull(controller.state.value.resultsToFit)
         assertEquals(0, fits.size)
 
-        // Overpass finishes empty: results list itself did not change, yet resultsToFit becomes non-null.
+        // Overpass finishes empty: still waits for marksRead before fitting Elsewhere, then fits once empty marks arrive.
         overpassGate.complete(SourceAnswer.Answered(emptyList(), "o"))
+        scope.advanceUntilIdle()
+        compose.waitForIdle()
+        assertEquals(0, fits.size)
+
+        scope.launch { controller.mapMarked("cafe", emptyList()) }
         scope.advanceUntilIdle()
         compose.waitUntil(5_000L) { fits.size == 1 }
 
@@ -697,5 +712,821 @@ class SearchResultsFitEffectTest {
         fitRelease.complete(Unit)
         compose.waitUntil(5_000L) { fits.single().completed }
         assertEquals(1, fits.size)
+    }
+
+    @Test
+    fun categorySearchWithOverpassDownWaitsForMarksReadAndNeverFitsElsewhereWhenMarksAreInView() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ): SourceAnswer<List<PhotonPlace>> =
+                    SourceAnswer.Answered(
+                        if (within == null) listOf(offscreenCafe) else emptyList(),
+                        "ph",
+                    )
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(items = emptyList()), "p")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+            }
+        val controller =
+            SearchController(
+                search,
+                InMemoryRecentSearchStore(),
+                scope,
+                debounce = ZERO,
+                io = UnconfinedTestDispatcher(dispatcher.scheduler),
+            )
+        val fits = mutableListOf<RecordedFit>()
+
+        compose.setContent {
+            val state by controller.state.collectAsState()
+            SearchResultsFitEffect(
+                state = state,
+                onFitted = controller::resultsFitted,
+                searchArea = { oldTown },
+                viewportSize = { DpSize(412.dp, 915.dp) },
+                fitBounds = { box, size ->
+                    fits += RecordedFit(box, size, completed = true)
+                },
+            )
+        }
+        compose.waitForIdle()
+
+        controller.onQueryChange("cafe", oldTown)
+        controller.submit(oldTown)
+        scope.advanceUntilIdle()
+        compose.waitForIdle()
+
+        // Overpass failed and Photon returned off-screen results, but marksRead is still false.
+        assertFalse(controller.state.value.marksRead)
+        assertEquals(0, fits.size)
+
+        // mapMarked finds a tile badge in view -> listedScope becomes ThisArea, never zooms out to Elsewhere.
+        val inViewMark =
+            SearchResult(
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9901",
+                    name = "Tile Café",
+                    point = GeoPoint(47.3721, 8.5441),
+                    osm = OsmId(OsmType.Node, 9901),
+                    source = PlaceSource.Map,
+                ),
+                inView = true,
+            )
+        scope.launch { controller.mapMarked("cafe", listOf(inViewMark)) }
+        scope.advanceUntilIdle()
+        compose.waitForIdle()
+        assertEquals(SearchScope.ThisArea, controller.state.value.listedScope)
+        assertNull(controller.state.value.resultsToFit)
+        assertEquals(0, fits.size)
+
+        // A second category search with empty marks in view fits Elsewhere once marksRead becomes true.
+        controller.startEditing()
+        controller.onQueryChange("bakery", oldTown)
+        controller.submit(oldTown)
+        scope.advanceUntilIdle()
+        compose.waitForIdle()
+        assertEquals(0, fits.size)
+
+        scope.launch { controller.mapMarked("bakery", emptyList()) }
+        scope.advanceUntilIdle()
+        compose.waitUntil(5_000L) { fits.size == 1 }
+        assertEquals("bakery", controller.state.value.fittedQuery)
+    }
+
+    @Test
+    fun noIdleEverFitsElsewhereAfterMarksWaitLimit() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val overpassGate = CompletableDeferred<SourceAnswer<List<OfflinePlace>>>()
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ): SourceAnswer<List<PhotonPlace>> =
+                    SourceAnswer.Answered(
+                        if (within == null) listOf(offscreenCafe) else emptyList(),
+                        "ph",
+                    )
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(items = emptyList()), "p")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ): SourceAnswer<List<OfflinePlace>> = overpassGate.await()
+            }
+        val controller =
+            SearchController(
+                search,
+                InMemoryRecentSearchStore(),
+                scope,
+                debounce = ZERO,
+                io = UnconfinedTestDispatcher(dispatcher.scheduler),
+            )
+        val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+        val fits = mutableListOf<RecordedFit>()
+
+        compose.setContent {
+            val state by controller.state.collectAsState()
+            ListCategoryMarksEffect(
+                controller = controller,
+                state = state,
+                idle = idle,
+                hasPoiSources = true,
+                wait = { withContext(dispatcher) { delay(it) } },
+                readMarks = { null },
+            )
+            SearchResultsFitEffect(
+                state = state,
+                onFitted = controller::resultsFitted,
+                searchArea = { oldTown },
+                viewportSize = { DpSize(412.dp, 915.dp) },
+                fitBounds = { box, size ->
+                    fits += RecordedFit(box, size, completed = true)
+                },
+            )
+        }
+        compose.waitForIdle()
+
+        controller.onQueryChange("cafe", oldTown)
+        controller.submit(oldTown)
+        scope.runCurrent()
+        compose.waitForIdle()
+
+        // While Overpass is still running, waiting beyond 3 s must not start the marks timeout yet.
+        scope.advanceTimeBy(5_000L)
+        scope.runCurrent()
+        compose.waitForIdle()
+        assertFalse(controller.state.value.marksRead)
+        assertEquals(0, fits.size)
+
+        // Last source finishes: countdown starts now, so before the 3 s limit it still waits.
+        overpassGate.complete(SourceAnswer.Answered(emptyList(), "o"))
+        scope.runCurrent()
+        compose.waitForIdle()
+
+        val limitMs = CATEGORY_MARKS_WAIT_LIMIT.inWholeMilliseconds
+        scope.advanceTimeBy(limitMs - 100L)
+        scope.runCurrent()
+        compose.waitForIdle()
+        assertFalse(controller.state.value.marksRead)
+        assertEquals(0, fits.size)
+
+        // Past the 3 s limit with no Idle ever: marksRead settles and the map fits Elsewhere.
+        scope.advanceTimeBy(200L)
+        scope.runCurrent()
+        compose.waitUntil(5_000L) { fits.size == 1 }
+        assertTrue(controller.state.value.marksRead)
+        assertEquals("cafe", controller.state.value.fittedQuery)
+    }
+
+    @Test
+    fun marksAfterOneSecondStopElsewhereFit() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ): SourceAnswer<List<PhotonPlace>> =
+                    SourceAnswer.Answered(
+                        if (within == null) listOf(offscreenCafe) else emptyList(),
+                        "ph",
+                    )
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(items = emptyList()), "p")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+            }
+        val controller =
+            SearchController(
+                search,
+                InMemoryRecentSearchStore(),
+                scope,
+                debounce = ZERO,
+                io = UnconfinedTestDispatcher(dispatcher.scheduler),
+            )
+        val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+        var marks: List<SearchResult>? = null
+        val fits = mutableListOf<RecordedFit>()
+
+        compose.setContent {
+            val state by controller.state.collectAsState()
+            ListCategoryMarksEffect(
+                controller = controller,
+                state = state,
+                idle = idle,
+                hasPoiSources = true,
+                wait = { withContext(dispatcher) { delay(it) } },
+                readMarks = { marks },
+            )
+            SearchResultsFitEffect(
+                state = state,
+                onFitted = controller::resultsFitted,
+                searchArea = { oldTown },
+                viewportSize = { DpSize(412.dp, 915.dp) },
+                fitBounds = { box, size ->
+                    fits += RecordedFit(box, size, completed = true)
+                },
+            )
+        }
+        compose.waitForIdle()
+
+        controller.onQueryChange("cafe", oldTown)
+        controller.submit(oldTown)
+        scope.runCurrent()
+        compose.waitForIdle()
+
+        scope.advanceTimeBy(1_000L)
+        scope.runCurrent()
+        compose.waitForIdle()
+        assertEquals(0, fits.size)
+
+        val inViewMark =
+            SearchResult(
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9902",
+                    name = "Tile Café",
+                    point = GeoPoint(47.3721, 8.5441),
+                    osm = OsmId(OsmType.Node, 9902),
+                    source = PlaceSource.Map,
+                ),
+                inView = true,
+            )
+        marks = listOf(inViewMark)
+        assertTrue(idle.tryEmit(Unit))
+        compose.waitUntil(5_000L) { controller.state.value.marksRead }
+        compose.waitForIdle()
+
+        assertEquals(SearchScope.ThisArea, controller.state.value.listedScope)
+        assertEquals(0, fits.size)
+
+        // Advancing past the 3 s limit must not fit Elsewhere once marks arrived at 1 s.
+        scope.advanceTimeBy(CATEGORY_MARKS_WAIT_LIMIT.inWholeMilliseconds + 1_000L)
+        scope.runCurrent()
+        compose.waitForIdle()
+        assertEquals(0, fits.size)
+        assertEquals(SearchScope.ThisArea, controller.state.value.listedScope)
+    }
+
+    @Test
+    fun marksAfterLimitUpdateListWithoutMovingCamera() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ): SourceAnswer<List<PhotonPlace>> =
+                    SourceAnswer.Answered(
+                        if (within == null) listOf(offscreenCafe) else emptyList(),
+                        "ph",
+                    )
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(items = emptyList()), "p")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+            }
+        val controller =
+            SearchController(
+                search,
+                InMemoryRecentSearchStore(),
+                scope,
+                debounce = ZERO,
+                io = UnconfinedTestDispatcher(dispatcher.scheduler),
+            )
+        val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+        var marks: List<SearchResult>? = null
+        val fits = mutableListOf<RecordedFit>()
+
+        compose.setContent {
+            val state by controller.state.collectAsState()
+            ListCategoryMarksEffect(
+                controller = controller,
+                state = state,
+                idle = idle,
+                hasPoiSources = true,
+                wait = { withContext(dispatcher) { delay(it) } },
+                readMarks = { marks },
+            )
+            SearchResultsFitEffect(
+                state = state,
+                onFitted = controller::resultsFitted,
+                searchArea = { oldTown },
+                viewportSize = { DpSize(412.dp, 915.dp) },
+                fitBounds = { box, size ->
+                    fits += RecordedFit(box, size, completed = true)
+                },
+            )
+        }
+        compose.waitForIdle()
+
+        controller.onQueryChange("cafe", oldTown)
+        controller.submit(oldTown)
+        scope.runCurrent()
+        compose.waitForIdle()
+
+        // Timeout expires at 3 s and fits Elsewhere once.
+        scope.advanceTimeBy(CATEGORY_MARKS_WAIT_LIMIT.inWholeMilliseconds + 100L)
+        scope.runCurrent()
+        compose.waitUntil(5_000L) { fits.size == 1 }
+        assertTrue(controller.state.value.marksRead)
+        assertTrue(controller.state.value.fittedElsewhere)
+        assertEquals(
+            listOf("Café Bern"),
+            controller.state.value.listed
+                .map { it.place.title },
+        )
+
+        // Marks arriving after the limit still enter the list, while the camera stays where it fitted.
+        val lateMark =
+            SearchResult(
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9903",
+                    name = "Spätes Café",
+                    point = GeoPoint(47.3721, 8.5441),
+                    osm = OsmId(OsmType.Node, 9903),
+                    source = PlaceSource.Map,
+                ),
+                inView = true,
+            )
+        marks = listOf(lateMark)
+        assertTrue(idle.tryEmit(Unit))
+        compose.waitUntil(5_000L) {
+            controller.state.value.marked
+                .isNotEmpty()
+        }
+        compose.waitForIdle()
+
+        assertEquals(
+            listOf("Café Bern", "Spätes Café"),
+            controller.state.value.listed
+                .map { it.place.title },
+        )
+        assertEquals(SearchScope.AreaFirst, controller.state.value.listedScope)
+        assertEquals(1, fits.size)
+    }
+
+    @Test
+    fun hangingMarkReadFitsElsewhereAfterLimitAndLateReadUpdatesListWithoutMovingCamera() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ): SourceAnswer<List<PhotonPlace>> =
+                    SourceAnswer.Answered(
+                        if (within == null) listOf(offscreenCafe) else emptyList(),
+                        "ph",
+                    )
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(items = emptyList()), "p")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+            }
+        val controller =
+            SearchController(
+                search,
+                InMemoryRecentSearchStore(),
+                scope,
+                debounce = ZERO,
+                io = UnconfinedTestDispatcher(dispatcher.scheduler),
+            )
+        val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+        val readGate = CompletableDeferred<List<SearchResult>?>()
+        val fits = mutableListOf<RecordedFit>()
+
+        compose.setContent {
+            val state by controller.state.collectAsState()
+            ListCategoryMarksEffect(
+                controller = controller,
+                state = state,
+                idle = idle,
+                hasPoiSources = true,
+                wait = { withContext(dispatcher) { delay(it) } },
+                readMarks = { readGate.await() },
+            )
+            SearchResultsFitEffect(
+                state = state,
+                onFitted = controller::resultsFitted,
+                searchArea = { oldTown },
+                viewportSize = { DpSize(412.dp, 915.dp) },
+                fitBounds = { box, size ->
+                    fits += RecordedFit(box, size, completed = true)
+                },
+            )
+        }
+        compose.waitForIdle()
+
+        controller.onQueryChange("cafe", oldTown)
+        controller.submit(oldTown)
+        scope.runCurrent()
+        compose.waitForIdle()
+
+        // Even while readMarks() hangs indefinitely, the 3 s limit runs once sources settle and fits Elsewhere.
+        scope.advanceTimeBy(CATEGORY_MARKS_WAIT_LIMIT.inWholeMilliseconds + 100L)
+        scope.runCurrent()
+        compose.waitUntil(5_000L) { fits.size == 1 }
+        assertTrue(controller.state.value.marksRead)
+        assertTrue(controller.state.value.fittedElsewhere)
+
+        // If the hanging read completes after the limit with in-view marks, they join the list without moving the camera.
+        val lateMark =
+            SearchResult(
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9904",
+                    name = "Hung Café",
+                    point = GeoPoint(47.3721, 8.5441),
+                    osm = OsmId(OsmType.Node, 9904),
+                    source = PlaceSource.Map,
+                ),
+                inView = true,
+            )
+        readGate.complete(listOf(lateMark))
+        scope.runCurrent()
+        compose.waitUntil(5_000L) {
+            controller.state.value.marked
+                .isNotEmpty()
+        }
+        compose.waitForIdle()
+
+        assertEquals(
+            listOf("Café Bern", "Hung Café"),
+            controller.state.value.listed
+                .map { it.place.title },
+        )
+        assertEquals(SearchScope.AreaFirst, controller.state.value.listedScope)
+        assertEquals(1, fits.size)
+    }
+
+    @Test
+    fun slowOfflineCategoryPlacesAfterServersAndLimitFitInViewInsteadOfFarResults() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val offlineGate = CompletableDeferred<List<OfflinePlace>?>()
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ): SourceAnswer<List<PhotonPlace>> =
+                    SourceAnswer.Answered(
+                        if (within == null) listOf(offscreenCafe) else emptyList(),
+                        "ph",
+                    )
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(items = emptyList()), "p")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+            }
+        val offline =
+            object : OfflinePlaceSearch {
+                override suspend fun search(
+                    query: String,
+                    area: SearchArea,
+                ): List<OfflinePlace>? = null
+
+                override suspend fun searchCategory(
+                    tags: List<OsmTag>,
+                    area: SearchArea,
+                    requiredFacts: Map<String, Set<String>>,
+                ): List<OfflinePlace>? = offlineGate.await()
+            }
+        val controller =
+            SearchController(
+                search,
+                InMemoryRecentSearchStore(),
+                scope,
+                debounce = ZERO,
+                offline = offline,
+                io = UnconfinedTestDispatcher(dispatcher.scheduler),
+            )
+        val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+        val fits = mutableListOf<RecordedFit>()
+
+        compose.setContent {
+            val state by controller.state.collectAsState()
+            ListCategoryMarksEffect(
+                controller = controller,
+                state = state,
+                idle = idle,
+                hasPoiSources = true,
+                wait = { withContext(dispatcher) { delay(it) } },
+                readMarks = { null },
+            )
+            SearchResultsFitEffect(
+                state = state,
+                onFitted = controller::resultsFitted,
+                searchArea = { oldTown },
+                viewportSize = { DpSize(412.dp, 915.dp) },
+                fitBounds = { box, size ->
+                    fits += RecordedFit(box, size, completed = true)
+                },
+            )
+        }
+        compose.waitForIdle()
+
+        controller.onQueryChange("cafe", oldTown)
+        controller.submit(oldTown)
+        scope.runCurrent()
+        compose.waitForIdle()
+
+        // Servers have finished, but downloaded regions are still searching past the 3 s limit.
+        // Neither marksRead nor the Elsewhere fit may fire yet.
+        scope.advanceTimeBy(CATEGORY_MARKS_WAIT_LIMIT.inWholeMilliseconds + 1_000L)
+        scope.runCurrent()
+        compose.waitForIdle()
+        assertEquals(SourceState.Loading, controller.state.value.offlineMaps)
+        assertFalse(controller.state.value.marksRead)
+        assertEquals(0, fits.size)
+
+        // Offline region places arrive after the 3 s limit -> listed in This area and fitted in view, not Bern.
+        val localCafe =
+            OfflinePlace(
+                name = "Region Café",
+                osm = OsmId(OsmType.Node, 9910),
+                key = "amenity",
+                value = "cafe",
+                category = "Café",
+                point = GeoPoint(47.3720, 8.5440),
+            )
+        offlineGate.complete(listOf(localCafe))
+        scope.runCurrent()
+        compose.waitUntil(5_000L) { fits.size == 1 }
+        assertEquals(SourceState.Answered, controller.state.value.offlineMaps)
+        assertEquals(SearchScope.ThisArea, controller.state.value.listedScope)
+        assertEquals(
+            listOf("Region Café"),
+            controller.state.value.listed
+                .map { it.place.title },
+        )
+        assertTrue(fits.single().box.north > 47.3 && fits.single().box.east > 8.5)
+    }
+
+    @Test
+    fun slowOfflineCategoryPlacesWithNoPoiSourcesStillWaitToFitInView() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val offlineGate = CompletableDeferred<List<OfflinePlace>?>()
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ): SourceAnswer<List<PhotonPlace>> =
+                    SourceAnswer.Answered(
+                        if (within == null) listOf(offscreenCafe) else emptyList(),
+                        "ph",
+                    )
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(items = emptyList()), "p")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+            }
+        val offline =
+            object : OfflinePlaceSearch {
+                override suspend fun search(
+                    query: String,
+                    area: SearchArea,
+                ): List<OfflinePlace>? = null
+
+                override suspend fun searchCategory(
+                    tags: List<OsmTag>,
+                    area: SearchArea,
+                    requiredFacts: Map<String, Set<String>>,
+                ): List<OfflinePlace>? = offlineGate.await()
+            }
+        val controller =
+            SearchController(
+                search,
+                InMemoryRecentSearchStore(),
+                scope,
+                debounce = ZERO,
+                offline = offline,
+                io = UnconfinedTestDispatcher(dispatcher.scheduler),
+            )
+        val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+        val fits = mutableListOf<RecordedFit>()
+
+        compose.setContent {
+            val state by controller.state.collectAsState()
+            ListCategoryMarksEffect(
+                controller = controller,
+                state = state,
+                idle = idle,
+                hasPoiSources = false,
+                wait = { withContext(dispatcher) { delay(it) } },
+                readMarks = { null },
+            )
+            SearchResultsFitEffect(
+                state = state,
+                onFitted = controller::resultsFitted,
+                searchArea = { oldTown },
+                viewportSize = { DpSize(412.dp, 915.dp) },
+                fitBounds = { box, size ->
+                    fits += RecordedFit(box, size, completed = true)
+                },
+            )
+        }
+        compose.waitForIdle()
+
+        controller.onQueryChange("cafe", oldTown)
+        controller.submit(oldTown)
+        scope.runCurrent()
+        compose.waitForIdle()
+
+        // Even when marksRead settles immediately (hasPoiSources = false), waitingOnCategory waits for offlineMaps.
+        scope.advanceTimeBy(CATEGORY_MARKS_WAIT_LIMIT.inWholeMilliseconds + 1_000L)
+        scope.runCurrent()
+        compose.waitForIdle()
+        assertEquals(0, fits.size)
+
+        val localCafe =
+            OfflinePlace(
+                name = "Region Café",
+                osm = OsmId(OsmType.Node, 9911),
+                key = "amenity",
+                value = "cafe",
+                category = "Café",
+                point = GeoPoint(47.3720, 8.5440),
+            )
+        offlineGate.complete(listOf(localCafe))
+        scope.runCurrent()
+        compose.waitUntil(5_000L) { fits.size == 1 }
+        assertEquals(SearchScope.ThisArea, controller.state.value.listedScope)
+        assertTrue(fits.single().box.north > 47.3 && fits.single().box.east > 8.5)
+    }
+
+    @Test
+    fun emptyOfflineCategoryPlacesPastLimitStartMarksTimerAndFitElsewhere() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val emptyOfflineGate = CompletableDeferred<List<OfflinePlace>?>()
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ): SourceAnswer<List<PhotonPlace>> =
+                    SourceAnswer.Answered(
+                        if (within == null) listOf(offscreenCafe) else emptyList(),
+                        "ph",
+                    )
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(items = emptyList()), "p")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+            }
+        val offlineEmptySearch =
+            object : OfflinePlaceSearch {
+                override suspend fun search(
+                    query: String,
+                    area: SearchArea,
+                ): List<OfflinePlace>? = null
+
+                override suspend fun searchCategory(
+                    tags: List<OsmTag>,
+                    area: SearchArea,
+                    requiredFacts: Map<String, Set<String>>,
+                ): List<OfflinePlace>? = emptyOfflineGate.await()
+            }
+        val controller =
+            SearchController(
+                search,
+                InMemoryRecentSearchStore(),
+                scope,
+                debounce = ZERO,
+                offline = offlineEmptySearch,
+                io = UnconfinedTestDispatcher(dispatcher.scheduler),
+            )
+        val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+        val fits = mutableListOf<RecordedFit>()
+        compose.setContent {
+            val state by controller.state.collectAsState()
+            ListCategoryMarksEffect(
+                controller = controller,
+                state = state,
+                idle = idle,
+                hasPoiSources = true,
+                wait = { withContext(dispatcher) { delay(it) } },
+                readMarks = { null },
+            )
+            SearchResultsFitEffect(
+                state = state,
+                onFitted = controller::resultsFitted,
+                searchArea = { oldTown },
+                viewportSize = { DpSize(412.dp, 915.dp) },
+                fitBounds = { box, size ->
+                    fits += RecordedFit(box, size, completed = true)
+                },
+            )
+        }
+        compose.waitForIdle()
+        controller.onQueryChange("bakery", oldTown)
+        controller.submit(oldTown)
+        scope.runCurrent()
+        compose.waitForIdle()
+        scope.advanceTimeBy(CATEGORY_MARKS_WAIT_LIMIT.inWholeMilliseconds + 1_000L)
+        scope.runCurrent()
+        assertEquals(0, fits.size)
+
+        emptyOfflineGate.complete(emptyList())
+        scope.runCurrent()
+        compose.waitForIdle()
+        assertEquals(SourceState.Answered, controller.state.value.offlineMaps)
+        assertEquals(0, fits.size)
+        scope.advanceTimeBy(CATEGORY_MARKS_WAIT_LIMIT.inWholeMilliseconds + 100L)
+        scope.runCurrent()
+        compose.waitUntil(5_000L) { fits.size == 1 }
+        assertTrue(controller.state.value.marksRead)
+        assertTrue(fits.single().box.south < 47.0)
     }
 }

@@ -105,6 +105,7 @@ import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.SearchList
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchReach
+import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.categoryOnMap
@@ -1561,8 +1562,18 @@ internal fun resultsSheetRest(
 ): SheetStop? =
     when {
         recentsFor(state, recents) != null -> SheetStop.Half
+
         state.listed.isNotEmpty() -> SheetStop.Half
-        state.searching || (state.categoryOnMap != null && !state.marksRead) -> null
+
+        state.searching ||
+            (
+                state.categoryOnMap != null &&
+                    !state.marksRead &&
+                    state.scope != SearchScope.Everywhere &&
+                    !state.mapMovedSinceAsked
+            ) -> null
+
         statusLine(state) != null -> SheetStop.Lowest
+
         else -> null
     }

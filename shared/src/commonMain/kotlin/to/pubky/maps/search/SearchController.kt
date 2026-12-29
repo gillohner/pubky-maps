@@ -119,6 +119,11 @@ data class SearchState(
      */
     val markedArea: SearchArea? = null,
     /**
+     * Centre of [markedArea] when [marked] was listed, kept after a pan or pick drops [markedArea]
+     * so distance-ordering far Photon results against [marked] does not shift when the map moves.
+     */
+    val markedCentre: GeoPoint? = null,
+    /**
      * The map's marks in [markedArea] have been read for the results ([SearchController.mapMarked]),
      * whether it marks some there or none: until then a kind of place with nothing listed may still
      * list the places the map marks.
@@ -196,19 +201,37 @@ data class SearchState(
 
     /**
      * The rows of the list: the [results] ([listedScope]: those in view for This area), then the
-     * places the map [marked] beyond them. Not for [SearchScope.Everywhere] or while an EV charger
-     * filter is active (untagged base-tile badges lack plug/kW info).
+     * places the map [marked] beyond them. Non-Pubky Photon results farther than
+     * [SearchController.FAR_PHOTON_BEFORE_MARKS_METERS] from the searched centre are sorted by
+     * distance together with [marked] so closer tile POIs appear above far Photon name matches.
+     * Not for [SearchScope.Everywhere] or while an EV charger filter or cheapest-fuel sort is active.
      */
     val listed: List<SearchResult>
         get() {
             val scope = listedScope
             // This area only once the marks came: the results were ranked for both, all elsewhere.
             val shown = if (scope == SearchScope.ThisArea) results.filter { it.inView != false } else results
-            return if (marked.isEmpty() || scope == SearchScope.Everywhere || filters.hasChargerFilter) {
-                shown
-            } else {
-                shown + marked.filter { m -> shown.none { it.place.uri == m.place.uri } }
+            if (marked.isEmpty() || scope == SearchScope.Everywhere || filters.hasChargerFilter || filters.cheapestFuel) {
+                return shown
             }
+            val dedupedMarked = marked.filter { m -> shown.none { it.place.uri == m.place.uri } }
+            if (dedupedMarked.isEmpty()) return shown
+            val centre = markedArea?.centre ?: markedCentre ?: return shown + dedupedMarked
+            val (shownInView, shownElsewhere) = shown.partition { it.inView != false }
+            val (farPhoton, nearShown) =
+                shownInView.partition { r ->
+                    !r.onPubky &&
+                        r.place.source == PlaceSource.Photon &&
+                        r.fuelPrices == null &&
+                        r.chargerStatus == null &&
+                        r.place.point?.let { distanceMeters(centre, it) > SearchController.FAR_PHOTON_BEFORE_MARKS_METERS } == true
+                }
+            if (farPhoton.isEmpty()) return shown + dedupedMarked
+            val tail =
+                (farPhoton + dedupedMarked).sortedBy { r ->
+                    r.place.point?.let { distanceMeters(centre, it) } ?: Double.POSITIVE_INFINITY
+                }
+            return nearShown + tail + shownElsewhere
         }
 
     /**
@@ -218,9 +241,34 @@ data class SearchState(
     val pickToMoveTo: Int? get() = picks.takeIf { mode == SearchMode.Selected && selected != null && it != mapMovedFor }
 
     /**
+     * True when a category search has no in-view results yet and is still waiting on Overpass,
+     * offline category search, or the map's tile badges ([marksRead]) for [targetScope] before
+     * framing places elsewhere.
+     */
+    internal fun waitingOnCategory(
+        targetScope: SearchScope = scope,
+        includeDefaultArea: Boolean = false,
+    ): Boolean =
+        resolvedCategory() != null &&
+            results.none { it.inView == true } &&
+            (
+                overpass == SourceState.Loading ||
+                    offlineMaps == SourceState.Loading ||
+                    (includeDefaultArea && listedScope == SearchScope.ThisArea) ||
+                    (
+                        targetScope == SearchScope.AreaFirst &&
+                            categoryOnMap != null &&
+                            !marksRead &&
+                            (markedArea != null || mapMovedSinceAsked)
+                    )
+            )
+
+    /**
      * The results the map still has to fit, once per search: shown on the map, answering the text in
      * the bar, some with a point, for a text the map has not been fitted to. A slower source adding
-     * results, a place's card and back, or coming back from Settings fit nothing again.
+     * results, a place's card and back, or coming back from Settings fit nothing again. A category
+     * search with only Elsewhere results waits for Overpass and the map's marks ([marksRead]) and
+     * never zooms out when [listedScope] is already [SearchScope.ThisArea] from [marked].
      */
     val resultsToFit: List<SearchResult>?
         get() =
@@ -229,10 +277,18 @@ data class SearchState(
                     resultsAreCurrent &&
                     resultsQuery.trim() != fittedQuery &&
                     r.any { it.place.point != null } &&
-                    !(resolvedCategory() != null && r.none { it.inView == true } && overpass == SourceState.Loading)
+                    !waitingOnCategory(includeDefaultArea = true)
             }
 
-    val searching: Boolean get() = photon == SourceState.Loading || pinakes == SourceState.Loading || overpass == SourceState.Loading
+    val searching: Boolean
+        get() =
+            photon == SourceState.Loading ||
+                pinakes == SourceState.Loading ||
+                overpass == SourceState.Loading ||
+                offlineMaps == SourceState.Loading
+
+    /** True once every active search source (online and offline) has finished for this query. */
+    internal val sourcesSettled: Boolean get() = !searching
 
     /**
      * "Search this area" ([SearchController.searchThisArea]) is offered: the results of a text search
@@ -570,7 +626,8 @@ class SearchController(
                         current.photon == SourceState.Answered || (pinakesOnly && current.photon == SourceState.Idle)
                     val overpassDone =
                         current.overpass == SourceState.Answered || current.overpass == SourceState.Idle
-                    photonDone && current.pinakes == SourceState.Answered && overpassDone
+                    val offlineDone = current.offlineMaps != SourceState.Loading
+                    photonDone && current.pinakes == SourceState.Answered && overpassDone && offlineDone
                 }
         // A search for this very text that is already on its way is awaited, not asked again; but not
         // a plus code's town looked up as typed, which takes only a town of that very name.
@@ -867,10 +924,9 @@ class SearchController(
                 listed = again
                 // The bar's text, as fitting and the chips compare it (a source may be asked a text parsed from it).
                 val text = s.resultsQuery.trim().takeIf { s.resultsAreCurrent }
-                val waitingOnCategory =
-                    s.resolvedCategory() != null && s.results.none { it.inView == true } && s.overpass == SourceState.Loading
+                val waitingOnCategory = s.waitingOnCategory(targetScope = nextScope)
                 val settledOrHasPoint =
-                    (!s.searching && s.offlineMaps != SourceState.Loading) ||
+                    s.sourcesSettled ||
                         (!waitingOnCategory && s.results.any { it.place.point != null })
                 val next =
                     candidate.copy(
@@ -938,6 +994,7 @@ class SearchController(
                 fittedQuery = if (current.mode == SearchMode.Results) text else it.fittedQuery,
                 marked = if (next.pinakesOnly) emptyList() else it.marked,
                 markedArea = if (next.pinakesOnly) null else it.markedArea,
+                markedCentre = if (next.pinakesOnly) null else it.markedCentre,
                 marksRead = if (next.pinakesOnly) false else it.marksRead,
             )
         }
@@ -1242,6 +1299,7 @@ class SearchController(
             farLeftOut = false,
             resultsViewKnown = false,
             marked = emptyList(),
+            markedCentre = null,
             elsewhereLeftOut = false,
             fittedElsewhere = false,
             unknownChargerCount = 0,
@@ -1280,6 +1338,7 @@ class SearchController(
         farLeftOut = false,
         resultsViewKnown = false,
         marked = emptyList(),
+        markedCentre = null,
         elsewhereLeftOut = false,
         fittedElsewhere = false,
         unknownChargerCount = 0,
@@ -1536,8 +1595,16 @@ class SearchController(
                 inViewState = if (pinakesOnly) SourceState.Idle else viewState,
             )
         val overpassState = if (category != null) SourceState.Loading else SourceState.Idle
+        val offlineState = if (category != null && offline != null) SourceState.Loading else SourceState.Idle
         val answers =
-            MutableStateFlow(Answers(photonAnswers, SourceAnswers<PinakesPlace>(inViewState = viewState), overpassState = overpassState))
+            MutableStateFlow(
+                Answers(
+                    photonAnswers,
+                    SourceAnswers<PinakesPlace>(inViewState = viewState),
+                    overpassState = overpassState,
+                    offlineState = offlineState,
+                ),
+            )
         // Only if the text is still the same: a search cancelled in between must not leave a spinner.
         // From here the results answer the map as it is now, until the user moves it.
         _state.update {
@@ -1546,6 +1613,7 @@ class SearchController(
                     photon = if (pinakesOnly) SourceState.Idle else SourceState.Loading,
                     pinakes = SourceState.Loading,
                     overpass = overpassState,
+                    offlineMaps = offlineState,
                     filters = nextFilters,
                     offlineMissingFactKeys = false,
                     chargerStatusFailed = false,
@@ -1554,6 +1622,12 @@ class SearchController(
                     mapMovedSinceAsked = if (keepUserMoved) it.mapMovedSinceAsked else false,
                     scopePickedFor = null,
                     markedArea = if (nextFilters.pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
+                    markedCentre =
+                        when {
+                            nextFilters.pinakesOnly -> null
+                            keepUserMoved && it.mapMovedSinceAsked -> it.markedCentre
+                            else -> area.centre
+                        },
                     marksRead = false,
                     fittedElsewhere = false,
                 )
@@ -1673,6 +1747,7 @@ class SearchController(
                         it.copy(
                             results = now.results,
                             marked = marked,
+                            markedCentre = if (marked.isEmpty() && it.markedArea == null) null else it.markedCentre,
                             elsewhereLeftOut = ranked.elsewhereLeftOut,
                             farLeftOut = ranked.farLeftOut,
                             unknownChargerCount = ranked.unknownChargerCount,
@@ -1786,6 +1861,7 @@ class SearchController(
                         offlineMaps = if (places != null) SourceState.Answered else SourceState.Idle,
                         resultsViewKnown = false,
                         marked = emptyList(),
+                        markedCentre = null,
                         elsewhereLeftOut = false,
                         fittedElsewhere = false,
                     )
@@ -1853,21 +1929,32 @@ class SearchController(
                                 places.isEmpty() &&
                                     category.requiredFacts.isNotEmpty() &&
                                     hasOfflineFactKeys(category.requiredFacts.keys, area) == false
-                            if (places.isNotEmpty() || missingFactKeys) {
-                                val kept = if (places.isNotEmpty()) keptDetails(places.map { it.osm }) else KeptData()
-                                publish(
-                                    answers.updateAndGet {
-                                        it.copy(
-                                            offline = if (places.isNotEmpty()) mergeOfflinePlaces(it.offline, places) else it.offline,
-                                            offlineState = SourceState.Answered,
-                                            offlineMissingFactKeys = it.offlineMissingFactKeys || missingFactKeys,
-                                            hours = it.hours + kept.hours,
-                                            facts = it.facts + kept.facts,
-                                            askedPlugs = it.askedPlugs + kept.askedPlugs,
-                                        )
-                                    },
-                                )
-                            }
+                            val kept = if (places.isNotEmpty()) keptDetails(places.map { it.osm }) else KeptData()
+                            publish(
+                                answers.updateAndGet {
+                                    it.copy(
+                                        offline = if (places.isNotEmpty()) mergeOfflinePlaces(it.offline, places) else it.offline,
+                                        offlineState = SourceState.Answered,
+                                        offlineMissingFactKeys = it.offlineMissingFactKeys || missingFactKeys,
+                                        hours = it.hours + kept.hours,
+                                        facts = it.facts + kept.facts,
+                                        askedPlugs = it.askedPlugs + kept.askedPlugs,
+                                    )
+                                },
+                            )
+                        } else {
+                            publish(
+                                answers.updateAndGet {
+                                    it.copy(
+                                        offlineState =
+                                            if (it.offlineState == SourceState.Answered) {
+                                                SourceState.Answered
+                                            } else {
+                                                SourceState.Idle
+                                            },
+                                    )
+                                },
+                            )
                         }
                     }
                 } else {
@@ -2144,6 +2231,12 @@ class SearchController(
          * the offline maps hand in view: a list for a few screens, not every café of a city.
          */
         const val MAX_MARKED_ROWS = 30
+
+        /**
+         * Non-Pubky Photon results farther than this from the searched centre are sorted by
+         * distance alongside [SearchState.marked] tile POIs so closer map badges beat far matches.
+         */
+        const val FAR_PHOTON_BEFORE_MARKS_METERS = 500.0
 
         /** The zoom a typed point is shown at. */
         const val COORDINATE_ZOOM = 16.0

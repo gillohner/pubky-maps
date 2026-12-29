@@ -1,8 +1,15 @@
 package to.pubky.maps.map
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
@@ -24,6 +31,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class CategoryPinsTest {
     @BeforeTest
@@ -192,5 +200,240 @@ class CategoryPinsTest {
             val got = categoryMarkReads(idle.receiveAsFlow()) { reads.removeFirst() }.toList()
             assertEquals(listOf(listOf(cafe)), got)
             assertTrue(reads.isEmpty())
+        }
+
+    @Test
+    fun aStyleWithoutPoiSourcesEmitsEmptyMarksAtOnceWithoutQueryingTheMap() =
+        runTest {
+            val idle = Channel<Unit>(Channel.UNLIMITED)
+            var readCalls = 0
+            val got =
+                categoryMarkReads(idle.receiveAsFlow(), hasPoiSources = false) {
+                    readCalls += 1
+                    emptyList()
+                }.toList()
+            assertEquals(listOf(emptyList<SearchResult>()), got)
+            assertEquals(0, readCalls)
+
+            val transportOnly =
+                PoiBase(
+                    sources = listOf(PoiSource(source = "openmaptiles", sourceLayer = "public_transport")),
+                    font = null,
+                    styleUrl = null,
+                    placeNames = null,
+                )
+            assertFalse(transportOnly.hasCategorySources())
+            val withPoi =
+                transportOnly.copy(
+                    sources = transportOnly.sources + PoiSource(source = "openmaptiles", sourceLayer = "poi"),
+                )
+            assertTrue(withPoi.hasCategorySources())
+        }
+
+    @Test
+    fun initialEmptyReadBeforeIdleDoesNotSettleUntilIdleConfirms() =
+        runTest {
+            val idle = Channel<Unit>(Channel.UNLIMITED)
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            // Initial onStart read returns empty before the newly mounted layer rendered a frame -> ignored.
+            // First idle returns the rendered cafe; second idle confirms empty.
+            val reads = ArrayDeque(listOf(emptyList(), listOf(cafe), emptyList()))
+            repeat(2) { idle.send(Unit) }
+            idle.close()
+            val got = categoryMarkReads(idle.receiveAsFlow()) { reads.removeFirst() }.toList()
+            assertEquals(listOf(listOf(cafe), emptyList()), got)
+            assertTrue(reads.isEmpty())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun settledTimeoutSettlesEmptyWhenNoIdleArrivesAndKeepsReadingLaterMarks() =
+        runTest {
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            val settled = MutableStateFlow(false)
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            var nextRead: List<SearchResult>? = null
+            val got = mutableListOf<List<SearchResult>>()
+            val job =
+                launch {
+                    categoryMarkReads(
+                        idle = idle,
+                        settled = settled,
+                        waitLimit = 3.seconds,
+                    ) { nextRead }.collect { got += it }
+                }
+            runCurrent()
+            // While sources are still searching, no timeout fires even after 5 s and failing Idle reads.
+            idle.tryEmit(Unit)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(emptyList(), got)
+
+            // Once sources settle, wait up to 3 s, then settle empty without Idle.
+            settled.value = true
+            runCurrent()
+            advanceTimeBy(2_900)
+            runCurrent()
+            assertEquals(emptyList(), got)
+
+            advanceTimeBy(200)
+            runCurrent()
+            assertEquals(listOf(emptyList()), got)
+
+            // Later marks arriving after the limit still emit to update the list.
+            nextRead = listOf(cafe)
+            idle.tryEmit(Unit)
+            runCurrent()
+            assertEquals(listOf(emptyList(), listOf(cafe)), got)
+            job.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun settledTimeoutCancelsWhenMarksArriveBeforeLimit() =
+        runTest {
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            val settled = MutableStateFlow(true)
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            var nextRead: List<SearchResult>? = null
+            val got = mutableListOf<List<SearchResult>>()
+            val job =
+                launch {
+                    categoryMarkReads(
+                        idle = idle,
+                        settled = settled,
+                        waitLimit = 3.seconds,
+                    ) { nextRead }.collect { got += it }
+                }
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(emptyList(), got)
+
+            nextRead = listOf(cafe)
+            idle.tryEmit(Unit)
+            runCurrent()
+            assertEquals(listOf(listOf(cafe)), got)
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(listOf(listOf(cafe)), got)
+            job.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun refreshDoesNotResetSettledTimeoutAndEmptyRefreshStillWaitsForIdleOrLimit() =
+        runTest {
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            val settled = MutableStateFlow(true)
+            val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            var nextRead: List<SearchResult>? = emptyList()
+            val got = mutableListOf<List<SearchResult>>()
+            val job =
+                launch {
+                    categoryMarkReads(
+                        idle = idle,
+                        settled = settled,
+                        refresh = refresh,
+                        waitLimit = 3.seconds,
+                    ) { nextRead }.collect { got += it }
+                }
+            runCurrent()
+            advanceTimeBy(2_000)
+            runCurrent()
+            // Refresh returning emptyList does not satisfy marksRead or reset the remaining 1 s wait.
+            refresh.tryEmit(Unit)
+            runCurrent()
+            assertEquals(emptyList(), got)
+
+            advanceTimeBy(1_050)
+            runCurrent()
+            assertEquals(listOf(emptyList()), got)
+            job.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun hangingInitialReadDoesNotBlockSettledLimitAndLateCompletionUpdatesMarks() =
+        runTest {
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            val settled = MutableStateFlow(false)
+            val readGate = CompletableDeferred<List<SearchResult>?>()
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            val got = mutableListOf<List<SearchResult>>()
+            val job =
+                launch {
+                    categoryMarkReads(
+                        idle = idle,
+                        settled = settled,
+                        waitLimit = 3.seconds,
+                    ) { readGate.await() }.collect { got += it }
+                }
+            runCurrent()
+
+            // Initial read() is suspended forever; sources settle now and the 3 s timer must still run.
+            settled.value = true
+            runCurrent()
+            advanceTimeBy(2_900)
+            runCurrent()
+            assertEquals(emptyList(), got)
+
+            advanceTimeBy(200)
+            runCurrent()
+            assertEquals(listOf(emptyList()), got)
+
+            // If the stalled read eventually completes with marks, it still updates the list.
+            readGate.complete(listOf(cafe))
+            runCurrent()
+            assertEquals(listOf(emptyList(), listOf(cafe)), got)
+            job.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun hangingIdleReadDoesNotBlockSettledLimit() =
+        runTest {
+            val idle = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            val settled = MutableStateFlow(false)
+            val cafe =
+                categoryPinResult(893293243L * 10 + 1, mapOf("name" to "Cafe Neumärt", "subclass" to "cafe"), 47.372784, 8.546731)!!
+            val idleGate = CompletableDeferred<List<SearchResult>?>()
+            var calls = 0
+            val got = mutableListOf<List<SearchResult>>()
+            val job =
+                launch {
+                    categoryMarkReads(
+                        idle = idle,
+                        settled = settled,
+                        waitLimit = 3.seconds,
+                    ) {
+                        calls += 1
+                        when (calls) {
+                            1 -> null
+                            2 -> idleGate.await()
+                            else -> listOf(cafe)
+                        }
+                    }.collect { got += it }
+                }
+            runCurrent()
+
+            // An idle read hangs before settled flips to true; timer still starts and fires at 3 s.
+            idle.tryEmit(Unit)
+            runCurrent()
+            settled.value = true
+            runCurrent()
+            advanceTimeBy(3_100)
+            runCurrent()
+            assertEquals(listOf(emptyList()), got)
+
+            idleGate.complete(listOf(cafe))
+            runCurrent()
+            assertEquals(listOf(emptyList(), listOf(cafe)), got)
+            job.cancel()
         }
 }
