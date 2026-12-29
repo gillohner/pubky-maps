@@ -21,7 +21,8 @@ import to.pubky.maps.ui.PubkyMapsTheme
  */
 @Composable
 fun ScreenshotTheme(content: @Composable () -> Unit) {
-    // In the composition, before any effect of the capture is dispatched; once per capture.
+    // In the composition, before any effect of the capture is dispatched; once per capture. It remembers
+    // revive's result, so the remembered value is not Unit (lint checks test sources).
     remember { ComposeDispatcherRevival.revive() }
     CompositionLocalProvider(LocalCursorBlinkEnabled provides false) { PubkyMapsTheme { content() } }
 }

@@ -29,7 +29,9 @@ import kotlin.coroutines.CoroutineContext
  * fields; a Compose that renames them fails every test of the module at once, which says where to look.
  */
 class ComposeDispatcherRevival : TestEnvironmentLifecyclePlugin {
-    override fun onSetupApplicationState() = revive()
+    override fun onSetupApplicationState() {
+        revive()
+    }
 
     companion object {
         /**
@@ -37,20 +39,25 @@ class ComposeDispatcherRevival : TestEnvironmentLifecyclePlugin {
          * post of this test is still waiting: the next dispatch posts a second time, so the dispatcher runs
          * once more from the looper and once more in the same vsync. That second frame callback runs the
          * frame work asked for during the first again, at the same frame time, which moves no animation.
+         * Returns whether the dispatcher was made, so a composition can `remember` the call.
          */
-        fun revive() = setPosted(false)
+        fun revive(): Boolean = setPosted(false)
 
-        /** Sets both "posted" flags to [posted]; `true` is what a reset that threw the posts away leaves (for tests). */
-        internal fun setPosted(posted: Boolean) {
+        /**
+         * Sets both "posted" flags to [posted]; `true` is what a reset that threw the posts away leaves (for
+         * tests). Returns false, and does nothing, when no test made the dispatcher yet.
+         */
+        internal fun setPosted(posted: Boolean): Boolean {
             // Before any test made it, nothing can be waiting.
             val made = field("Main\$delegate").get(null) as Lazy<*>
-            if (!made.isInitialized()) return
+            if (!made.isInitialized()) return false
             val dispatcher = (made.value as CoroutineContext)[ContinuationInterceptor] as AndroidUiDispatcher
             // Other threads dispatch under this lock too.
             synchronized(field("lock").get(dispatcher)) {
                 field("scheduledTrampolineDispatch").setBoolean(dispatcher, posted)
                 field("scheduledFrameDispatch").setBoolean(dispatcher, posted)
             }
+            return true
         }
 
         private fun field(name: String) = AndroidUiDispatcher::class.java.getDeclaredField(name).apply { isAccessible = true }
