@@ -662,7 +662,7 @@ class SearchController(
                         state.value.query
                             .trim()
                             .ifEmpty { result.place.title },
-                    place = result.place,
+                    place = result.place.withoutTransientFacts(),
                 ),
             )
         }
@@ -994,7 +994,7 @@ class SearchController(
         entry: RecentSearch,
         area: SearchArea,
     ) {
-        val place = entry.place
+        val place = entry.place?.withoutTransientFacts()
         if (place == null) {
             // Searched at once, like pressing Search: no typing pause to wait for.
             cancelSearch()
@@ -1041,9 +1041,11 @@ class SearchController(
                     if (found.hours.isEmpty() && found.facts.isEmpty()) return@launch
                     var updatedPlace: PlaceRef? = null
                     _state.update { s ->
+                        updatedPlace = null
                         if (s.mode != SearchMode.Idle && s.results.size == 1 && s.results.single().place == place) {
                             val updated = s.results.single().withFacts(found.facts, found.hours, found.askedPlugs)
-                            if (updated.place != place) updatedPlace = updated.place
+                            val stored = updated.place.withoutTransientFacts()
+                            if (stored != place) updatedPlace = stored
                             s.copy(
                                 results = listOf(updated),
                                 selected = s.selected?.takeIf { it.place == place }?.withFacts(found.facts, found.hours, found.askedPlugs),

@@ -227,4 +227,47 @@ class RecentSearchesTest {
                 assertEquals(event, restored.event)
             }
         }
+
+    @Test
+    fun addingARecentDropsTransientFactsInMemoryAsOnDisk() =
+        runTest {
+            val withFacts =
+                kunsthaus.copy(
+                    category = "Tram stop",
+                    facts = mapOf("opening_hours" to "Mo-Sa 08:00-20:00", "wheelchair" to "yes"),
+                    askedPlugs = true,
+                )
+            val entry = RecentSearch("kunsthaus", withFacts)
+
+            val added = emptyList<RecentSearch>().withAdded(entry)
+            assertEquals(emptyMap(), added.single().place?.facts)
+            assertEquals(false, added.single().place?.askedPlugs)
+            assertEquals("Tram stop", added.single().place?.category)
+
+            val memory = InMemoryRecentSearchStore()
+            memory.add(entry)
+            assertEquals(
+                emptyMap(),
+                memory.entries.value
+                    .single()
+                    .place
+                    ?.facts,
+            )
+            assertEquals(
+                false,
+                memory.entries.value
+                    .single()
+                    .place
+                    ?.askedPlugs,
+            )
+
+            fileSystem.createDirectories(path.parent!!)
+            withStore { store ->
+                store.add(entry)
+                val inMemory = store.entries.first { it.isNotEmpty() }.single()
+                assertEquals(emptyMap(), inMemory.place?.facts)
+                assertEquals(false, inMemory.place?.askedPlugs)
+                assertEquals("Tram stop", inMemory.place?.category)
+            }
+        }
 }

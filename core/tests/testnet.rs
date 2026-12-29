@@ -996,6 +996,68 @@ async fn typed_posts_need_their_capability_and_are_written_listed_and_deleted() 
         .collect();
     assert_eq!(after, expected);
 
+    // Private routes under /priv/maps/v1/posts/ round-trip, rename in place, stay private, and delete.
+    let route_draft = pubky_maps_core::PrivateRouteDraft {
+        name: "Evening loop".into(),
+        activity: pubky_maps_core::RouteActivity::Foot,
+        waypoints: vec![
+            pubky_maps_core::RouteWaypointDraft {
+                uri: "geo:47.3769,8.5417".into(),
+                name: Some("Start".into()),
+            },
+            pubky_maps_core::RouteWaypointDraft {
+                uri: "geo:47.3702,8.5484".into(),
+                name: Some("End".into()),
+            },
+        ],
+        line: "_p~iF~ps|U_ulLnnqC_mqNvxq`@".into(),
+        distance_m: Some(1200),
+        ascent_m: Some(25),
+        descent_m: Some(10),
+        duration_s: Some(900),
+        recorded: Some(false),
+        note: None,
+    };
+    let built_route = pubky_maps_core::build_private_route(author.clone(), route_draft).unwrap();
+    core.put_private_route(built_route.path.clone(), built_route.json.clone())
+        .await
+        .unwrap();
+    assert!(
+        core.public_get(format!("pubky://{author}{}", built_route.path))
+            .await
+            .is_err(),
+        "private route must not be readable publicly"
+    );
+    let routes_scan = core
+        .list_private_routes(100, std::collections::HashMap::new())
+        .await
+        .unwrap();
+    assert_eq!(routes_scan.routes.len(), 1);
+    assert_eq!(routes_scan.routes[0].name, "Evening loop");
+    let renamed = core
+        .rename_private_route(built_route.uri.clone(), "Morning loop".into())
+        .await
+        .unwrap();
+    assert_eq!(renamed.name, "Morning loop");
+    assert_eq!(
+        core.list_private_routes(100, std::collections::HashMap::new())
+            .await
+            .unwrap()
+            .routes[0]
+            .name,
+        "Morning loop"
+    );
+    core.delete_private_route(built_route.uri.clone())
+        .await
+        .unwrap();
+    assert!(
+        core.list_private_routes(100, std::collections::HashMap::new())
+            .await
+            .unwrap()
+            .routes
+            .is_empty()
+    );
+
     // Own ratings are listed via list_collections and can be deleted (removing every version)
     // even by a session signed in without /pub/maps/v1/posts/:rw.
     let rating_v1 = build_typed_post(

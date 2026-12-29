@@ -90,6 +90,11 @@ sealed interface AccountState {
          * was reached in this run (offline at start, the session is not restored yet).
          */
         val typedPostsGranted: Boolean? = null,
+        /**
+         * Whether this sign-in lets the app write private `route` posts under `/priv/maps/v1/posts/`:
+         * null until the homeserver was reached in this run.
+         */
+        val privateRoutesGranted: Boolean? = null,
     ) : AccountState
 
     /** Sign-in cannot work on this phone (the Pubky library did not load). */
@@ -753,6 +758,7 @@ class AccountController(
                 cached,
                 Connection.Online,
                 typedPostsGranted = step.session.typedPosts,
+                privateRoutesGranted = step.session.privateRoutes,
             )
         health.recovered(ServicePart.Homeserver)
         refreshData()
@@ -803,6 +809,7 @@ class AccountController(
                 cached,
                 Connection.Online,
                 typedPostsGranted = restoredSession.typedPosts,
+                privateRoutesGranted = restoredSession.privateRoutes,
             )
         health.recovered(ServicePart.Homeserver)
         refreshData()

@@ -990,8 +990,9 @@ impl PubkyMapsCore {
         self.start_sign_in_for(false)
     }
 
-    /// `start_sign_in`, also asking for the typed posts' folder `/pub/maps/v1/posts/` when
-    /// `typed_posts` (the app's experimental switch is on). `false` is `start_sign_in`.
+    /// `start_sign_in`, also asking for the typed posts' folders (`/pub/maps/v1/posts/` and
+    /// `/priv/maps/v1/posts/`) when `typed_posts` (the app's experimental switch is on). `false`
+    /// is `start_sign_in`.
     pub fn start_sign_in_for(&self, typed_posts: bool) -> Result<Arc<AuthRequest>, CoreError> {
         let _context = self.handle.enter();
         self.inner.sign_ins.start(FlowSpec::SignIn, typed_posts)

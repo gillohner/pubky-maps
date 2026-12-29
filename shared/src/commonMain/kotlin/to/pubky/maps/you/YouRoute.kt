@@ -70,6 +70,7 @@ fun YouRoute(
         account?.controller?.refresh()
         writes?.controller?.refreshLists()
         savedRoutes?.load()
+        savedRoutes?.refreshPrivate()
         typedIndex?.refresh()
     }
     val controller = writes?.controller
@@ -87,6 +88,7 @@ fun YouRoute(
                 settings = settings,
                 savedRoutes = routesState.routes,
                 typedIndex = typedIndexState.posts,
+                privateRoutesHidden = routesState.privateRoutesHidden,
             ),
         onBack = onBack,
         onOpenSettings = onOpenSettings,

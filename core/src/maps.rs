@@ -1,5 +1,6 @@
 //! Typed posts (experimental): small structured facts about places, written as `maps` posts
-//! under `/pub/maps/v1/posts/{postId}/{editId}.json` (`payment`, `condition`, `facts`, `found`)
+//! under `/pub/maps/v1/posts/{postId}/{editId}.json` (`payment`, `condition`, `facts`, `found`),
+//! private `route` posts under `/priv/maps/v1/posts/{postId}/{editId}.json`,
 //! and social `rating` posts under `/pub/social/v1/posts/{postId}/{editId}.json`.
 //!
 //! Built and validated by `pubky-maps-specs` and `pubky-social-specs`.
@@ -12,8 +13,9 @@ use pubky::SessionStorage;
 use pubky_maps_specs::places::{OsmObject, is_geo_uri, parse_osm_url};
 use pubky_maps_specs::{
     ConditionState as SpecConditionState, MapsPost, MapsPostExt, MapsPostKind,
-    PaymentMethod as SpecPaymentMethod, coarse_geo_uri, default_condition_lifetime_days,
-    exact_geo_uri, read_version as read_maps_version,
+    PaymentMethod as SpecPaymentMethod, RouteActivity as SpecRouteActivity, RouteContent,
+    RouteWaypoint, coarse_geo_uri, decode_polyline5, default_condition_lifetime_days,
+    encode_polyline5, exact_geo_uri, read_version as read_maps_version,
 };
 use pubky_social_specs::traits::Validatable;
 use pubky_social_specs::{
@@ -23,11 +25,15 @@ use pubky_social_specs::{
 
 use crate::core::{ListOptions, ListPage, PubkyMapsCore};
 use crate::error::CoreError;
+use crate::links::MapPoint;
 use crate::objects::BuiltObject;
 use crate::place::{OsmElement, may_be_map_place, normalize_place_uri};
 
 /// The folder of the user's `maps` typed posts.
 pub const TYPED_POSTS_DIR: &str = "/pub/maps/v1/posts/";
+
+/// The folder of the user's private `route` posts (`maps` namespace under `/priv`).
+pub const PRIVATE_ROUTES_DIR: &str = "/priv/maps/v1/posts/";
 
 /// The folder of the user's social posts (including `rating` posts).
 pub const SOCIAL_POSTS_DIR: &str = "/pub/social/v1/posts/";
@@ -35,9 +41,20 @@ pub const SOCIAL_POSTS_DIR: &str = "/pub/social/v1/posts/";
 /// Most social post folders scanned when looking for `rating` posts per user.
 const MAX_SOCIAL_SCAN_FOLDERS: usize = 200;
 
+/// Most private routes a scan reads.
+pub const MAX_PRIVATE_ROUTES: u32 = 500;
+
+/// The largest stored private route version read (content cap is 200,000 JSON chars plus escaping).
+const MAX_PRIVATE_ROUTE_BYTES: usize = 512 * 1024;
+
 /// The capability the sign-in asks for when typed posts are switched on.
 pub(crate) fn typed_posts_scope() -> String {
     TYPED_POSTS_DIR.to_string()
+}
+
+/// The private routes capability the sign-in asks for when typed posts are switched on.
+pub(crate) fn private_routes_scope() -> String {
+    PRIVATE_ROUTES_DIR.to_string()
 }
 
 /// Whether granted capabilities (`scope:actions`, as `SessionInfo.capabilities`) let the app
@@ -45,6 +62,12 @@ pub(crate) fn typed_posts_scope() -> String {
 #[uniffi::export]
 pub fn grants_typed_posts(capabilities: Vec<String>) -> bool {
     grants_dir_write(&capabilities, TYPED_POSTS_DIR)
+}
+
+/// Whether granted capabilities let the app write private `route` posts under `/priv/maps/v1/posts/`.
+#[uniffi::export]
+pub fn grants_private_routes(capabilities: Vec<String>) -> bool {
+    grants_dir_write(&capabilities, PRIVATE_ROUTES_DIR)
 }
 
 fn grants_social_posts(capabilities: &[String]) -> bool {
@@ -847,12 +870,15 @@ async fn list_post_ids<F: TypedPostFolder>(
             break;
         }
         ids.extend(page.entries.iter().filter_map(|e| folder_id(dir, &e.path)));
-        if ids.len() >= limit || page.next_cursor.is_none() {
+        if ids.len() >= limit {
+            ids.truncate(limit);
+            break;
+        }
+        if page.next_cursor.is_none() {
             break;
         }
         options.cursor = page.next_cursor;
     }
-    ids.truncate(limit);
     Ok(ids)
 }
 
@@ -1112,6 +1138,137 @@ impl PubkyMapsCore {
         })
         .await
     }
+
+    /// Writes a private `route` post built by `build_private_route` to `/priv/maps/v1/posts/`.
+    /// Refused (`Validation`) when the path/body is invalid or the session lacks `/priv/maps/v1/posts/:rw`.
+    pub async fn put_private_route(&self, path: String, json: String) -> Result<(), CoreError> {
+        let inner = Arc::clone(&self.inner);
+        self.run(async move {
+            let session = inner.session()?;
+            let author = session.public_key().z32();
+            let _ = own_private_route_target(&author, &path)?;
+            let _ =
+                read_private_route(format!("pubky://{author}{path}"), json.clone().into_bytes())?;
+            check_private_route_grant(&session).await?;
+            session
+                .storage()
+                .put(path.as_str(), json.into_bytes())
+                .await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Renames one of the user's private `route` posts (`pubky://<me>/priv/maps/v1/posts/<id>`)
+    /// by writing a new version on the homeserver, returning the updated route.
+    pub async fn rename_private_route(
+        &self,
+        uri: String,
+        name: String,
+    ) -> Result<PrivateRoute, CoreError> {
+        let inner = Arc::clone(&self.inner);
+        self.run(async move {
+            let session = inner.session()?;
+            let author = session.public_key().z32();
+            let owner = PubkyId::try_from(author.as_str())
+                .map_err(|e| CoreError::validation(format!("author: {e}")))?;
+            let id = own_private_route_target(&author, &uri)?;
+            check_private_route_grant(&session).await?;
+            let folder = OwnPrivateRoutes(session.storage());
+            let ScannedPrivateRoute::Loaded(current) =
+                newest_private_route_version(&folder, &author, &id, None).await?
+            else {
+                return Err(CoreError::NotFound {
+                    reason: "the route is gone".into(),
+                });
+            };
+            let mut content = RouteContent::new(
+                name,
+                spec_route_activity(current.activity),
+                current
+                    .waypoints
+                    .iter()
+                    .map(|wp| RouteWaypoint::new(wp.uri.clone(), wp.name.clone()))
+                    .collect(),
+                current.line.clone(),
+            );
+            content.distance_m = current.distance_m;
+            content.ascent_m = current.ascent_m;
+            content.descent_m = current.descent_m;
+            content.duration_s = current.duration_s;
+            content.recorded = current.recorded;
+            content.note = current.note.clone();
+            let post = MapsPost::new_route(content, Vec::new());
+            let minted = pubky_maps_specs::edit_version(
+                &post,
+                &id,
+                &current.edit_id,
+                Root::Priv,
+                &owner,
+                None,
+            )
+            .map_err(CoreError::validation)?;
+            let json = serde_json::to_string(&post)
+                .map_err(|e| CoreError::internal(format!("JSON: {e}")))?;
+            session
+                .storage()
+                .put(minted.path.as_str(), json.as_bytes().to_vec())
+                .await?;
+            let version_uri = format!("pubky://{author}{}", minted.path);
+            read_private_route(version_uri, json.into_bytes())
+        })
+        .await
+    }
+
+    /// Deletes one of the user's private `route` posts (`pubky://<me>/priv/maps/v1/posts/<id>`)
+    /// with every version in its folder. A route that is already gone is no error.
+    pub async fn delete_private_route(&self, uri: String) -> Result<(), CoreError> {
+        let inner = Arc::clone(&self.inner);
+        self.run(async move {
+            let session = inner.session()?;
+            let author = session.public_key().z32();
+            let id = own_private_route_target(&author, &uri)?;
+            check_private_route_grant(&session).await?;
+            let storage = session.storage();
+            let dir = format!("{PRIVATE_ROUTES_DIR}{id}/");
+            let options = ListOptions {
+                cursor: None,
+                limit: 100,
+                reverse: false,
+                shallow: false,
+            };
+            delete_dir_entries(
+                || crate::core::list_own_dir(storage.clone(), dir.clone(), options.clone()),
+                |path| crate::core::delete_idempotent_owned(storage.clone(), path),
+                &id,
+            )
+            .await
+        })
+        .await
+    }
+
+    /// The signed-in user's newest `limit` private `route` posts (at most 500), newest first.
+    /// Routes whose newest file's `edit_id` already matches `known_edit_ids[id]` are returned in
+    /// `unchanged_ids` without re-reading their JSON file.
+    pub async fn list_private_routes(
+        &self,
+        limit: u32,
+        known_edit_ids: HashMap<String, String>,
+    ) -> Result<PrivateRouteScan, CoreError> {
+        let inner = Arc::clone(&self.inner);
+        self.run(async move {
+            let session = inner.session()?;
+            let author = session.public_key().z32();
+            scan_private_routes(
+                OwnPrivateRoutes(session.storage()),
+                &author,
+                limit,
+                &known_edit_ids,
+            )
+            .await
+        })
+        .await
+    }
 }
 
 async fn check_grant(session: &pubky::PubkySession, folder: PostFolder) -> Result<(), CoreError> {
@@ -1158,6 +1315,389 @@ where
             delete(path).await?;
         }
     }
+}
+
+async fn check_private_route_grant(session: &pubky::PubkySession) -> Result<(), CoreError> {
+    let info = crate::core::session_info_of(session).await;
+    if grants_dir_write(&info.capabilities, PRIVATE_ROUTES_DIR) {
+        Ok(())
+    } else {
+        Err(CoreError::validation(
+            "this sign-in does not allow private routes: sign in again with typed posts switched on",
+        ))
+    }
+}
+
+/// Activity of a saved `route` post, matching OpenStreetMap `route` values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RouteActivity {
+    Hiking,
+    Foot,
+    Running,
+    Bicycle,
+    Mtb,
+    Horse,
+    Ski,
+    Road,
+}
+
+/// One waypoint of a saved `route` post.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RouteWaypointDraft {
+    pub uri: String,
+    pub name: Option<String>,
+}
+
+/// What the user saves for a private `route` post under `/priv/maps/v1/posts/`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PrivateRouteDraft {
+    pub name: String,
+    pub activity: RouteActivity,
+    pub waypoints: Vec<RouteWaypointDraft>,
+    pub line: String,
+    pub distance_m: Option<i64>,
+    pub ascent_m: Option<i64>,
+    pub descent_m: Option<i64>,
+    pub duration_s: Option<i64>,
+    pub recorded: Option<bool>,
+    pub note: Option<String>,
+}
+
+/// One private `route` post read back from `/priv/maps/v1/posts/` (its newest version).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PrivateRoute {
+    /// `pubky://<author>/priv/maps/v1/posts/<postId>`
+    pub uri: String,
+    /// `/priv/maps/v1/posts/<postId>/<editId>.json`
+    pub path: String,
+    pub author: String,
+    pub id: String,
+    pub edit_id: String,
+    pub created_at_ms: i64,
+    pub name: String,
+    pub activity: RouteActivity,
+    pub waypoints: Vec<RouteWaypointDraft>,
+    pub line: String,
+    pub distance_m: Option<i64>,
+    pub ascent_m: Option<i64>,
+    pub descent_m: Option<i64>,
+    pub duration_s: Option<i64>,
+    pub recorded: Option<bool>,
+    pub note: Option<String>,
+}
+
+/// The user's private routes, newest first, route IDs whose newest `edit_id` already matched
+/// the phone's cache, and how many `/priv/maps/v1/posts/` folders held no readable route.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PrivateRouteScan {
+    pub routes: Vec<PrivateRoute>,
+    pub unchanged_ids: Vec<String>,
+    pub unreadable: u32,
+}
+
+/// Encodes `(lat, lon)` points into a 5-decimal Google Encoded Polyline for `route.line`.
+#[uniffi::export]
+pub fn encode_route_polyline(points: Vec<MapPoint>) -> Result<String, CoreError> {
+    let pairs: Vec<(f64, f64)> = points.into_iter().map(|p| (p.lat, p.lon)).collect();
+    encode_polyline5(&pairs).map_err(CoreError::validation)
+}
+
+/// Decodes a 5-decimal Google Encoded Polyline (`route.line`) into `(lat, lon)` points.
+#[uniffi::export]
+pub fn decode_route_polyline(line: String) -> Result<Vec<MapPoint>, CoreError> {
+    decode_polyline5(&line)
+        .map(|pairs| {
+            pairs
+                .into_iter()
+                .map(|(lat, lon)| MapPoint { lat, lon })
+                .collect()
+        })
+        .map_err(CoreError::validation)
+}
+
+/// Builds a private `route` post under `/priv/maps/v1/posts/` for `author`, its id minted now.
+#[uniffi::export]
+pub fn build_private_route(
+    author: String,
+    draft: PrivateRouteDraft,
+) -> Result<BuiltObject, CoreError> {
+    let owner = PubkyId::try_from(author.as_str())
+        .map_err(|e| CoreError::validation(format!("author: {e}")))?;
+    let post = maps_route_post_of(draft)?;
+    let minted = pubky_maps_specs::create_version(&post, Root::Priv, &owner, None)
+        .map_err(CoreError::validation)?;
+    let json =
+        serde_json::to_string(&post).map_err(|e| CoreError::internal(format!("JSON: {e}")))?;
+    Ok(BuiltObject {
+        uri: pubky_maps_specs::post_uri(&owner, Root::Priv, &minted.id),
+        id: minted.id,
+        edit_id: Some(minted.edit_id),
+        path: minted.path,
+        json,
+    })
+}
+
+/// Reads and validates one stored private `route` version under `/priv/maps/v1/posts/`.
+#[uniffi::export]
+pub fn read_private_route(version_uri: String, bytes: Vec<u8>) -> Result<PrivateRoute, CoreError> {
+    let parsed = parse_private_route_version_uri(&version_uri)
+        .ok_or_else(|| CoreError::validation("not a private route version address"))?;
+    let created_micros = validate_timestamp_id_format(&parsed.id).map_err(CoreError::validation)?;
+    let post = read_maps_version(&bytes, &parsed.id, Root::Priv, &parsed.owner)
+        .map_err(CoreError::validation)?;
+    if post.kind != MapsPostKind::Route {
+        return Err(CoreError::validation("not a route post"));
+    }
+    let doc = post
+        .as_route()
+        .ok_or_else(|| CoreError::validation("unreadable route content"))?;
+    let activity = app_route_activity(&doc.activity).ok_or_else(|| {
+        CoreError::validation("a route with an activity this version does not know")
+    })?;
+    Ok(PrivateRoute {
+        uri: pubky_maps_specs::post_uri(&parsed.owner, Root::Priv, &parsed.id),
+        path: parsed.path,
+        author: parsed.author,
+        id: parsed.id,
+        edit_id: parsed.edit_id,
+        created_at_ms: created_micros / 1000,
+        name: doc.name,
+        activity,
+        waypoints: doc
+            .waypoints
+            .into_iter()
+            .map(|wp| RouteWaypointDraft {
+                uri: wp.uri,
+                name: wp.name,
+            })
+            .collect(),
+        line: doc.line,
+        distance_m: doc.distance_m,
+        ascent_m: doc.ascent_m,
+        descent_m: doc.descent_m,
+        duration_s: doc.duration_s,
+        recorded: doc.recorded,
+        note: doc.note,
+    })
+}
+
+fn maps_route_post_of(draft: PrivateRouteDraft) -> Result<MapsPost, CoreError> {
+    let mut waypoints = Vec::with_capacity(draft.waypoints.len());
+    for wp in draft.waypoints {
+        let normalized = normalize_place_uri(wp.uri.clone()).unwrap_or(wp.uri);
+        waypoints.push(RouteWaypoint::new(normalized, wp.name));
+    }
+    let mut content = RouteContent::new(
+        draft.name,
+        spec_route_activity(draft.activity),
+        waypoints,
+        draft.line,
+    );
+    content.distance_m = draft.distance_m;
+    content.ascent_m = draft.ascent_m;
+    content.descent_m = draft.descent_m;
+    content.duration_s = draft.duration_s;
+    content.recorded = draft.recorded;
+    content.note = draft.note;
+    Ok(MapsPost::new_route(content, Vec::new()))
+}
+
+fn spec_route_activity(activity: RouteActivity) -> SpecRouteActivity {
+    match activity {
+        RouteActivity::Hiking => SpecRouteActivity::Hiking,
+        RouteActivity::Foot => SpecRouteActivity::Foot,
+        RouteActivity::Running => SpecRouteActivity::Running,
+        RouteActivity::Bicycle => SpecRouteActivity::Bicycle,
+        RouteActivity::Mtb => SpecRouteActivity::Mtb,
+        RouteActivity::Horse => SpecRouteActivity::Horse,
+        RouteActivity::Ski => SpecRouteActivity::Ski,
+        RouteActivity::Road => SpecRouteActivity::Road,
+    }
+}
+
+fn app_route_activity(activity: &SpecRouteActivity) -> Option<RouteActivity> {
+    match activity {
+        SpecRouteActivity::Hiking => Some(RouteActivity::Hiking),
+        SpecRouteActivity::Foot => Some(RouteActivity::Foot),
+        SpecRouteActivity::Running => Some(RouteActivity::Running),
+        SpecRouteActivity::Bicycle => Some(RouteActivity::Bicycle),
+        SpecRouteActivity::Mtb => Some(RouteActivity::Mtb),
+        SpecRouteActivity::Horse => Some(RouteActivity::Horse),
+        SpecRouteActivity::Ski => Some(RouteActivity::Ski),
+        SpecRouteActivity::Road => Some(RouteActivity::Road),
+        SpecRouteActivity::Unknown(_) => None,
+    }
+}
+
+struct ParsedPrivateRouteVersionUri {
+    author: String,
+    owner: PubkyId,
+    id: String,
+    edit_id: String,
+    path: String,
+}
+
+fn parse_private_route_version_uri(uri: &str) -> Option<ParsedPrivateRouteVersionUri> {
+    let rest = uri.strip_prefix("pubky://")?;
+    let (key, raw_path) = rest.split_once('/')?;
+    let owner = PubkyId::try_from(key).ok()?;
+    if owner.to_string() != key {
+        return None;
+    }
+    let path = format!("/{raw_path}");
+    let tail = path.strip_prefix(PRIVATE_ROUTES_DIR)?;
+    let (id, file) = tail.split_once('/')?;
+    let stem = file.strip_suffix(".json")?;
+    let edit_id = stem.split_once('-').map_or(stem, |(edit, _)| edit);
+    if file.contains('/')
+        || stem.contains(['?', '#', '%'])
+        || validate_timestamp_id_format(id).is_err()
+        || validate_timestamp_id_format(edit_id).is_err()
+    {
+        return None;
+    }
+    Some(ParsedPrivateRouteVersionUri {
+        author: key.to_string(),
+        owner,
+        id: id.to_string(),
+        edit_id: edit_id.to_string(),
+        path,
+    })
+}
+
+fn own_private_route_target(author: &str, uri: &str) -> Result<String, CoreError> {
+    let prefix = format!("pubky://{author}{PRIVATE_ROUTES_DIR}");
+    if let Some(rest) = uri
+        .strip_prefix(&prefix)
+        .or_else(|| uri.strip_prefix(PRIVATE_ROUTES_DIR))
+    {
+        let id = rest.split('/').next().unwrap_or_default();
+        validate_timestamp_id_format(id).map_err(CoreError::validation)?;
+        return Ok(id.to_string());
+    }
+    Err(CoreError::validation("not one of your private routes"))
+}
+
+#[derive(Clone)]
+struct OwnPrivateRoutes(pub SessionStorage);
+
+impl TypedPostFolder for OwnPrivateRoutes {
+    fn list(
+        &self,
+        dir: &str,
+        options: &ListOptions,
+    ) -> impl Future<Output = Result<crate::core::ListPage, CoreError>> + Send {
+        crate::core::list_own_dir(self.0.clone(), dir.to_string(), options.clone())
+    }
+
+    fn read(&self, path: &str) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
+        crate::core::get_optional_owned(self.0.clone(), path.to_string(), MAX_PRIVATE_ROUTE_BYTES)
+    }
+}
+
+enum ScannedPrivateRoute {
+    Loaded(Box<PrivateRoute>),
+    Unchanged(String),
+    Unreadable,
+}
+
+pub(crate) async fn scan_private_routes<F: TypedPostFolder>(
+    folder: F,
+    author: &str,
+    limit: u32,
+    known_edit_ids: &HashMap<String, String>,
+) -> Result<PrivateRouteScan, CoreError> {
+    let limit = limit.clamp(1, MAX_PRIVATE_ROUTES) as usize;
+    let ids = list_post_ids(&folder, PRIVATE_ROUTES_DIR, limit).await?;
+    let mut routes = Vec::new();
+    let mut unchanged_ids = Vec::new();
+    let mut unreadable = 0;
+    for chunk in ids.chunks(PARALLEL_READS) {
+        let mut reads = tokio::task::JoinSet::new();
+        for (index, id) in chunk.iter().enumerate() {
+            let folder = folder.clone();
+            let id = id.clone();
+            let author = author.to_string();
+            let known_edit_id = known_edit_ids.get(&id).cloned();
+            reads.spawn(async move {
+                (
+                    index,
+                    newest_private_route_version(&folder, &author, &id, known_edit_id.as_deref())
+                        .await,
+                )
+            });
+        }
+        let mut done = Vec::with_capacity(chunk.len());
+        while let Some(joined) = reads.join_next().await {
+            done.push(joined.map_err(|_| CoreError::internal("a private route read panicked"))?);
+        }
+        done.sort_by_key(|(index, _)| *index);
+        for (_, read) in done {
+            match read? {
+                ScannedPrivateRoute::Loaded(route) => routes.push(*route),
+                ScannedPrivateRoute::Unchanged(id) => unchanged_ids.push(id),
+                ScannedPrivateRoute::Unreadable => unreadable += 1,
+            }
+            if routes.len() + unchanged_ids.len() >= limit {
+                routes.sort_by(|a, b| b.id.cmp(&a.id));
+                return Ok(PrivateRouteScan {
+                    routes,
+                    unchanged_ids,
+                    unreadable,
+                });
+            }
+        }
+    }
+    routes.sort_by(|a, b| b.id.cmp(&a.id));
+    Ok(PrivateRouteScan {
+        routes,
+        unchanged_ids,
+        unreadable,
+    })
+}
+
+async fn newest_private_route_version<F: TypedPostFolder>(
+    folder: &F,
+    author: &str,
+    id: &str,
+    known_edit_id: Option<&str>,
+) -> Result<ScannedPrivateRoute, CoreError> {
+    let dir = format!("{PRIVATE_ROUTES_DIR}{id}/");
+    let options = ListOptions {
+        cursor: None,
+        limit: 10,
+        reverse: true,
+        shallow: false,
+    };
+    let page = match folder.list(&dir, &options).await {
+        Ok(page) => page,
+        Err(CoreError::NotFound { .. }) => return Ok(ScannedPrivateRoute::Unreadable),
+        Err(other) => return Err(other),
+    };
+    for entry in &page.entries {
+        if !entry.path.ends_with(".json") {
+            continue;
+        }
+        let uri = format!("pubky://{author}{}", entry.path);
+        if let Some(known) = known_edit_id
+            && let Some(parsed) = parse_private_route_version_uri(&uri)
+            && parsed.id == id
+            && parsed.edit_id == known
+        {
+            return Ok(ScannedPrivateRoute::Unchanged(id.to_string()));
+        }
+        let bytes = match folder.read(&entry.path).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(CoreError::Validation { .. }) => return Ok(ScannedPrivateRoute::Unreadable),
+            Err(other) => return Err(other),
+        };
+        return Ok(match read_private_route(uri, bytes).ok() {
+            Some(route) => ScannedPrivateRoute::Loaded(Box::new(route)),
+            None => ScannedPrivateRoute::Unreadable,
+        });
+    }
+    Ok(ScannedPrivateRoute::Unreadable)
 }
 
 #[cfg(test)]

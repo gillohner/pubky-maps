@@ -191,4 +191,14 @@ class ThemeContrastTest {
             assertTrue(contrast(Color.White, color) >= 4.5, "$color contrast ${contrast(Color.White, color)} < 4.5")
         }
     }
+
+    @Test
+    fun alternativeRouteLabelsMeetAaInLightAndDarkThemes() {
+        assertTrue(contrast(MapColors.RouteAlternativeLabelTextLight, MapColors.RouteAlternativeLabelLight) >= 4.5)
+        assertTrue(contrast(MapColors.RouteAlternativeLabelSubtextLight, MapColors.RouteAlternativeLabelLight) >= 4.5)
+        assertTrue(contrast(MapColors.RouteAlternativeLabelBorderLight, MapColors.RouteAlternativeLabelLight) >= 3.0)
+        assertTrue(contrast(MapColors.RouteAlternativeLabelTextDark, MapColors.RouteAlternativeLabelDark) >= 4.5)
+        assertTrue(contrast(MapColors.RouteAlternativeLabelSubtextDark, MapColors.RouteAlternativeLabelDark) >= 4.5)
+        assertTrue(contrast(MapColors.RouteAlternativeLabelBorderDark, MapColors.RouteAlternativeLabelDark) >= 3.0)
+    }
 }

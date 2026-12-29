@@ -27,6 +27,7 @@ import to.pubky.maps.search.coordinateResult
 import to.pubky.maps.search.parseOverpassCategory
 import to.pubky.maps.search.searchCategoryOf
 import to.pubky.maps.search.withFacts
+import to.pubky.maps.search.withoutTransientFacts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -361,5 +362,20 @@ class SearchCreditsTest {
         assertEquals(fuelServerCredits, searchCredits(servers, listing(listOf(recentStation))))
         assertEquals(servers.chargerStatusAttribution(), searchCredits(servers, listing(listOf(recentCharger))))
         assertTrue(servers.chargerStatusAttribution().isNotEmpty())
+    }
+
+    @Test
+    fun aRecentPhotonPlaceStoredWithoutTransientFactsStillCreditsTheMapWhenReopened() {
+        val row = SearchRanking.merge(listOf(photon("Boots", 40, london)), emptyList()).single()
+        val kept = mapOf(OsmId(OsmType.Node, 40) to mapOf("opening_hours" to "Mo-Sa 08:00-20:00", "wheelchair" to "yes"))
+        val picked = row.withFacts(keptFacts = kept)
+        assertTrue(picked.fromMapData)
+
+        val stored = picked.place.withoutTransientFacts()
+        assertEquals(emptyMap(), stored.facts)
+        val reopened = SearchResult(place = stored).withFacts(keptFacts = kept)
+        assertTrue(reopened.fromMapData)
+        val credits = searchCredits(servers, listing(listOf(reopened)))
+        assertTrue(photonCredits.all { it in credits } && tilesOnly.all { it in credits }, "$credits")
     }
 }

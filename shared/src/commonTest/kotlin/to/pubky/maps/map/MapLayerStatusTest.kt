@@ -19,6 +19,7 @@ import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -77,6 +78,7 @@ import to.pubky.maps.status.ServicePart
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.nextDown
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -357,6 +359,21 @@ class MapLayerStatusTest {
             assertTrue(drawnShown.hasInView)
             assertNull(drawnShown.nearestOutOfView)
         }
+
+    @Test
+    fun detailStatusZoomThresholdMatchesLayerMinZoomExactBoundary() {
+        val threshold = layerMinZoom(WheelchairLayer.MIN_ZOOM).toDouble()
+        val signals =
+            emptySignalsFor(MapDetail.Wheelchair).copy(
+                wheelchair = null,
+                zoom = threshold,
+            )
+        assertEquals(MapDetailStatus.Loading, detailStatus(MapDetail.Wheelchair, signals))
+        assertEquals(
+            MapDetailStatus.TooFarOut(WheelchairLayer.MIN_ZOOM),
+            detailStatus(MapDetail.Wheelchair, signals.copy(zoom = threshold.nextDown())),
+        )
+    }
 
     @Test
     fun foragingAndMapPlacesLayersTrackLoadingState() =

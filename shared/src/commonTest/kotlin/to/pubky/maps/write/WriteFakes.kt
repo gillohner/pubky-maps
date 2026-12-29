@@ -450,6 +450,13 @@ open class MemoryWriteStore : WriteStore {
 
     /** Reading and writing [nameless] fail as a full or broken disk does. */
     var namelessFails = false
+    var privateRoutesKnown = false
+
+    override fun hasPrivateRoutes(): Boolean = privateRoutesKnown
+
+    override fun setHasPrivateRoutes(has: Boolean) {
+        privateRoutesKnown = has
+    }
 
     override fun namelessPlaces(
         since: Long,

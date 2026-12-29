@@ -442,6 +442,8 @@ class RoutePlanningTest {
         item("Map data").performClick()
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
+        compose.onNodeWithText("Share as GPX file?").assertIsDisplayed()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(listOf("report", "map data", "gpx To Kunsthaus Zürich by car.gpx"), tapped)
     }
@@ -460,6 +462,7 @@ class RoutePlanningTest {
         fun item(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isPopup()))
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(1, tapped.size)
 
@@ -469,12 +472,14 @@ class RoutePlanningTest {
 
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(1, tapped.size)
 
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(2, tapped.size)
     }
@@ -492,6 +497,7 @@ class RoutePlanningTest {
         fun item(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isPopup()))
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(1, gpxDispatcher.dispatches)
         assertEquals(0, tapped.size)
@@ -499,6 +505,7 @@ class RoutePlanningTest {
         // A second tap while the first file is still being built must not even start another write.
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(1, gpxDispatcher.dispatches)
         assertEquals(0, tapped.size)
@@ -510,6 +517,7 @@ class RoutePlanningTest {
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithContentDescription("More").performClick()
         item("Share as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
         compose.waitForIdle()
         assertEquals(2, gpxDispatcher.dispatches)
         gpxDispatcher.releaseNext()

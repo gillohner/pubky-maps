@@ -21,8 +21,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import to.pubky.maps.account.AccountState
+import to.pubky.maps.account.AccountUser
+import to.pubky.maps.account.Connection
+import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
+import to.pubky.maps.experimentalGrant
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -188,5 +193,20 @@ class TypedPostsSwitchTest {
         assertEquals(listOf(true), changes)
         assertEquals(listOf(Service.ExperimentalNexus), opened)
         compose.onAllNodesWithText("Sign in again").assertCountEquals(0)
+    }
+
+    @Test
+    fun experimentalGrantRequiresBothTypedPostsAndPrivateRoutesPermissions() {
+        val me = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
+        val base =
+            AccountState.SignedIn(
+                user = AccountUser(me, "Ada", null),
+                cached = CachedAccount(me, "Ada", null, emptyList(), emptyList()),
+                connection = Connection.Online,
+                typedPostsGranted = true,
+                privateRoutesGranted = false,
+            )
+        assertEquals(TypedPostsGrant.NotAllowed, experimentalGrant(base))
+        assertEquals(TypedPostsGrant.Allowed, experimentalGrant(base.copy(privateRoutesGranted = true)))
     }
 }

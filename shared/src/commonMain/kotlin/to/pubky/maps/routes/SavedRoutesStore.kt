@@ -20,7 +20,9 @@ import okio.use
 import okio.utf8Size
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.tracks.Gpx
 import to.pubky.maps.tracks.TrackFiles
+import to.pubky.maps.tracks.canTrimGpxEnds
 
 /** Persistence for routes and GPX tracks kept on the phone. */
 interface SavedRoutesStore {
@@ -47,9 +49,9 @@ interface SavedRoutesStore {
 }
 
 /**
- * Keeps saved routes inside [directory] (`index.json` + `<id>.gpx` per route). All disk operations
- * run on [io] and serialize through a [Mutex], using write-beside-and-atomic-move so a killed
- * process never leaves half-written files.
+ * Keeps saved routes inside [directory] (`index.json` + `<id>.gpx` per route).
+ * All disk operations run on [io] and serialize through a [Mutex], using
+ * write-beside-and-atomic-move so a killed process never leaves half-written files.
  */
 class FileSavedRoutesStore(
     private val fileSystem: FileSystem,
@@ -62,20 +64,49 @@ class FileSavedRoutesStore(
     override suspend fun list(): List<SavedRoute> =
         withContext(io) {
             mutex.withLock {
-                readIndexLocked().mapNotNull { it.toSavedRouteOrNull() }.sortedByDescending { it.savedAt }
+                val dir = directory()
+                val records = readIndexLocked()
+                var backfilled = false
+                val updatedRecords =
+                    records.map { rec ->
+                        val base = rec.toSavedRouteOrNull()
+                        if (base != null && rec.canTrimEnds == null) {
+                            val raw = readGpxUnlocked(dir, rec.id)
+                            val computed =
+                                if (raw != null) {
+                                    Gpx.read(raw)?.canTrimEnds ?: false
+                                } else {
+                                    canTrimGpxEnds(base.previewLines)
+                                }
+                            backfilled = true
+                            rec.copy(canTrimEnds = computed)
+                        } else {
+                            rec
+                        }
+                    }
+                if (backfilled) {
+                    val validUpdated = updatedRecords.filter { it.toSavedRouteOrNull() != null }
+                    runCatching { writeIndexLocked(dir, validUpdated) }
+                }
+                updatedRecords.mapNotNull { it.toSavedRouteOrNull() }.sortedByDescending { it.savedAt }
             }
         }
 
     override suspend fun readGpx(id: String): String? =
         withContext(io) {
             if (!isSafeId(id)) return@withContext null
-            mutex.withLock {
-                val file = directory() / "$id.gpx"
-                val size = fileSystem.metadataOrNull(file)?.size ?: return@withContext null
-                if (size > MAX_GPX_BYTES) return@withContext null
-                fileSystem.source(file).buffer().use { it.readUtf8() }
-            }
+            mutex.withLock { readGpxUnlocked(directory(), id) }
         }
+
+    private fun readGpxUnlocked(
+        dir: Path,
+        id: String,
+    ): String? = if (!isSafeId(id)) null else readBoundedGpxLocked(dir / "$id.gpx")
+
+    private fun readBoundedGpxLocked(file: Path): String? {
+        val size = fileSystem.metadataOrNull(file)?.size ?: return null
+        return if (size > MAX_GPX_BYTES) null else fileSystem.source(file).buffer().use { it.readUtf8() }
+    }
 
     override suspend fun save(
         route: SavedRoute,
@@ -237,6 +268,7 @@ class FileSavedRoutesStore(
         val savedAt: Long = 0L,
         val gpxHash: String? = null,
         val routeSignature: String? = null,
+        val canTrimEnds: Boolean? = null,
     ) {
         fun toSavedRouteOrNull(): SavedRoute? {
             if (!isSafeId(id) || name.isBlank()) return null
@@ -256,6 +288,7 @@ class FileSavedRoutesStore(
                 savedAt = savedAt,
                 gpxHash = gpxHash,
                 routeSignature = routeSignature,
+                canTrimEnds = canTrimEnds,
             )
         }
     }
@@ -276,6 +309,7 @@ class FileSavedRoutesStore(
             savedAt = savedAt,
             gpxHash = gpxHash,
             routeSignature = routeSignature,
+            canTrimEnds = canTrimEnds,
         )
 
     private companion object {

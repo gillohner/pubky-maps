@@ -8,13 +8,28 @@ import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.core.FoundSpot
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.conditionDefaultLifetimeMs
+import to.pubky.maps.core.decodeRoutePolyline
 import to.pubky.maps.core.defaultCoreConfig
 import to.pubky.maps.core.foundSpotUri
+import to.pubky.maps.core.readPrivateRoute
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routes.MAX_ROUTE_CONTENT_CHARS
+import to.pubky.maps.routes.PRIVATE_ROUTE_ID_PREFIX
+import to.pubky.maps.routes.Polyline5
+import to.pubky.maps.routes.PrivateRouteRecord
+import to.pubky.maps.routes.privateRouteToGpx
+import to.pubky.maps.routes.toPrivateRouteDraft
+import to.pubky.maps.tracks.Climb
+import to.pubky.maps.tracks.Gpx
+import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.Track
+import to.pubky.maps.tracks.Waypoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 private const val AUTHOR = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
 private const val PLACE = "https://www.openstreetmap.org/way/270803095"
@@ -105,5 +120,78 @@ class RealCoreTypedPostsTest {
         for (preset in ConditionPresets) {
             assertEquals(conditionDefaultLifetimeMs(preset.tag), conditionLifetimeDays(preset.tag) * 86_400_000L, preset.tag)
         }
+    }
+
+    @Test
+    fun privateRouteBuildsUnderPrivMapsAndRoundTripsThroughGpx() {
+        val trackPoints =
+            listOf(
+                GeoPoint(47.3769, 8.5417),
+                GeoPoint(47.3740, 8.5440),
+                GeoPoint(47.3702, 8.5484),
+            )
+        val openTrack =
+            OpenTrack(
+                track =
+                    Track(
+                        name = "Limmat stroll",
+                        lines = listOf(trackPoints),
+                        waypoints = listOf(Waypoint("Bridge", GeoPoint(47.3740, 8.5440))),
+                        climb = Climb(up = 18.0, down = 12.0),
+                        duration = 25.minutes,
+                    ),
+                title = "Limmat stroll",
+                openedAt = 1L,
+            )
+        val draft = assertNotNull(toPrivateRouteDraft(openTrack, normalizeUri = writes::normalize))
+        val built = writes.buildPrivateRoute(AUTHOR, draft)
+        assertTrue(built.path.startsWith("/priv/maps/v1/posts/"), built.path)
+        assertTrue(built.uri.startsWith("pubky://$AUTHOR/priv/maps/v1/posts/"), built.uri)
+
+        val coreParsed = readPrivateRoute("pubky://$AUTHOR${built.path}", built.json.encodeToByteArray())
+        assertEquals("Limmat stroll", coreParsed.name)
+        assertEquals(true, coreParsed.recorded)
+        assertEquals(18L, coreParsed.ascentM)
+        assertEquals(12L, coreParsed.descentM)
+        assertEquals(1500L, coreParsed.durationS)
+        val coreLine = decodeRoutePolyline(coreParsed.line)
+        val kotlinLine = assertNotNull(Polyline5.decodeOrNull(draft.line))
+        assertEquals(coreLine.size, kotlinLine.size)
+
+        val record =
+            PrivateRouteRecord(
+                uri = built.uri,
+                path = built.path,
+                id = coreParsed.id,
+                editId = coreParsed.editId,
+                createdAtMs = coreParsed.createdAtMs,
+                draft = draft,
+            )
+        val gpx = assertNotNull(privateRouteToGpx(record))
+        val reparsed = assertNotNull(Gpx.read(gpx))
+        assertEquals("Limmat stroll", reparsed.name)
+        assertEquals(1, reparsed.lines.size)
+        assertEquals(3, reparsed.lines[0].size)
+        assertEquals(listOf("Bridge"), reparsed.waypoints.map { it.name })
+        assertTrue(PRIVATE_ROUTE_ID_PREFIX.isNotEmpty())
+    }
+
+    @Test
+    fun longTrackIsSimplifiedBelowSpecCapAndAcceptedByCore() {
+        val longLine =
+            List(42_000) { i ->
+                GeoPoint(47.30 + i * 0.00012, 8.50 + ((i % 100) * 0.00003))
+            }
+        val openTrack =
+            OpenTrack(
+                track = Track(name = "Ultra traverse", lines = listOf(longLine)),
+                title = "Ultra traverse",
+                openedAt = 2L,
+            )
+        val draft = assertNotNull(toPrivateRouteDraft(openTrack))
+        assertTrue(draft.line.length < MAX_ROUTE_CONTENT_CHARS, "line length=${draft.line.length}")
+        val built = writes.buildPrivateRoute(AUTHOR, draft)
+        val contentJson = json(built.json)["content"]!!.jsonPrimitive.content
+        assertTrue(contentJson.length <= MAX_ROUTE_CONTENT_CHARS, "content length=${contentJson.length}")
     }
 }

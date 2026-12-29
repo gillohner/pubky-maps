@@ -16,15 +16,24 @@ import to.pubky.maps.core.NewPhoto
 import to.pubky.maps.core.OwnCollection
 import to.pubky.maps.core.PaymentMethod
 import to.pubky.maps.core.PhotoAttachment
+import to.pubky.maps.core.PrivateRoute
 import to.pubky.maps.core.PubkyMapsCore
+import to.pubky.maps.core.RouteActivity
+import to.pubky.maps.core.RouteWaypointDraft
 import to.pubky.maps.core.TypedPostDraft
 import to.pubky.maps.core.buildCollectionCoverFile
 import to.pubky.maps.core.buildPhotoFile
 import to.pubky.maps.core.buildPhotoPost
+import to.pubky.maps.core.buildPrivateRoute
 import to.pubky.maps.core.buildReview
 import to.pubky.maps.core.buildTypedPost
 import to.pubky.maps.core.maxPostAttachments
 import to.pubky.maps.core.normalizePlaceUri
+import to.pubky.maps.routes.PrivateRouteActivity
+import to.pubky.maps.routes.PrivateRouteDraft
+import to.pubky.maps.routes.PrivateRouteRecord
+import to.pubky.maps.routes.PrivateRouteWaypoint
+import to.pubky.maps.core.PrivateRouteDraft as CorePrivateRouteDraft
 import to.pubky.maps.core.buildList as coreBuildList
 
 /**
@@ -165,6 +174,36 @@ class UniffiPubkyWrites(
     ) = mapped { core().putTypedPost(path, json) }
 
     override suspend fun deleteTypedPost(uri: String) = mapped { core().deleteTypedPost(uri) }
+
+    override fun buildPrivateRoute(
+        author: String,
+        draft: PrivateRouteDraft,
+    ): BuiltWrite = mapped { buildPrivateRoute(author, draft.toCore()).toWrite() }
+
+    override suspend fun putPrivateRoute(
+        path: String,
+        json: String,
+    ) = mapped { core().putPrivateRoute(path, json) }
+
+    override suspend fun renamePrivateRoute(
+        uri: String,
+        name: String,
+    ): PrivateRouteRecord = mapped { core().renamePrivateRoute(uri, name).toRecord() }
+
+    override suspend fun deletePrivateRoute(uri: String) = mapped { core().deletePrivateRoute(uri) }
+
+    override suspend fun privateRoutes(
+        limit: Int,
+        knownEditIds: Map<String, String>,
+    ): PrivateRouteScanResult =
+        mapped {
+            val scan = core().listPrivateRoutes(limit.coerceIn(1, 500).toUInt(), knownEditIds)
+            PrivateRouteScanResult(
+                routes = scan.routes.map { it.toRecord() },
+                unchangedIds = scan.unchangedIds.toSet(),
+                unreadable = scan.unreadable.toInt(),
+            )
+        }
 
     override suspend fun put(
         path: String,
@@ -405,3 +444,63 @@ internal fun ConditionIs.toCore(): ConditionState =
         ConditionIs.Icy -> ConditionState.ICY
         ConditionIs.Snow -> ConditionState.SNOW
     }
+
+internal fun PrivateRouteDraft.toCore(): CorePrivateRouteDraft =
+    CorePrivateRouteDraft(
+        name = name,
+        activity = activity.toCore(),
+        waypoints = waypoints.map { RouteWaypointDraft(uri = it.uri, name = it.name) },
+        line = line,
+        distanceM = distanceMeters,
+        ascentM = ascentMeters,
+        descentM = descentMeters,
+        durationS = durationSeconds,
+        recorded = recorded,
+        note = note,
+    )
+
+internal fun PrivateRouteActivity.toCore(): RouteActivity =
+    when (this) {
+        PrivateRouteActivity.Hiking -> RouteActivity.HIKING
+        PrivateRouteActivity.Foot -> RouteActivity.FOOT
+        PrivateRouteActivity.Running -> RouteActivity.RUNNING
+        PrivateRouteActivity.Bicycle -> RouteActivity.BICYCLE
+        PrivateRouteActivity.Mtb -> RouteActivity.MTB
+        PrivateRouteActivity.Horse -> RouteActivity.HORSE
+        PrivateRouteActivity.Ski -> RouteActivity.SKI
+        PrivateRouteActivity.Road -> RouteActivity.ROAD
+    }
+
+internal fun RouteActivity.toApp(): PrivateRouteActivity =
+    when (this) {
+        RouteActivity.HIKING -> PrivateRouteActivity.Hiking
+        RouteActivity.FOOT -> PrivateRouteActivity.Foot
+        RouteActivity.RUNNING -> PrivateRouteActivity.Running
+        RouteActivity.BICYCLE -> PrivateRouteActivity.Bicycle
+        RouteActivity.MTB -> PrivateRouteActivity.Mtb
+        RouteActivity.HORSE -> PrivateRouteActivity.Horse
+        RouteActivity.SKI -> PrivateRouteActivity.Ski
+        RouteActivity.ROAD -> PrivateRouteActivity.Road
+    }
+
+internal fun PrivateRoute.toRecord(): PrivateRouteRecord =
+    PrivateRouteRecord(
+        uri = uri,
+        path = path,
+        id = id,
+        editId = editId,
+        createdAtMs = createdAtMs,
+        draft =
+            PrivateRouteDraft(
+                name = name,
+                activity = activity.toApp(),
+                waypoints = waypoints.map { PrivateRouteWaypoint(uri = it.uri, name = it.name) },
+                line = line,
+                distanceMeters = distanceM,
+                ascentMeters = ascentM,
+                descentMeters = descentM,
+                durationSeconds = durationS,
+                recorded = recorded,
+                note = note,
+            ),
+    )

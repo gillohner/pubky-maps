@@ -30,21 +30,35 @@ object GpxWriter {
         line: List<GeoPoint>,
         copyright: GpxCopyright? = null,
         waypoints: List<GpxWaypoint> = emptyList(),
+    ): String = multiSegmentTrack(name, if (line.isEmpty()) emptyList() else listOf(line), copyright, waypoints)
+
+    /**
+     * A GPX file of one track named [name] (no name when null) with multiple segments ([lines]),
+     * optional [waypoints], and the [copyright] of the data it was made from.
+     */
+    fun multiSegmentTrack(
+        name: String?,
+        lines: List<List<GeoPoint>>,
+        copyright: GpxCopyright? = null,
+        waypoints: List<GpxWaypoint> = emptyList(),
     ): String =
         buildString {
             head(name, copyright)
             appendWaypoints(waypoints)
             append("  <trk>\n")
-            append("    <name>").append(escaped(name)).append("</name>\n")
-            append("    <trkseg>\n")
-            for (point in line) {
-                append("      <trkpt lat=\"")
-                    .append(degrees(point.lat))
-                    .append("\" lon=\"")
-                    .append(degrees(point.lon))
-                    .append("\"/>\n")
+            name?.let { append("    <name>").append(escaped(it)).append("</name>\n") }
+            for (line in lines) {
+                if (line.size < 2) continue
+                append("    <trkseg>\n")
+                for (point in line) {
+                    append("      <trkpt lat=\"")
+                        .append(degrees(point.lat))
+                        .append("\" lon=\"")
+                        .append(degrees(point.lon))
+                        .append("\"/>\n")
+                }
+                append("    </trkseg>\n")
             }
-            append("    </trkseg>\n")
             append("  </trk>\n")
             append("</gpx>\n")
         }
@@ -83,7 +97,7 @@ object GpxWriter {
 
     /** The XML declaration, the opening `gpx` and the file's `metadata`: its [name], [description] and [copyright]. */
     private fun StringBuilder.head(
-        name: String,
+        name: String?,
         copyright: GpxCopyright?,
         description: String? = null,
     ) {
@@ -91,7 +105,7 @@ object GpxWriter {
         append("<gpx version=\"1.1\" creator=\"Pubky Maps\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
         append("  <metadata>\n")
         // In the order GPX 1.1 sets: name, desc, author, copyright.
-        append("    <name>").append(escaped(name)).append("</name>\n")
+        name?.let { append("    <name>").append(escaped(it)).append("</name>\n") }
         description?.takeIf { it.isNotBlank() }?.let { append("    <desc>").append(escaped(it)).append("</desc>\n") }
         if (copyright != null) {
             append("    <copyright author=\"").append(escaped(copyright.author)).append("\">\n")

@@ -138,5 +138,6 @@ class SqlAccountCache(
         queries.deleteNamelessPlaces()
         queries.deleteOwnRatings()
         queries.deletePendingCoverDeletes()
+        queries.deleteAccountFlags()
     }
 }

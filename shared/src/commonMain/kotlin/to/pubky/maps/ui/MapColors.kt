@@ -29,6 +29,18 @@ object MapColors {
     val Route = Color(0xFF1A73E8)
     val RouteCasing = Color(0xFF0B4FB3)
 
+    /** Alternative routes under the chosen one: thinner neutral grey lines and high-contrast callout pills. */
+    val RouteAlternative = Color(0xFF9AA0A6)
+    val RouteAlternativeCasing = Color(0xFF444746)
+    val RouteAlternativeLabelLight = Color(0xFFFFFFFF)
+    val RouteAlternativeLabelBorderLight = Color(0xFF747775)
+    val RouteAlternativeLabelTextLight = Color(0xFF191C1B)
+    val RouteAlternativeLabelSubtextLight = Color(0xFF3F4946)
+    val RouteAlternativeLabelDark = Color(0xFF272B2A)
+    val RouteAlternativeLabelBorderDark = Color(0xFF899390)
+    val RouteAlternativeLabelTextDark = Color(0xFFE0E3E1)
+    val RouteAlternativeLabelSubtextDark = Color(0xFFBEC9C5)
+
     /** The user's location dot, heading arrow, and soft accuracy circle. */
     val LocationDot = Route
     val LocationAccuracyFill = Route.copy(alpha = 0.08f)

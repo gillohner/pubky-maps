@@ -14,6 +14,7 @@ import to.pubky.maps.core.SecretValue
 import to.pubky.maps.core.SessionInfo
 import to.pubky.maps.core.SignInEvent
 import to.pubky.maps.core.defaultCoreConfig
+import to.pubky.maps.core.grantsPrivateRoutes
 import to.pubky.maps.core.grantsTypedPosts
 import to.pubky.maps.core.parseAuthCallback
 import to.pubky.maps.core.use
@@ -163,7 +164,12 @@ private fun AuthRequest.toLink(): SignInLink =
     }
 
 private fun SessionInfo.toSession() =
-    AccountSession(publicKey = publicKey, homeserver = homeserver, typedPosts = grantsTypedPosts(capabilities))
+    AccountSession(
+        publicKey = publicKey,
+        homeserver = homeserver,
+        typedPosts = grantsTypedPosts(capabilities),
+        privateRoutes = grantsPrivateRoutes(capabilities),
+    )
 
 /** Runs a core call with its errors as [CoreFailure]. */
 internal inline fun <T> mapped(call: () -> T): T =

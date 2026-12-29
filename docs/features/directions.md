@@ -6,7 +6,8 @@ A place page routes you to the place by car, bike, on foot or by public transpor
 ## What you can do
 
 - Tap **Directions** on a place page to plan the route from your position.
-- Switch between Car, Bike, Walk and [Transit](transit.md), or swap the route to go back.
+- Switch between Car, Bike, Walk and [Transit](transit.md), tap an alternative route on the map to
+  use it instead, or swap the route to go back.
 - Raise the route sheet to see each turn; tap a step to see it on the map.
 - Tap an end of the route in the route panel to search for another start or another destination.
 - Add up to 8 intermediate stops with **Add stop** in the route panel (or beside **Directions** on
@@ -16,11 +17,12 @@ A place page routes you to the place by car, bike, on foot or by public transpor
 - Tap **Start here** on a place page to route from this place to other places.
 - Tap **Start** to be guided along the route, with voice prompts.
 - Tap the bookmark-add icon beside **Start** (TalkBack: "Keep route", or "Kept in Routes") to keep
-  the found route on this phone under [You](you.md) → **Routes** (with its intermediate stops as
-  GPX waypoints), or tap again to remove it with **Undo**.
-- Tap **More** → **Share as GPX file** to send the route (with intermediate stops as GPX waypoints)
-  to a watch, a bike computer, another map app or a message, or **Open in** to hand the route to
-  another map app.
+  the found route under [You](you.md) → **Routes** (privately on your homeserver under
+  `/priv/maps/v1/posts/` when signed in with **Typed posts (experimental)** on, else on this phone,
+  with its intermediate stops as GPX waypoints), or tap again to remove it with **Undo**.
+- Tap **More** → **Share as GPX file** (**Share as GPX file?** asks first and offers **Cut first
+  and last 200 m**) to send the route (with intermediate stops as GPX waypoints) to a watch, a bike
+  computer, another map app or a message, or **Open in** to hand the route to another map app.
 - Your open route and its stops are kept in `no_backup/last-route.json` and restored when the app
   reopens (unless another place link or GPX track opened on start). A restored route from your
   position never opens Android's location dialog by itself: without access it says so, with
@@ -37,11 +39,25 @@ my-location button does (the permission only then) and routes from there to the 
   from Settings → Map → **Distance** ([Settings](settings-and-servers.md#map)), and all route, leg,
   step and guidance distances follow that setting.
 - The map draws a new route's line, from its start to its end in 600 ms, and fits it into the
-  part the panel and the sheet leave in view. While recalculating a stop edit, mode switch, swap,
-  or route-option change on an already open road route, the existing line stays visible on the map
-  and the updated line appears whole at once (as on Android's "Remove animations" or when coming
-  back to the map with the route still open). An edit made while the first line still draws in
-  does not start it again: the line goes on drawing from where it was, along the new route.
+  part the panel and the sheet leave in view (together with any kept alternative routes). For a
+  two-point **Car**, **Bike** or **Walk** route (with no intermediate stops), the same request asks
+  the routing server for up to two alternatives (`alternates: 2`), dropping any that take more than
+  `1.5` times the main route's time or share more than `80 %` of their way with a kept route.
+  Kept alternatives draw as thinner grey lines under the chosen route with a callout pill showing
+  the time difference (such as `+12 min` or `-12 min`, plus **No motorway** on Car routes when the
+  server's own road flags show that route avoids motorways while another uses them). Tapping an
+  alternative's line or callout pill switches the chosen route, its summary, steps, tolls and avoid
+  cost without moving the camera or replaying the draw-in animation; **Start** guides the picked
+  route, and any off-route reroute keeps you on that road without jumping back to another
+  alternative. When a routing server refuses `alternates` (HTTP 400 without a no-route code), the
+  app asks that server once more without `alternates` and omits `alternates` for it on later routes
+  while the app runs. No extra request is made to invent alternatives when the server returns none (and
+  **Avoid motorways** in **Route options** asks at most once when toggled). While recalculating a
+  stop edit, mode switch, swap, or route-option change on an already open road route, the existing
+  line stays visible on the map and the updated line appears whole at once (as on Android's "Remove
+  animations" or when coming back to the map with the route still open). An edit made while the
+  first line still draws in does not start it again: the line goes on drawing from where it was,
+  along the new route.
 - **Back** in the route panel, the system's Back, or a drag of the route sheet down from its lowest
   stop leaves route planning: the place's page is back in the sheet, at the stop it had, and the
   search bar over the map.
@@ -228,8 +244,10 @@ missing.
 
 ### Share as a GPX file
 
-**More** → **Share as GPX file** hands a found route to another app through the phone's share
-sheet, as OsmAnd shares a route as a track.
+**More** → **Share as GPX file** asks first (**Share as GPX file?**, offering **Cut first and last
+200 m** whenever trimming leaves a line outside both 200 m end circles, omitting middle parts inside
+either circle as gaps between segments) and hands a found route to another app through the phone's
+share sheet, as OsmAnd shares a route as a track.
 
 - The file is one GPX 1.1 track of the route's line, as the map draws it, from its start to its end,
   with each intermediate stop written before `<trk>` as a `<wpt>` waypoint (name, coordinates, and
@@ -422,7 +440,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.
-- `routing/Valhalla.kt`, `routing/Routing.kt`: the Valhalla client and server list.
+- `routing/Valhalla.kt`, `routing/RouteAlternatives.kt`, `routing/Routing.kt`: the Valhalla client,
+  alternative route filtering/callouts, and server list.
 - `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`, `map/GuidancePosition.kt`,
   `map/GuidanceOverlay.kt`: guidance.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.

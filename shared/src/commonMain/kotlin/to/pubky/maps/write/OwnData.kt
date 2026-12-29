@@ -607,6 +607,9 @@ private fun apply(
         is WriteOp.DeleteTypedPost,
         is WriteOp.DeleteList,
         is WriteOp.RetiredTypedPost,
+        is WriteOp.SavePrivateRoute,
+        is WriteOp.RenamePrivateRoute,
+        is WriteOp.DeletePrivateRoute,
         -> {
         }
     }

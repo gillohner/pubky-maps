@@ -43,6 +43,7 @@ sealed interface RouteAnswer {
     data class Found(
         val route: Route,
         val server: String,
+        val alternatives: List<Route> = emptyList(),
     ) : RouteAnswer
 
     /** A server answered that it has no route between the two points. */
@@ -90,6 +91,16 @@ interface VehicleRouting {
         points: List<GeoPoint>,
         mode: TravelMode,
         vehicle: VehicleProfile,
+    ): RouteAnswer
+}
+
+/** Routes through two [points] while requesting up to [maxAlternatives] alternative routes when supported. */
+interface AlternativeRouting {
+    suspend fun routeWithAlternatives(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
+        maxAlternatives: Int = DEFAULT_ROUTE_ALTERNATIVES,
     ): RouteAnswer
 }
 
@@ -196,6 +207,7 @@ class HttpRouting(
     private val vehicle: () -> VehicleProfile = { VehicleProfile.Default },
 ) : Routing,
     VehicleRouting,
+    AlternativeRouting,
     MatrixRouting,
     OptimizedRouting,
     TollTraceRouting,
@@ -203,6 +215,7 @@ class HttpRouting(
     private val fallback = ServerFallback(clock)
     private val mutex = Mutex()
     private val lastRequest = HashMap<String, TimeMark>()
+    private val noAlternatesServers = HashSet<String>()
 
     override suspend fun route(
         points: List<GeoPoint>,
@@ -219,13 +232,40 @@ class HttpRouting(
             mode = mode,
             vehicle = vehicle,
             urlFor = ::valhallaRouteUrl,
-            onSuccess = { text, routeUnits, server ->
+            onSuccess = { text, routeUnits, server, _ ->
                 val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
                 RouteAnswer.Found(route, server)
             },
             onRefusal = { RouteAnswer.NoRoute(it) },
             onUnreachable = { RouteAnswer.Unreachable },
         )
+
+    override suspend fun routeWithAlternatives(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
+        maxAlternatives: Int,
+    ): RouteAnswer {
+        val askAlternatives = if (points.size == 2 && mode != TravelMode.Transit) maxAlternatives.coerceAtLeast(0) else 0
+        return executeRouteRequest(
+            points = points,
+            mode = mode,
+            vehicle = vehicle,
+            alternates = askAlternatives,
+            urlFor = ::valhallaRouteUrl,
+            onSuccess = { text, routeUnits, server, askedWithAlternates ->
+                if (askedWithAlternates) {
+                    val parsed = withContext(Dispatchers.Default) { parseValhallaRouteWithAlternatives(text, routeUnits) }
+                    RouteAnswer.Found(parsed.route, server, parsed.alternatives)
+                } else {
+                    val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
+                    RouteAnswer.Found(route, server)
+                }
+            },
+            onRefusal = { RouteAnswer.NoRoute(it) },
+            onUnreachable = { RouteAnswer.Unreachable },
+        )
+    }
 
     override suspend fun baselineRoute(
         points: List<GeoPoint>,
@@ -245,7 +285,7 @@ class HttpRouting(
             vehicle = vehicleWithoutAvoids,
             urlFor = ::valhallaRouteUrl,
             serverList = serverList,
-            onSuccess = { text, routeUnits, server ->
+            onSuccess = { text, routeUnits, server, _ ->
                 val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
                 RouteAnswer.Found(route, server)
             },
@@ -269,7 +309,7 @@ class HttpRouting(
             mode = mode,
             vehicle = vehicle,
             urlFor = ::valhallaOptimizedRouteUrl,
-            onSuccess = { text, routeUnits, server ->
+            onSuccess = { text, routeUnits, server, _ ->
                 val optimized = withContext(Dispatchers.Default) { parseValhallaOptimizedRoute(text, routeUnits) }
                 val stopCount = (points.size - 2).coerceAtLeast(0)
                 val ordered = extractIntermediateOrder(optimized.originalIndices, points.size, stopCount)
@@ -285,38 +325,84 @@ class HttpRouting(
         vehicle: VehicleProfile,
         urlFor: (String) -> String,
         serverList: List<String> = servers(),
-        onSuccess: suspend (text: String, routeUnits: DistanceUnit, server: String) -> T,
+        alternates: Int = 0,
+        onSuccess: suspend (text: String, routeUnits: DistanceUnit, server: String, askedWithAlternates: Boolean) -> T,
         onRefusal: (NoRouteReason) -> T,
         onUnreachable: () -> T,
     ): T {
         val routeUnits = units()
-        val body = valhallaRouteBody(points, mode, routeUnits, vehicle)
+        val bodyWithoutAlternates = valhallaRouteBody(points, mode, routeUnits, vehicle, alternates = 0)
+        val bodyWithAlternates =
+            if (alternates > 0) valhallaRouteBody(points, mode, routeUnits, vehicle, alternates = alternates) else bodyWithoutAlternates
         var refusal: NoRouteReason? = null
         val answer =
             fallback.first(serverList) { server ->
+                val askWithAlternates = alternates > 0 && mutex.withLock { server !in noAlternatesServers }
+                val requestBody = if (askWithAlternates) bodyWithAlternates else bodyWithoutAlternates
                 waitTurn(server)
-                client.postLimited(urlFor(server), ResponseLimits.ROUTE_BYTES, block = {
-                    contentType(ContentType.Application.Json)
-                    header(HttpHeaders.Accept, "application/json")
-                    setBody(body)
-                }) { response ->
-                    when {
-                        response.status.isSuccess() -> {
-                            val text = response.readLimitedText(ResponseLimits.ROUTE_BYTES)
-                            onSuccess(text, routeUnits, server)
-                        }
+                val firstOutcome =
+                    client.postLimited(urlFor(server), ResponseLimits.ROUTE_BYTES, block = {
+                        contentType(ContentType.Application.Json)
+                        header(HttpHeaders.Accept, "application/json")
+                        setBody(requestBody)
+                    }) { response ->
+                        when {
+                            response.status.isSuccess() -> {
+                                val text = response.readLimitedText(ResponseLimits.ROUTE_BYTES)
+                                RoutePostOutcome.Success(onSuccess(text, routeUnits, server, askWithAlternates))
+                            }
 
-                        response.status == HttpStatusCode.BadRequest -> {
-                            val text = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
-                            val code = valhallaErrorCode(text) ?: throw SearchHttpException(response.status.value, null)
-                            val reason = noRouteReason(code) ?: throw SearchHttpException(response.status.value, null)
-                            if (refusal == null) refusal = reason
-                            throw SearchHttpException(response.status.value, null)
-                        }
+                            response.status == HttpStatusCode.BadRequest -> {
+                                val text = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
+                                val reason = valhallaErrorCode(text)?.let(::noRouteReason)
+                                if (reason != null) {
+                                    if (refusal == null) refusal = reason
+                                    throw SearchHttpException(response.status.value, null)
+                                }
+                                if (askWithAlternates) {
+                                    RoutePostOutcome.RetryWithoutAlternates
+                                } else {
+                                    throw SearchHttpException(response.status.value, null)
+                                }
+                            }
 
-                        else -> {
-                            response.throwIfNotSuccess()
-                            error("Unreachable non-success status ${response.status}")
+                            else -> {
+                                response.throwIfNotSuccess()
+                                error("Unreachable non-success status ${response.status}")
+                            }
+                        }
+                    }
+                when (firstOutcome) {
+                    is RoutePostOutcome.Success -> {
+                        firstOutcome.value
+                    }
+
+                    RoutePostOutcome.RetryWithoutAlternates -> {
+                        mutex.withLock { noAlternatesServers += server }
+                        waitTurn(server)
+                        client.postLimited(urlFor(server), ResponseLimits.ROUTE_BYTES, block = {
+                            contentType(ContentType.Application.Json)
+                            header(HttpHeaders.Accept, "application/json")
+                            setBody(bodyWithoutAlternates)
+                        }) { response ->
+                            when {
+                                response.status.isSuccess() -> {
+                                    val text = response.readLimitedText(ResponseLimits.ROUTE_BYTES)
+                                    onSuccess(text, routeUnits, server, false)
+                                }
+
+                                response.status == HttpStatusCode.BadRequest -> {
+                                    val text = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
+                                    val reason = valhallaErrorCode(text)?.let(::noRouteReason)
+                                    if (reason != null && refusal == null) refusal = reason
+                                    throw SearchHttpException(response.status.value, null)
+                                }
+
+                                else -> {
+                                    response.throwIfNotSuccess()
+                                    error("Unreachable non-success status ${response.status}")
+                                }
+                            }
                         }
                     }
                 }
@@ -443,6 +529,14 @@ class HttpRouting(
             lastRequest[server] = timeSource.markNow()
         }
     }
+}
+
+private sealed interface RoutePostOutcome<out T> {
+    data class Success<T>(
+        val value: T,
+    ) : RoutePostOutcome<T>
+
+    data object RetryWithoutAlternates : RoutePostOutcome<Nothing>
 }
 
 private class MatrixUnsupportedException : Exception()

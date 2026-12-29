@@ -258,7 +258,7 @@ class SqlWriteStoreTest {
             "CREATE TABLE bookmark (path TEXT NOT NULL PRIMARY KEY, place TEXT NOT NULL)",
             "INSERT INTO account VALUES ('$USER', 'Ada', 7)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(13L, CacheDatabase.Schema.version)
+        assertEquals(14L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 1, CacheDatabase.Schema.version)
 
@@ -334,6 +334,7 @@ class SqlWriteStoreTest {
         driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "DROP TABLE pending_cover_delete", 0)
         driver.execute(null, "DROP TABLE post_tag", 0)
+        driver.execute(null, "DROP TABLE account_flag", 0)
         driver.execute(null, "INSERT INTO account VALUES ('$USER', 'Ada', 7)", 0)
 
         CacheDatabase.Schema.migrate(driver, 8, CacheDatabase.Schema.version)
@@ -381,6 +382,7 @@ class SqlWriteStoreTest {
         driver.execute(null, "DROP TABLE own_rating", 0)
         driver.execute(null, "DROP TABLE pending_cover_delete", 0)
         driver.execute(null, "DROP TABLE post_tag", 0)
+        driver.execute(null, "DROP TABLE account_flag", 0)
         driver.execute(null, "INSERT INTO other_post VALUES (0, 'pub-old-rating')", 0)
         driver.execute(null, "INSERT INTO other_post VALUES (1, 'priv-old-other')", 0)
 
@@ -657,7 +659,7 @@ class SqlWriteStoreTest {
             "INSERT INTO other_post VALUES (0, 'pub-old-post')",
             "INSERT INTO other_post VALUES (1, 'priv-old-post')",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(13L, CacheDatabase.Schema.version)
+        assertEquals(14L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 8, CacheDatabase.Schema.version)
 
@@ -703,7 +705,7 @@ class SqlWriteStoreTest {
             "CREATE TABLE place_summary (place TEXT NOT NULL PRIMARY KEY, summary TEXT NOT NULL, partial INTEGER NOT NULL DEFAULT 0)",
             "INSERT INTO own_rating VALUES ('pubky://$USER/pub/social/v1/posts/0034R', 'geo:1,2', 4, 'Nice', 60)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(13L, CacheDatabase.Schema.version)
+        assertEquals(14L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 10, CacheDatabase.Schema.version)
 
@@ -735,7 +737,7 @@ class SqlWriteStoreTest {
             "CREATE TABLE pending_cover_delete (uri TEXT NOT NULL PRIMARY KEY)",
             "INSERT INTO own_post VALUES ('pubky://$USER/pub/social/v1/posts/0034P', 'geo:1,2', 'image', 'Lake', 80, '[\"pubky://$USER/pub/social/v1/files/F1.jpg\"]')",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(13L, CacheDatabase.Schema.version)
+        assertEquals(14L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 11, CacheDatabase.Schema.version)
 
@@ -753,6 +755,7 @@ class SqlWriteStoreTest {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v12-account.db").path}", Properties())
         CacheDatabase.Schema.create(driver)
         driver.execute(null, "DROP TABLE post_tag", 0)
+        driver.execute(null, "DROP TABLE account_flag", 0)
         driver.execute(null, "INSERT INTO account VALUES ('$USER', 'Ada', 7)", 0)
         driver.execute(null, "INSERT INTO tag VALUES ('/pub/social/v1/tags/a.json', 'geo:47.1,8.5', 'bench', 10)", 0)
         driver.execute(
@@ -765,7 +768,7 @@ class SqlWriteStoreTest {
             "INSERT INTO other_tag VALUES ('/pub/social/v1/tags/o1.json', 'pubky://$USER/pub/pubky.app/posts/0034A0000001')",
             0,
         )
-        assertEquals(13L, CacheDatabase.Schema.version)
+        assertEquals(14L, CacheDatabase.Schema.version)
 
         CacheDatabase.Schema.migrate(driver, 12, CacheDatabase.Schema.version)
 
@@ -786,6 +789,25 @@ class SqlWriteStoreTest {
             )
         cache.replace(migrated.copy(postTags = listOf(postTag)))
         assertEquals(listOf(postTag), cache.read()!!.postTags)
+        driver.close()
+    }
+
+    @Test
+    fun aVersionThirteenAccountCacheMigratesToAccountFlags() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v13-account.db").path}", Properties())
+        CacheDatabase.Schema.create(driver)
+        driver.execute(null, "DROP TABLE account_flag", 0)
+        driver.execute(null, "INSERT INTO account VALUES ('$USER', 'Ada', 7)", 0)
+        assertEquals(14L, CacheDatabase.Schema.version)
+
+        CacheDatabase.Schema.migrate(driver, 13, CacheDatabase.Schema.version)
+
+        val store = SqlWriteStore(driver)
+        assertEquals(false, store.hasPrivateRoutes())
+        store.setHasPrivateRoutes(true)
+        assertEquals(true, store.hasPrivateRoutes())
+        SqlAccountCache(driver).clear()
+        assertEquals(false, store.hasPrivateRoutes(), "sign-out clears account flags")
         driver.close()
     }
 }

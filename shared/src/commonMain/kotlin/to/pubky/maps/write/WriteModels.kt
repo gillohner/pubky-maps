@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routes.PrivateRouteDraft
 
 /** Where one of the user's own things is kept (the "What is stored online" choices). */
 @Serializable
@@ -394,6 +395,38 @@ sealed interface WriteOp {
         val list: String,
         val revision: CollectionRevision,
         val coverUpload: PhotoUpload? = null,
+    ) : WriteOp
+
+    /** A private `route` post under `/priv/maps/v1/posts/` built when the user kept it. */
+    @Serializable
+    @SerialName("private_route_save")
+    data class SavePrivateRoute(
+        override val place: String = "",
+        val draft: PrivateRouteDraft,
+        val at: Long,
+        val path: String,
+        val uri: String,
+        val json: String,
+        val routeSignature: String? = null,
+        val gpxHash: String? = null,
+    ) : WriteOp
+
+    /** Renames an existing private `route` post by writing a new version on the homeserver. */
+    @Serializable
+    @SerialName("private_route_rename")
+    data class RenamePrivateRoute(
+        override val place: String = "",
+        val uri: String,
+        val name: String,
+    ) : WriteOp
+
+    /** Deletes an existing private `route` post (every version in its folder). */
+    @Serializable
+    @SerialName("private_route_delete")
+    data class DeletePrivateRoute(
+        override val place: String = "",
+        val uri: String,
+        val name: String,
     ) : WriteOp
 }
 

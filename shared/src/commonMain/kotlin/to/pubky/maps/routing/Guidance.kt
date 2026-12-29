@@ -46,7 +46,7 @@ private const val SAME_DISTANCE_METERS = 5.0
 /** Within a stretch of line, places this much farther than its nearest are as near (the two ends of a turn). */
 private const val TIE_METERS = 0.5
 
-private const val EARTH_RADIUS_METERS = 6_371_000.0
+internal const val EARTH_RADIUS_METERS = 6_371_000.0
 
 /**
  * The user's progress at [position] along [route], where they were last on it [previousAlong]
@@ -180,13 +180,14 @@ private fun offSegment(
     return sqrt(dx * dx + dy * dy) to t
 }
 
-/** [p] in metres east and north of [origin]. */
+/** [p] in metres east and north of [origin], wrapping across the antimeridian. */
 private fun planar(
     p: GeoPoint,
     origin: GeoPoint,
 ): Pair<Double, Double> {
     val radians = PI / 180
-    val x = (p.lon - origin.lon) * radians * EARTH_RADIUS_METERS * cos(origin.lat * radians)
+    val dLon = ((p.lon - origin.lon + 540.0) % 360.0) - 180.0
+    val x = dLon * radians * EARTH_RADIUS_METERS * cos(origin.lat * radians)
     val y = (p.lat - origin.lat) * radians * EARTH_RADIUS_METERS
     return x to y
 }

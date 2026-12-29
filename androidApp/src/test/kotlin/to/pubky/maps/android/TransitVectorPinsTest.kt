@@ -97,6 +97,7 @@ import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.update.SignatureVerifier
 import java.lang.reflect.Proxy
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.nextDown
 
 /** Verifies [TransitVectorMapLayers] produces valid MapLibre JSON across Light, Dark, Satellite, and route highlights. */
 @RunWith(RobolectricTestRunner::class)
@@ -617,6 +618,8 @@ class TransitVectorPinsTest {
         actual: Double,
         limit: Double,
     ) {
+        val expectedFloat = limit.toFloat().let { if (it > 0f) it.nextDown() else it }
+        assertEquals("expected minzoom=$actual to round-trip stepped float $expectedFloat for $limit", expectedFloat, actual.toFloat(), 0f)
         val settled = limit - 5e-9
         assertTrue("expected minzoom=$actual < $limit", actual < limit)
         assertTrue("expected settled zoom $settled >= minzoom=$actual", settled >= actual)

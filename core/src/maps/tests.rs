@@ -507,6 +507,7 @@ fn own_post_targets_cover_maps_and_social_folders() {
 #[derive(Clone, Default)]
 struct FakeFolder {
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    reads: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeFolder {
@@ -517,11 +518,15 @@ impl FakeFolder {
             .insert(built.path.clone(), built.json.clone().into_bytes());
     }
 
-    fn put_raw(&self, path: String, body: &str) {
+    fn put_raw(&self, path: String, body: impl AsRef<[u8]>) {
         self.files
             .lock()
             .unwrap()
-            .insert(path, body.as_bytes().to_vec());
+            .insert(path, body.as_ref().to_vec());
+    }
+
+    fn take_reads(&self) -> Vec<String> {
+        std::mem::take(&mut *self.reads.lock().unwrap())
     }
 }
 
@@ -579,6 +584,7 @@ impl TypedPostFolder for FakeFolder {
     }
 
     fn read(&self, path: &str) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
+        self.reads.lock().unwrap().push(path.to_string());
         let found = self.files.lock().unwrap().get(path).cloned();
         async move {
             match found {
@@ -629,7 +635,7 @@ async fn a_scan_reads_maps_and_social_ratings_newest_first_and_skips_old_formats
     let note_mint = note
         .create_version(Root::Pub, &PubkyId::try_from(AUTHOR).unwrap(), None)
         .unwrap();
-    folder.put_raw(note_mint.path, &serde_json::to_string(&note).unwrap());
+    folder.put_raw(note_mint.path, serde_json::to_string(&note).unwrap());
 
     // Old-format maps post and oversized maps post: skipped and counted in unreadable.
     let broken = build_typed_post(
@@ -653,10 +659,7 @@ async fn a_scan_reads_maps_and_social_ratings_newest_first_and_skips_old_formats
         },
     )
     .unwrap();
-    folder.put_raw(
-        oversized.path.clone(),
-        &"x".repeat(MAX_TYPED_POST_BYTES + 1),
-    );
+    folder.put_raw(oversized.path.clone(), "x".repeat(MAX_TYPED_POST_BYTES + 1));
 
     let scan = scan_typed_posts(folder.clone(), AUTHOR, 100).await.unwrap();
     assert_eq!(scan.unreadable, 2);
@@ -787,7 +790,7 @@ async fn the_newest_version_is_read_whichever_one_is_named() {
     .unwrap();
     folder.put_raw(
         edit.path.clone(),
-        &serde_json::to_string(&corrected).unwrap(),
+        serde_json::to_string(&corrected).unwrap(),
     );
 
     let read = newest_version(&folder, PostFolder::Maps, AUTHOR, &first.id)
@@ -936,4 +939,267 @@ async fn delete_dir_entries_stops_when_a_page_repeats() {
         *deleted.lock().unwrap(),
         vec!["/pub/maps/v1/posts/0034/0034.json"]
     );
+}
+
+fn sample_route_draft() -> PrivateRouteDraft {
+    PrivateRouteDraft {
+        name: "  Old town walk  ".into(),
+        activity: RouteActivity::Foot,
+        waypoints: vec![
+            RouteWaypointDraft {
+                uri: "http://osm.org/node/1".into(),
+                name: Some("  Start  ".into()),
+            },
+            RouteWaypointDraft {
+                uri: "geo:47.3702,8.5484".into(),
+                name: Some("End".into()),
+            },
+        ],
+        line: "_p~iF~ps|U_ulLnnqC_mqNvxq`@".into(),
+        distance_m: Some(1200),
+        ascent_m: Some(45),
+        descent_m: Some(20),
+        duration_s: Some(900),
+        recorded: Some(false),
+        note: None,
+    }
+}
+
+#[test]
+fn private_route_builds_under_priv_maps_and_reads_back() {
+    let built = build_private_route(AUTHOR.into(), sample_route_draft()).unwrap();
+    assert!(built.path.starts_with(PRIVATE_ROUTES_DIR), "{}", built.path);
+    assert_eq!(
+        built.uri,
+        format!("pubky://{AUTHOR}{PRIVATE_ROUTES_DIR}{}", built.id)
+    );
+    let version_uri = format!("pubky://{AUTHOR}{}", built.path);
+    let route = read_private_route(version_uri, built.json.clone().into_bytes()).unwrap();
+    assert_eq!(route.uri, built.uri);
+    assert_eq!(route.path, built.path);
+    assert_eq!(route.author, AUTHOR);
+    assert_eq!(route.name, "Old town walk");
+    assert_eq!(route.activity, RouteActivity::Foot);
+    assert_eq!(route.waypoints.len(), 2);
+    assert_eq!(
+        route.waypoints[0].uri,
+        "https://www.openstreetmap.org/node/1"
+    );
+    assert_eq!(route.waypoints[0].name.as_deref(), Some("Start"));
+    assert_eq!(route.distance_m, Some(1200));
+    assert_eq!(route.ascent_m, Some(45));
+    assert_eq!(route.descent_m, Some(20));
+    assert_eq!(route.duration_s, Some(900));
+    assert_eq!(route.recorded, Some(false));
+
+    // Reading the same blob at a /pub/ address is refused.
+    let pub_version = format!(
+        "pubky://{AUTHOR}{TYPED_POSTS_DIR}{}/{}.json",
+        built.id,
+        built.edit_id.as_deref().unwrap()
+    );
+    assert!(read_private_route(pub_version, built.json.into_bytes()).is_err());
+}
+
+#[test]
+fn private_route_refuses_invalid_activity_and_missing_waypoints() {
+    let mut bad = sample_route_draft();
+    bad.waypoints.pop();
+    assert!(build_private_route(AUTHOR.into(), bad).is_err());
+
+    let built = build_private_route(AUTHOR.into(), sample_route_draft()).unwrap();
+    let version_uri = format!("pubky://{AUTHOR}{}", built.path);
+    let unknown_activity = built.json.replace("foot", "paragliding");
+    assert!(read_private_route(version_uri, unknown_activity.into_bytes()).is_err());
+}
+
+#[test]
+fn grants_and_targets_for_private_routes_are_scoped_to_priv_maps() {
+    let yes = |caps: &[&str]| grants_private_routes(caps.iter().map(ToString::to_string).collect());
+    assert!(yes(&["/priv/maps/v1/posts/:rw"]));
+    assert!(yes(&["/priv/maps/v1/posts/:w"]));
+    assert!(yes(&["/priv/maps/:rw"]));
+    assert!(!yes(&["/priv/maps/v1/posts/:r"]));
+    assert!(!yes(&["/pub/maps/v1/posts/:rw"]));
+    assert!(!yes(&["/priv/social/v1/posts/:rw"]));
+
+    let id = "0032SSN7Q4EVG";
+    assert_eq!(
+        own_private_route_target(AUTHOR, &format!("pubky://{AUTHOR}{PRIVATE_ROUTES_DIR}{id}"))
+            .unwrap(),
+        id
+    );
+    assert_eq!(
+        own_private_route_target(AUTHOR, &format!("{PRIVATE_ROUTES_DIR}{id}/{id}.json")).unwrap(),
+        id
+    );
+    assert!(
+        own_private_route_target(AUTHOR, &format!("pubky://{AUTHOR}{TYPED_POSTS_DIR}{id}"))
+            .is_err()
+    );
+    assert!(own_private_route_target(AUTHOR, &format!("{PRIVATE_ROUTES_DIR}../x")).is_err());
+}
+
+#[test]
+fn encode_and_decode_route_polyline_round_trip() {
+    let pts = vec![
+        MapPoint {
+            lat: 47.3769,
+            lon: 8.5417,
+        },
+        MapPoint {
+            lat: 47.3702,
+            lon: 8.5484,
+        },
+    ];
+    let encoded = encode_route_polyline(pts.clone()).unwrap();
+    let decoded = decode_route_polyline(encoded).unwrap();
+    assert_eq!(decoded.len(), 2);
+    assert!((decoded[0].lat - pts[0].lat).abs() < 1e-5);
+    assert!((decoded[0].lon - pts[0].lon).abs() < 1e-5);
+}
+
+#[tokio::test]
+async fn scan_private_routes_reads_newest_versions_and_counts_unreadable() {
+    let older = build_private_route(AUTHOR.into(), sample_route_draft()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let mut newer_draft = sample_route_draft();
+    newer_draft.name = "Morning run".into();
+    newer_draft.activity = RouteActivity::Running;
+    newer_draft.recorded = Some(true);
+    let newer = build_private_route(AUTHOR.into(), newer_draft).unwrap();
+    let bad_id = "0032SSN7Q4EV0";
+    let bad_file = format!("{PRIVATE_ROUTES_DIR}{bad_id}/{bad_id}.json");
+
+    let fake = FakeFolder::default();
+    fake.put(&older);
+    fake.put(&newer);
+    fake.put_raw(bad_file, "{not valid json");
+
+    let scan = scan_private_routes(fake.clone(), AUTHOR, 10, &HashMap::new())
+        .await
+        .unwrap();
+    assert_eq!(scan.unreadable, 1);
+    assert_eq!(scan.routes.len(), 2);
+    assert!(scan.unchanged_ids.is_empty());
+    assert_eq!(scan.routes[0].name, "Morning run");
+    assert_eq!(scan.routes[0].activity, RouteActivity::Running);
+    assert_eq!(scan.routes[0].recorded, Some(true));
+    assert_eq!(scan.routes[1].name, "Old town walk");
+    assert_eq!(fake.take_reads().len(), 3);
+
+    // Passing known edit_ids skips reading unchanged version files while reading changed ones.
+    let known: HashMap<String, String> = scan
+        .routes
+        .iter()
+        .map(|r| (r.id.clone(), r.edit_id.clone()))
+        .collect();
+    let rescan = scan_private_routes(fake.clone(), AUTHOR, 10, &known)
+        .await
+        .unwrap();
+    assert!(rescan.routes.is_empty());
+    assert_eq!(rescan.unchanged_ids.len(), 2);
+    assert_eq!(
+        fake.take_reads(),
+        vec![format!("{PRIVATE_ROUTES_DIR}{bad_id}/{bad_id}.json")]
+    );
+
+    // A newer edit version on one route is read again while the unchanged one is skipped.
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let mut updated_draft = sample_route_draft();
+    updated_draft.name = "Renamed walk".into();
+    let updated_post = pubky_maps_specs::MapsPost::new_route(
+        maps_route_post_of(updated_draft)
+            .unwrap()
+            .as_route()
+            .unwrap()
+            .clone(),
+        Vec::new(),
+    );
+    let owner = PubkyId::try_from(AUTHOR).unwrap();
+    let edited = pubky_maps_specs::edit_version(
+        &updated_post,
+        &older.id,
+        older.edit_id.as_deref().unwrap(),
+        pubky_maps_specs::Root::Priv,
+        &owner,
+        None,
+    )
+    .unwrap();
+    fake.put_raw(
+        edited.path.clone(),
+        serde_json::to_string(&updated_post).unwrap(),
+    );
+
+    let after_edit = scan_private_routes(fake.clone(), AUTHOR, 10, &known)
+        .await
+        .unwrap();
+    assert_eq!(after_edit.routes.len(), 1);
+    assert_eq!(after_edit.routes[0].name, "Renamed walk");
+    assert_eq!(after_edit.unchanged_ids, vec![newer.id.clone()]);
+    let reads = fake.take_reads();
+    assert!(reads.contains(&edited.path));
+    assert!(!reads.contains(&newer.path));
+}
+
+#[tokio::test]
+async fn list_post_ids_stops_at_exact_limit_without_probing_next_page() {
+    #[derive(Clone)]
+    struct FailSecondList {
+        inner: FakeFolder,
+        list_calls: Arc<Mutex<usize>>,
+    }
+
+    impl TypedPostFolder for FailSecondList {
+        fn list(
+            &self,
+            dir: &str,
+            options: &ListOptions,
+        ) -> impl Future<Output = Result<ListPage, CoreError>> + Send {
+            let calls = Arc::clone(&self.list_calls);
+            let n = if dir == TYPED_POSTS_DIR {
+                let mut g = calls.lock().unwrap();
+                *g += 1;
+                *g
+            } else {
+                0
+            };
+            let fut = self.inner.list(dir, options);
+            async move {
+                if n >= 2 {
+                    return Err(CoreError::internal("redundant probe beyond exact limit"));
+                }
+                fut.await
+            }
+        }
+
+        fn read(
+            &self,
+            path: &str,
+        ) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send {
+            self.inner.read(path)
+        }
+    }
+
+    let inner = FakeFolder::default();
+    for _ in 0..3 {
+        let post = build_typed_post(
+            AUTHOR.into(),
+            PLACE.into(),
+            TypedPostDraft::Payment {
+                accepted: true,
+                methods: vec![PaymentMethod::Lightning],
+                note: None,
+            },
+        )
+        .unwrap();
+        inner.put(&post);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let folder = FailSecondList {
+        inner,
+        list_calls: Arc::new(Mutex::new(0)),
+    };
+    let scan = scan_typed_posts(folder.clone(), AUTHOR, 3).await.unwrap();
+    assert_eq!(scan.posts.len(), 3);
 }
