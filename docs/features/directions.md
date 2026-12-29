@@ -325,7 +325,8 @@ planning fades out under them; when it ends they slide out again and route plann
   (`+4 min`, ordered by minutes then distance ahead) within its 1 request per second limit. For
   **Fuel** in supported European countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`), official
   prices attach inline with a **Cheapest** chip and grade dropdown that re-rank corridor stations
-  locally (including unmatched feed stations inside the corridor), or `"Fuel prices for <country> are not available now"` when the live manifest omits that country and no cache is present.
+  locally (including unmatched feed stations inside the corridor); stations without loaded prices
+  keep their OpenStreetMap details with no missing-price text.
 - While the along-route search is open, the guidance bar hides any open place card and upcoming-stop
   row so it never overlaps the search panel on landscape phones.
 - Tapping any result—or tapping **Add stop** on a place tapped on the map—inserts it as the next

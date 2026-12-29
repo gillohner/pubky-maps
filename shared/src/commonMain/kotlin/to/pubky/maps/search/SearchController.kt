@@ -158,10 +158,6 @@ data class SearchState(
     val availableFuelGrades: List<FuelGrade> = emptyList(),
     /** Active fuel grade used for sorting by cheapest and headline row pricing. */
     val activeFuelGrade: FuelGrade? = null,
-    /** True when the area lies in a supported fuel-price country and the fuel-price source could not be reached. */
-    val fuelPricesFailed: Boolean = false,
-    /** Supported fuel-price country codes requested in this search that the live manifest omitted. */
-    val fuelUnavailableCountries: Set<String> = emptySet(),
     /** True when the live charger status feed could not be reached for an EV search in a covered country. */
     val chargerStatusFailed: Boolean = false,
     /** Tag facets Pinakes returned for the current results ([PinakesAnswer.tagFacets]). */
@@ -505,8 +501,6 @@ class SearchController(
                 filters = SearchFilters(),
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
-                fuelPricesFailed = false,
-                fuelUnavailableCountries = emptySet(),
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
             )
@@ -583,8 +577,6 @@ class SearchController(
                 filters = SearchFilters(),
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
-                fuelPricesFailed = false,
-                fuelUnavailableCountries = emptySet(),
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
             )
@@ -795,8 +787,6 @@ class SearchController(
                 fittedQuery = text,
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
-                fuelPricesFailed = false,
-                fuelUnavailableCountries = emptySet(),
             )
         }
         startSearch(searchText, area, wait = false)
@@ -989,8 +979,6 @@ class SearchController(
                 filters = next,
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
-                fuelPricesFailed = false,
-                fuelUnavailableCountries = emptySet(),
                 fittedQuery = if (current.mode == SearchMode.Results) text else it.fittedQuery,
                 marked = if (next.pinakesOnly) emptyList() else it.marked,
                 markedArea = if (next.pinakesOnly) null else it.markedArea,
@@ -1021,8 +1009,6 @@ class SearchController(
                     showUnknownChargers = false,
                     unknownChargerCount = 0,
                     unknownHasMissingPlugPower = false,
-                    fuelPricesFailed = false,
-                    fuelUnavailableCountries = emptySet(),
                     tagFacets = emptyList(),
                     pinakesItemCount = 0,
                 )
@@ -1306,8 +1292,6 @@ class SearchController(
             unknownHasMissingPlugPower = false,
             availableFuelGrades = emptyList(),
             activeFuelGrade = null,
-            fuelPricesFailed = false,
-            fuelUnavailableCountries = emptySet(),
             tagFacets = emptyList(),
             pinakesItemCount = 0,
         )
@@ -1345,8 +1329,6 @@ class SearchController(
         unknownHasMissingPlugPower = false,
         availableFuelGrades = emptyList(),
         activeFuelGrade = null,
-        fuelPricesFailed = false,
-        fuelUnavailableCountries = emptySet(),
         tagFacets = emptyList(),
         pinakesItemCount = 0,
     )
@@ -1617,8 +1599,6 @@ class SearchController(
                     filters = nextFilters,
                     offlineMissingFactKeys = false,
                     chargerStatusFailed = false,
-                    fuelPricesFailed = false,
-                    fuelUnavailableCountries = emptySet(),
                     mapMovedSinceAsked = if (keepUserMoved) it.mapMovedSinceAsked else false,
                     scopePickedFor = null,
                     markedArea = if (nextFilters.pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
@@ -1754,8 +1734,6 @@ class SearchController(
                             unknownHasMissingPlugPower = ranked.unknownHasMissingPlugPower,
                             availableFuelGrades = ranked.availableFuelGrades,
                             activeFuelGrade = ranked.activeFuelGrade,
-                            fuelPricesFailed = a.fuelFailed,
-                            fuelUnavailableCountries = a.fuelUnavailableCountries,
                             chargerStatusFailed = a.chargerStatusFailed,
                             resultsCategory = category,
                             resultsCategoryQuery = query,
@@ -1892,12 +1870,11 @@ class SearchController(
                 }
             if (fresh.isEmpty()) return
             val loaded = fuelPrices.loadCountries(fresh)
+            if (loaded.countries.isEmpty()) return
             publish(
                 answers.updateAndGet {
                     it.copy(
                         fuelCountries = it.fuelCountries + loaded.countries,
-                        fuelFailed = it.fuelFailed || loaded.failed,
-                        fuelUnavailableCountries = it.fuelUnavailableCountries + loaded.unavailableCountries,
                     )
                 },
             )
@@ -2165,8 +2142,6 @@ class SearchController(
         val askedPlugs: Set<OsmId> = emptySet(),
         /** Loaded fuel-price country datasets for matching fuel stations in this search. */
         val fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
-        val fuelFailed: Boolean = false,
-        val fuelUnavailableCountries: Set<String> = emptySet(),
         /** Live EV charger availability index for supported countries (e.g. NL). */
         val chargerIndex: ChargerStatusIndex? = null,
         /** True when live EV charger status could not be loaded for a covered area. */

@@ -44,22 +44,7 @@ data class FuelCountriesAnswer(
     val countries: Map<String, LoadedFuelCountry> = emptyMap(),
     /** True when at least one requested country had no cached data and the server list failed online. */
     val failed: Boolean = false,
-    /** Requested supported countries whose manifest has no entry for them online and no cached data exists. */
-    val unavailableCountries: Set<String> = emptySet(),
 )
-
-/** Outcome of looking up official fuel prices for a single opened place. */
-sealed interface FuelPlaceLookupResult {
-    data class Found(
-        val prices: FuelStationPrices,
-    ) : FuelPlaceLookupResult
-
-    data class CountryUnavailable(
-        val country: String,
-    ) : FuelPlaceLookupResult
-
-    data object NotFound : FuelPlaceLookupResult
-}
 
 /** Outcome of fetching a country bundle from [FuelPriceSource]. */
 sealed interface FuelFileFetch {
@@ -88,10 +73,6 @@ interface FuelPriceLookup {
 
     /** Looks up prices for an opened [place] (direct ID for [PlaceSource.FuelPrice] or distance/brand match). */
     suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices?
-
-    /** Looks up prices for an opened [place], distinguishing a manifest-omitted supported country from an unmatched station. */
-    suspend fun lookupForPlaceResult(place: PlaceRef): FuelPlaceLookupResult =
-        lookupForPlace(place)?.let(FuelPlaceLookupResult::Found) ?: FuelPlaceLookupResult.NotFound
 }
 
 /** Network source for `fuel-manifest.json` and `<cc>-<sha8>.json.gz`. */
@@ -389,7 +370,6 @@ class FuelPriceRepository(
         val manifest = manifestResult.first
         val manifestFetchFailed = manifestResult.second
         var anyFailed = manifestFetchFailed && manifest == null
-        val unavailable = LinkedHashSet<String>()
         val out = LinkedHashMap<String, LoadedFuelCountry>()
 
         for (cc in wanted) {
@@ -403,19 +383,14 @@ class FuelPriceRepository(
                 val latestMeta = latestManifest?.countries?.firstOrNull { it.country.equals(cc, ignoreCase = true) }
                 if (latestMeta != null || manifestFetchFailed || latestManifest == null) {
                     anyFailed = true
-                } else {
-                    unavailable += cc
                 }
             }
         }
-        return FuelCountriesAnswer(out, anyFailed && out.isEmpty(), unavailable)
+        return FuelCountriesAnswer(out, anyFailed && out.isEmpty())
     }
 
-    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? =
-        (lookupForPlaceResult(place) as? FuelPlaceLookupResult.Found)?.prices
-
-    override suspend fun lookupForPlaceResult(place: PlaceRef): FuelPlaceLookupResult {
-        val point = place.point ?: return FuelPlaceLookupResult.NotFound
+    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? {
+        val point = place.point ?: return null
         val parsedDirect = parseFuelStationUri(place.uri)
         val country =
             parsedDirect?.first
@@ -423,31 +398,22 @@ class FuelPriceRepository(
                     withContext(io) { CountryLanguages.ensureLoaded(io) }
                     CountryLanguages.countryCodeOf(point)?.lowercase()?.takeIf { it in SUPPORTED_FUEL_COUNTRIES }
                 }
-                ?: return FuelPlaceLookupResult.NotFound
-        val answer = loadCountries(listOf(country))
-        val loaded =
-            answer.countries[country]
-                ?: return if (country in answer.unavailableCountries) {
-                    FuelPlaceLookupResult.CountryUnavailable(country)
-                } else {
-                    FuelPlaceLookupResult.NotFound
-                }
+                ?: return null
+        val loaded = loadCountries(listOf(country)).countries[country] ?: return null
         if (parsedDirect != null) {
-            val directStation = loaded.stations.firstOrNull { it.id == parsedDirect.second } ?: return FuelPlaceLookupResult.NotFound
-            return FuelPlaceLookupResult.Found(FuelStationPrices(directStation, loaded.meta))
+            val directStation = loaded.stations.firstOrNull { it.id == parsedDirect.second } ?: return null
+            return FuelStationPrices(directStation, loaded.meta)
         }
         val nearby = runCatching { nearbyOsmFuelStations(point) }.getOrDefault(emptyList())
-        val matched =
-            matchSingleFuelStation(
-                point = point,
-                name = place.name,
-                brand = place.facts["brand"],
-                operator = place.facts["operator"],
-                loaded = loaded,
-                nearbyOsmCandidates = nearby,
-                targetKey = place.osm?.url ?: place.uri,
-            ) ?: return FuelPlaceLookupResult.NotFound
-        return FuelPlaceLookupResult.Found(matched)
+        return matchSingleFuelStation(
+            point = point,
+            name = place.name,
+            brand = place.facts["brand"],
+            operator = place.facts["operator"],
+            loaded = loaded,
+            nearbyOsmCandidates = nearby,
+            targetKey = place.osm?.url ?: place.uri,
+        )
     }
 
     private suspend fun loadManifest(
