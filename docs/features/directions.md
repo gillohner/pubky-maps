@@ -365,28 +365,14 @@ planning fades out under them; when it ends they slide out again and route plann
   or search field. Stations behind the current position are excluded (as soon as your position is known), and stations on the opposite
   carriageway of a motorway (`>= 30 s` detour) are not marked `On route`.
 - Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km) using Overpass,
-<<<<<<< HEAD
-  Pinakes, Photon and kept offline places. Overpass asks in one request for a narrow 300 m ring in
-  front (0–1 km, 1–3 km and 3–10 km with dense route samples) followed by the wider 2.5 km bands
-  (0–3 km, 3–10 km and 10–30 km) so dense cities return nearby stops first. Results are grouped by
-  detour distance (places within 300 m rank equally, then nearest ahead) and show how far ahead
-  (`1.2 km ahead`) and off route they sit immediately, before the routing server adds extra minutes
-  (`+4 min`, ordered by minutes then distance ahead) within its 1 request per second limit. For
-  **Fuel** in supported European countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`),
-  official prices attach inline with a **Cheapest** chip and grade dropdown that re-rank corridor
-  stations
-  locally (including unmatched feed stations inside the corridor); stations without loaded prices
-  keep their OpenStreetMap details with no missing-price text.
-- While the along-route search is open, the guidance bar hides any open place card and upcoming-stop
-  row so it never overlaps the search panel on landscape phones.
-- Tapping any result—or tapping **Add stop** on a place tapped on the map—inserts it as the next
-=======
   Pinakes, Photon and kept offline places (retaining unnamed **Fuel** stations). Overpass asks in
   one request for a narrow 300 m ring in front (0–1 km, 1–3 km and 3–10 km with dense route
   samples) followed by the wider 2.5 km bands (0–3 km, 3–10 km and 10–30 km) so dense cities return
-  nearby stops first. The top 8 candidates get exact extra detour minutes from the routing server
-  and sort by fewest detour minutes then distance ahead. For **Fuel** in supported European
-  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`), official prices attach inline with a
+  nearby stops first. The top 8 candidates get exact extra detour minutes from the routing server,
+  measured from your position to the point of the route 15 km past the farthest of them (or to the
+  next stop or the destination when that is nearer), so trips of any length get minutes; they sort
+  by fewest detour minutes then distance ahead. For **Fuel** in supported European
+  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`), official prices attach inline with a
   **Cheapest** chip and fuel grade menu (when multiple grades are available locally); stations
   without loaded prices keep their OpenStreetMap details with no missing-price text.
 - While the along-route search is open, any tapped-place card and the guidance bar's upcoming-stop
@@ -397,7 +383,6 @@ planning fades out under them; when it ends they slide out again and route plann
   the open search on the new route (keeping **Cheapest** and the chosen fuel grade), and arriving
   closes the search so the arrival banner and **End** appear.
 - Tapping **Add stop** on a searched station or on a place tapped on the map inserts it as the next
->>>>>>> 65040425 (feat(guidance): show along-route stops as map pins above low sheet)
   stop, rebuilds the route from your position, and speaks a confirmation.
 - **Skip stop** or removing a stop in the **Stops ahead** sheet rebuilds the route from your
   position without that stop.

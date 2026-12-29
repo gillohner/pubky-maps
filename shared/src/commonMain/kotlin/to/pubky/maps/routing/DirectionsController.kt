@@ -1335,12 +1335,21 @@ class DirectionsController(
 
     /**
      * Asks the routing server for extra travel time in seconds for each candidate in [candidates]
-     * inserted before the next waypoint (the next stop ahead, or the destination).
+     * inserted before a point of the route [DETOUR_REJOIN_METERS] past the farthest of them, or
+     * before the next waypoint (the next stop ahead, or the destination) when that is nearer: a long
+     * trip's destination is past what the server's matrix measures.
      */
     suspend fun detourSeconds(candidates: List<GeoPoint>): List<Double?> {
         val current = state.value ?: return List(candidates.size) { null }
         val origin = current.position ?: return List(candidates.size) { null }
-        val nextTarget = current.stopsAhead.firstOrNull()?.point ?: current.place
+        val route = (current.status as? RouteStatus.Found)?.route
+        val rejoin =
+            route?.takeIf { it.points.size >= 2 }?.let {
+                val startAlong = (current.progress ?: routeProgress(it, origin)).along
+                val currentLeg = if (current.guiding && it.legs.size == current.stops.size + 1) current.reachedStops else null
+                detourRejoinPoint(it, startAlong, candidates, currentLeg)
+            }
+        val nextTarget = rejoin ?: current.stopsAhead.firstOrNull()?.point ?: current.place
         return routing.computeDetourSeconds(origin, nextTarget, candidates, current.mode)
     }
 
