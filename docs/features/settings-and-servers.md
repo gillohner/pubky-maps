@@ -88,7 +88,7 @@ Every service has an ordered list of servers:
 - Panoramax
 - Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer (the Layers panel's tiles)
 - Bitcoin layer (BTC Map)
-- Fuel prices (`fuel-manifest.json` and per-country gzipped bundles built by CI for `fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`)
+- Fuel prices (`fuel-manifest.json` and per-country gzipped bundles built by CI for `fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`)
 - Foraging forecast (Open-Meteo)
 - Departures (Transport API and Transitous / MOTIS)
 - Pkarr relays

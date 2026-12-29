@@ -672,6 +672,29 @@ class PubkyPoisTest {
         assertEquals(mapOf("openmaptiles" to "vector:openmaptiles"), resolved)
     }
 
+    @Test
+    fun placeDotFeaturesStampResolvedPlaceKindAndResolveTap() {
+        val food = listOf("Thing", "Organization", "Place", "LocalBusiness", "FoodEstablishment")
+        val restaurant =
+            place(
+                "https://www.openstreetmap.org/way/138960271",
+                type = "Restaurant",
+                typePath = food + "Restaurant",
+            )
+        val berlin = place("https://www.openstreetmap.org/node/240109189", type = "City")
+        val places = listOf(schober, kunsthaus, restaurant, berlin, wikidata)
+
+        val collection = placeDotFeatures(places)
+        assertEquals(
+            listOf("Cafe", "Culture", "Food", "Area", "Other"),
+            collection.features.map { it.properties[PUBKY_PLACE_KIND_PROPERTY]?.jsonPrimitive?.contentOrNull },
+        )
+        assertEquals(
+            restaurant,
+            placeOfDot(listOf(collection.features[2].properties), PubkyPois(dots = places)),
+        )
+    }
+
     private companion object {
         const val LIBERTY = "https://tiles.openfreemap.org/styles/liberty"
         const val DARK = "https://tiles.openfreemap.org/styles/dark"

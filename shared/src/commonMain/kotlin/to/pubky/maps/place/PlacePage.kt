@@ -146,6 +146,7 @@ import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.SkeletonBlock
 import to.pubky.maps.ui.Space
@@ -1481,39 +1482,65 @@ private fun FuelPricesSection(
         SectionTitle("Fuel prices")
         for (entry in ordered) {
             val isOld = entry.isOld(prices.meta, nowEpochSec)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Space.lg, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(Space.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    entry.gradeLabel(),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                if (isOld) {
-                    Text(
-                        "Old",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+            val priceText =
+                entry.formattedPrice(includeLiterUnit = true).let {
+                    if (prices.isCountryMax) "at most $it" else it
                 }
-                Text(
-                    entry.formattedPrice(includeLiterUnit = true),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (isOld) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                )
-            }
+            NoteWithAction(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Space.lg, vertical = 6.dp),
+                note = {
+                    Text(
+                        entry.gradeLabel(),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(end = Space.md),
+                    )
+                },
+                action = {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Space.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isOld) {
+                            Text(
+                                "Old",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Text(
+                            priceText,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isOld) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                },
+            )
         }
         val ts = prices.latestTimestampEpochSec()
         val timeOld = prices.isLatestTimestampOld(nowEpochSec)
         val timeText =
-            ts?.let {
-                val formatted = formatFuelTimestamp(it, nowEpochSec, zone)
-                if (timeOld) "Old · $formatted" else "Updated $formatted"
+            when {
+                ts != null -> {
+                    val formatted = formatFuelTimestamp(ts, nowEpochSec, zone)
+                    when {
+                        timeOld && prices.isCountryMax -> "Old · Legal maximum · $formatted"
+                        timeOld -> "Old · $formatted"
+                        prices.isCountryMax -> "Legal maximum · Updated $formatted"
+                        else -> "Updated $formatted"
+                    }
+                }
+
+                prices.isCountryMax -> {
+                    "Legal maximum"
+                }
+
+                else -> {
+                    null
+                }
             }
         if (timeText != null) {
             Text(

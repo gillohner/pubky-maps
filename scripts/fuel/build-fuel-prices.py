@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import csv
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import gzip
@@ -100,6 +101,20 @@ SOURCES = {
         "rhythmHours": 24,
         "priceRhythmHours": 168,
     },
+    "lu": {
+        "sourceName": "STATEC Prix maxima des carburants",
+        "sourceUrl": "https://data.public.lu/fr/datasets/economie-totale-et-prix-prix-prix-de-lenergie/",
+        "currency": "EUR",
+        "rhythmHours": 24,
+        "priceRhythmHours": 720,
+    },
+    "be": {
+        "sourceName": "Statbel / FPS Economy (CC0)",
+        "sourceUrl": "https://statbel.fgov.be/en/themes/energy/official-rate-petroleum-products",
+        "currency": "EUR",
+        "rhythmHours": 24,
+        "priceRhythmHours": 720,
+    },
 }
 
 COUNTRY_BOUNDS = {
@@ -185,9 +200,11 @@ def http_get(
     retries: int = 3,
     max_bytes: int = MAX_HTTP_BYTES,
     max_unpacked_bytes: int = MAX_HTTP_BYTES,
+    headers: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], bytes]:
     return _http_request(
         url,
+        headers=headers,
         timeout=timeout,
         retries=retries,
         max_bytes=max_bytes,
@@ -1620,6 +1637,273 @@ def fetch_dk(
     return out
 
 
+LU_FLOWS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("petrol", "DSD_PRIX_ESSENCE@DF_E5301", ("petrol95", "petrol98")),
+    ("diesel", "DSD_PRIX_ESSENCE@DF_E5302", ("diesel",)),
+    ("lpg", "DSD_PRIX_ESSENCE@DF_E5305", ("lpg",)),
+)
+LU_ENERGY_TO_GRADE = {
+    "SP95": "petrol95",
+    "SP98": "petrol98",
+    "DIE": "diesel",
+    "LPG": "lpg",
+}
+LU_SDMX_HEADERS = {"Accept": "application/vnd.sdmx.data+csv;version=1.0.0"}
+
+_EN_MONTHS = {
+    "JAN": 1,
+    "FEB": 2,
+    "MAR": 3,
+    "APR": 4,
+    "MAY": 5,
+    "JUN": 6,
+    "JUL": 7,
+    "AUG": 8,
+    "SEP": 9,
+    "OCT": 10,
+    "NOV": 11,
+    "DEC": 12,
+}
+
+BE_PRODUCT_GRADES = {
+    "euro super 95 e5 (€/l)": "petrol95",
+    "euro super 95 e10 (€/l)": "e10",
+    "super plus 98 e5 (€/l)": "petrol98",
+    "super plus 98 e10 (€/l)": "petrol98",
+    "road diesel b7 (€/l)": "diesel",
+    "autogas lpg (at the pump) (€/l)": "lpg",
+}
+
+
+def _parse_lu_csv(csv_text: str, fetched_at: int | None = None) -> dict[str, dict[str, object]]:
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")))
+    best: dict[str, tuple[tuple[int, str], dict[str, object]]] = {}
+    tz = ZoneInfo("Europe/Luxembourg")
+    for row in reader:
+        if not isinstance(row, dict):
+            continue
+        measure = (row.get("MEASURE") or "").strip().upper()
+        if measure and measure != "PRIX":
+            continue
+        energy = (row.get("MOTOR_ENERGY") or "").strip().upper()
+        grade = LU_ENERGY_TO_GRADE.get(energy)
+        if not grade:
+            continue
+        unit_measure = (row.get("UNIT_MEASURE") or "").strip().upper()
+        if unit_measure and unit_measure != "EUR_LI":
+            continue
+        unit_mult = (row.get("UNIT_MULT") or "").strip()
+        if unit_mult and unit_mult != "0":
+            continue
+        period = (row.get("TIME_PERIOD") or "").strip()
+        m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", period)
+        if not m:
+            continue
+        try:
+            dt = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=tz)
+        except ValueError:
+            continue
+        at = int(dt.timestamp())
+        if fetched_at is not None and at > fetched_at:
+            continue
+        price = parse_decimal(row.get("OBS_VALUE"), "EUR")
+        if price is None:
+            continue
+        order_key = (at, period)
+        prev = best.get(grade)
+        if prev is None or order_key > prev[0]:
+            best[grade] = (order_key, make_price(grade, price, at=at))
+    return {grade: entry for grade, (_, entry) in best.items()}
+
+
+def parse_lu_payloads(
+    petrol_csv: str,
+    diesel_csv: str,
+    lpg_csv: str,
+    fetched_at: int,
+) -> dict[str, object]:
+    by_grade: dict[str, dict[str, object]] = {}
+    for text in (petrol_csv, diesel_csv, lpg_csv):
+        by_grade.update(_parse_lu_csv(text, fetched_at=fetched_at))
+    max_prices = [by_grade[g] for g in ("diesel", "petrol95", "petrol98", "lpg") if g in by_grade]
+    return {
+        "country": "lu",
+        "currency": "EUR",
+        "fetchedAt": fetched_at,
+        "sourceUpdatedAt": fetched_at,
+        "stations": [],
+        "maxPrices": max_prices,
+    }
+
+
+def _load_prev_lu_state(
+    previous_dir: Path | None,
+    prev_entry: dict[str, object] | None,
+) -> tuple[dict[str, dict[str, object]], dict[str, int]]:
+    prev_by_grade: dict[str, dict[str, object]] = {}
+    prev_flow_fetched: dict[str, int] = {}
+    if previous_dir is None or not prev_entry:
+        return prev_by_grade, prev_flow_fetched
+    filename = _safe_country_filename("lu", prev_entry.get("file"))
+    path = previous_dir / filename
+    if not path.is_file():
+        return prev_by_grade, prev_flow_fetched
+    try:
+        prev_json = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
+        if not isinstance(prev_json, dict):
+            return prev_by_grade, prev_flow_fetched
+        raw_prices = prev_json.get("maxPrices")
+        if isinstance(raw_prices, list):
+            for p in raw_prices:
+                if isinstance(p, dict) and isinstance(p.get("grade"), str):
+                    prev_by_grade[p["grade"]] = p
+        raw_fetched_at = prev_json.get("fetchedAt")
+        if isinstance(raw_fetched_at, int) and not isinstance(raw_fetched_at, bool):
+            prev_file_fetched_at: int | None = raw_fetched_at
+        elif isinstance(prev_entry.get("fetchedAt"), int) and not isinstance(prev_entry.get("fetchedAt"), bool):
+            prev_file_fetched_at = int(prev_entry["fetchedAt"])  # type: ignore[arg-type]
+        else:
+            prev_file_fetched_at = None
+        raw_flow_fetched = prev_json.get("flowFetchedAt")
+        for flow_name, _, grades in LU_FLOWS:
+            if (
+                isinstance(raw_flow_fetched, dict)
+                and isinstance(raw_flow_fetched.get(flow_name), int)
+                and not isinstance(raw_flow_fetched.get(flow_name), bool)
+            ):
+                prev_flow_fetched[flow_name] = int(raw_flow_fetched[flow_name])
+            elif any(g in prev_by_grade for g in grades) and prev_file_fetched_at is not None:
+                prev_flow_fetched[flow_name] = prev_file_fetched_at
+    except Exception:
+        return {}, {}
+    return prev_by_grade, prev_flow_fetched
+
+
+def fetch_lu(
+    fetched_at: int,
+    previous_dir: Path | None = None,
+    prev_entry: dict[str, object] | None = None,
+    stale_fallbacks: list[str] | None = None,
+) -> dict[str, object]:
+    prev_by_grade, prev_flow_fetched = _load_prev_lu_state(previous_dir, prev_entry)
+    by_grade: dict[str, dict[str, object]] = {}
+    flow_fetched_at: dict[str, int] = {}
+    any_fresh = False
+    for flow_name, flow_id, flow_grades in LU_FLOWS:
+        url = f"https://lustat.statec.lu/rest/data/LU1,{flow_id}/all?lastNObservations=5"
+        try:
+            _, raw = http_get(url, headers=LU_SDMX_HEADERS)
+            parsed = _parse_lu_csv(decode_text(raw), fetched_at=fetched_at)
+            if not parsed:
+                raise ValueError(f"lu {flow_name} returned 0 max prices")
+            by_grade.update(parsed)
+            flow_fetched_at[flow_name] = fetched_at
+            any_fresh = True
+        except Exception as err:
+            kept_flow = {g: prev_by_grade[g] for g in flow_grades if g in prev_by_grade}
+            if kept_flow:
+                by_grade.update(kept_flow)
+                prev_ts = prev_flow_fetched.get(flow_name)
+                if prev_ts is not None:
+                    flow_fetched_at[flow_name] = prev_ts
+                    if stale_fallbacks is not None and fetched_at - prev_ts > MAX_STALE_FALLBACK_SECONDS:
+                        stale_fallbacks.append(f"lu:{flow_name}")
+                print(
+                    f"warning: lu {flow_name} fetch failed ({err}); kept {len(kept_flow)} previous grades",
+                    file=sys.stderr,
+                )
+            else:
+                print(f"warning: lu {flow_name} fetch failed ({err}); no previous grades", file=sys.stderr)
+    max_prices = [by_grade[g] for g in ("diesel", "petrol95", "petrol98", "lpg") if g in by_grade]
+    if not any_fresh or not max_prices:
+        raise RuntimeError("lu: all flows failed or returned 0 max prices")
+    return {
+        "country": "lu",
+        "currency": "EUR",
+        "fetchedAt": fetched_at,
+        "sourceUpdatedAt": fetched_at,
+        "flowFetchedAt": flow_fetched_at,
+        "stations": [],
+        "maxPrices": max_prices,
+    }
+
+
+def _parse_be_day(raw: object, fetched_at: int | None = None) -> int | None:
+    if not isinstance(raw, str):
+        return None
+    m = re.fullmatch(r"(\d{1,2})([A-Za-z]{3})(\d{2,4})", raw.strip())
+    if not m:
+        return None
+    day = int(m.group(1))
+    month = _EN_MONTHS.get(m.group(2).upper())
+    if month is None:
+        return None
+    year_str = m.group(3)
+    tz = ZoneInfo("Europe/Brussels")
+    if len(year_str) == 2:
+        ref_year = (
+            datetime.fromtimestamp(fetched_at, tz=tz).year
+            if fetched_at is not None
+            else datetime.now(tz=tz).year
+        )
+        year = 2000 + int(year_str)
+        if year > ref_year + 1:
+            year = 1900 + int(year_str)
+    else:
+        year = int(year_str)
+    if year < 2000:
+        return None
+    try:
+        dt = datetime(year, month, day, tzinfo=tz)
+    except ValueError:
+        return None
+    return int(dt.timestamp())
+
+
+def parse_be_payload(payload: object, fetched_at: int) -> dict[str, object]:
+    if not isinstance(payload, dict):
+        raise ValueError("Belgium response must be a JSON object")
+    facts = payload.get("facts")
+    if not isinstance(facts, list):
+        raise ValueError("Belgium response missing facts list")
+    best: dict[str, tuple[int, float]] = {}
+    for row in facts:
+        if not isinstance(row, dict):
+            continue
+        product = re.sub(r"\s+", " ", str(row.get("Product") or "").strip().lower())
+        grade = BE_PRODUCT_GRADES.get(product)
+        if not grade:
+            continue
+        price = parse_decimal(row.get("Price incl. VAT"), "EUR")
+        if price is None:
+            continue
+        day_at = _parse_be_day(row.get("Day"), fetched_at=fetched_at)
+        if day_at is None or day_at > fetched_at:
+            continue
+        prev = best.get(grade)
+        if prev is None or day_at > prev[0] or (day_at == prev[0] and price > prev[1]):
+            best[grade] = (day_at, price)
+    max_prices = [
+        make_price(grade, best[grade][1], at=best[grade][0])
+        for grade in ("diesel", "petrol95", "e10", "petrol98", "lpg")
+        if grade in best
+    ]
+    return {
+        "country": "be",
+        "currency": "EUR",
+        "fetchedAt": fetched_at,
+        "sourceUpdatedAt": fetched_at,
+        "stations": [],
+        "maxPrices": max_prices,
+    }
+
+
+def fetch_be(fetched_at: int) -> dict[str, object]:
+    url = "https://bestat.statbel.fgov.be/bestat/api/views/665e2960-bf86-4d64-b4a8-90f2d30ea892/result/JSON"
+    _, raw = http_get(url)
+    return parse_be_payload(json.loads(decode_text(raw)), fetched_at)
+
+
 FETCHERS = {
     "fr": fetch_fr,
     "es": fetch_es,
@@ -1629,6 +1913,8 @@ FETCHERS = {
     "si": fetch_si,
     "hr": fetch_hr,
     "dk": fetch_dk,
+    "lu": fetch_lu,
+    "be": fetch_be,
 }
 
 
@@ -1645,7 +1931,9 @@ def write_country_gz(out_dir: Path, country: str, payload: dict[str, object]) ->
     sha = hashlib.sha256(gz_bytes).hexdigest()
     filename = f"{country}-{sha[:8]}.json.gz"
     (out_dir / filename).write_bytes(gz_bytes)
-    return {
+    stations_list = out_payload.get("stations") or []
+    max_prices_list = out_payload.get("maxPrices") or []
+    entry: dict[str, object] = {
         "country": country,
         "sourceName": meta["sourceName"],
         "sourceUrl": meta["sourceUrl"],
@@ -1654,11 +1942,14 @@ def write_country_gz(out_dir: Path, country: str, payload: dict[str, object]) ->
         "priceRhythmHours": meta["priceRhythmHours"],
         "fetchedAt": out_payload["fetchedAt"],
         "sourceUpdatedAt": out_payload["sourceUpdatedAt"],
-        "stationCount": len(out_payload["stations"]),  # type: ignore[arg-type]
+        "stationCount": len(stations_list),  # type: ignore[arg-type]
         "file": filename,
         "sha256": sha,
         "sizeBytes": len(gz_bytes),
     }
+    if max_prices_list:
+        entry["maxPriceCount"] = len(max_prices_list)  # type: ignore[arg-type]
+    return entry
 
 
 def _safe_country_filename(country: str, raw_file: object) -> str:
@@ -1703,16 +1994,25 @@ def build(
                 kwargs["stale_fallbacks"] = country_stale
             data = fetcher(now_epoch, **kwargs)
             stations = data.get("stations") or []
-            if not stations:
-                raise ValueError(f"{cc} returned 0 stations")
+            max_prices = data.get("maxPrices") or []
+            if not stations and not max_prices:
+                raise ValueError(f"{cc} returned 0 stations and 0 maxPrices")
             if prev_count > 0 and len(stations) < prev_count * MIN_STATION_KEEP_RATIO:
                 raise ValueError(
                     f"{cc} returned {len(stations)} stations (< 70% of previous {prev_count})"
                 )
+            prev_max_count = int(prev_entry.get("maxPriceCount") or 0) if prev_entry else 0
+            if prev_max_count > 0 and len(max_prices) < prev_max_count * MIN_STATION_KEEP_RATIO:
+                raise ValueError(
+                    f"{cc} returned {len(max_prices)} maxPrices (< 70% of previous {prev_max_count})"
+                )
             entry = write_country_gz(out_dir, cc, data)
             manifest_countries.append(entry)
             stale_fallbacks.extend(country_stale)
-            print(f"{cc}: {entry['stationCount']} stations -> {entry['sizeBytes']} B gz")
+            if max_prices and not stations:
+                print(f"{cc}: {len(max_prices)} maxPrices -> {entry['sizeBytes']} B gz")
+            else:
+                print(f"{cc}: {entry['stationCount']} stations -> {entry['sizeBytes']} B gz")
         except Exception as err:
             prev_file_name = _safe_country_filename(cc, prev_entry.get("file")) if prev_entry else f"{cc}.json.gz"
             prev_file = previous_dir / prev_file_name if previous_dir else None
@@ -1732,6 +2032,11 @@ def build(
                     for chain, ts in prev_chain_fetched.items():
                         if now_epoch - ts > MAX_STALE_FALLBACK_SECONDS:
                             stale_fallbacks.append(f"dk:{chain}")
+                elif cc == "lu":
+                    _, prev_flow_fetched = _load_prev_lu_state(previous_dir, prev_entry)
+                    for flow_name, ts in prev_flow_fetched.items():
+                        if now_epoch - ts > MAX_STALE_FALLBACK_SECONDS:
+                            stale_fallbacks.append(f"lu:{flow_name}")
             else:
                 print(f"warning: {cc}: fetch failed ({err}); no previous file", file=sys.stderr)
 

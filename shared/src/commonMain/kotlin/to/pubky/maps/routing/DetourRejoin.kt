@@ -16,9 +16,10 @@ internal const val DETOUR_REJOIN_METERS = 15_000.0
  * The point of [route] where a detour via each of [candidates] is measured to: [DETOUR_REJOIN_METERS]
  * past the farthest of them along the route ahead of [startAlong] (metres from the route's start,
  * the user's place on it). Null when the end of the current leg (the next stop, or the destination)
- * is nearer: then the detour is measured to that stop, as before. [currentLeg] is the leg guidance is
- * on (the count of stops reached): a stop reached by coming near it, before the line's leg end, is no
- * longer the one ahead; without it, the first leg end ahead on the line counts.
+ * is nearer (including when a leg ends at point 0), or when [currentLeg] or [Route.legs] does not
+ * name a valid leg end: then the detour is measured to that stop or destination directly. [currentLeg]
+ * is the leg guidance is on (the count of stops reached); when omitted on a multi-leg route, the
+ * first unpassed leg end on the line counts.
  */
 internal fun detourRejoinPoint(
     route: Route,
@@ -31,9 +32,20 @@ internal fun detourRejoinPoint(
     val along = cumulativeMeters(points)
     val legEnds = route.legs.map { it.endPointIndex }
     val legEndIndex =
-        currentLeg?.let { legEnds.getOrNull(it) }?.takeIf { it in 1..points.lastIndex }
-            ?: legEnds.firstOrNull { it in 1..points.lastIndex && along[it] > startAlong }
-            ?: points.lastIndex
+        if (currentLeg != null) {
+            legEnds.getOrNull(currentLeg)?.takeIf { it in 1..points.lastIndex } ?: return null
+        } else {
+            if (legEnds.any { it !in 0..points.lastIndex }) return null
+            if (legEnds.isEmpty()) {
+                points.lastIndex
+            } else {
+                val nextEnd =
+                    legEnds.firstOrNull { along[it] > startAlong || (along[it] == 0.0 && startAlong <= 0.0) }
+                        ?: return null
+                if (nextEnd == 0) return null
+                nextEnd
+            }
+        }
     val legEndAlong = along[legEndIndex]
     // Each candidate is put on the nearest piece of the line between the user and the leg's end,
     // within the corridor searched: a route that comes back past a place later is not taken there.

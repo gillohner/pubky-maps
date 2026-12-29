@@ -528,6 +528,7 @@ class PlacePageController(
             val kept = if (place.source == PlaceSource.Overture) keptDetailsOf(place) else null
             // Marked at once, so a dropped pin's page does not offer "Dropped pin" alone as its summary to a save.
             update(place) { it.copy(keptDetails = kept, loading = emptySet(), localityLoading = needsLocality(place)) }
+            if (kept != null) maybeLoadFuelPrices(place)
             if (place.source == PlaceSource.ChargerStatus) {
                 loadChargerStatus(place, card = null, keptFacts = null)
             }
@@ -692,12 +693,22 @@ class PlacePageController(
         val lookup = fuelPrices ?: return
         val current = _state.value?.takeIf { it.place.uri == place.uri } ?: return
         val point = place.point ?: current.card?.point ?: return
-        if (current.fuelPrices != null) return
+        // Re-evaluate country-wide legal max prices when OSM fuel:* tags later arrive from card or
+        // kept details, while keeping matched station-level prices untouched.
+        if (current.fuelPrices != null && !current.fuelPrices.isCountryMax) return
         val looksFuel =
             place.source == PlaceSource.FuelPrice ||
                 isFuelStation(place.category, current.card?.category, current.osmFacts)
         if (!looksFuel) return
-        val key = "${place.uri}|${current.card?.name ?: place.name}|${current.osmFacts?.get("brand")}|${point.lat},${point.lon}"
+        val facts = current.osmFacts ?: place.facts
+        val fuelTagSig =
+            to.pubky.maps.fuel
+                .fuelTagSignature(facts)
+        val addrCountry =
+            to.pubky.maps.fuel
+                .explicitFuelCountryCode(facts)
+                .orEmpty()
+        val key = "${place.uri}|${current.card?.name ?: place.name}|${facts["brand"]}|${point.lat},${point.lon}|$addrCountry|$fuelTagSig"
         if (fuelLookupKey == key) return
         fuelLookupKey = key
         fuelJob?.cancel()
@@ -705,12 +716,18 @@ class PlacePageController(
             place.copy(
                 name = current.card?.name ?: place.name,
                 point = point,
-                facts = current.osmFacts ?: place.facts,
+                facts = facts,
             )
         fuelJob =
             scope.launch {
-                val found = runCatching { lookup.lookupForPlace(queryPlace) }.getOrNull() ?: return@launch
-                update(place) { it.copy(fuelPrices = found) }
+                val found = runCatching { lookup.lookupForPlace(queryPlace) }.getOrElse { return@launch }
+                update(place) { state ->
+                    when {
+                        found != null -> state.copy(fuelPrices = found)
+                        state.fuelPrices?.isCountryMax == true -> state.copy(fuelPrices = null)
+                        else -> state
+                    }
+                }
             }
     }
 

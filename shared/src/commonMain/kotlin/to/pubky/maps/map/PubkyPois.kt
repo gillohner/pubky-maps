@@ -243,7 +243,7 @@ internal inline fun <S> resolveVectorSources(
  * has its type without the ancestors (the offline store keeps no type path), so only a type
  * [placeKindOf] lists itself gives it a kind; for the others the tile's kind is taken.
  */
-private fun MapPlace.kind(): PlaceKind? {
+internal fun MapPlace.kind(): PlaceKind? {
     val fromCategory =
         category?.let { placeKindOf(it.substringBefore('/'), it.substringAfter('/', "").ifEmpty { null }, photonType = null) }
     val fromType = placeKindOf(typePath.ifEmpty { listOfNotNull(type) })

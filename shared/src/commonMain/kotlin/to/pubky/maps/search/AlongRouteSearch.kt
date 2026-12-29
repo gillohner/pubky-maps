@@ -22,6 +22,7 @@ import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.fuel.OsmFuelCandidate
 import to.pubky.maps.fuel.availableFuelGrades
 import to.pubky.maps.fuel.cheapestEuroPriceForSort
+import to.pubky.maps.fuel.countryMaxPricesAt
 import to.pubky.maps.fuel.matchFuelStations
 import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
@@ -926,10 +927,24 @@ private fun attachCorridorFuelPrices(
             unmatchedRadiusMeters = MAX_CORRIDOR_RADIUS_METERS,
             includeUnmatched = true,
         )
+    val hasCountryMax = countries.values.any { it.maxPrices.isNotEmpty() }
     val enriched =
         rows.map { row ->
             val matched = matchResult.matchedByOsmKey[row.place.uri]
-            if (matched != null) row.copy(fuelPrices = matched) else row
+            if (matched != null) {
+                row.copy(fuelPrices = matched)
+            } else if (hasCountryMax && row.isFuelStation) {
+                countryMaxPricesAt(
+                    countries = countries,
+                    point = row.place.point,
+                    name = row.place.name,
+                    brand = row.place.facts["brand"],
+                    address = row.place.address,
+                    facts = row.place.facts,
+                )?.let { row.copy(fuelPrices = it) } ?: row
+            } else {
+                row
+            }
         }
     val unmatched =
         matchResult.unmatchedStations.map { prices ->

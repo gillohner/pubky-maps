@@ -1302,6 +1302,204 @@ class BuildFuelPricesTest(unittest.TestCase):
         finally:
             MOD.urllib.request.urlopen = orig_urlopen
 
+    def test_lu_sdmx_csv_parses_latest_observations_and_ignores_invalid_rows(self):
+        petrol_csv = "\n".join(
+            [
+                "DATAFLOW,MEASURE,UNIT_MEASURE,FREQ,MOTOR_ENERGY,TIME_PERIOD,OBS_VALUE,UNIT_MULT",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,SP95,2026-12-16,1.558,0",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,SP95,2026-12-22,1.583,0",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,SP98,2026-12-22,1.702,0",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,SP98,2026-12-29,0.001,0",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,UNKNOWN,2026-12-22,1.999,0",
+            ]
+        )
+        diesel_csv = "\n".join(
+            [
+                "DATAFLOW,MEASURE,UNIT_MEASURE,FREQ,MOTOR_ENERGY,TIME_PERIOD,OBS_VALUE,UNIT_MULT",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5302(1.0),PRIX,EUR_LI,I,DIE,2026-12-19,1.745,0",
+            ]
+        )
+        lpg_csv = "\n".join(
+            [
+                "DATAFLOW,MEASURE,UNIT_MEASURE,FREQ,MOTOR_ENERGY,TIME_PERIOD,OBS_VALUE,UNIT_MULT",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5305(1.0),PRIX,EUR_LI,I,LPG,2026-12-22,0.861,0",
+            ]
+        )
+        out = MOD.parse_lu_payloads(petrol_csv, diesel_csv, lpg_csv, fetched_at=1_798_568_941)
+        self.assertEqual("lu", out["country"])
+        self.assertEqual([], out["stations"])
+        by_grade = {p["grade"]: p for p in out["maxPrices"]}
+        self.assertEqual(1.745, by_grade["diesel"]["price"])
+        self.assertEqual(1.583, by_grade["petrol95"]["price"])
+        self.assertEqual(1.702, by_grade["petrol98"]["price"])
+        self.assertEqual(0.861, by_grade["lpg"]["price"])
+        self.assertEqual(1_797_894_000, by_grade["petrol95"]["at"])
+
+    def test_be_json_parses_road_pumps_and_ignores_heating_bulk_and_b10(self):
+        payload = {
+            "facts": [
+                {"Product": "Euro Super 95 E5 (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.8150000000000064},
+                {"Product": "Euro Super 95 E10 (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.8080000000000065},
+                {"Product": "Super Plus 98 E5 (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.8880000000000066},
+                {"Product": "Super Plus 98 E10 (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.8850000000000067},
+                {"Product": "Road Diesel B7 (€/L)", "Day": "30DEC26", "Price incl. VAT": 2.0930000000000075},
+                {"Product": "Road Diesel B10 (€/L)", "Day": "30DEC26", "Price incl. VAT": 2.090},
+                {"Product": "Autogas LPG (at the pump) (€/L)", "Day": "30DEC26", "Price incl. VAT": 0.956},
+                {"Product": "Autogas LPG (<2000L) (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.020},
+                {"Product": "Heating gasoil (H0/H7) (at the pump) (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.322},
+                {"Product": "Road Diesel B7 (€/L)", "Day": "29DEC26", "Price incl. VAT": 9.999},
+                {"Product": "Road Diesel B7 (€/L)", "Day": "31DEC26", "Price incl. VAT": True},
+            ]
+        }
+        out = MOD.parse_be_payload(payload, fetched_at=1_798_585_500)
+        self.assertEqual("be", out["country"])
+        self.assertEqual([], out["stations"])
+        by_grade = {p["grade"]: p for p in out["maxPrices"]}
+        self.assertEqual(5, len(by_grade))
+        self.assertEqual(2.093, by_grade["diesel"]["price"])
+        self.assertEqual(1.815, by_grade["petrol95"]["price"])
+        self.assertEqual(1.808, by_grade["e10"]["price"])
+        self.assertEqual(1.888, by_grade["petrol98"]["price"])
+        self.assertEqual(0.956, by_grade["lpg"]["price"])
+        self.assertEqual(1_798_585_200, by_grade["diesel"]["at"])
+
+    def test_be_drops_future_days_and_1990s_two_digit_years(self):
+        # 2026-12-29 19:29:01 CET (1798568941): 30DEC26 starts tomorrow (1798585200) and must not win yet.
+        fetched_at = 1_798_568_941
+        payload = {
+            "facts": [
+                {"Product": "Road Diesel B7 (€/L)", "Day": "29DEC26", "Price incl. VAT": 1.999},
+                {"Product": "Road Diesel B7 (€/L)", "Day": "30DEC26", "Price incl. VAT": 2.093},
+                {"Product": "Euro Super 95 E5 (€/L)", "Day": "15MAY98", "Price incl. VAT": 0.912},
+                {"Product": "Euro Super 95 E10 (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.808},
+            ]
+        }
+        out = MOD.parse_be_payload(payload, fetched_at=fetched_at)
+        by_grade = {p["grade"]: p for p in out["maxPrices"]}
+        self.assertEqual(["diesel"], list(by_grade.keys()))
+        self.assertEqual(1.999, by_grade["diesel"]["price"])
+
+    def test_lu_skips_future_periods_non_prix_measure_and_fetches_multiple_observations(self):
+        fetched_at = 1_798_568_941  # 2026-12-29 19:29:01 CET
+        petrol_csv = "\n".join(
+            [
+                "DATAFLOW,MEASURE,UNIT_MEASURE,FREQ,MOTOR_ENERGY,TIME_PERIOD,OBS_VALUE,UNIT_MULT",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,SP95,2026-12-29,1.583,0",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,SP95,2026-12-30,1.699,0",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),HTVA,EUR_LI,I,SP98,2026-12-29,1.400,0",
+                "LU1:DSD_PRIX_ESSENCE@DF_E5301(1.0),PRIX,EUR_LI,I,SP98,2026-12-22,1.702,0",
+            ]
+        )
+        diesel_csv = "MOTOR_ENERGY,MEASURE,TIME_PERIOD,OBS_VALUE\nDIE,PRIX,2026-12-29,1.745\n"
+        lpg_csv = "MOTOR_ENERGY,MEASURE,TIME_PERIOD,OBS_VALUE\nLPG,PRIX,2026-12-29,0.861\n"
+        out = MOD.parse_lu_payloads(petrol_csv, diesel_csv, lpg_csv, fetched_at=fetched_at)
+        by_grade = {p["grade"]: p for p in out["maxPrices"]}
+        self.assertEqual(1.583, by_grade["petrol95"]["price"])
+        self.assertEqual(1.702, by_grade["petrol98"]["price"])
+
+        seen_urls = []
+        orig_get = MOD.http_get
+
+        def fake_get(url, **kwargs):
+            seen_urls.append(url)
+            if "DF_E5301" in url:
+                return {}, petrol_csv.encode("utf-8")
+            if "DF_E5302" in url:
+                return {}, diesel_csv.encode("utf-8")
+            if "DF_E5305" in url:
+                return {}, lpg_csv.encode("utf-8")
+            raise AssertionError(f"unexpected url: {url}")
+
+        MOD.http_get = fake_get
+        try:
+            MOD.fetch_lu(fetched_at=fetched_at)
+        finally:
+            MOD.http_get = orig_get
+        self.assertEqual(3, len(seen_urls))
+        for url in seen_urls:
+            self.assertNotIn("lastNObservations=1", url)
+            self.assertIn("lastNObservations=5", url)
+
+    def test_lu_partial_flow_fallback_and_max_price_drop_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prev = root / "prev"
+            out_2d = root / "out_2d"
+            out_4d = root / "out_4d"
+            out_drop = root / "out_drop"
+            stale_2d = root / "stale_2d.txt"
+            stale_4d = root / "stale_4d.txt"
+            t0 = 1_798_585_500
+
+            petrol_ok = (
+                "MOTOR_ENERGY,TIME_PERIOD,OBS_VALUE\n"
+                "SP95,2026-12-22,1.583\n"
+                "SP98,2026-12-22,1.702\n"
+            ).encode("utf-8")
+            diesel_ok = "MOTOR_ENERGY,TIME_PERIOD,OBS_VALUE\nDIE,2026-12-19,1.745\n".encode("utf-8")
+            lpg_ok = "MOTOR_ENERGY,TIME_PERIOD,OBS_VALUE\nLPG,2026-12-22,0.861\n".encode("utf-8")
+            lpg_fails = False
+            drop_to_one = False
+
+            orig_get = MOD.http_get
+
+            def fake_get(url, **kwargs):
+                if "DF_E5301" in url:
+                    if drop_to_one:
+                        return {}, b"MOTOR_ENERGY,TIME_PERIOD,OBS_VALUE\nSP95,2026-12-22,1.583\n"
+                    return {}, petrol_ok
+                if "DF_E5302" in url:
+                    if drop_to_one:
+                        raise OSError("down")
+                    return {}, diesel_ok
+                if "DF_E5305" in url:
+                    if lpg_fails or drop_to_one:
+                        raise OSError("lpg down")
+                    return {}, lpg_ok
+                raise AssertionError(f"unexpected url: {url}")
+
+            MOD.http_get = fake_get
+            try:
+                m0 = MOD.build(["lu"], prev, None, now_epoch=t0)
+                self.assertEqual(4, m0["countries"][0]["maxPriceCount"])
+
+                lpg_fails = True
+                t2 = t0 + 2 * 86400
+                m2 = MOD.build(["lu"], out_2d, prev, now_epoch=t2, stale_file=stale_2d)
+                self.assertEqual("", stale_2d.read_text(encoding="utf-8").strip())
+                lu2 = json.loads(gzip.decompress((out_2d / m2["countries"][0]["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual(4, len(lu2["maxPrices"]))
+                self.assertEqual({"petrol": t2, "diesel": t2, "lpg": t0}, lu2["flowFetchedAt"])
+
+                t4 = t0 + 4 * 86400
+                MOD.build(["lu"], out_4d, prev, now_epoch=t4, stale_file=stale_4d)
+                self.assertEqual("lu:lpg", stale_4d.read_text(encoding="utf-8").strip())
+
+                # Dropping BE from 5 maxPrices to 2 (< 70%) triggers fallback to the 5-price previous file.
+                be_drop = False
+
+                def fake_be_get(url, **kwargs):
+                    facts = [
+                        {"Product": "Euro Super 95 E5 (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.815},
+                        {"Product": "Road Diesel B7 (€/L)", "Day": "30DEC26", "Price incl. VAT": 2.093},
+                    ]
+                    if not be_drop:
+                        facts.extend([
+                            {"Product": "Euro Super 95 E10 (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.808},
+                            {"Product": "Super Plus 98 E5 (€/L)", "Day": "30DEC26", "Price incl. VAT": 1.888},
+                            {"Product": "Autogas LPG (at the pump) (€/L)", "Day": "30DEC26", "Price incl. VAT": 0.956},
+                        ])
+                    return {}, json.dumps({"facts": facts}).encode("utf-8")
+
+                MOD.http_get = fake_be_get
+                m_be0 = MOD.build(["be"], prev, None, now_epoch=t0)
+                self.assertEqual(5, m_be0["countries"][0]["maxPriceCount"])
+                be_drop = True
+                m_drop = MOD.build(["be"], out_drop, prev, now_epoch=t0 + 3600)
+                self.assertEqual(5, m_drop["countries"][0]["maxPriceCount"])
+            finally:
+                MOD.http_get = orig_get
+
 
 if __name__ == "__main__":
     unittest.main()

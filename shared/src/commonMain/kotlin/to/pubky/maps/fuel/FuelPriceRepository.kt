@@ -60,7 +60,7 @@ sealed interface FuelFileFetch {
 
 /** Lookup surface used by Search, AlongRouteSearch, and PlacePageController. */
 interface FuelPriceLookup {
-    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`) touching [area]. */
+    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`) touching [area]. */
     suspend fun countriesForArea(area: SearchArea): List<String>
 
     /** Supported country codes touching [points]. */
@@ -339,7 +339,8 @@ class FuelPriceRepository(
                 }
             }
         return samplePoints
-            .mapNotNull { CountryLanguages.countryCodeOf(it)?.lowercase() }
+            .flatMap { CountryLanguages.nearbyCountryCodesIfLoaded(it, COUNTRY_MAX_BORDER_MARGIN_METERS) }
+            .map { it.lowercase() }
             .filter { it in SUPPORTED_FUEL_COUNTRIES }
             .distinct()
     }
@@ -355,7 +356,8 @@ class FuelPriceRepository(
                 points.filterIndexed { idx, _ -> idx == 0 || idx == points.lastIndex || idx % step == 0 }
             }
         return sampled
-            .mapNotNull { CountryLanguages.countryCodeOf(it)?.lowercase() }
+            .flatMap { CountryLanguages.nearbyCountryCodesIfLoaded(it, COUNTRY_MAX_BORDER_MARGIN_METERS) }
+            .map { it.lowercase() }
             .filter { it in SUPPORTED_FUEL_COUNTRIES }
             .distinct()
     }
@@ -378,18 +380,73 @@ class FuelPriceRepository(
     override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? {
         val point = place.point ?: return null
         val parsedDirect = parseFuelStationUri(place.uri)
-        val country =
-            parsedDirect?.first
-                ?: run {
-                    withContext(io) { CountryLanguages.ensureLoaded(io) }
-                    CountryLanguages.countryCodeOf(point)?.lowercase()?.takeIf { it in SUPPORTED_FUEL_COUNTRIES }
-                }
-                ?: return null
-        val loaded = loadCountries(listOf(country)).countries[country] ?: return null
         if (parsedDirect != null) {
+            val cc = parsedDirect.first
+            val loaded = loadCountries(listOf(cc)).countries[cc] ?: return null
             val directStation = loaded.stations.firstOrNull { it.id == parsedDirect.second } ?: return null
             return FuelStationPrices(directStation, loaded.meta)
         }
+        withContext(io) { CountryLanguages.ensureLoaded(io) }
+        val explicitCc = explicitFuelCountryCode(place.facts)
+        if (explicitCc != null) {
+            if (explicitCc !in SUPPORTED_FUEL_COUNTRIES) return null
+            val loaded = loadCountries(listOf(explicitCc)).countries[explicitCc] ?: return null
+            matchStationInCountry(place, point, loaded)?.let { return it }
+            if (loaded.maxPrices.isNotEmpty()) {
+                return countryMaxPricesForStation(
+                    loaded = loaded,
+                    point = point,
+                    name = place.name,
+                    brand = place.facts["brand"],
+                    address = place.address,
+                    facts = place.facts,
+                )
+            }
+            return null
+        }
+        val polyCc = CountryLanguages.countryCodeOf(point)?.lowercase()
+        val polyLoaded =
+            polyCc?.takeIf { it in SUPPORTED_FUEL_COUNTRIES }?.let { cc ->
+                loadCountries(listOf(cc)).countries[cc]
+            }
+        if (polyLoaded != null) {
+            matchStationInCountry(place, point, polyLoaded)?.let { return it }
+        }
+        val nearbySupported =
+            CountryLanguages
+                .nearbyCountryCodesIfLoaded(point, COUNTRY_MAX_BORDER_MARGIN_METERS)
+                .map { it.lowercase() }
+                .filter { it in SUPPORTED_FUEL_COUNTRIES && it != polyCc }
+        if (nearbySupported.isNotEmpty()) {
+            val nearbyLoaded = loadCountries(nearbySupported).countries
+            for (cc in nearbySupported) {
+                val loaded = nearbyLoaded[cc] ?: continue
+                matchStationInCountry(place, point, loaded)?.let { return it }
+            }
+        }
+        if (polyCc != null &&
+            polyLoaded != null &&
+            polyLoaded.maxPrices.isNotEmpty() &&
+            !CountryLanguages.isNearAnotherCountryIfLoaded(point, polyCc, COUNTRY_MAX_BORDER_MARGIN_METERS)
+        ) {
+            return countryMaxPricesForStation(
+                loaded = polyLoaded,
+                point = point,
+                name = place.name,
+                brand = place.facts["brand"],
+                address = place.address,
+                facts = place.facts,
+            )
+        }
+        return null
+    }
+
+    private suspend fun matchStationInCountry(
+        place: PlaceRef,
+        point: GeoPoint,
+        loaded: LoadedFuelCountry,
+    ): FuelStationPrices? {
+        if (loaded.stations.isEmpty()) return null
         val nearby = runCatching { nearbyOsmFuelStations(point) }.getOrDefault(emptyList())
         return matchSingleFuelStation(
             point = point,
@@ -562,8 +619,8 @@ class FuelPriceRepository(
         try {
             withContext(io) {
                 val rawJson = gunzip(gzBytes, MAX_COUNTRY_UNCOMPRESSED_BYTES).decodeToString()
-                val stations = parseFuelCountryJson(rawJson, expectedCountry = country)
-                LoadedFuelCountry(meta, stations, FuelStationGrid.build(stations))
+                val parsed = parseFuelCountryBundle(rawJson, expectedCountry = country)
+                LoadedFuelCountry(meta, parsed.stations, FuelStationGrid.build(parsed.stations), parsed.maxPrices)
             }
         } catch (e: CancellationException) {
             throw e

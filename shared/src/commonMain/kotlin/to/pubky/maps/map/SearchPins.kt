@@ -128,15 +128,16 @@ internal data class SearchFuelPin(
 fun cappedSearchPinFontScale(fontScale: Float): Float = if (fontScale.isFinite()) fontScale.coerceIn(1f, PIN_MAX_FONT_SCALE) else 1f
 
 /**
- * Picks the fresh fuel price entry to display on a search pin for [preferredGrade], returning null
- * when [prices] lacks that grade or the feed/entry is older than its source's reporting rhythm.
+ * Picks the fresh station-level fuel price entry to display on a search pin for [preferredGrade],
+ * returning null when [prices] is a country-wide legal maximum, lacks that grade, or the
+ * feed/entry is older than its source's reporting rhythm.
  */
 internal fun fuelPinEntry(
     prices: FuelStationPrices?,
     preferredGrade: FuelGrade?,
     nowEpochSec: Long,
 ): FuelPriceEntry? {
-    if (prices == null || preferredGrade == null) return null
+    if (prices == null || prices.isCountryMax || preferredGrade == null) return null
     val entry = prices.bestPriceFor(preferredGrade) ?: return null
     if (entry.isOld(prices.meta, nowEpochSec)) return null
     return entry

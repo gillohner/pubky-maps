@@ -1348,9 +1348,21 @@ class DirectionsController(
         val route = (current.status as? RouteStatus.Found)?.route
         val rejoin =
             route?.takeIf { it.points.size >= 2 }?.let {
-                val startAlong = (current.progress ?: routeProgress(it, origin)).along
-                val currentLeg = if (current.guiding && it.legs.size == current.stops.size + 1) current.reachedStops else null
-                detourRejoinPoint(it, startAlong, candidates, currentLeg)
+                val legsMatchStops =
+                    it.legs.size == current.stops.size + 1 ||
+                        (current.stops.isEmpty() && it.legs.isEmpty())
+                if (!legsMatchStops) {
+                    null
+                } else {
+                    val startAlong = (current.progress ?: routeProgress(it, origin)).along
+                    val currentLeg =
+                        if (it.legs.isNotEmpty()) {
+                            if (current.guiding) current.reachedStops else 0
+                        } else {
+                            null
+                        }
+                    detourRejoinPoint(it, startAlong, candidates, currentLeg)
+                }
             }
         val nextTarget = rejoin ?: current.stopsAhead.firstOrNull()?.point ?: current.place
         return routing.computeDetourSeconds(origin, nextTarget, candidates, current.mode)

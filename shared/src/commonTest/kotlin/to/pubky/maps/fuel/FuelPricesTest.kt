@@ -3381,4 +3381,692 @@ class FuelPricesTest {
         assertNull(rankFor("fuel", "fuel:hydrogen", fuelCat).activeFuelGrade)
         assertNull(rankFor("fuel", "fuel:octane_91", fuelCat).activeFuelGrade)
     }
+
+    @Test
+    fun countryMaxPricesParseFilterFormatSearchRouteAndReevaluateOnCardArrival() =
+        runTest {
+            registerTestSearchAssets()
+            to.pubky.maps.search.CountryLanguages
+                .clearLoadedForTest()
+            to.pubky.maps.search.CountryLanguages
+                .ensureLoaded(StandardTestDispatcher(testScheduler))
+            val now = 1_798_568_941L
+            val luMeta =
+                FuelCountryMeta(
+                    country = "lu",
+                    sourceName = "STATEC Prix maxima des carburants",
+                    sourceUrl = "https://data.public.lu/fr/datasets/economie-totale-et-prix-prix-prix-de-lenergie/",
+                    rhythmHours = 24,
+                    priceRhythmHours = 720,
+                    fetchedAt = now,
+                    sourceUpdatedAt = now,
+                    stationCount = 0,
+                    file = "lu-11223344.json.gz",
+                )
+            val bundleJson =
+                """
+                {
+                  "country": "lu",
+                  "currency": "EUR",
+                  "fetchedAt": $now,
+                  "sourceUpdatedAt": $now,
+                  "stations": [],
+                  "maxPrices": [
+                    {"grade": "diesel", "price": 1.745, "at": ${now - 86_400L}},
+                    {"grade": "petrol95", "price": 1.583, "at": ${now - 86_400L}},
+                    {"grade": "petrol98", "price": 1.702, "at": ${now - 86_400L}},
+                    {"grade": "lpg", "price": 0.861, "at": ${now - 86_400L}},
+                    {"grade": "cng", "price": 0.001, "at": ${now - 86_400L}}
+                  ]
+                }
+                """.trimIndent()
+            val parsed = parseFuelCountryBundle(bundleJson, expectedCountry = "lu")
+            assertTrue(parsed.stations.isEmpty())
+            assertEquals(
+                listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.Petrol98, FuelGrade.Lpg),
+                parsed.maxPrices.map { it.grade },
+            )
+            val loadedLu = LoadedFuelCountry(luMeta, parsed.stations, FuelStationGrid.build(parsed.stations), parsed.maxPrices)
+            val luxPoint = GeoPoint(49.6116, 6.1319)
+
+            // No fuel:* tags -> shows all country max grades.
+            val untagged = countryMaxPricesForStation(loadedLu, luxPoint, name = "Aral", facts = mapOf("amenity" to "fuel"))!!
+            assertTrue(untagged.isCountryMax)
+            assertEquals(4, untagged.station.prices.size)
+            assertEquals("At most: Diesel €1.745 · Petrol 95 €1.583", fuelSummaryText(untagged, null, now))
+
+            // Explicit fuel:e10=yes matches Petrol95 when LU has no separate E10 entry; fuel:lpg=no hides LPG.
+            val e10Only =
+                countryMaxPricesForStation(
+                    loadedLu,
+                    luxPoint,
+                    facts = mapOf("amenity" to "fuel", "fuel:diesel" to "yes", "fuel:e10" to "yes", "fuel:lpg" to "no"),
+                )!!
+            assertEquals(listOf(FuelGrade.Diesel, FuelGrade.Petrol95), e10Only.station.prices.map { it.grade })
+
+            // Hydrogen-only station with no matching legal max grade gets no max price.
+            assertNull(countryMaxPricesForStation(loadedLu, luxPoint, facts = mapOf("amenity" to "fuel", "fuel:hydrogen" to "yes")))
+
+            // SearchController attaches country max prices without adding unmatched standalone stations.
+            val luLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea): List<String> = listOf("lu")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = listOf("lu")
+
+                    override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer =
+                        FuelCountriesAnswer(if ("lu" in countries) mapOf("lu" to loadedLu) else emptyMap())
+
+                    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? =
+                        countryMaxPricesForStation(
+                            loadedLu,
+                            place.point ?: return null,
+                            place.name,
+                            place.facts["brand"],
+                            place.address,
+                            place.facts,
+                        )
+                }
+            val osmFuel =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 4001),
+                    name = "Esso Kirchberg",
+                    point = luxPoint,
+                    key = "amenity",
+                    value = "fuel",
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel"),
+                )
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val searchController =
+                SearchController(
+                    search =
+                        object : PlaceSearch {
+                            override suspend fun photon(
+                                query: String,
+                                area: SearchArea,
+                                within: GeoBox?,
+                            ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Answered(emptyList(), "https://photon.example")
+
+                            override suspend fun overpassCategory(
+                                category: SearchCategory,
+                                area: SearchArea,
+                            ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(listOf(osmFuel), "https://overpass.example")
+
+                            override suspend fun pinakes(
+                                query: String,
+                                area: SearchArea,
+                                viewer: String?,
+                                within: GeoBox?,
+                                filters: SearchFilters,
+                            ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(), "https://pinakes.example")
+                        },
+                    recents = InMemoryRecentSearchStore(),
+                    fuelPrices = luLookup,
+                    scope = this,
+                    io = dispatcher,
+                )
+            val luxArea = SearchArea(centre = luxPoint, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(6.10, 49.59, 6.16, 49.63))
+            searchController.searchKind(
+                to.pubky.maps.search
+                    .SearchGridKind("Petrol stations"),
+                luxArea,
+            )
+            advanceUntilIdle()
+            val results = searchController.state.value.listed
+            assertEquals(1, results.size)
+            assertTrue(results[0].fuelPrices?.isCountryMax == true)
+            assertEquals("At most: Diesel €1.745 · Petrol 95 €1.583", fuelSummaryText(results[0].fuelPrices!!, null, now))
+
+            val alongOsmFuel = osmFuel.copy(point = GeoPoint(49.6158, 6.1360))
+            val alongPlaceSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<to.pubky.maps.search.CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(alongOsmFuel), "https://overpass.example")
+                }
+            val luxEnd = GeoPoint(49.6200, 6.1400)
+            val luxRoute =
+                Route(
+                    points = listOf(luxPoint, luxEnd),
+                    meters = 1_200.0,
+                    seconds = 120.0,
+                    steps = emptyList(),
+                )
+            val luxDirs =
+                Directions(
+                    placeUri = "osm:node/4001",
+                    place = luxEnd,
+                    mode = TravelMode.Car,
+                    position = luxPoint,
+                    status = RouteStatus.Found(luxRoute, "https://valhalla.example"),
+                )
+            val alongController =
+                AlongRouteController(
+                    sources = AlongRouteSearch(alongPlaceSearch, fuelPrices = luLookup, io = dispatcher),
+                    detourSeconds = { pts -> pts.map { 60.0 } },
+                    scope = this,
+                )
+            alongController.pickTile(AlongRouteTile.Fuel, luxDirs)
+            advanceUntilIdle()
+            val alongHits = alongController.state.value.results
+            assertEquals(1, alongHits.size)
+            assertTrue(alongHits[0].fuelPrices?.isCountryMax == true)
+
+            // PlacePageController loads all max prices before card arrival and re-filters once card brings fuel:* tags.
+            val osmPlace =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/4001",
+                    name = "Esso Kirchberg",
+                    point = luxPoint,
+                    osm = OsmId(OsmType.Node, 4001),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                )
+            val cardWithFuelTags =
+                PlaceCardInfo(
+                    id = "c-lu-1",
+                    uri = "https://www.openstreetmap.org/node/4001",
+                    name = "Esso Kirchberg",
+                    type = "GasStation",
+                    category = "amenity/fuel",
+                    address = "Luxembourg",
+                    lat = luxPoint.lat,
+                    lon = luxPoint.lon,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = emptyList(),
+                    refs = emptyList(),
+                    collections = 0,
+                    facts = mapOf("amenity" to "fuel", "fuel:diesel" to "yes", "fuel:lpg" to "no"),
+                )
+            val placeController =
+                PlacePageController(
+                    data =
+                        object : PlaceData {
+                            override suspend fun card(uris: List<String>) =
+                                SourceAnswer.Answered(cardWithFuelTags, "https://pinakes.example")
+
+                            override suspend fun cards(uris: List<String>) =
+                                SourceAnswer.Answered(emptyList<PlaceCardInfo>(), "https://pinakes.example")
+
+                            override suspend fun resolve(uri: String) = SourceAnswer.Answered(null, "https://pinakes.example")
+
+                            override suspend fun placesIn(
+                                bbox: GeoBox,
+                                cursor: String?,
+                            ) = SourceAnswer.Answered(MapPlacesPage(emptyList(), null), "https://pinakes.example")
+
+                            override suspend fun views(
+                                uris: List<String>,
+                                viewer: String?,
+                            ) = SourceAnswer.Answered(emptyList<ResourceView>(), "https://nexus.example")
+
+                            override suspend fun posts(
+                                resourceId: String,
+                                embeds: Boolean,
+                                skip: Int,
+                                limit: Int,
+                            ) = SourceAnswer.Answered(emptyList<PlacePost>(), "https://nexus.example")
+
+                            override suspend fun people(
+                                ids: List<String>,
+                                viewer: String?,
+                            ) = SourceAnswer.Answered(emptyList<PlacePerson>(), "https://nexus.example")
+                        },
+                    cache = null,
+                    viewer = { null },
+                    fuelPrices = luLookup,
+                    scope = this,
+                    io = dispatcher,
+                )
+            placeController.open(osmPlace)
+            advanceUntilIdle()
+            val pageFuel = placeController.state.value?.fuelPrices
+            assertTrue(pageFuel?.isCountryMax == true)
+            assertEquals(listOf(FuelGrade.Diesel), pageFuel?.orderedPrices()?.map { it.grade })
+
+            // An isolated fuel:e10=no in LU must not hide Petrol 95 unless 95/E5 itself is marked no.
+            val luLoaded =
+                LoadedFuelCountry(
+                    meta = luMeta,
+                    stations = emptyList(),
+                    maxPrices =
+                        listOf(
+                            FuelPriceEntry(FuelGrade.Diesel, 1.745, updatedAtEpochSec = 1_798_568_941L),
+                            FuelPriceEntry(FuelGrade.Petrol95, 1.583, updatedAtEpochSec = 1_798_568_941L),
+                            FuelPriceEntry(FuelGrade.Lpg, 0.861, updatedAtEpochSec = 1_798_568_941L),
+                        ),
+                )
+            val onlyE10No =
+                countryMaxPricesForStation(
+                    loaded = luLoaded,
+                    point = luxPoint,
+                    facts = mapOf("amenity" to "fuel", "fuel:e10" to "no"),
+                )
+            assertEquals(
+                listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.Lpg),
+                onlyE10No?.orderedPrices()?.map { it.grade },
+            )
+            assertEquals(
+                "fuel:diesel=yes,fuel:octane_95=no",
+                fuelTagSignature(
+                    mapOf(
+                        "amenity" to "fuel",
+                        "FUEL:Octane_95" to " NO ",
+                        "fuel:diesel" to "yes",
+                    ),
+                ),
+            )
+
+            // When late card facts exclude all legal-max grades (e.g. hydrogen only), stale maxPrices clear.
+            val cardGate = CompletableDeferred<PlaceCardInfo>()
+            val hydrogenController =
+                PlacePageController(
+                    data =
+                        object : PlaceData {
+                            override suspend fun card(uris: List<String>) =
+                                SourceAnswer.Answered(cardGate.await(), "https://pinakes.example")
+
+                            override suspend fun cards(uris: List<String>) =
+                                SourceAnswer.Answered(emptyList<PlaceCardInfo>(), "https://pinakes.example")
+
+                            override suspend fun resolve(uri: String) = SourceAnswer.Answered(null, "https://pinakes.example")
+
+                            override suspend fun placesIn(
+                                bbox: GeoBox,
+                                cursor: String?,
+                            ) = SourceAnswer.Answered(MapPlacesPage(emptyList(), null), "https://pinakes.example")
+
+                            override suspend fun views(
+                                uris: List<String>,
+                                viewer: String?,
+                            ) = SourceAnswer.Answered(emptyList<ResourceView>(), "https://nexus.example")
+
+                            override suspend fun posts(
+                                resourceId: String,
+                                embeds: Boolean,
+                                skip: Int,
+                                limit: Int,
+                            ) = SourceAnswer.Answered(emptyList<PlacePost>(), "https://nexus.example")
+
+                            override suspend fun people(
+                                ids: List<String>,
+                                viewer: String?,
+                            ) = SourceAnswer.Answered(emptyList<PlacePerson>(), "https://nexus.example")
+                        },
+                    cache = null,
+                    viewer = { null },
+                    fuelPrices = luLookup,
+                    scope = this,
+                    io = dispatcher,
+                )
+            hydrogenController.open(osmPlace)
+            advanceUntilIdle()
+            assertTrue(
+                hydrogenController.state.value
+                    ?.fuelPrices
+                    ?.isCountryMax == true,
+            )
+            cardGate.complete(cardWithFuelTags.copy(facts = mapOf("amenity" to "fuel", "fuel:hydrogen" to "yes")))
+            advanceUntilIdle()
+            assertNull(hydrogenController.state.value?.fuelPrices)
+        }
+
+    @Test
+    fun countryMaxPricesNeverSortAgainstRealPricesOrEnableCheapestChipAlone() =
+        runTest {
+            registerTestSearchAssets()
+            to.pubky.maps.search.CountryLanguages
+                .clearLoadedForTest()
+            to.pubky.maps.search.CountryLanguages
+                .ensureLoaded(StandardTestDispatcher(testScheduler))
+            val now = 1_798_568_941L
+            val luxPoint = GeoPoint(49.6116, 6.1319)
+            val frPoint = GeoPoint(49.3580, 6.1680) // Thionville, FR (>10 km from LU border)
+            val luMeta =
+                FuelCountryMeta(
+                    country = "lu",
+                    sourceName = "STATEC Prix maxima des carburants",
+                    sourceUrl = "https://data.public.lu/fr/datasets/economie-totale-et-prix-prix-prix-de-lenergie/",
+                    rhythmHours = 24,
+                    priceRhythmHours = 720,
+                    fetchedAt = now,
+                    sourceUpdatedAt = now,
+                    stationCount = 0,
+                    file = "lu-11223344.json.gz",
+                )
+            val luPrices =
+                FuelStationPrices(
+                    FuelStation(
+                        id = "max:lu",
+                        country = "lu",
+                        lat = luxPoint.lat,
+                        lon = luxPoint.lon,
+                        prices =
+                            listOf(
+                                FuelPriceEntry(FuelGrade.Diesel, 1.650, updatedAtEpochSec = now),
+                                FuelPriceEntry(FuelGrade.Petrol95, 1.550, updatedAtEpochSec = now),
+                            ),
+                    ),
+                    luMeta,
+                    isCountryMax = true,
+                )
+            val frPrices =
+                FuelStationPrices(
+                    FuelStation(
+                        id = "fr-1",
+                        country = "fr",
+                        lat = frPoint.lat,
+                        lon = frPoint.lon,
+                        brand = "TotalEnergies",
+                        prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.790, updatedAtEpochSec = now)),
+                    ),
+                    frMeta,
+                    isCountryMax = false,
+                )
+
+            assertEquals(Double.POSITIVE_INFINITY, luPrices.cheapestEuroPriceForSort(FuelGrade.Diesel))
+            assertEquals(1.790, frPrices.cheapestEuroPriceForSort(FuelGrade.Diesel))
+            assertTrue(availableFuelGrades(listOf(luPrices)).isEmpty())
+            assertEquals(listOf(FuelGrade.Diesel), availableFuelGrades(listOf(luPrices, frPrices)))
+
+            // Cross-border search with Cheapest enabled: real French price sorts ahead of LU legal max.
+            val loadedLu = LoadedFuelCountry(luMeta, emptyList(), maxPrices = luPrices.station.prices)
+            val loadedFr = LoadedFuelCountry(frMeta, listOf(frPrices.station))
+            val crossLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea): List<String> = listOf("lu", "fr")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = listOf("lu", "fr")
+
+                    override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer =
+                        FuelCountriesAnswer(
+                            buildMap {
+                                if ("lu" in countries) put("lu", loadedLu)
+                                if ("fr" in countries) put("fr", loadedFr)
+                            },
+                        )
+
+                    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+                }
+            val luStation =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 4101),
+                    name = "Aral Luxembourg",
+                    point = luxPoint,
+                    key = "amenity",
+                    value = "fuel",
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "addr:country" to "LU"),
+                )
+            val frStation =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 4102),
+                    name = "TotalEnergies Thionville",
+                    point = frPoint,
+                    key = "amenity",
+                    value = "fuel",
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "TotalEnergies", "addr:country" to "FR"),
+                )
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val crossArea =
+                SearchArea(
+                    centre = GeoPoint(49.48, 6.14),
+                    zoom = 11.0,
+                    halfDiagonalMeters = 20_000.0,
+                    view = GeoBox(6.00, 49.30, 6.30, 49.65),
+                )
+            val crossController =
+                SearchController(
+                    search =
+                        object : PlaceSearch {
+                            override suspend fun photon(
+                                query: String,
+                                area: SearchArea,
+                                within: GeoBox?,
+                            ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Answered(emptyList(), "https://photon.example")
+
+                            override suspend fun overpassCategory(
+                                category: SearchCategory,
+                                area: SearchArea,
+                            ): SourceAnswer<List<OfflinePlace>> =
+                                SourceAnswer.Answered(
+                                    if (area.centre.lat < 49.55) listOf(luStation, frStation) else listOf(luStation),
+                                    "https://overpass.example",
+                                )
+
+                            override suspend fun pinakes(
+                                query: String,
+                                area: SearchArea,
+                                viewer: String?,
+                                within: GeoBox?,
+                                filters: SearchFilters,
+                            ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(), "https://pinakes.example")
+                        },
+                    recents = InMemoryRecentSearchStore(),
+                    fuelPrices = crossLookup,
+                    scope = this,
+                    io = dispatcher,
+                )
+            crossController.searchKind(
+                to.pubky.maps.search
+                    .SearchGridKind("Petrol stations"),
+                crossArea,
+            )
+            advanceUntilIdle()
+            assertTrue(crossController.state.value.offersFuelFilter)
+            crossController.toggleCheapestFuel()
+            advanceUntilIdle()
+            assertEquals(
+                listOf("TotalEnergies Thionville", "Aral Luxembourg"),
+                crossController.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Moving via searchThisArea into LU-only clears preserved Cheapest / fuelGrade once settled.
+            val luxArea = SearchArea(centre = luxPoint, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(6.10, 49.59, 6.16, 49.63))
+            crossController.setFuelGrade(FuelGrade.Diesel)
+            crossController.mapMovedByUser()
+            crossController.searchThisArea(luxArea)
+            advanceUntilIdle()
+            assertFalse(crossController.state.value.offersFuelFilter)
+            assertFalse(crossController.state.value.filters.cheapestFuel)
+            assertNull(crossController.state.value.filters.fuelGrade)
+            assertTrue(
+                crossController.state.value.availableFuelGrades
+                    .isEmpty(),
+            )
+
+            // LU-only search: offersFuelFilter stays false so the Cheapest chip is never shown.
+            val luOnlyController =
+                SearchController(
+                    search =
+                        object : PlaceSearch {
+                            override suspend fun photon(
+                                query: String,
+                                area: SearchArea,
+                                within: GeoBox?,
+                            ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Answered(emptyList(), "https://photon.example")
+
+                            override suspend fun overpassCategory(
+                                category: SearchCategory,
+                                area: SearchArea,
+                            ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(listOf(luStation), "https://overpass.example")
+
+                            override suspend fun pinakes(
+                                query: String,
+                                area: SearchArea,
+                                viewer: String?,
+                                within: GeoBox?,
+                                filters: SearchFilters,
+                            ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(), "https://pinakes.example")
+                        },
+                    recents = InMemoryRecentSearchStore(),
+                    fuelPrices = crossLookup,
+                    scope = this,
+                    io = dispatcher,
+                )
+            luOnlyController.searchKind(
+                to.pubky.maps.search
+                    .SearchGridKind("Petrol stations"),
+                luxArea,
+            )
+            advanceUntilIdle()
+            assertFalse(luOnlyController.state.value.offersFuelFilter)
+            assertTrue(
+                luOnlyController.state.value.availableFuelGrades
+                    .isEmpty(),
+            )
+            luOnlyController.toggleCheapestFuel()
+            assertFalse(luOnlyController.state.value.filters.cheapestFuel)
+
+            // Along-route in LU-only also keeps Cheapest off even when preserved from an earlier FR search.
+            val frAlongStation = frStation.copy(point = GeoPoint(49.3620, 6.1720))
+            val alongPlaceSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<to.pubky.maps.search.CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(
+                        if (centre.lat < 49.5) listOf(frAlongStation) else listOf(luStation),
+                        "https://overpass.example",
+                    )
+                }
+            val frRoute =
+                Route(
+                    points = listOf(frPoint, GeoPoint(49.3700, 6.1800)),
+                    meters = 1_500.0,
+                    seconds = 120.0,
+                    steps = emptyList(),
+                )
+            val frDirs =
+                Directions(
+                    placeUri = "osm:node/4102",
+                    place = GeoPoint(49.3700, 6.1800),
+                    mode = TravelMode.Car,
+                    position = frPoint,
+                    status = RouteStatus.Found(frRoute, "https://valhalla.example"),
+                )
+            val luxRoute =
+                Route(
+                    points = listOf(luxPoint, GeoPoint(49.6200, 6.1400)),
+                    meters = 1_200.0,
+                    seconds = 120.0,
+                    steps = emptyList(),
+                )
+            val luxDirs =
+                Directions(
+                    placeUri = "osm:node/4101",
+                    place = GeoPoint(49.6200, 6.1400),
+                    mode = TravelMode.Car,
+                    position = luxPoint,
+                    status = RouteStatus.Found(luxRoute, "https://valhalla.example"),
+                )
+            val alongController =
+                AlongRouteController(
+                    sources = AlongRouteSearch(alongPlaceSearch, fuelPrices = crossLookup, io = dispatcher),
+                    detourSeconds = { pts -> pts.map { 60.0 } },
+                    scope = this,
+                )
+            alongController.pickTile(AlongRouteTile.Fuel, frDirs)
+            advanceUntilIdle()
+            alongController.toggleCheapestFuel()
+            assertTrue(alongController.state.value.sortByCheapest)
+            alongController.pickTile(AlongRouteTile.Fuel, luxDirs, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertTrue(
+                alongController.state.value.availableFuelGrades
+                    .isEmpty(),
+            )
+            assertFalse(alongController.state.value.sortByCheapest)
+        }
+
+    @Test
+    fun parseFuelCountryBundleValidatesUnitsCurrencyAndDeduplicatesMaxPrices() {
+        val raw =
+            """
+            {
+              "country": "lu",
+              "currency": "NOT_ISO",
+              "fetchedAt": 1798568941,
+              "stations": [
+                {
+                  "id": "st-1",
+                  "lat": 49.6116,
+                  "lon": 6.1319,
+                  "brand": "Aral",
+                  "prices": [
+                    {"grade": "diesel", "price": 1.745, "unit": " l "},
+                    {"grade": "cng", "price": 1.420, "unit": " KG "},
+                    {"grade": "cng_m3", "price": 1.250, "unit": " M³ "},
+                    {"grade": "petrol95", "price": 1.583, "unit": "gal\nline2\n${"x".repeat(200)}"},
+                    {"grade": "lng", "price": 1.350, "unit": "bogus"}
+                  ]
+                }
+              ],
+              "maxPrices": [
+                {"grade": "diesel", "price": 1.745, "unit": "bad\nunit"},
+                {"grade": "diesel", "price": 1.999, "unit": "L"},
+                {"grade": "petrol95", "price": 1.583, "unit": " l "},
+                {"grade": "petrol95", "price": 1.650, "unit": "L"}
+              ]
+            }
+            """.trimIndent()
+        val parsed = parseFuelCountryBundle(raw, expectedCountry = "lu")
+        val stationByGrade =
+            parsed.stations
+                .single()
+                .prices
+                .associateBy { it.grade }
+        assertEquals("L", stationByGrade.getValue(FuelGrade.Diesel).unit)
+        assertEquals("kg", stationByGrade.getValue(FuelGrade.Cng).unit)
+        assertEquals("m³", stationByGrade.getValue(FuelGrade.CngM3).unit)
+        assertEquals("L", stationByGrade.getValue(FuelGrade.Petrol95).unit)
+        assertEquals("kg", stationByGrade.getValue(FuelGrade.Lng).unit)
+        assertEquals("EUR", stationByGrade.getValue(FuelGrade.Diesel).currency)
+
+        assertEquals(listOf(FuelGrade.Diesel, FuelGrade.Petrol95), parsed.maxPrices.map { it.grade })
+        assertEquals(1.745, parsed.maxPrices[0].price)
+        assertEquals("L", parsed.maxPrices[0].unit)
+        assertEquals("L", parsed.maxPrices[1].unit)
+        assertEquals("EUR", parsed.maxPrices[0].currency)
+        assertEquals("€1.745", formatFuelPrice(1.745, unit = "bad\nunit", includeLiterUnit = false))
+    }
 }
