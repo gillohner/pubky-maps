@@ -6,6 +6,7 @@ import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.fuel.OsmFuelCandidate
 import to.pubky.maps.fuel.availableFuelGrades
 import to.pubky.maps.fuel.cheapestEuroPriceForSort
+import to.pubky.maps.fuel.countryMaxPricesAt
 import to.pubky.maps.fuel.matchFuelStations
 import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
@@ -850,8 +851,27 @@ object SearchRanking {
                 unmatchedBox = unmatchedBox,
                 includeUnmatched = isFuelCategory,
             )
+        val matchedWithCountryMax =
+            if (fuelCountries.values.any { it.maxPrices.isNotEmpty() }) {
+                val out = LinkedHashMap<String, FuelStationPrices>(matchResult.matchedByOsmKey)
+                for (row in rows) {
+                    if (!row.isFuelStation) continue
+                    if (out.containsKey(row.place.uri)) continue
+                    countryMaxPricesAt(
+                        countries = fuelCountries,
+                        point = row.place.point,
+                        name = row.place.name,
+                        brand = row.place.facts["brand"],
+                        address = row.place.address,
+                        facts = row.place.facts,
+                    )?.let { out[row.place.uri] = it }
+                }
+                out
+            } else {
+                matchResult.matchedByOsmKey
+            }
         if (!isFuelCategory) {
-            return PrecomputedFuelMatches(matchResult.matchedByOsmKey, emptyList(), matchResult.stationsExamined)
+            return PrecomputedFuelMatches(matchedWithCountryMax, emptyList(), matchResult.stationsExamined)
         }
         val requiredLpg =
             category.requiredFacts.containsKey("fuel:lpg") ||
@@ -871,7 +891,7 @@ object SearchRanking {
                     inView = view?.let { inView },
                 )
             }
-        return PrecomputedFuelMatches(matchResult.matchedByOsmKey, unmatchedRows, matchResult.stationsExamined)
+        return PrecomputedFuelMatches(matchedWithCountryMax, unmatchedRows, matchResult.stationsExamined)
     }
 
     private fun attachFuelPrices(

@@ -375,9 +375,10 @@ planning fades out under them; when it ends they slide out again and route plann
   measured from your position to the point of the route 15 km past the farthest of them (or to the
   next stop or the destination when that is nearer), so trips of any length get minutes; they sort
   by fewest detour minutes then distance ahead. For **Fuel** in supported European
-  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`), official prices attach inline with a
-  **Cheapest** chip and fuel grade menu (when multiple grades are available locally); stations
-  without loaded prices keep their OpenStreetMap details with no missing-price text.
+  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`; Luxembourg and Belgium
+  show `"At most: …"` legal maximums when a station has no own price), official prices attach inline
+  with a **Cheapest** chip and fuel grade menu (when multiple grades are available locally);
+  stations without loaded prices keep their OpenStreetMap details with no missing-price text.
 - While the along-route search is open, any tapped-place card and the guidance bar's upcoming-stop
   row stay hidden so nothing overlaps on landscape phones or at large fonts; while results are
   shown, prior search and category pins on the map hide, the map stays on the results (including
@@ -386,7 +387,6 @@ planning fades out under them; when it ends they slide out again and route plann
   the open search on the new route (keeping **Cheapest** and the chosen fuel grade), and arriving
   closes the search so the arrival banner and **End** appear.
 - Tapping **Add stop** on a searched station or on a place tapped on the map inserts it as the next
-  stop, rebuilds the route from your position, and speaks a confirmation.
 - **Skip stop** or removing a stop in the **Stops ahead** sheet rebuilds the route from your
   position without that stop.
 

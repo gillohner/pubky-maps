@@ -657,4 +657,58 @@ class ChargerAndFuelScreenshotTest {
 
     @Test
     fun chargerLiveOldPagePhoneLight() = capture("place-charger-live-old", Device.Phone, dark = false) { Screen(page = chargerLiveOldPage) }
+
+    private val luMaxFuelMeta =
+        FuelCountryMeta(
+            country = "lu",
+            sourceName = "STATEC Prix maxima des carburants",
+            sourceUrl = "https://data.public.lu/fr/datasets/economie-totale-et-prix-prix-prix-de-lenergie/",
+            rhythmHours = 24,
+            priceRhythmHours = 720,
+            fetchedAt = 1_796_996_400L,
+            sourceUpdatedAt = 1_796_996_400L,
+            stationCount = 0,
+            file = "lu.json.gz",
+        )
+
+    private val luMaxFuelPage =
+        fuelPage.copy(
+            place =
+                fuelPage.place.copy(
+                    name = "Aral Kirchberg",
+                    point = GeoPoint(49.6116, 6.1319),
+                    address = "Avenue John F. Kennedy 24, Luxembourg",
+                ),
+            fuelPrices =
+                FuelStationPrices(
+                    FuelStation(
+                        id = "max:lu",
+                        country = "lu",
+                        lat = 49.6116,
+                        lon = 6.1319,
+                        brand = "Aral",
+                        prices =
+                            listOf(
+                                FuelPriceEntry(FuelGrade.Diesel, 1.745, updatedAtEpochSec = 1_796_996_000L),
+                                FuelPriceEntry(FuelGrade.Petrol95, 1.583, updatedAtEpochSec = 1_796_996_000L),
+                                FuelPriceEntry(FuelGrade.Petrol98, 1.702, updatedAtEpochSec = 1_796_996_000L),
+                            ),
+                    ),
+                    luMaxFuelMeta,
+                    isCountryMax = true,
+                ),
+        )
+
+    @Test
+    fun fuelMaxPricesPagePhoneLight() = capture("place-fuel-max-prices", Device.Phone, dark = false) { Screen(page = luMaxFuelPage) }
+
+    @Test
+    fun fuelMaxPricesPagePhoneDark() = capture("place-fuel-max-prices", Device.Phone, dark = true) { Screen(page = luMaxFuelPage) }
+
+    @Test
+    fun fuelMaxPricesPageTabletLight() = capture("place-fuel-max-prices", Device.Tablet, dark = false) { Screen(page = luMaxFuelPage) }
+
+    @Test
+    fun fuelMaxPricesPageLargeFontPhoneLight() =
+        capture("place-fuel-max-prices", Device.Phone, dark = false, largeFont = true) { Screen(page = luMaxFuelPage) }
 }

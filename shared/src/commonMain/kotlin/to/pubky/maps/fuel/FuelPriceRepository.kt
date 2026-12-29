@@ -60,7 +60,7 @@ sealed interface FuelFileFetch {
 
 /** Lookup surface used by Search, AlongRouteSearch, and PlacePageController. */
 interface FuelPriceLookup {
-    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`) touching [area]. */
+    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`) touching [area]. */
     suspend fun countriesForArea(area: SearchArea): List<String>
 
     /** Supported country codes touching [points]. */
@@ -390,16 +390,31 @@ class FuelPriceRepository(
             val directStation = loaded.stations.firstOrNull { it.id == parsedDirect.second } ?: return null
             return FuelStationPrices(directStation, loaded.meta)
         }
-        val nearby = runCatching { nearbyOsmFuelStations(point) }.getOrDefault(emptyList())
-        return matchSingleFuelStation(
-            point = point,
-            name = place.name,
-            brand = place.facts["brand"],
-            operator = place.facts["operator"],
-            loaded = loaded,
-            nearbyOsmCandidates = nearby,
-            targetKey = place.osm?.url ?: place.uri,
-        )
+        if (loaded.stations.isNotEmpty()) {
+            val nearby = runCatching { nearbyOsmFuelStations(point) }.getOrDefault(emptyList())
+            val matched =
+                matchSingleFuelStation(
+                    point = point,
+                    name = place.name,
+                    brand = place.facts["brand"],
+                    operator = place.facts["operator"],
+                    loaded = loaded,
+                    nearbyOsmCandidates = nearby,
+                    targetKey = place.osm?.url ?: place.uri,
+                )
+            if (matched != null) return matched
+        }
+        if (loaded.maxPrices.isNotEmpty()) {
+            return countryMaxPricesForStation(
+                loaded = loaded,
+                point = point,
+                name = place.name,
+                brand = place.facts["brand"],
+                address = place.address,
+                facts = place.facts,
+            )
+        }
+        return null
     }
 
     private suspend fun loadManifest(
@@ -562,8 +577,8 @@ class FuelPriceRepository(
         try {
             withContext(io) {
                 val rawJson = gunzip(gzBytes, MAX_COUNTRY_UNCOMPRESSED_BYTES).decodeToString()
-                val stations = parseFuelCountryJson(rawJson, expectedCountry = country)
-                LoadedFuelCountry(meta, stations, FuelStationGrid.build(stations))
+                val parsed = parseFuelCountryBundle(rawJson, expectedCountry = country)
+                LoadedFuelCountry(meta, parsed.stations, FuelStationGrid.build(parsed.stations), parsed.maxPrices)
             }
         } catch (e: CancellationException) {
             throw e

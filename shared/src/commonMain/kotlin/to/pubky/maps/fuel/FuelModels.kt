@@ -15,13 +15,14 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.spatialCellCoord
 import to.pubky.maps.place.spatialCellKey
 import to.pubky.maps.place.spatialCellRangeForBox
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.distanceMeters
 import kotlin.math.ceil
 import kotlin.math.roundToLong
 import kotlin.time.Instant
 
 /** Supported keyless European countries whose fuel-price feeds are built into per-country files. */
-val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk")
+val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk", "lu", "be")
 
 /** Minimum plausible fuel price in EUR/unit (drops 0.001 placeholders such as goriva.si). */
 internal const val MIN_PLAUSIBLE_FUEL_PRICE = 0.05
@@ -317,22 +318,28 @@ class FuelStationGrid private constructor(
     }
 }
 
-/** Loaded stations for one country together with its source metadata and spatial grid. */
+/** Loaded stations and optional country-wide legal maximum prices for one country. */
 class LoadedFuelCountry(
     val meta: FuelCountryMeta,
     val stations: List<FuelStation>,
     val grid: FuelStationGrid = FuelStationGrid.build(stations),
+    val maxPrices: List<FuelPriceEntry> = emptyList(),
 ) {
     override fun equals(other: Any?): Boolean =
-        this === other || (other is LoadedFuelCountry && meta == other.meta && stations == other.stations)
+        this === other || (other is LoadedFuelCountry && meta == other.meta && stations == other.stations && maxPrices == other.maxPrices)
 
-    override fun hashCode(): Int = 31 * meta.hashCode() + stations.hashCode()
+    override fun hashCode(): Int = 31 * (31 * meta.hashCode() + stations.hashCode()) + maxPrices.hashCode()
 }
 
-/** Fuel prices attached to a single matched or standalone station, with source and age metadata. */
+/**
+ * Fuel prices attached to a single matched, standalone, or country-maximum station, with source
+ * and age metadata. When [isCountryMax] is true, prices represent the country's legal maximum
+ * ("at most") for stations without a station-level price.
+ */
 data class FuelStationPrices(
     val station: FuelStation,
     val meta: FuelCountryMeta,
+    val isCountryMax: Boolean = false,
 ) {
     fun bestPriceFor(grade: FuelGrade): FuelPriceEntry? = station.bestPriceFor(grade)
 
@@ -375,6 +382,7 @@ private data class WireFuelCountry(
     val fetchedAt: Long = 0L,
     val sourceUpdatedAt: Long? = null,
     val stations: List<WireFuelStation> = emptyList(),
+    val maxPrices: List<WireFuelPrice> = emptyList(),
 )
 
 @Serializable
@@ -420,17 +428,42 @@ fun parseFuelStationUri(uri: String): Pair<String, String>? {
     return country to id
 }
 
+/** Parsed station list and optional country-wide legal maximum prices from one country bundle. */
+data class ParsedFuelCountry(
+    val stations: List<FuelStation>,
+    val maxPrices: List<FuelPriceEntry> = emptyList(),
+)
+
 /** Parses `fuel-manifest.json`. */
 fun parseFuelManifest(json: String): FuelManifest = FuelJson.decodeFromString<FuelManifest>(json)
 
-/** Parses one country's unpacked `<cc>.json` payload, dropping any invalid coordinates or implausible prices. */
-fun parseFuelCountryJson(
+private fun parseWireFuelPrices(
+    rawPrices: List<WireFuelPrice>,
+    currency: String,
+    minPrice: Double,
+    maxPrice: Double,
+): List<FuelPriceEntry> =
+    rawPrices.mapNotNull { p ->
+        val grade = FuelGrade.fromKey(p.grade) ?: return@mapNotNull null
+        if (p.price !in minPrice..maxPrice) return@mapNotNull null
+        FuelPriceEntry(
+            grade = grade,
+            price = p.price,
+            updatedAtEpochSec = p.at?.takeIf { it in 0L..MAX_FUEL_EPOCH_SEC },
+            selfServe = p.selfServe,
+            unit = p.unit.ifBlank { grade.defaultUnit },
+            currency = currency,
+        )
+    }
+
+/** Parses one country's unpacked `<cc>.json` payload into stations and country-wide legal maximum prices. */
+fun parseFuelCountryBundle(
     json: String,
     expectedCountry: String? = null,
-): List<FuelStation> {
+): ParsedFuelCountry {
     val payload = FuelJson.decodeFromString<WireFuelCountry>(json)
     val country = payload.country.lowercase()
-    if (expectedCountry != null && country != expectedCountry.lowercase()) return emptyList()
+    if (expectedCountry != null && country != expectedCountry.lowercase()) return ParsedFuelCountry(emptyList())
     val currency =
         payload.currency
             ?.trim()
@@ -438,34 +471,126 @@ fun parseFuelCountryJson(
             ?.takeIf { it.length == 3 && it.all { c -> c in 'A'..'Z' } } ?: defaultCurrencyForCountry(country)
     val minPrice = minPlausibleFuelPrice(currency)
     val maxPrice = maxPlausibleFuelPrice(currency)
-    return payload.stations.mapNotNull { st ->
-        if (st.id.isBlank()) return@mapNotNull null
-        if (st.lat !in -90.0..90.0 || st.lon !in -180.0..180.0) return@mapNotNull null
-        val prices =
-            st.prices.mapNotNull { p ->
-                val grade = FuelGrade.fromKey(p.grade) ?: return@mapNotNull null
-                if (p.price !in minPrice..maxPrice) return@mapNotNull null
-                FuelPriceEntry(
-                    grade = grade,
-                    price = p.price,
-                    updatedAtEpochSec = p.at?.takeIf { it in 0L..MAX_FUEL_EPOCH_SEC },
-                    selfServe = p.selfServe,
-                    unit = normalizeFuelUnit(p.unit, grade.defaultUnit),
-                    currency = currency,
-                )
-            }
-        if (prices.isEmpty()) return@mapNotNull null
-        FuelStation(
-            id = st.id,
-            country = country,
-            lat = st.lat,
-            lon = st.lon,
-            brand = st.brand?.trim()?.takeIf { it.isNotEmpty() },
-            name = st.name?.trim()?.takeIf { it.isNotEmpty() },
-            address = st.address?.trim()?.takeIf { it.isNotEmpty() },
-            prices = prices,
-        )
-    }
+    val stations =
+        payload.stations.mapNotNull { st ->
+            if (st.id.isBlank()) return@mapNotNull null
+            if (st.lat !in -90.0..90.0 || st.lon !in -180.0..180.0) return@mapNotNull null
+            val prices = parseWireFuelPrices(st.prices, currency, minPrice, maxPrice)
+            if (prices.isEmpty()) return@mapNotNull null
+            FuelStation(
+                id = st.id,
+                country = country,
+                lat = st.lat,
+                lon = st.lon,
+                brand = st.brand?.trim()?.takeIf { it.isNotEmpty() },
+                name = st.name?.trim()?.takeIf { it.isNotEmpty() },
+                address = st.address?.trim()?.takeIf { it.isNotEmpty() },
+                prices = prices,
+            )
+        }
+    val maxPrices = parseWireFuelPrices(payload.maxPrices, currency, minPrice, maxPrice)
+    return ParsedFuelCountry(stations = stations, maxPrices = maxPrices)
+}
+
+/** Parses one country's unpacked `<cc>.json` payload, dropping any invalid coordinates or implausible prices. */
+fun parseFuelCountryJson(
+    json: String,
+    expectedCountry: String? = null,
+): List<FuelStation> = parseFuelCountryBundle(json, expectedCountry).stations
+
+private fun osmTagValue(
+    facts: Map<String, String>,
+    key: String,
+): String? =
+    (facts[key] ?: facts.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value)
+        ?.trim()
+        ?.lowercase()
+
+/**
+ * Builds [FuelStationPrices] from [loaded]'s country-wide legal maximum prices when a station has
+ * no station-level price. Explicit `fuel:*=no` tags exclude those grades; when any positive
+ * `fuel:*` tag is present, only matching grades are included.
+ */
+fun countryMaxPricesForStation(
+    loaded: LoadedFuelCountry,
+    point: GeoPoint,
+    name: String? = null,
+    brand: String? = null,
+    address: String? = null,
+    facts: Map<String, String> = emptyMap(),
+): FuelStationPrices? {
+    val maxPrices = loaded.maxPrices
+    if (maxPrices.isEmpty()) return null
+    val hasPositiveFuelTag =
+        facts.any { (key, value) ->
+            key.startsWith("fuel:", ignoreCase = true) &&
+                !key.equals("fuel:electricity", ignoreCase = true) &&
+                !key.equals("fuel:adblue", ignoreCase = true) &&
+                value.trim().lowercase().let { it == "yes" || it == "only" }
+        }
+    val hasE10InMax = maxPrices.any { it.grade == FuelGrade.E10 }
+    val filtered =
+        maxPrices.filter { entry ->
+            val keys =
+                if (!hasE10InMax && entry.grade == FuelGrade.Petrol95) {
+                    entry.grade.osmKeys + "fuel:e10"
+                } else {
+                    entry.grade.osmKeys
+                }
+            val anyPositive = keys.any { key -> osmTagValue(facts, key).let { it == "yes" || it == "only" } }
+            val anyNo = entry.grade.osmKeys.any { key -> osmTagValue(facts, key) == "no" } && !anyPositive
+            if (anyNo) return@filter false
+            if (hasPositiveFuelTag) anyPositive else true
+        }
+    if (filtered.isEmpty()) return null
+    return FuelStationPrices(
+        station =
+            FuelStation(
+                id = "max:${loaded.meta.country}",
+                country = loaded.meta.country,
+                lat = point.lat,
+                lon = point.lon,
+                brand = brand,
+                name = name,
+                address = address,
+                prices = filtered,
+            ),
+        meta = loaded.meta,
+        isCountryMax = true,
+    )
+}
+
+/** Deterministic signature of `fuel:*` OSM tags in [facts] for cache-key invalidation. */
+fun fuelTagSignature(facts: Map<String, String>): String =
+    facts.entries
+        .filter { (k, _) -> k.startsWith("fuel:", ignoreCase = true) }
+        .sortedBy { it.key.lowercase() }
+        .joinToString(",") { (k, v) -> "${k.lowercase()}=${v.trim().lowercase()}" }
+
+/**
+ * Looks up the country at [point] from loaded country polygons and returns its legal maximum
+ * [FuelStationPrices] when that country is present in [countries] with `maxPrices`.
+ */
+fun countryMaxPricesAt(
+    countries: Map<String, LoadedFuelCountry>,
+    point: GeoPoint?,
+    name: String? = null,
+    brand: String? = null,
+    address: String? = null,
+    facts: Map<String, String> = emptyMap(),
+): FuelStationPrices? {
+    val pt = point ?: return null
+    val cc = CountryLanguages.countryCodeIfLoaded(pt)?.lowercase() ?: return null
+    val loaded = countries[cc] ?: return null
+    if (loaded.maxPrices.isEmpty()) return null
+    return countryMaxPricesForStation(
+        loaded = loaded,
+        point = pt,
+        name = name,
+        brand = brand,
+        address = address,
+        facts = facts,
+    )
 }
 
 /** Normalizes a fuel price unit to `"L"`, `"kg"`, or `"m³"`, falling back to [defaultUnit]. */
@@ -566,7 +691,8 @@ fun fuelSummaryText(
             val oldTag = if (entry.isOld(prices.meta, nowEpochSec)) " (Old)" else ""
             "${entry.grade.label} ${entry.formattedPrice(includeLiterUnit = false)}$oldTag"
         }
-    return parts.joinToString(" · ")
+    val joined = parts.joinToString(" · ")
+    return if (prices.isCountryMax) "At most: $joined" else joined
 }
 
 /** Ordered list of distinct grades available across [pricesList], prioritizing common driver fuels. */

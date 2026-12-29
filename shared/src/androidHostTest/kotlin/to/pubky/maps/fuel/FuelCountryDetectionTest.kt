@@ -77,6 +77,8 @@ class FuelCountryDetectionTest {
                     "si" to GeoPoint(46.0569, 14.5058), // Ljubljana
                     "hr" to GeoPoint(45.8150, 15.9819), // Zagreb
                     "dk" to GeoPoint(55.6761, 12.5683), // Copenhagen
+                    "lu" to GeoPoint(49.6116, 6.1319), // Luxembourg
+                    "be" to GeoPoint(50.8503, 4.3517), // Brussels
                 )
             for ((expectedCc, pt) in supportedCities) {
                 assertEquals(
@@ -354,5 +356,148 @@ class FuelCountryDetectionTest {
             val f24Found = repo.lookupForPlace(f24Place)
             assertEquals("q8:8001", f24Found?.station?.id)
             assertEquals("24.99 kr/L", f24Found?.bestPriceFor(FuelGrade.Hvo)?.formattedPrice(includeLiterUnit = true))
+        }
+
+    @Test
+    fun loadsLuxembourgAndBelgiumMaxPricesAndPrefersOwnStationPrice() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerBundledSearchAssets()
+            val luxPayload =
+                """
+                {
+                  "country": "lu",
+                  "currency": "EUR",
+                  "fetchedAt": 1798568941,
+                  "sourceUpdatedAt": 1798568941,
+                  "stations": [],
+                  "maxPrices": [
+                    {"grade": "diesel", "price": 1.745, "at": 1797634800},
+                    {"grade": "petrol95", "price": 1.583, "at": 1797894000},
+                    {"grade": "lpg", "price": 0.861, "at": 1797894000}
+                  ]
+                }
+                """.trimIndent()
+            val bePayload =
+                """
+                {
+                  "country": "be",
+                  "currency": "EUR",
+                  "fetchedAt": 1798568941,
+                  "sourceUpdatedAt": 1798568941,
+                  "stations": [
+                    {
+                      "id": "custom-1",
+                      "lat": 50.8503,
+                      "lon": 4.3517,
+                      "brand": "Q8",
+                      "prices": [{"grade": "diesel", "price": 1.999, "at": 1798568000}]
+                    }
+                  ],
+                  "maxPrices": [
+                    {"grade": "diesel", "price": 2.093, "at": 1798585200},
+                    {"grade": "petrol95", "price": 1.815, "at": 1798585200},
+                    {"grade": "e10", "price": 1.808, "at": 1798585200}
+                  ]
+                }
+                """.trimIndent()
+            val luGz = gzip(luxPayload)
+            val beGz = gzip(bePayload)
+            val luSha = luGz.toByteString().sha256().hex()
+            val beSha = beGz.toByteString().sha256().hex()
+            val luMeta =
+                FuelCountryMeta(
+                    country = "lu",
+                    sourceName = "STATEC Prix maxima des carburants",
+                    sourceUrl = "https://data.public.lu/fr/datasets/economie-totale-et-prix-prix-prix-de-lenergie/",
+                    rhythmHours = 24,
+                    priceRhythmHours = 720,
+                    fetchedAt = 1_798_568_941L,
+                    sourceUpdatedAt = 1_798_568_941L,
+                    stationCount = 0,
+                    file = "lu-${luSha.take(8)}.json.gz",
+                    sha256 = luSha,
+                    sizeBytes = luGz.size.toLong(),
+                )
+            val beMeta =
+                FuelCountryMeta(
+                    country = "be",
+                    sourceName = "Statbel / FPS Economy (CC0)",
+                    sourceUrl = "https://statbel.fgov.be/en/themes/energy/official-rate-petroleum-products",
+                    rhythmHours = 24,
+                    priceRhythmHours = 720,
+                    fetchedAt = 1_798_568_941L,
+                    sourceUpdatedAt = 1_798_568_941L,
+                    stationCount = 1,
+                    file = "be-${beSha.take(8)}.json.gz",
+                    sha256 = beSha,
+                    sizeBytes = beGz.size.toLong(),
+                )
+            val manifest = FuelManifest(version = 1, builtAt = 1_798_568_941L, countries = listOf(luMeta, beMeta))
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Answered(manifest, "https://fuel.example")
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = when {
+                                file.startsWith("lu-") -> SourceAnswer.Answered(luGz, "https://fuel.example")
+                                file.startsWith("be-") -> SourceAnswer.Answered(beGz, "https://fuel.example")
+                                else -> SourceAnswer.Unreachable
+                            }
+                        },
+                    cache = null,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = ::inflateZlibOrGzip,
+                    nowMillis = { 1_798_568_941_000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+
+            val luxStation =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9001",
+                    name = "Aral Luxembourg",
+                    point = GeoPoint(49.6116, 6.1319),
+                    osm = OsmId(OsmType.Node, 9001),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "fuel:diesel" to "yes", "fuel:octane_95" to "yes", "fuel:lpg" to "no"),
+                )
+            val luxFound = requireNotNull(repo.lookupForPlace(luxStation))
+            assertTrue(luxFound.isCountryMax)
+            assertEquals(listOf(FuelGrade.Diesel, FuelGrade.Petrol95), luxFound.orderedPrices().map { it.grade })
+            assertEquals("At most: Diesel €1.745 · Petrol 95 €1.583", fuelSummaryText(luxFound, null, 1_798_568_941L))
+
+            val beOwnStation =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9002",
+                    name = "Q8 Brussels",
+                    point = GeoPoint(50.8503, 4.3517),
+                    osm = OsmId(OsmType.Node, 9002),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "Q8"),
+                )
+            val beOwnFound = requireNotNull(repo.lookupForPlace(beOwnStation))
+            assertEquals(false, beOwnFound.isCountryMax)
+            assertEquals("custom-1", beOwnFound.station.id)
+
+            val beCapStation =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9003",
+                    name = "TotalEnergies Antwerp",
+                    point = GeoPoint(51.2194, 4.4025),
+                    osm = OsmId(OsmType.Node, 9003),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel"),
+                )
+            val beCapFound = requireNotNull(repo.lookupForPlace(beCapStation))
+            assertTrue(beCapFound.isCountryMax)
+            assertEquals(listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10), beCapFound.orderedPrices().map { it.grade })
         }
 }

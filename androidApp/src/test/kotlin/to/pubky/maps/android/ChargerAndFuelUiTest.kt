@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -788,6 +790,116 @@ class ChargerAndFuelUiTest {
         compose.onNodeWithText("13.49 kr/L").assertIsDisplayed()
         compose.onNodeWithText("Source: OK, Shell & Q8/F24 (BEK 1351/2025)").performClick()
         assertEquals(listOf("https://www.retsinformation.dk/eli/lta/2025/1351"), openedUrls)
+    }
+
+    @Test
+    fun luxembourgMaxFuelPricesShowAtMostInSearchAndPlacePage() {
+        val openedUrls = mutableListOf<String>()
+        val luMeta =
+            FuelCountryMeta(
+                country = "lu",
+                sourceName = "STATEC Prix maxima des carburants",
+                sourceUrl = "https://data.public.lu/fr/datasets/economie-totale-et-prix-prix-prix-de-lenergie/",
+                rhythmHours = 24,
+                priceRhythmHours = 720,
+                fetchedAt = 1_796_996_400L,
+                sourceUpdatedAt = 1_796_996_400L,
+                stationCount = 0,
+                file = "lu.json.gz",
+            )
+        val prices =
+            FuelStationPrices(
+                FuelStation(
+                    id = "max:lu",
+                    country = "lu",
+                    lat = 49.6116,
+                    lon = 6.1319,
+                    brand = "Aral",
+                    prices =
+                        listOf(
+                            FuelPriceEntry(FuelGrade.Diesel, 1.745, updatedAtEpochSec = 1_796_996_000L),
+                            FuelPriceEntry(FuelGrade.Petrol95, 1.583, updatedAtEpochSec = 1_796_996_000L),
+                        ),
+                ),
+                luMeta,
+                isCountryMax = true,
+            )
+        val searchState =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "fuel",
+                resultsQuery = "fuel",
+                results =
+                    listOf(
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    uri = "https://www.openstreetmap.org/node/9001",
+                                    name = "Aral Luxembourg",
+                                    point = GeoPoint(49.6116, 6.1319),
+                                    osm = OsmId(OsmType.Node, 9001),
+                                    source = PlaceSource.Map,
+                                    address = "Route d'Arlon 12, Luxembourg",
+                                    category = "Petrol station",
+                                ),
+                            kind = PlaceKind.Fuel,
+                            fuelPrices = prices,
+                        ),
+                    ),
+                overpass = SourceState.Answered,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        val page =
+            PlacePageState(
+                place = searchState.results[0].place,
+                loading = emptySet(),
+                fuelPrices = prices,
+            )
+        val actions = signedOutActions.copy(onOpenLink = { openedUrls += it })
+        var showPlace by mutableStateOf(false)
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        if (showPlace) {
+                            null
+                        } else {
+                            MapSearch(
+                                searchState,
+                                recents = emptyList(),
+                                userLocation = GeoPoint(49.6116, 6.1319),
+                                actions = SearchActions(),
+                            )
+                        },
+                    placePage =
+                        if (showPlace) {
+                            placeSlot(page, fixedPlaceContext(), actions = actions, stop = SheetStop.Full)
+                        } else {
+                            null
+                        },
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("At most: Diesel €1.745 · Petrol 95 €1.583").assertIsDisplayed()
+        showPlace = true
+        compose.waitForIdle()
+        compose.onNodeWithText("at most €1.745/L").assertIsDisplayed()
+        compose.onNodeWithText("at most €1.583/L").assertIsDisplayed()
+        compose.onNodeWithText("Legal maximum · Updated", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Source: STATEC Prix maxima des carburants").performClick()
+        assertEquals(listOf("https://data.public.lu/fr/datasets/economie-totale-et-prix-prix-prix-de-lenergie/"), openedUrls)
     }
 
     @Test

@@ -1705,10 +1705,15 @@ class SearchController(
         val hiddenTooShortOsmIds: Set<OsmId> = emptySet(),
     )
 
+    private data class FuelCandidateKey(
+        val candidate: to.pubky.maps.fuel.OsmFuelCandidate,
+        val fuelTagSignature: String,
+    )
+
     private data class FuelPrecomputeKey(
         val countries: Map<String, LoadedFuelCountry>,
         val typeFilter: SearchTypeFilter?,
-        val candidates: List<to.pubky.maps.fuel.OsmFuelCandidate>,
+        val candidates: List<FuelCandidateKey>,
         val category: SearchCategory?,
     )
 
@@ -1768,7 +1773,7 @@ class SearchController(
     private fun fuelCandidatesForAnswers(
         a: Answers,
         filters: SearchFilters,
-    ): List<to.pubky.maps.fuel.OsmFuelCandidate> {
+    ): List<FuelCandidateKey> {
         val photon = mergePhotonAnswers(a.photon.inView, a.photon.near)
         val pinakes = mergePinakesAnswers(a.pinakes.inView, a.pinakes.near)
         val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
@@ -1779,12 +1784,18 @@ class SearchController(
             .mapNotNull { row ->
                 val point = row.place.point ?: return@mapNotNull null
                 if (!row.isFuelStation) return@mapNotNull null
-                to.pubky.maps.fuel.OsmFuelCandidate(
-                    key = row.place.uri,
-                    point = point,
-                    name = row.place.name,
-                    brand = row.place.facts["brand"],
-                    operator = row.place.facts["operator"],
+                FuelCandidateKey(
+                    candidate =
+                        to.pubky.maps.fuel.OsmFuelCandidate(
+                            key = row.place.uri,
+                            point = point,
+                            name = row.place.name,
+                            brand = row.place.facts["brand"],
+                            operator = row.place.facts["operator"],
+                        ),
+                    fuelTagSignature =
+                        to.pubky.maps.fuel
+                            .fuelTagSignature(row.place.facts),
                 )
             }
     }

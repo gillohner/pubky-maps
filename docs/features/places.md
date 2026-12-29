@@ -171,9 +171,11 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    price per unit, fuel grade, update time, **`Old`** badge on stale grade rows and `Old · …` on the
    summary timestamp when the feed or latest timestamp itself is older than that source's own
    rhythm, and a tappable `Source: …` link) in supported European countries (`fr`, `es`, `it`, `at`,
-   `pt`, `si`, `hr`, `dk`) when the station matches a feed entry by 1-to-1 distance and brand (or an
-   unambiguous single unbranded feed station within 100 m with none within 200 m) or opens from its
-   own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
+   `pt`, `si`, `hr`, `dk`, `lu`, `be`) when the station matches a feed entry by 1-to-1 distance and brand (or an
+   unambiguous single unbranded feed station within 100 m with none within 200 m), falls back to the
+   country's legal maximum price (`at most €…/L` and `Legal maximum · Updated …`, filtered by the
+   station's known `fuel:*` tags when present) when the station has no own price in Luxembourg or
+   Belgium, or opens from its own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
    actions), motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
    station and grey water / chemical toilet support, max length and seasonal opening; overnight

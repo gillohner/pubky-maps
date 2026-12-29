@@ -290,6 +290,14 @@ object ServerDefaults {
             AttributionLink("goriva.si", "https://goriva.si/"),
             AttributionLink("Min2Go (mzoe-gor.hr)", "https://mzoe-gor.hr/"),
             AttributionLink("OK, Shell & Q8/F24 (BEK 1351/2025)", "https://www.retsinformation.dk/eli/lta/2025/1351"),
+            AttributionLink(
+                "STATEC Prix maxima des carburants",
+                "https://data.public.lu/fr/datasets/economie-totale-et-prix-prix-prix-de-lenergie/",
+            ),
+            AttributionLink(
+                "Statbel / FPS Economy (CC0)",
+                "https://statbel.fgov.be/en/themes/energy/official-rate-petroleum-products",
+            ),
         )
     val ndwChargers =
         AttributionLink("NDW Open Data (CC0 1.0)", "https://opendata.ndw.nu", chipLabel = "NDW Open Data")
