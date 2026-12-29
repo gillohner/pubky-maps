@@ -1,8 +1,11 @@
 package to.pubky.maps.search
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -31,6 +34,7 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -6365,4 +6369,543 @@ class SearchControllerTest {
             s.listed.map { it.place.uri },
         )
     }
+
+    private class GateIoDispatcher(
+        private val delegate: CoroutineDispatcher,
+    ) : CoroutineDispatcher() {
+        var holdDispatches = false
+        var inIo = false
+        val pending = ArrayDeque<Runnable>()
+
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean = holdDispatches || delegate.isDispatchNeeded(context)
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            val wrapped =
+                Runnable {
+                    val prev = inIo
+                    inIo = true
+                    try {
+                        block.run()
+                    } finally {
+                        inIo = prev
+                    }
+                }
+            if (holdDispatches) {
+                pending.addLast(wrapped)
+            } else {
+                delegate.dispatch(context, wrapped)
+            }
+        }
+
+        fun drainAll() {
+            holdDispatches = false
+            while (pending.isNotEmpty()) {
+                pending.removeFirst().run()
+            }
+        }
+    }
+
+    @Test
+    fun publishReRanksOffMainThreadWhenScopeChangesDuringIoRanking() =
+        runTest {
+            CategoryPresets.ensureLoaded()
+            CountryLanguages.ensureLoaded()
+            val io = GateIoDispatcher(StandardTestDispatcher(testScheduler))
+            val inViewPlace =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 88001L),
+                    name = "Near Cafe",
+                    point = GeoPoint(47.370, 8.540),
+                    osmKey = "amenity",
+                    osmValue = "cafe",
+                    type = null,
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = "Zürich",
+                    state = null,
+                    country = "Switzerland",
+                    rank = 0,
+                )
+            val farPlace =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 88002L),
+                    name = "Far Cafe",
+                    point = GeoPoint(47.500, 8.700),
+                    osmKey = "amenity",
+                    osmValue = "cafe",
+                    type = null,
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = "Winterthur",
+                    state = null,
+                    country = "Switzerland",
+                    rank = 0,
+                )
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(
+                        if (within != null) listOf(inViewPlace) else listOf(inViewPlace, farPlace),
+                        "p",
+                    )
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> {
+                        delay(200)
+                        return SourceAnswer.Answered(PinakesAnswer(), "k")
+                    }
+                }
+            var afterPause = false
+            var rankedOutsideIo = false
+            val c =
+                SearchController(
+                    search = search,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    preferredFuel = {
+                        if (afterPause && !io.inIo) rankedOutsideIo = true
+                        null
+                    },
+                    io = io,
+                )
+
+            c.startEditing()
+            c.onQueryChange("cafe", area)
+            io.holdDispatches = true
+            c.submit(area)
+            advanceTimeBy(SearchController.DEBOUNCE)
+            runCurrent()
+            assertTrue(io.pending.isNotEmpty())
+
+            c.setScope(SearchScope.Everywhere)
+            afterPause = true
+            io.drainAll()
+            advanceUntilIdle()
+
+            assertFalse(rankedOutsideIo, "publish re-ranked synchronously on Main instead of io")
+            assertEquals(SearchScope.Everywhere, c.state.value.scope)
+            assertTrue(
+                c.state.value.listed
+                    .any { it.place.name == "Far Cafe" },
+            )
+        }
+
+    @Test
+    fun publishReRanksOffMainThreadWhenVehicleLengthAndMarksChangeDuringIoRanking() =
+        runTest {
+            CategoryPresets.ensureLoaded()
+            CountryLanguages.ensureLoaded()
+            val io = GateIoDispatcher(StandardTestDispatcher(testScheduler))
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val shortSite =
+                OfflinePlace(
+                    name = "Short Site",
+                    osm = OsmId(OsmType.Node, 88011L),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.9485, 7.4475),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "6.0"),
+                )
+            val longSite =
+                OfflinePlace(
+                    name = "Long Site",
+                    osm = OsmId(OsmType.Node, 88012L),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.9490, 7.4480),
+                    facts = mapOf("tourism" to "caravan_site", "maxlength" to "10.0"),
+                )
+            val markSite =
+                SearchResult(
+                    place =
+                        PlaceRef(
+                            uri = OsmId(OsmType.Node, 88013L).url,
+                            name = "Marked Site",
+                            point = GeoPoint(46.9495, 7.4485),
+                            osm = OsmId(OsmType.Node, 88013L),
+                            source = PlaceSource.Map,
+                        ),
+                    kind = PlaceKind.CaravanSite,
+                    inView = true,
+                )
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "p")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> {
+                        delay(200)
+                        return SourceAnswer.Answered(PinakesAnswer(), "k")
+                    }
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(listOf(shortSite, longSite), "overpass")
+                }
+            var vehicleLength: Double? = 5.0
+            var afterPause = false
+            var rankedOutsideIo = false
+            val c =
+                SearchController(
+                    search = search,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    preferredFuel = {
+                        if (afterPause && !io.inIo) rankedOutsideIo = true
+                        null
+                    },
+                    io = io,
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            io.holdDispatches = true
+            c.submit(bern)
+            advanceTimeBy(SearchController.DEBOUNCE)
+            runCurrent()
+            assertTrue(io.pending.isNotEmpty())
+
+            // Change vehicle length before the first publish commits (shown == null).
+            vehicleLength = 8.0
+            afterPause = true
+            io.drainAll()
+            runCurrent()
+
+            assertFalse(rankedOutsideIo, "publish re-ranked on Main after vehicle length change")
+            assertEquals(
+                listOf("Long Site"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(1, c.state.value.hiddenTooShortCount)
+
+            // Hold the delayed Pinakes publish and add map marks while io runs.
+            afterPause = false
+            io.holdDispatches = true
+            advanceTimeBy(200)
+            runCurrent()
+            assertTrue(io.pending.isNotEmpty())
+
+            c.mapMarked("overnight", listOf(markSite))
+            afterPause = true
+            io.drainAll()
+            advanceUntilIdle()
+
+            assertFalse(rankedOutsideIo, "publish re-ranked on Main after mapMarked")
+            assertTrue(c.state.value.marksRead)
+            assertEquals(
+                listOf("Long Site", "Marked Site"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+        }
+
+    @Test
+    fun publishReRanksOffMainThreadWhenFiltersChangeDuringIoRanking() =
+        runTest {
+            CategoryPresets.ensureLoaded()
+            CountryLanguages.ensureLoaded()
+            val io = GateIoDispatcher(StandardTestDispatcher(testScheduler))
+            val type2Bay =
+                OfflinePlace(
+                    name = "Type2 Only Bay",
+                    osm = OsmId(OsmType.Node, 88021L),
+                    key = "amenity",
+                    value = "charging_station",
+                    category = "Charging station",
+                    point = GeoPoint(47.371, 8.541),
+                    facts = mapOf("amenity" to "charging_station", "socket:type2" to "2"),
+                )
+            val ccsBay =
+                OfflinePlace(
+                    name = "CCS Bay",
+                    osm = OsmId(OsmType.Node, 88022L),
+                    key = "amenity",
+                    value = "charging_station",
+                    category = "Charging station",
+                    point = GeoPoint(47.372, 8.542),
+                    facts = mapOf("amenity" to "charging_station", "socket:type2_combo" to "2"),
+                )
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "p")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> {
+                        delay(200)
+                        return SourceAnswer.Answered(PinakesAnswer(), "k")
+                    }
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(listOf(type2Bay, ccsBay), "overpass")
+                }
+            var afterPause = false
+            var rankedOutsideIo = false
+            val c =
+                SearchController(
+                    search = search,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    defaultChargerPlug = { "type2_combo" },
+                    preferredFuel = {
+                        if (afterPause && !io.inIo) rankedOutsideIo = true
+                        null
+                    },
+                    io = io,
+                )
+
+            c.startEditing()
+            c.onQueryChange("charging", area)
+            c.submit(area)
+            advanceTimeBy(SearchController.DEBOUNCE)
+            runCurrent()
+            assertEquals(
+                listOf("CCS Bay"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            io.holdDispatches = true
+            advanceTimeBy(200)
+            runCurrent()
+            assertTrue(io.pending.isNotEmpty())
+
+            c.setChargerPlug(null)
+            afterPause = true
+            io.drainAll()
+            advanceUntilIdle()
+
+            assertFalse(rankedOutsideIo, "publish re-ranked on Main after filter change")
+            assertNull(c.state.value.filters.chargerPlug)
+            assertEquals(
+                setOf("Type2 Only Bay", "CCS Bay"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun publishCommitsAfterRepeatedCasContentionAndIgnoresChangedQuery() =
+        runTest {
+            CategoryPresets.ensureLoaded()
+            CountryLanguages.ensureLoaded()
+            val io = GateIoDispatcher(StandardTestDispatcher(testScheduler))
+            val viewedArea =
+                SearchArea(
+                    GeoPoint(47.370, 8.540),
+                    zoom = 14.0,
+                    halfDiagonalMeters = 2_000.0,
+                    view = GeoBox(8.50, 47.35, 8.58, 47.40),
+                )
+            val nearCafe =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 88031L),
+                    name = "Near Cafe",
+                    point = GeoPoint(47.370, 8.540),
+                    osmKey = "amenity",
+                    osmValue = "cafe",
+                    type = null,
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = "Zürich",
+                    state = null,
+                    country = "Switzerland",
+                    rank = 0,
+                )
+            val farCafe =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 88032L),
+                    name = "Far Cafe",
+                    point = GeoPoint(47.500, 8.700),
+                    osmKey = "amenity",
+                    osmValue = "cafe",
+                    type = null,
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = "Winterthur",
+                    state = null,
+                    country = "Switzerland",
+                    rank = 0,
+                )
+            val nearBakery =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 88033L),
+                    name = "Fresh Bakery",
+                    point = GeoPoint(47.371, 8.541),
+                    osmKey = "shop",
+                    osmValue = "bakery",
+                    type = null,
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = "Zürich",
+                    state = null,
+                    country = "Switzerland",
+                    rank = 0,
+                )
+            val farBakery =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 88034L),
+                    name = "Far Bakery",
+                    point = GeoPoint(47.510, 8.710),
+                    osmKey = "shop",
+                    osmValue = "bakery",
+                    type = null,
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = "Winterthur",
+                    state = null,
+                    country = "Switzerland",
+                    rank = 0,
+                )
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> {
+                        val rows =
+                            when {
+                                query.contains("bakery", ignoreCase = true) -> {
+                                    if (within != null) listOf(nearBakery) else listOf(nearBakery, farBakery)
+                                }
+
+                                else -> {
+                                    if (within != null) listOf(nearCafe) else listOf(nearCafe, farCafe)
+                                }
+                            }
+                        return SourceAnswer.Answered(rows, "p")
+                    }
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> {
+                        delay(500)
+                        return SourceAnswer.Answered(PinakesAnswer(), "k")
+                    }
+                }
+            var contentionLeft = SearchController.MAX_PUBLISH_ATTEMPTS
+            var moves = 0
+            lateinit var c: SearchController
+            c =
+                SearchController(
+                    search = search,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    preferredFuel = {
+                        if (io.inIo && contentionLeft > 0) {
+                            contentionLeft--
+                            c.mapMoved(++moves)
+                        }
+                        null
+                    },
+                    io = io,
+                )
+
+            // Exhaust all MAX_PUBLISH_ATTEMPTS CAS retries on the first publish and verify fallback commit + shown sync.
+            c.startEditing()
+            c.onQueryChange("cafe", viewedArea)
+            c.submit(viewedArea)
+            advanceTimeBy(SearchController.DEBOUNCE)
+            runCurrent()
+
+            assertEquals(0, contentionLeft)
+            assertEquals(SourceState.Answered, c.state.value.photon)
+            assertEquals(
+                listOf("Near Cafe"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // setScope must work immediately after the fallback commit (shown.results === state.results).
+            c.setScope(SearchScope.Everywhere)
+            assertEquals(SearchScope.Everywhere, c.state.value.scope)
+            assertEquals(
+                setOf("Near Cafe", "Far Cafe"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+            advanceUntilIdle()
+
+            // Replacing the query while io is paused never commits stale results or Shown.
+            c.setScope(SearchScope.AreaFirst)
+            io.holdDispatches = true
+            c.onQueryChange("cafe", viewedArea)
+            c.submit(viewedArea)
+            advanceTimeBy(SearchController.DEBOUNCE)
+            runCurrent()
+            assertTrue(io.pending.isNotEmpty())
+
+            c.onQueryChange("bakery", viewedArea)
+            c.submit(viewedArea)
+            io.drainAll()
+            advanceUntilIdle()
+
+            assertEquals("bakery", c.state.value.resultsQuery)
+            assertEquals(
+                listOf("Fresh Bakery"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            c.setScope(SearchScope.Everywhere)
+            assertEquals(
+                setOf("Fresh Bakery", "Far Bakery"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+        }
 }
