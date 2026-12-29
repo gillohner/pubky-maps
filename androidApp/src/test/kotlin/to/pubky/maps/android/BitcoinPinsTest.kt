@@ -67,6 +67,7 @@ import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.place.WheelchairLayer
 import to.pubky.maps.place.WheelchairPlace
 import java.lang.reflect.Proxy
+import kotlin.math.nextDown
 
 /**
  * Checks [BitcoinPins], [BitcoinOsmPins], [WheelchairPins], [VeganPins], [MotorhomePins],
@@ -93,12 +94,11 @@ class BitcoinPinsTest {
         val dotLayer = layers.requireLayer(BITCOIN_OSM_DOTS_LAYER_ID)
         assertEquals("circle", dotLayer.getString("type"))
         assertLayerZoom(dotLayer.getDouble("minzoom"), BitcoinLayer.MIN_OSM_ZOOM)
-        assertLayerZoom(dotLayer.getDouble("maxzoom"), BitcoinLayer.BADGE_MIN_ZOOM, "maxzoom")
 
         val osmLayer = layers.requireLayer(BITCOIN_OSM_LAYER_ID)
         assertEquals("symbol", osmLayer.getString("type"))
         assertTrue("expected minzoom on $BITCOIN_OSM_LAYER_ID: $osmLayer", osmLayer.has("minzoom"))
-        assertLayerZoom(osmLayer.getDouble("minzoom"), BitcoinLayer.BADGE_MIN_ZOOM)
+        assertLayerZoom(dotLayer, osmLayer, BitcoinLayer.BADGE_MIN_ZOOM)
     }
 
     @Test
@@ -109,11 +109,10 @@ class BitcoinPinsTest {
         assertEquals("circle", layers.requireLayer(BITCOIN_CLUSTERS_LAYER_ID).getString("type"))
         val dotLayer = layers.requireLayer(BITCOIN_DOTS_LAYER_ID)
         assertEquals("circle", dotLayer.getString("type"))
-        assertLayerZoom(dotLayer.getDouble("maxzoom"), BitcoinLayer.BADGE_MIN_ZOOM, "maxzoom")
 
         val badgeLayer = layers.requireLayer(BITCOIN_PLACES_LAYER_ID)
         assertEquals("symbol", badgeLayer.getString("type"))
-        assertLayerZoom(badgeLayer.getDouble("minzoom"), BitcoinLayer.BADGE_MIN_ZOOM)
+        assertLayerZoom(dotLayer, badgeLayer, BitcoinLayer.BADGE_MIN_ZOOM)
     }
 
     @Test
@@ -128,11 +127,10 @@ class BitcoinPinsTest {
             val dot = wheelchairLayers.requireLayer(layer.dotId)
             assertEquals("circle", dot.getString("type"))
             assertLayerZoom(dot.getDouble("minzoom"), WheelchairLayer.MIN_ZOOM)
-            assertLayerZoom(dot.getDouble("maxzoom"), WheelchairLayer.BADGE_MIN_ZOOM, "maxzoom")
 
             val badge = wheelchairLayers.requireLayer(layer.id)
             assertEquals("symbol", badge.getString("type"))
-            assertLayerZoom(badge.getDouble("minzoom"), WheelchairLayer.BADGE_MIN_ZOOM)
+            assertLayerZoom(dot, badge, WheelchairLayer.BADGE_MIN_ZOOM)
         }
     }
 
@@ -147,11 +145,10 @@ class BitcoinPinsTest {
             val dot = veganLayers.requireLayer(layer.dotId)
             assertEquals("circle", dot.getString("type"))
             assertLayerZoom(dot.getDouble("minzoom"), VeganLayer.MIN_ZOOM)
-            assertLayerZoom(dot.getDouble("maxzoom"), VeganLayer.BADGE_MIN_ZOOM, "maxzoom")
 
             val badge = veganLayers.requireLayer(layer.id)
             assertEquals("symbol", badge.getString("type"))
-            assertLayerZoom(badge.getDouble("minzoom"), VeganLayer.BADGE_MIN_ZOOM)
+            assertLayerZoom(dot, badge, VeganLayer.BADGE_MIN_ZOOM)
         }
     }
 
@@ -167,11 +164,10 @@ class BitcoinPinsTest {
             val dot = motorhomeLayers.requireLayer(layer.dotId)
             assertEquals("circle", dot.getString("type"))
             assertLayerZoom(dot.getDouble("minzoom"), MotorhomeLayer.MIN_ZOOM)
-            assertLayerZoom(dot.getDouble("maxzoom"), MotorhomeLayer.BADGE_MIN_ZOOM, "maxzoom")
 
             val badge = motorhomeLayers.requireLayer(layer.id)
             assertEquals("symbol", badge.getString("type"))
-            assertLayerZoom(badge.getDouble("minzoom"), MotorhomeLayer.BADGE_MIN_ZOOM)
+            assertLayerZoom(dot, badge, MotorhomeLayer.BADGE_MIN_ZOOM)
         }
     }
 
@@ -225,10 +221,22 @@ class BitcoinPinsTest {
         }
         val grid = layers.requireLayer("street-photos-grid")
         assertLayerZoom(grid.getDouble("minzoom"), 3.0)
-        assertLayerZoom(grid.getDouble("maxzoom"), 7.0, "maxzoom")
-        assertLayerZoom(layers.requireLayer("street-photos-sequences").getDouble("minzoom"), 7.0)
+        val sequences = layers.requireLayer("street-photos-sequences")
+        assertLayerZoom(grid, sequences, 7.0)
         assertLayerZoom(layers.requireLayer("street-photos-panoramas").getDouble("minzoom"), 16.0)
         assertLayerZoom(layers.requireLayer("street-photos-pictures").getDouble("minzoom"), 16.0)
+    }
+
+    private fun assertLayerZoom(
+        dotLayer: JSONObject,
+        badgeLayer: JSONObject,
+        limit: Double,
+    ) {
+        val dotMax = dotLayer.getDouble("maxzoom")
+        val badgeMin = badgeLayer.getDouble("minzoom")
+        assertLayerZoom(dotMax, limit, "maxzoom")
+        assertLayerZoom(badgeMin, limit, "minzoom")
+        assertEquals("expected dot maxzoom=$dotMax to equal badge minzoom=$badgeMin", badgeMin, dotMax, 0.0)
     }
 
     private fun assertLayerZoom(
@@ -236,6 +244,8 @@ class BitcoinPinsTest {
         limit: Double,
         name: String = "minzoom",
     ) {
+        val expectedFloat = limit.toFloat().let { if (it > 0f) it.nextDown() else it }
+        assertEquals("expected $name=$actual to round-trip stepped float $expectedFloat for $limit", expectedFloat, actual.toFloat(), 0f)
         val settled = limit - 5e-9
         assertTrue("expected $name=$actual < $limit", actual < limit)
         assertTrue("expected settled zoom $settled >= $name=$actual (MapLibre hides layer when minzoom=$limit)", settled >= actual)
