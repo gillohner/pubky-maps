@@ -800,4 +800,186 @@ class HttpRoutingTest {
             )
             assertEquals(1, postedBodies.size)
         }
+
+    @Test
+    fun unrelated400OrServerFailureOnRetryDoesNotDisableAlternatesWhileNoRouteRefusalDoes() =
+        runTest {
+            val bodyWithAlternates =
+                """{"trip":{"legs":[{"shape":"_p~iF~ps|U_ulLnnqC","summary":{"time":2700.0,"length":35.0,"has_highway":true}}],""" +
+                    """"summary":{"time":2700.0,"length":35.0,"has_highway":true}},""" +
+                    """"alternates":[{"trip":{"legs":[{"shape":"_p~iF~ps|U~abL_caG",""" +
+                    """"summary":{"time":3300.0,"length":39.0,"has_highway":false}}],""" +
+                    """"summary":{"time":3300.0,"length":39.0,"has_highway":false}}}]}"""
+            val okBody = Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json")
+
+            // 1. Both requests fail with an unrelated 400 (no no-route code) -> alternates stay enabled.
+            val postedBodies = ArrayList<String>()
+            var failMode: String? = "400"
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        val body = (request.body as TextContent).text
+                        postedBodies += body
+                        val hasAlternates = Json.parseToJsonElement(body).jsonObject["alternates"] != null
+                        when (failMode) {
+                            "400" -> {
+                                respond(
+                                    """{"error_code":100,"error":"Failed to parse json request"}""",
+                                    HttpStatusCode.BadRequest,
+                                    json,
+                                )
+                            }
+
+                            "400-then-500" -> {
+                                if (hasAlternates) {
+                                    respond("Bad Request", HttpStatusCode.BadRequest)
+                                } else {
+                                    respondError(HttpStatusCode.InternalServerError)
+                                }
+                            }
+
+                            "400-then-corrupt-200" -> {
+                                if (hasAlternates) {
+                                    respond("Bad Request", HttpStatusCode.BadRequest)
+                                } else {
+                                    respond("not-json", HttpStatusCode.OK, json)
+                                }
+                            }
+
+                            "163-then-171" -> {
+                                if (hasAlternates) {
+                                    respond(
+                                        """{"error_code":163,"error":"Exceeded max alternates"}""",
+                                        HttpStatusCode.BadRequest,
+                                        json,
+                                    )
+                                } else {
+                                    respond(
+                                        """{"error_code":171,"error":"No suitable edges near location"}""",
+                                        HttpStatusCode.BadRequest,
+                                        json,
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                if (hasAlternates) {
+                                    respond(bodyWithAlternates, HttpStatusCode.OK, json)
+                                } else {
+                                    respond(okBody, HttpStatusCode.OK, json)
+                                }
+                            }
+                        }
+                    },
+                )
+
+            val routing400 = HttpRouting(client, { listOf("https://flaky.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(
+                RouteAnswer.Unreachable,
+                routing400.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+            )
+            assertEquals(2, postedBodies.size)
+            failMode = null
+            val recovered400 =
+                assertIs<RouteAnswer.Found>(
+                    routing400.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+                )
+            assertEquals(1, recovered400.alternatives.size)
+            assertEquals(
+                2,
+                Json
+                    .parseToJsonElement(postedBodies[2])
+                    .jsonObject["alternates"]!!
+                    .jsonPrimitive.content
+                    .toInt(),
+            )
+
+            // 2. First request returns 400 without no-route code, retry returns 500 -> alternates stay enabled.
+            postedBodies.clear()
+            failMode = "400-then-500"
+            val routing500 = HttpRouting(client, { listOf("https://flaky500.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(
+                RouteAnswer.Unreachable,
+                routing500.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+            )
+            assertEquals(2, postedBodies.size)
+            failMode = null
+            val recovered500 =
+                assertIs<RouteAnswer.Found>(
+                    routing500.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+                )
+            assertEquals(1, recovered500.alternatives.size)
+
+            // 3. First request returns 400 without no-route code, retry returns corrupt 200 -> alternates stay enabled.
+            postedBodies.clear()
+            failMode = "400-then-corrupt-200"
+            val routingCorrupt = HttpRouting(client, { listOf("https://corrupt.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(
+                RouteAnswer.Unreachable,
+                routingCorrupt.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+            )
+            assertEquals(2, postedBodies.size)
+            failMode = null
+            val recoveredCorrupt =
+                assertIs<RouteAnswer.Found>(
+                    routingCorrupt.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+                )
+            assertEquals(1, recoveredCorrupt.alternatives.size)
+
+            // 4. First request returns 163, retry returns known no-route code (171) -> server is remembered.
+            postedBodies.clear()
+            failMode = "163-then-171"
+            val routingRefusal = HttpRouting(client, { listOf("https://refuse.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(
+                RouteAnswer.NoRoute(NoRouteReason.NoRoadNear),
+                routingRefusal.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+            )
+            assertEquals(2, postedBodies.size)
+            failMode = null
+            val afterRefusal =
+                assertIs<RouteAnswer.Found>(
+                    routingRefusal.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+                )
+            assertEquals(emptyList(), afterRefusal.alternatives)
+            assertEquals(3, postedBodies.size)
+            assertNull(Json.parseToJsonElement(postedBodies[2]).jsonObject["alternates"])
+
+            // 5. Failover: a.test failing both requests with unrelated 400 hands over to b.test without disabling alternates on a.test.
+            val serverHosts = ArrayList<String>()
+            var aFails = true
+            val failoverClient =
+                HttpClient(
+                    MockEngine { request ->
+                        serverHosts += request.url.host
+                        if (request.url.host == "a.test" && aFails) {
+                            respond("Bad Request", HttpStatusCode.BadRequest)
+                        } else {
+                            respond(bodyWithAlternates, HttpStatusCode.OK, json)
+                        }
+                    },
+                )
+            val failoverRouting =
+                HttpRouting(
+                    failoverClient,
+                    { listOf("https://a.test", "https://b.test") },
+                    timeSource = testScheduler.timeSource,
+                )
+            val fromB =
+                assertIs<RouteAnswer.Found>(
+                    failoverRouting.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+                )
+            assertEquals("https://b.test", fromB.server)
+            assertEquals(1, fromB.alternatives.size)
+            assertEquals(listOf("a.test", "a.test", "b.test"), serverHosts)
+
+            serverHosts.clear()
+            aFails = false
+            val recoveredA =
+                assertIs<RouteAnswer.Found>(
+                    failoverRouting.routeWithAlternatives(listOf(from, to), TravelMode.Car, VehicleProfile.Default),
+                )
+            assertEquals("https://a.test", recoveredA.server)
+            assertEquals(1, recoveredA.alternatives.size)
+            assertEquals(listOf("a.test"), serverHosts)
+        }
 }
