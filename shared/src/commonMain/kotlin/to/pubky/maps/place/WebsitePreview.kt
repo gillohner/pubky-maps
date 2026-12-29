@@ -55,7 +55,7 @@ fun websitePreviewFromCard(
             ?.takeUnless { it.equals(siteName, ignoreCase = true) }
     val description = card.description?.trim()?.ifEmpty { null }
     val text = description ?: title
-    val imageUrl = card.image?.takeUnless(::isLikelyGenericImageUrl)
+    val imageUrl = card.image?.let { photoLink(it) }?.takeUnless(::isLikelyGenericImageUrl)
     if (text == null && imageUrl == null) return null
     return WebsitePreview(
         url = cleanUrl,

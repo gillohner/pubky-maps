@@ -68,6 +68,8 @@ data class StreetPhoto(
     val fieldOfView: Double? = null,
     /** Its width over its height, from the camera's sensor; null when the answer does not say. */
     val aspect: Double? = null,
+    /** Origin of a non-public Panoramax server that returned this photo (`null` for public HTTPS servers). */
+    val sourceOrigin: String? = null,
 )
 
 /** A photo one step away from the one shown: before or after it in its sequence, or on another sequence close by. */
@@ -243,6 +245,7 @@ private fun parsePanoramaxFeature(
         links = steps,
         fieldOfView = orientation?.number("field_of_view")?.takeIf { it > 0 && it < 360 },
         aspect = aspectOf(orientation?.get("sensor_array_dimensions")),
+        sourceOrigin = origin?.takeIf { photoLink(it) == null },
     )
 }
 

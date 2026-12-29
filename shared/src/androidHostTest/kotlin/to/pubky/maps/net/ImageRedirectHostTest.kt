@@ -4,6 +4,7 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
@@ -98,6 +99,89 @@ class ImageRedirectHostTest {
             }
             assertFailsWith<CrossOriginRedirectException> {
                 client.get("$sourceBase/cross-host.png")
+            }
+            assertEquals(0, targetHits.get())
+        }
+
+    @Test
+    fun realAndroidEngineEnforcesPublicPhotoRedirectsBeforeConnecting() =
+        runBlocking {
+            val targetHits = AtomicInteger(0)
+            val targetServer =
+                startHttpServer { _, out ->
+                    targetHits.incrementAndGet()
+                    val body = PNG_1X1
+                    out.write(
+                        (
+                            "HTTP/1.1 200 OK\r\n" +
+                                "Content-Type: image/png\r\n" +
+                                "Content-Length: ${body.size}\r\n" +
+                                "Connection: close\r\n\r\n"
+                        ).toByteArray(),
+                    )
+                    out.write(body)
+                }
+
+            val sourceServer =
+                startHttpServer { path, out ->
+                    val reply =
+                        when {
+                            path == "/cross-port.png" -> {
+                                "HTTP/1.1 302 Found\r\n" +
+                                    "Location: http://${loopback.hostAddress}:${targetServer.localPort}/hit.png\r\n" +
+                                    "Content-Length: 0\r\n" +
+                                    "Connection: close\r\n\r\n"
+                            }
+
+                            path == "/cross-host.png" -> {
+                                "HTTP/1.1 302 Found\r\n" +
+                                    "Location: http://localhost:${targetServer.localPort}/hit.png\r\n" +
+                                    "Content-Length: 0\r\n" +
+                                    "Connection: close\r\n\r\n"
+                            }
+
+                            path == "/same-origin-1.png" -> {
+                                "HTTP/1.1 302 Found\r\n" +
+                                    "Location: /same-origin-2.png\r\n" +
+                                    "Content-Length: 0\r\n" +
+                                    "Connection: close\r\n\r\n"
+                            }
+
+                            else -> {
+                                val body = PNG_1X1
+                                out.write(
+                                    (
+                                        "HTTP/1.1 200 OK\r\n" +
+                                            "Content-Type: image/png\r\n" +
+                                            "Content-Length: ${body.size}\r\n" +
+                                            "Connection: close\r\n\r\n"
+                                    ).toByteArray(),
+                                )
+                                out.write(body)
+                                return@startHttpServer
+                            }
+                        }
+                    out.write(reply.toByteArray())
+                }
+
+            val sourceBase = "http://${loopback.hostAddress}:${sourceServer.localPort}"
+            val client = publicPhotoImageHttpClient("test").also(closeAfter::add)
+
+            assertFailsWith<UnsafePhotoRedirectException> {
+                client.get("$sourceBase/same-origin-1.png")
+            }
+
+            withContext(AllowedPhotoOriginElement(sourceBase)) {
+                val sameOrigin = client.get("$sourceBase/same-origin-1.png")
+                assertEquals(HttpStatusCode.OK, sameOrigin.status)
+                assertContentEquals(PNG_1X1, sameOrigin.readRawBytes())
+
+                assertFailsWith<UnsafePhotoRedirectException> {
+                    client.get("$sourceBase/cross-port.png")
+                }
+                assertFailsWith<UnsafePhotoRedirectException> {
+                    client.get("$sourceBase/cross-host.png")
+                }
             }
             assertEquals(0, targetHits.get())
         }

@@ -371,7 +371,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`: per-country official fuel prices, station matching, and freshness checks.
 - `place/FollowedPlaces.kt`: bounded direct homeserver fallback for followed users' public Tags and Posts.
 - `place/Wikipedia.kt`: Wikipedia introductions and Wikivoyage travel guides in the phone's language (else English).
-- `place/MangroveReviews.kt`, `net/ImageLoading.kt`: read-only open reviews from Mangrove (`mangrove.reviews`) and same-origin redirect enforcement for review photos.
+- `place/MangroveReviews.kt`, `net/ImageLoading.kt`: read-only open reviews from Mangrove (`mangrove.reviews`), same-origin redirect enforcement for review photos, and `photoLink` hop validation for card images, website preview images and street-level photos.
 - `ui/MapSheet.kt`, `ui/SheetStops.kt`: the sheet, its stops and its rules; `ui/SidePanel.kt`: the
   panel beside the map; `ui/Skeleton.kt`: the grey bars.
 - `place/PlaceActionRow.kt`: the actions.

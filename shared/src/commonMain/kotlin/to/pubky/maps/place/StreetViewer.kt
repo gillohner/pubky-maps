@@ -90,6 +90,8 @@ import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.formatStepDistanceIn
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.MapButton
+import to.pubky.maps.net.AllowedPhotoOriginKey
+import to.pubky.maps.net.PublicPhotoRedirectsKey
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.MapColors
@@ -323,7 +325,11 @@ private fun Panorama(
     var failed by remember(photo.id) { mutableStateOf(false) }
     if (failed) return Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { StageText("The photo could not be loaded.") }
     val top = (stageHeightPx - turnPx / 2) / 2
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Ltr,
+        LocalPublicPhotoRedirects provides true,
+        LocalAllowedPhotoOrigin provides photo.sourceOrigin,
+    ) {
         Box(Modifier.fillMaxSize()) {
             LocalRemoteImage.current(
                 photo.photoUrl,
@@ -354,28 +360,33 @@ private fun FlatPhoto(
 ) {
     var thumbnailFailed by remember(photo.id) { mutableStateOf(false) }
     var photoFailed by remember(photo.id) { mutableStateOf(photo.photoUrl == photo.thumbnailUrl) }
-    val image = LocalRemoteImage.current
-    Box(
-        Modifier.fillMaxSize().graphicsLayer {
-            scaleX = zoom
-            scaleY = zoom
-        },
-        contentAlignment = Alignment.Center,
+    CompositionLocalProvider(
+        LocalPublicPhotoRedirects provides true,
+        LocalAllowedPhotoOrigin provides photo.sourceOrigin,
     ) {
-        if (thumbnailFailed && photoFailed) {
-            StageText("The photo could not be loaded.")
-            return@Box
+        val image = LocalRemoteImage.current
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                scaleX = zoom
+                scaleY = zoom
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (thumbnailFailed && photoFailed) {
+                StageText("The photo could not be loaded.")
+                return@Box
+            }
+            if (!thumbnailFailed) {
+                image(
+                    photo.thumbnailUrl,
+                    null,
+                    Modifier.matchParentSize(),
+                    false,
+                    ContentScale.Fit,
+                ) { thumbnailFailed = true }
+            }
+            if (!photoFailed) image(photo.photoUrl, null, Modifier.matchParentSize(), false, ContentScale.Fit) { photoFailed = true }
         }
-        if (!thumbnailFailed) {
-            image(
-                photo.thumbnailUrl,
-                null,
-                Modifier.matchParentSize(),
-                false,
-                ContentScale.Fit,
-            ) { thumbnailFailed = true }
-        }
-        if (!photoFailed) image(photo.photoUrl, null, Modifier.matchParentSize(), false, ContentScale.Fit) { photoFailed = true }
     }
 }
 
@@ -756,9 +767,22 @@ val LocalImagePreload =
     staticCompositionLocalOf<@Composable () -> (String) -> Unit> {
         {
             val context = LocalPlatformContext.current
-            remember(context) {
+            val allowedOrigin = LocalAllowedPhotoOrigin.current
+            remember(context, allowedOrigin) {
                 val loader = SingletonImageLoader.get(context)
-                val preload: (String) -> Unit = { url -> loader.enqueue(ImageRequest.Builder(context).data(url).build()) }
+                val preload: (String) -> Unit = { url ->
+                    loader.enqueue(
+                        ImageRequest
+                            .Builder(context)
+                            .data(url)
+                            .apply {
+                                extras.set(PublicPhotoRedirectsKey, true)
+                                if (allowedOrigin != null) {
+                                    extras.set(AllowedPhotoOriginKey, allowedOrigin)
+                                }
+                            }.build(),
+                    )
+                }
                 preload
             }
         }
@@ -779,11 +803,13 @@ fun StreetViewRoute(
     var yaw by remember { mutableDoubleStateOf(walk.yaw) }
     // The walk sets the first photo's view (facing the place, or where the camera looked).
     LaunchedEffect(state?.photo == null) { yaw = walk.yaw }
-    val preload = LocalImagePreload.current()
-    // The walk holds the screen's loader only while the screen is there.
-    DisposableEffect(walk, preload) {
-        walk.attach(preload)
-        onDispose { walk.detach() }
+    CompositionLocalProvider(LocalAllowedPhotoOrigin provides state?.photo?.sourceOrigin) {
+        val preload = LocalImagePreload.current()
+        // The walk holds the screen's loader only while the screen is there.
+        DisposableEffect(walk, preload) {
+            walk.attach(preload)
+            onDispose { walk.detach() }
+        }
     }
     // Leaving street view stops what it asks; a turn of the phone does not.
     val close = {

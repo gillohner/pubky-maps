@@ -29,12 +29,34 @@ class SqlPlaceCache(
     override fun read(uri: String): PlaceSnapshot? {
         val json = queries.get(uri).executeAsOneOrNull() ?: return null
         return try {
-            SearchJson.decodeFromString(PlaceSnapshot.serializer(), json)
+            sanitizeSnapshot(SearchJson.decodeFromString(PlaceSnapshot.serializer(), json))
         } catch (e: SerializationException) {
             // Written by another app version in a shape this one cannot read: as if not saved.
             null
         } catch (e: IllegalArgumentException) {
             null
+        }
+    }
+
+    private fun sanitizeSnapshot(snapshot: PlaceSnapshot): PlaceSnapshot {
+        val sanitizedCard =
+            snapshot.card?.let { card ->
+                val safeImage = card.image?.let { photoLink(it) }
+                if (safeImage == card.image) card else card.copy(image = safeImage)
+            }
+        val sanitizedPreview =
+            snapshot.websitePreview?.let { preview ->
+                val safeImage = preview.imageUrl?.let { photoLink(it) }
+                when {
+                    safeImage == null && preview.text == null -> null
+                    safeImage == preview.imageUrl -> preview
+                    else -> preview.copy(imageUrl = safeImage)
+                }
+            }
+        return if (sanitizedCard === snapshot.card && sanitizedPreview === snapshot.websitePreview) {
+            snapshot
+        } else {
+            snapshot.copy(card = sanitizedCard, websitePreview = sanitizedPreview)
         }
     }
 

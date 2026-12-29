@@ -132,6 +132,8 @@ import to.pubky.maps.fuel.formatFuelTimestamp
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
+import to.pubky.maps.net.AllowedPhotoOriginKey
+import to.pubky.maps.net.PublicPhotoRedirectsKey
 import to.pubky.maps.net.SameOriginImageRedirectsKey
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.TransitLegMode
@@ -550,16 +552,27 @@ private const val PREVIEW_IMAGE_DECODE_PX = 800
  */
 internal val LocalSameOriginImageRedirects = staticCompositionLocalOf { false }
 
+/**
+ * When true, [LocalRemoteImage] marks requests with [PublicPhotoRedirectsKey] (and optional
+ * [LocalAllowedPhotoOrigin]) so [appImageLoader] validates every address and redirect hop with `photoLink`.
+ */
+internal val LocalPublicPhotoRedirects = staticCompositionLocalOf { false }
+
+/** Optional Panoramax server origin allowed alongside public HTTPS hosts when [LocalPublicPhotoRedirects] is true. */
+internal val LocalAllowedPhotoOrigin = staticCompositionLocalOf<String?> { null }
+
 val LocalRemoteImage =
     staticCompositionLocalOf<RemoteImageContent> {
         { url, contentDescription, modifier, placeholder, contentScale, onError ->
             val grey = if (placeholder) ColorPainter(MapSurfaces.skeleton) else null
             val sizeObserver = LocalRemoteImageSizeObserver.current
             val sameOriginOnly = LocalSameOriginImageRedirects.current
+            val publicPhotoOnly = LocalPublicPhotoRedirects.current
+            val allowedOrigin = LocalAllowedPhotoOrigin.current
             val model: Any =
-                if (sizeObserver != null || sameOriginOnly) {
+                if (sizeObserver != null || sameOriginOnly || publicPhotoOnly) {
                     val platformContext = LocalPlatformContext.current
-                    remember(platformContext, url, sizeObserver != null, sameOriginOnly) {
+                    remember(platformContext, url, sizeObserver != null, sameOriginOnly, publicPhotoOnly, allowedOrigin) {
                         ImageRequest
                             .Builder(platformContext)
                             .data(url)
@@ -569,6 +582,11 @@ val LocalRemoteImage =
                                 }
                                 if (sameOriginOnly) {
                                     extras.set(SameOriginImageRedirectsKey, true)
+                                } else if (publicPhotoOnly) {
+                                    extras.set(PublicPhotoRedirectsKey, true)
+                                    if (allowedOrigin != null) {
+                                        extras.set(AllowedPhotoOriginKey, allowedOrigin)
+                                    }
                                 }
                             }.build()
                     }
@@ -1223,29 +1241,34 @@ private fun CardImageContent(
     modifier: Modifier,
     onFailed: () -> Unit,
 ) {
-    RemoteImage(
-        url,
-        contentDescription = "Photo of the place",
-        modifier = modifier,
-        onFailed = onFailed,
+    CompositionLocalProvider(
+        LocalPublicPhotoRedirects provides true,
+        LocalAllowedPhotoOrigin provides null,
     ) {
-        creditText?.let { text ->
-            Text(
-                text,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier =
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .then(
-                            creditLink?.let { link -> Modifier.clickable(onClickLabel = creditLabel) { actions.onOpenLink(link) } }
-                                ?: Modifier,
-                        ).padding(horizontal = Space.sm, vertical = Space.xs),
-            )
+        RemoteImage(
+            url,
+            contentDescription = "Photo of the place",
+            modifier = modifier,
+            onFailed = onFailed,
+        ) {
+            creditText?.let { text ->
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .then(
+                                creditLink?.let { link -> Modifier.clickable(onClickLabel = creditLabel) { actions.onOpenLink(link) } }
+                                    ?: Modifier,
+                            ).padding(horizontal = Space.sm, vertical = Space.xs),
+                )
+            }
         }
     }
 }
@@ -1786,16 +1809,21 @@ private fun WebsitePreviewCard(
             }
             if (imageUrl != null) {
                 Spacer(Modifier.width(Space.md))
-                ObserveWebsiteImageSize(imageUrl, onImageFailed) {
-                    RemoteImage(
-                        imageUrl,
-                        contentDescription = null,
-                        modifier =
-                            Modifier
-                                .size(72.dp)
-                                .clip(MaterialTheme.shapes.small),
-                        onFailed = onImageFailed,
-                    )
+                CompositionLocalProvider(
+                    LocalPublicPhotoRedirects provides true,
+                    LocalAllowedPhotoOrigin provides null,
+                ) {
+                    ObserveWebsiteImageSize(imageUrl, onImageFailed) {
+                        RemoteImage(
+                            imageUrl,
+                            contentDescription = null,
+                            modifier =
+                                Modifier
+                                    .size(72.dp)
+                                    .clip(MaterialTheme.shapes.small),
+                            onFailed = onImageFailed,
+                        )
+                    }
                 }
             }
         }
