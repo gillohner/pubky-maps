@@ -161,4 +161,37 @@ class VehicleProfileTest {
         // Unsanitized values above maxCanonical are not silently clamped down to the edit ceiling.
         assertEquals("39.4 ft", formatVehicleDimension(12.0, VehicleDimension.Height, DistanceUnit.MilesFeet))
     }
+
+    @Test
+    fun withoutAvoidsPhraseAndRoutingProfileNormalizeAllCombinations() {
+        assertEquals("", withoutAvoidsPhrase(VehicleProfile.Default))
+        assertEquals("without tolls", withoutAvoidsPhrase(VehicleProfile(avoidTolls = true)))
+        assertEquals("without ferries", withoutAvoidsPhrase(VehicleProfile(avoidFerries = true)))
+        assertEquals("without motorways", withoutAvoidsPhrase(VehicleProfile(avoidMotorways = true)))
+        assertEquals("without tolls or ferries", withoutAvoidsPhrase(VehicleProfile(avoidTolls = true, avoidFerries = true)))
+        assertEquals("without tolls or motorways", withoutAvoidsPhrase(VehicleProfile(avoidTolls = true, avoidMotorways = true)))
+        assertEquals("without ferries or motorways", withoutAvoidsPhrase(VehicleProfile(avoidFerries = true, avoidMotorways = true)))
+        assertEquals(
+            "without tolls, ferries or motorways",
+            withoutAvoidsPhrase(VehicleProfile(avoidTolls = true, avoidFerries = true, avoidMotorways = true)),
+        )
+
+        val motorhome =
+            VehicleProfile(
+                kind = VehicleKind.Motorhome,
+                heightMeters = 3.2,
+                weightTonnes = 4.2,
+                fuelOrPlug = "fuel:diesel",
+                avoidTolls = true,
+                avoidMotorways = true,
+            )
+        assertEquals(
+            VehicleProfile(kind = VehicleKind.Car, heightMeters = 3.2, weightTonnes = 4.2),
+            motorhome.withoutAvoidsForRouting(),
+        )
+        assertEquals(
+            VehicleProfile.Default,
+            VehicleProfile(kind = VehicleKind.Van, fuelOrPlug = "socket:type2", avoidTolls = true).withoutAvoidsForRouting(),
+        )
+    }
 }

@@ -275,4 +275,119 @@ class DirectionsTextsTest {
             ),
         )
     }
+
+    @Test
+    fun avoidCostLineUsesDisplayedMinuteDifferenceAndOmitsZeroOrGuided() {
+        val lyonRoute = Route(listOf(GeoPoint(45.76, 4.83), GeoPoint(43.61, 3.87)), seconds = 21_486.0, meters = 426_000.0)
+        val lucerneRoute = Route(listOf(GeoPoint(47.05, 8.31), GeoPoint(46.17, 8.80)), seconds = 16_373.0, meters = 190_300.0)
+
+        fun carDirections(
+            route: Route,
+            vehicle: VehicleProfile?,
+            baselineSeconds: Double?,
+            mode: TravelMode = TravelMode.Car,
+            guiding: Boolean = false,
+        ) = Directions(
+            "osm:node/1",
+            route.points.last(),
+            mode,
+            route.points.first(),
+            RouteStatus.Found(route, "https://valhalla1.openstreetmap.de"),
+            guiding = guiding,
+            vehicle = vehicle,
+            avoidBaselineSeconds = baselineSeconds,
+        )
+
+        // Displayed minute difference (358 min - 205 min = 153 min = +2 h 33 min), avoiding raw-delta rounding drift.
+        assertEquals(
+            "+2 h 33 min without tolls",
+            routeAvoidCostLine(carDirections(lyonRoute, VehicleProfile(avoidTolls = true), baselineSeconds = 12_276.0), lyonRoute),
+        )
+        assertEquals(
+            "+2 h 27 min without motorways",
+            routeAvoidCostLine(
+                carDirections(lucerneRoute, VehicleProfile(avoidMotorways = true), baselineSeconds = 7_539.0),
+                lucerneRoute,
+            ),
+        )
+        assertEquals(
+            "+19 min without tolls or motorways",
+            routeAvoidCostLine(
+                carDirections(
+                    lyonRoute.copy(seconds = 3_826.0),
+                    VehicleProfile(avoidTolls = true, avoidMotorways = true),
+                    baselineSeconds = 2_698.0,
+                ),
+                lyonRoute.copy(seconds = 3_826.0),
+            ),
+        )
+        assertEquals(
+            "+21 min without tolls, ferries or motorways",
+            routeAvoidCostLine(
+                carDirections(
+                    lyonRoute.copy(seconds = 4_174.0),
+                    VehicleProfile(avoidTolls = true, avoidFerries = true, avoidMotorways = true),
+                    baselineSeconds = 2_910.0,
+                ),
+                lyonRoute.copy(seconds = 4_174.0),
+            ),
+        )
+
+        // Sub-minute / equal / faster / non-finite baselines, guiding, non-Car, or missing avoids return null.
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(lyonRoute.copy(seconds = 851.0), VehicleProfile(avoidTolls = true), baselineSeconds = 851.0),
+                lyonRoute.copy(seconds = 851.0),
+            ),
+        )
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(lyonRoute.copy(seconds = 855.0), VehicleProfile(avoidTolls = true), baselineSeconds = 845.0),
+                lyonRoute.copy(seconds = 855.0),
+            ),
+        )
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(lyonRoute.copy(seconds = 855.0), VehicleProfile(avoidTolls = true), baselineSeconds = 1_000.0),
+                lyonRoute.copy(seconds = 855.0),
+            ),
+        )
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(lyonRoute, VehicleProfile(avoidTolls = true), baselineSeconds = Double.NaN),
+                lyonRoute,
+            ),
+        )
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(lyonRoute, VehicleProfile(avoidTolls = true), baselineSeconds = 12_276.0, guiding = true),
+                lyonRoute,
+            ),
+        )
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(lyonRoute, VehicleProfile(avoidTolls = true), baselineSeconds = 12_276.0, mode = TravelMode.Bike),
+                lyonRoute,
+            ),
+        )
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(lyonRoute, VehicleProfile(heightMeters = 3.2), baselineSeconds = 12_276.0),
+                lyonRoute,
+            ),
+        )
+        assertNull(
+            routeAvoidCostLine(
+                carDirections(lyonRoute, VehicleProfile(avoidTolls = true), baselineSeconds = null),
+                lyonRoute,
+            ),
+        )
+
+        // Summary drops redundant avoids when cost line is displayed while preserving vehicle limits.
+        assertNull(routeVehicleSummary(VehicleProfile(avoidTolls = true), includeAvoids = false))
+        assertEquals(
+            "Checked for 3.2 m",
+            routeVehicleSummary(VehicleProfile(heightMeters = 3.2, avoidTolls = true), includeAvoids = false),
+        )
+    }
 }

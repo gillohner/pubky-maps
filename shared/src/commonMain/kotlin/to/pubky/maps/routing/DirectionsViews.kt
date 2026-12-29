@@ -938,7 +938,15 @@ private fun RouteSummary(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    routeVehicleSummary(directions.vehicle, currentDistanceUnit)?.let { summary ->
+                    val avoidCostLine = routeAvoidCostLine(directions, route)
+                    avoidCostLine?.let { cost ->
+                        Text(
+                            cost,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    routeVehicleSummary(directions.vehicle, currentDistanceUnit, includeAvoids = avoidCostLine == null)?.let { summary ->
                         Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (directions.vehicle?.hasDimensions == true) {

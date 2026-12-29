@@ -5,15 +5,18 @@ import to.pubky.maps.config.VehicleDimension
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.config.avoidPhrase
 import to.pubky.maps.config.formatVehicleDimension
+import to.pubky.maps.config.withoutAvoidsPhrase
 import to.pubky.maps.search.formatDistance
 import kotlin.math.roundToInt
 
 /** What the route panel calls the user's position as an end of the route. */
 const val YOUR_LOCATION = "Your location"
 
+private fun displayedMinutes(seconds: Double): Int = (seconds / 60).roundToInt().coerceAtLeast(1)
+
 /** "18 min", "1 h 5 min", "2 h": a route's time, at least a minute. */
 fun durationText(seconds: Double): String {
-    val minutes = (seconds / 60).roundToInt().coerceAtLeast(1)
+    val minutes = displayedMinutes(seconds)
     val hours = minutes / 60
     val rest = minutes % 60
     return when {
@@ -241,12 +244,32 @@ fun routeNotice(
 const val VEHICLE_LIMITS_NOTE = "Not every limit is in OSM — watch road signs."
 
 /**
+ * Extra travel time caused by active Car avoid toggles compared to the un-avoided Car baseline
+ * (e.g. `"+2 h 33 min without tolls"`), or null when planning is inactive, no baseline is known,
+ * or avoiding roads adds less than 1 displayed minute.
+ */
+fun routeAvoidCostLine(
+    directions: Directions,
+    route: Route,
+): String? {
+    if (directions.mode != TravelMode.Car || directions.guiding) return null
+    val vehicle = directions.vehicle ?: return null
+    if (!vehicle.hasAvoids) return null
+    val baselineSeconds = directions.avoidBaselineSeconds ?: return null
+    if (!baselineSeconds.isFinite() || baselineSeconds < 0.0 || !route.seconds.isFinite()) return null
+    val extraMinutes = displayedMinutes(route.seconds) - displayedMinutes(baselineSeconds)
+    if (extraMinutes <= 0) return null
+    return "+${durationText(extraMinutes * 60.0)} ${withoutAvoidsPhrase(vehicle)}"
+}
+
+/**
  * One-line summary for car routes when [vehicle] has sizes, weight, or avoid toggles
  * (e.g. `"Checked for 3.2 m"`, `"Checked for 10.5 ft · avoids tolls"`, `"Avoids tolls and ferries"`).
  */
 fun routeVehicleSummary(
     vehicle: VehicleProfile?,
     unit: DistanceUnit = DistanceUnit.Kilometres,
+    includeAvoids: Boolean = true,
 ): String? {
     if (vehicle == null || !vehicle.hasRoutingOptions) return null
     val dimParts =
@@ -256,7 +279,7 @@ fun routeVehicleSummary(
             vehicle.lengthMeters?.let { add("${formatVehicleDimension(it, VehicleDimension.Length, unit)} long") }
             vehicle.weightTonnes?.let { add(formatVehicleDimension(it, VehicleDimension.Weight, unit)) }
         }
-    val avoids = if (vehicle.hasAvoids) avoidPhrase(vehicle) else null
+    val avoids = if (includeAvoids && vehicle.hasAvoids) avoidPhrase(vehicle) else null
     return when {
         dimParts.isNotEmpty() && avoids != null -> "Checked for ${dimParts.joinToString(
             " · ",

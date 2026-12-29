@@ -115,13 +115,21 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
       route — could not avoid**). Only steps with at least `0.5 km` or half of the step tolled
       outside those two lists carry **· Toll** (when `/trace_attributes` failed, no step carries
       **· Toll**).
+  - When any avoid option (**Avoid tolls**, **Avoid ferries**, **Avoid motorways**) is active on a
+    non-guiding **Car** route, Pubky Maps compares the route's displayed travel time against the
+    matching un-avoided route (reusing the cached duration when already loaded or asking `/route`
+    with avoids cleared after any `/trace_attributes` check) and shows one muted line when avoiding
+    adds at least a minute (for example `+2 h 33 min without tolls` or `+19 min without tolls or
+    motorways`), omitting the redundant `Avoids …` wording from the vehicle summary while keeping
+    active vehicle sizes (`Checked for 3.2 m`). Starting guidance or failing to reach the baseline
+    leaves routing status unaffected and omits the cost line.
   - When **Settings → My vehicle** sets dimensions, weight or avoid switches (stored on this phone
     only and sent to Valhalla in `costing_options.auto`), one line under the arrival time names what
     was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
-    `Avoids tolls and ferries` when only avoids are on), and whenever sizes or weight are set a
-    short warning reads `Not every limit is in OSM — watch road signs.`. Editing My vehicle or an
-    avoid switch re-routes an open car route at once, and if Valhalla refuses or fails a route within
-    those sizes, route planning never silently retries without them.
+    `Avoids tolls and ferries` when only avoids are on and no avoid cost line is shown), and whenever
+    sizes or weight are set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing
+    My vehicle or an avoid switch re-routes an open car route at once, and if Valhalla refuses or fails
+    a route within those sizes, route planning never silently retries without them.
   - Country-specific vehicle toll rules join on one muted line (joined with ` · ` when several
     countries apply), while keeping any remaining tolled country outside those rules visible on the
     same line (e.g. `Over 3.5 t: GO-Box or toll needed in Austria · Includes tolls` in `AT` + `IT`):

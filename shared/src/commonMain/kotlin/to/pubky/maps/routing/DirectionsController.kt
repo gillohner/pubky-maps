@@ -27,6 +27,7 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 private const val MAX_LIVE_TRIP_LEGS = 4
+private const val MAX_AVOID_BASELINE_CACHE_ENTRIES = 16
 private val TRANSIT_STALE_FIX_AGE = 45.seconds
 
 /**
@@ -292,6 +293,8 @@ data class Directions(
     val tolledCountries: Set<String> = emptySet(),
     /** Indices of [steps] carrying `"Toll"`, or null when `/trace_attributes` has not resolved them. */
     val nonVignetteTollSteps: Set<Int>? = null,
+    /** Travel time in seconds of the matching un-avoided Car route when known, for [routeAvoidCostLine]. */
+    val avoidBaselineSeconds: Double? = null,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -445,6 +448,8 @@ class DirectionsController(
     private var lastMode = TravelMode.Car
     private var request: Job? = null
     private var tollJob: Job? = null
+    private var baselineJob: Job? = null
+    private val avoidBaselineCache = LinkedHashMap<BaselineKey, Double>()
     private var pagingRequest: Job? = null
     private var tripRunRequest: Job? = null
     private var transitReplanJob: Job? = null
@@ -716,6 +721,7 @@ class DirectionsController(
                 routeCountries = emptySet(),
                 tolledCountries = emptySet(),
                 nonVignetteTollSteps = null,
+                avoidBaselineSeconds = null,
             )
         state.value = asked
         asking = asked
@@ -737,19 +743,30 @@ class DirectionsController(
                                 asked.stops
                             }
                         val changed = reordered != asked.stops
-                        val needsTrace = shouldTraceTolls(asked.mode, activeVehicle, answer.route) && routing is TollTraceRouting
-                        state.value =
-                            now.copy(
-                                status = RouteStatus.Found(answer.route, answer.server),
-                                stops = reordered,
-                                reachedStops = 0,
-                                tollsPending = needsTrace,
-                                routeCountries = emptySet(),
-                                tolledCountries = emptySet(),
-                                nonVignetteTollSteps = null,
+                        val optimizedPoints = now.copy(stops = reordered, reachedStops = 0).routePoints() ?: points
+                        val updated =
+                            applyCarRouteExtras(
+                                base =
+                                    now.copy(
+                                        status = RouteStatus.Found(answer.route, answer.server),
+                                        stops = reordered,
+                                        reachedStops = 0,
+                                    ),
+                                route = answer.route,
+                                points = optimizedPoints,
+                                activeVehicle = activeVehicle,
+                                allowBaseline = true,
                             )
+                        state.value = updated
                         onOptimized(asked.stops, changed)
-                        if (needsTrace) launchTollTrace(answer.route, answer.server, activeVehicle)
+                        launchCarRouteExtras(
+                            route = answer.route,
+                            server = answer.server,
+                            points = optimizedPoints,
+                            activeVehicle = activeVehicle,
+                            directions = updated,
+                            allowBaseline = true,
+                        )
                     }
 
                     is OptimizedRouteAnswer.NoRoute -> {
@@ -853,6 +870,8 @@ class DirectionsController(
             return
         }
         if (!current.canGuide) return
+        baselineJob?.cancel()
+        baselineJob = null
         offFixes = 0
         rerouted = null
         measured = null
@@ -1348,6 +1367,22 @@ class DirectionsController(
         if (!current.rerouting && current.status != RouteStatus.Unreachable) {
             health?.recovered(ServicePart.Routing)
         }
+        val endedStatus = if (current.rerouting) RouteStatus.Finding else current.status
+        val endedFound = endedStatus as? RouteStatus.Found
+        val activeVehicle = current.vehicle
+        val endedPoints =
+            if (endedFound != null && current.mode == TravelMode.Car && !current.reversed) {
+                val startPoint = endedFound.route.points.firstOrNull()
+                startPoint?.let { listOf(it) + current.stops.drop(current.reachedStops).map { stop -> stop.point } + current.place }
+            } else {
+                null
+            }
+        val cachedBaseline =
+            if (endedFound != null && endedPoints != null && activeVehicle?.hasAvoids == true) {
+                current.avoidBaselineSeconds ?: avoidBaselineCache[baselineKeyFor(endedPoints, activeVehicle)]
+            } else {
+                current.avoidBaselineSeconds
+            }
         state.value =
             current.copy(
                 guiding = false,
@@ -1355,11 +1390,15 @@ class DirectionsController(
                 transitProgress = null,
                 transitDestination = null,
                 arrivedAt = null,
-                status = if (current.rerouting) RouteStatus.Finding else current.status,
+                status = endedStatus,
                 routeFitted = current.routeFitted && !current.rerouting,
                 rerouting = false,
                 noNewRoute = null,
+                avoidBaselineSeconds = cachedBaseline,
             )
+        if (endedFound != null && endedPoints != null && activeVehicle?.hasAvoids == true && cachedBaseline == null) {
+            launchAvoidBaseline(endedFound.route, endedFound.server, endedPoints, activeVehicle, tollJob)
+        }
     }
 
     /** Asks again after a failure, between the same points. */
@@ -1668,6 +1707,8 @@ class DirectionsController(
         request = null
         tollJob?.cancel()
         tollJob = null
+        baselineJob?.cancel()
+        baselineJob = null
         pagingRequest?.cancel()
         pagingRequest = null
         tripRunRequest?.cancel()
@@ -1754,6 +1795,7 @@ class DirectionsController(
                 routeCountries = emptySet(),
                 tolledCountries = emptySet(),
                 nonVignetteTollSteps = null,
+                avoidBaselineSeconds = null,
             )
         state.value = asked
         asking = asked
@@ -1780,18 +1822,28 @@ class DirectionsController(
                     if (asking !== asked || now == null) return@launch
                     val status = statusOf(answer)
                     if (status is RouteStatus.Found) {
-                        val needsTrace = shouldTraceTolls(asked.mode, activeVehicle, status.route) && routing is TollTraceRouting
-                        state.value =
-                            now.copy(
-                                status = status,
-                                stops = remainingStops,
-                                reachedStops = 0,
-                                tollsPending = needsTrace,
-                                routeCountries = emptySet(),
-                                tolledCountries = emptySet(),
-                                nonVignetteTollSteps = null,
+                        val updated =
+                            applyCarRouteExtras(
+                                base =
+                                    now.copy(
+                                        status = status,
+                                        stops = remainingStops,
+                                        reachedStops = 0,
+                                    ),
+                                route = status.route,
+                                points = points,
+                                activeVehicle = activeVehicle,
+                                allowBaseline = true,
                             )
-                        if (needsTrace) launchTollTrace(status.route, status.server, activeVehicle)
+                        state.value = updated
+                        launchCarRouteExtras(
+                            route = status.route,
+                            server = status.server,
+                            points = points,
+                            activeVehicle = activeVehicle,
+                            directions = updated,
+                            allowBaseline = true,
+                        )
                     } else {
                         state.value = now.copy(status = status)
                     }
@@ -1799,12 +1851,102 @@ class DirectionsController(
             }
     }
 
+    private fun baselineKeyFor(
+        points: List<GeoPoint>,
+        activeVehicle: VehicleProfile?,
+    ): BaselineKey = BaselineKey(points, activeVehicle?.withoutAvoidsForRouting() ?: VehicleProfile.Default)
+
+    private fun cacheAvoidBaseline(
+        key: BaselineKey,
+        seconds: Double,
+    ) {
+        if (!seconds.isFinite() || seconds < 0.0) return
+        avoidBaselineCache.remove(key)
+        avoidBaselineCache[key] = seconds
+        while (avoidBaselineCache.size > MAX_AVOID_BASELINE_CACHE_ENTRIES) {
+            val eldest = avoidBaselineCache.keys.firstOrNull() ?: break
+            avoidBaselineCache.remove(eldest)
+        }
+    }
+
+    private fun applyCarRouteExtras(
+        base: Directions,
+        route: Route,
+        points: List<GeoPoint>,
+        activeVehicle: VehicleProfile?,
+        allowBaseline: Boolean,
+    ): Directions {
+        if (base.mode != TravelMode.Car) {
+            return base.copy(
+                tollsPending = false,
+                routeCountries = emptySet(),
+                tolledCountries = emptySet(),
+                nonVignetteTollSteps = null,
+                avoidBaselineSeconds = null,
+            )
+        }
+        val needsTrace = shouldTraceTolls(TravelMode.Car, activeVehicle, route) && routing is TollTraceRouting
+        val key = baselineKeyFor(points, activeVehicle)
+        val hasAvoids = activeVehicle?.hasAvoids == true
+        val cachedBaseline =
+            when {
+                !hasAvoids -> {
+                    if (!base.guiding) cacheAvoidBaseline(key, route.seconds)
+                    null
+                }
+
+                !allowBaseline -> {
+                    null
+                }
+
+                else -> {
+                    avoidBaselineCache[key]
+                }
+            }
+        return base.copy(
+            tollsPending = needsTrace,
+            routeCountries = emptySet(),
+            tolledCountries = emptySet(),
+            nonVignetteTollSteps = null,
+            avoidBaselineSeconds = cachedBaseline,
+        )
+    }
+
+    private fun launchCarRouteExtras(
+        route: Route,
+        server: String,
+        points: List<GeoPoint>,
+        activeVehicle: VehicleProfile?,
+        directions: Directions,
+        allowBaseline: Boolean,
+    ) {
+        if (directions.mode != TravelMode.Car) {
+            baselineJob?.cancel()
+            baselineJob = null
+            return
+        }
+        val runningTrace =
+            if (directions.tollsPending) {
+                launchTollTrace(route, server, activeVehicle)
+            } else {
+                tollJob?.cancel()
+                tollJob = null
+                null
+            }
+        if (allowBaseline && activeVehicle?.hasAvoids == true && directions.avoidBaselineSeconds == null) {
+            launchAvoidBaseline(route, server, points, activeVehicle, runningTrace)
+        } else {
+            baselineJob?.cancel()
+            baselineJob = null
+        }
+    }
+
     private fun launchTollTrace(
         route: Route,
         server: String,
         activeVehicle: VehicleProfile?,
-    ) {
-        val traceClient = routing as? TollTraceRouting ?: return
+    ): Job? {
+        val traceClient = routing as? TollTraceRouting ?: return null
         tollJob?.cancel()
         tollJob =
             scope.launch {
@@ -1820,7 +1962,42 @@ class DirectionsController(
                         nonVignetteTollSteps = tollGeo?.nonVignetteTollSteps,
                     )
             }
+        return tollJob
     }
+
+    private fun launchAvoidBaseline(
+        route: Route,
+        server: String,
+        points: List<GeoPoint>,
+        activeVehicle: VehicleProfile,
+        precedingTrace: Job?,
+    ) {
+        val baselineClient = routing as? AvoidBaselineRouting ?: return
+        val baselineVehicle = activeVehicle.withoutAvoidsForRouting()
+        val key = BaselineKey(points, baselineVehicle)
+        baselineJob?.cancel()
+        baselineJob =
+            scope.launch {
+                precedingTrace?.join()
+                val before = state.value ?: return@launch
+                if (before.guiding || before.mode != TravelMode.Car) return@launch
+                if ((before.status as? RouteStatus.Found)?.route != route) return@launch
+                if (before.vehicle?.hasAvoids != true) return@launch
+                val answer = baselineClient.baselineRoute(points, baselineVehicle, server)
+                val baseRoute = (answer as? RouteAnswer.Found)?.route ?: return@launch
+                cacheAvoidBaseline(key, baseRoute.seconds)
+                val current = state.value ?: return@launch
+                if (current.guiding || current.mode != TravelMode.Car) return@launch
+                if ((current.status as? RouteStatus.Found)?.route != route) return@launch
+                if (current.vehicle?.hasAvoids != true) return@launch
+                state.value = current.copy(avoidBaselineSeconds = baseRoute.seconds)
+            }
+    }
+
+    private data class BaselineKey(
+        val points: List<GeoPoint>,
+        val vehicle: VehicleProfile,
+    )
 
     private suspend fun routeWithVehicle(
         points: List<GeoPoint>,
@@ -1847,11 +2024,22 @@ class DirectionsController(
     ) {
         val position = directions.position ?: return
         request?.cancel()
+        if (!directions.guiding) {
+            baselineJob?.cancel()
+            baselineJob = null
+        }
         if (!bypassThrottle) rerouted = position to timeSource.markNow()
         if (!forStopChange) pendingStops = null
         rebuildingForStopChange = forStopChange
         val activeVehicle = activeVehicleFor(directions.mode)
-        val asked = directions.copy(rerouting = true, noNewRoute = null, stopNotice = null, vehicle = activeVehicle)
+        val asked =
+            directions.copy(
+                rerouting = true,
+                noNewRoute = null,
+                stopNotice = null,
+                vehicle = activeVehicle,
+                avoidBaselineSeconds = if (directions.guiding) directions.avoidBaselineSeconds else null,
+            )
         state.value = asked
         asking = asked
         request =
@@ -1890,22 +2078,23 @@ class DirectionsController(
                 rebuildingForStopChange = false
                 pendingStops = null
                 val foundStatus = status as? RouteStatus.Found
-                val needsTrace =
-                    foundStatus != null &&
-                        shouldTraceTolls(asked.mode, activeVehicle, foundStatus.route) &&
-                        routing is TollTraceRouting
-                state.value =
+                var updatedPoints: List<GeoPoint>? = null
+                val updatedState =
                     when {
                         !now.guiding -> {
                             if (foundStatus != null) {
-                                now.copy(
-                                    status = foundStatus,
-                                    stops = targetRemaining,
-                                    reachedStops = 0,
-                                    tollsPending = needsTrace,
-                                    routeCountries = emptySet(),
-                                    tolledCountries = emptySet(),
-                                    nonVignetteTollSteps = null,
+                                updatedPoints = points
+                                applyCarRouteExtras(
+                                    base =
+                                        now.copy(
+                                            status = foundStatus,
+                                            stops = targetRemaining,
+                                            reachedStops = 0,
+                                        ),
+                                    route = foundStatus.route,
+                                    points = points,
+                                    activeVehicle = activeVehicle,
+                                    allowBaseline = true,
                                 )
                             } else {
                                 now.copy(
@@ -1914,11 +2103,13 @@ class DirectionsController(
                                     routeCountries = emptySet(),
                                     tolledCountries = emptySet(),
                                     nonVignetteTollSteps = null,
+                                    avoidBaselineSeconds = null,
                                 )
                             }
                         }
 
                         foundStatus != null -> {
+                            updatedPoints = points
                             offFixes = 0
                             val newlyReached =
                                 if (preserveNewlyReached) {
@@ -1927,19 +2118,23 @@ class DirectionsController(
                                     0
                                 }
                             val progress = now.position?.let { routeProgress(foundStatus.route, it, accuracyMeters = accuracy) }
-                            now.copy(
-                                status = foundStatus,
-                                stops = targetRemaining,
-                                reachedStops = newlyReached,
-                                progress = progress,
-                                arrivedAt = now.arrivedAt(progress),
-                                rerouting = false,
-                                announcement = announcementText?.let { GuidanceAnnouncement(++announcements, it) } ?: now.announcement,
-                                stopNotice = null,
-                                tollsPending = needsTrace,
-                                routeCountries = emptySet(),
-                                tolledCountries = emptySet(),
-                                nonVignetteTollSteps = null,
+                            applyCarRouteExtras(
+                                base =
+                                    now.copy(
+                                        status = foundStatus,
+                                        stops = targetRemaining,
+                                        reachedStops = newlyReached,
+                                        progress = progress,
+                                        arrivedAt = now.arrivedAt(progress),
+                                        rerouting = false,
+                                        announcement =
+                                            announcementText?.let { GuidanceAnnouncement(++announcements, it) } ?: now.announcement,
+                                        stopNotice = null,
+                                    ),
+                                route = foundStatus.route,
+                                points = points,
+                                activeVehicle = activeVehicle,
+                                allowBaseline = false,
                             )
                         }
 
@@ -1954,8 +2149,19 @@ class DirectionsController(
                             now.copy(rerouting = false, noNewRoute = status)
                         }
                     }
-                if (foundStatus != null && needsTrace) {
-                    launchTollTrace(foundStatus.route, foundStatus.server, activeVehicle)
+                state.value = updatedState
+                if (foundStatus != null && updatedPoints != null) {
+                    launchCarRouteExtras(
+                        route = foundStatus.route,
+                        server = foundStatus.server,
+                        points = updatedPoints,
+                        activeVehicle = activeVehicle,
+                        directions = updatedState,
+                        allowBaseline = !now.guiding,
+                    )
+                } else if (!now.guiding) {
+                    baselineJob?.cancel()
+                    baselineJob = null
                 }
             }
     }

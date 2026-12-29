@@ -100,6 +100,16 @@ data class VehicleProfile(
             fuelOrPlug = fuelOrPlug?.takeIf { key -> ALL_FUEL_OR_PLUG_KEYS.contains(key) },
         )
 
+    /** Returns a Car profile carrying only routing dimensions/weight with all avoid toggles off. */
+    fun withoutAvoidsForRouting(): VehicleProfile =
+        copy(
+            kind = VehicleKind.Car,
+            fuelOrPlug = null,
+            avoidTolls = false,
+            avoidFerries = false,
+            avoidMotorways = false,
+        ).sanitized()
+
     fun valueOf(dimension: VehicleDimension): Double? =
         when (dimension) {
             VehicleDimension.Height -> heightMeters
@@ -318,17 +328,26 @@ fun vehicleSettingsSummary(
     return parts.joinToString(" · ")
 }
 
-internal fun avoidPhrase(vehicle: VehicleProfile): String {
-    val items =
-        buildList {
-            if (vehicle.avoidTolls) add("tolls")
-            if (vehicle.avoidFerries) add("ferries")
-            if (vehicle.avoidMotorways) add("motorways")
-        }
-    return when (items.size) {
-        0 -> ""
-        1 -> "Avoids ${items[0]}"
-        2 -> "Avoids ${items[0]} and ${items[1]}"
-        else -> "Avoids ${items[0]}, ${items[1]} and ${items[2]}"
+private fun avoidItems(vehicle: VehicleProfile): List<String> =
+    buildList {
+        if (vehicle.avoidTolls) add("tolls")
+        if (vehicle.avoidFerries) add("ferries")
+        if (vehicle.avoidMotorways) add("motorways")
     }
-}
+
+private fun joinAvoidItems(
+    items: List<String>,
+    conjunction: String,
+): String =
+    when (items.size) {
+        0 -> ""
+        1 -> items[0]
+        2 -> "${items[0]} $conjunction ${items[1]}"
+        else -> "${items[0]}, ${items[1]} $conjunction ${items[2]}"
+    }
+
+internal fun avoidPhrase(vehicle: VehicleProfile): String =
+    joinAvoidItems(avoidItems(vehicle), "and").takeIf { it.isNotEmpty() }?.let { "Avoids $it" } ?: ""
+
+internal fun withoutAvoidsPhrase(vehicle: VehicleProfile): String =
+    joinAvoidItems(avoidItems(vehicle), "or").takeIf { it.isNotEmpty() }?.let { "without $it" } ?: ""

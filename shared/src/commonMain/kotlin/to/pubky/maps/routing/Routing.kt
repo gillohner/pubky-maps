@@ -101,6 +101,15 @@ fun interface TollTraceRouting {
     ): String?
 }
 
+/** Fetches the un-avoided Car baseline route for [points] so planning can show how much time avoid options add. */
+fun interface AvoidBaselineRouting {
+    suspend fun baselineRoute(
+        points: List<GeoPoint>,
+        vehicleWithoutAvoids: VehicleProfile,
+        preferredServer: String?,
+    ): RouteAnswer
+}
+
 /** Routes through [points] in order (start, any stops, end), through the routing servers of the user's list. */
 fun interface Routing {
     suspend fun route(
@@ -186,7 +195,8 @@ class HttpRouting(
     VehicleRouting,
     MatrixRouting,
     OptimizedRouting,
-    TollTraceRouting {
+    TollTraceRouting,
+    AvoidBaselineRouting {
     private val fallback = ServerFallback(clock)
     private val mutex = Mutex()
     private val lastRequest = HashMap<String, TimeMark>()
@@ -213,6 +223,33 @@ class HttpRouting(
             onRefusal = { RouteAnswer.NoRoute(it) },
             onUnreachable = { RouteAnswer.Unreachable },
         )
+
+    override suspend fun baselineRoute(
+        points: List<GeoPoint>,
+        vehicleWithoutAvoids: VehicleProfile,
+        preferredServer: String?,
+    ): RouteAnswer {
+        val currentServers = servers()
+        val orderedServers =
+            if (preferredServer != null && preferredServer in currentServers) {
+                listOf(preferredServer) + currentServers.filterNot { it == preferredServer }
+            } else {
+                currentServers
+            }
+        return executeRouteRequest(
+            points = points,
+            mode = TravelMode.Car,
+            vehicle = vehicleWithoutAvoids,
+            urlFor = ::valhallaRouteUrl,
+            serverList = orderedServers,
+            onSuccess = { text, routeUnits, server ->
+                val route = withContext(Dispatchers.Default) { parseValhallaRoute(text, routeUnits) }
+                RouteAnswer.Found(route, server)
+            },
+            onRefusal = { RouteAnswer.NoRoute(it) },
+            onUnreachable = { RouteAnswer.Unreachable },
+        )
+    }
 
     override suspend fun optimizeRoute(
         points: List<GeoPoint>,
@@ -244,6 +281,7 @@ class HttpRouting(
         mode: TravelMode,
         vehicle: VehicleProfile,
         urlFor: (String) -> String,
+        serverList: List<String> = servers(),
         onSuccess: suspend (text: String, routeUnits: DistanceUnit, server: String) -> T,
         onRefusal: (NoRouteReason) -> T,
         onUnreachable: () -> T,
@@ -252,7 +290,7 @@ class HttpRouting(
         val body = valhallaRouteBody(points, mode, routeUnits, vehicle)
         var refusal: NoRouteReason? = null
         val answer =
-            fallback.first(servers()) { server ->
+            fallback.first(serverList) { server ->
                 waitTurn(server)
                 client.postLimited(urlFor(server), ResponseLimits.ROUTE_BYTES, block = {
                     contentType(ContentType.Application.Json)
