@@ -80,7 +80,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.fuel.FuelGrade
-import to.pubky.maps.fuel.formatFuelUnavailableMessage
 import to.pubky.maps.fuel.fuelSummaryText
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.ChargerPlug
@@ -815,14 +814,6 @@ internal fun statusLine(
 
         state.pinakes == SourceState.Unreachable -> {
             "Pubky places are not answering"
-        }
-
-        state.fuelUnavailableCountries.isNotEmpty() && reach == SearchReach.Online -> {
-            formatFuelUnavailableMessage(state.fuelUnavailableCountries)
-        }
-
-        state.fuelPricesFailed && state.availableFuelGrades.isEmpty() && reach == SearchReach.Online -> {
-            "Fuel prices are not answering"
         }
 
         state.chargerStatusFailed -> {

@@ -229,7 +229,13 @@ The **Bookmarks** screen opens from the search page (or from **You**).
   Description, and `On this phone`, or `Private` / `Public` when signed in, with its plain
   sentence).
 - The row opens the Bookmarked places as their own page. It and each collection end in a chevron;
-  without Bookmarks the row only says how to make one, without a chevron or a tap.
+  without Bookmarks the row only says how to make one (`None yet. Tap Bookmark on a place's page.`
+  when signed in or set to **Phone only**, or `None yet. Sign in to bookmark, or choose Phone only in Settings.`
+  when signed out with Bookmarks kept on your homeserver), without a chevron or a tap.
+- When **Your collections** is empty without an inline **New collection** control (or when you open
+  an empty collection or an emptied **Bookmarked places** page while signed out with that data
+  type kept on your homeserver), the hint explains signing in or choosing **Phone only** in
+  **Settings → What is stored online** instead of telling you to tap **Bookmark** or **Add to collection**.
 - On the **Bookmarked places** page (when there is at least one bookmark):
   - **Filter bookmarks** narrows the list by name, kind, address or link (accent- and case-folded).
   - **Sort** orders rows by **Newest** (waiting writes and bookmarks saved or synced on this phone

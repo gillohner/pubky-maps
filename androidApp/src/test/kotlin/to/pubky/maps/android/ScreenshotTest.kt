@@ -287,6 +287,32 @@ class ScreenshotTest {
         )
     }
 
+    @Composable
+    private fun YouColdSignedOut() {
+        YouScreen(
+            state =
+                youUiState(
+                    account = signedOut,
+                    own = OwnData(),
+                    placeLabel = { it },
+                    settings = AppSettings(),
+                ),
+            onBack = {},
+            onOpenSettings = {},
+            onOpenAccount = {},
+            onOpenPlace = {},
+            onOpenAllBookmarks = {},
+            onOpenCollection = {},
+            onOpenAllCollections = {},
+            onCreateCollection = { _, _, _ -> },
+            onOpenAllPosts = null,
+            onEditPost = { _, _ -> },
+            onDeletePost = {},
+            nowMillis = 1_795_600_000_000L,
+            timeZone = TimeZone.UTC,
+        )
+    }
+
     private val signedOut = AccountState.SignedOut()
     private val signedIn = AccountState.SignedIn(user, cached, Connection.Online)
     private val offline = AccountState.SignedIn(user, cached, Connection.Offline)
@@ -309,6 +335,22 @@ class ScreenshotTest {
 
     @Test
     fun youSignedOutPhoneDark() = capture("you-signed-out", Device.Phone, dark = true) { You(account = signedOut) }
+
+    @Test
+    fun youSignedOutEmptyPhoneLight() = capture("you-signed-out-empty", Device.Phone, dark = false) { YouColdSignedOut() }
+
+    @Test
+    fun youSignedOutEmptyPhoneDark() = capture("you-signed-out-empty", Device.Phone, dark = true) { YouColdSignedOut() }
+
+    @Test
+    fun youSignedOutEmptyTabletLight() = capture("you-signed-out-empty", Device.Tablet, dark = false) { YouColdSignedOut() }
+
+    @Test
+    fun youSignedOutEmptyTabletDark() = capture("you-signed-out-empty", Device.Tablet, dark = true) { YouColdSignedOut() }
+
+    @Test
+    fun youSignedOutEmptyLargeFontPhoneLight() =
+        capture("you-signed-out-empty", Device.Phone, dark = false, largeFont = true) { YouColdSignedOut() }
 
     @Test
     fun youOfflinePhoneLight() = capture("you-offline", Device.Phone, dark = false) { You(account = offline) }

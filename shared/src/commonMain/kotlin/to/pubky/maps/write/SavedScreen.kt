@@ -141,6 +141,10 @@ data class SavedScreenState(
     val coverFiles: Map<String, String> = emptyMap(),
     /** Nexus server URLs in order for loading public collection cover photos. */
     val nexusServers: List<String> = emptyList(),
+    /** Whether Bookmarks stay on this phone only (no sign-in needed to bookmark a place). */
+    val bookmarksOnPhone: Boolean = false,
+    /** Whether Collections stay on this phone only (no sign-in needed to add a place). */
+    val listsOnPhone: Boolean = false,
 )
 
 /**
@@ -713,7 +717,18 @@ internal const val BOOKMARKED_PLACES = "Bookmarked places"
 
 private const val NO_BOOKMARKS_HINT = "Places you bookmark show here. Tap Bookmark on a place's page."
 
+private const val NO_BOOKMARKS_SIGN_IN_HINT =
+    "Bookmarks are kept on your homeserver. Sign in, or choose Phone only in Settings → What is stored online to keep them on this phone."
+
 private const val NO_BOOKMARKS_ROW = "None yet. Tap Bookmark on a place's page."
+
+private const val NO_BOOKMARKS_SIGN_IN_ROW = "None yet. Sign in to bookmark, or choose Phone only in Settings."
+
+private const val NO_COLLECTIONS_HOMESERVER =
+    "Collections are kept on your homeserver. Choose Phone only in Settings → What is stored online to keep them on this phone."
+
+private const val EMPTY_COLLECTION_HOMESERVER =
+    "No places in it yet. Sign in to add places from a place's page, or choose Phone only in Settings → What is stored online."
 
 /**
  * The lines a place's or collection's name takes in a row of the Bookmarks and Account pages before
@@ -751,10 +766,11 @@ private fun BookmarksOverview(
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item(key = "bookmarks") {
             val empty = state.places.isEmpty()
+            val emptyRowSummary = if (state.signedIn || state.bookmarksOnPhone) NO_BOOKMARKS_ROW else NO_BOOKMARKS_SIGN_IN_ROW
             // Without bookmarks the row only says how to make one: no chevron, no tap.
             ListRow(
                 title = BOOKMARKED_PLACES,
-                summary = if (empty) NO_BOOKMARKS_ROW else bookmarksFacts(state.places),
+                summary = if (empty) emptyRowSummary else bookmarksFacts(state.places),
                 end = if (empty) RowEnd.None else RowEnd.Page,
                 icon = AppIcons.Bookmark,
                 onClick = if (empty) null else onOpenBookmarks,
@@ -775,10 +791,18 @@ private fun BookmarksOverview(
         if (state.lists.isEmpty()) {
             item(key = "lists-empty") {
                 val hint =
-                    if (onNewList != null) {
-                        "Collections you make show here."
-                    } else {
-                        "Collections you make show here. Tap Add to collection on a place's page."
+                    when {
+                        onNewList != null -> {
+                            "Collections you make show here."
+                        }
+
+                        state.signedIn || state.listsOnPhone -> {
+                            "Collections you make show here. Tap Add to collection on a place's page."
+                        }
+
+                        else -> {
+                            NO_COLLECTIONS_HOMESERVER
+                        }
                     }
                 PageIntro(hint)
             }
@@ -857,7 +881,8 @@ private fun BookmarkedPlacesPage(
         if (state.refreshing) item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         // Removed on another device while the page is open: the page stays and says how to add one.
         if (state.places.isEmpty()) {
-            item(key = "places-empty") { PageIntro(NO_BOOKMARKS_HINT) }
+            val hint = if (state.signedIn || state.bookmarksOnPhone) NO_BOOKMARKS_HINT else NO_BOOKMARKS_SIGN_IN_HINT
+            item(key = "places-empty") { PageIntro(hint) }
             return@LazyColumn
         }
         item(key = "bookmarks-controls") {
@@ -1206,7 +1231,13 @@ private fun CollectionPage(
             }
         }
         if (list.items.isEmpty()) {
-            item(key = "empty") { PageIntro("No places in it yet. Tap Add to collection on a place's page.") }
+            val hint =
+                if (state.signedIn || state.listsOnPhone) {
+                    "No places in it yet. Tap Add to collection on a place's page."
+                } else {
+                    EMPTY_COLLECTION_HOMESERVER
+                }
+            item(key = "empty") { PageIntro(hint) }
         }
         // Keyed by position: a collection made elsewhere may hold the same link twice, and two equal keys crash the list.
         itemsIndexed(list.items, key = { index, _ -> "item:$index" }) { _, place ->

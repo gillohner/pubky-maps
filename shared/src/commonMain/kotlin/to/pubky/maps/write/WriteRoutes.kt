@@ -203,6 +203,8 @@ fun SavedRoute(
                         ?.get(Service.Nexus)
                         ?.map { it.url }
                         .orEmpty(),
+                bookmarksOnPhone = settings?.storage(DataKind.SavedPlaces) == StorageChoice.PhoneOnly,
+                listsOnPhone = settings?.storage(DataKind.Lists) == StorageChoice.PhoneOnly,
             ),
         onOpen = { place, name -> onOpen(place, savedPagePoint(place, name, own)) },
         onBack = onBack,

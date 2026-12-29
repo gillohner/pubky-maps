@@ -146,8 +146,6 @@ data class AlongRouteState(
     val sortByCheapest: Boolean = false,
     val availableFuelGrades: List<FuelGrade> = emptyList(),
     val activeFuelGrade: FuelGrade? = null,
-    val fuelPricesFailed: Boolean = false,
-    val fuelUnavailableCountries: Set<String> = emptySet(),
 )
 
 /**
@@ -418,8 +416,6 @@ class AlongRouteController(
                     }
                 val fuelAnswer = fuelTask?.await()
                 val fuelCountries = fuelAnswer?.countries.orEmpty()
-                val fuelUnavailable = fuelAnswer?.unavailableCountries.orEmpty()
-                val fuelFailed = fuelAnswer?.failed == true
                 val (availableGrades, activeGrade, corridorHits) =
                     if (fuelCountries.isNotEmpty()) {
                         withContext(sources.io) {
@@ -459,8 +455,6 @@ class AlongRouteController(
                         unreachable = initialTop.isEmpty() && allOnlineDown && fetched.offline.isNullOrEmpty(),
                         availableFuelGrades = availableGrades,
                         activeFuelGrade = activeGrade,
-                        fuelPricesFailed = fuelFailed,
-                        fuelUnavailableCountries = fuelUnavailable,
                     )
                 if (needsDetours.isEmpty()) return@launch
                 val candidatePoints = needsDetours.mapNotNull { it.result.place.point }

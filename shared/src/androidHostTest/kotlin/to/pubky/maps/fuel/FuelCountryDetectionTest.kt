@@ -22,6 +22,7 @@ import java.util.zip.GZIPOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FuelCountryDetectionTest {
@@ -202,7 +203,7 @@ class FuelCountryDetectionTest {
         }
 
     @Test
-    fun repositoryLookupForPlaceReportsUnavailableWhenManifestOmitsSpain() =
+    fun repositoryLookupForPlaceReturnsNullWhenManifestOmitsSpain() =
         runTest {
             CountryLanguages.clearLoadedForTest()
             registerBundledSearchAssets()
@@ -235,7 +236,7 @@ class FuelCountryDetectionTest {
                     category = "Petrol station",
                     facts = mapOf("amenity" to "fuel"),
                 )
-            assertEquals(FuelPlaceLookupResult.CountryUnavailable("es"), repo.lookupForPlaceResult(madridStation))
+            assertNull(repo.lookupForPlace(madridStation))
 
             val tokyoStation =
                 madridStation.copy(
@@ -244,6 +245,6 @@ class FuelCountryDetectionTest {
                     point = GeoPoint(35.6762, 139.6503),
                     osm = OsmId(OsmType.Node, 802),
                 )
-            assertEquals(FuelPlaceLookupResult.NotFound, repo.lookupForPlaceResult(tokyoStation))
+            assertNull(repo.lookupForPlace(tokyoStation))
         }
 }

@@ -226,10 +226,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   unmatched feed stations in view as their own pins. They offer a **Cheapest** chip and a **Fuel** grade
   dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `LPG`, `CNG`, etc.) that re-sort before
   truncating to the 15-result list without re-matching or extra network requests; prices older than their source's
-  rhythm show `(Old)`, when the live manifest omits a supported country and no cache is present
-  `"Fuel prices for <country> are not available now"` appears under the results, and when every
-  server in the **Fuel prices** list fails and no cache is
-  present, `"Fuel prices are not answering"` appears under the results without blocking the list.
+  rhythm show `(Old)`, and stations without loaded prices keep their OpenStreetMap details with no
+  missing-price message.
   When a plug, power or **Available now**
   filter omits stations that lack live status or plug/kW tags (`"No available charging stations
   in this area"` or `"No available charging stations match your filter"` when nothing matches

@@ -624,6 +624,16 @@ class WriteScreenshotTest {
     @Test
     fun savedScreenEmptyPhoneDark() = capture("write-saved-empty", Device.Phone, dark = true) { SavedScreenEmptyShot() }
 
+    @Test
+    fun savedScreenEmptyTabletLight() = capture("write-saved-empty", Device.Tablet, dark = false) { SavedScreenEmptyShot() }
+
+    @Test
+    fun savedScreenEmptyTabletDark() = capture("write-saved-empty", Device.Tablet, dark = true) { SavedScreenEmptyShot() }
+
+    @Test
+    fun savedScreenEmptyLargeFontPhoneLight() =
+        capture("write-saved-empty", Device.Phone, dark = false, largeFont = true) { SavedScreenEmptyShot() }
+
     @Composable
     private fun SignInFirstShot() {
         AccountScreen(

@@ -32,7 +32,11 @@ Sections appear in this order:
    places with the same name show their summary or coordinates so you can tell them apart. When
    signed in, items kept only on this phone carry the **On this phone** badge, and unsent writes
    show **Not sent yet**. When there is at least one bookmark, **All bookmarks** (or
-   **See all `N` bookmarks** past 3) opens the full list directly (Back returns to **You**).
+   **See all `N` bookmarks** past 3) opens the full list directly (Back returns to **You**). When
+   empty, a signed-in account prompts `Places you bookmark show here. Tap Bookmark on a place's page.`,
+   while a signed-out phone shows `Places you bookmark on this phone show here. Tap Bookmark on a place's page.`
+   only if Bookmarks are stored as **Phone only** and otherwise points to your homeserver and
+   **Settings → What is stored online**.
 3. **Collections (`N`):** newest collections (up to 3) with their cover thumbnail (when set), badge
    (`On this phone`, `Private`, `Public`) and place count; **New collection** right under the
    heading creates an empty collection on your phone or homeserver (Title, optional Description, and
@@ -80,6 +84,10 @@ Sections appear in this order:
    any open tag page closes.
 
 While signed out, only phone-only Bookmarks, Collections and phone-saved Routes are shown;
+when Bookmarks (or read-only Collections without an inline create control) are set to your
+homeserver, empty sections explain that they are kept on your homeserver and how to choose
+**Phone only** in **Settings → What is stored online** instead of telling you to tap
+**Bookmark** or add a place to a collection while signed out.
 **Posts (`0`)** and **Tags (`0`)** note that they are kept on your homeserver without repeating
 sign-in prompts.
 

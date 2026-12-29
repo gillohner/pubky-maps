@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -49,14 +50,25 @@ import to.pubky.maps.place.ChargerConnectorAvailability
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.LiveChargerStatus
+import to.pubky.maps.place.MapPlacesPage
 import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.PlaceCardInfo
+import to.pubky.maps.place.PlaceData
+import to.pubky.maps.place.PlacePageController
 import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlacePerson
+import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.ResourceView
+import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.GuidanceSearchOverlay
 import to.pubky.maps.routing.GuidanceSearchUi
-import to.pubky.maps.search.AlongRoutePlace
-import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.routing.Route
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.search.AlongRouteController
+import to.pubky.maps.search.AlongRouteSearch
 import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.InMemoryRecentSearchStore
 import to.pubky.maps.search.OsmTag
@@ -807,7 +819,7 @@ class ChargerAndFuelUiTest {
     }
 
     @Test
-    fun fuelSearchOffersCheapestToggleGradeFilterAndDeadSourceLine() {
+    fun fuelSearchOffersCheapestToggleGradeFilterAndKeepsStationsWhenSourceFails() {
         val paris = GeoPoint(48.8566, 2.3522)
         val area = SearchArea(paris, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(2.32, 48.84, 2.38, 48.87))
         val s1 =
@@ -969,7 +981,8 @@ class ChargerAndFuelUiTest {
             searchController.searchThisArea(area)
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Fuel prices are not answering").assertIsDisplayed()
+        compose.onNodeWithText("Budget Fuel").assertIsDisplayed()
+        compose.onNodeWithText("Fuel prices are not answering").assertDoesNotExist()
     }
 
     @Test
@@ -1776,7 +1789,7 @@ class ChargerAndFuelUiTest {
     }
 
     @Test
-    fun fuelSearchAndPlacePageAndAlongRouteShowUnavailableCountryNotice() {
+    fun fuelSearchInOmittedCountryKeepsStationsWithoutMissingPriceMessage() {
         val madrid = GeoPoint(40.4168, -3.7038)
         val area = SearchArea(madrid, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(-3.72, 40.40, -3.68, 40.43))
         val madridStation =
@@ -1816,7 +1829,7 @@ class ChargerAndFuelUiTest {
 
                 override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
 
-                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(unavailableCountries = setOf("es"))
+                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer()
 
                 override suspend fun lookupForPlace(place: PlaceRef) = null
             }
@@ -1859,28 +1872,80 @@ class ChargerAndFuelUiTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Repsol Madrid").assertIsDisplayed()
-        compose.onNodeWithText("Fuel prices for Spain are not available now").assertIsDisplayed()
+        compose.onNodeWithText("Fuel prices for Spain are not available now").assertDoesNotExist()
+        compose.onNodeWithText("Fuel prices are not answering").assertDoesNotExist()
     }
 
     @Test
-    fun placePageAndAlongRouteShowUnavailableCountryNotice() {
+    fun placePageInOmittedOrFailingCountryHidesMissingFuelPriceSection() {
         val madrid = GeoPoint(40.4168, -3.7038)
-        val unavailablePage =
-            PlacePageState(
-                place =
-                    PlaceRef(
-                        uri = "https://www.openstreetmap.org/node/4375",
-                        name = "Repsol Madrid",
-                        point = madrid,
-                        osm = OsmId(OsmType.Node, 4375),
-                        source = PlaceSource.Map,
-                        category = "Petrol station",
-                        facts = mapOf("amenity" to "fuel"),
-                    ),
-                loading = emptySet(),
-                fuelPricesUnavailableCountry = "es",
+        val madridStation =
+            PlaceRef(
+                uri = "https://www.openstreetmap.org/node/4375",
+                name = "Repsol Madrid",
+                point = madrid,
+                osm = OsmId(OsmType.Node, 4375),
+                source = PlaceSource.Map,
+                category = "Petrol station",
+                facts = mapOf("amenity" to "fuel"),
             )
+        val data =
+            object : PlaceData {
+                override suspend fun card(uris: List<String>): SourceAnswer<PlaceCardInfo?> =
+                    SourceAnswer.Answered(null, "https://pinakes.example")
+
+                override suspend fun cards(uris: List<String>): SourceAnswer<List<PlaceCardInfo>> =
+                    SourceAnswer.Answered(emptyList(), "https://pinakes.example")
+
+                override suspend fun resolve(uri: String): SourceAnswer<PlaceCardInfo?> =
+                    SourceAnswer.Answered(null, "https://pinakes.example")
+
+                override suspend fun placesIn(
+                    bbox: GeoBox,
+                    cursor: String?,
+                ): SourceAnswer<MapPlacesPage> = SourceAnswer.Answered(MapPlacesPage(emptyList(), null), "https://pinakes.example")
+
+                override suspend fun views(
+                    uris: List<String>,
+                    viewer: String?,
+                ): SourceAnswer<List<ResourceView>> = SourceAnswer.Answered(emptyList(), "https://nexus.example")
+
+                override suspend fun posts(
+                    resourceId: String,
+                    embeds: Boolean,
+                    skip: Int,
+                    limit: Int,
+                ): SourceAnswer<List<PlacePost>> = SourceAnswer.Answered(emptyList(), "https://nexus.example")
+
+                override suspend fun people(
+                    ids: List<String>,
+                    viewer: String?,
+                ): SourceAnswer<List<PlacePerson>> = SourceAnswer.Answered(emptyList(), "https://nexus.example")
+            }
+        val failingFuelLookup =
+            object : FuelPriceLookup {
+                override suspend fun countriesForArea(area: SearchArea) = listOf("es")
+
+                override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
+
+                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(failed = true)
+
+                override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = error("fuel prices unreachable")
+            }
         compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller =
+                remember {
+                    PlacePageController(
+                        data,
+                        cache = null,
+                        scope = scope,
+                        io = Dispatchers.Unconfined,
+                        fuelPrices = failingFuelLookup,
+                    )
+                }
+            LaunchedEffect(Unit) { controller.open(madridStation) }
+            val page by controller.state.collectAsState()
             PubkyMapsTheme {
                 MapScreen(
                     attribution =
@@ -1892,50 +1957,98 @@ class ChargerAndFuelUiTest {
                     onRetryMap = {},
                     onMyLocation = {},
                     onOpenYou = {},
-                    placePage = placeSlot(unavailablePage, fixedPlaceContext(), stop = SheetStop.Full),
+                    placePage = page?.let { placeSlot(it, fixedPlaceContext(), stop = SheetStop.Full) },
                 ) {
                     Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
                 }
             }
         }
-        compose.onNodeWithText("Fuel prices").assertIsDisplayed()
-        compose.onNodeWithText("Fuel prices for Spain are not available now").assertIsDisplayed()
+        compose.waitForIdle()
+        compose.onNodeWithText("Repsol Madrid").assertIsDisplayed()
+        compose.onNodeWithText("Details").assertIsDisplayed()
+        compose.onAllNodesWithText("Fuel prices").assertCountEquals(0)
+        compose.onNodeWithText("Fuel prices for Spain are not available now").assertDoesNotExist()
+        compose.onNodeWithText("Fuel prices are not answering").assertDoesNotExist()
     }
 
     @Test
-    fun alongRouteFuelSearchShowsUnavailableCountryNotice() {
+    fun alongRouteFuelSearchShowsStationsWithoutMissingPriceMessage() {
         val madrid = GeoPoint(40.4168, -3.7038)
-        val row =
-            AlongRoutePlace(
-                result =
-                    SearchResult(
-                        place =
-                            PlaceRef(
-                                uri = "https://www.openstreetmap.org/node/4375",
-                                name = "Repsol Madrid",
-                                point = madrid,
-                                osm = OsmId(OsmType.Node, 4375),
-                                source = PlaceSource.Map,
-                                category = "Petrol station",
-                            ),
-                        kind = PlaceKind.Fuel,
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ) = SourceAnswer.Answered(
+                    listOf(
+                        OfflinePlace(
+                            osm = OsmId(OsmType.Node, 4375),
+                            name = "Repsol Madrid",
+                            point = madrid,
+                            category = "Petrol station",
+                            key = "amenity",
+                            value = "fuel",
+                            facts = mapOf("amenity" to "fuel"),
+                        ),
                     ),
-                detourMeters = 120.0,
-                alongMeters = 800.0,
-                detourSeconds = 60.0,
+                    "https://ovp.example",
+                )
+            }
+        val failingFuelLookup =
+            object : FuelPriceLookup {
+                override suspend fun countriesForArea(area: SearchArea) = listOf("es")
+
+                override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
+
+                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(failed = true)
+
+                override suspend fun lookupForPlace(place: PlaceRef) = null
+            }
+        val madridRoute =
+            Route(
+                points = listOf(madrid, GeoPoint(40.4368, -3.7038)),
+                meters = 2_200.0,
+                seconds = 180.0,
+                steps = emptyList(),
+            )
+        val madridDirs =
+            Directions(
+                placeUri = "osm:node/4375",
+                place = GeoPoint(40.4368, -3.7038),
+                mode = TravelMode.Car,
+                position = madrid,
+                status = RouteStatus.Found(madridRoute, "https://valhalla.example"),
             )
         compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller =
+                remember {
+                    AlongRouteController(
+                        sources = AlongRouteSearch(search, fuelPrices = failingFuelLookup, io = Dispatchers.Unconfined),
+                        detourSeconds = { pts -> pts.map { 60.0 } },
+                        scope = scope,
+                    )
+                }
+            LaunchedEffect(Unit) { controller.pickTile(AlongRouteTile.Fuel, madridDirs) }
+            val state by controller.state.collectAsState()
             PubkyMapsTheme {
                 GuidanceSearchOverlay(
                     GuidanceSearchUi(
-                        state =
-                            AlongRouteState(
-                                open = true,
-                                query = "Fuel",
-                                activeTile = AlongRouteTile.Fuel,
-                                results = listOf(row),
-                                fuelUnavailableCountries = setOf("es"),
-                            ),
+                        state = state,
                         onClose = {},
                         onBackToTiles = {},
                         onPickTile = {},
@@ -1945,7 +2058,9 @@ class ChargerAndFuelUiTest {
                 )
             }
         }
+        compose.waitForIdle()
         compose.onNodeWithText("Repsol Madrid").assertIsDisplayed()
-        compose.onNodeWithText("Fuel prices for Spain are not available now").assertIsDisplayed()
+        compose.onNodeWithText("Fuel prices for Spain are not available now").assertDoesNotExist()
+        compose.onNodeWithText("Fuel prices are not answering").assertDoesNotExist()
     }
 }

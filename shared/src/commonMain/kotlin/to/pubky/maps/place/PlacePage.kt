@@ -129,7 +129,6 @@ import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.fuel.formatFuelTimestamp
-import to.pubky.maps.fuel.formatFuelUnavailableMessage
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OpenInAction
@@ -741,10 +740,6 @@ fun PlaceSections(
         )
         page.fuelPrices?.let { fuel ->
             FuelPricesSection(fuel, page.place.point ?: card?.point, context, actions.onOpenLink)
-        } ?: page.fuelPricesUnavailableCountry?.let { cc ->
-            formatFuelUnavailableMessage(listOf(cc))?.let { message ->
-                FuelPricesUnavailableSection(message)
-            }
         }
         page.chargerStatus?.let { status ->
             LiveAvailabilitySection(status, page.place.point ?: card?.point, context)
@@ -1531,19 +1526,6 @@ private fun FuelPricesSection(
                 color = if (sourceUrl != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-    }
-}
-
-@Composable
-private fun FuelPricesUnavailableSection(message: String) {
-    Column {
-        SectionTitle("Fuel prices")
-        Text(
-            message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
-        )
     }
 }
 

@@ -657,39 +657,4 @@ class ChargerAndFuelScreenshotTest {
 
     @Test
     fun chargerLiveOldPagePhoneLight() = capture("place-charger-live-old", Device.Phone, dark = false) { Screen(page = chargerLiveOldPage) }
-
-    private val fuelUnavailablePage =
-        fuelPage.copy(
-            place =
-                fuelPage.place.copy(
-                    uri = "https://www.openstreetmap.org/node/4375",
-                    name = "Repsol Madrid",
-                    point = GeoPoint(40.4168, -3.7038),
-                    address = "Paseo del Prado 10, Madrid",
-                    facts = fuelPage.place.facts + ("operator" to "Repsol"),
-                ),
-            card =
-                fuelPage.card?.let { card ->
-                    card.copy(facts = card.facts + ("operator" to "Repsol"))
-                },
-            savedAt = null,
-            failed = emptySet(),
-            fuelPrices = null,
-            fuelPricesUnavailableCountry = "es",
-        )
-
-    @Test
-    fun fuelUnavailablePagePhoneLight() =
-        capture("place-fuel-unavailable", Device.Phone, dark = false) { Screen(page = fuelUnavailablePage) }
-
-    @Test
-    fun fuelUnavailablePagePhoneDark() = capture("place-fuel-unavailable", Device.Phone, dark = true) { Screen(page = fuelUnavailablePage) }
-
-    @Test
-    fun fuelUnavailablePageTabletLight() =
-        capture("place-fuel-unavailable", Device.Tablet, dark = false) { Screen(page = fuelUnavailablePage) }
-
-    @Test
-    fun fuelUnavailablePageTabletDark() =
-        capture("place-fuel-unavailable", Device.Tablet, dark = true) { Screen(page = fuelUnavailablePage) }
 }

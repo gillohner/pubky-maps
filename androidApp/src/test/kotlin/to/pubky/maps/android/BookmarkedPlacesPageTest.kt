@@ -153,7 +153,7 @@ class BookmarkedPlacesPageTest {
         var shown by mutableStateOf(places)
         compose.setContent {
             PubkyMapsTheme {
-                SavedScreen(SavedScreenState(places = shown, lists = listOf(coffee)), onOpen = { _, _ -> }, onBack = {})
+                SavedScreen(SavedScreenState(places = shown, lists = listOf(coffee), signedIn = true), onOpen = { _, _ -> }, onBack = {})
             }
         }
         compose.onNodeWithText("Bookmarked places").performClick()
@@ -172,6 +172,67 @@ class BookmarkedPlacesPageTest {
         // One TalkBack stop, the row's name and its hint together, that opens nothing.
         compose.onNode(hasText("Bookmarked places") and hasText("None yet.", substring = true)).assertHasNoClickAction()
         compose.onAllNodesWithText("0 places").assertCountEquals(1) // Sunday walks', not the bookmarks'
+    }
+
+    @Test
+    fun signedOutEmptyBookmarksRowExplainsSignInOrPhoneOnlySetting() {
+        var bookmarksOnPhone by mutableStateOf(false)
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedScreen(
+                    SavedScreenState(
+                        places = emptyList(),
+                        lists = emptyList(),
+                        signedIn = false,
+                        keptChoices = listOf(Kept.Phone),
+                        bookmarksOnPhone = bookmarksOnPhone,
+                    ),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                )
+            }
+        }
+        compose.onNodeWithText("None yet. Sign in to bookmark, or choose Phone only in Settings.").assertExists()
+        compose.onAllNodesWithText("None yet. Tap Bookmark on a place's page.").assertCountEquals(0)
+        compose.onNode(hasText("Bookmarked places") and hasText("None yet.", substring = true)).assertHasNoClickAction()
+
+        compose.runOnUiThread { bookmarksOnPhone = true }
+        compose.waitForIdle()
+        compose.onNodeWithText("None yet. Tap Bookmark on a place's page.").assertExists()
+        compose.onAllNodesWithText("None yet. Sign in to bookmark, or choose Phone only in Settings.").assertCountEquals(0)
+    }
+
+    @Test
+    fun signedOutEmptyBookmarkedPlacesPageExplainsHomeserverOrPhoneOnlySetting() {
+        var shown by mutableStateOf(places.filter { it.kept == Kept.Phone })
+        var bookmarksOnPhone by mutableStateOf(false)
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedScreen(
+                    SavedScreenState(
+                        places = shown,
+                        lists = emptyList(),
+                        signedIn = false,
+                        keptChoices = listOf(Kept.Phone),
+                        bookmarksOnPhone = bookmarksOnPhone,
+                    ),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Bookmarked places").performClick()
+        shown = emptyList()
+        compose.waitForIdle()
+        compose
+            .onNodeWithText(
+                "Bookmarks are kept on your homeserver. Sign in, or choose Phone only in Settings → What is stored online to keep them on this phone.",
+            ).assertExists()
+        compose.onAllNodesWithText("Places you bookmark show here. Tap Bookmark on a place's page.").assertCountEquals(0)
+
+        compose.runOnUiThread { bookmarksOnPhone = true }
+        compose.waitForIdle()
+        compose.onNodeWithText("Places you bookmark show here. Tap Bookmark on a place's page.").assertExists()
     }
 
     @Test

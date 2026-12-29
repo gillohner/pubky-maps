@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import to.pubky.maps.fuel.FuelPlaceLookupResult
 import to.pubky.maps.fuel.FuelPriceLookup
 import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.OsmId
@@ -120,8 +119,6 @@ data class PlacePageState(
     val localCreatedOsmPlace: LocalCreatedOsmPlace? = null,
     /** Live or cached official fuel prices matched to this fuel station (FR, ES, IT, AT, PT, SI, HR). */
     val fuelPrices: FuelStationPrices? = null,
-    /** Supported country code (`es`, etc.) whose live fuel-price manifest omitted it on this lookup. */
-    val fuelPricesUnavailableCountry: String? = null,
     /** Live EV charger availability matched from a national feed (e.g. NDW Netherlands). */
     val chargerStatus: LiveChargerStatus? = null,
 ) {
@@ -692,7 +689,7 @@ class PlacePageController(
         val lookup = fuelPrices ?: return
         val current = _state.value?.takeIf { it.place.uri == place.uri } ?: return
         val point = place.point ?: current.card?.point ?: return
-        if (current.fuelPrices != null || current.fuelPricesUnavailableCountry != null) return
+        if (current.fuelPrices != null) return
         val looksFuel =
             place.source == PlaceSource.FuelPrice ||
                 isFuelStation(place.category, current.card?.category, current.osmFacts)
@@ -709,17 +706,8 @@ class PlacePageController(
             )
         fuelJob =
             scope.launch {
-                when (val result = runCatching { lookup.lookupForPlaceResult(queryPlace) }.getOrNull()) {
-                    is FuelPlaceLookupResult.Found -> {
-                        update(place) { it.copy(fuelPrices = result.prices, fuelPricesUnavailableCountry = null) }
-                    }
-
-                    is FuelPlaceLookupResult.CountryUnavailable -> {
-                        update(place) { it.copy(fuelPrices = null, fuelPricesUnavailableCountry = result.country) }
-                    }
-
-                    FuelPlaceLookupResult.NotFound, null -> {}
-                }
+                val found = runCatching { lookup.lookupForPlace(queryPlace) }.getOrNull() ?: return@launch
+                update(place) { it.copy(fuelPrices = found) }
             }
     }
 
