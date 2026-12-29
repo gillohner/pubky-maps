@@ -51,6 +51,12 @@ data class SearchCategory(
         return if (plain.isEmpty()) null else copy(tags = plain, tagFacts = emptyMap())
     }
 
+    /** True when this category searches motorhome, caravan, or camping overnight sites. */
+    internal fun isOvernightCategory(): Boolean = this == OVERNIGHT_CATEGORY || tags.any { it == CARAVAN_SITE_TAG || it == CAMP_SITE_TAG }
+
+    /** True when this category strictly asks for campsites (`tourism=camp_site` alone). */
+    internal fun isCampsiteOnlyCategory(): Boolean = tags == listOf(CAMP_SITE_TAG)
+
     /**
      * Whether sites in this category carry `maxlength` constraints that should hide places shorter
      * than Settings → My vehicle length.
@@ -564,7 +570,7 @@ internal fun SearchState.resolvedCategory(): SearchCategory? {
  */
 val SearchState.categoryOnMap: SearchCategory?
     get() =
-        if (filters.hasChargerFilter) {
+        if (filters.hasChargerFilter || filters.hasOvernightFilter) {
             null
         } else {
             resolvedCategory()?.withoutFactRules()

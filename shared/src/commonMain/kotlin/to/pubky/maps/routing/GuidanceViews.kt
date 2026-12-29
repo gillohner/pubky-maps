@@ -59,6 +59,7 @@ import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.OvernightFilter
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
@@ -94,6 +95,7 @@ data class GuidanceSearchUi(
     val onVoiceSearch: (() -> Unit)? = null,
     val onToggleCheapestFuel: () -> Unit = {},
     val onFuelGradeChange: (FuelGrade) -> Unit = {},
+    val onToggleOvernightFilter: (OvernightFilter) -> Unit = {},
     val now: PlaceClock? = null,
 )
 

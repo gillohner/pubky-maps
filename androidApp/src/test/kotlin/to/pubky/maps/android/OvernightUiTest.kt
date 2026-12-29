@@ -3,11 +3,14 @@ package to.pubky.maps.android
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +35,8 @@ import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteSearch
 import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.OvernightFilter
+import to.pubky.maps.search.OvernightFilters
 import to.pubky.maps.search.PhotonPlace
 import to.pubky.maps.search.PinakesAnswer
 import to.pubky.maps.search.PlaceKind
@@ -139,7 +144,8 @@ class OvernightUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("Stellplatz Donaubad").assertIsDisplayed()
         compose.onNodeWithText("15 EUR").assertIsDisplayed()
-        compose.onNodeWithText("Free").assertIsDisplayed()
+        assertEquals(2, compose.onAllNodesWithText("Free").fetchSemanticsNodes().size)
+        compose.onAllNodesWithText("Free")[1].assertIsDisplayed()
         compose.onNodeWithContentDescription("Power hookup").assertIsDisplayed()
         compose.onNodeWithContentDescription("Fresh water").assertIsDisplayed()
         compose.onNodeWithContentDescription("Dump station").assertIsDisplayed()
@@ -365,5 +371,153 @@ class OvernightUiTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("2 places along your route are shorter than your vehicle").assertIsDisplayed()
+    }
+
+    @Test
+    fun overnightSearchShowsFilterChipsAndEmptyMessage() {
+        val toggled = ArrayList<OvernightFilter>()
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "Overnight",
+                resultsQuery = "Overnight",
+                resultsCategory = AlongRouteTile.Overnight.category(),
+                resultsCategoryQuery = "Overnight",
+                overpass = SourceState.Answered,
+                results = emptyList(),
+                filters = SearchFilters(overnight = OvernightFilters(free = true, dump = true)),
+            )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        MapSearch(
+                            state,
+                            recents = emptyList(),
+                            userLocation = ulm,
+                            actions = SearchActions(onToggleOvernightFilter = { toggled += it }),
+                        ),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        for (label in listOf("Free", "Power", "Water", "Dump", "Open now", "No campsites")) {
+            compose.onNodeWithText(label).assertIsDisplayed()
+        }
+        compose.onNodeWithText("No overnight places match Free · Dump").assertIsDisplayed()
+        compose.onNodeWithText("Free").performClick()
+        compose.onNodeWithText("No campsites").performClick()
+        assertEquals(listOf(OvernightFilter.Free, OvernightFilter.NoCampsites), toggled)
+    }
+
+    @Test
+    fun campsiteSearchOmitsNoCampsitesFilterChip() {
+        val campsiteCategory =
+            to.pubky.maps.search
+                .searchCategoryOf("campsite", listOf("en"))
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "campsite",
+                resultsQuery = "campsite",
+                resultsCategory = campsiteCategory,
+                resultsCategoryQuery = "campsite",
+                overpass = SourceState.Answered,
+                results = listOf(overnightResults.first()),
+            )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search = MapSearch(state, recents = emptyList(), userLocation = ulm, actions = SearchActions()),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Free").assertIsDisplayed()
+        compose.onNodeWithText("Open now").assertIsDisplayed()
+        compose.onNodeWithText("No campsites").assertDoesNotExist()
+    }
+
+    @Test
+    fun alongRouteOvernightShowsFilterChipsAndKeepsThemWhenEmpty() {
+        val toggled = ArrayList<OvernightFilter>()
+        val instant = LocalDateTime(2026, 12, 27, 12, 0).toInstant(TimeZone.UTC)
+        val alongState =
+            AlongRouteState(
+                open = true,
+                query = "Overnight",
+                activeTile = AlongRouteTile.Overnight,
+                loading = false,
+                results = emptyList(),
+                overnightFilters = OvernightFilters(free = true, dump = true),
+                offersOvernightFilter = true,
+                offersNoCampsitesFilter = true,
+            )
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, scope)
+            val emptySearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Unreachable
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> = SourceAnswer.Unreachable
+                }
+            val alongController = AlongRouteController(AlongRouteSearch(emptySearch), { emptyList() }, scope)
+            val searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongState,
+                    directions = directions,
+                    voiceInput = null,
+                    now = instant,
+                ).copy(onToggleOvernightFilter = { toggled += it })
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    guidance = GuidanceFixtures.ui(alongRouteSearch = searchUi),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Nothing along your route matches Free · Dump").assertIsDisplayed()
+        compose.onNodeWithText("Dump").assertIsDisplayed().performClick()
+        compose.onNodeWithText("No campsites").assertIsDisplayed().performClick()
+        assertEquals(listOf(OvernightFilter.Dump, OvernightFilter.NoCampsites), toggled)
     }
 }

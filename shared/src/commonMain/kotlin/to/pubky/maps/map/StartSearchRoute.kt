@@ -240,6 +240,7 @@ internal fun rememberStartSearch(
                 onMinPowerKwChange = controller::setMinPowerKw,
                 onAvailableOnlyChange = controller::setAvailableOnly,
                 onShowUnknownChargers = controller::showUnknownChargers,
+                onToggleOvernightFilter = controller::toggleOvernightFilter,
                 onToggleTagFilter = controller::toggleTagFilter,
                 onOpenSaved = onOpenBookmarks?.let { openBookmarks -> { openBookmarks(choosing) } },
             )

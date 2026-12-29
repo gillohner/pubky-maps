@@ -882,6 +882,7 @@ fun rememberAlongRouteSearchUi(
         }
     val onToggleCheapestFuel = remember(alongController) { alongController::toggleCheapestFuel }
     val onFuelGradeChange = remember(alongController) { { grade: to.pubky.maps.fuel.FuelGrade -> alongController.setFuelGrade(grade) } }
+    val onToggleOvernightFilter = remember(alongController) { alongController::toggleOvernightFilter }
     return GuidanceSearchUi(
         state = alongState,
         onClose = onClose,
@@ -893,6 +894,7 @@ fun rememberAlongRouteSearchUi(
         onVoiceSearch = onVoiceSearch,
         onToggleCheapestFuel = onToggleCheapestFuel,
         onFuelGradeChange = onFuelGradeChange,
+        onToggleOvernightFilter = onToggleOvernightFilter,
         now = PlaceClock(now, TimeZone.currentSystemDefault(), tzVersion),
     )
 }

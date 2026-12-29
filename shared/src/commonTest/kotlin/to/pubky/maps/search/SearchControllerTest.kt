@@ -13,6 +13,9 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 import to.pubky.maps.fuel.FuelCountriesAnswer
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
@@ -34,6 +37,7 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
 import to.pubky.maps.place.LiveChargerStatus
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.status.ServiceHealth
@@ -7077,6 +7081,202 @@ class SearchControllerTest {
                 c.state.value.listed
                     .map { it.place.title }
                     .toSet(),
+            )
+        }
+
+    @Test
+    fun overnightFilterChipsToggleLocallySuppressTileMarksAndFallBackToElsewhere() =
+        runTest {
+            val view = GeoBox(west = 9.95, south = 48.38, east = 10.05, north = 48.42)
+            val area = SearchArea(centre = GeoPoint(48.40, 10.00), zoom = 14.0, halfDiagonalMeters = 4_000.0, view = view)
+            val paidInView =
+                OfflinePlace(
+                    name = "Paid Camp In View",
+                    osm = OsmId(OsmType.Node, 8801),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(48.401, 10.001),
+                    facts =
+                        mapOf(
+                            "tourism" to "camp_site",
+                            "fee" to "yes",
+                            "power_supply" to "yes",
+                            "seasonal" to "summer",
+                        ),
+                )
+            val freeElsewhere =
+                OfflinePlace(
+                    name = "Free Stellplatz Nearby",
+                    osm = OsmId(OsmType.Node, 8802),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(48.45, 10.00),
+                    facts =
+                        mapOf(
+                            "tourism" to "caravan_site",
+                            "fee" to "no",
+                            "water_point" to "yes",
+                            "sanitary_dump_station" to "yes",
+                            "opening_hours" to "24/7",
+                        ),
+                )
+            val fake =
+                FakeSearch().apply {
+                    photonDown = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Answered(listOf(paidInView, freeElsewhere), "overpass")
+                }
+            val winterClock = PlaceClock(LocalDateTime(2026, 1, 15, 12, 0).toInstant(TimeZone.UTC), TimeZone.UTC)
+            val c =
+                SearchController(
+                    fake,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    clock = { winterClock },
+                )
+            c.startEditing()
+            c.onQueryChange("overnight", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            // Base-map tile badge in view is listed while no overnight filter is active.
+            val tileMark =
+                SearchResult(
+                    place =
+                        PlaceRef(
+                            uri = "osm:node/8899",
+                            name = "Tile Caravan Site",
+                            point = GeoPoint(48.402, 10.002),
+                            osm = OsmId(OsmType.Node, 8899),
+                            source = PlaceSource.Map,
+                            category = "Caravan site",
+                        ),
+                    kind = PlaceKind.CaravanSite,
+                )
+            c.mapMarked("overnight", listOf(tileMark))
+            assertTrue(c.state.value.offersOvernightFilter)
+            assertTrue(c.state.value.offersNoCampsitesFilter)
+            assertNotNull(c.state.value.categoryOnMap)
+            assertEquals(
+                listOf("Paid Camp In View", "Tile Caravan Site"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Toggling Free filters locally (no extra Overpass query), suppresses tile marks, and falls back to Elsewhere.
+            val queriesBefore = fake.overpassQueries.size
+            c.toggleOvernightFilter(OvernightFilter.Free)
+            assertEquals(queriesBefore, fake.overpassQueries.size)
+            assertNull(c.state.value.categoryOnMap)
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+            assertEquals(
+                listOf("Free Stellplatz Nearby"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Combining Free + Open now + No campsites keeps the 24/7 free caravan site; adding Power clears it.
+            c.toggleOvernightFilter(OvernightFilter.OpenNow)
+            c.toggleOvernightFilter(OvernightFilter.NoCampsites)
+            assertEquals(
+                listOf("Free Stellplatz Nearby"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            c.toggleOvernightFilter(OvernightFilter.Power)
+            assertEquals(emptyList(), c.state.value.listed)
+
+            // Clearing all overnight filters restores tile marks and categoryOnMap without re-querying Overpass.
+            c.toggleOvernightFilter(OvernightFilter.Free)
+            c.toggleOvernightFilter(OvernightFilter.OpenNow)
+            c.toggleOvernightFilter(OvernightFilter.NoCampsites)
+            c.toggleOvernightFilter(OvernightFilter.Power)
+            assertFalse(c.state.value.filters.hasOvernightFilter)
+            assertNotNull(c.state.value.categoryOnMap)
+            assertEquals(
+                listOf("Paid Camp In View", "Tile Caravan Site"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(queriesBefore, fake.overpassQueries.size)
+
+            // Changing the query clears overnight filters.
+            c.onQueryChange("cafe", area)
+            assertFalse(c.state.value.filters.hasOvernightFilter)
+        }
+
+    @Test
+    fun campsiteSearchOmitsNoCampsitesChipWhileOvernightWorksOfflineInWinter() =
+        runTest {
+            val view = GeoBox(west = 9.95, south = 48.38, east = 10.05, north = 48.42)
+            val area = SearchArea(centre = GeoPoint(48.40, 10.00), zoom = 14.0, halfDiagonalMeters = 4_000.0, view = view)
+            val winterCamp =
+                OfflinePlace(
+                    name = "Winter Camp",
+                    osm = OsmId(OsmType.Node, 8901),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(48.401, 10.001),
+                    facts = mapOf("tourism" to "camp_site", "seasonal" to "no", "fee" to "no"),
+                )
+            val summerOnlyCamp =
+                OfflinePlace(
+                    name = "Summer Only Camp",
+                    osm = OsmId(OsmType.Node, 8902),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(48.402, 10.002),
+                    facts = mapOf("tourism" to "camp_site", "seasonal" to "summer", "fee" to "no"),
+                )
+            val fake =
+                FakeSearch().apply {
+                    photonDown = true
+                    viewDown = true
+                    pinakesDown = true
+                    overpassResult = SourceAnswer.Unreachable
+                }
+            val offline =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ) = emptyList<OfflinePlace>()
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
+                    ) = listOf(winterCamp, summerOnlyCamp)
+                }
+            val winterClock = PlaceClock(LocalDateTime(2026, 1, 15, 12, 0).toInstant(TimeZone.UTC), TimeZone.UTC)
+            val c =
+                SearchController(
+                    search = fake,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    offline = offline,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    clock = { winterClock },
+                )
+
+            c.startEditing()
+            c.onQueryChange("campsite", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertTrue(c.state.value.offersOvernightFilter)
+            assertFalse(c.state.value.offersNoCampsitesFilter)
+
+            c.toggleOvernightFilter(OvernightFilter.OpenNow)
+            assertEquals(
+                listOf("Winter Camp"),
+                c.state.value.listed
+                    .map { it.place.title },
             )
         }
 }

@@ -28,6 +28,55 @@ enum class SearchTypeFilter {
     Events,
 }
 
+/** Filter chips offered on overnight, motorhome, and camping search results. */
+enum class OvernightFilter(
+    val label: String,
+) {
+    Free("Free"),
+    Power("Power"),
+    Water("Water"),
+    Dump("Dump"),
+    OpenNow("Open now"),
+    NoCampsites("No campsites"),
+}
+
+/** Active overnight/motorhome/camping filter flags shared between main search and along-route search. */
+data class OvernightFilters(
+    val free: Boolean = false,
+    val power: Boolean = false,
+    val water: Boolean = false,
+    val dump: Boolean = false,
+    val openNow: Boolean = false,
+    val noCampsites: Boolean = false,
+) {
+    val active: Boolean get() = free || power || water || dump || openNow || noCampsites
+
+    fun isSelected(filter: OvernightFilter): Boolean =
+        when (filter) {
+            OvernightFilter.Free -> free
+            OvernightFilter.Power -> power
+            OvernightFilter.Water -> water
+            OvernightFilter.Dump -> dump
+            OvernightFilter.OpenNow -> openNow
+            OvernightFilter.NoCampsites -> noCampsites
+        }
+
+    fun toggle(filter: OvernightFilter): OvernightFilters =
+        when (filter) {
+            OvernightFilter.Free -> copy(free = !free)
+            OvernightFilter.Power -> copy(power = !power)
+            OvernightFilter.Water -> copy(water = !water)
+            OvernightFilter.Dump -> copy(dump = !dump)
+            OvernightFilter.OpenNow -> copy(openNow = !openNow)
+            OvernightFilter.NoCampsites -> copy(noCampsites = !noCampsites)
+        }
+
+    fun summaryLabel(): String =
+        OvernightFilter.entries
+            .filter(::isSelected)
+            .joinToString(" · ") { it.label }
+}
+
 /** Active filter chips over the current results ([SearchState.filters]). */
 data class SearchFilters(
     val type: SearchTypeFilter? = null,
@@ -42,8 +91,10 @@ data class SearchFilters(
     val fuelGrade: FuelGrade? = null,
     /** When true, keeps only EV charging stations with at least one connector currently available. */
     val availableOnly: Boolean = false,
+    /** Active overnight/motorhome/camping filters (`Free`, `Power`, `Water`, `Dump`, `Open now`, `No campsites`). */
+    val overnight: OvernightFilters = OvernightFilters(),
 ) {
-    val active: Boolean get() = type != null || tags.isNotEmpty() || hasChargerFilter || hasFuelFilter
+    val active: Boolean get() = type != null || tags.isNotEmpty() || hasChargerFilter || hasFuelFilter || hasOvernightFilter
 
     /** True when the filter narrows to Pubky tags or events, so Photon and unmarked OSM tile badges are omitted. */
     val pinakesOnly: Boolean get() = tags.isNotEmpty() || type == SearchTypeFilter.Events
@@ -53,6 +104,9 @@ data class SearchFilters(
 
     /** True when a fuel-price sort or fuel grade chip is active. */
     val hasFuelFilter: Boolean get() = cheapestFuel || fuelGrade != null
+
+    /** True when any overnight/motorhome/camping filter chip is active. */
+    val hasOvernightFilter: Boolean get() = overnight.active
 }
 
 /** Standard minimum kW thresholds offered in the EV charger filter chip. */

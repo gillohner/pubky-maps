@@ -69,6 +69,7 @@ import to.pubky.maps.search.alongRouteFuelEntry
 import to.pubky.maps.search.alongRouteImportantOpeningText
 import to.pubky.maps.search.alongRoutePlaceTitle
 import to.pubky.maps.search.icon
+import to.pubky.maps.search.overnightFilterChips
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
@@ -251,91 +252,111 @@ internal fun AlongRouteResultsSheet(
                     Spacer(Modifier.height(Space.sm))
                 }
 
-                state.results.isEmpty() -> {
-                    Text(
-                        when {
-                            state.unreachable -> {
-                                "Can't reach search right now"
-                            }
-
-                            state.hiddenTooShortCount > 0 -> {
-                                if (state.hiddenTooShortCount == 1) {
-                                    "1 place along your route is shorter than your vehicle"
-                                } else {
-                                    "${state.hiddenTooShortCount} places along your route are shorter than your vehicle"
-                                }
-                            }
-
-                            else -> {
-                                "Nothing found along your route"
-                            }
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = Space.xs, vertical = Space.sm),
-                    )
-                }
-
                 else -> {
-                    if (state.availableFuelGrades.isNotEmpty()) {
+                    if (state.availableFuelGrades.isNotEmpty() || state.offersOvernightFilter) {
                         var gradeMenuOpen by remember { mutableStateOf(false) }
                         LazyRow(
                             modifier = Modifier.fillMaxWidth().padding(bottom = Space.xs),
                             contentPadding = PaddingValues(horizontal = Space.xs),
                             horizontalArrangement = Arrangement.spacedBy(Space.sm),
                         ) {
-                            item(key = "along-fuel:cheapest") {
-                                FilterChip(
-                                    selected = state.sortByCheapest,
-                                    onClick = ui.onToggleCheapestFuel,
-                                    label = { Text("Cheapest") },
-                                    leadingIcon = if (state.sortByCheapest) ({ LabelIcon(AppIcons.Check) }) else null,
-                                )
-                            }
-                            if (state.availableFuelGrades.size > 1) {
-                                item(key = "along-fuel:grade") {
-                                    Box {
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = { gradeMenuOpen = true },
-                                            label = { Text(state.activeFuelGrade?.label ?: "Fuel") },
-                                            trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
-                                        )
-                                        AppDropdownMenu(expanded = gradeMenuOpen, onDismissRequest = { gradeMenuOpen = false }) {
-                                            for (grade in state.availableFuelGrades) {
-                                                val selected = grade == state.activeFuelGrade
-                                                DropdownMenuItem(
-                                                    text = { Text(grade.label) },
-                                                    leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
-                                                    onClick = {
-                                                        gradeMenuOpen = false
-                                                        ui.onFuelGradeChange(grade)
-                                                    },
-                                                )
+                            if (state.availableFuelGrades.isNotEmpty()) {
+                                item(key = "along-fuel:cheapest") {
+                                    FilterChip(
+                                        selected = state.sortByCheapest,
+                                        onClick = ui.onToggleCheapestFuel,
+                                        label = { Text("Cheapest") },
+                                        leadingIcon = if (state.sortByCheapest) ({ LabelIcon(AppIcons.Check) }) else null,
+                                    )
+                                }
+                                if (state.availableFuelGrades.size > 1) {
+                                    item(key = "along-fuel:grade") {
+                                        Box {
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = { gradeMenuOpen = true },
+                                                label = { Text(state.activeFuelGrade?.label ?: "Fuel") },
+                                                trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
+                                            )
+                                            AppDropdownMenu(expanded = gradeMenuOpen, onDismissRequest = { gradeMenuOpen = false }) {
+                                                for (grade in state.availableFuelGrades) {
+                                                    val selected = grade == state.activeFuelGrade
+                                                    DropdownMenuItem(
+                                                        text = { Text(grade.label) },
+                                                        leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
+                                                        onClick = {
+                                                            gradeMenuOpen = false
+                                                            ui.onFuelGradeChange(grade)
+                                                        },
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
+                            if (state.offersOvernightFilter) {
+                                overnightFilterChips(
+                                    filters = state.overnightFilters,
+                                    includeNoCampsites = state.offersNoCampsitesFilter,
+                                    onToggle = ui.onToggleOvernightFilter,
+                                    keyPrefix = "along-overnight",
+                                )
+                            }
                         }
                     }
-                    val listState = rememberLazyListState()
-                    val topUri =
-                        state.results
-                            .firstOrNull()
-                            ?.result
-                            ?.place
-                            ?.uri
-                    LaunchedEffect(state.searchId, state.sortByCheapest, state.activeFuelGrade, topUri) {
-                        listState.scrollToItem(0)
-                    }
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = maxListHeight),
-                    ) {
-                        items(state.results, key = { it.result.place.uri }) { item ->
-                            AlongRouteResultRow(item, ui.now, state.activeFuelGrade) {
-                                ui.onSelectPlace(item.result.place.uri)
+                    if (state.results.isEmpty()) {
+                        Text(
+                            when {
+                                state.unreachable -> {
+                                    "Can't reach search right now"
+                                }
+
+                                state.overnightFilters.active -> {
+                                    "Nothing along your route matches ${state.overnightFilters.summaryLabel()}"
+                                }
+
+                                state.hiddenTooShortCount > 0 -> {
+                                    if (state.hiddenTooShortCount == 1) {
+                                        "1 place along your route is shorter than your vehicle"
+                                    } else {
+                                        "${state.hiddenTooShortCount} places along your route are shorter than your vehicle"
+                                    }
+                                }
+
+                                else -> {
+                                    "Nothing found along your route"
+                                }
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = Space.xs, vertical = Space.sm),
+                        )
+                    } else {
+                        val listState = rememberLazyListState()
+                        val topUri =
+                            state.results
+                                .firstOrNull()
+                                ?.result
+                                ?.place
+                                ?.uri
+                        LaunchedEffect(
+                            state.searchId,
+                            state.sortByCheapest,
+                            state.activeFuelGrade,
+                            state.overnightFilters,
+                            topUri,
+                        ) {
+                            listState.scrollToItem(0)
+                        }
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = maxListHeight),
+                        ) {
+                            items(state.results, key = { it.result.place.uri }) { item ->
+                                AlongRouteResultRow(item, ui.now, state.activeFuelGrade) {
+                                    ui.onSelectPlace(item.result.place.uri)
+                                }
                             }
                         }
                     }

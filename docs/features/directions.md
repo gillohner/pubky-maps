@@ -374,8 +374,10 @@ planning fades out under them; when it ends they slide out again and route plann
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
   **Groceries**, **Overnight**: motorhome sites, campsites and car parks that allow motorhomes to
   park, as [Search](search.md) lists and filters them, with each place's icon, a first line of
-  short price or `"Free"` / `"Paid"` plus power, water and dump icons where known, and hiding sites shorter than
-  your length in **Settings → My vehicle**) without opening the keyboard first, plus a borderless
+  short price or `"Free"` / `"Paid"` plus power, water and dump icons where known, hiding sites shorter than
+  your length in **Settings → My vehicle**, and offering **Free**, **Power**, **Water**, **Dump**,
+  **Open now**, and **No campsites** filter chips over the results, kept visible when empty and
+  re-fetching missing detour minutes when newly matched stops enter the top 8) without opening the keyboard first, plus a borderless
   search bar with voice input where supported.
 - Picking a tile or submitting a search switches the results to a low bottom sheet in the guidance
   bar's place (about three rows tall, with **Back** to return to the tiles, or back to the list
@@ -415,7 +417,7 @@ planning fades out under them; when it ends they slide out again and route plann
   shown, prior search and category pins on the map hide, the map stays on the results (including
   across the 10-second auto-return), panning offers **Re-centre** to frame the results again (when
   pins are present), closing the results follows you again, a reroute or **Route again** re-runs
-  the open search on the new route (keeping **Cheapest** and the chosen fuel grade), and arriving
+  the open search on the new route (keeping **Cheapest**, the chosen fuel grade, and active overnight filters), and arriving
   closes the search so the arrival banner and **End** appear.
 - Tapping **Add stop** on a searched station or on a place tapped on the map inserts it as the next
 - **Skip stop** or removing a stop in the **Stops ahead** sheet rebuilds the route from your

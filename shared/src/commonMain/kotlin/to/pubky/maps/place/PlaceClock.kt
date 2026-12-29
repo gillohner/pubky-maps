@@ -4,7 +4,12 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.links.GeoPoint
+import kotlin.time.Clock
 import kotlin.time.Instant
+
+/** Builds a [PlaceClock] for the current instant in [clock] and the phone's current time zone. */
+internal fun defaultPlaceClock(clock: Clock = Clock.System): PlaceClock =
+    PlaceClock(clock.now(), TimeZone.currentSystemDefault(), PlaceTimeZones.version.value)
 
 /**
  * The time [now], told where a place is: a place's opening hours are its own local times, so a
