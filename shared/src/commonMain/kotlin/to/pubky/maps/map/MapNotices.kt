@@ -625,6 +625,7 @@ internal fun MissingServicesPanel(
     retrying: Set<ServicePart>,
     onTryAgain: () -> Unit,
     onClose: () -> Unit,
+    busy: Set<ServicePart> = emptySet(),
     pinakesFallback: MapPlacesFallback? = null,
     snackbars: @Composable () -> Unit = {},
 ) {
@@ -646,7 +647,13 @@ internal fun MissingServicesPanel(
         waiting = false
     }
     LaunchedEffect(visible) { if (!visible) tried = null }
-    val stillMissing = !waiting && tried?.any { it in parts } == true
+    val remainingTried = if (waiting) emptySet() else (tried ?: emptySet()) intersect parts
+    val statusMessage =
+        when {
+            remainingTried.isEmpty() -> null
+            remainingTried.all { it in busy } -> BUSY_TRYING_SHORTLY
+            else -> STILL_NO_ANSWER
+        }
     // One title for one part or more: a part's own words as the title would repeat its row under it.
     MapPanel(visible = visible, title = SOME_SERVICES, onClose = onClose, snackbars = snackbars) {
         kept.sortedBy { it.ordinal }.forEach { part ->
@@ -673,9 +680,9 @@ internal fun MissingServicesPanel(
                 },
                 enabled = !waiting,
             ) { Text(if (waiting) "Trying again…" else "Try again") }
-            if (stillMissing) {
+            if (statusMessage != null) {
                 Text(
-                    STILL_NO_ANSWER,
+                    statusMessage,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -687,6 +694,9 @@ internal fun MissingServicesPanel(
 
 /** What the list of missing parts says when a part asked again is still missing after its answer. */
 const val STILL_NO_ANSWER = "Still no answer"
+
+/** What the list of missing parts says when Try again is tapped while waiting on a `429 Retry-After`. */
+const val BUSY_TRYING_SHORTLY = "Busy, trying again shortly"
 
 /** Supporting line under [ServicePart.Pinakes] in [MissingServicesPanel] explaining the active fallback. */
 internal fun pinakesFallbackDetail(fallback: MapPlacesFallback?): String? =

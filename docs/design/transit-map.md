@@ -1,6 +1,6 @@
 # Passenger transit map
 
-Status: Partially built on 2026-12-27 (slice 1 `<region>.transit.pmtiles` pipeline merged in `pubky-maps-regions`; slice 2 app PMTiles Transit layer built in [Map](../features/map.md#layers) and [Offline maps](../features/offline.md); slice 3 Overpass `z14+` fallback and slice 4 Cycling/Hiking vectors not built yet).
+Status: Built on 2026-12-28 for Transit (slice 1 `<region>.transit.pmtiles` pipeline merged in `pubky-maps-regions`; slice 2 app PMTiles Transit layer and slice 3 Overpass `z14+` fallback built in [Map](../features/map.md#layers) and [Offline maps](../features/offline.md)); slice 4 Cycling/Hiking vectors not built yet.
 
 Today the **Transit** layer draws [OpenRailwayMap](https://www.openrailwaymap.org)'s raster tiles
 (`512 px` PNGs clamped to `256 dp`, zooms `0–19`). Because OpenRailwayMap is a railway
@@ -168,6 +168,8 @@ Measured live against the app's three `Service.Overpass` servers (`ovp.dresel.sy
    URLs working, update `docs/features/map.md`, `docs/data-sources.md`, `docs/features/offline.md`
    and `docs/decisions/map-and-tiles.md`.
 3. **Global Overpass `z14+` fallback:** add `OverpassTransitLayer` (`foreach.r` `1/64°` query at
-   `z14+`) when no published `transit` region pack covers the view.
+   `z14+`) when no published `transit` region pack covers the view, loading a tapped line's own
+   stops in relation order on demand (`relation(<id>);out body;node(r);out body;`) and caching both
+   cells and route stop lists for 7 days.
 4. **Cycling & Hiking vectors:** apply the same region-pack vector pattern to replace Waymarked
    Trails raster tiles.

@@ -277,10 +277,14 @@ val TILE_LAYER_SERVICES: List<Service> =
     (MapType.entries.mapNotNull { it.service } + MapDetail.entries.mapNotNull { it.service }).filter { it.isTileTemplate }
 
 /** The tile lists the map asks now: the map type's and the overlays' that are shown. */
-fun MapLayerChoice.tileServices(transitVectorActive: Boolean = false): Set<Service> {
+fun MapLayerChoice.tileServices(
+    transitVectorActive: Boolean = false,
+    customTransitServer: Boolean = true,
+): Set<Service> {
     if (!usable) return emptySet()
+    val useTransitTiles = customTransitServer && !transitVectorActive
     return (listOfNotNull(shownType.service) + shownDetails.mapNotNull { it.service })
-        .filter { it in TILE_LAYER_SERVICES && (!transitVectorActive || it != Service.Transit) }
+        .filter { it in TILE_LAYER_SERVICES && (useTransitTiles || it != Service.Transit) }
         .toSet()
 }
 
@@ -303,6 +307,8 @@ fun MapLayerChoice.withNotDrawn(
     foragingUnreachable: Boolean = false,
     transitVectorActive: Boolean = false,
     transitVectorDrawn: Boolean = false,
+    customTransitServer: Boolean = true,
+    transitOverpassDrawn: Boolean = false,
 ): MapLayerChoice {
     val notDrawnTypes =
         setOfNotNull(
@@ -320,6 +326,7 @@ fun MapLayerChoice.withNotDrawn(
                     MapDetail.Hiking -> tileStates[Service.Hiking] !is TileLayerState.Shown && !hikingTrailsDrawn
                     MapDetail.Foraging -> foragingUnreachable
                     MapDetail.Transit if transitVectorActive -> !transitVectorDrawn
+                    MapDetail.Transit if !customTransitServer -> !transitOverpassDrawn
                     else -> detail.service in TILE_LAYER_SERVICES && tileStates[detail.service] !is TileLayerState.Shown
                 }
             }.toSet()
@@ -346,6 +353,9 @@ fun unreachableLayers(
     /** Transit vector tiles failed to stream over HTTP Range when no local pack held them. */
     transitVectorUnreachable: Boolean = false,
     transitVectorActive: Boolean = false,
+    customTransitServer: Boolean = true,
+    /** Overpass fallback transit outside published packs failed to reach any Overpass server. */
+    transitOverpassUnreachable: Boolean = false,
 ): List<String> {
     fun unreachable(service: Service?) = service != null && tileStates[service] == TileLayerState.Unreachable
     val type = choice.shownType.takeIf { unreachable(it.service) }?.let { "the ${it.title.lowercase()} map" }
@@ -386,6 +396,10 @@ fun unreachableLayers(
 
                 MapDetail.Transit if transitVectorActive -> {
                     if (transitVectorUnreachable) listOf(detail.reachName) else emptyList()
+                }
+
+                MapDetail.Transit if !customTransitServer -> {
+                    if (transitOverpassUnreachable) listOf(detail.reachName) else emptyList()
                 }
 
                 else -> {

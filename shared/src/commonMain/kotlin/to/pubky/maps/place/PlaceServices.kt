@@ -50,6 +50,8 @@ class PlaceServices(
     val motorhomes: MotorhomeLayer? = null,
     /** The Layers panel's trail conditions layer, from Overpass for `sac_scale` ways in view. */
     val trailConditions: TrailConditionsLayer? = null,
+    /** The Layers panel's z14+ Overpass passenger transit fallback outside published region packs. */
+    val transitOverpass: TransitOverpassLayer? = null,
     /** The Layers panel's foraging layer, from Open-Meteo per 0.1° grid cell in view. */
     val foraging: ForagingLayer? = null,
     /** Forest leaf types on the foraging layer, from Overpass per 1/64° grid cell from zoom 14. */

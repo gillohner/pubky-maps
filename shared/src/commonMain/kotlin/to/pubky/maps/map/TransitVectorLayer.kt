@@ -66,6 +66,9 @@ import org.maplibre.compose.layers.LineLayer
 import org.maplibre.compose.layers.SymbolLayer
 import org.maplibre.compose.map.MapState
 import org.maplibre.compose.sources.GeoJsonData
+import org.maplibre.compose.sources.GeoJsonSource
+import org.maplibre.compose.sources.Source
+import org.maplibre.compose.sources.VectorSource
 import org.maplibre.compose.sources.VectorTileSourceHandle
 import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.compose.sources.rememberVectorTileSource
@@ -84,6 +87,7 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.offline.regions.CatalogState
 import to.pubky.maps.offline.regions.REGIONS_ORIGIN
 import to.pubky.maps.offline.regions.RegionBoundaries
@@ -107,6 +111,7 @@ import to.pubky.maps.ui.TRAIN_GLYPH
 import to.pubky.maps.ui.TRAM_GLYPH
 
 const val TRANSIT_VECTOR_PREFIX = "transit-vector-"
+const val TRANSIT_OVERPASS_PREFIX = "${TRANSIT_VECTOR_PREFIX}overpass-"
 const val TRANSIT_VECTOR_BUS_CASING_ID = "${TRANSIT_VECTOR_PREFIX}bus-casing"
 const val TRANSIT_VECTOR_BUS_ID = "${TRANSIT_VECTOR_PREFIX}bus"
 const val TRANSIT_VECTOR_FERRY_CASING_ID = "${TRANSIT_VECTOR_PREFIX}ferry-casing"
@@ -121,6 +126,28 @@ const val TRANSIT_VECTOR_SELECTED_CASING_ID = "${TRANSIT_VECTOR_PREFIX}selected-
 const val TRANSIT_VECTOR_SELECTED_LINE_ID = "${TRANSIT_VECTOR_PREFIX}selected-line"
 const val TRANSIT_VECTOR_SELECTED_STOPS_ID = "${TRANSIT_VECTOR_PREFIX}selected-stops"
 const val TRANSIT_VECTOR_FOCUSED_STOP_ID = "${TRANSIT_VECTOR_PREFIX}focused-stop"
+
+internal val TRANSIT_VECTOR_IDS = TransitLayerIds(TRANSIT_VECTOR_PREFIX)
+internal val TRANSIT_OVERPASS_IDS = TransitLayerIds(TRANSIT_OVERPASS_PREFIX)
+
+/** Layer IDs for a passenger transit layer instance (PMTiles vector tiles or Overpass GeoJSON). */
+internal data class TransitLayerIds(
+    val prefix: String,
+    val busCasing: String = "${prefix}bus-casing",
+    val bus: String = "${prefix}bus",
+    val ferryCasing: String = "${prefix}ferry-casing",
+    val ferry: String = "${prefix}ferry",
+    val casing: String = "${prefix}casing",
+    val lines: String = "${prefix}lines",
+    val refLabels: String = "${prefix}ref-labels",
+    val stops1: String = "${prefix}stops-1",
+    val stops2: String = "${prefix}stops-2",
+    val stops3: String = "${prefix}stops-3",
+    val selectedCasing: String = "${prefix}selected-casing",
+    val selectedLine: String = "${prefix}selected-line",
+    val selectedStops: String = "${prefix}selected-stops",
+    val focusedStop: String = "${prefix}focused-stop",
+)
 
 internal const val TRANSIT_ROUTES_SOURCE_LAYER = "transit_routes"
 internal const val TRANSIT_STOPS_SOURCE_LAYER = "transit_stops"
@@ -213,11 +240,21 @@ data class TransitVectorStop(
         )
 }
 
+/** Status of a tapped transit route's ordered stop list. */
+enum class TransitRouteStopsStatus {
+    Loading,
+    Loaded,
+    Failed,
+    Offline,
+}
+
 /** Loaded line segments and ordered stops for a [TappedTransitRoute]. */
 data class TransitVectorRouteDetails(
     val segments: List<List<GeoPoint>>,
     val stops: List<TransitVectorStop>,
     val operatorName: String? = null,
+    val allLineStops: Boolean = false,
+    val stopsStatus: TransitRouteStopsStatus = TransitRouteStopsStatus.Loaded,
 )
 
 /** Maps a vector tile `mode` value to [TransitLegMode]. */
@@ -472,6 +509,8 @@ class TransitVectorMapState(
     val remoteFailed: Boolean,
     val reloadToken: Int,
     val onRetry: () -> Unit,
+    val customTransitServer: Boolean = false,
+    val catalogPending: Boolean = false,
 )
 
 /**
@@ -492,6 +531,8 @@ fun rememberTransitVectorMapState(
     transitReloadTokenState: MutableIntState,
 ): TransitVectorMapState {
     val scope = rememberCoroutineScope()
+    val regionNetwork = regions?.network?.collectAsStateWithLifecycle()?.value
+    val transitOn = MapDetail.Transit in layerChoice.shownDetails
     val hasCustomTransitServer = servers[Service.Transit] != ServerDefaults.lists[Service.Transit]
     val restViewBox =
         restView
@@ -505,7 +546,24 @@ fun rememberTransitVectorMapState(
                 online = layerChoice.usable,
                 boundaries = boundaries,
             )
-    val transitOn = MapDetail.Transit in layerChoice.shownDetails
+    val waitingForCatalog =
+        layerChoice.usable &&
+            catalog != null &&
+            (
+                !catalog.loaded ||
+                    (
+                        catalog.tree == null &&
+                            (
+                                catalog.refreshing ||
+                                    (transitOn && regionNetwork != NetworkKind.None && catalog.problem == null)
+                            )
+                    )
+            )
+    val transitCatalogPending =
+        regions != null &&
+            !hasCustomTransitServer &&
+            !transitVectorAvailable &&
+            (phone?.loaded == false || waitingForCatalog)
     val transitRetryToken =
         regions
             ?.mapFiles
@@ -513,7 +571,7 @@ fun rememberTransitVectorMapState(
             ?.collectAsStateWithLifecycle()
             ?.value ?: 0
     var appliedRetryToken by remember { mutableIntStateOf(transitRetryToken) }
-    LaunchedEffect(regions, transitOn, hasCustomTransitServer, layerChoice.usable) {
+    LaunchedEffect(regions, transitOn, hasCustomTransitServer, layerChoice.usable, regionNetwork) {
         if (!layerChoice.usable) {
             regions?.mapFiles?.clearTransitFailures()
         } else if (transitOn && !hasCustomTransitServer) {
@@ -575,26 +633,39 @@ fun rememberTransitVectorMapState(
                 transitReloadTokenState.intValue++
             }
         },
+        customTransitServer = hasCustomTransitServer,
+        catalogPending = transitCatalogPending,
     )
 }
 
-/**
- * Draws the passenger Transit vector layer from `<region>.transit.pmtiles` (`transit_routes` lines,
- * upright `ref` labels, and tappable `transit_stops` badges) plus the selected route highlight.
- */
+internal class TransitLayerStyle(
+    val darkOrSatellite: Boolean,
+    val casingColor: Color,
+    val lineColor: Expression<ColorValue>,
+    val busFilter: Expression<BooleanValue>,
+    val ferryFilter: Expression<BooleanValue>,
+    val railFilter: Expression<BooleanValue>,
+    val refLabelFilter: Expression<BooleanValue>,
+    val refLabelTextField: Expression<FormattedValue>,
+    val hasFont: Boolean,
+    val fontStack: List<String>,
+    val stationPainter: androidx.compose.ui.graphics.painter.Painter,
+    val tramPainter: androidx.compose.ui.graphics.painter.Painter,
+    val busDotPainter: androidx.compose.ui.graphics.painter.Painter,
+    val stopNameColor: Color,
+    val stopHaloColor: Color,
+    val stopHaloWidth: androidx.compose.ui.unit.Dp,
+    val stationTextField: Expression<FormattedValue>,
+    val tramTextField: Expression<FormattedValue>,
+    val busTextField: Expression<FormattedValue>,
+)
+
 @Composable
-fun TransitVectorMapLayers(
-    transitReloadToken: Int = 0,
-    overlayAnchor: String?,
-    stopsAnchor: String?,
+internal fun rememberTransitLayerStyle(
     font: List<String>?,
     dark: Boolean,
     satellite: Boolean,
-    selectedRoute: TappedTransitRoute? = null,
-    routeDetails: TransitVectorRouteDetails? = null,
-    focusedStop: GeoPoint? = null,
-    onSelectStop: (TransitVectorStop) -> Boolean = { false },
-) {
+): TransitLayerStyle {
     val darkOrSatellite = dark || satellite
     val casingColor = if (darkOrSatellite) MapColors.TransitCasingDark else MapColors.TransitCasingLight
     val lineColor = remember(darkOrSatellite) { expressionOf<ColorValue>(transitLineColorExpr(darkOrSatellite)) }
@@ -665,11 +736,56 @@ fun TransitVectorMapLayers(
             else -> MapColors.NameHaloLight
         }
     val stopHaloWidth = if (satellite) 1.5.dp else 1.dp
-    val stopFontStack = font ?: listOf("Noto Sans Regular")
+    val fontStack = font ?: listOf("Noto Sans Regular")
     val hasFont = font != null
+    val refLabelTextField =
+        remember(hasFont) {
+            format(span(if (hasFont) refLabelText else const("")))
+        }
     val stationTextField = remember(hasFont) { stopNameTextField(STATION_NAME_MIN_ZOOM, hasFont) }
     val tramTextField = remember(hasFont) { stopNameTextField(TRAM_NAME_MIN_ZOOM, hasFont) }
     val busTextField = remember(hasFont) { stopNameTextField(BUS_NAME_MIN_ZOOM, hasFont) }
+    return TransitLayerStyle(
+        darkOrSatellite = darkOrSatellite,
+        casingColor = casingColor,
+        lineColor = lineColor,
+        busFilter = busFilter,
+        ferryFilter = ferryFilter,
+        railFilter = railFilter,
+        refLabelFilter = refLabelFilter,
+        refLabelTextField = refLabelTextField,
+        hasFont = hasFont,
+        fontStack = fontStack,
+        stationPainter = stationPainter,
+        tramPainter = tramPainter,
+        busDotPainter = busDotPainter,
+        stopNameColor = stopNameColor,
+        stopHaloColor = stopHaloColor,
+        stopHaloWidth = stopHaloWidth,
+        stationTextField = stationTextField,
+        tramTextField = tramTextField,
+        busTextField = busTextField,
+    )
+}
+
+/**
+ * Draws the passenger Transit vector layer from `<region>.transit.pmtiles` (`transit_routes` lines,
+ * upright `ref` labels, and tappable `transit_stops` badges) plus the selected route highlight.
+ */
+@Composable
+fun TransitVectorMapLayers(
+    transitReloadToken: Int = 0,
+    overlayAnchor: String?,
+    stopsAnchor: String?,
+    font: List<String>?,
+    dark: Boolean,
+    satellite: Boolean,
+    selectedRoute: TappedTransitRoute? = null,
+    routeDetails: TransitVectorRouteDetails? = null,
+    focusedStop: GeoPoint? = null,
+    onSelectStop: (TransitVectorStop) -> Boolean = { false },
+) {
+    val style = rememberTransitLayerStyle(font = font, dark = dark, satellite = satellite)
 
     key(transitReloadToken) {
         val source =
@@ -677,199 +793,426 @@ fun TransitVectorMapLayers(
                 minZoom = RegionMapFiles.TRANSIT_MIN_ZOOM
                 maxZoom = RegionMapFiles.TRANSIT_MAX_ZOOM
             }
+        TransitCorridorAndStopLayers(
+            ids = TRANSIT_VECTOR_IDS,
+            routesSource = source,
+            stopsSource = source,
+            routesSourceLayer = TRANSIT_ROUTES_SOURCE_LAYER,
+            stopsSourceLayer = TRANSIT_STOPS_SOURCE_LAYER,
+            overlayAnchor = overlayAnchor,
+            stopsAnchor = stopsAnchor,
+            style = style,
+            railMinZoom = 6f,
+            ferryMinZoom = 6f,
+            busMinZoom = 13f,
+            refLabelsMinZoom = 12f,
+            stops1MinZoom = 10f,
+            stops2MinZoom = 12f,
+            stops3MinZoom = 13f,
+            onSelectStop = onSelectStop,
+        )
+    }
 
-        TransitAnchor(overlayAnchor) {
-            // Buses and trolleybuses (z13+, thinner).
+    TransitSelectedRouteLayers(
+        ids = TRANSIT_VECTOR_IDS,
+        style = style,
+        selectedRoute = selectedRoute,
+        routeDetails = routeDetails,
+        focusedStop = focusedStop,
+        onSelectStop = onSelectStop,
+    )
+}
+
+@Composable
+internal fun TransitCorridorAndStopLayers(
+    ids: TransitLayerIds,
+    routesSource: Source,
+    stopsSource: Source,
+    routesSourceLayer: String = "",
+    stopsSourceLayer: String = "",
+    overlayAnchor: String?,
+    stopsAnchor: String?,
+    style: TransitLayerStyle,
+    railMinZoom: Float,
+    ferryMinZoom: Float,
+    busMinZoom: Float,
+    refLabelsMinZoom: Float,
+    stops1MinZoom: Float,
+    stops2MinZoom: Float,
+    stops3MinZoom: Float,
+    onSelectStop: (TransitVectorStop) -> Boolean,
+) {
+    TransitAnchor(overlayAnchor) {
+        // Buses and trolleybuses (thinner).
+        TransitLine(
+            id = ids.busCasing,
+            source = routesSource,
+            sourceLayer = routesSourceLayer,
+            minZoom = busMinZoom,
+            filter = style.busFilter,
+            color = const(style.casingColor),
+            opacity = const(0.85f),
+            width = interpolate(linear(), zoom(), 13 to const(3.dp), 16 to const(5.dp)),
+        )
+        TransitLine(
+            id = ids.bus,
+            source = routesSource,
+            sourceLayer = routesSourceLayer,
+            minZoom = busMinZoom,
+            filter = style.busFilter,
+            color = style.lineColor,
+            opacity = const(0.88f),
+            width = interpolate(linear(), zoom(), 13 to const(1.75.dp), 16 to const(3.25.dp)),
+        )
+        // Ferries (dashed).
+        TransitLine(
+            id = ids.ferryCasing,
+            source = routesSource,
+            sourceLayer = routesSourceLayer,
+            minZoom = ferryMinZoom,
+            filter = style.ferryFilter,
+            color = const(style.casingColor),
+            opacity = const(0.8f),
+            width = interpolate(linear(), zoom(), 6 to const(2.dp), 12 to const(3.5.dp), 15 to const(4.5.dp)),
+        )
+        TransitLine(
+            id = ids.ferry,
+            source = routesSource,
+            sourceLayer = routesSourceLayer,
+            minZoom = ferryMinZoom,
+            filter = style.ferryFilter,
+            color = style.lineColor,
+            dasharray = const(listOf(2f, 2f)),
+            width = interpolate(linear(), zoom(), 6 to const(1.25.dp), 12 to const(2.dp), 15 to const(3.dp)),
+        )
+        // Trains, subways, light rail, monorails and trams.
+        TransitLine(
+            id = ids.casing,
+            source = routesSource,
+            sourceLayer = routesSourceLayer,
+            minZoom = railMinZoom,
+            filter = style.railFilter,
+            color = const(style.casingColor),
+            opacity = const(0.9f),
+            width = interpolate(linear(), zoom(), 6 to const(2.5.dp), 10 to const(3.5.dp), 13 to const(5.dp), 16 to const(7.dp)),
+        )
+        TransitLine(
+            id = ids.lines,
+            source = routesSource,
+            sourceLayer = routesSourceLayer,
+            minZoom = railMinZoom,
+            filter = style.railFilter,
+            color = style.lineColor,
+            width = interpolate(linear(), zoom(), 6 to const(1.5.dp), 10 to const(2.25.dp), 13 to const(3.25.dp), 16 to const(5.dp)),
+        )
+        // Upright line numbers along corridors (never rotated upside down when turning the map);
+        // ferry lines show their name (if any) instead of timetable numbers.
+        TransitRefSymbol(
+            id = ids.refLabels,
+            source = routesSource,
+            sourceLayer = routesSourceLayer,
+            minZoom = refLabelsMinZoom,
+            filter = style.refLabelFilter,
+            textField = style.refLabelTextField,
+            textFont = const(style.fontStack),
+            textColor = const(if (style.darkOrSatellite) Color.White else MapColors.TransitBadgeDarkText),
+            textHaloColor = const(if (style.darkOrSatellite) MapColors.SatelliteLabelHalo else MapColors.NameHaloLight),
+        )
+    }
+
+    // Stop layers: under base street names when known, else under overlayAnchor so stops remain clear and tappable.
+    TransitAnchor(stopsAnchor ?: overlayAnchor) {
+        val stopClick: ClickEvent.(List<Feature<Geometry, JsonObject?>>) -> ClickResult = { clicked ->
+            val hit =
+                clicked.firstNotNullOfOrNull { feat ->
+                    val pt =
+                        (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) }
+                            ?: return@firstNotNullOfOrNull null
+                    parseTransitStopFeature(feat.properties, pt)
+                }
+            if (hit != null && onSelectStop(hit)) {
+                ClickResult.Consume
+            } else {
+                ClickResult.Pass
+            }
+        }
+        TransitStopSymbol(
+            id = ids.stops3,
+            source = stopsSource,
+            sourceLayer = stopsSourceLayer,
+            minZoom = stops3MinZoom,
+            filter = feature["rank"].asNumber() eq const(3),
+            iconImage = image(style.busDotPainter, BusDotSize),
+            textField = style.busTextField,
+            textFont = const(style.fontStack),
+            textSize = const(11.sp),
+            textColor = const(style.stopNameColor),
+            textHaloColor = const(style.stopHaloColor),
+            textHaloWidth = const(style.stopHaloWidth),
+            textAnchor = const(SymbolAnchor.Top),
+            textOffset = textOffset(0.em, 0.65.em),
+            onClick = stopClick,
+        )
+        TransitStopSymbol(
+            id = ids.stops2,
+            source = stopsSource,
+            sourceLayer = stopsSourceLayer,
+            minZoom = stops2MinZoom,
+            filter = feature["rank"].asNumber() eq const(2),
+            iconImage = image(style.tramPainter, TramBadgeSize),
+            textField = style.tramTextField,
+            textFont = const(style.fontStack),
+            textSize = const(11.sp),
+            textColor = const(style.stopNameColor),
+            textHaloColor = const(style.stopHaloColor),
+            textHaloWidth = const(style.stopHaloWidth),
+            textAnchor = const(SymbolAnchor.Top),
+            textOffset = textOffset(0.em, 0.75.em),
+            onClick = stopClick,
+        )
+        TransitStopSymbol(
+            id = ids.stops1,
+            source = stopsSource,
+            sourceLayer = stopsSourceLayer,
+            minZoom = stops1MinZoom,
+            filter = feature["rank"].asNumber() eq const(1),
+            iconImage = image(style.stationPainter, StationBadgeSize),
+            textField = style.stationTextField,
+            textFont = const(style.fontStack),
+            textSize = const(12.sp),
+            textColor = const(style.stopNameColor),
+            textHaloColor = const(style.stopHaloColor),
+            textHaloWidth = const(style.stopHaloWidth),
+            textAnchor = const(SymbolAnchor.Left),
+            textOffset = textOffset(0.9.em, 0.em),
+            onClick = stopClick,
+        )
+    }
+}
+
+@Composable
+private fun TransitLine(
+    id: String,
+    source: Source,
+    sourceLayer: String,
+    minZoom: Float,
+    filter: Expression<BooleanValue>,
+    color: Expression<ColorValue>,
+    opacity: Expression<org.maplibre.compose.expressions.value.FloatValue> = const(1f),
+    width: Expression<org.maplibre.compose.expressions.value.DpValue>,
+    dasharray: Expression<org.maplibre.compose.expressions.value.VectorValue<Number>>? = null,
+) {
+    when {
+        source is VectorSource && dasharray != null -> {
             LineLayer(
-                id = TRANSIT_VECTOR_BUS_CASING_ID,
+                id = id,
                 source = source,
-                sourceLayer = TRANSIT_ROUTES_SOURCE_LAYER,
-                minZoom = 13f,
-                filter = busFilter,
-                color = const(casingColor),
-                opacity = const(0.85f),
-                width = interpolate(linear(), zoom(), 13 to const(3.dp), 16 to const(5.dp)),
+                sourceLayer = sourceLayer,
+                minZoom = minZoom,
+                filter = filter,
+                color = color,
+                opacity = opacity,
+                dasharray = dasharray,
+                width = width,
                 cap = const(LineCap.Round),
                 join = const(LineJoin.Round),
             )
+        }
+
+        source is VectorSource -> {
             LineLayer(
-                id = TRANSIT_VECTOR_BUS_ID,
+                id = id,
                 source = source,
-                sourceLayer = TRANSIT_ROUTES_SOURCE_LAYER,
-                minZoom = 13f,
-                filter = busFilter,
-                color = lineColor,
-                opacity = const(0.88f),
-                width = interpolate(linear(), zoom(), 13 to const(1.75.dp), 16 to const(3.25.dp)),
+                sourceLayer = sourceLayer,
+                minZoom = minZoom,
+                filter = filter,
+                color = color,
+                opacity = opacity,
+                width = width,
                 cap = const(LineCap.Round),
                 join = const(LineJoin.Round),
             )
-            // Ferries (z6+, dashed).
+        }
+
+        source is GeoJsonSource && dasharray != null -> {
             LineLayer(
-                id = TRANSIT_VECTOR_FERRY_CASING_ID,
+                id = id,
                 source = source,
-                sourceLayer = TRANSIT_ROUTES_SOURCE_LAYER,
-                minZoom = 6f,
-                filter = ferryFilter,
-                color = const(casingColor),
-                opacity = const(0.8f),
-                width = interpolate(linear(), zoom(), 6 to const(2.dp), 12 to const(3.5.dp), 15 to const(4.5.dp)),
+                minZoom = minZoom,
+                filter = filter,
+                color = color,
+                opacity = opacity,
+                dasharray = dasharray,
+                width = width,
                 cap = const(LineCap.Round),
                 join = const(LineJoin.Round),
             )
+        }
+
+        source is GeoJsonSource -> {
             LineLayer(
-                id = TRANSIT_VECTOR_FERRY_ID,
+                id = id,
                 source = source,
-                sourceLayer = TRANSIT_ROUTES_SOURCE_LAYER,
-                minZoom = 6f,
-                filter = ferryFilter,
-                color = lineColor,
-                dasharray = const(listOf(2f, 2f)),
-                width = interpolate(linear(), zoom(), 6 to const(1.25.dp), 12 to const(2.dp), 15 to const(3.dp)),
+                minZoom = minZoom,
+                filter = filter,
+                color = color,
+                opacity = opacity,
+                width = width,
                 cap = const(LineCap.Round),
                 join = const(LineJoin.Round),
             )
-            // Trains, subways, light rail, monorails and trams (z6+ per tile minzoom).
-            LineLayer(
-                id = TRANSIT_VECTOR_CASING_ID,
-                source = source,
-                sourceLayer = TRANSIT_ROUTES_SOURCE_LAYER,
-                minZoom = 6f,
-                filter = railFilter,
-                color = const(casingColor),
-                opacity = const(0.9f),
-                width = interpolate(linear(), zoom(), 6 to const(2.5.dp), 10 to const(3.5.dp), 13 to const(5.dp), 16 to const(7.dp)),
-                cap = const(LineCap.Round),
-                join = const(LineJoin.Round),
-            )
-            LineLayer(
-                id = TRANSIT_VECTOR_LINES_ID,
-                source = source,
-                sourceLayer = TRANSIT_ROUTES_SOURCE_LAYER,
-                minZoom = 6f,
-                filter = railFilter,
-                color = lineColor,
-                width = interpolate(linear(), zoom(), 6 to const(1.5.dp), 10 to const(2.25.dp), 13 to const(3.25.dp), 16 to const(5.dp)),
-                cap = const(LineCap.Round),
-                join = const(LineJoin.Round),
-            )
-            // Upright line numbers along corridors (never rotated upside down when turning the map);
-            // ferry lines show their name (if any) instead of timetable numbers.
+        }
+    }
+}
+
+@Composable
+private fun TransitRefSymbol(
+    id: String,
+    source: Source,
+    sourceLayer: String,
+    minZoom: Float,
+    filter: Expression<BooleanValue>,
+    textField: Expression<FormattedValue>,
+    textFont: Expression<org.maplibre.compose.expressions.value.ListValue<StringValue>>,
+    textColor: Expression<ColorValue>,
+    textHaloColor: Expression<ColorValue>,
+) {
+    val size = interpolate(linear(), zoom(), 12 to const(10.sp), 15 to const(12.sp))
+    when (source) {
+        is VectorSource -> {
             SymbolLayer(
-                id = TRANSIT_VECTOR_REF_LABELS_ID,
+                id = id,
                 source = source,
-                sourceLayer = TRANSIT_ROUTES_SOURCE_LAYER,
-                minZoom = 12f,
-                filter = refLabelFilter,
-                textField = format(span(if (font != null) refLabelText else const(""))),
-                textFont = const(font ?: listOf("Noto Sans Regular")),
-                textSize = interpolate(linear(), zoom(), 12 to const(10.sp), 15 to const(12.sp)),
+                sourceLayer = sourceLayer,
+                minZoom = minZoom,
+                filter = filter,
+                textField = textField,
+                textFont = textFont,
+                textSize = size,
                 textRotationAlignment = const(TextRotationAlignment.Viewport),
                 placement = const(SymbolPlacement.Line),
                 spacing = const(220.dp),
-                textColor = const(if (darkOrSatellite) Color.White else MapColors.TransitBadgeDarkText),
-                textHaloColor = const(if (darkOrSatellite) MapColors.SatelliteLabelHalo else MapColors.NameHaloLight),
+                textColor = textColor,
+                textHaloColor = textHaloColor,
                 textHaloWidth = const(2.dp),
                 textAllowOverlap = const(false),
                 textIgnorePlacement = const(false),
             )
         }
 
-        // Stop layers: under base street names when known, else under overlayAnchor so stops remain clear and tappable.
-        TransitAnchor(stopsAnchor ?: overlayAnchor) {
-            val stopClick: ClickEvent.(List<Feature<Geometry, JsonObject?>>) -> ClickResult = { clicked ->
-                val hit =
-                    clicked.firstNotNullOfOrNull { feat ->
-                        val pt =
-                            (feat.geometry as? Point)?.coordinates?.let { GeoPoint(it.latitude, it.longitude) }
-                                ?: return@firstNotNullOfOrNull null
-                        parseTransitStopFeature(feat.properties, pt)
-                    }
-                if (hit != null && onSelectStop(hit)) {
-                    ClickResult.Consume
-                } else {
-                    ClickResult.Pass
-                }
-            }
+        is GeoJsonSource -> {
             SymbolLayer(
-                id = TRANSIT_VECTOR_STOPS_3_ID,
+                id = id,
                 source = source,
-                sourceLayer = TRANSIT_STOPS_SOURCE_LAYER,
-                minZoom = 13f,
-                filter = feature["rank"].asNumber() eq const(3),
-                iconImage = image(busDotPainter, BusDotSize),
-                sortKey = feature["rank"].asNumber(),
-                iconAllowOverlap = const(false),
-                iconIgnorePlacement = const(false),
-                textField = busTextField,
-                textFont = const(stopFontStack),
-                textSize = const(11.sp),
-                textMaxWidth = const(9.em),
-                textColor = const(stopNameColor),
-                textHaloColor = const(stopHaloColor),
-                textHaloWidth = const(stopHaloWidth),
-                textHaloBlur = const(0.5.dp),
-                textAnchor = const(SymbolAnchor.Top),
-                textOffset = textOffset(0.em, 0.65.em),
-                textOptional = const(true),
+                minZoom = minZoom,
+                filter = filter,
+                textField = textField,
+                textFont = textFont,
+                textSize = size,
+                textRotationAlignment = const(TextRotationAlignment.Viewport),
+                placement = const(SymbolPlacement.Line),
+                spacing = const(220.dp),
+                textColor = textColor,
+                textHaloColor = textHaloColor,
+                textHaloWidth = const(2.dp),
                 textAllowOverlap = const(false),
                 textIgnorePlacement = const(false),
-                onClick = stopClick,
-            )
-            SymbolLayer(
-                id = TRANSIT_VECTOR_STOPS_2_ID,
-                source = source,
-                sourceLayer = TRANSIT_STOPS_SOURCE_LAYER,
-                minZoom = 12f,
-                filter = feature["rank"].asNumber() eq const(2),
-                iconImage = image(tramPainter, TramBadgeSize),
-                sortKey = feature["rank"].asNumber(),
-                iconAllowOverlap = const(false),
-                iconIgnorePlacement = const(false),
-                textField = tramTextField,
-                textFont = const(stopFontStack),
-                textSize = const(11.sp),
-                textMaxWidth = const(9.em),
-                textColor = const(stopNameColor),
-                textHaloColor = const(stopHaloColor),
-                textHaloWidth = const(stopHaloWidth),
-                textHaloBlur = const(0.5.dp),
-                textAnchor = const(SymbolAnchor.Top),
-                textOffset = textOffset(0.em, 0.75.em),
-                textOptional = const(true),
-                textAllowOverlap = const(false),
-                textIgnorePlacement = const(false),
-                onClick = stopClick,
-            )
-            SymbolLayer(
-                id = TRANSIT_VECTOR_STOPS_1_ID,
-                source = source,
-                sourceLayer = TRANSIT_STOPS_SOURCE_LAYER,
-                minZoom = 10f,
-                filter = feature["rank"].asNumber() eq const(1),
-                iconImage = image(stationPainter, StationBadgeSize),
-                sortKey = feature["rank"].asNumber(),
-                iconAllowOverlap = const(false),
-                iconIgnorePlacement = const(false),
-                textField = stationTextField,
-                textFont = const(stopFontStack),
-                textSize = const(12.sp),
-                textMaxWidth = const(9.em),
-                textColor = const(stopNameColor),
-                textHaloColor = const(stopHaloColor),
-                textHaloWidth = const(stopHaloWidth),
-                textHaloBlur = const(0.5.dp),
-                textAnchor = const(SymbolAnchor.Left),
-                textOffset = textOffset(0.9.em, 0.em),
-                textOptional = const(true),
-                textAllowOverlap = const(false),
-                textIgnorePlacement = const(false),
-                onClick = stopClick,
             )
         }
-    }
 
-    // Highlight the tapped route's segments and stops over the vector layer (reusing TransitRouteLine styling).
+        else -> {}
+    }
+}
+
+@Composable
+private fun TransitStopSymbol(
+    id: String,
+    source: Source,
+    sourceLayer: String,
+    minZoom: Float,
+    filter: Expression<BooleanValue>,
+    iconImage: Expression<org.maplibre.compose.expressions.value.ImageValue>,
+    textField: Expression<FormattedValue>,
+    textFont: Expression<org.maplibre.compose.expressions.value.ListValue<StringValue>>,
+    textSize: Expression<org.maplibre.compose.expressions.value.TextUnitValue>,
+    textColor: Expression<ColorValue>,
+    textHaloColor: Expression<ColorValue>,
+    textHaloWidth: Expression<org.maplibre.compose.expressions.value.DpValue>,
+    textAnchor: Expression<SymbolAnchor>,
+    textOffset: Expression<org.maplibre.compose.expressions.value.OffsetValue<androidx.compose.ui.unit.TextUnit>>,
+    onClick: ClickEvent.(List<Feature<Geometry, JsonObject?>>) -> ClickResult,
+) {
+    val sortKey = feature["rank"].asNumber()
+    when (source) {
+        is VectorSource -> {
+            SymbolLayer(
+                id = id,
+                source = source,
+                sourceLayer = sourceLayer,
+                minZoom = minZoom,
+                filter = filter,
+                iconImage = iconImage,
+                sortKey = sortKey,
+                iconAllowOverlap = const(false),
+                iconIgnorePlacement = const(false),
+                textField = textField,
+                textFont = textFont,
+                textSize = textSize,
+                textMaxWidth = const(9.em),
+                textColor = textColor,
+                textHaloColor = textHaloColor,
+                textHaloWidth = textHaloWidth,
+                textHaloBlur = const(0.5.dp),
+                textAnchor = textAnchor,
+                textOffset = textOffset,
+                textOptional = const(true),
+                textAllowOverlap = const(false),
+                textIgnorePlacement = const(false),
+                onClick = onClick,
+            )
+        }
+
+        is GeoJsonSource -> {
+            SymbolLayer(
+                id = id,
+                source = source,
+                minZoom = minZoom,
+                filter = filter,
+                iconImage = iconImage,
+                sortKey = sortKey,
+                iconAllowOverlap = const(false),
+                iconIgnorePlacement = const(false),
+                textField = textField,
+                textFont = textFont,
+                textSize = textSize,
+                textMaxWidth = const(9.em),
+                textColor = textColor,
+                textHaloColor = textHaloColor,
+                textHaloWidth = textHaloWidth,
+                textHaloBlur = const(0.5.dp),
+                textAnchor = textAnchor,
+                textOffset = textOffset,
+                textOptional = const(true),
+                textAllowOverlap = const(false),
+                textIgnorePlacement = const(false),
+                onClick = onClick,
+            )
+        }
+
+        else -> {}
+    }
+}
+
+@Composable
+internal fun TransitSelectedRouteLayers(
+    ids: TransitLayerIds,
+    style: TransitLayerStyle,
+    selectedRoute: TappedTransitRoute?,
+    routeDetails: TransitVectorRouteDetails?,
+    focusedStop: GeoPoint?,
+    onSelectStop: (TransitVectorStop) -> Boolean,
+) {
+    // Highlight the tapped route's segments and stops over the transit layer (reusing TransitRouteLine styling).
     if (selectedRoute != null && routeDetails != null && routeDetails.segments.isNotEmpty()) {
         val segFeatures =
             remember(routeDetails.segments) {
@@ -883,17 +1226,17 @@ fun TransitVectorMapLayers(
                 )
             }
         val segSource = rememberGeoJsonSource(GeoJsonData.Features(segFeatures))
-        val activeColor = transitVectorColor(selectedRoute.mode, selectedRoute.colourHex, dark = darkOrSatellite)
+        val activeColor = transitVectorColor(selectedRoute.mode, selectedRoute.colourHex, dark = style.darkOrSatellite)
         LineLayer(
-            id = TRANSIT_VECTOR_SELECTED_CASING_ID,
+            id = ids.selectedCasing,
             source = segSource,
-            color = const(casingColor),
+            color = const(style.casingColor),
             width = const(9.dp),
             cap = const(LineCap.Round),
             join = const(LineJoin.Round),
         )
         LineLayer(
-            id = TRANSIT_VECTOR_SELECTED_LINE_ID,
+            id = ids.selectedLine,
             source = segSource,
             color = const(activeColor),
             width = const(6.dp),
@@ -914,7 +1257,7 @@ fun TransitVectorMapLayers(
                 }
             val stopSource = rememberGeoJsonSource(GeoJsonData.Features(stopFeatures))
             CircleLayer(
-                id = TRANSIT_VECTOR_SELECTED_STOPS_ID,
+                id = ids.selectedStops,
                 source = stopSource,
                 radius = const(5.dp),
                 color = const(Color.White),
@@ -935,7 +1278,7 @@ fun TransitVectorMapLayers(
             val focusedFeatures = remember(focusedStop) { transitFocusedStopFeature(focusedStop) }
             val focusedSource = rememberGeoJsonSource(GeoJsonData.Features(focusedFeatures))
             CircleLayer(
-                id = TRANSIT_VECTOR_FOCUSED_STOP_ID,
+                id = ids.focusedStop,
                 source = focusedSource,
                 radius = const(9.dp),
                 color = const(Color.White),
@@ -979,8 +1322,14 @@ internal fun stopNameTextField(
 internal suspend fun MapState.transitStopAt(offset: DpOffset): PlaceRef? {
     val area = DpRect(offset.x - STOP_TAP_SLOP, offset.y - STOP_TAP_SLOP, offset.x + STOP_TAP_SLOP, offset.y + STOP_TAP_SLOP)
     val stopLayers =
-        setOf(TRANSIT_VECTOR_STOPS_1_ID, TRANSIT_VECTOR_STOPS_2_ID, TRANSIT_VECTOR_STOPS_3_ID)
-            .filter { id -> style.layers.any { it.id == id } }
+        setOf(
+            TRANSIT_VECTOR_IDS.stops1,
+            TRANSIT_VECTOR_IDS.stops2,
+            TRANSIT_VECTOR_IDS.stops3,
+            TRANSIT_OVERPASS_IDS.stops1,
+            TRANSIT_OVERPASS_IDS.stops2,
+            TRANSIT_OVERPASS_IDS.stops3,
+        ).filter { id -> style.layers.any { it.id == id } }
             .toSet()
     if (stopLayers.isEmpty()) return null
     val features =
@@ -1002,10 +1351,14 @@ internal suspend fun MapState.transitRouteAt(offset: DpOffset): TappedTransitRou
     val area = DpRect(offset.x - ROUTE_TAP_SLOP, offset.y - ROUTE_TAP_SLOP, offset.x + ROUTE_TAP_SLOP, offset.y + ROUTE_TAP_SLOP)
     val lineLayers =
         setOf(
-            TRANSIT_VECTOR_LINES_ID,
-            TRANSIT_VECTOR_BUS_ID,
-            TRANSIT_VECTOR_FERRY_ID,
-            TRANSIT_VECTOR_REF_LABELS_ID,
+            TRANSIT_VECTOR_IDS.lines,
+            TRANSIT_VECTOR_IDS.bus,
+            TRANSIT_VECTOR_IDS.ferry,
+            TRANSIT_VECTOR_IDS.refLabels,
+            TRANSIT_OVERPASS_IDS.lines,
+            TRANSIT_OVERPASS_IDS.bus,
+            TRANSIT_OVERPASS_IDS.ferry,
+            TRANSIT_OVERPASS_IDS.refLabels,
         ).filter { id -> style.layers.any { it.id == id } }
             .toSet()
     if (lineLayers.isEmpty()) return null

@@ -5,20 +5,27 @@ import androidx.compose.runtime.Applier
 import androidx.compose.runtime.Composition
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 import org.json.JSONObject
@@ -39,6 +46,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.CorridorTransitRoute
+import to.pubky.maps.map.TRANSIT_OVERPASS_PREFIX
 import to.pubky.maps.map.TRANSIT_VECTOR_BUS_CASING_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_BUS_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_CASING_ID
@@ -54,10 +62,14 @@ import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_1_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_2_ID
 import to.pubky.maps.map.TRANSIT_VECTOR_STOPS_3_ID
 import to.pubky.maps.map.TappedTransitRoute
+import to.pubky.maps.map.TransitOverpassCollections
+import to.pubky.maps.map.TransitOverpassMapLayers
 import to.pubky.maps.map.TransitVectorMapLayers
 import to.pubky.maps.map.TransitVectorMapState
 import to.pubky.maps.map.TransitVectorRouteDetails
 import to.pubky.maps.map.TransitVectorStop
+import to.pubky.maps.map.buildTransitOverpassCollections
+import to.pubky.maps.map.rememberTransitOverpassCollections
 import to.pubky.maps.map.rememberTransitVectorMapState
 import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.offline.AreaBounds
@@ -75,9 +87,14 @@ import to.pubky.maps.offline.regions.RegionTree
 import to.pubky.maps.offline.regions.Regions
 import to.pubky.maps.offline.regions.RegionsState
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.GridCell
+import to.pubky.maps.place.TransitOverpassCell
+import to.pubky.maps.place.TransitOverpassRoute
+import to.pubky.maps.place.TransitOverpassStop
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.update.SignatureVerifier
 import java.lang.reflect.Proxy
+import kotlin.coroutines.CoroutineContext
 
 /** Verifies [TransitVectorMapLayers] produces valid MapLibre JSON across Light, Dark, Satellite, and route highlights. */
 @RunWith(RobolectricTestRunner::class)
@@ -245,6 +262,63 @@ class TransitVectorPinsTest {
     }
 
     @Test
+    fun emitsOverpassTransitLayersInLightStyle() = assertOverpassTransitLayers(dark = false)
+
+    @Test
+    fun emitsOverpassTransitLayersInDarkStyle() = assertOverpassTransitLayers(dark = true)
+
+    private fun assertOverpassTransitLayers(dark: Boolean) {
+        val shibuya = GeoPoint(35.6581, 139.7017)
+        val cell =
+            TransitOverpassCell(
+                cell = GridCell((shibuya.lon * 64).toInt(), (shibuya.lat * 64).toInt()),
+                routes = listOf(TransitOverpassRoute(101L, "train", ref = "JY", colourHex = "#ff0000", wayIds = listOf(501L))),
+                ways = mapOf(501L to listOf(shibuya, GeoPoint(35.659, 139.702))),
+                stops = listOf(TransitOverpassStop(OsmId(OsmType.Node, 701L), "渋谷", shibuya, "train", rank = 1)),
+            )
+        val collections = buildTransitOverpassCollections(listOf(cell))
+        val layers =
+            composeLayerMap {
+                TransitOverpassMapLayers(
+                    collections = collections,
+                    overlayAnchor = null,
+                    stopsAnchor = null,
+                    font = listOf("Noto Sans Regular"),
+                    dark = dark,
+                    satellite = false,
+                )
+            }
+        for (suffix in listOf(
+            "bus-casing",
+            "bus",
+            "ferry-casing",
+            "ferry",
+            "casing",
+            "lines",
+            "ref-labels",
+            "stops-1",
+            "stops-2",
+            "stops-3",
+        )) {
+            val id = "$TRANSIT_OVERPASS_PREFIX$suffix"
+            assertTrue("missing Overpass layer $id (dark=$dark)", id in layers)
+            assertEquals(14, layers.getValue(id).optInt("minzoom"))
+            val layer = layers.getValue(id)
+            assertTrue(
+                "unexpected source-layer in $id: $layer",
+                layer.isNull("source-layer") || layer.optString("source-layer").isEmpty(),
+            )
+        }
+        val lineColor =
+            layers
+                .getValue("${TRANSIT_OVERPASS_PREFIX}lines")
+                .getJSONObject("paint")
+                .getJSONArray("line-color")
+                .toString()
+        if (dark) assertTrue(lineColor.contains("to-rgba")) else assertFalse(lineColor.contains("to-rgba"))
+    }
+
+    @Test
     fun retryAwaitsClearingTransitFailuresBeforeAdvancingReloadToken() {
         val clearGate = CompletableDeferred<Unit>()
         var cleared = false
@@ -346,6 +420,174 @@ class TransitVectorPinsTest {
         } finally {
             testScope.cancel()
         }
+    }
+
+    @Test
+    fun transitCatalogPendingBlocksOverpassUntilCatalogHasTreeOrProblemWithoutHangingOffline() {
+        val folder = tempFolder.root.toOkioPath()
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val network = MutableStateFlow(NetworkKind.Unmetered)
+        val catalogGate = CompletableDeferred<ByteArray>()
+        val catalog =
+            RegionCatalog(
+                FileSystem.SYSTEM,
+                { folder / "manifest.json" },
+                { catalogGate.await() },
+                { emptyList() },
+                SignatureVerifier { _, _, _ -> false },
+            )
+        val downloads =
+            RegionDownloads(
+                FileSystem.SYSTEM,
+                { folder },
+                { null },
+                testScope,
+                RegionFetch { _, _, _, _ -> FetchResult.Unavailable("unused", gone = true) },
+                network,
+                MutableStateFlow(true),
+                { 1L shl 30 },
+            )
+        val regions =
+            Regions(
+                catalog = catalog,
+                downloads = downloads,
+                scope = testScope,
+                settings = MutableStateFlow(AppSettings()),
+                network = network,
+                removable = { null },
+                freeSpace = { 1L shl 30 },
+                internal = { folder },
+            )
+        try {
+            var catalogState by mutableStateOf(CatalogState(loaded = true, tree = null, refreshing = false, problem = null))
+            var latestState: TransitVectorMapState? = null
+            compose.setContent {
+                val reloadState = remember { mutableIntStateOf(0) }
+                latestState =
+                    rememberTransitVectorMapState(
+                        regions = regions,
+                        phone = RegionsState(loaded = true, installed = emptyList()),
+                        catalog = catalogState,
+                        boundaries = null,
+                        restView = GeoBox(8.30, 47.04, 8.32, 47.06),
+                        startView = null,
+                        servers = ServerDefaults.lists,
+                        layerChoice = MapLayerChoice(MapType.Default, setOf(MapDetail.Transit), usable = true),
+                        health = null,
+                        transitReloadTokenState = reloadState,
+                    )
+            }
+            compose.waitForIdle()
+            // Fresh install with loaded=true, tree=null, refreshing=false, problem=null:
+            // must wait for ensureCatalogForTransit rather than sending Overpass on frame 1.
+            assertTrue((latestState ?: error("missing state")).catalogPending)
+
+            // No endless wait when Regions reports no network.
+            network.value = NetworkKind.None
+            compose.waitForIdle()
+            assertFalse(latestState!!.catalogPending)
+
+            // Once catalog fetch records a problem, pending clears so Overpass fallback may run.
+            network.value = NetworkKind.Unmetered
+            catalogState = CatalogState(loaded = true, tree = null, refreshing = false, problem = "Offline")
+            compose.waitForIdle()
+            assertFalse(latestState!!.catalogPending)
+        } finally {
+            catalogGate.cancel()
+            testScope.cancel()
+        }
+    }
+
+    @Test
+    fun overpassLineSheetStaysOpenWhileAdditionalCellsStreamInAndCompute() {
+        val gate = CompletableDeferred<Unit>()
+        var blockBuilds = false
+        val gatingDispatcher =
+            object : CoroutineDispatcher() {
+                override fun dispatch(
+                    context: CoroutineContext,
+                    block: Runnable,
+                ) {
+                    if (blockBuilds) {
+                        CoroutineScope(Dispatchers.Default).launch {
+                            gate.await()
+                            Dispatchers.Default.dispatch(context, block)
+                        }
+                    } else {
+                        Dispatchers.Default.dispatch(context, block)
+                    }
+                }
+            }
+        val cell1 =
+            TransitOverpassCell(
+                cell = GridCell(1, 1),
+                routes = listOf(TransitOverpassRoute(101L, "train", ref = "JY", wayIds = listOf(501L))),
+                ways = mapOf(501L to listOf(GeoPoint(35.658, 139.701), GeoPoint(35.659, 139.702))),
+                stops = listOf(TransitOverpassStop(OsmId(OsmType.Node, 701L), "渋谷", GeoPoint(35.6581, 139.7015), "train", rank = 1)),
+            )
+        val cell2 =
+            TransitOverpassCell(
+                cell = GridCell(1, 2),
+                routes = listOf(TransitOverpassRoute(101L, "train", ref = "JY", wayIds = listOf(502L))),
+                ways = mapOf(502L to listOf(GeoPoint(35.659, 139.702), GeoPoint(35.661, 139.703))),
+                stops = emptyList(),
+            )
+        val cell3 =
+            TransitOverpassCell(
+                cell = GridCell(1, 3),
+                routes = listOf(TransitOverpassRoute(101L, "train", ref = "JY", wayIds = listOf(503L))),
+                ways = mapOf(503L to listOf(GeoPoint(35.661, 139.703), GeoPoint(35.663, 139.704))),
+                stops = emptyList(),
+            )
+
+        var rawCells by mutableStateOf<List<TransitOverpassCell>?>(listOf(cell1))
+        var active by mutableStateOf(true)
+        var sheetOpen by mutableStateOf(true)
+        var droppedNullCount = 0
+        var latestCollections: TransitOverpassCollections? = null
+
+        compose.setContent {
+            val collectionsState =
+                rememberTransitOverpassCollections(
+                    rawCells = rawCells,
+                    active = active,
+                    workerDispatcher = gatingDispatcher,
+                )
+            val cols = collectionsState.value?.takeUnless { it.isEmpty }
+            latestCollections = cols
+            val lineOn = active && cols != null
+            var seenReady by remember { mutableStateOf(false) }
+            if (lineOn) seenReady = true
+            if (seenReady && active && rawCells != null && cols == null) droppedNullCount++
+            LaunchedEffect(lineOn, seenReady) {
+                if (seenReady && !lineOn) sheetOpen = false
+            }
+        }
+        compose.waitUntil(5_000) { latestCollections != null }
+        assertTrue(sheetOpen)
+        assertEquals(0, droppedNullCount)
+
+        // Hold background build for cell 2 and cell 3; collections must stay non-null and keep the sheet open.
+        blockBuilds = true
+        rawCells = listOf(cell1, cell2)
+        compose.waitForIdle()
+        assertEquals(0, droppedNullCount)
+        assertTrue(sheetOpen)
+
+        rawCells = listOf(cell1, cell2, cell3)
+        compose.waitForIdle()
+        assertEquals(0, droppedNullCount)
+        assertTrue(sheetOpen)
+
+        gate.complete(Unit)
+        compose.waitUntil(5_000) { latestCollections?.routeCount == 3 }
+        assertTrue(sheetOpen)
+        assertEquals(0, droppedNullCount)
+
+        // Clearing active immediately nulls collections and closes the line sheet.
+        active = false
+        compose.waitForIdle()
+        assertFalse(sheetOpen)
     }
 
     private fun composeLayerMap(content: @androidx.compose.runtime.Composable () -> Unit): Map<String, JSONObject> {

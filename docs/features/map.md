@@ -81,11 +81,21 @@ a collection. They come from Pinakes, from zoom 12, clustered.
   (`referenced=true`).
 - Where an area holds more than the map takes, the most active are kept.
 - The layer asks Pinakes for the referenced places of the view grown by half and widened to a
-  1/16° grid, at most 1,000 places (two pages of 500; fewer from a Pinakes with smaller pages, see
+  1/16° grid (keeping up to 16 recently fetched areas for 5 minutes so panning back asks nothing
+  again), at most 1,000 places (two pages of 500; fewer from a Pinakes with smaller pages, see
   [Settings](settings-and-servers.md)). MapLibre clusters them.
-- When no Pinakes server answers, the map's notice says "Can't reach Pubky places". When signed in,
+- A single Pinakes refusal waits (`Retry-After` on HTTP 429, or 2 s on another error) and asks once
+  more automatically while keeping places already on the map; only when the second try fails too
+  does the map's notice say "Can't reach Pubky places" (and `Pubky places` become unreachable when no
+  fallback shows). Offline or in Offline mode, it asks nothing, cancels pending waits and raises
+  no notice (resuming once back online); off-screen it skips background asks and waits while an
+  explicit **Try again** still asks once right away. Once reachable again, an automatic retry
+  (`Retry-After`, or 5 s, 15 s, 30 s, 60 s while online with the map open) updates the map and
+  clears the notice by itself without moving the map.
+- When no Pinakes server answers after the retry, the map's notice says "Can't reach Pubky places". When signed in,
   the layer asks the homeservers of people you follow directly (bounded, for `geo:` pins and places
-  whose coordinates are in the place cache), and also shows places of
+  whose coordinates are in the place cache; background retries keep the followed scan's cooldown while
+  **Try again** forces a fresh read), and also shows places of
   [downloaded areas](offline.md#pubky-places-of-an-area); the missing-services list says which
   fallback is shown and what is missing.
 
@@ -284,7 +294,7 @@ sheet:
 | Satellite | National and regional aerial orthophotos inside their coverage boxes (from zoom 12, or 14 in Veneto and 16 in Hesse; to zoom 20 in Switzerland, Flanders, Veneto, Lombardy, Gothenburg, ACT Canberra, New South Wales, Queensland, Melbourne, Toronto, São Paulo, Rio de Janeiro and Curitiba; 19 in France, all 16 German states, Austria, the Netherlands, Spain, Poland, South Tyrol, Stockholm and Tasmania; 18 in Japan and Finland; 16 in the US) over Sentinel-2 globally (to zoom 15, drawn larger beyond) | Satellite map: IGN France, Flanders, all 16 German states, Veneto, South Tyrol, Lombardy, Finland (MML), Stockholm, Gothenburg, basemap.at, swisstopo, PDOK, PNOA, Poland (GUGiK), Japan (GSI), ACT Canberra, New South Wales, Queensland, Melbourne, Tasmania, Toronto, São Paulo, Rio de Janeiro, Curitiba, USGS, then Sentinel-2 cloudless 2016 by EOX |
 | Pubky places, Bookmarks | Their pins, as before | Pinakes, and the phone |
 | Street view | [Street view](street-level-photos.md#map-layer): blue coverage, a tap opens street view | Street-level photos (Panoramax) |
-| Transit | Vector lines by mode/OSM `colour` (ferries dashed, buses/trolleybuses from zoom 13; dark colours lifted on dark and Satellite maps), upright `ref` corridor labels (ferries show their name or nothing), stop symbols and names from base-map zooms (`z13` stations, `z14` trams/hubs, `z15` buses) replacing base map transit icons while keeping Pubky teal rings, tappable stops opening their canonical OpenStreetMap element with Departures, and tappable lines opening route stops & single-chip corridor switcher (OpenRailwayMap raster fallback outside published region polygons) | Downloaded region packs, Offline regions list (streamed via HTTP Range), or Transit layer: OpenRailwayMap |
+| Transit | Vector lines by mode/OSM `colour` (ferries dashed, buses/trolleybuses from zoom 13 in region packs and zoom 14 outside them; dark colours lifted on dark and Satellite maps), upright `ref` corridor labels (ferries show their name or nothing), stop symbols and names from base-map zooms (`z13` stations, `z14` trams/hubs, `z15` buses in packs; symbols from `z14` outside packs) replacing base map transit icons while keeping Pubky teal rings, tappable stops opening their canonical OpenStreetMap element with Departures, and tappable lines opening the line sheet & single-chip corridor switcher (outside published packs, stops come in exact relation order on tap from `relation(<id>)`) | Downloaded region packs, Offline regions list (streamed via HTTP Range), Place details and map layers (Overpass `z14+` fallback outside published regions), or a user-set Transit layer raster list |
 | Cycling | Tiles at 90 % opacity, to zoom 18 | Cycling layer: Waymarked Trails |
 | Hiking | Tiles at 90 % opacity to zoom 18, plus yellow (T0–T1), red (T2–T3) and blue (T4–T6) `sac_scale` trail lines from zoom 14 ([below](#hiking)) | Hiking layer: Waymarked Trails, and Place details and map layers: Overpass online |
 | Bitcoin | Small amber dots below zoom 16 (from zoom 14 for kept regions and areas, plus cluster dots to zoom 14), amber badges from zoom 16 ([below](#bitcoin)) | Bitcoin layer: BTC Map, and your regions and areas offline |
@@ -306,17 +316,29 @@ sheet:
   away, or when the app starts again. While the map settles, the panel tile and chip keep what
   they showed instead of flashing "Loading".
 - Each tile layer is drawn from the first server of its list that serves a tile ([Settings and
-  servers](settings-and-servers.md)); Terrain, Transit (raster fallback), Cycling, Hiking (including its `sac_scale`
+  servers](settings-and-servers.md)); Terrain, custom Transit tiles, Cycling, Hiking (including its `sac_scale`
   trail lines) and Street view all draw above every fill, building, road and bridge of the base map
   (and Transit, Cycling, Hiking and Street view over Satellite too) and under the street and
   place names after them (labels a dark style puts lower, such as water names, stay readable
   through them, and thin border lines that follow street names may cross over an overlay), in both
   light and dark themes. Vector **Transit** stops anchor below street names and lines adjust stroke
-  colours and dark/light casings for readability over light, dark and Satellite maps. Bitcoin draws from the phone, Outdoor essentials from the base map's tiles,
+  colours and dark/light casings for readability over light, dark and Satellite maps. Outside
+  published `.transit.pmtiles` region packs (when the **Transit layer** server list keeps its default),
+  **Transit** waits for the region catalog when online before falling back from zoom 14 to
+  [Place details and map layers](settings-and-servers.md#server-lists)
+  (Overpass per 1/64° grid cell via `foreach.r`, serialized with Overpass badge and trail layers,
+  cached 7 days in up to 128 memory cells and 256 shared disk cells, and normalizing hex and CSS
+  named colours) without contacting OpenRailwayMap; the layer keeps showing "Loading transit" until
+  every cell in view has arrived, and tapping a line opens its sheet immediately and asks Overpass
+  once for that relation's `stop*` (or `platform*` when fewer `stop*` nodes exist) node members in
+  exact order (cached 7 days on the phone, showing "Loading stops…", "Stops could not be loaded."
+  with **Try again**, or "Stops need a connection." when unavailable without guessing). Offline
+  outside packs, any cached 7-day Overpass cells draw or the notice says "Transit needs a
+  connection". A user-replaced **Transit layer** tile list continues to draw custom raster tiles. Bitcoin draws from the phone, Outdoor essentials from the base map's tiles,
   Wheelchair access, Vegan and Motorhomes from Overpass online or from your regions and areas offline (below),
   Hiking's `sac_scale` trail lines from Overpass online from zoom 14, and Foraging from Open-Meteo
   online from zoom 10 (with forest leaf types from Overpass from zoom 14). A layer's credit shows
-  in **Map data** while it is drawn. A layer that is off asks nothing. Pubky places off also stops
+  in **Map data** while it is drawn (Overpass Transit credits OpenStreetMap). A layer that is off asks nothing. Pubky places off also stops
   asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
   ("Can't reach the terrain map and the hiking layer") with **Try again**, and the map's notice
@@ -328,8 +350,8 @@ sheet:
   (where bounded) coverage boxes: on 2x+ phone screens, `512 px` Mapterhorn
   elevation tiles declare `256 dp` and `256 px` AWS/Satellite imagery declare `128 dp` so
   MapLibre draws sharply (at the cost of four times the tiles for `256 px` Satellite/AWS sources,
-  cached on disk across opens), while OpenRailwayMap stays capped at `256 dp` and Waymarked Trails
-  stays at `256 dp` so baked labels and route shields remain readable. Bitcoin counts as missing only while the phone has none of BTC Map's places: with
+  cached on disk across opens), while custom [Transit](settings-and-servers.md#server-lists) raster
+  tiles (such as OpenRailwayMap) and Waymarked Trails stay capped at `256 dp` so baked labels and route shields remain readable. Bitcoin counts as missing only while the phone has none of BTC Map's places: with
   a BTC Map list on the phone it keeps drawing that one, and with kept OpenStreetMap places in
   view it still draws those while reporting that BTC Map could not be reached.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
@@ -630,8 +652,9 @@ the update chip ends with **Install** and an unreachable layer chip with **Try a
   server answering (the part waits until every one of those lists has answered, then leaves or
   stays with "Still no answer"). While they are asked the button says
   "Trying again…" (30 s at most). A part that answers leaves the list, and once none is left the
-  sheet closes; a part still missing after its answer leaves the line "Still no answer" under the
-  button.
+  sheet closes; tapping **Try again** while Pinakes is waiting on `429 Retry-After` leaves the
+  cooldown untouched and shows "Busy, trying again shortly", while a part still missing after its
+  answer leaves the line "Still no answer" under the button.
 - A part that nothing on screen needs any more is taken back: closing the place whose street-level
   photos failed, or turning the photo layer off, takes "Can't reach street-level photos" away, and
   Try again takes back a part none of whose owners has anything to ask. Each owner takes back only
@@ -669,7 +692,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/MapTap.kt`: which place a tap opens.
 - `map/MapLayers.kt`, `map/MapLayerStatus.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, per-layer active status and map notice messages, style list fallback,
   the list tried again by itself.
-- `map/TransitVectorLayer.kt`, `map/TransitVectorRouteSheet.kt`: passenger vector transit layer (`transit_routes`, `transit_stops`), tap handling and route/corridor sheet.
+- `map/TransitVectorLayer.kt`, `map/TransitOverpassMap.kt`, `map/TransitVectorRouteSheet.kt`, `place/TransitOverpass.kt`: passenger vector transit layer (`transit_routes`, `transit_stops`), `z14+` Overpass fallback outside published regions, tap handling and route/corridor sheet.
 - `config/ServerConfig.kt`, `config/ServerDefaults.kt`, `config/SatelliteImagery.kt`, `map/SatelliteOverlay.kt`, `map/LayerTilesOnMap.kt`: per-server raster tile size/zoom/coverage specs (`RasterTileSpec`), Satellite aerial layers and the hybrid overlay built from the loaded style's layers.
 - `place/BitcoinPlaces.kt`, `map/BitcoinPins.kt`: the Bitcoin layer's list on the phone and its badges.
 - `place/WheelchairPlaces.kt`, `map/WheelchairPins.kt`: the wheelchair access layer's cells from Overpass online, its offline reads from regions and areas, and its badges.

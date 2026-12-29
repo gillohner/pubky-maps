@@ -141,7 +141,35 @@ internal suspend fun <T> fetchOverpassCell(
     query: String,
     timeoutSeconds: Int,
     parse: (String) -> OverpassCellAnswer<T>?,
-): SourceAnswer<List<T>> {
+): SourceAnswer<List<T>> =
+    fetchOverpassWithFallback(
+        client = client,
+        fallback = fallback,
+        servers = servers,
+        box = box,
+        query = query,
+        timeoutSeconds = timeoutSeconds,
+        onAllUnmapped = { emptyList() },
+    ) { text ->
+        val parsed = parse(text) ?: return@fetchOverpassWithFallback null
+        if (!parsed.mapped && parsed.places.isEmpty()) throw OverpassCellUnmapped()
+        parsed.places
+    }
+
+/**
+ * Shared Overpass HTTP POST helper with continent server routing, [ResponseLimits.SEARCH_AND_PLACE_BYTES]
+ * cap, [ServerFallback] cooldown/failover and [UnmappedRegionException] handover.
+ */
+internal suspend fun <T> fetchOverpassWithFallback(
+    client: HttpClient,
+    fallback: ServerFallback,
+    servers: List<String>,
+    box: GeoBox,
+    query: String,
+    timeoutSeconds: Int,
+    onAllUnmapped: () -> T,
+    parseOrThrowUnmapped: (String) -> T?,
+): SourceAnswer<T> {
     CountryLanguages.ensureLoaded()
     val orderedServers = ServerDefaults.overpassServersForBox(servers, box)
     var unmapped = 0
@@ -162,17 +190,31 @@ internal suspend fun <T> fetchOverpassCell(
                 ) { response ->
                     response.readSearchTextOrThrow(ResponseLimits.SEARCH_AND_PLACE_BYTES)
                 }
-            val parsed = withContext(Dispatchers.Default) { parse(text) } ?: throw OverpassCellCutOff()
-            if (!parsed.mapped && parsed.places.isEmpty()) {
-                unmapped++
-                throw OverpassCellUnmapped()
-            }
-            parsed.places
+            val parsed =
+                withContext(Dispatchers.Default) {
+                    try {
+                        parseOrThrowUnmapped(text)
+                    } catch (e: UnmappedRegionException) {
+                        unmapped++
+                        throw e
+                    }
+                } ?: throw OverpassCellCutOff()
+            parsed
         }
     if (answer == SourceAnswer.Unreachable && orderedServers.isNotEmpty() && unmapped == orderedServers.size) {
-        return SourceAnswer.Answered(emptyList(), orderedServers.last())
+        return SourceAnswer.Answered(onAllUnmapped(), orderedServers.last())
     }
     return answer
+}
+
+/** Exponential backoff shared across cell and route Overpass caches. */
+internal fun exponentialBackoff(
+    times: Int,
+    base: Duration,
+    max: Duration,
+): Duration {
+    val factor = 1 shl (times - 1).coerceIn(0, 4)
+    return (base * factor).coerceAtMost(max)
 }
 
 private const val CONNECT_TIMEOUT_MS = 10_000L
@@ -181,7 +223,7 @@ private const val CONNECT_TIMEOUT_MS = 10_000L
 private class OverpassCellCutOff : Exception("The Overpass answer was cut off")
 
 /** An Overpass answer with no street and no place in the cell: the next server may hold its map. */
-private class OverpassCellUnmapped : UnmappedRegionException("The Overpass server holds no map of the cell")
+internal class OverpassCellUnmapped : UnmappedRegionException("The Overpass server holds no map of the cell")
 
 /** What the map draws of a cell-backed Overpass layer. */
 data class CellLayerState<P>(
@@ -570,10 +612,7 @@ internal class OverpassCellLayer<P : Any>(
         }
     }
 
-    private fun cellBackoff(failure: CellFailure): Duration {
-        val factor = 1 shl (failure.times - 1).coerceIn(0, 4)
-        return (retryAfter * factor).coerceAtMost(maxRetryAfter)
-    }
+    private fun cellBackoff(failure: CellFailure): Duration = exponentialBackoff(failure.times, retryAfter, maxRetryAfter)
 
     private fun showFailures(justFailed: Boolean = false) {
         val failing =

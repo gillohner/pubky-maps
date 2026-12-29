@@ -277,6 +277,8 @@ fun MapScreen(
     onTryAgain: () -> Unit = {},
     /** The parts Try again asked that have not answered yet ([to.pubky.maps.status.ServiceHealth.retrying]). */
     retrying: Set<ServicePart> = emptySet(),
+    /** The missing parts currently waiting out a rate-limit cooldown ([to.pubky.maps.status.ServiceHealth.busy]). */
+    busyServices: Set<ServicePart> = emptySet(),
     /** Which fallback source supplies the map's Pubky places while [ServicePart.Pinakes] is missing. */
     pinakesFallback: MapPlacesFallback? = null,
     /** Selected foraging grid cell forecast, opened when tapping a foraging badge on the map. */
@@ -1026,6 +1028,7 @@ fun MapScreen(
             retrying = retrying,
             onTryAgain = onTryAgain,
             onClose = { missingOpen = false },
+            busy = busyServices,
             pinakesFallback = pinakesFallback,
             snackbars = { if (snackbarOwner == SnackbarOwner.MissingServices) PanelSnackbars(snackbarHostState) },
         )

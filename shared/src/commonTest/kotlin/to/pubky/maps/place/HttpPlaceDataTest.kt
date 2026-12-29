@@ -12,11 +12,14 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import to.pubky.maps.TestClock
 import to.pubky.maps.search.PinakesLimits
 import to.pubky.maps.search.SourceAnswer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.seconds
 
 class HttpPlaceDataTest {
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -408,5 +411,55 @@ class HttpPlaceDataTest {
             // Pinakes kept its read of an element that no longer exists: the page asks again instead of showing an empty card.
             assertIs<SourceAnswer.Answered<PlaceCardInfo?>>(answer)
             assertEquals(null, answer.value)
+        }
+
+    @Test
+    fun pinakesRetryAtReflectsRateLimitCooldownAndClearsWhenExpiredOrRecovered() =
+        runTest {
+            val clock = TestClock()
+            var status = HttpStatusCode.TooManyRequests
+            var retryAfter: String? = "15"
+            var hits = 0
+            val client =
+                HttpClient(
+                    MockEngine {
+                        hits++
+                        if (status == HttpStatusCode.TooManyRequests) {
+                            val headers = retryAfter?.let { headersOf(HttpHeaders.RetryAfter, it) } ?: headersOf()
+                            respond("", status, headers)
+                        } else {
+                            respond(PlaceFixtures.read("pinakes-bbox-zurich.json"), status, json)
+                        }
+                    },
+                )
+            val data =
+                HttpPlaceData(
+                    client = client,
+                    pinakesServers = { listOf("https://pinakes.example.org") },
+                    nexusServers = { emptyList() },
+                    clock = clock,
+                )
+
+            assertNull(data.pinakesRetryAt())
+            assertEquals(SourceAnswer.Unreachable, data.placesIn(zurich, cursor = null))
+            assertEquals(clock.now + 15.seconds, data.pinakesRetryAt())
+
+            // While cooling down, placesIn skips the server without hitting the wire.
+            assertEquals(SourceAnswer.Unreachable, data.placesIn(zurich, cursor = null))
+            assertEquals(1, hits)
+
+            // Once Retry-After expires, pinakesRetryAt() is null and recovery clears it cleanly.
+            clock.now += 15.seconds
+            assertNull(data.pinakesRetryAt())
+            status = HttpStatusCode.OK
+            assertIs<SourceAnswer.Answered<MapPlacesPage>>(data.placesIn(zurich, cursor = null))
+            assertEquals(2, hits)
+            assertNull(data.pinakesRetryAt())
+
+            // Missing Retry-After header falls back to the 60 s default cooldown.
+            status = HttpStatusCode.TooManyRequests
+            retryAfter = null
+            assertEquals(SourceAnswer.Unreachable, data.placesIn(zurich, cursor = null))
+            assertEquals(clock.now + 60.seconds, data.pinakesRetryAt())
         }
 }

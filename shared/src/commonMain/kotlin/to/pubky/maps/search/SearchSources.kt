@@ -442,6 +442,38 @@ class ServerFallback(
             consecutiveErrors.clear()
         }
 
+    /**
+     * Earliest time any server in [servers] can be tried again when every one of them is currently
+     * cooling down (from a `429 Retry-After` or, when [backOffOnFailure], an error backoff); null
+     * when [servers] is empty or at least one server may be tried now.
+     */
+    suspend fun nextAttemptAt(servers: List<String>): Instant? =
+        mutex.withLock {
+            val distinct = servers.distinct()
+            if (distinct.isEmpty()) return@withLock null
+            val now = clock.now()
+            var earliest: Instant? = null
+            for (server in distinct) {
+                val rateUntil =
+                    rateLimitUntil[server]?.takeIf { now < it } ?: run {
+                        rateLimitUntil.remove(server)
+                        null
+                    }
+                val errUntil =
+                    errorCoolingUntil[server]?.takeIf { now < it } ?: run {
+                        errorCoolingUntil.remove(server)
+                        null
+                    }
+                val until =
+                    when {
+                        rateUntil != null && errUntil != null -> if (rateUntil > errUntil) rateUntil else errUntil
+                        else -> rateUntil ?: errUntil
+                    } ?: return@withLock null
+                if (earliest == null || until < earliest) earliest = until
+            }
+            earliest
+        }
+
     private suspend fun isCooling(server: String): Boolean =
         mutex.withLock {
             val now = clock.now()
@@ -469,7 +501,7 @@ class ServerFallback(
         server: String,
         duration: Duration,
     ) = mutex.withLock {
-        rateLimitUntil[server] = clock.now() + duration.coerceIn(Duration.ZERO, MAX_COOL_DOWN)
+        rateLimitUntil[server] = clock.now() + duration.coerceIn(MIN_RATE_LIMIT_COOL_DOWN, MAX_COOL_DOWN)
     }
 
     private suspend fun coolDownError(server: String) =
@@ -482,6 +514,7 @@ class ServerFallback(
         }
 
     private companion object {
+        val MIN_RATE_LIMIT_COOL_DOWN = 1.seconds
         val DEFAULT_COOL_DOWN = 60.seconds
         val INITIAL_ERROR_COOL_DOWN = 30.seconds
         val MAX_COOL_DOWN = 600.seconds

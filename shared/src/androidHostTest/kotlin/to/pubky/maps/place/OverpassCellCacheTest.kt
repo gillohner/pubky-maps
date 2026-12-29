@@ -183,6 +183,47 @@ class OverpassCellCacheTest {
                 """[{"type":"Node","id":1,"lat":999.0,"lon":8.0,"access":"Yes"}]""",
             )
             assertNull(store.wheelchair().read(GridCell(3, 3)))
+
+            // Round-trips TransitOverpassCell with routes, ways, stops and CSS colours; drops bad entries cleanly.
+            val transitCell = gridCellOf(35.6581, 139.7017)
+            val cachedTransit =
+                TransitOverpassCell(
+                    cell = transitCell,
+                    routes =
+                        listOf(
+                            TransitOverpassRoute(
+                                relId = 101L,
+                                mode = "train",
+                                ref = "JY",
+                                colourHex = "#ff0000",
+                                name = "山手線",
+                                wayIds = listOf(501L),
+                                nodeIds = listOf(701L),
+                            ),
+                        ),
+                    ways = mapOf(501L to listOf(GeoPoint(35.658, 139.701), GeoPoint(35.659, 139.702))),
+                    stops = listOf(TransitOverpassStop(OsmId(OsmType.Node, 701L), "渋谷", GeoPoint(35.6581, 139.7015), "train", rank = 1)),
+                )
+            store.transit().write(transitCell, listOf(cachedTransit), now, now - 7.days)
+            val readTransit = assertNotNull(store.transit().read(transitCell))
+            assertEquals(listOf(cachedTransit), readTransit.places)
+
+            queries.upsertCell("transit", 4, 4, now.toEpochMilliseconds(), """[{"x":99999,"y":0,"routes":[]}]""")
+            assertNull(store.transit().read(GridCell(4, 4)))
+
+            // Round-trips TransitOverpassRouteStops for 7 days and drops corrupt payloads.
+            val routeStops =
+                TransitOverpassRouteStops(
+                    relId = 1972920L,
+                    operatorName = "JR東日本",
+                    stops = listOf(TransitOverpassStop(OsmId(OsmType.Node, 701L), "渋谷", GeoPoint(35.6581, 139.7015), "train", rank = 1)),
+                )
+            store.transitRoutes().write(1972920L, routeStops, now, now - 7.days)
+            val readRoute = assertNotNull(store.transitRoutes().read(1972920L))
+            assertEquals(routeStops, readRoute.value)
+
+            queries.upsertCell("transit_route", 999L, 0L, now.toEpochMilliseconds(), """{"relId":-1}""")
+            assertNull(store.transitRoutes().read(999L))
             driver.close()
         }
 }
