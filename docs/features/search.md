@@ -245,8 +245,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
 - Motorhome searches (`tourism=caravan_site`, `tourism=camp_site`, `amenity=sanitary_dump_station`,
   `amenity=water_point`) match specific motorhome and campervan terms (`Stellplatz`, `Wohnmobilstellplatz`,
   `aire de camping car`, `aire de service`, `area sosta`, `area autocaravanas`, `camper stop`,
-  `rv park`, `rv site`, `dump station`, `camper service`, `campervan`, `motorhome`, plus `aire`/`aires`
-  when the phone or map language is French, and `campsite`/`camping` for campsites) while leaving
+  `rv park`, `rv site`, `dump station`, `camper service`, `campervan`, `motorhome`, and
+  `campsite`/`camping` for campsites) while leaving
   general words such as `caravan`, `camper` or `fresh water` as plain name searches, and carry
   motorhome access, power supply, fresh/drinking water, dump station, max length, season and fee
   into search result rows and opened place pages. Searching for `LPG` (`autogas`, `GPL`, `GLP`)
@@ -255,14 +255,14 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   lack LPG tags, and reports `"Your offline maps don't say who sells LPG"` when offline maps lack
   kept `fuel:lpg` details.
 - Search **Overnight** (also `overnight stay`, `overnight parking`, `overnight stop`; `Übernachten`
-  or `Übernachtung` when the phone or map language is German; `aire`/`aires` in French) to find
-  where a motorhome can stay the night: motorhome sites, campsites, and car parks tagged as
-  allowing motorhomes (`motorhome=yes` or `designated`). Campsites tagged `motorhome=no` or
-  `caravans=no` are left out; a campsite that says nothing stays in. A car park that says nothing
-  about motorhomes is left out, from every source; offline, a region or area lists a car park only
-  when its kept details carry that tag. The map marks only the motorhome sites of its base tiles (the
-  tiles hold no motorhome tags); the list and its pins have the campsites and car parks too, with
-  the same motorhome details as other motorhome results.
+  when the phone or map language is German; `aire`/`aires` in French) to see motorhome sites,
+  campsites (except `access=private|no`, `motorhome=no`, `caravans=no` or `caravan=no`; a campsite
+  that says nothing stays in), and car parks that allow motorhomes to park (`motorhome=yes` or
+  `designated`, except `access=private|no|customers`, `overnight=no` or `camping=no`; a car park
+  that says nothing about motorhomes is left out from every source, and offline a region or area
+  lists a car park only when its kept details carry that tag). The map marks only the motorhome
+  sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the
+  campsites and car parks too, with the same motorhome details as other motorhome results.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `caravan_site`,
   `sanitary_dump_station`, `water_point`, `shelter`,

@@ -190,6 +190,90 @@ class AlongRouteSearchTest {
         }
 
     @Test
+    fun overnightAlongRouteKeepsCampsitesAndOverpassWhenOfflineParkingAskThrows() =
+        runTest {
+            fun place(
+                id: Long,
+                name: String,
+                key: String,
+                value: String,
+                facts: Map<String, String> = emptyMap(),
+            ) = OfflinePlace(
+                name = name,
+                osm = OsmId(OsmType.Node, id),
+                key = key,
+                value = value,
+                category = null,
+                point = GeoPoint(47.3750 + id * 0.0001, 8.5440),
+                facts = facts,
+            )
+            val camp = place(1, "Camping Fluss", "tourism", "camp_site")
+            val site = place(2, "Stellplatz Süd", "tourism", "caravan_site")
+            val privateCamp = place(3, "Camping Privé", "tourism", "camp_site", mapOf("access" to "private"))
+            val noOvernight = place(4, "Parkplatz Tag", "amenity", "parking", mapOf("motorhome" to "yes", "overnight" to "no"))
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(site, noOvernight), "overpass")
+                }
+            val offlineWithFailingSecondAsk =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ): List<OfflinePlace> = emptyList()
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
+                    ): List<OfflinePlace> {
+                        if (OsmTag("amenity", "parking") in tags) error("details table corrupt")
+                        return listOf(camp, privateCamp)
+                    }
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            offline = offlineWithFailingSecondAsk,
+                            io = StandardTestDispatcher(testScheduler),
+                        ),
+                    detourSeconds = { points -> points.map { null } },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, directions)
+            advanceUntilIdle()
+
+            assertEquals(
+                setOf("Stellplatz Süd", "Camping Fluss"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+        }
+
+    @Test
     fun routePointsAheadSkipsAlreadyPassedSegmentAndSamplesPolyline() {
         val ahead = routePointsAhead(route, directions.progress, mid)
         assertEquals(listOf(mid, end), ahead)

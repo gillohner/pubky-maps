@@ -310,8 +310,8 @@ planning fades out under them; when it ends they slide out again and route plann
 
 - Tap **Search** over the guidance bar to add a stop along the remaining route. It opens on eight
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
-  **Groceries**, **Overnight**: motorhome sites, campsites and car parks that allow motorhomes, as
-  [Search](search.md) lists them) without opening the keyboard first, plus a borderless search bar with voice input
+  **Groceries**, **Overnight**: motorhome sites, campsites and car parks that allow motorhomes to
+  park, as [Search](search.md) lists them) without opening the keyboard first, plus a borderless search bar with voice input
   where supported; each result shows its `+N min` detour beside the place name with the distance
   ahead and off route below so prices and addresses stay legible at large fonts. Inside the
   Netherlands, **Charging** results also enrich connector summaries and show live availability

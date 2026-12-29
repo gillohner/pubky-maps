@@ -265,12 +265,30 @@ internal fun overpassCorridorQuery(
     return buildOverpassCsvQuery(category, box, centre, filters)
 }
 
+private val OVERPASS_REGEX_META: Set<Char> =
+    setOf('\\', '.', '^', '$', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|')
+
+private fun overpassString(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"")
+
+private fun overpassRegexLiteral(text: String): String =
+    buildString(text.length) {
+        for (ch in text) {
+            when {
+                ch == '\\' -> append("\\\\\\\\")
+                ch == '"' -> append("\\\"")
+                ch in OVERPASS_REGEX_META -> append("\\\\").append(ch)
+                else -> append(ch)
+            }
+        }
+    }
+
 private fun requiredFactFilter(requiredFacts: Map<String, Set<String>>): String =
     requiredFacts.entries.joinToString("") { (key, values) ->
+        val k = overpassString(key)
         when {
-            values.isEmpty() -> "[\"$key\"]"
-            values.size == 1 -> "[\"$key\"=\"${values.single()}\"]"
-            else -> "[\"$key\"~\"^(${values.sorted().joinToString("|")})$\"]"
+            values.isEmpty() -> "[\"$k\"]"
+            values.size == 1 -> "[\"$k\"=\"${overpassString(values.single())}\"]"
+            else -> "[\"$k\"~\"^(${values.map(::overpassRegexLiteral).sorted().joinToString("|")})$\"]"
         }
     }
 
@@ -282,12 +300,16 @@ private fun requiredFactFilter(requiredFacts: Map<String, Set<String>>): String 
 private fun tagFactFilter(rule: TagFacts?): String {
     if (rule == null) return ""
 
-    fun values(of: Set<String>) = "\"^(${of.sorted().joinToString("|")})$\",i"
-    val required = rule.required.entries.joinToString("") { (key, of) -> if (of.isEmpty()) "[\"$key\"]" else "[\"$key\"~${values(of)}]" }
+    fun values(of: Set<String>) = "\"^(${of.map(::overpassRegexLiteral).sorted().joinToString("|")})$\",i"
+    val required =
+        rule.required.entries.joinToString("") { (key, of) ->
+            val k = overpassString(key)
+            if (of.isEmpty()) "[\"$k\"]" else "[\"$k\"~${values(of)}]"
+        }
     val refused =
         rule.refused.entries
             .filter { it.value.isNotEmpty() }
-            .joinToString("") { (key, of) -> "[\"$key\"!~${values(of)}]" }
+            .joinToString("") { (key, of) -> "[\"${overpassString(key)}\"!~${values(of)}]" }
     return required + refused
 }
 

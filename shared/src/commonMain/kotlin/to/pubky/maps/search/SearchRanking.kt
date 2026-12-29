@@ -293,7 +293,7 @@ object SearchRanking {
                     val requiredFacts = category.requiredFacts
                     val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
                     // A kind of place whose tags have rules ("Overnight": car parks only where motorhomes may
-                    // park) leaves out the places those rules refuse, from every source.
+                    // park and not refused; open campsites) leaves out the places those rules refuse.
                     val catPhoton = photon.photonAdmittedBy(category, keptFacts)
                     val catOffline = combinedOffline.admittedBy(category, keptFacts)
                     val photonCategoryOsm =
@@ -1618,5 +1618,5 @@ internal fun List<PhotonPlace>.photonAdmittedBy(
 internal fun Map<String, String>.matchesRequiredFacts(requiredFacts: Map<String, Set<String>>): Boolean =
     requiredFacts.all { (key, allowed) ->
         val value = this[key]?.trim()?.lowercase() ?: return@all false
-        allowed.isEmpty() || value in allowed
+        allowed.isEmpty() || allowed.any { it.trim().lowercase() == value }
     }

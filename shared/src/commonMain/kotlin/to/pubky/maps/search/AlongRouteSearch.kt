@@ -101,7 +101,7 @@ enum class AlongRouteTile(
     Parking("Parking", "parking", listOf(OsmTag("amenity", "parking")), allowsUnnamed = true),
     Groceries("Groceries", "groceries", listOf(OsmTag("shop", "supermarket"), OsmTag("shop", "convenience"))),
 
-    /** Where a motorhome can stay the night ([OVERNIGHT_CATEGORY]). */
+    /** Motorhome sites, campsites, and car parks that allow motorhomes to park ([OVERNIGHT_CATEGORY]). */
     Overnight("Overnight", "overnight", OVERNIGHT_CATEGORY.tags, allowsUnnamed = true),
     ;
 
@@ -363,7 +363,16 @@ class AlongRouteController(
                         } else {
                             val pho = async { sources.placeSearch.photon(query, area, within = box) }
                             val pin = async { sources.placeSearch.pinakes(query, area, viewer, within = box) }
-                            val off = async { sources.offline?.search(query, area) }
+                            val off =
+                                async {
+                                    try {
+                                        sources.offline?.search(query, area)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }
                             FetchedCorridor(
                                 photon = pho.await(),
                                 pinakes = pin.await(),

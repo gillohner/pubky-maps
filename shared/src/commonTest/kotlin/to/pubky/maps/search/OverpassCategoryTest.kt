@@ -1040,24 +1040,46 @@ class OverpassCategoryTest {
     }
 
     @Test
-    fun overnightAsksCarParksOnlyWhereMotorhomesMayParkAndLeavesOutCampsitesThatRefuseThem() {
+    fun overnightAsksCarParksOnlyWhereMotorhomesMayParkAndLeavesOutClosedOrRefusedPlaces() {
         val annecy = GeoPoint(45.899, 6.129)
         val box = overpassCategoryBox(SearchArea(annecy, zoom = 13.0, halfDiagonalMeters = 3_000.0))
         val overnight = assertNotNull(searchCategoryOf("overnight"))
 
         val query = overpassCategoryQuery(overnight, box, annecy)
-        assertTrue("nwr[\"amenity\"=\"parking\"][\"motorhome\"~\"^(designated|yes)$\",i](around:" in query, query)
-        assertTrue("nwr[\"tourism\"=\"camp_site\"][\"motorhome\"!~\"^(no)$\",i][\"caravans\"!~\"^(no)$\",i](around:" in query, query)
+        assertTrue(
+            "nwr[\"amenity\"=\"parking\"][\"motorhome\"~\"^(designated|yes)$\",i]" +
+                "[\"access\"!~\"^(customers|no|private)$\",i][\"overnight\"!~\"^(no)$\",i][\"camping\"!~\"^(no)$\",i](around:" in query,
+            query,
+        )
+        assertTrue(
+            "nwr[\"tourism\"=\"camp_site\"][\"access\"!~\"^(no|private)$\",i]" +
+                "[\"motorhome\"!~\"^(no)$\",i][\"caravans\"!~\"^(no)$\",i][\"caravan\"!~\"^(no)$\",i](around:" in query,
+            query,
+        )
         assertTrue("nwr[\"tourism\"=\"caravan_site\"](around:" in query, query)
         val corridor =
             overpassCorridorQuery(overnight, listOf(CorridorBand(listOf(annecy, GeoPoint(45.95, 6.2)), 2_500, 60)), box, annecy)
-        assertTrue("nwr[\"amenity\"=\"parking\"][\"motorhome\"~\"^(designated|yes)$\",i](around:2500," in corridor, corridor)
+        assertTrue(
+            "nwr[\"amenity\"=\"parking\"][\"motorhome\"~\"^(designated|yes)$\",i]" +
+                "[\"access\"!~\"^(customers|no|private)$\",i][\"overnight\"!~\"^(no)$\",i][\"camping\"!~\"^(no)$\",i](around:2500," in
+                corridor,
+            corridor,
+        )
 
         // Other categories ask as before.
         assertTrue("!~" !in overpassCategoryQuery(assertNotNull(searchCategoryOf("parking")), box, annecy))
 
+        // Special characters in tag rule values are escaped for Overpass regexes.
+        val special =
+            SearchCategory(
+                tags = listOf(OsmTag("amenity", "charging_station")),
+                kind = PlaceKind.Fuel,
+                tagFacts = mapOf(OsmTag("amenity", "charging_station") to TagFacts(required = mapOf("socket:type2" to setOf("yes+1")))),
+            )
+        assertTrue("[\"socket:type2\"~\"^(yes\\\\+1)$\",i]" in overpassCategoryQuery(special, box, annecy))
+
         val extras = extraDetailKeysFor(overnight)
-        assertTrue("motorhome" in extras && "caravans" in extras)
+        assertTrue(listOf("motorhome", "caravans", "caravan", "access", "overnight", "camping").all { it in extras })
 
         fun row(
             id: Long,
@@ -1079,6 +1101,13 @@ class OverpassCategoryTest {
                 row(5, "Parking du Port", "", "parking", mapOf("motorhome" to "yes")),
                 row(6, "Parking Gare", "", "parking", emptyMap()),
                 row(7, "P+R Sud", "", "parking", mapOf("motorhome" to "no")),
+                row(8, "Camping Privé", "camp_site", "", mapOf("access" to "private")),
+                row(9, "Camping Fermé", "camp_site", "", mapOf("access" to "no")),
+                row(10, "Camping Sans Caravane", "camp_site", "", mapOf("caravan" to "no")),
+                row(11, "Parking Privé", "", "parking", mapOf("motorhome" to "yes", "access" to "private")),
+                row(12, "Parking Clients", "", "parking", mapOf("motorhome" to "yes", "access" to "customers")),
+                row(13, "Parking Jour", "", "parking", mapOf("motorhome" to "yes", "overnight" to "no")),
+                row(14, "Parking Sans Camping", "", "parking", mapOf("motorhome" to "yes", "camping" to "no")),
                 "end\t0\t0\t0\t\t\t\t\t\t\t\t\t$empty",
             ).joinToString("\n")
         val parsed = assertNotNull(parseOverpassCategory(csv, overnight, annecy)).places

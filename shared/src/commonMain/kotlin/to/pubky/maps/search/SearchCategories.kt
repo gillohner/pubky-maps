@@ -1,7 +1,9 @@
 package to.pubky.maps.search
 
+import kotlinx.coroutines.CancellationException
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
+import to.pubky.maps.offline.WordSearch
 
 /** One OpenStreetMap tag, as `key=value` (`amenity=cafe`). */
 data class OsmTag(
@@ -60,29 +62,95 @@ internal suspend fun OfflinePlaceSearch.searchCategoryByRules(
     category: SearchCategory,
     area: SearchArea,
 ): List<OfflinePlace>? {
+    suspend fun safeAsk(
+        tags: List<OsmTag>,
+        facts: Map<String, Set<String>>,
+    ): List<OfflinePlace>? =
+        try {
+            searchCategory(tags, area, facts)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+
     val ruled = category.tags.filter { category.tagFacts[it]?.required?.isNotEmpty() == true }
-    if (ruled.isEmpty()) return searchCategory(category.tags, area, category.requiredFacts)
+    if (ruled.isEmpty()) return safeAsk(category.tags, category.requiredFacts)
+    val plainTags = category.tags - ruled.toSet()
     val asks =
-        listOfNotNull(
-            (category.tags - ruled.toSet()).takeIf { it.isNotEmpty() }?.let { it to category.requiredFacts },
-        ) + ruled.map { tag -> listOf(tag) to category.requiredFacts + category.tagFacts.getValue(tag).required }
-    val answers = asks.map { (tags, facts) -> searchCategory(tags, area, facts) }
+        buildList {
+            if (plainTags.isNotEmpty()) add(plainTags to category.requiredFacts)
+            for (tag in ruled) {
+                val merged = mergeRequiredFacts(category.requiredFacts, category.tagFacts.getValue(tag).required)
+                if (merged != null) add(listOf(tag) to merged)
+            }
+        }
+    if (asks.isEmpty()) return emptyList()
+    val answers = asks.map { (tags, facts) -> safeAsk(tags, facts) }
     if (answers.all { it == null }) return null
-    return answers.flatMap { it.orEmpty() }.distinctBy { it.osm ?: it }
+    val mergedByKey = LinkedHashMap<Any, OfflinePlace>()
+    for (place in answers.asSequence().filterNotNull().flatten()) {
+        val key: Any = place.osm ?: place
+        val prev = mergedByKey[key]
+        mergedByKey[key] =
+            if (prev == null) {
+                place
+            } else {
+                prev.copy(
+                    address = prev.address ?: place.address,
+                    openingHours = prev.openingHours ?: place.openingHours,
+                    locality = prev.locality ?: place.locality,
+                    facts = prev.facts + place.facts,
+                )
+            }
+    }
+    val view = area.viewToAsk
+    val sorted = mergedByKey.values.sortedBy { distanceMeters(it.point, area.centre) }
+    if (view == null) return sorted.take(WordSearch.RESULTS)
+    val (inside, outside) = sorted.partition { view.contains(it.point) }
+    return inside.take(WordSearch.RESULTS) + outside.take(WordSearch.RESULTS)
+}
+
+private fun normalizeFactValues(values: Set<String>): Set<String> = values.mapTo(LinkedHashSet()) { it.trim().lowercase() }
+
+private fun mergeRequiredFacts(
+    base: Map<String, Set<String>>,
+    extra: Map<String, Set<String>>,
+): Map<String, Set<String>>? {
+    val out = LinkedHashMap<String, Set<String>>(base.size + extra.size)
+    for ((key, values) in base) {
+        out[key] = normalizeFactValues(values)
+    }
+    for ((key, rawExtraValues) in extra) {
+        val extraValues = normalizeFactValues(rawExtraValues)
+        val baseValues = out[key]
+        out[key] =
+            when {
+                baseValues == null -> extraValues
+                baseValues.isEmpty() -> extraValues
+                extraValues.isEmpty() -> baseValues
+                else -> (baseValues intersect extraValues).also { if (it.isEmpty()) return null }
+            }
+    }
+    return out
 }
 
 /**
  * The facts a place of one tag of a category must carry ([required]: each key with one of its
- * values) and must not carry ([refused]: no key with one of its values). A fact the place does not
- * state fails [required] and passes [refused]: unknown stays in.
+ * values, or an empty set when the key only needs to be present) and must not carry ([refused]: no
+ * key with one of its values). A fact the place does not state fails [required] and passes
+ * [refused]: unknown stays in.
  */
 data class TagFacts(
     val required: Map<String, Set<String>> = emptyMap(),
     val refused: Map<String, Set<String>> = emptyMap(),
 ) {
     fun admits(facts: Map<String, String>): Boolean =
-        required.all { (key, allowed) -> facts[key]?.trim()?.lowercase() in allowed } &&
-            refused.none { (key, values) -> facts[key]?.trim()?.lowercase() in values }
+        facts.matchesRequiredFacts(required) &&
+            refused.none { (key, values) ->
+                val value = facts[key]?.trim()?.lowercase() ?: return@none false
+                values.any { it.trim().lowercase() == value }
+            }
 
     /** The keys the rule reads, which a source must fetch to apply it. */
     val keys: Set<String> get() = required.keys + refused.keys
@@ -268,16 +336,34 @@ private val DUMP_STATION_TAG = OsmTag("amenity", "sanitary_dump_station")
 private val PARKING_TAG = OsmTag("amenity", "parking")
 
 /**
- * Where a motorhome can stay the night: motorhome sites, campsites that do not turn motorhomes or
- * caravans away, and car parks tagged as allowing motorhomes (`motorhome=yes|designated`), whose
- * other car parks say nothing about a night.
+ * Motorhome sites, open campsites that do not turn motorhomes or caravans away, and car parks that
+ * allow motorhomes to park (`motorhome=yes|designated`) unless private, closed, customer-only, or
+ * refusing overnight stays or camping.
  */
 internal val OVERNIGHT_CATEGORY: SearchCategory =
     searchCategoryForTags(listOf(CARAVAN_SITE_TAG, CAMP_SITE_TAG, PARKING_TAG)).copy(
         tagFacts =
             mapOf(
-                CAMP_SITE_TAG to TagFacts(refused = mapOf("motorhome" to setOf("no"), "caravans" to setOf("no"))),
-                PARKING_TAG to TagFacts(required = mapOf("motorhome" to setOf("yes", "designated"))),
+                CAMP_SITE_TAG to
+                    TagFacts(
+                        refused =
+                            mapOf(
+                                "access" to setOf("private", "no"),
+                                "motorhome" to setOf("no"),
+                                "caravans" to setOf("no"),
+                                "caravan" to setOf("no"),
+                            ),
+                    ),
+                PARKING_TAG to
+                    TagFacts(
+                        required = mapOf("motorhome" to setOf("yes", "designated")),
+                        refused =
+                            mapOf(
+                                "access" to setOf("private", "no", "customers"),
+                                "overnight" to setOf("no"),
+                                "camping" to setOf("no"),
+                            ),
+                    ),
             ),
     )
 
@@ -357,7 +443,6 @@ private val LANGUAGE_EXTRA_CATEGORIES: Map<String, Map<String, SearchCategory>> 
                 "stellplatze" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
                 "wohnmobilstellplatz" to searchCategoryForTags(listOf(CARAVAN_SITE_TAG)),
                 "ubernachten" to OVERNIGHT_CATEGORY,
-                "ubernachtung" to OVERNIGHT_CATEGORY,
                 "autogas" to LPG_CATEGORY,
                 "lpg" to LPG_CATEGORY,
             ),
