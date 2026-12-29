@@ -46,58 +46,10 @@ interface SavedRoutesStore {
 
     /** Deletes the route with [id] and its GPX file. */
     suspend fun delete(id: String)
-
-    /**
-     * Keeps the original GPX [gpxText] of [account]'s private homeserver route [routeId] on this phone;
-     * throws when it cannot be kept.
-     */
-    suspend fun saveOriginal(
-        account: String,
-        routeId: String,
-        gpxText: String,
-    ): Unit = throw UnsupportedOperationException("This store keeps no original GPX files")
-
-    /** True when this phone keeps an original GPX file for [account]'s route [routeId]. */
-    suspend fun hasOriginal(
-        account: String,
-        routeId: String,
-    ): Boolean = false
-
-    /** The original GPX text of [account]'s route [routeId], or null when this phone has none. */
-    suspend fun readOriginalGpx(
-        account: String,
-        routeId: String,
-    ): String? = null
-
-    /**
-     * Copies the original GPX file of [account]'s route [fromRouteId] to [toRouteId] atomically
-     * (leaving [fromRouteId] untouched); throws when it is missing or cannot be copied.
-     */
-    suspend fun copyOriginal(
-        account: String,
-        fromRouteId: String,
-        toRouteId: String,
-    ): Unit = throw UnsupportedOperationException("This store keeps no original GPX files")
-
-    /** Marks [account]'s original GPX file for [routeId] as deleted on this phone if present. */
-    suspend fun markOriginalDeleted(
-        account: String,
-        routeId: String,
-    ) {}
-
-    /**
-     * Deletes every marked original GPX file of [account] and then its delete mark, leaving
-     * unmarked files untouched.
-     */
-    suspend fun deleteMarkedOriginals(account: String) {}
-
-    /** Deletes the originals of every account but [account] (all of them when null). */
-    suspend fun keepOriginalsOnlyOf(account: String?) {}
 }
 
 /**
- * Keeps saved routes inside [directory] (`index.json` + `<id>.gpx` per route, plus one file
- * `originals/<account>/<route id>.gpx` per original GPX of a private homeserver route).
+ * Keeps saved routes inside [directory] (`index.json` + `<id>.gpx` per route).
  * All disk operations run on [io] and serialize through a [Mutex], using
  * write-beside-and-atomic-move so a killed process never leaves half-written files.
  */
@@ -226,113 +178,6 @@ class FileSavedRoutesStore(
                 fileSystem.delete(dir / "$id.gpx.new", mustExist = false)
             }
         }
-
-    override suspend fun saveOriginal(
-        account: String,
-        routeId: String,
-        gpxText: String,
-    ): Unit =
-        withContext(io) {
-            require(isSafeId(account) && isSafeId(routeId)) { "Invalid original GPX name" }
-            require(gpxText.utf8Size() <= MAX_GPX_BYTES) { "Original GPX exceeds $MAX_GPX_BYTES bytes" }
-            mutex.withLock {
-                val folder = originalsDir(account)
-                fileSystem.createDirectories(folder)
-                writeAtomic(folder / "$routeId.gpx", gpxText)
-            }
-        }
-
-    override suspend fun hasOriginal(
-        account: String,
-        routeId: String,
-    ): Boolean =
-        withContext(io) {
-            if (!isSafeId(account) || !isSafeId(routeId)) return@withContext false
-            mutex.withLock {
-                val size = fileSystem.metadataOrNull(originalsDir(account) / "$routeId.gpx")?.size ?: return@withLock false
-                size <= MAX_GPX_BYTES
-            }
-        }
-
-    override suspend fun readOriginalGpx(
-        account: String,
-        routeId: String,
-    ): String? =
-        withContext(io) {
-            if (!isSafeId(account) || !isSafeId(routeId)) return@withContext null
-            mutex.withLock { readBoundedGpxLocked(originalsDir(account) / "$routeId.gpx") }
-        }
-
-    override suspend fun copyOriginal(
-        account: String,
-        fromRouteId: String,
-        toRouteId: String,
-    ): Unit =
-        withContext(io) {
-            require(isSafeId(account) && isSafeId(fromRouteId) && isSafeId(toRouteId)) { "Invalid original GPX name" }
-            mutex.withLock {
-                val folder = originalsDir(account)
-                val src = folder / "$fromRouteId.gpx"
-                val size = fileSystem.metadataOrNull(src)?.size
-                check(size != null && size <= MAX_GPX_BYTES) { "The original GPX is no longer on this phone" }
-                if (fromRouteId == toRouteId) return@withLock
-                val dst = folder / "$toRouteId.gpx"
-                val side = folder / "$toRouteId.gpx.new"
-                try {
-                    fileSystem.source(src).use { input ->
-                        fileSystem.sink(side).buffer().use { output ->
-                            output.writeAll(input)
-                        }
-                    }
-                    fileSystem.atomicMove(side, dst)
-                } catch (t: Throwable) {
-                    runCatching { fileSystem.delete(side, mustExist = false) }
-                    throw t
-                }
-            }
-        }
-
-    override suspend fun markOriginalDeleted(
-        account: String,
-        routeId: String,
-    ): Unit =
-        withContext(io) {
-            if (!isSafeId(account) || !isSafeId(routeId)) return@withContext
-            mutex.withLock {
-                val folder = originalsDir(account)
-                if (fileSystem.exists(folder / "$routeId.gpx")) writeAtomic(folder / "$routeId$DELETE_MARK_SUFFIX", "")
-            }
-        }
-
-    override suspend fun deleteMarkedOriginals(account: String): Unit =
-        withContext(io) {
-            if (!isSafeId(account)) return@withContext
-            mutex.withLock {
-                val folder = originalsDir(account)
-                for (entry in fileSystem.listOrNull(folder).orEmpty()) {
-                    val id =
-                        entry.name.removeSuffix(DELETE_MARK_SUFFIX).takeIf { it.length < entry.name.length && isSafeId(it) } ?: continue
-                    // Delete the GPX file before its mark so an interrupted delete retries at next start.
-                    if (runCatching { fileSystem.delete(folder / "$id.gpx", mustExist = false) }.isSuccess) {
-                        runCatching { fileSystem.delete(entry, mustExist = false) }
-                    }
-                }
-            }
-        }
-
-    override suspend fun keepOriginalsOnlyOf(account: String?): Unit =
-        withContext(io) {
-            mutex.withLock {
-                val root = directory() / ORIGINALS_DIR
-                fileSystem.listOrNull(root).orEmpty().forEach { folder ->
-                    if (account == null || folder.name != account) {
-                        fileSystem.deleteRecursively(folder, mustExist = false)
-                    }
-                }
-            }
-        }
-
-    private fun originalsDir(account: String): Path = directory() / ORIGINALS_DIR / account
 
     private fun readValidIndexLocked(): List<SavedRouteRecord> = readIndexLocked().filter { it.toSavedRouteOrNull() != null }
 
@@ -469,8 +314,6 @@ class FileSavedRoutesStore(
 
     private companion object {
         const val INDEX_NAME = "index.json"
-        const val ORIGINALS_DIR = "originals"
-        const val DELETE_MARK_SUFFIX = ".del"
         const val MAX_INDEX_BYTES = 4L * 1024 * 1024
         const val MAX_GPX_BYTES = 3L * TrackFiles.MAX_BYTES + 4096L
 

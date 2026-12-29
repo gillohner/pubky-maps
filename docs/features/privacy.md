@@ -33,7 +33,6 @@ These are kept in the no-backup folder, so they are never in an Android backup:
 - what you chose to keep on the phone only (`phone-data.db`, kept at sign-out);
 - the GPX file of the track shown, until you close it (`open-track.txt`; see [Tracks](tracks.md));
 - planned routes and GPX tracks you saved on the phone (`saved-routes/`, kept at sign-out; see [You](you.md#what-you-shows));
-- the original GPX files of tracks you kept privately on your homeserver (`saved-routes/originals/`, one folder per account; deleted on sign-out or account switch, and after the homeserver confirms a delete here — including when the route is already gone — at the next app start once the delete mark is written; if the app stops before the mark is written or the mark cannot be written, or if the route is deleted on another phone, the original stays until sign-out);
 - the names, points and summaries of your Bookmarked places (never sent).
 
 Your settings, custom server lists and **My vehicle** profile (kind, dimensions, weight, fuel or EV

@@ -71,16 +71,14 @@ interface PrivateRoutesBridge {
     fun normalizeUri(uri: String): String = uri
 
     /**
-     * Queues [draft] under [expectedAccount]; [keepOriginal] runs with the post's account and
-     * route id before it is queued, and nothing is queued when it returns false. [onQueued] gets
-     * the queued row, or null when refused or not queued.
+     * Queues [draft] under [expectedAccount]. [onQueued] gets the queued row, or null when
+     * refused or not queued.
      */
     fun save(
         draft: PrivateRouteDraft,
         expectedAccount: String,
         routeSignature: String? = null,
         gpxHash: String? = null,
-        keepOriginal: (suspend (account: String, routeId: String) -> Boolean)? = null,
         onQueued: (SavedRoute?) -> Unit = {},
     )
 
@@ -107,12 +105,6 @@ interface PrivateRoutesBridge {
  * when Experimental typed posts are on): loading at start, saving from planned directions or an
  * opened GPX track (with toggle/Undo), renaming, sharing as GPX (with optional 200 m end trimming),
  * opening onto the map, and deleting with Undo.
- *
- * The original GPX file of a track kept privately stays on the saving phone as one file per
- * route (`originals/<account>/<route id>.gpx`): that id is its only link to the route. Deleting
- * the route writes a small mark beside the file once the homeserver confirms the delete (without
- * touching the GPX itself), Undo copies it to the new route id, and marked originals of the
- * signed-in account are deleted with their marks once at the next app start.
  */
 class SavedRoutesController(
     private val store: SavedRoutesStore?,
@@ -120,7 +112,7 @@ class SavedRoutesController(
     private val clock: Clock = Clock.System,
     private val processing: CoroutineDispatcher = Dispatchers.Default,
     private val privateRoutes: PrivateRoutesBridge? = null,
-    private val decodePrivate: (PrivateRouteRecord, OriginalGpx?) -> DecodedPrivateGeometry = ::decodePrivateGeometry,
+    private val decodePrivate: (PrivateRouteRecord) -> DecodedPrivateGeometry = ::decodePrivateGeometry,
 ) {
     private val _state = MutableStateFlow(SavedRoutesState())
     val state: StateFlow<SavedRoutesState> = _state.asStateFlow()
@@ -138,7 +130,6 @@ class SavedRoutesController(
     private val pendingPrivateSaves = HashSet<String>()
     private val pendingPrivateSaveUris = HashMap<String, String>()
     private val suppressedDeleteUris = HashSet<String>()
-    private val cleanedStartupMarksFor = HashSet<String>()
     private var currentAccount: String? = null
     private var accountGen = 0L
     private var privateHidden = false
@@ -164,12 +155,6 @@ class SavedRoutesController(
                             if (account != currentAccount || signedOut) {
                                 resetAccountStateLocked(account)
                             }
-                        }
-                        if (account != null || signedOut) {
-                            runCatchingExceptCancel { store?.keepOriginalsOnlyOf(account) }
-                        }
-                        if (account != null && cleanedStartupMarksFor.add(account)) {
-                            runCatchingExceptCancel { store?.deleteMarkedOriginals(account) }
                         }
                     }
             }
@@ -245,6 +230,7 @@ class SavedRoutesController(
         scope.launch {
             loadJob?.join()
             var reservedKey: String? = null
+            var startGen = 0L
             try {
                 val (bridgeOrNull, stamp) =
                     opMutex.withLock {
@@ -262,6 +248,7 @@ class SavedRoutesController(
                         val target = checkPrivateReadyLocked(privateRoutes?.canSavePrivate() == true) ?: return@launch
                         pendingPrivateSaves += saveKey
                         reservedKey = saveKey
+                        startGen = accountGen
                         target
                     }
                 if (bridgeOrNull != null && stamp != null) {
@@ -274,6 +261,7 @@ class SavedRoutesController(
                                 failIfSameAccountLocked(expectedAccount)
                                 return@launch
                             }
+                            if (_state.value.routes.any { it.routeSignature == sig }) return@launch
                             reservedKey.also { reservedKey = null }
                         } ?: return@launch
                     savePrivateWithKey(bridgeOrNull, draft ?: return@launch, expectedAccount, stamp, sig, null, handoffKey, _mapMessages)
@@ -291,7 +279,7 @@ class SavedRoutesController(
                 opMutex.withLock {
                     syncAccountLocked()
                     reservedKey?.let {
-                        pendingPrivateSaves.remove(it)
+                        if (accountGen == startGen) pendingPrivateSaves.remove(it)
                         reservedKey = null
                     }
                     savePhoneRouteLocked(builtRoute.copy(id = nextId(builtRoute.savedAt)), gpxText)
@@ -299,7 +287,10 @@ class SavedRoutesController(
             } finally {
                 reservedKey?.let { key ->
                     withContext(NonCancellable) {
-                        opMutex.withLock { pendingPrivateSaves.remove(key) }
+                        opMutex.withLock {
+                            syncAccountLocked()
+                            if (accountGen == startGen) pendingPrivateSaves.remove(key)
+                        }
                     }
                 }
             }
@@ -307,9 +298,8 @@ class SavedRoutesController(
     }
 
     /**
-     * Saves an opened [track] (privately on homeserver when it has a line, keeping its original GPX
-     * file on this phone, else on phone), or removes it (with Undo). A private save whose original
-     * cannot be read or kept says so and queues nothing.
+     * Saves an opened [track] (privately on homeserver when it has a line, else on phone), or
+     * removes it (with Undo).
      */
     fun toggleSaveTrack(
         track: OpenTrack,
@@ -319,6 +309,7 @@ class SavedRoutesController(
             loadJob?.join()
             val initialKey = track.gpxHash?.let { "gpx:$it" } ?: "track:${track.openedAt}:${track.title}"
             var activeKey: String? = null
+            var startGen = 0L
             try {
                 val (bridge, initialStamp) =
                     opMutex.withLock {
@@ -337,19 +328,13 @@ class SavedRoutesController(
                         val target = checkPrivateReadyLocked(hasLine && privateRoutes?.canSavePrivate() == true) ?: return@launch
                         pendingPrivateSaves += initialKey
                         activeKey = initialKey
+                        startGen = accountGen
                         target
                     }
-                val keptText = runCatchingExceptCancel { readKeptGpx() }
-                if (bridge != null && initialStamp != null && keptText == null) {
-                    opMutex.withLock {
-                        syncAccountLocked()
-                        failIfSameAccountLocked(initialStamp.account)
-                    }
-                    return@launch
-                }
+                val keptText = if (bridge == null || track.gpxHash == null) runCatchingExceptCancel { readKeptGpx() } else null
                 val prepared =
                     withContext(processing) {
-                        val text = keptText ?: fallbackGpxForTrack(track)
+                        val text = if (bridge == null || track.gpxHash == null) keptText ?: fallbackGpxForTrack(track) else ""
                         val hash = track.gpxHash ?: gpxSha256(text)
                         val now = clock.now().toEpochMilliseconds()
                         val draft = bridge?.let { toPrivateRouteDraft(track, normalizeUri = it::normalizeUri) }
@@ -367,11 +352,7 @@ class SavedRoutesController(
                                 failIfSameAccountLocked(expectedAccount)
                                 return@launch
                             }
-                            val sameHash = _state.value.routes.firstOrNull { it.gpxHash == prepared.hash }
-                            if (sameHash != null) {
-                                removeWithUndoLocked(sameHash, _mapMessages)
-                                return@launch
-                            }
+                            if (_state.value.routes.any { it.gpxHash == prepared.hash }) return@launch
                             if (hashKey != initialKey && hashKey in pendingPrivateSaves) return@launch
                             if (hashKey != initialKey) {
                                 pendingPrivateSaves.remove(initialKey)
@@ -390,16 +371,14 @@ class SavedRoutesController(
                         prepared.hash,
                         hashKey,
                         _mapMessages,
-                    ) { acc, routeId ->
-                        store?.saveOriginal(acc, routeId, prepared.text) != null
-                    }
+                    )
                     return@launch
                 }
                 val template = prepared.phoneRoute ?: return@launch
                 opMutex.withLock {
                     syncAccountLocked()
                     activeKey?.let {
-                        pendingPrivateSaves.remove(it)
+                        if (accountGen == startGen) pendingPrivateSaves.remove(it)
                         activeKey = null
                     }
                     if (hashKey != initialKey && hashKey in pendingPrivateSaves) return@launch
@@ -408,14 +387,17 @@ class SavedRoutesController(
             } finally {
                 activeKey?.let { key ->
                     withContext(NonCancellable) {
-                        opMutex.withLock { pendingPrivateSaves.remove(key) }
+                        opMutex.withLock {
+                            syncAccountLocked()
+                            if (accountGen == startGen) pendingPrivateSaves.remove(key)
+                        }
                     }
                 }
             }
         }
     }
 
-    /** Renames the saved route [id] to [rawName] (on the homeserver for a private route; its original keeps its id). */
+    /** Renames the saved route [id] to [rawName] (on the homeserver for a private route). */
     fun rename(
         id: String,
         rawName: String,
@@ -450,7 +432,7 @@ class SavedRoutesController(
         }
     }
 
-    /** Deletes the saved route [id] (on the homeserver for a private route, its original marked) with Undo. */
+    /** Deletes the saved route [id] (on the homeserver for a private route) with Undo. */
     fun delete(id: String) {
         scope.launch {
             loadJob?.join()
@@ -491,9 +473,9 @@ class SavedRoutesController(
     }
 
     /**
-     * Shares the saved route [id] as a GPX file via [to], using the original GPX file when this phone
-     * keeps it (otherwise reconstructing from the homeserver `route`), optionally cutting 200 m from
-     * both ends ([trimEnds]), and ignoring rapid repeat taps.
+     * Shares the saved route [id] as a GPX file via [to], reconstructing from the homeserver `route`
+     * when private, optionally cutting 200 m from both ends ([trimEnds]), and ignoring rapid repeat
+     * taps.
      */
     fun share(
         id: String,
@@ -508,16 +490,7 @@ class SavedRoutesController(
                 val remote = loaded.remote
                 val file =
                     if (remote != null) {
-                        val originalRaw = readOriginalGpx(remote.record)
-                        withContext(processing) {
-                            if (originalRaw != null) {
-                                val gpxText = trimGpxForShare(originalRaw, remote.record.draft.name, trimEnds) ?: return@withContext null
-                                val fallback = if (remote.record.draft.recorded == true) "Track" else "Route"
-                                SharedFile(gpxFileName(remote.record.draft.name, fallback = fallback), GPX_MIME_TYPE, gpxText)
-                            } else {
-                                privateRouteShareFile(remote.record, trimEnds)
-                            }
-                        }
+                        withContext(processing) { privateRouteShareFile(remote.record, trimEnds) }
                     } else {
                         loaded.phoneGpx?.let { raw ->
                             withContext(processing) {
@@ -541,8 +514,8 @@ class SavedRoutesController(
     }
 
     /**
-     * Reads the saved route [id] off the main thread (using the original GPX file when this phone keeps
-     * it, otherwise reconstructing from the homeserver `route`) and hands it to [openTrack].
+     * Reads the saved route [id] off the main thread (reconstructing from the homeserver `route`
+     * when private) and hands it to [openTrack].
      */
     fun open(
         id: String,
@@ -554,7 +527,7 @@ class SavedRoutesController(
             val remote = loaded.remote
             val text =
                 if (remote != null) {
-                    readOriginalGpx(remote.record) ?: withContext(processing) { privateRouteToGpx(remote.record, trimEnds = false) }
+                    withContext(processing) { privateRouteToGpx(remote.record, trimEnds = false) }
                 } else {
                     loaded.phoneGpx
                 }
@@ -581,12 +554,6 @@ class SavedRoutesController(
             return LoadedRouteSource(stamp, route, remote, null)
         }
         return LoadedRouteSource(null, route, null, store?.let { runCatchingExceptCancel { it.readGpx(id) } })
-    }
-
-    /** The original GPX text of [record] when this phone keeps it, from the folder of the account that owns it. */
-    private suspend fun readOriginalGpx(record: PrivateRouteRecord): String? {
-        val account = privateRouteOwner(record.uri) ?: return null
-        return runCatchingExceptCancel { store?.readOriginalGpx(account, record.id) }
     }
 
     private fun resetAccountStateLocked(account: String?) {
@@ -631,11 +598,12 @@ class SavedRoutesController(
         route: SavedRoute,
         gpxText: String,
     ) {
-        val sameHash = route.gpxHash?.let { h -> _state.value.routes.firstOrNull { it.gpxHash == h } }
-        if (sameHash != null) {
-            removeWithUndoLocked(sameHash, _mapMessages)
-            return
-        }
+        val duplicate =
+            phoneRoutes.any { existing ->
+                (route.gpxHash != null && existing.gpxHash == route.gpxHash) ||
+                    (route.routeSignature != null && existing.routeSignature == route.routeSignature)
+            }
+        if (duplicate) return
         val ok = persistSavePhoneLocked(route, gpxText)
         _mapMessages.trySend(SavedRouteMessage(if (ok) "Kept “${route.name}”" else SAVE_FAILED))
     }
@@ -682,25 +650,7 @@ class SavedRoutesController(
                 emptyMap()
             } else {
                 withContext(processing) {
-                    snapshot.toDecode.associate { rec ->
-                        // The original of a route lies under its stable id, so a rename (here or on another
-                        // phone) or a cleared route cache keeps it; a transient read failure skips caching
-                        // so removeWithUndoLocked will still ask disk instead of misclassifying as none.
-                        var readFailed = false
-                        val original =
-                            privateRouteOwner(rec.uri)
-                                ?.takeIf { it == snapshot.account }
-                                ?.let { account ->
-                                    val text =
-                                        runCatching { store?.readOriginalGpx(account, rec.id) }
-                                            .onFailure { t ->
-                                                if (t is CancellationException) throw t
-                                                readFailed = true
-                                            }.getOrNull()
-                                    text?.let(::originalGpxFromText)
-                                }
-                        rec.uri to if (readFailed) null else decodePrivate(rec, original)
-                    }
+                    snapshot.toDecode.associate { rec -> rec.uri to decodePrivate(rec) }
                 }
             }
         opMutex.withLock {
@@ -713,7 +663,7 @@ class SavedRoutesController(
             val activeUris = visible.mapTo(HashSet()) { it.record.uri }
             decodedByUri.keys.retainAll(activeUris)
             newlyDecoded.forEach { (uri, geom) ->
-                if (geom != null && uri in activeUris) decodedByUri[uri] = geom
+                if (uri in activeUris) decodedByUri[uri] = geom
             }
             remoteRoutes = visible
             // A save stays reserved until its route is on the list, so a second tap in between keeps it once.
@@ -742,24 +692,21 @@ class SavedRoutesController(
         gpxHash: String?,
         saveKey: String,
         messageChannel: Channel<SavedRouteMessage>,
-        keepOriginal: (suspend (account: String, routeId: String) -> Boolean)? = null,
     ) {
-        val safeKeep: (suspend (String, String) -> Boolean)? =
-            keepOriginal?.let { fn -> { acc, id -> runCatchingExceptCancel { fn(acc, id) } == true } }
         try {
-            bridge.save(draft, expectedAccount, routeSignature, gpxHash, safeKeep) { queued ->
+            bridge.save(draft, expectedAccount, routeSignature, gpxHash) { queued ->
                 scope.launch {
                     var message: String? = null
                     opMutex.withLock {
                         syncAccountLocked()
-                        val uri = queued?.uri
-                        if (uri != null && remoteRoutes.none { it.record.uri == uri }) {
-                            pendingPrivateSaveUris[saveKey] = uri
-                        } else {
-                            pendingPrivateSaves.remove(saveKey)
-                            pendingPrivateSaveUris.remove(saveKey)
-                        }
                         if (accountMatchesStampLocked(stamp)) {
+                            val uri = queued?.uri
+                            if (uri != null && remoteRoutes.none { it.record.uri == uri }) {
+                                pendingPrivateSaveUris[saveKey] = uri
+                            } else {
+                                pendingPrivateSaves.remove(saveKey)
+                                pendingPrivateSaveUris.remove(saveKey)
+                            }
                             message = if (queued == null) SAVE_FAILED else "Kept “${queued.name}”"
                         }
                     }
@@ -769,8 +716,11 @@ class SavedRoutesController(
         } catch (t: Throwable) {
             withContext(NonCancellable) {
                 opMutex.withLock {
-                    pendingPrivateSaves.remove(saveKey)
-                    pendingPrivateSaveUris.remove(saveKey)
+                    syncAccountLocked()
+                    if (accountMatchesStampLocked(stamp)) {
+                        pendingPrivateSaves.remove(saveKey)
+                        pendingPrivateSaveUris.remove(saveKey)
+                    }
                 }
             }
             throw t
@@ -833,26 +783,7 @@ class SavedRoutesController(
         if (route.kept == Kept.Private && route.uri != null && privateRoutes != null) {
             val account = privateRouteOwner(route.uri)
             if (account == null || activePrivateAccountLocked() != account) return
-            val stamp = captureAccountStampLocked()
             val backup = remoteRoutes.firstOrNull { it.record.uri == route.uri }?.record
-            val s = store
-            val cachedDecode = decodedByUri[route.uri]
-            val hadOriginal =
-                if (cachedDecode != null) {
-                    cachedDecode.originalHash != null
-                } else if (backup != null && s != null) {
-                    val checked = runCatchingExceptCancel { s.hasOriginal(account, backup.id) }
-                    syncAccountLocked()
-                    if (!accountMatchesStampLocked(stamp)) return
-                    checked
-                        ?: run {
-                            channel.trySend(SavedRouteMessage(DELETE_FAILED))
-                            return
-                        }
-                } else {
-                    false
-                }
-            val originalHash = if (hadOriginal) decodedByUri[route.uri]?.originalHash ?: route.gpxHash else null
             suppressedDeleteUris += route.uri
             remoteRoutes = remoteRoutes.filterNot { it.record.uri == route.uri }
             decodedByUri.remove(route.uri)
@@ -860,7 +791,7 @@ class SavedRoutesController(
             privateRoutes.delete(route.uri, route.name)
             val undo: (() -> Unit)? =
                 backup?.let { rec ->
-                    { scope.launch { undoPrivateDelete(rec, route, hadOriginal, originalHash, channel) } }
+                    { scope.launch { undoPrivateDelete(rec, channel) } }
                 }
             channel.trySend(SavedRouteMessage("Removed “${route.name}”", undo = undo))
             return
@@ -882,17 +813,9 @@ class SavedRoutesController(
         channel.trySend(SavedRouteMessage("Removed “${route.name}”", undo = undo))
     }
 
-    /**
-     * Undo of a private route's delete: when [hadOriginal], copies the original GPX file from the
-     * deleted route's id to the new route's id before the save is queued (refusing and queuing
-     * nothing when the original is gone or cannot be copied). With private routes off, reads the
-     * same original file for the phone copy without deleting it.
-     */
+    /** Undo of a private route's delete: writes the `route` post again from the backup in memory. */
     private suspend fun undoPrivateDelete(
         rec: PrivateRouteRecord,
-        route: SavedRoute,
-        hadOriginal: Boolean,
-        originalHash: String?,
         channel: Channel<SavedRouteMessage>,
     ) {
         val bridge = privateRoutes ?: return
@@ -902,19 +825,13 @@ class SavedRoutesController(
                 syncAccountLocked()
                 captureAccountStampLocked().takeIf { it.account == account }
             } ?: return
-        val s = store
         if (bridge.canSavePrivate()) {
-            if (hadOriginal && (s == null || runCatchingExceptCancel { s.hasOriginal(account, rec.id) } != true)) {
-                runIfSameAccount(stamp) { channel.trySend(SavedRouteMessage(SAVE_FAILED)) }
-                return
-            }
-            val restoreHash = originalHash ?: rec.gpxHash
-            val saveKey = rec.routeSignature?.let { "sig:$it" } ?: restoreHash?.let { "gpx:$it" } ?: "uri:${rec.uri}"
+            val saveKey = rec.routeSignature?.let { "sig:$it" } ?: rec.gpxHash?.let { "gpx:$it" } ?: "uri:${rec.uri}"
             val reserved =
                 opMutex.withLock {
                     val alreadyPresent =
                         (rec.routeSignature != null && _state.value.routes.any { it.routeSignature == rec.routeSignature }) ||
-                            (restoreHash != null && _state.value.routes.any { it.gpxHash == restoreHash })
+                            (rec.gpxHash != null && _state.value.routes.any { it.gpxHash == rec.gpxHash })
                     if (!accountMatchesStampLocked(stamp) || saveKey in pendingPrivateSaves || alreadyPresent) {
                         false
                     } else {
@@ -923,32 +840,19 @@ class SavedRoutesController(
                     }
                 }
             if (!reserved) return
-            val keepOriginal: (suspend (String, String) -> Boolean)? =
-                if (!hadOriginal) null else { owner, routeId -> owner == account && s?.copyOriginal(owner, rec.id, routeId) != null }
-            savePrivateWithKey(bridge, rec.draft, account, stamp, rec.routeSignature, restoreHash, saveKey, channel, keepOriginal)
+            savePrivateWithKey(bridge, rec.draft, account, stamp, rec.routeSignature, rec.gpxHash, saveKey, channel)
             return
         }
-        val text =
-            if (hadOriginal) {
-                s?.let { store -> runCatchingExceptCancel { store.readOriginalGpx(account, rec.id) } }
-            } else {
-                withContext(processing) { privateRouteToGpx(rec, trimEnds = false) }
+        val phoneUndo =
+            withContext(processing) {
+                val text = privateRouteToGpx(rec, trimEnds = false) ?: return@withContext null
+                privateRouteToSavedRoute(rec).copy(uri = null, kept = Kept.Phone, pending = false) to text
             }
-        if (text == null) {
+        if (phoneUndo == null) {
             runIfSameAccount(stamp) { channel.trySend(SavedRouteMessage(SAVE_FAILED)) }
             return
         }
-        val phoneTemplate =
-            if (hadOriginal && (route.kind != SavedRouteKind.Track || route.gpxHash == null)) {
-                withContext(processing) {
-                    to.pubky.maps.tracks.Gpx.read(text)?.let { parsed ->
-                        savedRouteFromTrack(route.id, OpenTrack(parsed, route.name, 0L, gpxSha256(text)), text, route.savedAt)
-                    }
-                } ?: route
-            } else {
-                route
-            }
-        restorePhoneSuspended(phoneTemplate.copy(uri = null, kept = Kept.Phone, pending = false), text, channel, true, true, stamp)
+        restorePhoneSuspended(phoneUndo.first, phoneUndo.second, channel, true, true, stamp)
     }
 
     private fun nextId(nowMillis: Long): String {
@@ -1037,9 +941,8 @@ fun writeControllerPrivateRoutesBridge(
             expectedAccount: String,
             routeSignature: String?,
             gpxHash: String?,
-            keepOriginal: (suspend (account: String, routeId: String) -> Boolean)?,
             onQueued: (SavedRoute?) -> Unit,
-        ) = writes().savePrivateRoute(draft, expectedAccount, routeSignature, gpxHash, keepOriginal, onQueued)
+        ) = writes().savePrivateRoute(draft, expectedAccount, routeSignature, gpxHash, onQueued)
 
         override fun rename(
             uri: String,

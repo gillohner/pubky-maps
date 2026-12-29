@@ -21,20 +21,12 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - Tap the bookmark-add icon beside **Directions to start** (TalkBack: "Keep track", "Keep
   waypoints", or "Kept in Routes") to keep the track under [You](you.md) → **Routes** (privately
   on your homeserver under `/priv/maps/v1/posts/` when signed in with **Typed posts (experimental)**
-  on and the track has a line, while keeping the original GPX file on this phone so reopening or
-  sharing uncut preserves all segments, heights, times, descriptions and waypoints; another phone
-  gets the `route` post line; if the original file cannot be read or kept, the track is not kept and
-  the app says "Could not keep this route on this phone."; else on this phone alone), or tap again to
-  remove it with **Undo**. Deleting a track leaves its original GPX file on this phone through
-  **Undo** (which copies it atomically onto the restored route, or reads it into phone storage when
-  **Typed posts (experimental)** is off, refusing without queueing or saving if the file is gone),
-  and once the homeserver confirms the delete (or answers that the route is already gone), writes a
-  delete mark beside the file without touching the file itself; marked originals and their marks are
-  deleted at the next app start for the signed-in account (a failed delete writes no mark, and an
-  original whose mark could not be written or whose route was deleted on another phone stays until
-  sign-out or switching accounts). A file cut by 200 m carries the route's name as you see it, never the
-  name, description or author inside the original file; its waypoints outside the cut keep their
-  names, descriptions and links.
+  on and the track has a line, else on this phone), or tap again to remove it with **Undo**. A
+  track kept privately on your homeserver stores its simplified line, up to 98 waypoint coordinates
+  and names, and totals (distance, duration, climb) without keeping segment breaks, per-point
+  heights or timestamps, waypoint descriptions or links, extensions, or extra waypoints past 98. A
+  file cut by 200 m carries the route's name as you see it, never the name, description or author
+  inside the original file; its waypoints outside the cut keep their names, descriptions and links.
 - Tap the file icon beside **Directions to start** (TalkBack: "Share track as GPX file", "Share
   waypoints as GPX file"): **Share as GPX file?** asks first and offers **Cut first and last
   200 m** (checked by default for any track with a line when long enough, disabled when too short)

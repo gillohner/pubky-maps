@@ -13,7 +13,6 @@ import to.pubky.maps.routing.routeGpxName
 import to.pubky.maps.routing.routeGpxWaypoints
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.tracks.GPX_MIME_TYPE
-import to.pubky.maps.tracks.Gpx
 import to.pubky.maps.tracks.GpxWaypoint
 import to.pubky.maps.tracks.GpxWriter
 import to.pubky.maps.tracks.OpenTrack
@@ -69,31 +68,6 @@ data class SavedRoute(
     val pending: Boolean = false,
     val canTrimEnds: Boolean? = null,
 )
-
-/**
- * What the list needs of the original GPX file of a private homeserver `route` kept on this phone
- * (computed from `originals/<account>/<route id>.gpx` off the main thread): its hash, segments
- * for the preview, waypoint count and whether its ends can be cut.
- */
-data class OriginalGpx(
-    val gpxHash: String,
-    val waypointsCount: Int = 0,
-    val canTrimEnds: Boolean = false,
-    val previewLines: List<List<GeoPoint>> = emptyList(),
-    val previewWaypoints: List<GeoPoint> = emptyList(),
-)
-
-/** Parses [gpxText] into [OriginalGpx] preview/hash metadata, returning null if unreadable. */
-fun originalGpxFromText(gpxText: String): OriginalGpx? {
-    val track = Gpx.read(gpxText) ?: return null
-    return OriginalGpx(
-        gpxHash = gpxSha256(gpxText),
-        waypointsCount = track.waypoints.size,
-        canTrimEnds = track.canTrimEnds,
-        previewLines = trackPreviewLines(track),
-        previewWaypoints = downsamplePreviewPoints(track.waypoints.map { it.point }, MAX_PREVIEW_POINTS),
-    )
-}
 
 /** Normalizes a route name by collapsing whitespace/newlines and trimming safely to [MAX_SAVED_ROUTE_NAME]. */
 fun normalizeSavedRouteName(raw: String): String {

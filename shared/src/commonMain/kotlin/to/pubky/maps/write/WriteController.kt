@@ -152,8 +152,6 @@ class WriteController(
     private val privateRouteCache: PrivateRouteCache? = null,
     /** Whether private `route` posts under Settings → Experimental are switched on. */
     private val privateRoutesEnabled: () -> Boolean = { settings().typedPosts },
-    /** Marks an account's original GPX file as deleted on this phone once the homeserver confirms delete. */
-    private val markPrivateRouteDeleted: suspend (account: String, routeId: String) -> Unit = { _, _ -> },
 ) {
     private val mutableOwn = MutableStateFlow(OwnData())
 
@@ -661,16 +659,13 @@ class WriteController(
     /**
      * Queues a private `route` post under `/priv/maps/v1/posts/` built from [draft] only when the
      * signed-in account still matches [expectedAccount], notifying [onQueued] with the optimistic
-     * [SavedRoute] (or null when refused, signed out, invalid, or not queued). [keepOriginal] runs
-     * once the post's account and route id are known and before it is queued: when it returns false
-     * (the original GPX file could not be kept on this phone), nothing is queued.
+     * [SavedRoute] (or null when refused, signed out, invalid, or not queued).
      */
     fun savePrivateRoute(
         draft: PrivateRouteDraft,
         expectedAccount: String,
         routeSignature: String? = null,
         gpxHash: String? = null,
-        keepOriginal: (suspend (account: String, routeId: String) -> Boolean)? = null,
         onQueued: (SavedRoute?) -> Unit = {},
     ) = enqueue {
         var saved: SavedRoute? = null
@@ -683,8 +678,6 @@ class WriteController(
             val built =
                 build { core, author -> if (author == expectedAccount) core.buildPrivateRoute(author, draft) else null }
                     ?: return@enqueue
-            if (!activePrivateOwner(expectedAccount)) return@enqueue
-            if (keepOriginal != null && !keepOriginal(expectedAccount, privateRouteIdFromPath(built.path))) return@enqueue
             if (!activePrivateOwner(expectedAccount)) return@enqueue
             val timestamp = now()
             val op = WriteOp.SavePrivateRoute("", draft, timestamp, built.path, built.uri, built.json, routeSignature, gpxHash)
@@ -2484,9 +2477,6 @@ class WriteController(
             }
 
             is WriteOp.DeletePrivateRoute -> {
-                val owner = privateRouteOwner(op.uri)
-                val id = privateRouteIdFromUri(op.uri)
-                if (owner != null && id != null) attempt { markPrivateRouteDeleted(owner, id) }
                 ioOrNull { privateRouteCache?.delete(op.uri) }
                 cachedPrivateRoutes = cachedPrivateRoutes.filterNot { it.uri == op.uri }
                 if (privateRoutesLoading) {

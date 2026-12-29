@@ -11,9 +11,7 @@ import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.account.isSupportedImageBytes
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.SettingsRepository
-import to.pubky.maps.routes.SavedRoutesStore
 import to.pubky.maps.routes.androidPrivateRouteCache
-import to.pubky.maps.routes.androidSavedRoutesStore
 import to.pubky.maps.search.PinakesCardShapes
 import to.pubky.maps.write.db.PhoneDataDatabase
 import java.io.File
@@ -41,7 +39,6 @@ fun androidWriteController(
     cards: PlaceCards,
     /** The Pinakes servers of a list the app can read; the names round starts over when they change. */
     pinakesShapes: PinakesCardShapes,
-    savedRoutes: SavedRoutesStore = androidSavedRoutesStore(context),
 ): WriteController {
     val phoneDriver =
         AndroidSqliteDriver(PhoneDataDatabase.Schema, context, File(context.noBackupFilesDir, "phone-data.db").path)
@@ -65,7 +62,6 @@ fun androidWriteController(
         cards = cards,
         pinakesServers = pinakesShapes.readableAsChanged(settings.pinakesServers()),
         privateRouteCache = androidPrivateRouteCache(context),
-        markPrivateRouteDeleted = savedRoutes::markOriginalDeleted,
     )
 }
 
