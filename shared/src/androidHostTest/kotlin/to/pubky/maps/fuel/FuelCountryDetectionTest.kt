@@ -21,7 +21,6 @@ import java.nio.file.Files
 import java.util.zip.GZIPOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -155,7 +154,6 @@ class FuelCountryDetectionTest {
                         io = StandardTestDispatcher(testScheduler),
                     )
                 val res = repo.loadCountries(listOf("at"))
-                assertFalse(res.failed)
                 assertEquals(
                     1.659,
                     res.countries["at"]

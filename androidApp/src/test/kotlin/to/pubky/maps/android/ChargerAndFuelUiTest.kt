@@ -882,7 +882,7 @@ class ChargerAndFuelUiTest {
 
                 override suspend fun loadCountries(countries: List<String>) =
                     if (fuelFail) {
-                        FuelCountriesAnswer(failed = true)
+                        FuelCountriesAnswer()
                     } else {
                         FuelCountriesAnswer(
                             mapOf(
@@ -1928,7 +1928,7 @@ class ChargerAndFuelUiTest {
 
                 override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
 
-                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(failed = true)
+                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer()
 
                 override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = error("fuel prices unreachable")
             }
@@ -2014,7 +2014,7 @@ class ChargerAndFuelUiTest {
 
                 override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
 
-                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(failed = true)
+                override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer()
 
                 override suspend fun lookupForPlace(place: PlaceRef) = null
             }

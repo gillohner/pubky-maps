@@ -257,13 +257,11 @@ class FuelPricesTest {
 
             // Dead source with empty cache fails cleanly.
             val failedAns = repo.loadCountries(listOf("fr"))
-            assertTrue(failedAns.failed)
             assertTrue(failedAns.countries.isEmpty())
 
             // Adding working fallback fills cache.
             currentServers = listOf("https://dead.example", "https://good.example")
             val okAns = repo.loadCountries(listOf("fr"))
-            assertFalse(okAns.failed)
             assertEquals(
                 1.75,
                 okAns.countries["fr"]
@@ -278,7 +276,6 @@ class FuelPricesTest {
             val callsBefore = askedServers.size
             offline = true
             val offlineAns = repo.loadCountries(listOf("fr"))
-            assertFalse(offlineAns.failed)
             assertEquals(callsBefore, askedServers.size)
             assertEquals(1, offlineAns.countries["fr"]?.stations?.size)
         }
@@ -392,16 +389,19 @@ class FuelPricesTest {
                 }
             var fuelLoadCalls = 0
             var fuelFail = false
+            val fuelAreas = mutableListOf<GeoPoint>()
             val fuelLookup =
                 object : FuelPriceLookup {
-                    override suspend fun countriesForArea(area: SearchArea): List<String> =
-                        if (area.centre.lat in 48.0..49.0) listOf("fr") else emptyList()
+                    override suspend fun countriesForArea(area: SearchArea): List<String> {
+                        fuelAreas += area.centre
+                        return if (area.centre.lat in 48.0..49.0) listOf("fr") else emptyList()
+                    }
 
                     override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = emptyList()
 
                     override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer {
                         fuelLoadCalls++
-                        if (fuelFail) return FuelCountriesAnswer(failed = true)
+                        if (fuelFail) return FuelCountriesAnswer()
                         return FuelCountriesAnswer(
                             mapOf(
                                 "fr" to
@@ -474,14 +474,15 @@ class FuelPricesTest {
                     .isEmpty(),
             )
 
-            // Outside the 7 countries (Tokyo), fuel source is not queried at all.
+            // Outside the 7 countries (Tokyo), no country file is loaded, even with a working fuel source.
+            fuelFail = false
+            val callsBeforeTokyo = fuelLoadCalls
             val tokyoArea = SearchArea(centre = tokyo, zoom = 14.0, halfDiagonalMeters = 2_000.0)
-            controller.searchKind(
-                to.pubky.maps.search
-                    .SearchGridKind("Petrol stations"),
-                tokyoArea,
-            )
+            controller.mapMovedByUser()
+            controller.searchThisArea(tokyoArea)
             advanceUntilIdle()
+            assertEquals(tokyo, fuelAreas.last())
+            assertEquals(callsBeforeTokyo, fuelLoadCalls)
             assertTrue(
                 controller.state.value.availableFuelGrades
                     .isEmpty(),
@@ -1154,7 +1155,6 @@ class FuelPricesTest {
 
             // 1. First manifest points to stale v1 whose bytes mismatch -> refreshes manifest once and succeeds with v2!
             val ok = repo.loadCountries(listOf("it"))
-            assertFalse(ok.failed)
             assertEquals(2, manifestCalls)
             assertEquals(
                 1.71,
@@ -1171,7 +1171,6 @@ class FuelPricesTest {
             manifestSequence =
                 ArrayDeque(listOf(FuelManifest(1, now + 120, listOf(metaV3Bad)), FuelManifest(1, now + 120, listOf(metaV3Bad))))
             val kept = repo.loadCountries(listOf("it"))
-            assertFalse(kept.failed)
             assertEquals(4, manifestCalls) // 1 initial + 1 retry -> 2 more calls
             assertEquals(
                 1.71,
@@ -1196,7 +1195,6 @@ class FuelPricesTest {
             manifestSequence =
                 ArrayDeque(listOf(FuelManifest(1, now + 120, listOf(metaV3Bad)), FuelManifest(1, now + 120, listOf(metaV3Bad))))
             val failed = coldRepo.loadCountries(listOf("it"))
-            assertTrue(failed.failed)
             assertTrue(failed.countries.isEmpty())
             assertEquals(6, manifestCalls)
         }
@@ -1247,7 +1245,7 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
             val res = repo.loadCountries(listOf("it"))
-            assertTrue(res.failed)
+            assertTrue(res.countries.isEmpty())
             assertEquals(0, fileCalls)
         }
 
@@ -1800,14 +1798,12 @@ class FuelPricesTest {
 
             // 1. Initial load caches M1 in memory.
             val first = repo.loadCountries(listOf("fr"))
-            assertFalse(first.failed)
             assertEquals(1, manifestCalls)
 
             // 2. 20 minutes later (within 30-min manifest TTL), CI replaced M1 -> M2 and pruned old files.
             activeManifest = m2
             clockMs += 20L * 60L * 1000L
             val second = repo.loadCountries(listOf("it", "es"))
-            assertFalse(second.failed)
             assertEquals(2, manifestCalls)
             assertEquals(
                 1.72,
@@ -1833,7 +1829,7 @@ class FuelPricesTest {
             ptUnreachable = true
             clockMs += 5L * 60L * 1000L // still within 30-min manifest TTL since refresh
             val third = repo.loadCountries(listOf("pt"))
-            assertTrue(third.failed)
+            assertTrue(third.countries.isEmpty())
             assertEquals(2, manifestCalls)
         }
 
@@ -1915,7 +1911,6 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
             val initial = repo.loadCountries(listOf("fr"))
-            assertFalse(initial.failed)
             assertEquals(
                 1.75,
                 initial.countries["fr"]
@@ -1930,7 +1925,6 @@ class FuelPricesTest {
             activeManifest = FuelManifest(1, now + 60, listOf(metaV2Corrupt))
             clockMs += 35L * 60L * 1000L
             val afterCorrupt = repo.loadCountries(listOf("fr"))
-            assertFalse(afterCorrupt.failed)
             assertEquals(
                 1.75,
                 afterCorrupt.countries["fr"]
@@ -2030,7 +2024,7 @@ class FuelPricesTest {
     }
 
     @Test
-    fun failedManifestRefreshMarksUncachedCountryFailedAndCaseInsensitiveShaReusesMemory() =
+    fun failedManifestRefreshLoadsNoUncachedCountryAndCaseInsensitiveShaReusesMemory() =
         runTest {
             val now = 1_798_326_000L
             val frPayload =
@@ -2052,12 +2046,16 @@ class FuelPricesTest {
                 SourceAnswer.Answered(FuelManifest(1, now, listOf(metaFrLower)), "https://fuel.example")
             var fileFetches = 0
             var gunzipCalls = 0
+            var manifestAsks = 0
             var clockMs = now * 1000L
             val repo =
                 FuelPriceRepository(
                     source =
                         object : FuelPriceSource {
-                            override suspend fun manifest(servers: List<String>) = manifestAnswer
+                            override suspend fun manifest(servers: List<String>): SourceAnswer<FuelManifest> {
+                                manifestAsks++
+                                return manifestAnswer
+                            }
 
                             override suspend fun countryFile(
                                 servers: List<String>,
@@ -2078,23 +2076,25 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
 
-            assertFalse(repo.loadCountries(listOf("fr")).failed)
+            assertEquals(setOf("fr"), repo.loadCountries(listOf("fr")).countries.keys)
             assertEquals(1, fileFetches)
             assertEquals(1, gunzipCalls)
 
             // Same SHA in uppercase hex with unchanged fetchedAt reuses in-memory country without re-fetching or re-decoding.
             clockMs += 35L * 60L * 1000L
             manifestAnswer = SourceAnswer.Answered(FuelManifest(1, now, listOf(metaFrUpper)), "https://fuel.example")
-            assertFalse(repo.loadCountries(listOf("fr")).failed)
+            assertEquals(setOf("fr"), repo.loadCountries(listOf("fr")).countries.keys)
             assertEquals(1, fileFetches)
             assertEquals(1, gunzipCalls)
 
-            // Stale manifest cached (only fr), manifest refresh fails, user asks for es -> failed = true.
+            // Stale manifest cached (only fr), manifest refresh fails, user asks for es: nothing loaded, no file asked.
             clockMs += 35L * 60L * 1000L
             manifestAnswer = SourceAnswer.Unreachable
+            val asksBeforeEs = manifestAsks
             val esResult = repo.loadCountries(listOf("es"))
             assertTrue(esResult.countries.isEmpty())
-            assertTrue(esResult.failed)
+            assertEquals(asksBeforeEs + 1, manifestAsks)
+            assertEquals(1, fileFetches)
         }
 
     @Test
@@ -2259,35 +2259,40 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
 
-            // 1. Live manifest omits Spain ("es"): no prices loaded, failed stays false.
+            // 1. Live manifest omits Spain ("es"): no prices loaded.
             val esOnly = repo.loadCountries(listOf("es"))
-            assertFalse(esOnly.failed)
             assertTrue(esOnly.countries.isEmpty())
 
-            // 2. Border query requesting both France and Spain loads France and keeps failed false.
+            // 2. Border query requesting both France and Spain loads France.
             val border = repo.loadCountries(listOf("fr", "es"))
-            assertFalse(border.failed)
             assertEquals(setOf("fr"), border.countries.keys)
 
-            // 3. Offline mode never marks a missing server entry as failed.
+            // 3. Offline mode loads nothing for a country without a kept file.
             offline = true
             val offlineRes = repo.loadCountries(listOf("es"))
-            assertFalse(offlineRes.failed)
             assertTrue(offlineRes.countries.isEmpty())
             offline = false
 
-            // 4. When manifest refresh fails with a stale disk manifest missing "es", it is a server failure (not omission).
+            // 4. When manifest refresh fails with a stale disk manifest missing "es", the manifest is asked once and no file.
+            var failingManifestAsks = 0
+            var failingFileAsks = 0
             val failingRepo =
                 FuelPriceRepository(
                     source =
                         object : FuelPriceSource {
-                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Unreachable
+                            override suspend fun manifest(servers: List<String>): SourceAnswer<FuelManifest> {
+                                failingManifestAsks++
+                                return SourceAnswer.Unreachable
+                            }
 
                             override suspend fun countryFile(
                                 servers: List<String>,
                                 file: String,
                                 expectedSha256: String,
-                            ) = SourceAnswer.Unreachable
+                            ): SourceAnswer<ByteArray> {
+                                failingFileAsks++
+                                return SourceAnswer.Unreachable
+                            }
                         },
                     cache = disk,
                     servers = { listOf("https://fuel.example") },
@@ -2296,7 +2301,9 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
             val failedRes = failingRepo.loadCountries(listOf("es"))
-            assertTrue(failedRes.failed)
+            assertTrue(failedRes.countries.isEmpty())
+            assertEquals(1, failingManifestAsks)
+            assertEquals(0, failingFileAsks)
 
             // 4b. Cached Spain bundle on disk is kept even if the live manifest omits Spain.
             val cachedEsDisk = ShaCheckingFakeDiskCache()
@@ -2328,10 +2335,9 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
             val keptEs = cachedOmittedRepo.loadCountries(listOf("es"))
-            assertFalse(keptEs.failed)
             assertEquals(1, keptEs.countries["es"]?.stations?.size)
 
-            // 4c. When a manifest initially lists "es", bundle returns 404, and forced refresh omits "es", failed stays false.
+            // 4c. When a manifest initially lists "es", bundle returns 404, and forced refresh omits "es", nothing is loaded.
             var manifestCalls = 0
             val transitionRepo =
                 FuelPriceRepository(
@@ -2362,7 +2368,6 @@ class FuelPricesTest {
                     io = StandardTestDispatcher(testScheduler),
                 )
             val transitioned = transitionRepo.loadCountries(listOf("es"))
-            assertFalse(transitioned.failed)
             assertTrue(transitioned.countries.isEmpty())
 
             // 5. SearchController keeps Madrid OSM petrol station cleanly without grades when manifest omits Spain.
@@ -2597,7 +2602,7 @@ class FuelPricesTest {
 
                     override suspend fun countriesForPoints(points: List<GeoPoint>) = listOf("es")
 
-                    override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer(failed = true)
+                    override suspend fun loadCountries(countries: List<String>) = FuelCountriesAnswer()
 
                     override suspend fun lookupForPlace(place: PlaceRef) = null
                 }
