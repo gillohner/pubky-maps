@@ -144,7 +144,11 @@ Results show in the list and as pins with an icon of their kind.
   region's details), OpenStreetMap for kinds of place from Overpass and for OpenStreetMap places
   people referenced on Pubky, a fuel station's price feed, Overture and live charger feeds for
   theirs. Rows with no source to credit (typed coordinates, Pubky web pages) add none. Rows from a
-  downloaded region listed while Photon still loads credit the map, not Photon.
+  downloaded region listed while Photon still loads credit the map, not Photon. A fuel station or
+  live charger opened again from the recent places, which comes without its prices or status, is
+  credited with the fuel price or charger servers' credits. A feed's own credit is shown only with a
+  name and a web (`http(s)`) address; a fuel feed that names anything else is credited with the
+  fuel price servers' credits instead.
 - The pins fade in and settle 8 dp down into place in 200 ms when the results come on the map
   (the first pins of a search, and each time a phone's search page uncovers them). The picked
   result's pin is larger, on a ring that grows in under it in 250 ms.

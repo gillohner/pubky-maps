@@ -2,6 +2,9 @@ package to.pubky.maps.map
 
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.config.ServerLists
+import to.pubky.maps.config.Service
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelStation
 import to.pubky.maps.fuel.FuelStationPrices
@@ -9,6 +12,8 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.place.ChargerConnectorAvailability
+import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.GeoInput
@@ -213,22 +218,97 @@ class SearchCreditsTest {
 
     @Test
     fun aFuelStationFromAPriceFeedCreditsItsCountrysFeed() {
-        val meta =
-            FuelCountryMeta(
-                country = "es",
-                sourceName = "Ministerio para la Transición Ecológica",
-                sourceUrl = "https://geoportalgasolineras.es/",
-                rhythmHours = 24,
-                priceRhythmHours = 24,
-                fetchedAt = 1_798_326_000L,
-                file = "es.json.gz",
-            )
-        val station = FuelStation(id = "es-1", country = "es", lat = 40.4168, lon = -3.7038, brand = "Repsol", prices = emptyList())
-        val row = SearchResult(place = station.toPlaceRef(), fuelPrices = FuelStationPrices(station, meta))
+        val row = SearchResult(place = madridStation.toPlaceRef(), fuelPrices = FuelStationPrices(madridStation, spainFeed()))
 
         assertEquals(
             listOf(AttributionLink("Ministerio para la Transición Ecológica", "https://geoportalgasolineras.es/")),
             searchCredits(servers, listing(listOf(row))),
         )
+    }
+
+    private fun spainFeed(
+        name: String = "Ministerio para la Transición Ecológica",
+        url: String = "https://geoportalgasolineras.es/",
+    ) = FuelCountryMeta(
+        country = "es",
+        sourceName = name,
+        sourceUrl = url,
+        rhythmHours = 24,
+        priceRhythmHours = 24,
+        fetchedAt = 1_798_326_000L,
+        file = "es.json.gz",
+    )
+
+    private val madridStation =
+        FuelStation(id = "es-1", country = "es", lat = 40.4168, lon = -3.7038, brand = "Repsol", prices = emptyList())
+    private val fuelServerCredits = servers[Service.FuelPrices].flatMap { it.attribution }
+
+    private fun amsterdamCharger(
+        name: String,
+        url: String,
+    ) = LiveChargerStatus(
+        stationId = "NL-1",
+        point = GeoPoint(52.3676, 4.9041),
+        operator = "Vattenfall",
+        connectors = listOf(ChargerConnectorAvailability(plugKey = "type2", label = "Type 2", total = 2, available = 1)),
+        fetchedAtMs = 1_798_326_000_000L,
+        sourceName = name,
+        sourceUrl = url,
+    )
+
+    /** The default lists with a charger status server that names no credit, so the feed's own one counts. */
+    private val serversWithoutChargerCredits =
+        ServerLists(
+            Service.entries.associateWith { servers[it] } +
+                (Service.ChargerStatus to listOf(ServerEntry("Own charger feed", "https://chargers.example/feed.geojson"))),
+        )
+
+    @Test
+    fun aFuelFeedWithNoNameOrAnAddressThatIsNoWebLinkGivesNoLinkButTheConfiguredCredits() {
+        for (meta in listOf(spainFeed(url = "intent://scan/#Intent;scheme=zxing;end"), spainFeed(name = "  "))) {
+            val row = SearchResult(place = madridStation.toPlaceRef(), fuelPrices = FuelStationPrices(madridStation, meta))
+
+            val credits = searchCredits(servers, listing(listOf(row)))
+
+            assertTrue(credits.none { it.url.startsWith("intent:") || it.label.isBlank() }, "$credits")
+            assertEquals(fuelServerCredits, credits)
+        }
+    }
+
+    @Test
+    fun aChargerFeedWithNoNameOrAnAddressThatIsNoWebLinkGivesNoLink() {
+        val good = amsterdamCharger("NDW Open Data", "https://opendata.ndw.nu")
+        val rows =
+            listOf(
+                SearchResult(place = good.toStandalonePlaceRef(), chargerStatus = good),
+                SearchResult(
+                    place = good.toStandalonePlaceRef(),
+                    chargerStatus = amsterdamCharger("Evil feed", "intent://open#Intent;end"),
+                ),
+                SearchResult(place = good.toStandalonePlaceRef(), chargerStatus = amsterdamCharger(" ", "https://blank.example")),
+            )
+
+        val credits = searchCredits(serversWithoutChargerCredits, listing(rows))
+
+        assertEquals(listOf(AttributionLink("NDW Open Data", "https://opendata.ndw.nu", chipLabel = "NDW Open Data")), credits)
+    }
+
+    @Test
+    fun feedCreditKeepsOnlyNamedWebLinks() {
+        assertEquals(AttributionLink("goriva.si", "https://goriva.si/"), feedCredit(" goriva.si ", " https://goriva.si/ "))
+        assertEquals(null, feedCredit("goriva.si", "content://com.example/feed"))
+        assertEquals(null, feedCredit("goriva.si", "javascript:alert(1)"))
+        assertEquals(null, feedCredit("", "https://goriva.si/"))
+    }
+
+    @Test
+    fun aRecentFuelStationOrLiveChargerWithoutPricesOrStatusIsStillCredited() {
+        // A recent search reopened is a row of its place alone (SearchController.selectRecent).
+        val recentStation = SearchResult(place = madridStation.toPlaceRef())
+        val recentCharger = SearchResult(place = amsterdamCharger("NDW Open Data", "https://opendata.ndw.nu").toStandalonePlaceRef())
+
+        assertEquals(fuelServerCredits, searchCredits(servers, listing(listOf(recentStation))))
+        assertEquals(servers.chargerStatusAttribution(), searchCredits(servers, listing(listOf(recentCharger))))
+        assertTrue(servers.chargerStatusAttribution().isNotEmpty())
     }
 }

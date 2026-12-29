@@ -173,6 +173,7 @@ import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingFindCellOf
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.place.httpLink
 import to.pubky.maps.place.isForagingSeason
 import to.pubky.maps.place.ownLinks
 import to.pubky.maps.place.placeActionPoint
@@ -269,7 +270,9 @@ internal const val NO_CONNECTION_TEXT = "No connection. The map shows what this 
  * its rows (also a recent Photon place), the map's credits for rows from the map's own data
  * ([SearchResult.fromMapData]), OpenStreetMap for other OpenStreetMap rows (Overpass, Pinakes, a
  * recent map place), Overture, the fuel price feeds and live charger feeds for theirs. Rows from a
- * downloaded region listed while Photon still loads so credit the map, not the search server. With
+ * downloaded region listed while Photon still loads so credit the map, not the search server. A
+ * feed's own credit counts only as [feedCredit] accepts it; a fuel feed's refused one, a recent fuel
+ * station without prices and a recent live charger without status take their servers' credits. With
  * no row yet: the search server, or the map's credits when only the downloaded maps answered.
  */
 internal fun searchCredits(
@@ -290,15 +293,40 @@ internal fun searchCredits(
             add(ServerDefaults.openStreetMap)
         }
         if (rows.any { it.place.source == PlaceSource.Overture }) addAll(ServerDefaults.overtureAttribution)
-        rows.mapNotNullTo(this) { row -> row.fuelPrices?.meta?.let { AttributionLink(it.sourceName, it.sourceUrl) } }
-        if (chargerStatuses.isNotEmpty()) {
+        val fuelServers = servers[Service.FuelPrices].flatMap { it.attribution }
+        for (row in rows) {
+            val meta = row.fuelPrices?.meta
+            val credit = meta?.let { feedCredit(it.sourceName, it.sourceUrl) }
+            // A recent fuel station is a row of its place alone, without its prices.
+            if (credit != null) {
+                add(credit)
+            } else if (meta != null || row.place.source == PlaceSource.FuelPrice) {
+                addAll(fuelServers)
+            }
+        }
+        if (chargerStatuses.isNotEmpty() || rows.any { it.place.source == PlaceSource.ChargerStatus }) {
             addAll(
                 servers.chargerStatusAttribution().ifEmpty {
-                    chargerStatuses.map { AttributionLink(label = it.sourceName, url = it.sourceUrl, chipLabel = it.sourceName) }
+                    chargerStatuses.mapNotNull { feedCredit(it.sourceName, it.sourceUrl, chipLabel = it.sourceName) }
                 },
             )
         }
     }.distinct()
+}
+
+/**
+ * The credit a fuel or charger feed names for itself in its downloaded file, or null when its name
+ * is blank or its address is not an `http(s)` link [httpLink] accepts: credit links open only as
+ * web pages (docs/SECURITY.md), and a file from a server could name any address.
+ */
+internal fun feedCredit(
+    name: String,
+    url: String,
+    chipLabel: String? = null,
+): AttributionLink? {
+    val label = name.trim().ifEmpty { return null }
+    val link = httpLink(url) ?: return null
+    return AttributionLink(label = label, url = link, chipLabel = chipLabel?.trim()?.ifEmpty { null })
 }
 
 /** The map layer id of the user's own blue location dot. */
