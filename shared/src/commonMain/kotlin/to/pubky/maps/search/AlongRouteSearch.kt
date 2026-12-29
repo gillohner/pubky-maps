@@ -44,6 +44,7 @@ import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.cumulativeMeters
 import to.pubky.maps.routing.distanceToSegmentMeters
 import to.pubky.maps.routing.metersBetween
+import to.pubky.maps.routing.routeProgress
 import to.pubky.maps.ui.AppIcons
 import kotlin.math.PI
 import kotlin.math.cos
@@ -350,14 +351,20 @@ class AlongRouteController(
         preserveFuelFilter: Boolean = false,
     ) {
         val route = (directions.status as? RouteStatus.Found)?.route
+        // Before guidance's first fix there is no progress yet: work it out once from the position,
+        // so the corridor starts where the driver is on the road and not at the route's first point.
+        val position = directions.position
+        val progress =
+            directions.progress
+                ?: if (route != null && position != null && route.points.size >= 2) routeProgress(route, position) else null
         val ahead =
             if (route != null) {
-                routePointsAhead(route, directions.progress, directions.position)
+                routePointsAhead(route, progress, position)
             } else {
-                listOfNotNull(directions.position, directions.place)
+                listOfNotNull(position, directions.place)
             }
         if (ahead.isEmpty()) return
-        val startHeading = routeStartHeading(route, directions.progress)
+        val startHeading = routeStartHeading(route, progress)
         val priorState = _state.value
         val preservedCheapest = preserveFuelFilter && priorState.sortByCheapest
         val preservedGrade = if (preserveFuelFilter) priorState.activeFuelGrade else null
@@ -566,7 +573,7 @@ class AlongRouteController(
                         results = updated,
                         selectedUri = keptSelection,
                     )
-                if (cur.sortByCheapest || cur.activeFuelGrade != activeGrade) {
+                if (cur.sortByCheapest != keepCheapest || (cur.sortByCheapest && cur.activeFuelGrade != activeGrade)) {
                     refreshMissingDetours(updated)
                 }
             }

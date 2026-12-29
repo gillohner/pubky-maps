@@ -3,16 +3,20 @@ package to.pubky.maps.search
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.fuel.FuelCountriesAnswer
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelPriceLookup
 import to.pubky.maps.fuel.FuelStation
 import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -1132,5 +1136,191 @@ class AlongRouteSearchTest {
                 controller.state.value.results
                     .map { it.result.place.title },
             )
+        }
+
+    @Test
+    fun alongControllerWithoutProgressYetStartsAtDriverOnTheRoadAndDropsStationsBehind() =
+        runTest {
+            // Before guidance's first fix there is no progress: the driver is 10 m beside the road,
+            // 2 m before route point p1. The corridor starts where the driver is on the road and heads
+            // north along p0 -> p1, so a cafe 45 m behind is gone and one ahead stays.
+            val p0 = GeoPoint(47.3790, 8.5400)
+            val p1 = GeoPoint(47.38003, 8.5400)
+            val p2 = GeoPoint(47.3820, 8.5400)
+            val road = Route(listOf(p0, p1, p2), seconds = 120.0, meters = 310.0)
+            val driver = GeoPoint(47.38001, 8.54013)
+            val dir =
+                Directions(
+                    placeUri = "osm:node/99",
+                    place = p2,
+                    mode = TravelMode.Car,
+                    position = driver,
+                    status = RouteStatus.Found(road, "https://valhalla.test"),
+                    guiding = true,
+                    progress = null,
+                )
+            val ahead = OfflinePlace("Ahead Cafe", OsmId(OsmType.Node, 9401), "amenity", "cafe", "Café", GeoPoint(47.3805, 8.5404))
+            val behind = OfflinePlace("Behind Cafe", OsmId(OsmType.Node, 9402), "amenity", "cafe", "Café", GeoPoint(47.3796, 8.5400))
+            val controller =
+                AlongRouteController(
+                    AlongRouteSearch(corridorSearch(listOf(ahead, behind)), io = StandardTestDispatcher(testScheduler)),
+                    { pts -> pts.map { 30.0 } },
+                    this,
+                )
+            controller.pickTile(AlongRouteTile.Coffee, dir)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Ahead Cafe"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+        }
+
+    @Test
+    fun cheapestKeptOverRerouteThenSwitchedOffWhileMinutesLoadGivesTheShownPlacesMinutes() =
+        runTest {
+            var gate: CompletableDeferred<Unit>? = null
+            var calls = 0
+            val controller =
+                fuelCorridorController(this) { pts ->
+                    calls++
+                    val waitFor = gate
+                    gate = null
+                    waitFor?.await()
+                    // The two farthest (cheapest) stations get no minutes from the router.
+                    pts.map { if (it.lat > 47.400) null else 60.0 + (it.lat - 47.37) * 10_000 }
+                }
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections)
+            advanceUntilIdle()
+            controller.toggleCheapestFuel()
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+
+            val minutesLoad = CompletableDeferred<Unit>()
+            gate = minutesLoad
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+            assertTrue(controller.state.value.computingDetours)
+            controller.toggleCheapestFuel()
+            assertFalse(controller.state.value.sortByCheapest)
+            val callsBefore = calls
+            minutesLoad.complete(Unit)
+            advanceUntilIdle()
+
+            val shown = controller.state.value.results
+            val nearest =
+                shown.filter {
+                    it.result.place.point!!
+                        .lat < 47.378
+                }
+            assertEquals(2, nearest.size)
+            assertTrue(nearest.all { it.detourSeconds != null }, "nearest stations without minutes: $nearest")
+            assertEquals(callsBefore + 1, calls)
+        }
+
+    @Test
+    fun cheapestKeptOverRerouteWithEmptyMinutesAsksTheRouterOnce() =
+        runTest {
+            var calls = 0
+            var noMinutes = false
+            val controller =
+                fuelCorridorController(this) { pts ->
+                    calls++
+                    if (noMinutes) pts.map { null } else pts.map { 120.0 }
+                }
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections)
+            advanceUntilIdle()
+            controller.toggleCheapestFuel()
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+
+            noMinutes = true
+            val callsBefore = calls
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.sortByCheapest)
+            assertEquals(callsBefore + 1, calls)
+        }
+
+    private val fuelRoute = Route(listOf(GeoPoint(47.3700, 8.5400), GeoPoint(47.4300, 8.5400)), seconds = 300.0, meters = 6_670.0)
+
+    private val fuelDirections =
+        Directions(
+            placeUri = "osm:node/98",
+            place = GeoPoint(47.4300, 8.5400),
+            mode = TravelMode.Car,
+            position = GeoPoint(47.3700, 8.5400),
+            status = RouteStatus.Found(fuelRoute, "https://valhalla.test"),
+            guiding = true,
+            progress = routeProgress(fuelRoute, GeoPoint(47.3700, 8.5400)),
+        )
+
+    /** Ten stations from the fuel file along [fuelRoute], each farther one cheaper. */
+    private fun fuelCorridorController(
+        scope: TestScope,
+        detourSeconds: suspend (List<GeoPoint>) -> List<Double?>,
+    ): AlongRouteController {
+        val meta =
+            FuelCountryMeta(
+                country = "it",
+                sourceName = "Test Fuel",
+                sourceUrl = "https://fuel.test/",
+                rhythmHours = 24,
+                priceRhythmHours = 24,
+                fetchedAt = 1_798_326_000L,
+                file = "it.json.gz",
+            )
+        val stations =
+            (0 until 10).map { i ->
+                FuelStation(
+                    "f$i",
+                    "it",
+                    47.3710 + i * 0.004,
+                    8.5402,
+                    brand = "Brand $i",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.900 - i * 0.02, selfServe = true)),
+                )
+            }
+        val lookup =
+            object : FuelPriceLookup {
+                override suspend fun countriesForArea(area: SearchArea): List<String> = emptyList()
+
+                override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = listOf("it")
+
+                override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer =
+                    FuelCountriesAnswer(mapOf("it" to LoadedFuelCountry(meta, stations)))
+
+                override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+            }
+        return AlongRouteController(
+            AlongRouteSearch(corridorSearch(emptyList()), fuelPrices = lookup, io = StandardTestDispatcher(scope.testScheduler)),
+            detourSeconds,
+            scope,
+        )
+    }
+
+    private fun corridorSearch(places: List<OfflinePlace>) =
+        object : PlaceSearch {
+            override suspend fun photon(
+                query: String,
+                area: SearchArea,
+                within: GeoBox?,
+            ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+            override suspend fun pinakes(
+                query: String,
+                area: SearchArea,
+                viewer: String?,
+                within: GeoBox?,
+                filters: SearchFilters,
+            ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+            override suspend fun overpassCorridor(
+                category: SearchCategory,
+                bands: List<CorridorBand>,
+                box: GeoBox,
+                centre: GeoPoint,
+            ) = SourceAnswer.Answered(places, "overpass")
         }
 }

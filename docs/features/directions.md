@@ -362,7 +362,7 @@ planning fades out under them; when it ends they slide out again and route plann
   single active fuel price when known, above `On route · <distance>` / `+N min · <distance>` and
   `Closed` or `Open 24 hours` only when it matters (plus live availability and `Old` for Dutch
   **Charging** stops), with no category word, full fuels list, payment cards, address, dividers,
-  or search field. Stations behind the current position are excluded, and stations on the opposite
+  or search field. Stations behind the current position are excluded (as soon as your position is known), and stations on the opposite
   carriageway of a motorway (`>= 30 s` detour) are not marked `On route`.
 - Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km) using Overpass,
 <<<<<<< HEAD
