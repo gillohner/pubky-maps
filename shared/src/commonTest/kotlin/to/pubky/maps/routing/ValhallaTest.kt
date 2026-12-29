@@ -504,4 +504,58 @@ class ValhallaTest {
         // A backslash in the line would need escaping in JSON; these test points have none.
         return out.toString()
     }
+
+    @Test
+    fun aLongRealRouteAcrossCountriesDecodesUnchanged() {
+        // Real FOSSGIS car route Hamburg -> Nice (1,423.22 km across 6 countries, 21,949 points).
+        val route = parseValhallaRoute(Fixtures.read("hamburg-nice.valhalla.json"))
+        assertEquals(21_949, route.points.size)
+        assertEquals(GeoPoint(53.551114, 9.993674), route.points.first())
+        assertEquals(GeoPoint(43.710229, 7.261986), route.points.last())
+        assertEquals(1_423_220.0, route.meters, 1.0)
+        assertEquals(44, route.steps.size)
+        assertEquals("Drive northeast on Plan.", route.steps.first().instruction)
+        assertEquals("You have arrived at your destination.", route.steps.last().instruction)
+    }
+
+    @Test
+    fun polylineCapsDecodedPointsAndRejectsOverlongVarintsAndBadCharacters() {
+        assertEquals(500_000, decodePolyline6("??".repeat(500_000)).size)
+        // 13th chunk at shift 60 with payload <= 0x0f fits in 64 bits (Max/Min Long); 0x10 or continuation fails.
+        assertEquals(listOf(GeoPoint(90.0, 0.0)), decodePolyline6("}" + "~".repeat(11) + "N?"))
+        assertEquals(listOf(GeoPoint(-90.0, 0.0)), decodePolyline6("~".repeat(12) + "N?"))
+        assertFailsWith<IllegalArgumentException> {
+            decodePolyline6("~".repeat(12) + "O?")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            decodePolyline6("??".repeat(500_001))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            decodePolyline6("~".repeat(20) + "?")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            decodePolyline6("abc!def")
+        }
+    }
+
+    @Test
+    fun multiLegValhallaRouteCountsPointsAcrossAllLegsTogether() {
+        val atLimit =
+            """{"trip":{"legs":[{"shape":"${"??".repeat(
+                250_000,
+            )}"},{"shape":"${"??".repeat(250_000)}"}],"summary":{"time":60,"length":1}}}"""
+        assertEquals(499_999, parseValhallaRoute(atLimit).points.size)
+
+        // Two legs each under 500,000 on their own exceed 500,000 together.
+        val overLimit =
+            """{"trip":{"legs":[{"shape":"${"??".repeat(
+                300_000,
+            )}"},{"shape":"${"??".repeat(200_001)}"}],"summary":{"time":60,"length":1}}}"""
+        assertFailsWith<IllegalArgumentException> {
+            parseValhallaRoute(overLimit)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            parseValhallaOptimizedRoute(overLimit)
+        }
+    }
 }

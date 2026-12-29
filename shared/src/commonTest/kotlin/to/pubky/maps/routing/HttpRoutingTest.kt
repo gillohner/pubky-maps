@@ -515,4 +515,37 @@ class HttpRoutingTest {
             val nextRoute = assertIs<RouteAnswer.Found>(routing.route(listOf(from, to), TravelMode.Car))
             assertEquals("https://b.test", nextRoute.server)
         }
+
+    @Test
+    fun oversizedPolylineAnswerCountsAsUnreachableAndHandsOverToNextServer() =
+        runTest {
+            val twoLegsOverLimit =
+                """{"trip":{"locations":[{"original_index":0},{"original_index":1},{"original_index":2}],""" +
+                    """"legs":[{"shape":"${"??".repeat(
+                        300_000,
+                    )}"},{"shape":"${"??".repeat(200_001)}"}],"summary":{"time":60.0,"length":1.0}}}"""
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        requests += "${request.method.value} ${request.url.host}${request.url.encodedPath}"
+                        if (request.url.host == "over.test") {
+                            respond(twoLegsOverLimit, HttpStatusCode.OK, json)
+                        } else {
+                            respond(Fixtures.read("hauptbahnhof-kunsthaus.valhalla.json"), HttpStatusCode.OK, json)
+                        }
+                    },
+                )
+            val fallbackRouting =
+                HttpRouting(client, { listOf("https://over.test", "https://ok.test") }, timeSource = testScheduler.timeSource)
+            val found = assertIs<RouteAnswer.Found>(fallbackRouting.route(from, to, TravelMode.Car))
+            assertEquals("https://ok.test", found.server)
+            assertEquals(listOf("POST over.test/route", "POST ok.test/route"), requests)
+
+            val onlyOver = HttpRouting(client, { listOf("https://over.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(RouteAnswer.Unreachable, onlyOver.route(from, to, TravelMode.Car))
+            assertEquals(
+                OptimizedRouteAnswer.Unreachable,
+                onlyOver.optimizeRoute(listOf(from, GeoPoint(47.375, 8.543), to), TravelMode.Car),
+            )
+        }
 }

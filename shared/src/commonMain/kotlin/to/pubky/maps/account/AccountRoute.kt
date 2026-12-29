@@ -19,9 +19,12 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
 import to.pubky.maps.status.ServiceHealth
 
+/** Android package ID of Pubky Ring on Google Play and GitHub releases. */
+internal const val PUBKY_RING_PACKAGE = "to.pubky.ring"
+
 /** Pubky Ring, the app that holds the user's keys, on this phone. */
 interface PubkyRing {
-    /** Whether an app on this phone opens Ring's `pubkyauth://` links. */
+    /** Whether Pubky Ring (`to.pubky.ring`) on this phone opens `pubkyauth://` links. */
     fun isInstalled(): Boolean
 
     /** Hands [link] to Ring; false when no app took it. */

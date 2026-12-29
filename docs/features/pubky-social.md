@@ -23,7 +23,7 @@ later.
 
 ## Sign-in
 
-The app opens Ring's `pubkyauth://` link, or shows it as a QR code when Ring is on another device.
+The app opens Ring's `pubkyauth://` link in Pubky Ring (`to.pubky.ring`), or shows it as a QR code when Ring is not on this phone or is on another device.
 Ring sends you back with `pubkymaps://auth/…`.
 
 **Sign in with Pubky Passport** is under the Ring button, with or without Ring on the phone ("Sign in
