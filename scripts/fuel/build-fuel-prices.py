@@ -390,7 +390,12 @@ def fetch_fr(fetched_at: int) -> dict[str, object]:
             catalog_modified = int(datetime.fromisoformat(mod_str.replace("Z", "+00:00")).timestamp())
     except Exception:
         catalog_modified = None
-    _, raw = http_get(export_url, timeout=60, max_unpacked_bytes=MAX_FR_UNPACKED_BYTES)
+    _, raw = http_get(
+        export_url,
+        timeout=60,
+        max_bytes=MAX_FR_UNPACKED_BYTES,
+        max_unpacked_bytes=MAX_FR_UNPACKED_BYTES,
+    )
     return parse_fr_payload(json.loads(raw), fetched_at, catalog_modified)
 
 
@@ -928,7 +933,7 @@ def _dk_street_matches_addr(st_norm: str, norm_addr: str) -> bool:
         return False
     # Reject house-number continuations like "Vej 12 A" or "Vej 12 - 14" when st_norm is "vej 12".
     rest = norm_addr[m.end():].lstrip(" ,")
-    if re.match(r"^(?:\d|[a-z](?=$|[\s,])|[-/])", rest):
+    if re.match(r"^(?:\d|[a-zæøå](?=$|[\s,])|[-/])", rest):
         return False
     return True
 
@@ -1258,20 +1263,22 @@ def _load_prev_dk_state(
     dict[str, list[dict[str, object]]],
     dict[str, tuple[float, float, str, str]],
     dict[str, int],
+    dict[str, int],
 ]:
     prev_by_chain: dict[str, list[dict[str, object]]] = {"ok": [], "shell": [], "q8": []}
     prev_q8_coords: dict[str, tuple[float, float, str, str]] = {}
     prev_q8_misses: dict[str, int] = {}
+    prev_chain_fetched: dict[str, int] = {}
     if previous_dir is None or not prev_entry:
-        return prev_by_chain, prev_q8_coords, prev_q8_misses
+        return prev_by_chain, prev_q8_coords, prev_q8_misses, prev_chain_fetched
     filename = _safe_country_filename("dk", prev_entry.get("file"))
     path = previous_dir / filename
     if not path.is_file():
-        return prev_by_chain, prev_q8_coords, prev_q8_misses
+        return prev_by_chain, prev_q8_coords, prev_q8_misses, prev_chain_fetched
     try:
         prev_json = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
         if not isinstance(prev_json, dict):
-            return prev_by_chain, prev_q8_coords, prev_q8_misses
+            return prev_by_chain, prev_q8_coords, prev_q8_misses, prev_chain_fetched
         raw_stations = prev_json.get("stations")
         if isinstance(raw_stations, list):
             for st in raw_stations:
@@ -1295,9 +1302,57 @@ def _load_prev_dk_state(
             for sid, ts in raw_misses.items():
                 if isinstance(sid, str) and isinstance(ts, int) and not isinstance(ts, bool):
                     prev_q8_misses[sid] = ts
+        raw_fetched_at = prev_json.get("fetchedAt")
+        if isinstance(raw_fetched_at, int) and not isinstance(raw_fetched_at, bool):
+            prev_file_fetched_at: int | None = raw_fetched_at
+        elif isinstance(prev_entry.get("fetchedAt"), int) and not isinstance(prev_entry.get("fetchedAt"), bool):
+            prev_file_fetched_at = int(prev_entry["fetchedAt"])  # type: ignore[arg-type]
+        else:
+            prev_file_fetched_at = None
+        raw_chain_fetched = prev_json.get("chainFetchedAt")
+        for chain in ("ok", "shell", "q8"):
+            if (
+                isinstance(raw_chain_fetched, dict)
+                and isinstance(raw_chain_fetched.get(chain), int)
+                and not isinstance(raw_chain_fetched.get(chain), bool)
+            ):
+                prev_chain_fetched[chain] = int(raw_chain_fetched[chain])
+            elif prev_by_chain[chain] and prev_file_fetched_at is not None:
+                prev_chain_fetched[chain] = prev_file_fetched_at
     except Exception:
-        return {"ok": [], "shell": [], "q8": []}, {}, {}
-    return prev_by_chain, prev_q8_coords, prev_q8_misses
+        return {"ok": [], "shell": [], "q8": []}, {}, {}, {}
+    return prev_by_chain, prev_q8_coords, prev_q8_misses, prev_chain_fetched
+
+
+def _fallback_chain_stations(
+    prev_stations: list[dict[str, object]],
+    chain_fetched_at: int | None,
+) -> list[dict[str, object]]:
+    if chain_fetched_at is None:
+        return prev_stations
+    out: list[dict[str, object]] = []
+    for st in prev_stations:
+        prices_raw = st.get("prices")
+        if not isinstance(prices_raw, list):
+            out.append(st)
+            continue
+        new_prices: list[object] = []
+        changed = False
+        for p in prices_raw:
+            if isinstance(p, dict) and (not isinstance(p.get("at"), int) or isinstance(p.get("at"), bool)):
+                p_copy = dict(p)
+                p_copy["at"] = chain_fetched_at
+                new_prices.append(p_copy)
+                changed = True
+            else:
+                new_prices.append(p)
+        if changed:
+            st_copy = dict(st)
+            st_copy["prices"] = new_prices
+            out.append(st_copy)
+        else:
+            out.append(st)
+    return out
 
 
 def _is_known_q8_position(
@@ -1406,12 +1461,29 @@ def fetch_dk(
     fetched_at: int,
     previous_dir: Path | None = None,
     prev_entry: dict[str, object] | None = None,
+    stale_fallbacks: list[str] | None = None,
 ) -> dict[str, object]:
-    prev_by_chain, prev_q8_coords, prev_q8_misses = _load_prev_dk_state(previous_dir, prev_entry)
+    prev_by_chain, prev_q8_coords, prev_q8_misses, prev_chain_fetched = _load_prev_dk_state(previous_dir, prev_entry)
     stations: list[dict[str, object]] = []
     max_at = 0
     succeeded_chains = 0
     q8_misses = dict(prev_q8_misses)
+    chain_fetched_at: dict[str, int] = {}
+    local_stale: list[str] = []
+
+    def keep_chain_fallback(chain: str, err: Exception) -> None:
+        prev_stations = prev_by_chain[chain]
+        if prev_stations:
+            prev_ts = prev_chain_fetched.get(chain)
+            if prev_ts is not None:
+                chain_fetched_at[chain] = prev_ts
+                if fetched_at - prev_ts > MAX_STALE_FALLBACK_SECONDS:
+                    local_stale.append(f"dk:{chain}")
+            kept = _fallback_chain_stations(prev_stations, prev_ts)
+            print(f"warning: dk {chain}: fetch failed ({err}); kept {len(kept)} previous stations", file=sys.stderr)
+            stations.extend(kept)
+        else:
+            print(f"warning: dk {chain}: fetch failed ({err}); no previous stations", file=sys.stderr)
 
     # 1. OK
     try:
@@ -1424,13 +1496,10 @@ def fetch_dk(
         stations.extend(ok_stations)
         if ok_max_at > max_at:
             max_at = ok_max_at
+        chain_fetched_at["ok"] = fetched_at
         succeeded_chains += 1
     except Exception as err:
-        if prev_by_chain["ok"]:
-            print(f"warning: dk ok: fetch failed ({err}); kept {len(prev_by_chain['ok'])} previous stations", file=sys.stderr)
-            stations.extend(prev_by_chain["ok"])
-        else:
-            print(f"warning: dk ok: fetch failed ({err}); no previous stations", file=sys.stderr)
+        keep_chain_fallback("ok", err)
 
     # 2. Shell
     try:
@@ -1443,13 +1512,10 @@ def fetch_dk(
         stations.extend(shell_stations)
         if shell_max_at > max_at:
             max_at = shell_max_at
+        chain_fetched_at["shell"] = fetched_at
         succeeded_chains += 1
     except Exception as err:
-        if prev_by_chain["shell"]:
-            print(f"warning: dk shell: fetch failed ({err}); kept {len(prev_by_chain['shell'])} previous stations", file=sys.stderr)
-            stations.extend(prev_by_chain["shell"])
-        else:
-            print(f"warning: dk shell: fetch failed ({err}); no previous stations", file=sys.stderr)
+        keep_chain_fallback("shell", err)
 
     # 3. Q8 / F24
     try:
@@ -1529,16 +1595,16 @@ def fetch_dk(
         stations.extend(q8_stations)
         if q8_max_at > max_at:
             max_at = q8_max_at
+        chain_fetched_at["q8"] = fetched_at
         succeeded_chains += 1
     except Exception as err:
-        if prev_by_chain["q8"]:
-            print(f"warning: dk q8: fetch failed ({err}); kept {len(prev_by_chain['q8'])} previous stations", file=sys.stderr)
-            stations.extend(prev_by_chain["q8"])
-        else:
-            print(f"warning: dk q8: fetch failed ({err}); no previous stations", file=sys.stderr)
+        keep_chain_fallback("q8", err)
 
     if succeeded_chains == 0:
         raise RuntimeError("All Danish fuel chains failed")
+
+    if stale_fallbacks is not None:
+        stale_fallbacks.extend(local_stale)
 
     source_updated = max_at if max_at > 0 else fetched_at
     out: dict[str, object] = {
@@ -1546,6 +1612,7 @@ def fetch_dk(
         "currency": "DKK",
         "fetchedAt": fetched_at,
         "sourceUpdatedAt": source_updated,
+        "chainFetchedAt": chain_fetched_at,
         "stations": stations,
     }
     if q8_misses:
@@ -1627,10 +1694,14 @@ def build(
         prev_count = int(prev_entry.get("stationCount") or 0) if prev_entry else 0
         try:
             params = inspect.signature(fetcher).parameters
+            country_stale: list[str] = []
+            kwargs: dict[str, object] = {}
             if "previous_dir" in params and "prev_entry" in params:
-                data = fetcher(now_epoch, previous_dir=previous_dir, prev_entry=prev_entry)
-            else:
-                data = fetcher(now_epoch)
+                kwargs["previous_dir"] = previous_dir
+                kwargs["prev_entry"] = prev_entry
+            if "stale_fallbacks" in params:
+                kwargs["stale_fallbacks"] = country_stale
+            data = fetcher(now_epoch, **kwargs)
             stations = data.get("stations") or []
             if not stations:
                 raise ValueError(f"{cc} returned 0 stations")
@@ -1640,6 +1711,7 @@ def build(
                 )
             entry = write_country_gz(out_dir, cc, data)
             manifest_countries.append(entry)
+            stale_fallbacks.extend(country_stale)
             print(f"{cc}: {entry['stationCount']} stations -> {entry['sizeBytes']} B gz")
         except Exception as err:
             prev_file_name = _safe_country_filename(cc, prev_entry.get("file")) if prev_entry else f"{cc}.json.gz"
@@ -1655,6 +1727,11 @@ def build(
                 )
                 if now_epoch - prev_fetched > MAX_STALE_FALLBACK_SECONDS:
                     stale_fallbacks.append(cc)
+                elif cc == "dk":
+                    _, _, _, prev_chain_fetched = _load_prev_dk_state(previous_dir, prev_entry)
+                    for chain, ts in prev_chain_fetched.items():
+                        if now_epoch - ts > MAX_STALE_FALLBACK_SECONDS:
+                            stale_fallbacks.append(f"dk:{chain}")
             else:
                 print(f"warning: {cc}: fetch failed ({err}); no previous file", file=sys.stderr)
 

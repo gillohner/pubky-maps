@@ -1056,6 +1056,252 @@ class BuildFuelPricesTest(unittest.TestCase):
         finally:
             MOD.http_get = orig_get
 
+    def test_dk_single_chain_stale_4_days_backfills_time_publishes_all_and_recovers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run1_dir = root / "run1"
+            run2_dir = root / "run2"
+            run3_dir = root / "run3"
+            run4_dir = root / "run4"
+            stale1 = root / "stale1.txt"
+            stale2 = root / "stale2.txt"
+            stale3 = root / "stale3.txt"
+            stale4 = root / "stale4.txt"
+
+            t0 = 1_000_000
+            t1 = t0 + 86400
+            t4 = t0 + 4 * 86400
+            t4_recover = t4 + 7200
+
+            shell_up = True
+            shell_price = 14.19
+            ok_price = 13.49
+            q8_price = 14.29
+
+            orig_get = MOD.http_get
+            orig_si = MOD.FETCHERS["si"]
+
+            def fake_get(url, timeout=40, retries=3):
+                if "ok.dk" in url:
+                    return {}, json.dumps({
+                        "items": [{
+                            "facility_number": "1",
+                            "street": "Hovedgaden",
+                            "house_number": "1",
+                            "postal_code": "4000",
+                            "city": "Roskilde",
+                            "coordinates": {"latitude": 55.64, "longitude": 12.08},
+                            "last_updated_time": "2026-12-29T12:00:00+00:00",
+                            "prices": [{"product_name": "Blyfri 95", "price": ok_price}],
+                        }]
+                    }).encode("utf-8")
+                if "geoapp.me" in url:
+                    if not shell_up:
+                        raise RuntimeError("shell down")
+                    return {}, json.dumps([{
+                        "stationId": "D1",
+                        "coordinates": {"latitude": 55.65, "longitude": 12.09},
+                        "prices": [{"fuelType": "Autodiesel", "productName": "Diesel", "price": str(shell_price)}],
+                    }]).encode("utf-8")
+                if "q8.dk" in url:
+                    return {}, json.dumps({
+                        "data": {
+                            "stationsPrices": [{
+                                "stationId": "8001",
+                                "stationName": "Q8 Service",
+                                "address": "Hummeltoftevej 45 Virum 2830 Danmark",
+                                "products": [{"productName": "GoEasy Diesel", "price": q8_price, "unit": "L", "priceChangeDate": "2026-12-29T12:00:00Z"}],
+                            }]
+                        }
+                    }).encode("utf-8")
+                raise AssertionError(f"Unexpected GET {url}")
+
+            orig_post = MOD.http_post_json
+
+            def fake_post(url, body, timeout=25, retries=3):
+                if "GetAllStations" in url:
+                    return {"data": {"stations": [["101", 12.46311, 55.79504, "Q8", "Virum"]]}}
+                if "GetStationDetails" in url:
+                    return {"data": {"street": "Hummeltoftevej 45", "postalCode": "2830", "latitude": 55.79504, "longitude": 12.46311, "network": "Q8"}}
+                raise AssertionError(f"Unexpected POST {url}")
+
+            MOD.http_get = fake_get
+            MOD.http_post_json = fake_post
+            MOD.FETCHERS["si"] = lambda now: {
+                "country": "si",
+                "currency": "EUR",
+                "fetchedAt": now,
+                "sourceUpdatedAt": now,
+                "stations": [{"id": "1", "lat": 46.05, "lon": 14.5, "prices": [{"grade": "diesel", "price": 1.61, "at": now}]}],
+            }
+            try:
+                # Run 1: all 3 Danish chains succeed; Shell price has no own "at" timestamp.
+                m1 = MOD.build(["dk", "si"], run1_dir, None, now_epoch=t0, stale_file=stale1)
+                self.assertEqual("", stale1.read_text(encoding="utf-8").strip())
+                dk1_entry = next(c for c in m1["countries"] if c["country"] == "dk")
+                dk1_json = json.loads(gzip.decompress((run1_dir / dk1_entry["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t0, "shell": t0, "q8": t0}, dk1_json.get("chainFetchedAt"))
+
+                # Run 2 (+1d): Shell down, OK and Q8 updated. Still <= 3 days -> green, Shell price gets at=t0.
+                shell_up = False
+                ok_price = 13.59
+                q8_price = 14.39
+                m2 = MOD.build(["dk", "si"], run2_dir, run1_dir, now_epoch=t1, stale_file=stale2)
+                self.assertEqual("", stale2.read_text(encoding="utf-8").strip())
+                dk2_entry = next(c for c in m2["countries"] if c["country"] == "dk")
+                dk2_json = json.loads(gzip.decompress((run2_dir / dk2_entry["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t1, "shell": t0, "q8": t1}, dk2_json.get("chainFetchedAt"))
+                dk2_by_id = {s["id"]: s for s in dk2_json["stations"]}
+                self.assertEqual(t0, dk2_by_id["shell:D1"]["prices"][0].get("at"))
+
+                # Run 3 (+4d): Shell still down, OK and Q8 updated -> all countries published, Shell kept with at=t0, red with dk:shell.
+                ok_price = 13.69
+                q8_price = 14.49
+                m3 = MOD.build(["dk", "si"], run3_dir, run2_dir, now_epoch=t4, stale_file=stale3)
+                self.assertEqual({"dk", "si"}, {c["country"] for c in m3["countries"]})
+                self.assertTrue((run3_dir / "fuel-manifest.json").is_file())
+                si3_entry = next(c for c in m3["countries"] if c["country"] == "si")
+                self.assertEqual(t4, si3_entry["fetchedAt"])
+                dk3_entry = next(c for c in m3["countries"] if c["country"] == "dk")
+                self.assertEqual(t4, dk3_entry["fetchedAt"])
+                dk3_json = json.loads(gzip.decompress((run3_dir / dk3_entry["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t4, "shell": t0, "q8": t4}, dk3_json.get("chainFetchedAt"))
+                dk3_by_id = {s["id"]: s for s in dk3_json["stations"]}
+                self.assertEqual({"ok:1", "shell:D1", "q8:8001"}, set(dk3_by_id.keys()))
+                self.assertEqual(14.19, dk3_by_id["shell:D1"]["prices"][0]["price"])
+                self.assertEqual(t0, dk3_by_id["shell:D1"]["prices"][0].get("at"))
+                self.assertEqual(13.69, dk3_by_id["ok:1"]["prices"][0]["price"])
+                self.assertEqual(14.49, dk3_by_id["q8:8001"]["prices"][0]["price"])
+                self.assertEqual("dk:shell", stale3.read_text(encoding="utf-8").strip())
+
+                # Without --stale-file, build() raises with dk:shell.
+                with self.assertRaises(RuntimeError) as ctx:
+                    MOD.build(["dk", "si"], root / "run3_nostale", run2_dir, now_epoch=t4)
+                self.assertIn("dk:shell", str(ctx.exception))
+
+                # Run 4 (+4d + 2h): Shell recovers -> green again, fresh Shell price and chainFetchedAt.
+                shell_up = True
+                shell_price = 14.05
+                m4 = MOD.build(["dk", "si"], run4_dir, run3_dir, now_epoch=t4_recover, stale_file=stale4)
+                self.assertEqual("", stale4.read_text(encoding="utf-8").strip())
+                dk4_entry = next(c for c in m4["countries"] if c["country"] == "dk")
+                dk4_json = json.loads(gzip.decompress((run4_dir / dk4_entry["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t4_recover, "shell": t4_recover, "q8": t4_recover}, dk4_json.get("chainFetchedAt"))
+                dk4_by_id = {s["id"]: s for s in dk4_json["stations"]}
+                self.assertEqual(14.05, dk4_by_id["shell:D1"]["prices"][0]["price"])
+            finally:
+                MOD.http_get = orig_get
+                MOD.http_post_json = orig_post
+                MOD.FETCHERS["si"] = orig_si
+
+    def test_dk_older_file_without_chain_times_uses_file_fetched_at(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prev = root / "prev"
+            out_2d = root / "out_2d"
+            out_4d = root / "out_4d"
+            stale_2d = root / "stale_2d.txt"
+            stale_4d = root / "stale_4d.txt"
+            prev.mkdir()
+
+            t0 = 1_000_000
+            legacy_dk = {
+                "country": "dk",
+                "currency": "DKK",
+                "fetchedAt": t0,
+                "sourceUpdatedAt": t0,
+                "stations": [
+                    {"id": "ok:1", "lat": 55.64, "lon": 12.08, "brand": "OK", "prices": [{"grade": "petrol95", "price": 13.49}]},
+                    {"id": "shell:D1", "lat": 55.65, "lon": 12.09, "brand": "Shell", "prices": [{"grade": "diesel", "price": 14.19}]},
+                ],
+            }
+            dk_entry = MOD.write_country_gz(prev, "dk", legacy_dk)
+            (prev / "fuel-manifest.json").write_text(json.dumps({"version": 1, "builtAt": t0, "countries": [dk_entry]}))
+
+            orig_get = MOD.http_get
+
+            def fake_get(url, timeout=40, retries=3):
+                if "ok.dk" in url:
+                    return {}, json.dumps({
+                        "items": [{
+                            "facility_number": "1",
+                            "street": "Hovedgaden",
+                            "house_number": "1",
+                            "postal_code": "4000",
+                            "city": "Roskilde",
+                            "coordinates": {"latitude": 55.64, "longitude": 12.08},
+                            "prices": [{"product_name": "Blyfri 95", "price": 13.59}],
+                        }]
+                    }).encode("utf-8")
+                if "geoapp.me" in url:
+                    raise RuntimeError("shell down")
+                if "q8.dk" in url:
+                    return {}, b'{"data":{"stationsPrices":[]}}'
+                raise AssertionError(f"Unexpected GET {url}")
+
+            MOD.http_get = fake_get
+            try:
+                t2 = t0 + 2 * 86400
+                m2 = MOD.build(["dk"], out_2d, prev, now_epoch=t2, stale_file=stale_2d)
+                self.assertEqual("", stale_2d.read_text(encoding="utf-8").strip())
+                dk2_json = json.loads(gzip.decompress((out_2d / m2["countries"][0]["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t2, "shell": t0}, dk2_json.get("chainFetchedAt"))
+                shell2 = next(s for s in dk2_json["stations"] if s["id"] == "shell:D1")
+                self.assertEqual(t0, shell2["prices"][0].get("at"))
+
+                t4 = t0 + 4 * 86400
+                m4 = MOD.build(["dk"], out_4d, prev, now_epoch=t4, stale_file=stale_4d)
+                self.assertEqual("dk:shell", stale_4d.read_text(encoding="utf-8").strip())
+                dk4_json = json.loads(gzip.decompress((out_4d / m4["countries"][0]["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual({"ok": t4, "shell": t0}, dk4_json.get("chainFetchedAt"))
+                shell4 = next(s for s in dk4_json["stations"] if s["id"] == "shell:D1")
+                self.assertEqual(t0, shell4["prices"][0].get("at"))
+            finally:
+                MOD.http_get = orig_get
+
+    def test_dk_danish_house_letter_and_fr_uncompressed_over_20mb(self):
+        # "Vej 12" must NOT match "Vej 12 Ø Odense 5000", while "Vej 12 Århus 8000" matches.
+        self.assertFalse(MOD._dk_street_matches_addr("vej 12", "vej 12 ø odense 5000"))
+        self.assertTrue(MOD._dk_street_matches_addr("vej 12", "vej 12 århus 8000"))
+        self.assertTrue(MOD._dk_street_matches_addr("vej 12 ø", "vej 12 ø odense 5000"))
+
+        # Uncompressed >20 MB France payload succeeds through real _http_request / _read_limited.
+        fr_payload = json.dumps([
+            {"id": 1, "latitude": "4885660", "longitude": "235220", "gazole_prix": "1.89", "adresse": "X" * 5000}
+            for _ in range(4400)
+        ]).encode("utf-8")
+        self.assertGreater(len(fr_payload), 20 * 1024 * 1024)
+
+        class FakeResp:
+            headers = {}
+
+            def __init__(self, data: bytes):
+                self._bio = io.BytesIO(data)
+
+            def read(self, n: int = -1):
+                return self._bio.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        orig_urlopen = MOD.urllib.request.urlopen
+
+        def fake_urlopen(req, timeout=0):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if "exports/json" in url:
+                return FakeResp(fr_payload)
+            return FakeResp(b"{}")
+
+        MOD.urllib.request.urlopen = fake_urlopen
+        try:
+            fr_out = MOD.fetch_fr(1_000_000)
+            self.assertEqual(4400, len(fr_out["stations"]))
+        finally:
+            MOD.urllib.request.urlopen = orig_urlopen
+
 
 if __name__ == "__main__":
     unittest.main()
