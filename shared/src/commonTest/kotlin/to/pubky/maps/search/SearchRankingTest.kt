@@ -969,6 +969,178 @@ class SearchRankingTest {
             )
         assertEquals("Tram stop", offlineRows.single().place.category)
     }
+
+    @Test
+    fun overnightVehicleLengthAndPinakesTagRulesAndMergedPhotonAddressWorkEndToEnd() {
+        val bern =
+            SearchArea(
+                GeoPoint(46.948, 7.447),
+                zoom = 13.0,
+                halfDiagonalMeters = 3_000.0,
+                view = GeoBox(7.40, 46.92, 7.50, 46.97),
+            )
+        // 1. Photon car park matched by Overpass facts preserves Photon's street address.
+        val photonParkingOsm = OsmId(OsmType.Way, 701)
+        val photonParking =
+            PhotonPlace(
+                osm = photonParkingOsm,
+                name = "P+R Neufeld",
+                point = GeoPoint(46.960, 7.435),
+                osmKey = "amenity",
+                osmValue = "parking",
+                type = "house",
+                street = "Neubrückstrasse",
+                houseNumber = "190",
+                postcode = "3012",
+                city = "Bern",
+                state = null,
+                country = "Switzerland",
+                rank = 0,
+            )
+        val overpassParking =
+            OfflinePlace(
+                name = "P+R Neufeld",
+                osm = photonParkingOsm,
+                key = "amenity",
+                value = "parking",
+                category = "Parking",
+                point = GeoPoint(46.960, 7.435),
+                facts = mapOf("amenity" to "parking", "motorhome" to "yes", "fee" to "no"),
+            )
+        // 2. Pinakes cards found by text/type respect tagFacts even without an Overpass hit on that element.
+        val pinakesUnadmittedParking =
+            PinakesPlace(
+                uri = "https://pubky.example/p/parking-plain",
+                name = "Parkhaus Bahnhof",
+                point = GeoPoint(46.949, 7.439),
+                type = "ParkingFacility",
+                osm = OsmId(OsmType.Way, 702),
+                collections = 2,
+                rank = 0,
+                typePath = listOf("Thing", "Place", "CivicStructure", "ParkingFacility"),
+            )
+        val pinakesRefusedCamp =
+            PinakesPlace(
+                uri = "https://pubky.example/p/camp-refused",
+                name = "Tents Only Meadow",
+                point = GeoPoint(46.951, 7.450),
+                type = "Campground",
+                osm = OsmId(OsmType.Way, 703),
+                collections = 1,
+                rank = 1,
+                typePath = listOf("Thing", "Place", "LodgingBusiness", "Campground"),
+            )
+        val pinakesRvPark =
+            PinakesPlace(
+                uri = "https://pubky.example/p/rv-good",
+                name = "Wohnmobilstellplatz Aare",
+                point = GeoPoint(46.946, 7.449),
+                type = "RVPark",
+                osm = OsmId(OsmType.Way, 704),
+                collections = 3,
+                rank = 2,
+                typePath = listOf("Thing", "Place", "LodgingBusiness", "RVPark"),
+            )
+        // 3. Site shorter than 7.5 m vehicle is hidden; equal / unknown sites remain.
+        val shortSite =
+            OfflinePlace(
+                name = "Tiny Camper Spot",
+                osm = OsmId(OsmType.Node, 705),
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(46.947, 7.448),
+                facts = mapOf("tourism" to "caravan_site", "maxlength" to "6.0m"),
+            )
+        val fitSite =
+            OfflinePlace(
+                name = "Long Camper Site",
+                osm = OsmId(OsmType.Node, 706),
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(46.948, 7.446),
+                facts = mapOf("tourism" to "caravan_site", "maxlength" to "7.5"),
+            )
+        val meta =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = bern,
+                photon = listOf(photonParking),
+                pinakes = listOf(pinakesUnadmittedParking, pinakesRefusedCamp, pinakesRvPark),
+                category = OVERNIGHT_CATEGORY,
+                overpass = listOf(overpassParking, shortSite, fitSite),
+                keptFacts = mapOf(OsmId(OsmType.Way, 703) to mapOf("tourism" to "camp_site", "caravans" to "no")),
+                vehicleLengthMeters = 7.5,
+            )
+        val titles = meta.results.map { it.place.title }.toSet()
+        assertEquals(setOf("P+R Neufeld", "Wohnmobilstellplatz Aare", "Long Camper Site"), titles)
+        assertEquals(1, meta.hiddenTooShortCount)
+        assertEquals(setOf(OsmId(OsmType.Node, 705)), meta.hiddenTooShortOsmIds)
+        val parkedRow = meta.results.first { it.place.osm == photonParkingOsm }
+        assertTrue(parkedRow.place.address?.contains("Neubrückstrasse") == true, parkedRow.place.address)
+        assertEquals(PlaceKind.Parking, parkedRow.kind)
+        assertEquals(PlaceKind.CaravanSite, meta.results.first { it.place.osm == OsmId(OsmType.Node, 706) }.kind)
+
+        // Active #tag chip filter also keeps overnight tag rules and vehicle length hiding.
+        val taggedMeta =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = bern,
+                photon = listOf(photonParking),
+                pinakes = listOf(pinakesUnadmittedParking, pinakesRefusedCamp, pinakesRvPark),
+                filters = SearchFilters(tags = listOf("quiet")),
+                category = OVERNIGHT_CATEGORY,
+                overpass = listOf(overpassParking, shortSite, fitSite),
+                keptFacts = mapOf(OsmId(OsmType.Way, 703) to mapOf("tourism" to "camp_site", "caravans" to "no")),
+                vehicleLengthMeters = 7.5,
+            )
+        assertEquals(
+            setOf("P+R Neufeld", "Wohnmobilstellplatz Aare", "Long Camper Site"),
+            taggedMeta.results.map { it.place.title }.toSet(),
+        )
+        assertEquals(1, taggedMeta.hiddenTooShortCount)
+
+        // Fresher Overpass facts win over stale offline pack facts when merging for Photon admission.
+        val staleCampOsm = OsmId(OsmType.Way, 707)
+        val mergedWins =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = bern,
+                photon =
+                    listOf(
+                        photonPlace(707, "Overpass Updated Camp", 46.9485, 7.4465, rank = 0, key = "tourism", value = "camp_site")
+                            .copy(osm = staleCampOsm),
+                    ),
+                pinakes = emptyList(),
+                offline =
+                    listOf(
+                        OfflinePlace(
+                            "Overpass Updated Camp",
+                            staleCampOsm,
+                            "tourism",
+                            "camp_site",
+                            "Campsite",
+                            GeoPoint(46.9485, 7.4465),
+                            facts = mapOf("tourism" to "camp_site", "caravans" to "no"),
+                        ),
+                    ),
+                category = OVERNIGHT_CATEGORY,
+                overpass =
+                    listOf(
+                        OfflinePlace(
+                            "Overpass Updated Camp",
+                            staleCampOsm,
+                            "tourism",
+                            "camp_site",
+                            "Campsite",
+                            GeoPoint(46.9485, 7.4465),
+                            facts = mapOf("tourism" to "camp_site", "caravans" to "yes"),
+                        ),
+                    ),
+            )
+        assertEquals(listOf("Overpass Updated Camp"), mergedWins.results.map { it.place.title })
+    }
 }
 
 internal fun photonPlace(

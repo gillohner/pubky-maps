@@ -30,6 +30,15 @@ enum class PlaceKind {
 
     /** A petrol station. */
     Fuel,
+
+    /** A caravan or motorhome site. */
+    CaravanSite,
+
+    /** A campsite. */
+    CampSite,
+
+    /** A car park. */
+    Parking,
     Transit,
     Culture,
     Education,
@@ -98,6 +107,9 @@ internal fun placeKindOf(
         key == "shop" && value in FOOD_SHOPS -> PlaceKind.Food
         key == "shop" && value == "supermarket" -> PlaceKind.Supermarket
         key == "tourism" && value in HOTEL_TOURISM -> PlaceKind.Hotel
+        key == "tourism" && value == "caravan_site" -> PlaceKind.CaravanSite
+        key == "tourism" && value == "camp_site" -> PlaceKind.CampSite
+        key == "amenity" && value == "parking" -> PlaceKind.Parking
         key == "amenity" && value == "pharmacy" -> PlaceKind.Pharmacy
         key == "amenity" && value == "fuel" -> PlaceKind.Fuel
         key == "amenity" && value in CULTURE_AMENITIES -> PlaceKind.Culture
@@ -137,6 +149,19 @@ internal fun placeKindOf(typePath: List<String>): PlaceKind =
 
         "GroceryStore" in typePath -> {
             PlaceKind.Supermarket
+        }
+
+        // Before LodgingBusiness, their ancestor in Pinakes' type path.
+        "RVPark" in typePath -> {
+            PlaceKind.CaravanSite
+        }
+
+        "Campground" in typePath -> {
+            PlaceKind.CampSite
+        }
+
+        "ParkingFacility" in typePath -> {
+            PlaceKind.Parking
         }
 
         "LodgingBusiness" in typePath -> {
@@ -209,6 +234,18 @@ internal fun overturePlaceKindOf(category: String?): PlaceKind {
             PlaceKind.Hotel
         }
 
+        raw == "rv_park" || raw == "caravan_site" -> {
+            PlaceKind.CaravanSite
+        }
+
+        raw == "campground" || raw == "camp_site" -> {
+            PlaceKind.CampSite
+        }
+
+        raw in setOf("parking", "parking_lot", "parking_garage", "parking_area") -> {
+            PlaceKind.Parking
+        }
+
         raw == "pharmacy" -> {
             PlaceKind.Pharmacy
         }
@@ -255,6 +292,9 @@ internal fun PlaceKind.alongRouteFallbackLabel(): String =
         PlaceKind.Hotel -> "Hotel"
         PlaceKind.Pharmacy -> "Pharmacy"
         PlaceKind.Fuel -> "Petrol station"
+        PlaceKind.CaravanSite -> "Caravan site"
+        PlaceKind.CampSite -> "Campsite"
+        PlaceKind.Parking -> "Parking"
         PlaceKind.Transit -> "Transit stop"
         PlaceKind.Culture -> "Place of interest"
         PlaceKind.Education -> "School"

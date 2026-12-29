@@ -350,7 +350,9 @@ planning fades out under them; when it ends they slide out again and route plann
 - Tap **Search** over the guidance bar to add a stop along the remaining route. It opens on eight
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
   **Groceries**, **Overnight**: motorhome sites, campsites and car parks that allow motorhomes to
-  park, as [Search](search.md) lists them) without opening the keyboard first, plus a borderless
+  park, as [Search](search.md) lists and filters them, with each place's icon, a first line of
+  price or `"Free"` plus power, water and dump icons where known, and hiding sites shorter than
+  your length in **Settings → My vehicle**) without opening the keyboard first, plus a borderless
   search bar with voice input where supported.
 - Picking a tile or submitting a search switches the results to a low bottom sheet in the guidance
   bar's place (about three rows tall, with **Back** to return to the tiles, or back to the list
@@ -361,7 +363,7 @@ planning fades out under them; when it ends they slide out again and route plann
 - Each row stays to two lines: name (falling back to brand, operator, or category when unnamed) and
   single active fuel price when known, above `On route · <distance>` / `+N min · <distance>` and
   `Closed` or `Open 24 hours` only when it matters (plus live availability and `Old` for Dutch
-  **Charging** stops), with no category word, full fuels list, payment cards, address, dividers,
+  **Charging** stops; **Overnight** rows also keep their price/amenity line), with no category word, full fuels list, payment cards, address, dividers,
   or search field. Stations behind the current position are excluded (as soon as your position is known), and stations on the opposite
   carriageway of a motorway (`>= 30 s` detour) are not marked `On route`.
 - Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km) using Overpass,

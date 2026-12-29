@@ -124,6 +124,16 @@ class CategoryPinsTest {
             listOf(8932932431, 8932932430, 72),
             categoryUnmarkedIds(emptyList(), selected = null, emptyList(), saved = listOf(cafe, bar, point)),
         )
+        assertEquals(
+            listOf(8932932431, 8932932430, 72),
+            categoryUnmarkedIds(
+                emptyList(),
+                selected = null,
+                emptyList(),
+                saved = emptyList(),
+                hiddenOsmIds = setOf(OsmId(OsmType.Node, 893293243), OsmId(OsmType.Way, 7)),
+            ),
+        )
     }
 
     @Test

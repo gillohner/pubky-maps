@@ -6,6 +6,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.CAMPING_FILLED_GLYPH
+import to.pubky.maps.ui.CAMPING_GLYPH
+import to.pubky.maps.ui.LOCAL_PARKING_GLYPH
+import to.pubky.maps.ui.RV_HOOKUP_GLYPH
 
 /**
  * The glyph of each kind of place for rows and the search page's tiles: Material Symbols Rounded
@@ -69,6 +73,12 @@ private val KIND_GLYPHS: Map<PlaceKind, String> =
             "q0 42-29 71t-71 29q-42 0-71-29t-29-71v-200h-60v260q0 17-11.5 28.5T520-120H200q-17 0-28.5-11.5T160-160Z" +
             "m80-400h240v-200H240v200Zm480 0q17 0 28.5-11.5T760-600q0-17-11.5-28.5T720-640q-17 0-28.5 11.5T680-600" +
             "q0 17 11.5 28.5T720-560ZM240-200h240v-280H240v280Zm240 0H240h240Z",
+        // rv_hookup
+        PlaceKind.CaravanSite to RV_HOOKUP_GLYPH,
+        // camping
+        PlaceKind.CampSite to CAMPING_GLYPH,
+        // local_parking
+        PlaceKind.Parking to LOCAL_PARKING_GLYPH,
         // train
         PlaceKind.Transit to
             "M160-340v-380q0-53 27.5-84.5t72.5-48q45-16.5 102.5-22T480-880q66 0 124.5 5.5t102 22" +
@@ -191,6 +201,12 @@ private val KIND_GLYPHS_FILLED: Map<PlaceKind, String> =
             "q0 42-29 71t-71 29q-42 0-71-29t-29-71v-200h-60v260q0 17-11.5 28.5T520-120H200q-17 0-28.5-11.5T160-160Z" +
             "m80-400h240v-200H240v200Zm480 0q17 0 28.5-11.5T760-600q0-17-11.5-28.5T720-640q-17 0-28.5 11.5T680-600" +
             "q0 17 11.5 28.5T720-560Z",
+        // rv_hookup
+        PlaceKind.CaravanSite to RV_HOOKUP_GLYPH,
+        // camping
+        PlaceKind.CampSite to CAMPING_FILLED_GLYPH,
+        // local_parking
+        PlaceKind.Parking to LOCAL_PARKING_GLYPH,
         // train
         PlaceKind.Transit to
             "M160-340v-380q0-53 27.5-84.5t72.5-48q45-16.5 102.5-22T480-880q66 0 124.5 5.5t102 22" +

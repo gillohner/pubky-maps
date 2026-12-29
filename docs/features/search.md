@@ -78,12 +78,15 @@ With an empty field the page shows, in this order:
 - The list starts with a result. The places on screen come first, with no title; what you may have
   meant further away follows under "Elsewhere", which keeps at least five rows when there are that
   many. A list wholly on screen, or wholly elsewhere (the map goes to those), has no title.
-- A row is the icon of the place's kind in a 40 dp tonal circle, its name, one line of facts
+- A row is the icon of the place's kind in a 40 dp tonal circle (with dedicated icons for
+  caravan/motorhome sites, campsites and car parks), its name, for overnight/camping/motorhome
+  places an optional first line showing the price (or `"Free"` / `"Paid"`) followed by small
+  power hookup, fresh water and dump station icons where known, then one line of facts
   ("Café · 790 m · Open · Closes 18:00": its kind, how far it is from you in the active
   [Distance](settings-and-servers.md#map) unit, and whether it is open), optional EV charging or
   fuel facts ("2× CCS 300 kW · Fastned · Paid · Contactless", **"Plug not known"**, or "Diesel,
   Petrol 95, LPG, AdBlue"),
-  and its address. A place people referenced on Pubky has a small teal mark at the row's end, the
+  and its address (repeating price, power, fresh water or dump labels is omitted when shown above). A place people referenced on Pubky has a small teal mark at the row's end, the
   badge such a place has on the map; TalkBack says "On Pubky". A name and an address take up to two
   lines each, so at Android's largest font a row still names the place and its town.
 - The facts line says whether a place is open, and when that changes, when its OpenStreetMap element
@@ -107,7 +110,7 @@ With an empty field the page shows, in this order:
   | Photon does not answer | "Search is not answering: no addresses or streets", or with your offline maps "Search is not answering: places from your offline maps" |
   | Pinakes does not answer | "Pubky places are not answering" |
   | Live charger status does not answer (in Netherlands EV charging search) | "Live charger status is not answering" |
-  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", in offline maps that lack the required tag (such as `LPG`) "Your offline maps don't say who sells LPG" (or "Your offline maps don't hold those details"), for a kind of place "Nothing to list for “cafe”: the map marks any in view" |
+  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", in offline maps that lack the required tag (such as `LPG`) "Your offline maps don't say who sells LPG" (or "Your offline maps don't hold those details"), when every site is shorter than **My vehicle** "1 place here is shorter than your vehicle" / "N places here are shorter than your vehicle", for a kind of place "Nothing to list for “cafe”: the map marks any in view" |
   | A search for events | Pinakes not answering: "Events are not answering. Check the server lists in Settings.", without a connection "Events need a connection. Check your connection.", in Offline mode "Events need a connection: Offline mode is on"; none found: "No upcoming events nearby", in **This area** "No upcoming events in this area" |
   | A `#tag` search | Pinakes not answering: "Pubky tags are not answering. Check the server lists in Settings.", without a connection "Pubky tags need a connection. Check your connection.", in Offline mode "Pubky tags need a connection: Offline mode is on"; none found: "No results for “…”" or "Nothing in this area matches “…”" |
 
@@ -267,8 +270,13 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   campsites (except `access=private|no`, `motorhome=no`, `caravans=no` or `caravan=no`; a campsite
   that says nothing stays in), and car parks that allow motorhomes to park (`motorhome=yes` or
   `designated`, except `access=private|no|customers`, `overnight=no` or `camping=no`; a car park
-  that says nothing about motorhomes is left out from every source, and offline a region or area
-  lists a car park only when its kept details carry that tag). The map marks only the motorhome
+  that says nothing about motorhomes is left out from every source including Pinakes and active
+  `#tag` filters, and offline a region or area
+  lists a car park only when its kept details carry that tag). List rows and search pins draw
+  each place's own kind icon (motorhome site, campsite or parking), show price or `"Free"` and
+  small power, water and dump icons on the first line where known, and hide overnight/camping
+  sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**
+  (sites with no or unparseable `maxlength` stay in). The map marks only the motorhome
   sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the
   campsites and car parks too, with the same motorhome details as other motorhome results.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,

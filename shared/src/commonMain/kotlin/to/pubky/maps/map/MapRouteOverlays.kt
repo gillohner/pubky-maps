@@ -544,8 +544,14 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             val category = searchPins?.categoryOnMap
             if (poiBase != null && category != null) {
                 val pinned =
-                    remember(searchPins.results, searchPins.selected, pubkyPois, pins.savedPins) {
-                        categoryUnmarkedIds(searchPins.results, searchPins.selected, pubkyPois.highlights, pins.savedPins)
+                    remember(searchPins.results, searchPins.selected, searchPins.hiddenTooShortOsmIds, pubkyPois, pins.savedPins) {
+                        categoryUnmarkedIds(
+                            searchPins.results,
+                            searchPins.selected,
+                            pubkyPois.highlights,
+                            pins.savedPins,
+                            searchPins.hiddenTooShortOsmIds,
+                        )
                     }
                 CategoryPins(poiBase, category, pinned, onSelect = pickSearchResult)
             }

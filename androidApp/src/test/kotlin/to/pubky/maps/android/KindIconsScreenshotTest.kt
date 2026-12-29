@@ -58,8 +58,8 @@ class KindIconsScreenshotTest {
                 Modifier
                     .fillMaxSize()
                     .background(placeholderMapColor(isAppDark))
-                    .padding(horizontal = 16.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

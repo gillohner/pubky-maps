@@ -164,6 +164,10 @@ data class SearchState(
     val tagFacets: List<PinakesTagFacet> = emptyList(),
     /** How many Pinakes items were returned before [SearchRanking.MAX_RESULTS] capped the list. */
     val pinakesItemCount: Int = 0,
+    /** Sites hidden in this search because their `maxlength` is shorter than the user's vehicle. */
+    val hiddenTooShortCount: Int = 0,
+    /** OSM elements hidden by the vehicle length filter so base-map marks do not re-add them. */
+    val hiddenTooShortOsmIds: Set<OsmId> = emptySet(),
 ) {
     /**
      * Which places the results list: the user's pick ([scope]), but a search for a kind of place
@@ -438,6 +442,7 @@ class SearchController(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val onFuelMatch: (stationsExamined: Int) -> Unit = {},
     private val onChargerMatch: (stationsExamined: Int) -> Unit = {},
+    private val vehicleLengthMeters: () -> Double? = { null },
 ) {
     private val _state = MutableStateFlow(SearchState())
     val state: StateFlow<SearchState> = _state.asStateFlow()
@@ -501,6 +506,8 @@ class SearchController(
                 filters = SearchFilters(),
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
+                hiddenTooShortCount = 0,
+                hiddenTooShortOsmIds = emptySet(),
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
             )
@@ -577,6 +584,8 @@ class SearchController(
                 filters = SearchFilters(),
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
+                hiddenTooShortCount = 0,
+                hiddenTooShortOsmIds = emptySet(),
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
             )
@@ -734,7 +743,8 @@ class SearchController(
         } else {
             markedRows(emptyList(), now.marked + drawn, area, now.results)
         }
-        val rows = rowsFor(s, places)
+        val visiblePlaces = places.filter { it.place.osm == null || it.place.osm !in s.hiddenTooShortOsmIds }
+        val rows = rowsFor(s, visiblePlaces)
         // Drawn again with nothing new (the map is idle after every frame): no look-up, no change.
         if (rows.map { it.place.uri } == s.marked.map { it.place.uri }) {
             marksListedFor = area
@@ -753,12 +763,17 @@ class SearchController(
         }
         val listedBefore = s.marked.map { it.place.uri }.toSet()
         val kept = keptDetails(rows.filter { it.place.uri !in listedBefore }.map { it.place.osm })
-        val found = places.map { it.withFacts(kept.facts, kept.hours, kept.askedPlugs) }
+        val found = visiblePlaces.map { it.withFacts(kept.facts, kept.hours, kept.askedPlugs) }
         var listed = false
         _state.update { now ->
             // Another search, or its results changed meanwhile: these rows are of the state now.
             listed = now.takesMarksFor(query) && now.markedArea == area
-            if (listed) now.copy(marked = rowsFor(now, found), marksRead = true) else now
+            if (listed) {
+                val filteredFound = found.filter { it.place.osm == null || it.place.osm !in now.hiddenTooShortOsmIds }
+                now.copy(marked = rowsFor(now, filteredFound), marksRead = true)
+            } else {
+                now
+            }
         }
         if (listed) marksListedFor = area
     }
@@ -787,6 +802,8 @@ class SearchController(
                 fittedQuery = text,
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
+                hiddenTooShortCount = 0,
+                hiddenTooShortOsmIds = emptySet(),
             )
         }
         startSearch(searchText, area, wait = false)
@@ -854,6 +871,19 @@ class SearchController(
         updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = false)
     }
 
+    /** Re-ranks active results when Settings -> My vehicle changes. */
+    fun onVehicleChanged() {
+        val current = state.value
+        if (shown == null || current.mode == SearchMode.Idle) return
+        updateLocalView(
+            nextScope = current.scope,
+            nextFilters = current.filters,
+            pickedScope = false,
+            nextShowUnknown = current.showUnknownChargers,
+            preserveFitted = true,
+        )
+    }
+
     /** Reveals charging stations omitted by the active charger filter for lacking plug or kW data. */
     fun showUnknownChargers() {
         val current = state.value
@@ -866,6 +896,7 @@ class SearchController(
         nextFilters: SearchFilters,
         pickedScope: Boolean,
         nextShowUnknown: Boolean,
+        preserveFitted: Boolean = false,
     ) {
         var listed: Shown? = null
         _state.update { s ->
@@ -896,6 +927,8 @@ class SearchController(
                             r.unknownHasMissingPlugPower,
                             r.availableFuelGrades,
                             r.activeFuelGrade,
+                            r.hiddenTooShortCount,
+                            r.hiddenTooShortOsmIds,
                         )
                     } else {
                         rankedFor(
@@ -921,14 +954,22 @@ class SearchController(
                 val next =
                     candidate.copy(
                         results = again.results,
+                        marked = candidate.marked.filter { it.place.osm == null || it.place.osm !in ranked.hiddenTooShortOsmIds },
                         elsewhereLeftOut = ranked.elsewhereLeftOut,
                         farLeftOut = ranked.farLeftOut,
                         unknownChargerCount = ranked.unknownChargerCount,
                         unknownHasMissingPlugPower = ranked.unknownHasMissingPlugPower,
                         availableFuelGrades = ranked.availableFuelGrades,
                         activeFuelGrade = ranked.activeFuelGrade,
+                        hiddenTooShortCount = ranked.hiddenTooShortCount,
+                        hiddenTooShortOsmIds = ranked.hiddenTooShortOsmIds,
                         // Only results on the map: a tap while typing moved nothing, and Search then still fits them.
-                        fittedQuery = text?.takeIf { s.mode == SearchMode.Results && settledOrHasPoint } ?: s.fittedQuery,
+                        fittedQuery =
+                            if (preserveFitted) {
+                                s.fittedQuery
+                            } else {
+                                text?.takeIf { s.mode == SearchMode.Results && settledOrHasPoint } ?: s.fittedQuery
+                            },
                         // Also for a tap while typing: these answers list the scope tapped, not This area by default.
                         scopePickedFor = if (pickedScope) s.resultsQuery.trim() else s.scopePickedFor,
                     )
@@ -979,6 +1020,8 @@ class SearchController(
                 filters = next,
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
+                hiddenTooShortCount = 0,
+                hiddenTooShortOsmIds = emptySet(),
                 fittedQuery = if (current.mode == SearchMode.Results) text else it.fittedQuery,
                 marked = if (next.pinakesOnly) emptyList() else it.marked,
                 markedArea = if (next.pinakesOnly) null else it.markedArea,
@@ -1184,6 +1227,8 @@ class SearchController(
                 mode = if (base.mode == SearchMode.Selected) SearchMode.Results else base.mode,
                 unknownChargerCount = restored.unknownChargerCount,
                 unknownHasMissingPlugPower = restored.unknownHasMissingPlugPower,
+                hiddenTooShortCount = restored.hiddenTooShortCount,
+                hiddenTooShortOsmIds = restored.hiddenTooShortOsmIds,
                 tagFacets = activeFacets(snapshot.shown.answers, base.listedScope),
                 pinakesItemCount = activePinakesCount(snapshot.shown.answers, base.listedScope),
             )
@@ -1296,6 +1341,8 @@ class SearchController(
             activeFuelGrade = null,
             tagFacets = emptyList(),
             pinakesItemCount = 0,
+            hiddenTooShortCount = 0,
+            hiddenTooShortOsmIds = emptySet(),
         )
 
     private fun showOnly(
@@ -1370,6 +1417,7 @@ class SearchController(
             precomputedFuel = resolvedFuel,
             chargerIndex = a.chargerIndex,
             precomputedCharger = resolvedCharger,
+            vehicleLengthMeters = vehicleLengthMeters(),
         )
     }
 
@@ -1381,6 +1429,8 @@ class SearchController(
         val unknownHasMissingPlugPower: Boolean = false,
         val availableFuelGrades: List<FuelGrade> = emptyList(),
         val activeFuelGrade: FuelGrade? = null,
+        val hiddenTooShortCount: Int = 0,
+        val hiddenTooShortOsmIds: Set<OsmId> = emptySet(),
     )
 
     private data class FuelPrecomputeKey(
@@ -1512,6 +1562,8 @@ class SearchController(
                 res.unknownHasMissingPlugPower,
                 res.availableFuelGrades,
                 res.activeFuelGrade,
+                res.hiddenTooShortCount,
+                res.hiddenTooShortOsmIds,
             )
         }
         val both = ranked(text, area, a, SearchScope.AreaFirst, s.filters, category, s.showUnknownChargers, fuelMatch, chargerMatch)
@@ -1527,6 +1579,8 @@ class SearchController(
                 both.unknownHasMissingPlugPower,
                 both.availableFuelGrades,
                 both.activeFuelGrade,
+                maxOf(inArea.hiddenTooShortCount, both.hiddenTooShortCount),
+                inArea.hiddenTooShortOsmIds + both.hiddenTooShortOsmIds,
             )
         }
         return RankedFor(
@@ -1537,6 +1591,8 @@ class SearchController(
             inArea.unknownHasMissingPlugPower,
             inArea.availableFuelGrades,
             inArea.activeFuelGrade,
+            inArea.hiddenTooShortCount,
+            inArea.hiddenTooShortOsmIds,
         )
     }
 
@@ -1553,10 +1609,16 @@ class SearchController(
         val current = state.value
         val query = current.query
         val filters = current.filters
-        // Events, Pubky `#tag` searches and active tag/event filter chips ask Pinakes alone.
+        // Events, Pubky `#tag` searches and active tag/event filter chips ask Pinakes alone,
+        // while keeping any category extracted from the non-tag query words for rule/length filtering.
+        val tagSearch = parseTagSearch(text)
         val pinakesOnly = current.asksPinakesOnly(text)
-        val category = if (pinakesOnly) null else searchCategoryIfLoaded(text, languagesFor(area))
-        val isChargingCategory = category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
+        val eventsOnlyQuery =
+            isEventSearch(text) || tagSearch?.eventsOnly == true || filters.type == SearchTypeFilter.Events
+        val categoryText = tagSearch?.text ?: if (tagSearch == null) text else ""
+        val category = if (eventsOnlyQuery) null else searchCategoryIfLoaded(categoryText, languagesFor(area))
+        val askCategorySources = !pinakesOnly && category != null
+        val isChargingCategory = askCategorySources && category.tags.any { it.key == "amenity" && it.value == "charging_station" }
         val nextFilters =
             when {
                 isChargingCategory && !plugFilterTouched && filters.chargerPlug == null -> {
@@ -1571,15 +1633,15 @@ class SearchController(
                     filters
                 }
             }
-        if (category != null) search.resetOverpassErrors()
+        if (askCategorySources) search.resetOverpassErrors()
         val viewState = if (area.viewToAsk != null) SourceState.Loading else SourceState.Idle
         val photonAnswers =
             SourceAnswers<PhotonPlace>(
                 nearState = if (pinakesOnly) SourceState.Idle else SourceState.Loading,
                 inViewState = if (pinakesOnly) SourceState.Idle else viewState,
             )
-        val overpassState = if (category != null) SourceState.Loading else SourceState.Idle
-        val offlineState = if (category != null && offline != null) SourceState.Loading else SourceState.Idle
+        val overpassState = if (askCategorySources) SourceState.Loading else SourceState.Idle
+        val offlineState = if (askCategorySources && offline != null) SourceState.Loading else SourceState.Idle
         val answers =
             MutableStateFlow(
                 Answers(
@@ -1623,8 +1685,8 @@ class SearchController(
         var lastPreFuel: SearchRanking.PrecomputedFuelMatches? = null
         var lastChargerKey: ChargerPrecomputeKey? = null
         var lastPreCharger: SearchRanking.PrecomputedChargerMatches? = null
-        val isFuelSearch = category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true
-        val isChargingSearch = category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
+        val isFuelSearch = !pinakesOnly && category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true
+        val isChargingSearch = !pinakesOnly && category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
 
         suspend fun publish(a: Answers) {
             publishMutex.withLock {
@@ -1708,19 +1770,20 @@ class SearchController(
                 _state.update {
                     if (!it.stillFor(query)) return@update it
                     // The marks of another text's search are no places of this one.
-                    val marked = if (!it.filters.pinakesOnly && it.resultsQuery.trim() == query.trim()) it.marked else emptyList()
+                    val baseMarked = if (!it.filters.pinakesOnly && it.resultsQuery.trim() == query.trim()) it.marked else emptyList()
                     val ranked =
                         if (it.filters == snapshotState.filters &&
                             it.scope == snapshotState.scope &&
                             it.showUnknownChargers == snapshotState.showUnknownChargers &&
                             it.fittedElsewhere == snapshotState.fittedElsewhere &&
                             it.scopePickedFor == snapshotState.scopePickedFor &&
-                            marked == snapshotMarked
+                            baseMarked == snapshotMarked
                         ) {
                             preRanked
                         } else {
-                            rankedFor(it, query, text, area, a, marked, category, preFuel, preCharger)
+                            rankedFor(it, query, text, area, a, baseMarked, category, preFuel, preCharger)
                         }
+                    val marked = baseMarked.filter { row -> row.place.osm == null || row.place.osm !in ranked.hiddenTooShortOsmIds }
                     // Keep the existing List reference when equal so StateFlow coalescing never desyncs shown.results.
                     val stableResults = if (ranked.results == it.results) it.results else ranked.results
                     val now = Shown(text, area, a, stableResults, category, preFuel, preCharger)
@@ -1736,6 +1799,8 @@ class SearchController(
                             unknownHasMissingPlugPower = ranked.unknownHasMissingPlugPower,
                             availableFuelGrades = ranked.availableFuelGrades,
                             activeFuelGrade = ranked.activeFuelGrade,
+                            hiddenTooShortCount = ranked.hiddenTooShortCount,
+                            hiddenTooShortOsmIds = ranked.hiddenTooShortOsmIds,
                             chargerStatusFailed = a.chargerStatusFailed,
                             resultsCategory = category,
                             resultsCategoryQuery = query,
@@ -1774,7 +1839,16 @@ class SearchController(
                 }
             }
         }
-        searchBoth(text, area, nextFilters, category, answers, ::publish, askPhoton = !pinakesOnly)
+        searchBoth(
+            text,
+            area,
+            nextFilters,
+            category,
+            answers,
+            ::publish,
+            askPhoton = !pinakesOnly,
+            askCategorySources = askCategorySources,
+        )
     }
 
     /**
@@ -1858,6 +1932,7 @@ class SearchController(
         answers: MutableStateFlow<Answers>,
         publish: suspend (Answers) -> Unit,
         askPhoton: Boolean,
+        askCategorySources: Boolean,
     ) {
         val view = area.viewToAsk
         val isFuelSearch = category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true
@@ -1890,7 +1965,8 @@ class SearchController(
                     }
                 }
             }
-            val isChargingCategory = category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
+            val isChargingCategory =
+                askCategorySources && category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
             if (isChargingCategory && chargerStatus != null) {
                 launch {
                     val res = chargerStatus.loadIndexForArea(area)
@@ -1900,7 +1976,7 @@ class SearchController(
                 }
             }
             val offlineCategoryJob =
-                if (category != null && offline != null) {
+                if (askCategorySources && category != null && offline != null) {
                     launch {
                         val places = searchOfflineCategory(category, area)
                         if (places != null) {
@@ -1987,7 +2063,7 @@ class SearchController(
                     }
                 }
             }
-            if (category != null) {
+            if (askCategorySources && category != null) {
                 launch {
                     val answer = search.overpassCategory(category, area)
                     val places = answer.valueOrEmpty()

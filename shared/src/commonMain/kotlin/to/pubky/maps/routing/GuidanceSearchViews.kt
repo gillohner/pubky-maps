@@ -63,6 +63,7 @@ import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.OvernightSummaryLine
 import to.pubky.maps.search.alongRouteDetourLabel
 import to.pubky.maps.search.alongRouteFuelEntry
 import to.pubky.maps.search.alongRouteImportantOpeningText
@@ -252,7 +253,23 @@ internal fun AlongRouteResultsSheet(
 
                 state.results.isEmpty() -> {
                     Text(
-                        if (state.unreachable) "Can't reach search right now" else "Nothing found along your route",
+                        when {
+                            state.unreachable -> {
+                                "Can't reach search right now"
+                            }
+
+                            state.hiddenTooShortCount > 0 -> {
+                                if (state.hiddenTooShortCount == 1) {
+                                    "1 place along your route is shorter than your vehicle"
+                                } else {
+                                    "${state.hiddenTooShortCount} places along your route are shorter than your vehicle"
+                                }
+                            }
+
+                            else -> {
+                                "Nothing found along your route"
+                            }
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = Space.xs, vertical = Space.sm),
@@ -560,6 +577,15 @@ private fun AlongRouteResultRow(
         remember(item.result.openingHours, now, place.point) {
             alongRouteImportantOpeningText(item.result.openingHours, now, place.point)
         }
+    val overnightSummary =
+        remember(
+            item.result.isOvernightPlace,
+            item.result.isChargingStation,
+            item.result.isFuelStation,
+            item.result.osmDetails,
+        ) {
+            item.result.overnightSummary()
+        }
     val chargerStatus = item.result.chargerStatus
     val nowMillis = now?.now?.toEpochMilliseconds()
     val statusOld = chargerStatus != null && nowMillis != null && chargerStatus.isOld(nowMillis)
@@ -632,6 +658,9 @@ private fun AlongRouteResultRow(
                         }
                     }
                 }
+            if (overnightSummary != null) {
+                OvernightSummaryLine(overnightSummary)
+            }
             Text(
                 secondaryLine,
                 style = MaterialTheme.typography.bodySmall,

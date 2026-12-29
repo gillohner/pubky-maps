@@ -343,14 +343,6 @@ internal fun extraDetailKeysFor(category: SearchCategory): List<String> {
     }.distinct()
 }
 
-private val MOTORHOME_SEARCH_TAGS: Set<Pair<String, String>> =
-    setOf(
-        "tourism" to "caravan_site",
-        "tourism" to "camp_site",
-        "amenity" to "sanitary_dump_station",
-        "amenity" to "water_point",
-    )
-
 private val MOTORHOME_DETAIL_KEYS: List<String> =
     listOf(
         "motorhome",

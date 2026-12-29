@@ -96,6 +96,7 @@ fun androidSearchServices(
             preferredFuel = { (settings.value ?: AppSettings()).vehicle.fuelKey() },
             fuelPrices = fuelPrices,
             chargerStatus = chargerStatus,
+            vehicleLengthMeters = { (settings.value ?: AppSettings()).vehicle.lengthMeters },
         )
     // The start search's page covers the map and says itself when search is offline; closing it would
     // also mark search recovered in [health] while the map's own search still fails.
@@ -114,6 +115,7 @@ fun androidSearchServices(
                 phoneLanguages,
                 fuelPrices = fuelPrices,
                 chargerStatus = chargerStatus,
+                vehicleLengthMeters = { (settings.value ?: AppSettings()).vehicle.lengthMeters },
             ),
         geocodeStop = { query, area ->
             val top = (search.photon(query, area) as? SourceAnswer.Answered)?.value?.firstOrNull()

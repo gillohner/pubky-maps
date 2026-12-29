@@ -438,6 +438,9 @@ class DirectionsController(
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
 
+    private val vehicleLengthFlow = MutableStateFlow<Double?>(null)
+    internal val vehicleLengthMeters: StateFlow<Double?> = vehicleLengthFlow.asStateFlow()
+
     init {
         health?.whenTriedAgain(ServicePart.Routing) { retryMissing() }
     }
@@ -1867,6 +1870,7 @@ class DirectionsController(
 
     /** Re-asks an open non-guiding Car route when [next] changes its vehicle limits or road avoid options. */
     fun onVehicleChanged(next: VehicleProfile) {
+        vehicleLengthFlow.value = next.lengthMeters
         val current = state.value ?: return
         if (current.guiding || current.mode != TravelMode.Car || current.origin == null) return
         val expected = next.sanitized().takeIf { it.hasRoutingOptions }

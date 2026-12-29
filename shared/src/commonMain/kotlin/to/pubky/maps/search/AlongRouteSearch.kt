@@ -176,6 +176,7 @@ data class AlongRouteState(
     val selectedUri: String? = null,
     val searchId: Int = 0,
     val unreachable: Boolean = false,
+    val hiddenTooShortCount: Int = 0,
     val sortByCheapest: Boolean = false,
     val availableFuelGrades: List<FuelGrade> = emptyList(),
     val activeFuelGrade: FuelGrade? = null,
@@ -202,6 +203,7 @@ class AlongRouteSearch(
     val fuelPrices: FuelPriceLookup? = null,
     val chargerStatus: ChargerStatusLookup? = null,
     val io: CoroutineDispatcher = Dispatchers.IO,
+    val vehicleLengthMeters: () -> Double? = { null },
 )
 
 /**
@@ -220,6 +222,8 @@ class AlongRouteController(
     private var job: Job? = null
     private var detourJob: Job? = null
     private var allCorridorHits: List<AlongRoutePlace> = emptyList()
+    private var allUnfilteredHits: List<AlongRoutePlace> = emptyList()
+    private var activeCategory: SearchCategory? = null
     private var nextSearchId = 0
 
     fun open() {
@@ -228,6 +232,8 @@ class AlongRouteController(
         detourJob?.cancel()
         detourJob = null
         allCorridorHits = emptyList()
+        allUnfilteredHits = emptyList()
+        activeCategory = null
         _state.value = AlongRouteState(open = true)
     }
 
@@ -237,6 +243,8 @@ class AlongRouteController(
         detourJob?.cancel()
         detourJob = null
         allCorridorHits = emptyList()
+        allUnfilteredHits = emptyList()
+        activeCategory = null
         _state.value = AlongRouteState()
     }
 
@@ -246,6 +254,8 @@ class AlongRouteController(
         detourJob?.cancel()
         detourJob = null
         allCorridorHits = emptyList()
+        allUnfilteredHits = emptyList()
+        activeCategory = null
         _state.value = AlongRouteState(open = true)
     }
 
@@ -257,6 +267,30 @@ class AlongRouteController(
         if (resolved != current.selectedUri) {
             _state.value = current.copy(selectedUri = resolved)
         }
+    }
+
+    /** Re-evaluates active corridor results against the updated My vehicle length setting. */
+    fun onVehicleChanged() {
+        val current = _state.value
+        val category = activeCategory
+        if (!current.open || current.loading || category == null || allUnfilteredHits.isEmpty()) return
+        val vehicleLength = sources.vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
+        val (tooShort, fitting) =
+            if (vehicleLength != null && category.hidesTooShortForVehicle()) {
+                allUnfilteredHits.partition { it.result.tooShortForVehicle(vehicleLength) }
+            } else {
+                emptyList<AlongRoutePlace>() to allUnfilteredHits
+            }
+        allCorridorHits = fitting
+        val reordered = orderCorridorResults(fitting, current.sortByCheapest, current.activeFuelGrade).take(MAX_ALONG_RESULTS)
+        val keptSelection = current.selectedUri?.takeIf { target -> reordered.any { it.result.place.uri == target } }
+        _state.value =
+            current.copy(
+                results = reordered,
+                selectedUri = keptSelection,
+                hiddenTooShortCount = tooShort.size,
+            )
+        if (job?.isActive != true) refreshMissingDetours(reordered)
     }
 
     /** Toggles sorting along-route fuel results by cheapest price for the active fuel grade. */
@@ -312,6 +346,11 @@ class AlongRouteController(
                 if (detourByUri.isEmpty()) return@launch
                 val cur = _state.value
                 if (!cur.open || cur.searchId != activeSearchId || allCorridorHits.isEmpty()) return@launch
+                allUnfilteredHits =
+                    allUnfilteredHits.map { item ->
+                        val sec = detourByUri[item.result.place.uri]
+                        if (sec != null) item.copy(detourSeconds = sec) else item
+                    }
                 allCorridorHits =
                     allCorridorHits.map { item ->
                         val sec = detourByUri[item.result.place.uri]
@@ -462,15 +501,32 @@ class AlongRouteController(
                 val pinakes = fetched.pinakes.pinakesItemsOrEmpty()
                 val offlineAll = fetched.overpass.valueOrEmpty() + fetched.offline.orEmpty()
                 val kept = sources.hours.readDetails(photon.map { it.osm } + pinakes.map { it.osm } + offlineAll.map { it.osm })
-                // "Overnight" leaves out the car parks that do not say motorhomes may park there.
-                val mergedOffline = if (category == null) offlineAll else offlineAll.admittedBy(category, kept.facts)
+                val mergedFactsByOsm = mergeFactsByOsm(kept.facts, offlineAll)
+                // "Overnight" leaves out the car parks that do not say motorhomes may park there,
+                // as well as refused campsites and Pinakes/Photon elements lacking required facts.
+                val mergedOffline = if (category == null) offlineAll else offlineAll.admittedBy(category, mergedFactsByOsm)
+                val mergedPhoton = if (category == null) photon else photon.photonAdmittedBy(category, mergedFactsByOsm)
+                val mergedPinakes = if (category == null) pinakes else pinakes.pinakesAdmittedBy(category, mergedFactsByOsm)
                 val merged =
                     SearchRanking.merge(
-                        photon = photon,
-                        pinakes = pinakes,
+                        photon = mergedPhoton,
+                        pinakes = mergedPinakes,
                         offline = mergedOffline,
                     )
                 val withFacts = merged.map { it.withFacts(kept.facts, kept.hours, kept.askedPlugs) }
+                val requiredFiltered =
+                    if (category == null || category.requiredFacts.isEmpty()) {
+                        withFacts
+                    } else {
+                        withFacts.filter { row ->
+                            row.place.facts.matchesRequiredFacts(category.requiredFacts) ||
+                                (
+                                    row.place.osm
+                                        ?.let(mergedFactsByOsm::get)
+                                        ?.matchesRequiredFacts(category.requiredFacts) == true
+                                )
+                        }
+                    }
                 val hasCharging =
                     tile == AlongRouteTile.Charging ||
                         category?.tags?.any { it.key == "amenity" && it.value == "charging_station" } == true
@@ -484,18 +540,18 @@ class AlongRouteController(
                     if (chargerIndex != null) {
                         withContext(sources.io) {
                             attachChargerStatus(
-                                rows = withFacts,
+                                rows = requiredFiltered,
                                 index = chargerIndex,
                                 viewBox = null,
                                 appendUnmatched = false,
                             )
                         }
                     } else {
-                        withFacts
+                        requiredFiltered
                     }
                 val fuelAnswer = fuelTask?.await()
                 val fuelCountries = fuelAnswer?.countries.orEmpty()
-                val (availableGrades, activeGrade, corridorHits) =
+                val (availableGrades, activeGrade, unfilteredHits) =
                     if (fuelCountries.isNotEmpty()) {
                         withContext(sources.io) {
                             val withFuel = attachCorridorFuelPrices(withLiveStatus, fuelCountries, ahead)
@@ -523,12 +579,21 @@ class AlongRouteController(
                             }
                         Triple(emptyList(), null, hits)
                     }
+                activeCategory = category
+                allUnfilteredHits = unfilteredHits
+                val vehicleLength = sources.vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
+                val (tooShortHits, corridorHits) =
+                    if (vehicleLength != null && category?.hidesTooShortForVehicle() == true) {
+                        unfilteredHits.partition { it.result.tooShortForVehicle(vehicleLength) }
+                    } else {
+                        emptyList<AlongRoutePlace>() to unfilteredHits
+                    }
                 allCorridorHits = corridorHits
                 val queriedOnline = listOfNotNull(fetched.photon, fetched.pinakes, fetched.overpass)
                 val allOnlineDown = queriedOnline.isNotEmpty() && queriedOnline.all { it is SourceAnswer.Unreachable }
                 val keepCheapest = preservedCheapest && availableGrades.isNotEmpty()
                 val initialTop = orderCorridorResults(corridorHits, keepCheapest, activeGrade).take(MAX_ALONG_RESULTS)
-                val needsDetours = initialTop.take(MAX_DETOUR_CANDIDATES)
+                val needsDetours = initialTop.take(MAX_DETOUR_CANDIDATES).filter { it.result.place.point != null }
                 _state.value =
                     AlongRouteState(
                         open = true,
@@ -539,7 +604,8 @@ class AlongRouteController(
                         results = initialTop,
                         selectedUri = null,
                         searchId = searchId,
-                        unreachable = initialTop.isEmpty() && allOnlineDown && fetched.offline.isNullOrEmpty(),
+                        unreachable = unfilteredHits.isEmpty() && allOnlineDown && fetched.offline.isNullOrEmpty(),
+                        hiddenTooShortCount = tooShortHits.size,
                         sortByCheapest = keepCheapest,
                         availableFuelGrades = availableGrades,
                         activeFuelGrade = activeGrade,
@@ -559,6 +625,11 @@ class AlongRouteController(
                         .mapIndexedNotNull { index, place ->
                             extraSeconds.getOrNull(index)?.let { place.result.place.uri to it }
                         }.toMap()
+                allUnfilteredHits =
+                    allUnfilteredHits.map { place ->
+                        val sec = detourByUri[place.result.place.uri]
+                        if (sec != null) place.copy(detourSeconds = sec) else place
+                    }
                 allCorridorHits =
                     allCorridorHits.map { place ->
                         val sec = detourByUri[place.result.place.uri]

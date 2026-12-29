@@ -13,6 +13,10 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.OvernightRowSummary
+import to.pubky.maps.place.maxLengthText
+import to.pubky.maps.place.overnightRowSummary
+import to.pubky.maps.place.parseMaxLengthMeters
 import to.pubky.maps.place.placeDetailsSummaryText
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -380,6 +384,84 @@ class MotorhomeDetailsAndSearchTest {
             assertEquals(listOf("Petrol Only"), fuelRes.map { it.name })
             assertEquals(listOf("Autogas Only"), lpgRes.map { it.name })
         }
+
+    @Test
+    fun parsesMaxLengthInMetersAndImperialAndBuildsOvernightSummaryWithoutRepeatingDetails() {
+        assertEquals(8.5, parseMaxLengthMeters(mapOf("maxlength" to "8.5m"))!!, 1e-6)
+        assertEquals(8.5, parseMaxLengthMeters(mapOf("maxlength" to "8,5 metres"))!!, 1e-6)
+        assertEquals(19.812, parseMaxLengthMeters(mapOf("maxlength" to "65'"))!!, 1e-3)
+        assertEquals(8.0772, parseMaxLengthMeters(mapOf("maxlength" to "26'6\""))!!, 1e-3)
+        assertEquals(7.62, parseMaxLengthMeters(mapOf("maxlength" to "25 ft"))!!, 1e-3)
+        assertEquals(9.0, parseMaxLengthMeters(mapOf("maxlength" to "6.5;9.0"))!!, 1e-6)
+        assertNull(parseMaxLengthMeters(mapOf("maxlength" to "0")))
+        assertNull(parseMaxLengthMeters(mapOf("maxlength" to "none")))
+        assertNull(parseMaxLengthMeters(mapOf("maxlength" to "-5 ft")))
+        assertEquals("Max length 8.5 m", maxLengthText(mapOf("maxlength" to "8,5m")))
+        assertNull(maxLengthText(mapOf("maxlength" to "0 ft")))
+        assertNull(maxLengthText(mapOf("maxlength" to "-5 ft")))
+
+        val paidSite =
+            OsmDetails.from(
+                mapOf(
+                    "tourism" to "caravan_site",
+                    "motorhome" to "yes",
+                    "fee" to "yes",
+                    "charge" to "15 EUR",
+                    "power_supply" to "cee_blue;16a",
+                    "water_point" to "yes",
+                    "sanitary_dump_station" to "yes",
+                    "maxlength" to "8.5m",
+                    "seasonal" to "Apr-Oct",
+                ),
+            )
+        assertEquals(
+            OvernightRowSummary(priceText = "15 EUR", hasPower = true, hasWater = true, hasDump = true),
+            overnightRowSummary(isOvernightPlace = true, isChargingStation = false, isFuelStation = false, osm = paidSite),
+        )
+        val compactSummary =
+            placeDetailsSummaryText(
+                title = "Stellplatz",
+                isChargingStation = false,
+                isFuelStation = false,
+                isMotorhomePlace = true,
+                osm = paidSite,
+                includeOvernightAmenities = false,
+            )
+        assertEquals("Motorhomes allowed · Max length 8.5 m · Season: Apr-Oct", compactSummary)
+
+        val freeNoDump =
+            OsmDetails.from(
+                mapOf(
+                    "tourism" to "caravan_site",
+                    "fee" to "no",
+                    "power_supply" to "no",
+                    "water_point" to "yes",
+                    "drinking_water" to "no",
+                    "sanitary_dump_station" to "no",
+                ),
+            )
+        assertEquals(
+            OvernightRowSummary(priceText = "Free", hasPower = false, hasWater = true, hasDump = false),
+            overnightRowSummary(isOvernightPlace = true, isChargingStation = false, isFuelStation = false, osm = freeNoDump),
+        )
+        val negativeKept =
+            placeDetailsSummaryText(
+                title = "Free Aire",
+                isChargingStation = false,
+                isFuelStation = false,
+                isMotorhomePlace = true,
+                osm = freeNoDump,
+                includeOvernightAmenities = false,
+            )
+        assertTrue("No power" in negativeKept.orEmpty(), negativeKept)
+        assertTrue("Fresh water (not drinking)" in negativeKept.orEmpty(), negativeKept)
+        assertTrue("No dump station" in negativeKept.orEmpty(), negativeKept)
+        assertFalse("Free" in negativeKept.orEmpty(), negativeKept)
+
+        // Unknown overnight tags omit the summary bar entirely.
+        val bareSite = OsmDetails.from(mapOf("tourism" to "camp_site", "seasonal" to "Apr-Oct"))
+        assertNull(overnightRowSummary(isOvernightPlace = true, isChargingStation = false, isFuelStation = false, osm = bareSite))
+    }
 
     private companion object {
         @Suppress("MaxLineLength")

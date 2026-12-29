@@ -16,12 +16,15 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.OsmChargerCandidate
 import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.OvernightRowSummary
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.geoUri
 import to.pubky.maps.place.isAddressOrBuildingPlace
 import to.pubky.maps.place.isBareHouseNumber
 import to.pubky.maps.place.matchChargers
+import to.pubky.maps.place.overnightRowSummary
+import to.pubky.maps.place.parseMaxLengthMeters
 import to.pubky.maps.place.resolveAddressPlaceName
 import to.pubky.maps.place.stopCategoryLabel
 import kotlin.math.min
@@ -124,7 +127,32 @@ data class SearchResult(
         get() =
             to.pubky.maps.place
                 .isMotorhomePlace(category = place.category, facts = place.facts)
+
+    /** True when search rows treat this result as an overnight/camping/motorhome site. */
+    internal val isOvernightPlace: Boolean
+        get() = isMotorhomePlace || kind == PlaceKind.CaravanSite || kind == PlaceKind.CampSite
+
+    /** First-line price and utility icon summary for overnight/camping/motorhome rows. */
+    internal fun overnightSummary(): OvernightRowSummary? =
+        overnightRowSummary(
+            isOvernightPlace = isOvernightPlace,
+            isChargingStation = isChargingStation,
+            isFuelStation = isFuelStation,
+            osm = osmDetails,
+        )
+
+    /** Parsed OSM `maxlength` in metres, or null when absent or unparseable. */
+    internal fun maxLengthMeters(): Double? = osmDetails?.maxLengthMeters ?: parseMaxLengthMeters(place.facts)
+
+    /** True when this place states a `maxlength` shorter than the user's [vehicleLengthMeters]. */
+    internal fun tooShortForVehicle(vehicleLengthMeters: Double?): Boolean =
+        vehicleLengthMeters != null &&
+            vehicleLengthMeters.isFinite() &&
+            vehicleLengthMeters > 0.0 &&
+            (maxLengthMeters()?.let { it + VEHICLE_LENGTH_EPSILON_METERS < vehicleLengthMeters } == true)
 }
+
+private const val VEHICLE_LENGTH_EPSILON_METERS = 1e-6
 
 /**
  * Merges Photon's and Pinakes' answers (and the offline maps' places, asked when Photon cannot be
@@ -198,6 +226,8 @@ object SearchRanking {
         val matchingCount: Int = results.size,
         val availableFuelGrades: List<FuelGrade> = emptyList(),
         val activeFuelGrade: FuelGrade? = null,
+        val hiddenTooShortCount: Int = 0,
+        val hiddenTooShortOsmIds: Set<OsmId> = emptySet(),
     )
 
     fun rank(
@@ -217,6 +247,7 @@ object SearchRanking {
         preferredFuel: String? = null,
         fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
         chargerIndex: ChargerStatusIndex? = null,
+        vehicleLengthMeters: Double? = null,
     ): List<SearchResult> =
         rankWithMeta(
             query,
@@ -235,6 +266,7 @@ object SearchRanking {
             preferredFuel,
             fuelCountries,
             chargerIndex = chargerIndex,
+            vehicleLengthMeters = vehicleLengthMeters,
         ).results
 
     internal fun rankWithMeta(
@@ -256,6 +288,7 @@ object SearchRanking {
         precomputedFuel: PrecomputedFuelMatches? = null,
         chargerIndex: ChargerStatusIndex? = null,
         precomputedCharger: PrecomputedChargerMatches? = null,
+        vehicleLengthMeters: Double? = null,
     ): RankedResults {
         val tagSearch = parseTagSearch(query)
         val isCategorySearch =
@@ -271,6 +304,12 @@ object SearchRanking {
                 ?.toSet()
                 .orEmpty()
         val combinedOffline = if (overpass.isEmpty()) offline else overpass + offline
+        val mergedFactsByOsm = mergeFactsByOsm(keptFacts, combinedOffline)
+        val filterByLength =
+            vehicleLengthMeters != null &&
+                vehicleLengthMeters.isFinite() &&
+                vehicleLengthMeters > 0.0 &&
+                category?.hidesTooShortForVehicle() == true
         val ranked =
             when {
                 isEventSearch(query) || tagSearch?.eventsOnly == true || filters.type == SearchTypeFilter.Events -> {
@@ -285,30 +324,70 @@ object SearchRanking {
                     val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
                     // Events tagged on Pubky keep their own row and never merge into their venue's OSM element.
                     val cards = byType.map { if (it.event != null) it.copy(osm = null) else it }.distinctBy { it.uri }
-                    merge(photon, cards, combinedOffline)
-                        .map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) }
-                        .map { it.copy(score = score(q, area, it)) }
-                        .sortedWith(
-                            compareBy<SearchResult> { it.place.source == PlaceSource.Overture }
-                                .thenByDescending { it.score }
-                                .thenBy { it.place.title },
-                        ).withoutRepeatedStops()
+                    val admittedPhoton = category?.let { photon.photonAdmittedBy(it, mergedFactsByOsm) } ?: photon
+                    val admittedCards = category?.let { cards.pinakesAdmittedBy(it, mergedFactsByOsm) } ?: cards
+                    val admittedOffline = category?.let { combinedOffline.admittedBy(it, mergedFactsByOsm) } ?: combinedOffline
+                    val mergedTagged =
+                        merge(admittedPhoton, admittedCards, admittedOffline)
+                            .map { it.withFacts(keptFacts, keptHours, keptAskedPlugs) }
+                            .let { rows ->
+                                if (category == null || category.requiredFacts.isEmpty()) {
+                                    rows
+                                } else {
+                                    rows.filter { row ->
+                                        row.place.facts.matchesRequiredFacts(category.requiredFacts) ||
+                                            (
+                                                row.place.osm
+                                                    ?.let(
+                                                        mergedFactsByOsm::get,
+                                                    )?.matchesRequiredFacts(category.requiredFacts) == true
+                                            )
+                                    }
+                                }
+                            }.map { it.copy(score = score(q, area, it)) }
+                            .sortedWith(
+                                compareBy<SearchResult> { it.place.source == PlaceSource.Overture }
+                                    .thenByDescending { it.score }
+                                    .thenBy { it.place.title },
+                            ).withoutRepeatedStops()
+                    if (!filterByLength) {
+                        mergedTagged
+                    } else {
+                        val withView =
+                            area.view?.let { v -> mergedTagged.map { row -> row.copy(inView = row.place.point?.let(v::contains) == true) } }
+                                ?: mergedTagged
+                        val (tooShortRows, fittingRows) = withView.partition { it.tooShortForVehicle(vehicleLengthMeters) }
+                        val shown = selectByScope(fittingRows, area.view, scope, MAX_RESULTS)
+                        val hiddenCount =
+                            if (scope == SearchScope.ThisArea && area.view != null) {
+                                tooShortRows.count { it.inView == true }
+                            } else {
+                                tooShortRows.size
+                            }
+                        return RankedResults(
+                            results = shown,
+                            hiddenTooShortCount = hiddenCount,
+                            hiddenTooShortOsmIds = tooShortRows.mapNotNull { it.place.osm }.toSet(),
+                        )
+                    }
                 }
 
                 isCategorySearch -> {
                     val q = normalizeForMatch(query)
                     val requiredFacts = category.requiredFacts
-                    val byType = if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes
+                    val byType =
+                        (if (filters.type == SearchTypeFilter.Places) pinakes.filter { it.event == null } else pinakes)
+                            .pinakesAdmittedBy(category, mergedFactsByOsm)
                     // A kind of place whose tags have rules ("Overnight": car parks only where motorhomes may
                     // park and not refused; open campsites) leaves out the places those rules refuse.
-                    val catPhoton = photon.photonAdmittedBy(category, keptFacts)
-                    val catOffline = combinedOffline.admittedBy(category, keptFacts)
+                    val catPhoton = photon.photonAdmittedBy(category, mergedFactsByOsm)
+                    val catOffline = combinedOffline.admittedBy(category, mergedFactsByOsm)
                     val photonCategoryOsm =
                         catPhoton
                             .filter { p ->
                                 p.osm != null && p.osmKey != null && p.osmValue != null &&
                                     (p.osmKey to p.osmValue) in categoryTagPairs &&
-                                    (requiredFacts.isEmpty() || keptFacts[p.osm]?.matchesRequiredFacts(requiredFacts) == true)
+                                    (requiredFacts.isEmpty() || mergedFactsByOsm[p.osm]?.matchesRequiredFacts(requiredFacts) == true)
                             }.mapNotNull { it.osm }
                             .toSet()
                     val photonCategoryPoints =
@@ -440,21 +519,51 @@ object SearchRanking {
                                             isExactSettlement(row)
                                     }
                                 }
-                            val matchingAll = if (filters.hasChargerFilter) withFactsFilter.applyChargerFilter(filters) else withFactsFilter
-                            val unknownAll =
-                                if (filters.hasChargerFilter) {
-                                    withFactsFilter.filter { it.isMissingChargerData(filters) }
+                            val nearbyNameRadius = maxOf(NEARBY_CATEGORY_METERS, area.halfDiagonalMeters * 2.0)
+                            val nearbyCategoryRadius = maxOf(MAX_CATEGORY_RADIUS_METERS, area.halfDiagonalMeters * 2.0)
+                            val fallbackRadius = maxOf(MAX_LOCAL_REGION_METERS, nearbyCategoryRadius)
+                            val tooShortRows =
+                                if (filterByLength) {
+                                    withFactsFilter.filter { row ->
+                                        !(matchesByUri[row.place.uri] != true && isExactSettlement(row)) &&
+                                            row.tooShortForVehicle(vehicleLengthMeters)
+                                    }
                                 } else {
                                     emptyList()
                                 }
-                            val nearbyNameRadius = maxOf(NEARBY_CATEGORY_METERS, area.halfDiagonalMeters * 2.0)
-                            val nearbyCategoryRadius = maxOf(MAX_CATEGORY_RADIUS_METERS, area.halfDiagonalMeters * 2.0)
+                            val tooShortOsmIds = tooShortRows.mapNotNull { it.place.osm }.toSet()
+                            val hiddenTooShortCount =
+                                if (tooShortRows.isEmpty()) {
+                                    0
+                                } else if (scope == SearchScope.ThisArea && view != null) {
+                                    tooShortRows.count { it.inView == true }
+                                } else if (scope == SearchScope.Everywhere) {
+                                    tooShortRows.size
+                                } else {
+                                    tooShortRows.count { row ->
+                                        row.inView == true ||
+                                            (row.place.point?.let { distanceMeters(area.centre, it) <= fallbackRadius } == true)
+                                    }
+                                }
+                            val lengthAdmitted =
+                                if (tooShortRows.isEmpty()) {
+                                    withFactsFilter
+                                } else {
+                                    val tooShortUris = tooShortRows.mapTo(HashSet()) { it.place.uri }
+                                    withFactsFilter.filterNot { it.place.uri in tooShortUris }
+                                }
+                            val matchingAll = if (filters.hasChargerFilter) lengthAdmitted.applyChargerFilter(filters) else lengthAdmitted
+                            val unknownAll =
+                                if (filters.hasChargerFilter) {
+                                    lengthAdmitted.filter { it.isMissingChargerData(filters) }
+                                } else {
+                                    emptyList()
+                                }
                             val hasNearMatch =
                                 matchingAll.any { row ->
                                     row.inView == true ||
                                         (row.place.point?.let { distanceMeters(area.centre, it) <= nearbyCategoryRadius } == true)
                                 }
-                            val fallbackRadius = maxOf(MAX_LOCAL_REGION_METERS, nearbyCategoryRadius)
                             var farLeftOut = false
                             val keptMatching =
                                 if (scope == SearchScope.Everywhere) {
@@ -482,6 +591,8 @@ object SearchRanking {
                                     farLeftOut = farLeftOut,
                                     availableFuelGrades = availableGrades,
                                     activeFuelGrade = activeGrade,
+                                    hiddenTooShortCount = hiddenTooShortCount,
+                                    hiddenTooShortOsmIds = tooShortOsmIds,
                                 )
                             }
                             val keptUnknown =
@@ -505,6 +616,8 @@ object SearchRanking {
                                     matchingCount = shownMatching.size,
                                     availableFuelGrades = availableGrades,
                                     activeFuelGrade = activeGrade,
+                                    hiddenTooShortCount = hiddenTooShortCount,
+                                    hiddenTooShortOsmIds = tooShortOsmIds,
                                 )
                             } else {
                                 RankedResults(
@@ -515,6 +628,8 @@ object SearchRanking {
                                     matchingCount = shownMatching.size,
                                     availableFuelGrades = availableGrades,
                                     activeFuelGrade = activeGrade,
+                                    hiddenTooShortCount = hiddenTooShortCount,
+                                    hiddenTooShortOsmIds = tooShortOsmIds,
                                 )
                             }
                         }
@@ -860,6 +975,7 @@ object SearchRanking {
                                 facts = mergedFacts,
                                 askedPlugs = base.place.askedPlugs || extra.askedPlugs,
                             ),
+                        kind = if (base.kind == PlaceKind.Other) placeKindOf(extra.key, extra.value, extra.photonType) else base.kind,
                         openingHours = base.openingHours ?: extra.openingHours ?: details?.openingHours,
                         osmDetails = details,
                         fromMapData = !extra.fromOverpass,
@@ -1551,6 +1667,7 @@ internal fun SearchResult.matchesChargerFilter(filters: SearchFilters): Boolean 
 internal fun SearchResult.rowDetailsSummary(
     includeMissingPlug: Boolean,
     includeFuels: Boolean = true,
+    includeOvernightAmenities: Boolean = true,
 ): String? {
     val status = chargerStatus
     val baseOsm = osmDetails
@@ -1575,6 +1692,7 @@ internal fun SearchResult.rowDetailsSummary(
         effectiveOsm,
         includeMissingPlug && status == null,
         includeFuels = includeFuels,
+        includeOvernightAmenities = includeOvernightAmenities,
     )
 }
 
@@ -1610,6 +1728,73 @@ private fun List<SearchResult>.applyChargerFilter(filters: SearchFilters): List<
     } else {
         filter { it.matchesChargerFilter(filters) }
     }
+
+/** Combines persisted [keptFacts] with facts already carried by [offline] elements (such as Overpass answers). */
+internal fun mergeFactsByOsm(
+    keptFacts: Map<OsmId, Map<String, String>>,
+    offline: List<OfflinePlace>,
+): Map<OsmId, Map<String, String>> {
+    val offlineFacts =
+        buildMap<OsmId, Map<String, String>>(offline.size) {
+            for (place in offline) {
+                val osm = place.osm ?: continue
+                if (place.facts.isEmpty()) continue
+                val prev = get(osm)
+                put(osm, if (prev == null) place.facts else place.facts + prev)
+            }
+        }
+    if (offlineFacts.isEmpty()) return keptFacts
+    return buildMap(keptFacts.size + offlineFacts.size) {
+        putAll(keptFacts)
+        for ((osm, facts) in offlineFacts) {
+            val prev = get(osm)
+            put(osm, if (prev == null) facts else prev + facts)
+        }
+    }
+}
+
+/** The Pinakes cards [category]'s tag rules and required facts admit. */
+internal fun List<PinakesPlace>.pinakesAdmittedBy(
+    category: SearchCategory,
+    keptFacts: Map<OsmId, Map<String, String>>,
+): List<PinakesPlace> {
+    if (category.tagFacts.isEmpty() && category.requiredFacts.isEmpty()) return this
+    val tagPairs = category.tags.map { it.key to it.value }.toSet()
+    return filter { card ->
+        val facts = card.osm?.let(keptFacts::get).orEmpty()
+        val osmTag = pinakesOsmTag(card, facts)
+        if (!category.admits(osmTag?.first, osmTag?.second, facts)) return@filter false
+        if (category.requiredFacts.isEmpty()) {
+            true
+        } else {
+            osmTag != null && (osmTag.first to osmTag.second) in tagPairs && facts.matchesRequiredFacts(category.requiredFacts)
+        }
+    }
+}
+
+private fun pinakesOsmTag(
+    card: PinakesPlace,
+    facts: Map<String, String>,
+): Pair<String, String>? {
+    facts["tourism"]
+        ?.trim()
+        ?.lowercase()
+        ?.ifEmpty { null }
+        ?.let { return "tourism" to it }
+    facts["amenity"]
+        ?.trim()
+        ?.lowercase()
+        ?.ifEmpty { null }
+        ?.let { return "amenity" to it }
+    val path = card.typePath.ifEmpty { listOfNotNull(card.type) }
+    return when {
+        "RVPark" in path -> "tourism" to "caravan_site"
+        "Campground" in path -> "tourism" to "camp_site"
+        "ParkingFacility" in path -> "amenity" to "parking"
+        "GasStation" in path -> "amenity" to "fuel"
+        else -> null
+    }
+}
 
 /** The places of [category] its tag rules admit ([SearchCategory.admits]), with the facts kept for them. */
 internal fun List<OfflinePlace>.admittedBy(

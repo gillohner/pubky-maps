@@ -291,6 +291,137 @@ class AlongRouteSearchTest {
         }
 
     @Test
+    fun overnightAlongRouteHidesShortSitesAndUpdatesOnVehicleChange() =
+        runTest {
+            var vehicleLength: Double? = 7.5
+
+            fun site(
+                id: Long,
+                name: String,
+                maxlength: String?,
+            ) = OfflinePlace(
+                name = name,
+                osm = OsmId(OsmType.Node, id),
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(47.3720 + id * 0.001, 8.5405),
+                facts = listOfNotNull(maxlength?.let { "maxlength" to it }).toMap(),
+            )
+            val shortMetric = site(1, "Kurzer Stellplatz", "6.5")
+            val shortImperial = site(2, "Short Feet Park", "20'")
+            val fitsExact = site(3, "Exact Fit Aire", "7.5m")
+            val unknownLength = site(4, "Open Field Camp", null)
+            val refusedPinakes =
+                PinakesPlace(
+                    uri = "https://pubky.example/place/camp-no",
+                    name = "No Caravan Camp",
+                    point = GeoPoint(47.375, 8.541),
+                    type = "Campground",
+                    osm = OsmId(OsmType.Node, 99),
+                    collections = 1,
+                    rank = 0,
+                    typePath = listOf("Thing", "Place", "Campground"),
+                )
+            val shortRefusedCamp =
+                OfflinePlace(
+                    name = "No Caravan Camp",
+                    osm = OsmId(OsmType.Node, 99),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(47.375, 8.541),
+                    facts = mapOf("caravans" to "no"),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(listOf(refusedPinakes)), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(shortMetric, shortImperial, fitsExact, unknownLength, shortRefusedCamp), "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            vehicleLengthMeters = { vehicleLength },
+                        ),
+                    detourSeconds = { points -> points.map { 180.0 } },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, directions)
+            advanceUntilIdle()
+            assertEquals(
+                setOf("Exact Fit Aire", "Open Field Camp"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(2, controller.state.value.hiddenTooShortCount)
+            assertEquals(
+                listOf(180.0, 180.0),
+                controller.state.value.results
+                    .map { it.detourSeconds },
+            )
+            assertTrue(!controller.state.value.computingDetours)
+
+            // Longer vehicle hides Exact Fit too (3 shorter sites total -> empty list with count).
+            vehicleLength = 9.0
+            controller.onVehicleChanged()
+            assertEquals(
+                setOf("Open Field Camp"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(3, controller.state.value.hiddenTooShortCount)
+            assertEquals(
+                listOf(180.0),
+                controller.state.value.results
+                    .map { it.detourSeconds },
+            )
+            assertTrue(!controller.state.value.computingDetours)
+
+            // Shorter vehicle reveals all fitting sites again and keeps already computed detours on Exact Fit / Open Field.
+            vehicleLength = 5.0
+            controller.onVehicleChanged()
+            advanceUntilIdle()
+            assertEquals(
+                setOf("Kurzer Stellplatz", "Short Feet Park", "Exact Fit Aire", "Open Field Camp"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(0, controller.state.value.hiddenTooShortCount)
+            assertEquals(
+                180.0,
+                controller.state.value.results
+                    .first { it.result.place.title == "Exact Fit Aire" }
+                    .detourSeconds,
+            )
+            assertTrue(!controller.state.value.computingDetours)
+        }
+
+    @Test
     fun routePointsAheadSkipsAlreadyPassedSegmentAndSamplesPolyline() {
         val ahead = routePointsAhead(route, directions.progress, mid)
         assertEquals(listOf(mid, end), ahead)

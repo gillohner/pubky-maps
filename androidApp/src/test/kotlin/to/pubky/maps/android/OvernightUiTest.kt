@@ -1,0 +1,314 @@
+package to.pubky.maps.android
+
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.rememberAlongRouteSearchUi
+import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.RouteAnswer
+import to.pubky.maps.routing.Routing
+import to.pubky.maps.search.AlongRouteController
+import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteSearch
+import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.PhotonPlace
+import to.pubky.maps.search.PinakesAnswer
+import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.PlaceSearch
+import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SearchFilters
+import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.SourceState
+import to.pubky.maps.ui.PubkyMapsTheme
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+class OvernightUiTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val ulm = GeoPoint(48.401, 9.987)
+
+    private val overnightResults =
+        listOf(
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/501",
+                        name = "Stellplatz Donaubad",
+                        point = ulm,
+                        osm = OsmId(OsmType.Node, 501),
+                        source = PlaceSource.Map,
+                        address = "Wiblinger Allee 57, Neu-Ulm",
+                        category = "Caravan site",
+                        facts =
+                            mapOf(
+                                "tourism" to "caravan_site",
+                                "fee" to "yes",
+                                "charge" to "15 EUR",
+                                "power_supply" to "yes",
+                                "water_point" to "yes",
+                                "sanitary_dump_station" to "yes",
+                                "maxlength" to "8.5",
+                            ),
+                    ),
+                osmDetails =
+                    OsmDetails.from(
+                        mapOf(
+                            "tourism" to "caravan_site",
+                            "fee" to "yes",
+                            "charge" to "15 EUR",
+                            "power_supply" to "yes",
+                            "water_point" to "yes",
+                            "sanitary_dump_station" to "yes",
+                            "maxlength" to "8.5",
+                        ),
+                    ),
+                kind = PlaceKind.CaravanSite,
+            ),
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/502",
+                        name = "Parkplatz Donau",
+                        point = ulm,
+                        osm = OsmId(OsmType.Node, 502),
+                        source = PlaceSource.Map,
+                        address = "Ulm",
+                        category = "Parking",
+                        facts = mapOf("amenity" to "parking", "motorhome" to "yes", "fee" to "no"),
+                    ),
+                osmDetails = OsmDetails.from(mapOf("amenity" to "parking", "motorhome" to "yes", "fee" to "no")),
+                kind = PlaceKind.Parking,
+            ),
+        )
+
+    @Test
+    fun overnightSearchRowShowsPriceAndUtilityIconsWithTalkBackAndOmitsDuplicates() {
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "Overnight",
+                resultsQuery = "Overnight",
+                resultsCategory = AlongRouteTile.Overnight.category(),
+                resultsCategoryQuery = "Overnight",
+                overpass = SourceState.Answered,
+                results = overnightResults,
+            )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search = MapSearch(state, recents = emptyList(), userLocation = ulm, actions = SearchActions()),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Stellplatz Donaubad").assertIsDisplayed()
+        compose.onNodeWithText("15 EUR").assertIsDisplayed()
+        compose.onNodeWithText("Free").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Power hookup").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Fresh water").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Dump station").assertIsDisplayed()
+        // Max length stays below while redundant amenity words are omitted from the detail line.
+        compose.onNodeWithText("Max length 8.5 m").assertIsDisplayed()
+        compose.onNodeWithText("Power hookup", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Paid (15 EUR)", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun overnightEmptyBecauseTooShortShowsClearMessageInSearchAndAlongRoute() {
+        val searchState =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "Overnight",
+                resultsQuery = "Overnight",
+                resultsCategory = AlongRouteTile.Overnight.category(),
+                resultsCategoryQuery = "Overnight",
+                overpass = SourceState.Answered,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                hiddenTooShortCount = 2,
+            )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search = MapSearch(searchState, recents = emptyList(), userLocation = ulm, actions = SearchActions()),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("2 places here are shorter than your vehicle").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun alongRouteOvernightRowShowsIconsAt200PercentFont() {
+        val instant = LocalDateTime(2026, 12, 27, 12, 0).toInstant(TimeZone.UTC)
+        val item =
+            AlongRoutePlace(
+                result = overnightResults.first(),
+                detourMeters = 80.0,
+                alongMeters = 2_400.0,
+                detourSeconds = 120.0,
+            )
+        val alongState =
+            AlongRouteState(
+                open = true,
+                query = "Overnight",
+                activeTile = AlongRouteTile.Overnight,
+                loading = false,
+                results = listOf(item),
+            )
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, scope)
+            val emptySearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Unreachable
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> = SourceAnswer.Unreachable
+                }
+            val alongController = AlongRouteController(AlongRouteSearch(emptySearch), { emptyList() }, scope)
+            val searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongState,
+                    directions = directions,
+                    voiceInput = null,
+                    now = instant,
+                )
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    guidance = GuidanceFixtures.ui(alongRouteSearch = searchUi),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Stellplatz Donaubad").assertIsDisplayed()
+        compose.onNodeWithText("15 EUR").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Power hookup").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Fresh water").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Dump station").assertIsDisplayed()
+    }
+
+    @Test
+    fun alongRouteEmptyBecauseTooShortShowsClearMessage() {
+        val instant = LocalDateTime(2026, 12, 27, 12, 0).toInstant(TimeZone.UTC)
+        val alongState =
+            AlongRouteState(
+                open = true,
+                query = "Overnight",
+                activeTile = AlongRouteTile.Overnight,
+                loading = false,
+                results = emptyList(),
+                hiddenTooShortCount = 2,
+            )
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, scope)
+            val emptySearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Unreachable
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> = SourceAnswer.Unreachable
+                }
+            val alongController = AlongRouteController(AlongRouteSearch(emptySearch), { emptyList() }, scope)
+            val searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongState,
+                    directions = directions,
+                    voiceInput = null,
+                    now = instant,
+                )
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    guidance = GuidanceFixtures.ui(alongRouteSearch = searchUi),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("2 places along your route are shorter than your vehicle").assertIsDisplayed()
+    }
+}

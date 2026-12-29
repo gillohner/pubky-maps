@@ -115,4 +115,26 @@ class PlaceKindTest {
         assertEquals(PlaceKind.Transit, placeKindOf("railway", "light_rail", photonType = null))
         assertEquals(PlaceKind.Transit, placeKindOf("railway", "monorail", photonType = null))
     }
+
+    @Test
+    fun caravanSitesCampsitesAndCarParksHaveDistinctKindsAndIcons() {
+        assertEquals(PlaceKind.CaravanSite, placeKindOf("tourism", "caravan_site", photonType = null))
+        assertEquals(PlaceKind.CampSite, placeKindOf("tourism", "camp_site", photonType = null))
+        assertEquals(PlaceKind.Parking, placeKindOf("amenity", "parking", photonType = null))
+
+        val business = listOf("Thing", "Organization", "Place", "LocalBusiness")
+        assertEquals(PlaceKind.CaravanSite, placeKindOf(business + "LodgingBusiness" + "RVPark"))
+        assertEquals(PlaceKind.CampSite, placeKindOf(business + "LodgingBusiness" + "Campground"))
+        assertEquals(PlaceKind.Parking, placeKindOf(listOf("Thing", "Place", "CivicStructure", "ParkingFacility")))
+
+        assertEquals(PlaceKind.CaravanSite, overturePlaceKindOf("rv_park"))
+        assertEquals(PlaceKind.CaravanSite, overturePlaceKindOf("caravan_site"))
+        assertEquals(PlaceKind.CampSite, overturePlaceKindOf("campground"))
+        assertEquals(PlaceKind.CampSite, overturePlaceKindOf("camp_site"))
+        assertEquals(PlaceKind.Parking, overturePlaceKindOf("parking"))
+        assertEquals(PlaceKind.Parking, overturePlaceKindOf("parking_lot"))
+
+        val overnightIcons = setOf(PlaceKind.CaravanSite.icon, PlaceKind.CampSite.icon, PlaceKind.Parking.icon, PlaceKind.Other.icon)
+        assertEquals(4, overnightIcons.size)
+    }
 }

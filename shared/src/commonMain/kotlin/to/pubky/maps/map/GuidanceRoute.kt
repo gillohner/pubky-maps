@@ -140,6 +140,10 @@ internal fun rememberGuidance(
             alongRouteSearch?.let { AlongRouteController(it, directions::detourSeconds, scope) }
         }
     val alongState = alongController?.state?.collectAsStateWithLifecycle()?.value
+    val vehicleLength by directions.vehicleLengthMeters.collectAsStateWithLifecycle()
+    LaunchedEffect(alongController, vehicleLength) {
+        alongController?.onVehicleChanged()
+    }
     // The speech engine only while guiding: it starts with Start and stops with End.
     val speaker = if (guiding) rememberSpeaker() else null
     val currentSpeaker by rememberUpdatedState(speaker)
