@@ -8,7 +8,9 @@ inputs:
     description: Name of the cargo cache (jobs that build the same things share one)
     required: true
   save:
-    description: Whether this job saves the cargo cache ('false' to only read it; one job saves each)
+    description: >-
+      Whether this job saves the cargo cache ('false' to only read it; one job saves each). A job
+      with android 'false' never saves it: its ~/.cargo/bin has no cargo-ndk.
     default: "true"
   android:
     description: >-
@@ -32,7 +34,9 @@ runs:
       with:
         shared-key: ${{ inputs.cache-key }}-cargo-ndk-${{ steps.cargo-ndk.outputs.version }}
         cache-bin: true
-        save-if: ${{ inputs.save }}
+        # A cache saved without cargo-ndk would keep its name, so every Android job after it would
+        # build cargo-ndk again (a key that is found is not saved again).
+        save-if: ${{ inputs.save == 'true' && inputs.android == 'true' }}
     - name: cargo-ndk and the NDK
       if: inputs.android == 'true'
       shell: bash

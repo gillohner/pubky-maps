@@ -681,11 +681,14 @@ Every job that needs cargo-ndk, and the Synonym-blocked job, which only reads th
 cargo cache, gets Rust through `.github/actions/rust-android`, which holds the one cargo-ndk
 version. That version is part of the cargo cache's name, so a new cargo-ndk starts a new cache.
 The Synonym-blocked job sets the action's `android: false`: it builds only a host example, so it
-gets neither the Android targets, cargo-ndk nor the NDK, and reads the same cache.
+gets neither the Android targets, cargo-ndk nor the NDK, and reads the same cache. With
+`android: false` the action never saves the cache, whatever its `save` input says.
 `scripts/ci/cache-keys-check.py` fails a workflow that installs cargo-ndk itself (also through an
 install action, a `cargo +toolchain install`, `cargo-binstall` or a script it runs) or reads that
-cache with rust-cache directly, and fails the action when its cache name loses the version, it
-stops keeping `~/.cargo/bin`, ignores its `save` input or installs another cargo-ndk version.
+cache with rust-cache directly. It fails the action when its cache name loses the version, it
+stops keeping `~/.cargo/bin`, or it saves other than with `save` and `android` both on. It also
+fails the action when it writes the version only on a condition, installs cargo-ndk on another
+condition than `android`, or installs another cargo-ndk version.
 
 Every workflow and composite action pins external actions to 40-character commit SHAs, enforced by
 `scripts/ci/action-pins-check.py` in the build job. Markdown links, `#anchors`, and duplicate
