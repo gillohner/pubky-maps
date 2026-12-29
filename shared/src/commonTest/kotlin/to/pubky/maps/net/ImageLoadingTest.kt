@@ -359,6 +359,57 @@ class ImageLoadingTest {
     }
 
     @Test
+    fun sameOriginRedirectsAllowUppercaseHost() =
+        runTest {
+            assertEquals(
+                "https://files.mangrove.reviews/v2/photo.jpg",
+                resolveSameOriginRedirectUrl("HTTPS://FILES.MANGROVE.REVIEWS/a/photo.jpg", "/v2/photo.jpg"),
+            )
+            assertEquals(
+                "https://files.mangrove.reviews/v2/photo.jpg",
+                resolveSameOriginRedirectUrl(
+                    "HTTPS://FILES.MANGROVE.REVIEWS/a/photo.jpg",
+                    "https://files.mangrove.reviews/v2/photo.jpg",
+                ),
+            )
+            val visited = mutableListOf<String>()
+            val engine =
+                MockEngine { request ->
+                    visited += request.url.toString()
+                    when (request.url.encodedPath) {
+                        "/old.jpg" -> {
+                            respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "/mid.jpg"))
+                        }
+
+                        "/mid.jpg" -> {
+                            respond(
+                                "",
+                                HttpStatusCode.MovedPermanently,
+                                headersOf(HttpHeaders.Location, "https://FILES.MANGROVE.REVIEWS/final.jpg"),
+                            )
+                        }
+
+                        else -> {
+                            respond(PNG_1X1, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
+                        }
+                    }
+                }
+            sameOriginImageHttpClient("test", engine).use { client ->
+                val response = client.get("HTTPS://FILES.MANGROVE.REVIEWS/old.jpg")
+                assertEquals(HttpStatusCode.OK, response.status)
+                assertContentEquals(PNG_1X1, response.readRawBytes())
+            }
+            assertEquals(
+                listOf(
+                    "https://FILES.MANGROVE.REVIEWS/old.jpg",
+                    "https://files.mangrove.reviews/mid.jpg",
+                    "https://files.mangrove.reviews/final.jpg",
+                ),
+                visited,
+            )
+        }
+
+    @Test
     fun publicPhotoRedirectsAllowPublicHttpsCrossHostAndRefuseLocalOrPlainHttp() =
         runTest {
             val visited = mutableListOf<String>()

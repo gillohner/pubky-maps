@@ -417,7 +417,7 @@ internal fun originOf(url: String): String? {
     return runCatching { Url(clean) }
         .getOrNull()
         ?.takeIf { it.host.isNotEmpty() }
-        ?.let { URLBuilder(protocol = it.protocol, host = it.host, port = it.specifiedPort).buildString().trimEnd('/') }
+        ?.let { URLBuilder(protocol = it.protocol, host = it.host.lowercase(), port = it.specifiedPort).buildString().trimEnd('/') }
 }
 
 private fun JsonObject.string(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull

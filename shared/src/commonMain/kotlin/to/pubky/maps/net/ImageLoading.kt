@@ -557,7 +557,7 @@ private fun resolveRedirectCandidate(
                 "$baseOrigin${normalizeRelativePathAndQuery(baseDir + locationTarget)}"
             }
         }
-    return baseOrigin to candidate
+    return (if (allowTrailingHostDot) baseOrigin else parsedBase.origin) to candidate
 }
 
 private fun HttpStatusCode.isRedirectStatus(): Boolean =
