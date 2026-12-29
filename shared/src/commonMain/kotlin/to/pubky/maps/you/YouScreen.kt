@@ -59,6 +59,7 @@ import to.pubky.maps.account.shortPubkyId
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.map.UpdateDot
 import to.pubky.maps.map.settingsLabel
 import to.pubky.maps.routes.RouteMiniMap
@@ -124,6 +125,15 @@ const val PLACE_POSTS_ONLY_LINE =
 /** Shown under Posts on You while earlier posts are not yet listed from the homeserver. */
 const val EARLIER_POSTS_ON_PLACES_LINE =
     "Posts and photos sent earlier are on their places' pages."
+
+private const val BOOKMARKS_EMPTY_SIGNED_IN = "Places you bookmark show here. Tap Bookmark on a place's page."
+private const val BOOKMARKS_EMPTY_PHONE_ONLY = "Places you bookmark on this phone show here. Tap Bookmark on a place's page."
+private const val BOOKMARKS_EMPTY_HOMESERVER =
+    "Bookmarks are kept on your homeserver. Choose Phone only in Settings → What is stored online to keep them on this phone."
+private const val COLLECTIONS_EMPTY_WITH_CREATE = "Collections you make show here."
+private const val COLLECTIONS_EMPTY_PLACE_PAGE = "Collections you make show here. Tap Add to collection on a place's page."
+private const val COLLECTIONS_EMPTY_HOMESERVER =
+    "Collections are kept on your homeserver. Choose Phone only in Settings → What is stored online to keep them on this phone."
 
 private val ACCOUNT_AVATAR_SIZE = 48.dp
 private val ROUTE_PREVIEW_SIZE = 48.dp
@@ -209,6 +219,10 @@ data class YouUiState(
     val keptChoices: List<Kept> = Kept.entries.toList(),
     val defaultKept: Kept = Kept.Private,
     val coverFiles: Map<String, String> = emptyMap(),
+    /** Whether Bookmarks stay on this phone only (no sign-in needed to bookmark a place). */
+    val bookmarksOnPhone: Boolean = false,
+    /** Whether Collections default to this phone only (no sign-in needed for Add to collection). */
+    val listsOnPhone: Boolean = false,
 )
 
 /** Builds [YouUiState] from [account], phone/cached [own] data, [typedIndex], and [savedRoutes], without network waits. */
@@ -390,6 +404,8 @@ fun youUiState(
     val keptChoices = listStorageChoices(settings, signedIn = !signedOutOrEnding)
     val preferred = settings?.let { Kept.of(it.storage(DataKind.Lists)) } ?: Kept.Private
     val defaultKept = if (preferred in keptChoices) preferred else Kept.Phone
+    val bookmarksOnPhone = settings?.storage(DataKind.SavedPlaces) == StorageChoice.PhoneOnly
+    val listsOnPhone = settings?.storage(DataKind.Lists) == StorageChoice.PhoneOnly
     return YouUiState(
         account = account,
         bookmarks = bookmarks,
@@ -413,6 +429,8 @@ fun youUiState(
         keptChoices = keptChoices,
         defaultKept = defaultKept,
         coverFiles = own.collectionCovers,
+        bookmarksOnPhone = bookmarksOnPhone,
+        listsOnPhone = listsOnPhone,
     )
 }
 
@@ -632,10 +650,10 @@ fun YouScreen(
                 if (state.bookmarks.isEmpty()) {
                     item(key = "bookmarks-empty") {
                         PageIntro(
-                            if (isSignedInActive) {
-                                "Places you bookmark show here. Tap Bookmark on a place's page."
-                            } else {
-                                "Places you bookmark on this phone show here. Tap Bookmark on a place's page."
+                            when {
+                                isSignedInActive -> BOOKMARKS_EMPTY_SIGNED_IN
+                                state.bookmarksOnPhone -> BOOKMARKS_EMPTY_PHONE_ONLY
+                                else -> BOOKMARKS_EMPTY_HOMESERVER
                             },
                         )
                     }
@@ -680,10 +698,10 @@ fun YouScreen(
                 if (state.collections.isEmpty()) {
                     item(key = "collections-empty") {
                         val hint =
-                            if (onCreateCollection != null) {
-                                "Collections you make show here."
-                            } else {
-                                "Collections you make show here. Tap Add to collection on a place's page."
+                            when {
+                                onCreateCollection != null -> COLLECTIONS_EMPTY_WITH_CREATE
+                                isSignedInActive || state.listsOnPhone -> COLLECTIONS_EMPTY_PLACE_PAGE
+                                else -> COLLECTIONS_EMPTY_HOMESERVER
                             }
                         PageIntro(hint)
                     }

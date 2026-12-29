@@ -52,6 +52,7 @@ import to.pubky.maps.write.Kept
 import to.pubky.maps.write.ListChoice
 import to.pubky.maps.write.ListPage
 import to.pubky.maps.write.ListPageState
+import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.SavedEntry
@@ -93,16 +94,36 @@ class PubkyWordsTest {
 
     @Test
     fun theBookmarksPageNamesBookmarksAndCollections() {
+        var bookmarksOnPhone by mutableStateOf(false)
+        var listsOnPhone by mutableStateOf(false)
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
-                SavedScreen(SavedScreenState(places = emptyList(), lists = emptyList()), onOpen = { _, _ -> }, onBack = {})
+                SavedScreen(
+                    SavedScreenState(
+                        places = emptyList(),
+                        lists = emptyList(),
+                        bookmarksOnPhone = bookmarksOnPhone,
+                        listsOnPhone = listsOnPhone,
+                    ),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                )
             }
         }
         compose.onNodeWithText("Bookmarks").assertExists()
-        compose.onNodeWithText("Tap Bookmark on a place's page", substring = true).assertExists()
+        compose.onNodeWithText("Sign in to bookmark, or choose Phone only in Settings", substring = true).assertExists()
         compose.onNodeWithText("Your collections").assertExists()
-        compose.onNodeWithText("Tap Add to collection on a place's page", substring = true).assertExists()
+        compose.onNodeWithText("Collections are kept on your homeserver", substring = true).assertExists()
         compose.onNodeWithText("Sign in to see the bookmarks and collections", substring = true).assertExists()
+        assertNoOldWords()
+
+        compose.runOnUiThread {
+            bookmarksOnPhone = true
+            listsOnPhone = true
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Tap Bookmark on a place's page", substring = true).assertExists()
+        compose.onNodeWithText("Tap Add to collection on a place's page", substring = true).assertExists()
         assertNoOldWords()
     }
 
@@ -215,6 +236,30 @@ class PubkyWordsTest {
         compose.onNodeWithText("Bookmarks (1)").assertExists()
         compose.onNodeWithText("All bookmarks").assertExists()
         compose.onNodeWithText("Showing this phone's copy", substring = true).assertExists()
+        assertNoOldWords()
+    }
+
+    @Test
+    fun theColdSignedOutYouPageUsesPubkyWords() {
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedOut(),
+                            own = OwnData(),
+                            placeLabel = { it },
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onCreateCollection = { _, _, _ -> },
+                )
+            }
+        }
+        compose
+            .onNodeWithText(
+                "Bookmarks are kept on your homeserver. Choose Phone only in Settings → What is stored online to keep them on this phone.",
+            ).assertExists()
         assertNoOldWords()
     }
 

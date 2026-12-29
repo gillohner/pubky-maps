@@ -7,8 +7,10 @@ import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.SavedRouteKind
@@ -521,5 +523,51 @@ class YouStateTest {
         val offlinePosts = youUiState(offline, own, placeLabel = { own.names[it] ?: it }).posts
         assertTrue(offlinePosts[0].canEdit)
         assertTrue(offlinePosts[0].canDelete)
+    }
+
+    @Test
+    fun bookmarksOnPhoneAndListsOnPhoneFollowStorageChoices() {
+        assertFalse(youUiState(AccountState.SignedOut(), OwnData(), { it }, settings = null).bookmarksOnPhone)
+        assertFalse(youUiState(AccountState.SignedOut(), OwnData(), { it }, settings = null).listsOnPhone)
+
+        val defaultState = youUiState(AccountState.SignedOut(), OwnData(), { it }, settings = AppSettings())
+        assertFalse(defaultState.bookmarksOnPhone)
+        assertFalse(defaultState.listsOnPhone)
+
+        val phoneBookmarks =
+            youUiState(
+                AccountState.SignedOut(),
+                OwnData(),
+                { it },
+                settings = AppSettings(storageChoices = mapOf(DataKind.SavedPlaces to StorageChoice.PhoneOnly)),
+            )
+        assertTrue(phoneBookmarks.bookmarksOnPhone)
+        assertFalse(phoneBookmarks.listsOnPhone)
+
+        val phoneListsPublicIgnored =
+            youUiState(
+                AccountState.SignedOut(),
+                OwnData(),
+                { it },
+                settings =
+                    AppSettings(
+                        storageChoices =
+                            mapOf(
+                                DataKind.SavedPlaces to StorageChoice.HomeserverPrivate,
+                                DataKind.Lists to StorageChoice.PhoneOnly,
+                            ),
+                    ),
+            )
+        assertFalse(phoneListsPublicIgnored.bookmarksOnPhone)
+        assertTrue(phoneListsPublicIgnored.listsOnPhone)
+
+        val publicLists =
+            youUiState(
+                AccountState.SignedOut(),
+                OwnData(),
+                { it },
+                settings = AppSettings(storageChoices = mapOf(DataKind.Lists to StorageChoice.Public)),
+            )
+        assertFalse(publicLists.listsOnPhone)
     }
 }

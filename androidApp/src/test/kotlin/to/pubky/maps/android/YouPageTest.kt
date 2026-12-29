@@ -51,7 +51,9 @@ import to.pubky.maps.account.Connection
 import to.pubky.maps.account.accountPlaceLabel
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.config.AppSettings
+import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
@@ -209,6 +211,96 @@ class YouPageTest {
     }
 
     @Test
+    fun signedOutEmptyBookmarksFollowsSavedPlacesStorageChoice() {
+        var settings by mutableStateOf(AppSettings())
+        compose.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedOut(),
+                            own = OwnData(),
+                            placeLabel = { it },
+                            settings = settings,
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Bookmarks (0)").assertIsDisplayed()
+        compose
+            .onNodeWithText(
+                "Bookmarks are kept on your homeserver. Choose Phone only in Settings → What is stored online to keep them on this phone.",
+            ).assertIsDisplayed()
+        compose.onAllNodesWithText("Places you bookmark on this phone", substring = true).assertCountEquals(0)
+        compose
+            .onNodeWithText(
+                "Collections are kept on your homeserver. Choose Phone only in Settings → What is stored online to keep them on this phone.",
+            ).assertIsDisplayed()
+        compose.onAllNodesWithText("Tap Add to collection", substring = true).assertCountEquals(0)
+
+        compose.runOnUiThread {
+            settings =
+                AppSettings(
+                    storageChoices =
+                        mapOf(
+                            DataKind.SavedPlaces to StorageChoice.PhoneOnly,
+                            DataKind.Lists to StorageChoice.PhoneOnly,
+                        ),
+                )
+        }
+        compose.waitForIdle()
+
+        compose
+            .onNodeWithText("Places you bookmark on this phone show here. Tap Bookmark on a place's page.")
+            .assertIsDisplayed()
+        compose
+            .onNodeWithText("Collections you make show here. Tap Add to collection on a place's page.")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun signedOutColdYouWithNewCollectionShowsHomeserverBookmarksHintAndSwitchesForPhoneOnly() {
+        var settings by mutableStateOf(AppSettings())
+        compose.setContent {
+            PubkyMapsTheme {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedOut(),
+                            own = OwnData(),
+                            placeLabel = { it },
+                            settings = settings,
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onCreateCollection = { _, _, _ -> },
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose
+            .onNodeWithText(
+                "Bookmarks are kept on your homeserver. Choose Phone only in Settings → What is stored online to keep them on this phone.",
+            ).assertIsDisplayed()
+        compose.onNodeWithText("New collection").assertIsDisplayed()
+        compose.onNodeWithText("Collections you make show here.").assertIsDisplayed()
+
+        compose.runOnUiThread {
+            settings = AppSettings(storageChoices = mapOf(DataKind.SavedPlaces to StorageChoice.PhoneOnly))
+        }
+        compose.waitForIdle()
+
+        compose
+            .onNodeWithText("Places you bookmark on this phone show here. Tap Bookmark on a place's page.")
+            .assertIsDisplayed()
+    }
+
+    @Test
     fun offlineSignedInShowsCachedDataPendingCountAndOfflineCopyNote() {
         val own =
             OwnData(
@@ -243,6 +335,7 @@ class YouPageTest {
         show(account = AccountState.SignedIn(user, cached, Connection.Online), own = OwnData(viewer = pk, known = true))
 
         compose.onNodeWithText("Bookmarks (0)").assertIsDisplayed()
+        compose.onNodeWithText("Places you bookmark show here. Tap Bookmark on a place's page.").assertIsDisplayed()
         compose.onNodeWithText("Collections (0)").assertIsDisplayed()
         scrollTo("Tags (0)")
         compose.onNodeWithText("Posts").assertExists()

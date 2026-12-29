@@ -199,6 +199,53 @@ class CollectionPageTest {
     }
 
     @Test
+    fun signedOutReadOnlyAndEmptyCollectionFollowListsStorageChoice() {
+        var listsOnPhone by mutableStateOf(false)
+        var shown by mutableStateOf(emptyList<OwnList>())
+        val phoneEmpty = OwnList("phone:empty", Kept.Phone, "Empty walk", emptyList())
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                SavedScreen(
+                    SavedScreenState(
+                        places = emptyList(),
+                        lists = shown,
+                        signedIn = false,
+                        keptChoices = listOf(Kept.Phone),
+                        listsOnPhone = listsOnPhone,
+                    ),
+                    onOpen = { _, _ -> },
+                    onBack = {},
+                )
+            }
+        }
+        compose
+            .onNodeWithText(
+                "Collections are kept on your homeserver. Choose Phone only in Settings → What is stored online to keep them on this phone.",
+            ).assertExists()
+        compose.onAllNodesWithText("Tap Add to collection on a place's page", substring = true).assertCountEquals(0)
+
+        compose.runOnUiThread { listsOnPhone = true }
+        compose.waitForIdle()
+        compose.onNodeWithText("Collections you make show here. Tap Add to collection on a place's page.").assertExists()
+
+        compose.runOnUiThread {
+            listsOnPhone = false
+            shown = listOf(phoneEmpty)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Empty walk").performClick()
+        compose
+            .onNodeWithText(
+                "No places in it yet. Sign in to add places from a place's page, or choose Phone only in Settings → What is stored online.",
+            ).assertExists()
+        compose.onAllNodesWithText("Tap Add to collection on a place's page", substring = true).assertCountEquals(0)
+
+        compose.runOnUiThread { listsOnPhone = true }
+        compose.waitForIdle()
+        compose.onNodeWithText("No places in it yet. Tap Add to collection on a place's page.").assertExists()
+    }
+
+    @Test
     fun aRestoredScreenOpensTheAccountsCollectionAgainOnceItIsRead() {
         val restore = StateRestorationTester(compose)
         var shown by mutableStateOf(state(listOf(walks, museums)))
