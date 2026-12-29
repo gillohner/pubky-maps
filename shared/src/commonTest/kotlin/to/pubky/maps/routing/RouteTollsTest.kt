@@ -273,6 +273,69 @@ class RouteTollsTest {
     }
 
     @Test
+    fun splitTraceRangeAndComputeTraceTollsSkipSingleSegmentsOverMaxMeters() =
+        runTest {
+            val a = GeoPoint(45.0, 0.0)
+            val b = GeoPoint(45.0, 1.0) // ~79 km
+            val c = GeoPoint(45.0, 13.0) // ~946 km from b (> 800 km)
+            val d = GeoPoint(45.0, 14.0) // ~79 km from c
+
+            // Middle over-limit segment splits around the gap without emitting an > 800 km slice.
+            val midGap = splitTraceRange(listOf(a, b, c, d), 0, 3)
+            assertEquals(listOf(0..1, 2..3), midGap)
+
+            // Leading, trailing, all-over-limit, and maxPoints == 2 single segments over maxMeters are omitted safely.
+            assertEquals(listOf(1..2), splitTraceRange(listOf(b, c, d), 0, 2))
+            assertEquals(listOf(0..1), splitTraceRange(listOf(a, b, c), 0, 2))
+            assertEquals(emptyList(), splitTraceRange(listOf(b, c), 0, 1))
+            assertEquals(listOf(0..1, 2..3), splitTraceRange(listOf(a, b, c, d), 0, 3, maxPoints = 2))
+            assertEquals(listOf(0..1), splitTraceRange(listOf(a, b, c), 0, 2, maxMeters = 80_000.0))
+
+            // computeTraceTolls classifies the valid road legs around the > 800 km ferry crossing instead of aborting.
+            val ferryRoute =
+                Route(
+                    points = listOf(a, b, c, d),
+                    seconds = 40_000.0,
+                    meters = 1_104_000.0,
+                    steps =
+                        listOf(
+                            RouteStep("A8.", Turn.Depart, 79_000.0, a, shapeIndex = 0, toll = true),
+                            RouteStep("Long ferry.", Turn.Straight, 946_000.0, b, shapeIndex = 1, toll = false),
+                            RouteStep("A12.", Turn.Straight, 79_000.0, c, shapeIndex = 2, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, d, shapeIndex = 3, toll = false),
+                        ),
+                    hasToll = true,
+                )
+            val seenDistances = ArrayList<Double>()
+            val workDispatcher = kotlin.coroutines.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher
+            val traceClient =
+                TollTraceRouting { _, encoded ->
+                    val decoded = decodePolyline6(encoded)
+                    var dist = 0.0
+                    for (idx in 0 until decoded.lastIndex) {
+                        dist += metersBetween(decoded[idx], decoded[idx + 1])
+                    }
+                    seenDistances += dist
+                    if (dist > MAX_TRACE_METERS) return@TollTraceRouting null
+                    val cc = if (decoded.first().lon < 5.0) "FR" else "IT"
+                    """{"units":"kilometers","admins":[{"country_code":"$cc"}],""" +
+                        """"edges":[{"toll":true,"length":79.0,"begin_shape_index":0,"end_shape_index":${decoded.lastIndex},"end_node":{"admin_index":0}}]}"""
+                }
+            val geo =
+                computeTraceTolls(
+                    ferryRoute,
+                    "https://trace.example",
+                    VehicleProfile(weightTonnes = 4.2),
+                    traceClient,
+                    workDispatcher,
+                )
+            assertEquals(2, seenDistances.size)
+            assertTrue(seenDistances.all { it <= MAX_TRACE_METERS }, "Expected all slices <= 800 km, got $seenDistances")
+            assertEquals(setOf("FR", "IT"), geo?.tolledCountries)
+            assertEquals(setOf(0, 2), geo?.nonVignetteTollSteps)
+        }
+
+    @Test
     fun computeTraceTollsReassemblesSequentialChunksAndAbortsOnFailure() =
         runTest {
             val pts = List(121) { i -> GeoPoint(45.0, 0.0 + i * 0.14) }

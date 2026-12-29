@@ -3243,4 +3243,138 @@ class DirectionsControllerTest {
             assertEquals(0, picked.alternativeOptions.single().routeIndex)
             assertTrue(workDispatches > dispatchesAfterStart)
         }
+
+    @Test
+    fun rerouteCancelsRunningTollLookupWhenNewRouteNeedsNoneOrEndsWithNoRoute() =
+        runTest {
+            val pts = List(121) { i -> GeoPoint(45.0, 0.0 + i * 0.14) } // ~1,320 km -> 2 trace slices
+            val tolledRoute =
+                Route(
+                    points = pts,
+                    seconds = 40_000.0,
+                    meters = 1_320_000.0,
+                    steps =
+                        listOf(
+                            RouteStep("A1.", Turn.Depart, 1_320_000.0, pts.first(), shapeIndex = 0, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, pts.last(), shapeIndex = pts.lastIndex, toll = false),
+                        ),
+                    hasToll = true,
+                )
+            val tollFreeRoute =
+                Route(
+                    points = listOf(here, kunsthaus),
+                    seconds = 600.0,
+                    meters = 2_000.0,
+                    hasToll = false,
+                )
+            var nextRouteAnswer: RouteAnswer = RouteAnswer.Found(tolledRoute, "https://v.test")
+            var routeGate: CompletableDeferred<Unit>? = null
+            var traceCalls = 0
+            var slice1Started = CompletableDeferred<Unit>()
+            var slice1Gate = CompletableDeferred<Unit>()
+            val routing =
+                object : Routing, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer {
+                        routeGate?.await()
+                        return nextRouteAnswer
+                    }
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String {
+                        traceCalls += 1
+                        if (traceCalls == 1) {
+                            slice1Started.complete(Unit)
+                            slice1Gate.await()
+                        }
+                        val end = decodePolyline6(encodedPolyline).lastIndex
+                        return """{"units":"kilometers","admins":[{"country_code":"FR"}],""" +
+                            """"edges":[{"toll":true,"length":500.0,"begin_shape_index":0,""" +
+                            """"end_shape_index":$end,"end_node":{"admin_index":0}}]}"""
+                    }
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    work = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+                )
+
+            // 1. Guidance ends while reroute is in flight and slice 1 completes BEFORE reroute answers:
+            // endGuidance() cancels old tollJob immediately instead of requesting slice 2 while /route waits.
+            c.start("osm:node/1", pts.last(), pts.first())
+            runCurrent()
+            slice1Started.await()
+            assertEquals(1, traceCalls)
+            assertTrue(c.directions.value?.tollsPending == true)
+
+            c.startGuidance(pts.first())
+            runCurrent()
+            val pendingReroute = CompletableDeferred<Unit>()
+            routeGate = pendingReroute
+            nextRouteAnswer = RouteAnswer.NoRoute(NoRouteReason.NoRoadNear)
+            c.routeAgainFrom(GeoPoint(45.1, 1.0))
+            runCurrent()
+
+            c.endGuidance()
+            runCurrent()
+            assertEquals(false, c.directions.value?.tollsPending)
+            slice1Gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(1, traceCalls, "endGuidance() while rerouting should cancel old tollJob before /route completes")
+
+            routeGate = null
+            pendingReroute.complete(Unit)
+            advanceUntilIdle()
+
+            assertIs<RouteStatus.NoRoute>(c.directions.value?.status)
+            assertEquals(1, traceCalls, "Old tollJob should remain cancelled after non-guiding reroute failure")
+
+            // 2. Guiding reroute succeeds with a toll-free route: old tollJob must be cancelled.
+            traceCalls = 0
+            slice1Started = CompletableDeferred()
+            slice1Gate = CompletableDeferred()
+            nextRouteAnswer = RouteAnswer.Found(tolledRoute, "https://v.test")
+            c.start("osm:node/1", pts.last(), pts.first())
+            runCurrent()
+            slice1Started.await()
+            assertEquals(1, traceCalls)
+
+            c.startGuidance(pts.first())
+            runCurrent()
+            nextRouteAnswer = RouteAnswer.Found(tollFreeRoute, "https://v.test")
+            c.routeAgainFrom(here)
+            runCurrent()
+            slice1Gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(false, c.directions.value?.tollsPending)
+            assertEquals(1, traceCalls, "Old tollJob should be cancelled when rerouted to a toll-free route")
+
+            // 3. Stop change during guidance (addNextStop) that yields a toll-free route cancels old tollJob.
+            traceCalls = 0
+            slice1Started = CompletableDeferred()
+            slice1Gate = CompletableDeferred()
+            nextRouteAnswer = RouteAnswer.Found(tolledRoute, "https://v.test")
+            c.start("osm:node/1", pts.last(), pts.first())
+            runCurrent()
+            slice1Started.await()
+            assertEquals(1, traceCalls)
+
+            c.startGuidance(pts.first())
+            runCurrent()
+            nextRouteAnswer = RouteAnswer.Found(tollFreeRoute, "https://v.test")
+            c.addNextStop(RouteStop("osm:node/99", GeoPoint(47.3720, 8.5450), "Detour"))
+            runCurrent()
+            slice1Gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(false, c.directions.value?.tollsPending)
+            assertEquals(1, traceCalls, "Old tollJob should be cancelled when guided stop edit produces a toll-free route")
+        }
 }

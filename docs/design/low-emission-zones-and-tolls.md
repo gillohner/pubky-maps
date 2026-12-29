@@ -101,7 +101,7 @@ Live `/route` tests across 20 European and non-European corridors (`2026-12-27`,
 
 ## 3. Privacy, global behaviour, and scope
 
-- **On-device checks only:** Never send `VehicleProfile` dimensions, weight, fuel/emission class, or the route's polyline to an external LEZ or toll server. All polygon intersection (`route.points` vs compacted LEZ/congestion zones) and country toll-rule lookups must run offline on the phone.
+- **On-device LEZ and vehicle-rule checks:** Never send `VehicleProfile` dimensions, weight, fuel/emission class, or the route's polyline to an external LEZ or third-party toll server. All polygon intersection (`route.points` vs compacted LEZ/congestion zones) and country vehicle toll-rule evaluations run offline on the phone; country and tolled-step classification asks only `/trace_attributes` on the same routing server that already planned the route, without sending vehicle dimensions, weight, fuel, or emission class.
 - **No false assurances:** Missing OSM/open-data zones (such as Greater London ULEZ, temporary smog rules in Geneva/Paris, or unmapped municipal ZTLs) must never be reported as "clear". Always show warnings for matched zones/tolls with a link to the official authority and retain the road-sign disclaimer.
 - **Global fallback:** Outside Europe, Valhalla's `summary.has_toll` + `maneuvers[].toll` already flags tolled expressways and crossings (measured in Tokyo Shutoko, NYC Lincoln Tunnel, and Sydney Harbour Bridge) without country-specific rules.
 

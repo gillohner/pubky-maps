@@ -1416,6 +1416,10 @@ class DirectionsController(
         if (!current.rerouting && current.status != RouteStatus.Unreachable) {
             health?.recovered(ServicePart.Routing)
         }
+        if (current.rerouting) {
+            tollJob?.cancel()
+            tollJob = null
+        }
         val endedStatus = if (current.rerouting) RouteStatus.Finding else current.status
         val endedFound = endedStatus as? RouteStatus.Found
         val activeVehicle = current.vehicle
@@ -1448,6 +1452,10 @@ class DirectionsController(
                 routeFitted = current.routeFitted && !current.rerouting,
                 rerouting = false,
                 noNewRoute = null,
+                tollsPending = if (current.rerouting) false else current.tollsPending,
+                routeCountries = if (current.rerouting) emptySet() else current.routeCountries,
+                tolledCountries = if (current.rerouting) emptySet() else current.tolledCountries,
+                nonVignetteTollSteps = if (current.rerouting) null else current.nonVignetteTollSteps,
                 avoidBaselineSeconds = cachedBaseline,
             )
         if (endedFound != null &&
@@ -2104,6 +2112,8 @@ class DirectionsController(
         allowBaseline: Boolean,
     ) {
         if (directions.mode != TravelMode.Car) {
+            tollJob?.cancel()
+            tollJob = null
             baselineJob?.cancel()
             baselineJob = null
             lezJob?.cancel()
@@ -2263,6 +2273,8 @@ class DirectionsController(
         val position = directions.position ?: return
         request?.cancel()
         if (!directions.guiding) {
+            tollJob?.cancel()
+            tollJob = null
             baselineJob?.cancel()
             baselineJob = null
         }
@@ -2400,6 +2412,8 @@ class DirectionsController(
                         allowBaseline = !now.guiding,
                     )
                 } else if (!now.guiding) {
+                    tollJob?.cancel()
+                    tollJob = null
                     baselineJob?.cancel()
                     baselineJob = null
                 }

@@ -116,7 +116,7 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     which country owns each edge (at least `0.5 km`, or the longest tolled stretch if none reaches
     `0.5 km`), while showing the route and allowing **Start** at once and hiding the toll line
     until `/trace_attributes` answers (split into sequential stretches under `15,000` points and
-    `800 km`, or only tolled stretches for vehicles up to `3.5 t`).
+    `800 km` while skipping any single segment over `800 km`, or only tolled stretches for vehicles up to `3.5 t`).
   - Up to `3.5 t`:
     - When every qualified tolled country is in the motorway-vignette list (`CH`, `CZ`, `SK`, `SI`,
       `HU`), the sheet shows one muted **Motorway vignette needed** line (or **Motorway vignette
