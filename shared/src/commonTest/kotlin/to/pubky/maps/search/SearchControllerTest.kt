@@ -10,6 +10,14 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.fuel.FuelCountriesAnswer
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelPriceLookup
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
+import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -5936,8 +5944,8 @@ class SearchControllerTest {
                     .map { it.place.uri },
             )
 
-            // Overpass answers while vehicle is 5 m: 6m Stellplatz is now in ranked.results, so its
-            // duplicate fact-less mark must be removed from state.marked.
+            // Overpass answers while vehicle is 5 m: 6m Stellplatz is now in ranked.results;
+            // SearchState.listed deduplicates it by OSM id while marked keeps the mark until hidden.
             overpassGate?.complete(Unit)
             advanceUntilIdle()
             assertEquals(
@@ -5996,4 +6004,249 @@ class SearchControllerTest {
             )
             assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
         }
+
+    @Test
+    fun cheapestToggleWithMapMoveKeepsAllTwentyPlacesInView() =
+        runTest {
+            val paris = GeoPoint(48.8566, 2.3522)
+            val area = SearchArea(centre = paris, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = GeoBox(2.32, 48.84, 2.38, 48.87))
+            val frMeta =
+                FuelCountryMeta(
+                    country = "fr",
+                    sourceName = "Prix des carburants",
+                    sourceUrl = "https://www.prix-carburants.gouv.fr/",
+                    rhythmHours = 24,
+                    priceRhythmHours = 168,
+                    fetchedAt = 1_798_326_000L,
+                    sourceUpdatedAt = 1_798_325_800L,
+                    stationCount = 20,
+                    file = "fr.json.gz",
+                    sha256 = "",
+                )
+            val overpassStations =
+                (1..20).map { i ->
+                    OfflinePlace(
+                        osm = OsmId(OsmType.Node, 9900L + i),
+                        name = "Station $i",
+                        point = GeoPoint(48.8566 + i * 0.0005, 2.3522),
+                        category = "Petrol station",
+                        key = "amenity",
+                        value = "fuel",
+                        facts = mapOf("amenity" to "fuel"),
+                    )
+                }
+            val fuelStations =
+                (1..20).map { i ->
+                    val price = if (i == 20) 1.50 else 1.80 + i * 0.01
+                    FuelStation(
+                        id = "f$i",
+                        country = "fr",
+                        lat = 48.8566 + i * 0.0005,
+                        lon = 2.3522,
+                        prices = listOf(FuelPriceEntry(FuelGrade.Diesel, price)),
+                    )
+                }
+            val placeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "https://photon.example")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "https://pinakes.example")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(overpassStations, "https://overpass.example")
+                }
+            val fuelLookup =
+                object : FuelPriceLookup {
+                    override suspend fun countriesForArea(area: SearchArea): List<String> = listOf("fr")
+
+                    override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = emptyList()
+
+                    override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer =
+                        FuelCountriesAnswer(mapOf("fr" to LoadedFuelCountry(frMeta, fuelStations)))
+
+                    override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+                }
+            val c =
+                SearchController(
+                    search = placeSearch,
+                    recents = InMemoryRecentSearchStore(),
+                    scope = this,
+                    fuelPrices = fuelLookup,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+
+            c.searchKind(SearchGridKind("Petrol stations"), area)
+            advanceUntilIdle()
+            val marks =
+                overpassStations.map { s ->
+                    val osm = s.osm!!
+                    SearchResult(
+                        place = PlaceRef(osm.url, s.name, s.point, osm, PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                        inView = true,
+                    )
+                }
+            c.mapMarked("Petrol stations", marks)
+            runCurrent()
+
+            val initialUris =
+                c.state.value.listed
+                    .map { it.place.uri }
+            assertEquals(20, initialUris.size)
+            assertEquals(overpassStations.map { it.osm!!.url }, initialUris)
+
+            // Toggling Cheapest lifts Station 20 into ranked.results; moving the map drops markedArea.
+            c.toggleCheapestFuel()
+            assertEquals(
+                "Station 20",
+                c.state.value.listed
+                    .first()
+                    .place.title,
+            )
+            c.mapMovedByUser()
+
+            // Toggling Cheapest off again must restore the exact same 20 rows, including Station 20.
+            c.toggleCheapestFuel()
+            assertEquals(
+                initialUris,
+                c.state.value.listed
+                    .map { it.place.uri },
+            )
+        }
+
+    @Test
+    fun vehicleLengthRaisedAndLoweredWithMapMoveKeepsAllTwentyPlacesInView() =
+        runTest {
+            var vehicleLength: Double? = 5.0
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val sites =
+                (1..20).map { i ->
+                    OfflinePlace(
+                        name = "Overnight $i",
+                        osm = OsmId(OsmType.Node, 9950L + i),
+                        key = "tourism",
+                        value = "caravan_site",
+                        category = "Caravan site",
+                        point = GeoPoint(46.948 + i * 0.0005, 7.447),
+                        facts = mapOf("tourism" to "caravan_site", "maxlength" to if (i == 1) "6.0" else "10.0"),
+                    )
+                }
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "p")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "k")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ) = SourceAnswer.Answered(sites, "overpass")
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleLengthMeters = { vehicleLength },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            c.submit(bern)
+            advanceUntilIdle()
+            val marks =
+                sites.map { s ->
+                    val osm = s.osm!!
+                    SearchResult(
+                        place = PlaceRef(osm.url, s.name, s.point, osm, PlaceSource.Map),
+                        kind = PlaceKind.CaravanSite,
+                        inView = true,
+                    )
+                }
+            c.mapMarked("overnight", marks)
+            runCurrent()
+
+            val initialRows =
+                c.state.value.listed
+                    .map { it.place.osm }
+            assertEquals(20, initialRows.size)
+            assertEquals(sites.map { it.osm }, initialRows)
+
+            // Raising vehicle length hides Overnight 1 (6 m) and lifts Overnight 16 into ranked.results.
+            vehicleLength = 8.0
+            c.onVehicleChanged()
+            val whileRaised = c.state.value.listed
+            assertEquals(19, whileRaised.size)
+            assertEquals(19, whileRaised.mapNotNull { it.place.osm }.toSet().size)
+            c.mapMovedByUser()
+
+            // Lowering vehicle length back to 5 m must restore all 20 rows, including Overnight 16.
+            vehicleLength = 5.0
+            c.onVehicleChanged()
+            assertEquals(
+                initialRows,
+                c.state.value.listed
+                    .map { it.place.osm },
+            )
+        }
+
+    @Test
+    fun searchStateListedDeduplicatesMarkedByOsmId() {
+        val osm = OsmId(OsmType.Node, 9977L)
+        val point = GeoPoint(46.948, 7.447)
+        val pubkyRow =
+            SearchResult(
+                place = PlaceRef("https://pubky.example/p/site", "Site", point, osm, PlaceSource.Pinakes),
+                kind = PlaceKind.CaravanSite,
+                inView = true,
+            )
+        val mapMark =
+            SearchResult(
+                place = PlaceRef(osm.url, "Site", point, osm, PlaceSource.Map),
+                kind = PlaceKind.CaravanSite,
+                inView = true,
+            )
+        val s =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "overnight",
+                resultsQuery = "overnight",
+                results = listOf(pubkyRow),
+                marked = listOf(mapMark),
+                resultsViewKnown = true,
+            )
+        assertEquals(
+            listOf("https://pubky.example/p/site"),
+            s.listed.map { it.place.uri },
+        )
+    }
 }

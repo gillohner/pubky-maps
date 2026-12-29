@@ -218,7 +218,10 @@ data class SearchState(
             if (marked.isEmpty() || scope == SearchScope.Everywhere || filters.hasChargerFilter || filters.cheapestFuel) {
                 return shown
             }
-            val dedupedMarked = marked.filter { m -> shown.none { it.place.uri == m.place.uri } }
+            val dedupedMarked =
+                marked.filter { m ->
+                    shown.none { it.place.uri == m.place.uri || (m.place.osm != null && it.place.osm == m.place.osm) }
+                }
             if (dedupedMarked.isEmpty()) return shown
             val centre = markedArea?.centre ?: markedCentre ?: return shown + dedupedMarked
             val (shownInView, shownElsewhere) = shown.partition { it.inView != false }
@@ -1659,9 +1662,7 @@ class SearchController(
         val shortUris = shortMarks.map { it.place.uri }.toSet()
         val fittingMarked =
             currentMarked.filter { m ->
-                m.place.uri !in shortUris &&
-                    m.place.uri !in rankedUris &&
-                    (m.place.osm == null || (m.place.osm !in rankedOsmIds && m.place.osm !in ranked.hiddenTooShortOsmIds))
+                m.place.uri !in shortUris && (m.place.osm == null || m.place.osm !in ranked.hiddenTooShortOsmIds)
             }
         val restored =
             currentMarkedTooShort.filter { m ->
