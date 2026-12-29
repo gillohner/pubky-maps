@@ -226,11 +226,8 @@ class SavedRoutesController(
         return _state.value.routes.any { it.routeSignature == sig }
     }
 
-    /** True if the opened [track] (by its GPX SHA-256 hash) is already saved on phone or homeserver. */
-    fun isTrackSaved(track: OpenTrack?): Boolean {
-        val hash = track?.gpxHash ?: return false
-        return _state.value.routes.any { it.hasGpxHash(hash) }
-    }
+    /** True if the opened [track] matches a kept route on phone or homeserver. */
+    fun isTrackSaved(track: OpenTrack?): Boolean = keptRouteForTrack(_state.value.routes, track) != null
 
     /** Saves [directions] to [placeName] (privately on homeserver or on phone), or removes it (with Undo). */
     fun toggleSavePlannedRoute(
@@ -326,7 +323,7 @@ class SavedRoutesController(
                 val (bridge, initialStamp) =
                     opMutex.withLock {
                         syncAccountLocked()
-                        val existingByHash = track.gpxHash?.let { h -> _state.value.routes.firstOrNull { it.hasGpxHash(h) } }
+                        val existingByHash = keptRouteForTrack(_state.value.routes, track)
                         if (existingByHash != null) {
                             removeWithUndoLocked(existingByHash, _mapMessages)
                             return@launch
@@ -599,7 +596,7 @@ class SavedRoutesController(
     ) {
         val duplicate =
             phoneRoutes.any { existing ->
-                existing.hasGpxHash(route.gpxHash) ||
+                (route.gpxHash != null && existing.gpxHash == route.gpxHash) ||
                     (route.routeSignature != null && existing.routeSignature == route.routeSignature)
             }
         if (duplicate) return
@@ -831,20 +828,31 @@ class SavedRoutesController(
     ) {
         val bridge = privateRoutes ?: return
         val account = privateRouteOwner(rec.uri) ?: return
-        val saveKey = rec.routeSignature?.let { "sig:$it" } ?: rec.gpxHash?.let { "gpx:$it" } ?: "uri:${rec.uri}"
+        val saveKey = "uri:${rec.uri}"
         val stamp =
             opMutex.withLock {
                 syncAccountLocked()
                 val stamp = captureAccountStampLocked().takeIf { it.account == account } ?: return@withLock null
-                val alreadyPresent =
-                    _state.value.routes.any {
-                        (rec.routeSignature != null && it.routeSignature == rec.routeSignature) || it.hasGpxHash(rec.gpxHash)
-                    }
+                val alreadyPresent = _state.value.routes.any { it.uri == rec.uri }
                 if (saveKey in pendingPrivateSaves || alreadyPresent) return@withLock null
                 pendingPrivateSaves += saveKey
                 stamp
             } ?: return
         savePrivateWithKey(bridge, rec.draft, account, stamp, rec.routeSignature, rec.gpxHash, saveKey, channel, restore = true)
+    }
+
+    private fun keptRouteForTrack(
+        routes: List<SavedRoute>,
+        track: OpenTrack?,
+    ): SavedRoute? {
+        val hash = track?.gpxHash ?: return null
+        routes.firstOrNull { it.gpxHash == hash }?.let { return it }
+        val byOpened = routes.filter { it.openedGpxHash == hash }
+        return when (byOpened.size) {
+            0 -> null
+            1 -> byOpened.single()
+            else -> byOpened.singleOrNull { it.name == track.title }
+        }
     }
 
     private fun nextId(nowMillis: Long): String {

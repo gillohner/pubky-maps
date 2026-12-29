@@ -2546,6 +2546,297 @@ class PrivateRoutesTest {
         }
 
     @Test
+    fun twoPrivateRoutesWithSameLineAndDifferentNamesMatchByTitleAndRemoveOlderWhenOpened() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fakeWrites = FakePrivateRouteWrites(me)
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
+            val controller =
+                privateSavedRoutes(
+                    InMemoryRoutesStore(),
+                    privateWriteController(fakeWrites, accountState, dispatcher),
+                    accountState,
+                    dispatcher,
+                )
+            controller.load()
+            runCurrent()
+
+            val walkGpx =
+                "<gpx><trk><name>Walk route</name><trkseg>" +
+                    "<trkpt lat=\"47.3700\" lon=\"8.5400\"/><trkpt lat=\"47.3820\" lon=\"8.5400\"/>" +
+                    "</trkseg></trk></gpx>"
+            val bikeGpx =
+                "<gpx><trk><name>Bike route</name><trkseg>" +
+                    "<trkpt lat=\"47.3700\" lon=\"8.5400\"/><trkpt lat=\"47.3820\" lon=\"8.5400\"/>" +
+                    "</trkseg></trk></gpx>"
+            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(walkGpx)), "Walk route", 1L, gpxSha256(walkGpx))) { walkGpx }
+            runCurrent()
+            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(bikeGpx)), "Bike route", 2L, gpxSha256(bikeGpx))) { bikeGpx }
+            runCurrent()
+            assertEquals(
+                listOf("Bike route", "Walk route"),
+                controller.state.value.routes
+                    .map { it.name },
+            )
+
+            // On a second phone without local original gpxHash values, both share the same openedGpxHash.
+            val otherPhone =
+                privateSavedRoutes(
+                    InMemoryRoutesStore(),
+                    privateWriteController(fakeWrites, accountState, dispatcher),
+                    accountState,
+                    dispatcher,
+                )
+            otherPhone.load()
+            otherPhone.refreshPrivate()
+            runCurrent()
+            val olderOnOther =
+                otherPhone.state.value.routes
+                    .first { it.name == "Walk route" }
+            assertEquals(
+                otherPhone.state.value.routes[0]
+                    .openedGpxHash,
+                otherPhone.state.value.routes[1]
+                    .openedGpxHash,
+            )
+
+            var openedOlder: OpenTrack? = null
+            otherPhone.open(olderOnOther.id) { name, text ->
+                openedOlder = OpenTrack(assertNotNull(Gpx.read(text)), name, 3L, gpxHash = gpxSha256(text))
+            }
+            runCurrent()
+            val track = assertNotNull(openedOlder)
+            assertTrue(otherPhone.isTrackSaved(track))
+
+            otherPhone.toggleSaveTrack(track) { null }
+            runCurrent()
+            assertEquals(
+                listOf("Bike route"),
+                otherPhone.state.value.routes
+                    .map { it.name },
+            )
+            assertEquals(listOf("Bike route"), fakeWrites.stored.values.map { it.draft.name })
+        }
+
+    @Test
+    fun twoPrivateRoutesWithSameLineAndSameNameNeverDeleteOnKeepTap() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fakeWrites = FakePrivateRouteWrites(me)
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
+            val controller =
+                privateSavedRoutes(
+                    InMemoryRoutesStore(),
+                    privateWriteController(fakeWrites, accountState, dispatcher),
+                    accountState,
+                    dispatcher,
+                )
+            controller.load()
+            runCurrent()
+
+            val morningGpx =
+                "<gpx><trk><name>Loop</name><desc>Morning</desc><trkseg>" +
+                    "<trkpt lat=\"47.3700\" lon=\"8.5400\"/><trkpt lat=\"47.3820\" lon=\"8.5400\"/>" +
+                    "</trkseg></trk></gpx>"
+            val eveningGpx =
+                "<gpx><trk><name>Loop</name><desc>Evening</desc><trkseg>" +
+                    "<trkpt lat=\"47.3700\" lon=\"8.5400\"/><trkpt lat=\"47.3820\" lon=\"8.5400\"/>" +
+                    "</trkseg></trk></gpx>"
+            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(morningGpx)), "Loop", 1L, gpxSha256(morningGpx))) { morningGpx }
+            runCurrent()
+            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(eveningGpx)), "Loop", 2L, gpxSha256(eveningGpx))) { eveningGpx }
+            runCurrent()
+            assertEquals(2, controller.state.value.routes.size)
+
+            val olderId =
+                controller.state.value.routes
+                    .last()
+                    .id
+            var opened: OpenTrack? = null
+            controller.open(olderId) { name, text ->
+                opened = OpenTrack(assertNotNull(Gpx.read(text)), name, 3L, gpxHash = gpxSha256(text))
+            }
+            runCurrent()
+            val track = assertNotNull(opened)
+            assertFalse(controller.isTrackSaved(track), "ambiguous same-name routes must not pick one to remove")
+
+            controller.toggleSaveTrack(track) { null }
+            runCurrent()
+            assertEquals(2, controller.state.value.routes.size, "neither same-name route may be deleted")
+            assertEquals(2, fakeWrites.stored.size)
+        }
+
+    @Test
+    fun deleteOneOfTwoSameLinePrivateRoutesAndUndoRestoresIt() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fakeWrites = FakePrivateRouteWrites(me)
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
+            val controller =
+                privateSavedRoutes(
+                    InMemoryRoutesStore(),
+                    privateWriteController(fakeWrites, accountState, dispatcher),
+                    accountState,
+                    dispatcher,
+                )
+            controller.load()
+            runCurrent()
+
+            val screenMsgs = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { controller.screenMessages.collect { screenMsgs += it } }
+
+            // Route 2 is saved from Route 1's nameless opened GPX text (so its gpxHash == Route 1's openedGpxHash),
+            // then Route 1 is saved from HIKE_GPX.
+            val dummyRecord =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/dummy",
+                    path = "/priv/maps/v1/posts/dummy/edit.json",
+                    id = "dummy",
+                    editId = "edit",
+                    createdAtMs = 1L,
+                    draft = assertNotNull(toPrivateRouteDraft(hikeTrack())),
+                )
+            val openedText = assertNotNull(privateRouteOpenedGpx(dummyRecord))
+            val openedHash = gpxSha256(openedText)
+            controller.toggleSaveTrack(
+                OpenTrack(assertNotNull(Gpx.read(openedText)), "Second loop", 8L, gpxHash = openedHash),
+            ) { openedText }
+            runCurrent()
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            assertEquals(2, controller.state.value.routes.size)
+
+            val secondRow =
+                controller.state.value.routes
+                    .first { it.name == "Second loop" }
+            controller.delete(secondRow.id)
+            runCurrent()
+            assertEquals(
+                listOf("Hike"),
+                controller.state.value.routes
+                    .map { it.name },
+            )
+
+            val undo = assertNotNull(screenMsgs.last().undo)
+            undo.invoke()
+            runCurrent()
+            assertEquals(
+                setOf("Hike", "Second loop"),
+                controller.state.value.routes
+                    .map { it.name }
+                    .toSet(),
+            )
+            assertEquals(2, fakeWrites.stored.size)
+        }
+
+    @Test
+    fun renameAfterOpeningStaysKeptOnlyWhileOneRouteMatches() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fakeWrites = FakePrivateRouteWrites(me)
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
+            val controller =
+                privateSavedRoutes(
+                    InMemoryRoutesStore(),
+                    privateWriteController(fakeWrites, accountState, dispatcher),
+                    accountState,
+                    dispatcher,
+                )
+            controller.load()
+            runCurrent()
+
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            var opened: OpenTrack? = null
+            controller.open(
+                controller.state.value.routes
+                    .single()
+                    .id,
+            ) { name, text ->
+                opened = OpenTrack(assertNotNull(Gpx.read(text)), name, 9L, gpxHash = gpxSha256(text))
+            }
+            runCurrent()
+            val track = assertNotNull(opened)
+
+            controller.rename(
+                controller.state.value.routes
+                    .single()
+                    .id,
+                "Morning hike",
+            )
+            runCurrent()
+            assertTrue(controller.isTrackSaved(track), "a rename after opening still matches when only one route matches")
+
+            val otherGpx =
+                "<gpx><trk><name>Evening hike</name><trkseg>" +
+                    "<trkpt lat=\"47.3700\" lon=\"8.5400\"/><trkpt lat=\"47.3820\" lon=\"8.5400\"/>" +
+                    "</trkseg></trk></gpx>"
+            controller.toggleSaveTrack(OpenTrack(assertNotNull(Gpx.read(otherGpx)), "Evening hike", 10L, gpxSha256(otherGpx))) { otherGpx }
+            runCurrent()
+            assertFalse(
+                controller.isTrackSaved(track),
+                "once two routes match the opened hash and neither has the old title, it is ambiguous",
+            )
+            controller.toggleSaveTrack(track) { null }
+            runCurrent()
+            assertEquals(
+                setOf("Morning hike", "Evening hike"),
+                controller.state.value.routes
+                    .map { it.name }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun exactGpxHashMatchWinsOverOpenedGpxHashMatches() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fakeWrites = FakePrivateRouteWrites(me)
+            val accountState = MutableStateFlow<AccountState>(signedInAs(me))
+            val controller =
+                privateSavedRoutes(
+                    InMemoryRoutesStore(),
+                    privateWriteController(fakeWrites, accountState, dispatcher),
+                    accountState,
+                    dispatcher,
+                )
+            controller.load()
+            runCurrent()
+
+            // Route 2 is saved from Route 1's nameless opened GPX text (whose hash == Route 1's openedGpxHash),
+            // then Route 1 is saved from HIKE_GPX, both given the same title "Hike" so openedGpxHash alone would be ambiguous.
+            val dummyRecord =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/dummy",
+                    path = "/priv/maps/v1/posts/dummy/edit.json",
+                    id = "dummy",
+                    editId = "edit",
+                    createdAtMs = 1L,
+                    draft = assertNotNull(toPrivateRouteDraft(hikeTrack())),
+                )
+            val openedText = assertNotNull(privateRouteOpenedGpx(dummyRecord))
+            val openedHash = gpxSha256(openedText)
+            controller.toggleSaveTrack(
+                OpenTrack(assertNotNull(Gpx.read(openedText)), "Hike", 8L, gpxHash = openedHash),
+            ) { openedText }
+            runCurrent()
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            assertEquals(2, controller.state.value.routes.size)
+
+            // Opening a track whose own gpxHash equals openedHash matches Route 2 (its exact gpxHash)
+            // even though two routes share openedGpxHash and name.
+            val exactTrack = OpenTrack(assertNotNull(Gpx.read(openedText)), "Hike", 9L, gpxHash = openedHash)
+            assertTrue(controller.isTrackSaved(exactTrack))
+            controller.toggleSaveTrack(exactTrack) { null }
+            runCurrent()
+            val remaining =
+                controller.state.value.routes
+                    .single()
+            assertEquals(gpxSha256(HIKE_GPX), remaining.gpxHash, "the route matching by its own gpxHash must be the one removed")
+        }
+
+    @Test
     fun aSaveDroppedBeforeItsRouteWasDecodedLetsTheNextKeepTapSave() =
         runTest(StandardTestDispatcher()) {
             val dispatcher = StandardTestDispatcher(testScheduler)
