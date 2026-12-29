@@ -342,11 +342,13 @@ jobs:
         with:
           name: pubky-maps-debug-apk
           path: apk
-      # The build job's cargo cache, under the same name (it carries the cargo-ndk version).
+      # The build job's cargo cache, under the same name (it carries the cargo-ndk version), for the
+      # host example below only: no Android targets, cargo-ndk or NDK.
       - uses: ./.github/actions/rust-android
         with:
           cache-key: android-app
           save: false
+          android: false
       # A stored session for a made-up user on a made-up homeserver (core/examples), made here and
       # never uploaded.
       - name: session fixture
