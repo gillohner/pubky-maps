@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,8 +43,11 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.AlongRouteCameraEffects
 import to.pubky.maps.map.AlongRouteFocusTarget
 import to.pubky.maps.map.AlongRouteSearchLifecycleEffect
+import to.pubky.maps.map.GuidanceFollowingState
 import to.pubky.maps.map.GuidanceOverlay
+import to.pubky.maps.map.GuidedCamera
 import to.pubky.maps.map.rememberAlongRouteSearchUi
+import to.pubky.maps.map.rememberGuidanceFollowingState
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
@@ -734,5 +738,199 @@ class AlongRouteGuidanceEffectsTest {
                 .first()
                 .result.place.name,
         )
+    }
+
+    @Test
+    fun alongResultsStayOnResultsPastTenSecondReturnAndResumeFollowingOnClose() {
+        val origin = GeoPoint(45.4500, 9.1800)
+        val driverCamera = GuidedCamera(center = origin, zoom = 17.0, bearing = 0.0, byGesture = false, moving = false)
+        val framedCamera = GuidedCamera(center = GeoPoint(45.4600, 9.1900), zoom = 13.5, bearing = 0.0, byGesture = false, moving = false)
+        val pannedCamera = GuidedCamera(center = GeoPoint(45.5000, 9.2500), zoom = 13.5, bearing = 0.0, byGesture = true, moving = false)
+        val cameraState = mutableStateOf(driverCamera)
+        val positions = MutableStateFlow(origin)
+        val alongState = mutableStateOf(AlongRouteState(open = false))
+        lateinit var latestState: GuidanceFollowingState
+        var driverFollowMoves = 0
+        var boundsCalls = 0
+
+        compose.setContent {
+            val followingState =
+                rememberGuidanceFollowingState(
+                    guiding = true,
+                    alongState = alongState.value,
+                    hasTappedPlace = false,
+                    positions = positions,
+                    cameraKey = Unit,
+                    readCamera = { cameraState.value },
+                )
+            latestState = followingState
+            LaunchedEffect(followingState.followsNow) {
+                if (!followingState.followsNow) return@LaunchedEffect
+                positions.collect {
+                    driverFollowMoves += 1
+                    cameraState.value = driverCamera
+                }
+            }
+            AlongRouteCameraEffects(
+                alongState = alongState.value,
+                routePosition = { positions.value },
+                viewportSize = DpSize(412.dp, 915.dp),
+                layoutDirection = LayoutDirection.Ltr,
+                currentZoom = { cameraState.value.zoom },
+                recenterTick = followingState.recenterAlongTick,
+                onFitBounds = { _ ->
+                    followingState.onResultsCameraMove()
+                    boundsCalls += 1
+                    cameraState.value = framedCamera
+                },
+                onFocusPlace = { _ -> },
+            )
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { driverFollowMoves == 1 }
+        assertTrue(latestState.followsNow)
+
+        // Opening along-route results frames them and pauses driver tracking even as GPS updates arrive.
+        compose.runOnIdle {
+            alongState.value =
+                AlongRouteState(
+                    open = true,
+                    query = "Fuel",
+                    activeTile = AlongRouteTile.Fuel,
+                    results = listOf(station(1, 45.46, 9.19, detourSeconds = 60.0)),
+                )
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { boundsCalls == 1 }
+        compose.runOnIdle { positions.value = GeoPoint(45.4505, 9.1800) }
+        compose.waitForIdle()
+        assertFalse(latestState.followsNow)
+        assertEquals(1, driverFollowMoves)
+
+        // Panning away while results show must stay where the user put it past 10 s and > 25 m driving.
+        compose.runOnIdle { cameraState.value = pannedCamera }
+        compose.waitForIdle()
+        assertFalse(latestState.following)
+        compose.mainClock.advanceTimeBy(12_000)
+        compose.runOnIdle { positions.value = GeoPoint(45.4520, 9.1800) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertFalse(latestState.following)
+        assertFalse(latestState.followsNow)
+        assertEquals(1, driverFollowMoves)
+
+        // Closing results returns to following the driver immediately.
+        compose.runOnIdle { alongState.value = AlongRouteState(open = false) }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { latestState.following && latestState.followsNow && driverFollowMoves >= 2 }
+    }
+
+    @Test
+    fun recenterWhileAlongResultsShowFramesResultsAndPickedStationViaGuidanceFollow() {
+        val origin = GeoPoint(45.4500, 9.1800)
+        val driverCamera = GuidedCamera(center = origin, zoom = 17.0, bearing = 0.0, byGesture = false, moving = false)
+        val framedCamera = GuidedCamera(center = GeoPoint(45.4600, 9.1900), zoom = 13.5, bearing = 0.0, byGesture = false, moving = false)
+        val focusCamera = GuidedCamera(center = GeoPoint(45.4600, 9.1900), zoom = 15.0, bearing = 0.0, byGesture = false, moving = false)
+        val pannedCamera = GuidedCamera(center = GeoPoint(45.5000, 9.2500), zoom = 13.5, bearing = 0.0, byGesture = true, moving = false)
+        val cameraState = mutableStateOf(driverCamera)
+        val positions = MutableStateFlow(origin)
+        val alongState =
+            mutableStateOf(
+                AlongRouteState(
+                    open = true,
+                    query = "Fuel",
+                    activeTile = AlongRouteTile.Fuel,
+                    results = listOf(station(1, 45.46, 9.19, detourSeconds = 60.0)),
+                ),
+            )
+        lateinit var latestState: GuidanceFollowingState
+        var driverFollowMoves = 0
+        var boundsCalls = 0
+        var focusCalls = 0
+
+        compose.setContent {
+            val followingState =
+                rememberGuidanceFollowingState(
+                    guiding = true,
+                    alongState = alongState.value,
+                    hasTappedPlace = false,
+                    positions = positions,
+                    cameraKey = Unit,
+                    readCamera = { cameraState.value },
+                )
+            latestState = followingState
+            LaunchedEffect(followingState.followsNow) {
+                if (!followingState.followsNow) return@LaunchedEffect
+                positions.collect { driverFollowMoves += 1 }
+            }
+            AlongRouteCameraEffects(
+                alongState = alongState.value,
+                routePosition = { positions.value },
+                viewportSize = DpSize(412.dp, 915.dp),
+                layoutDirection = LayoutDirection.Ltr,
+                currentZoom = { cameraState.value.zoom },
+                recenterTick = followingState.recenterAlongTick,
+                onFitBounds = { _ ->
+                    followingState.onResultsCameraMove()
+                    boundsCalls += 1
+                    cameraState.value = framedCamera
+                },
+                onFocusPlace = { _ ->
+                    followingState.onResultsCameraMove()
+                    focusCalls += 1
+                    cameraState.value = focusCamera
+                },
+            )
+            val baseGuidance =
+                GuidanceFixtures.ui(
+                    following = followingState.following,
+                    alongRouteSearch =
+                        to.pubky.maps.routing.GuidanceSearchUi(
+                            state = alongState.value,
+                            onClose = {},
+                            onBackToTiles = {},
+                            onPickTile = {},
+                            onSubmitQuery = {},
+                            onPickPlace = {},
+                        ),
+                )
+            PubkyMapsTheme(darkTheme = false) {
+                GuidanceOverlay(
+                    guidance = baseGuidance.copy(onRecenter = followingState.onRecenter),
+                    attribution = emptyList(),
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onOpenMapData = {},
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { boundsCalls == 1 }
+        compose.onNodeWithContentDescription("Re-centre").assertDoesNotExist()
+        assertEquals(0, driverFollowMoves)
+
+        // Pan away from results, tap Re-centre -> re-frames results, never jumps to driver.
+        compose.runOnIdle { cameraState.value = pannedCamera }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { !latestState.following }
+        compose.onNodeWithContentDescription("Re-centre").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { boundsCalls == 2 }
+        assertTrue(latestState.following)
+        assertFalse(latestState.followsNow)
+        assertEquals(0, driverFollowMoves)
+
+        // With a picked station, panning and tapping Re-centre focuses that station again.
+        compose.runOnIdle { alongState.value = alongState.value.copy(selectedUri = "osm:node/1") }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { focusCalls == 1 }
+        compose.runOnIdle { cameraState.value = pannedCamera }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { !latestState.following }
+        compose.onNodeWithContentDescription("Re-centre").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { focusCalls == 2 }
+        assertTrue(latestState.following)
+        assertFalse(latestState.followsNow)
+        assertEquals(0, driverFollowMoves)
     }
 }

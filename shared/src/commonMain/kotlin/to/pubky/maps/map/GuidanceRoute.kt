@@ -3,6 +3,7 @@ package to.pubky.maps.map
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.maplibre.compose.camera.CameraFit
+import org.maplibre.compose.camera.CameraMoveReason
 import org.maplibre.compose.camera.CameraUpdate
 import org.maplibre.compose.location.LocationMeasurement
 import org.maplibre.compose.location.LocationState
@@ -148,21 +150,25 @@ internal fun rememberGuidance(
     }
     LaunchedEffect(speaker, voice) { if (!voice) speaker?.stop() }
     val positions = remember(directions) { directions.directions.mapNotNull { it?.position } }
-    val follow =
-        rememberGuidanceFollow(guiding, mapState, positions, busy = alongState?.open == true || guidedTappedPlace != null)
+    val followingState =
+        rememberGuidanceFollowingState(
+            guiding = guiding,
+            alongState = alongState,
+            hasTappedPlace = guidedTappedPlace != null,
+            positions = positions,
+            cameraKey = mapState,
+            readCamera = {
+                GuidedCamera(
+                    mapState.cameraPosition,
+                    mapState.cameraMoveReason == CameraMoveReason.Gesture,
+                    mapState.isCameraMoving,
+                )
+            },
+        )
     val layoutDirection = LocalLayoutDirection.current
     val viewportSize by remember(mapState) { derivedStateOf { mapState.viewport?.size } }
     var guided by remember { mutableStateOf(false) }
     val arrived = open?.progress?.arrived == true
-    val searchShowingResults = alongState?.open == true && alongState.showingResults
-    var wasShowingAlongResults by remember { mutableStateOf(false) }
-    var recenterAlongTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(searchShowingResults, guiding) {
-        if (wasShowingAlongResults && !searchShowingResults && guiding) {
-            follow.recentre()
-        }
-        wasShowingAlongResults = searchShowingResults
-    }
     val currentOpen by rememberUpdatedState(open)
     AlongRouteCameraEffects(
         alongState = alongState,
@@ -170,9 +176,9 @@ internal fun rememberGuidance(
         viewportSize = viewportSize,
         layoutDirection = layoutDirection,
         currentZoom = { mapState.cameraPosition.zoom },
-        recenterTick = recenterAlongTick,
+        recenterTick = followingState.recenterAlongTick,
         onFitBounds = { fit ->
-            follow.recentre()
+            followingState.onResultsCameraMove()
             mapState.animateCameraToBounds(
                 BoundingBox(
                     west = fit.bounds.west,
@@ -188,7 +194,7 @@ internal fun rememberGuidance(
             )
         },
         onFocusPlace = { focus ->
-            follow.recentre()
+            followingState.onResultsCameraMove()
             mapState.animateCamera(
                 CameraUpdate(
                     center = Position(longitude = focus.center.lon, latitude = focus.center.lat),
@@ -232,9 +238,8 @@ internal fun rememberGuidance(
             .mapNotNull { loc -> loc?.point?.let { it to loc } }
             .collect { (pt, loc) -> directions.guide(pt, loc.accuracyMeters, loc.measuredAt) }
     }
-    val followsNow = guiding && follow.following && !follow.held && !searchShowingResults
-    LaunchedEffect(directions, followsNow) {
-        if (!followsNow) return@LaunchedEffect
+    LaunchedEffect(directions, followingState.followsNow) {
+        if (!followingState.followsNow) return@LaunchedEffect
         directions.directions
             .map { d ->
                 d?.position?.let { pos ->
@@ -348,11 +353,8 @@ internal fun rememberGuidance(
         directions = open,
         placeName = placeName,
         arrival = arrival,
-        following = follow.following,
-        onRecenter = {
-            follow.recentre()
-            if (searchShowingResults) recenterAlongTick += 1
-        },
+        following = followingState.following,
+        onRecenter = followingState.onRecenter,
         onRouteAgain = {
             if (open.mode == TravelMode.Transit) {
                 directions.replanTransit()
@@ -878,6 +880,62 @@ fun rememberAlongRouteSearchUi(
         onToggleCheapestFuel = onToggleCheapestFuel,
         onFuelGradeChange = onFuelGradeChange,
         now = PlaceClock(now, TimeZone.currentSystemDefault(), tzVersion),
+    )
+}
+
+/**
+ * Coordinates [GuidanceFollow] with along-route search results: keeps [GuidanceFollow] as the sole
+ * owner of `following` and map gestures, marks it busy while along-route search or a tapped-place
+ * card is open so the 10-second return rule stays paused, suppresses driver tracking ([followsNow])
+ * while results show, re-centres on results close or camera framing, and increments
+ * [recenterAlongTick] when **Re-centre** is tapped over shown results.
+ */
+@Stable
+class GuidanceFollowingState(
+    val following: Boolean,
+    val followsNow: Boolean,
+    val recenterAlongTick: Int,
+    val onRecenter: () -> Unit,
+    val onResultsCameraMove: () -> Unit,
+)
+
+/** Builds and updates [GuidanceFollowingState] for live guidance and Compose tests. */
+@Composable
+fun rememberGuidanceFollowingState(
+    guiding: Boolean,
+    alongState: AlongRouteState?,
+    hasTappedPlace: Boolean,
+    positions: Flow<GeoPoint>,
+    cameraKey: Any?,
+    readCamera: () -> GuidedCamera,
+): GuidanceFollowingState {
+    val follow =
+        rememberGuidanceFollow(
+            guiding = guiding,
+            cameraKey = cameraKey,
+            readCamera = readCamera,
+            positions = positions,
+            busy = alongState?.open == true || hasTappedPlace,
+        )
+    val searchShowingResults = alongState?.open == true && alongState.showingResults
+    val currentSearchShowingResults by rememberUpdatedState(searchShowingResults)
+    var wasShowingAlongResults by remember { mutableStateOf(false) }
+    var recenterAlongTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(searchShowingResults, guiding) {
+        if (wasShowingAlongResults && !searchShowingResults && guiding) {
+            follow.recentre()
+        }
+        wasShowingAlongResults = searchShowingResults
+    }
+    return GuidanceFollowingState(
+        following = follow.following,
+        followsNow = guiding && follow.following && !follow.held && !searchShowingResults,
+        recenterAlongTick = recenterAlongTick,
+        onRecenter = {
+            follow.recentre()
+            if (currentSearchShowingResults) recenterAlongTick += 1
+        },
+        onResultsCameraMove = { if (!follow.following) follow.recentre() },
     )
 }
 

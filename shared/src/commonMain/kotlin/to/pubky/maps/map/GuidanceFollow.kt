@@ -7,15 +7,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
-import org.maplibre.compose.camera.CameraMoveReason
 import org.maplibre.compose.camera.CameraPosition
-import org.maplibre.compose.map.MapState
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routing.metersBetween
 import kotlin.math.PI
@@ -42,11 +41,25 @@ private val HELD_AT_MOST = 3.seconds
 private const val WORLD_METERS_PER_DP = 78_271.517
 
 /** What the map says of its camera: where it is, whether a gesture moved it last, and whether it moves now. */
-internal data class GuidedCamera(
-    val position: CameraPosition,
+data class GuidedCamera(
+    val center: GeoPoint,
+    val zoom: Double,
+    val bearing: Double,
     val byGesture: Boolean,
     val moving: Boolean,
-)
+) {
+    constructor(
+        position: CameraPosition,
+        byGesture: Boolean,
+        moving: Boolean,
+    ) : this(
+        center = GeoPoint(position.center.latitude, position.center.longitude),
+        zoom = position.zoom,
+        bearing = position.bearing,
+        byGesture = byGesture,
+        moving = moving,
+    )
+}
 
 /**
  * Whether the map follows the user while a route guides them ([following]). A touch that hardly moves
@@ -68,7 +81,7 @@ internal class GuidanceFollow {
      * The camera as the app's last move left it. Null until the app moves it after Start or Re-centre: a pan
      * from before, whose momentum may still run, does not count.
      */
-    private var untouched: CameraPosition? = null
+    private var untouched: GuidedCamera? = null
 
     /** Follows the user from now on: a route starts guiding, or Re-centre. */
     fun recentre() {
@@ -79,14 +92,14 @@ internal class GuidanceFollow {
 
     fun onCamera(camera: GuidedCamera) {
         if (!camera.byGesture) {
-            untouched = camera.position
+            untouched = camera
             held = false
             return
         }
         val from = untouched ?: return
         touches++
         held = camera.moving
-        if (movedAway(from, camera.position)) following = false
+        if (movedAway(from, camera)) following = false
     }
 
     /** A light touch that only rests on the map no longer pauses it; a finger that moved it away keeps it. */
@@ -107,39 +120,36 @@ internal class GuidanceFollow {
 }
 
 private fun movedAway(
-    from: CameraPosition,
-    to: CameraPosition,
+    from: GuidedCamera,
+    to: GuidedCamera,
 ): Boolean {
     val turned = abs(to.bearing - from.bearing) % 360.0
-    val metersPerDp = WORLD_METERS_PER_DP * cos(from.center.latitude * PI / 180) / 2.0.pow(from.zoom)
-    val moved =
-        metersBetween(
-            GeoPoint(from.center.latitude, from.center.longitude),
-            GeoPoint(to.center.latitude, to.center.longitude),
-        )
+    val metersPerDp = WORLD_METERS_PER_DP * cos(from.center.lat * PI / 180) / 2.0.pow(from.zoom)
+    val moved = metersBetween(from.center, to.center)
     return moved >= TOUCH_SLACK_DP * metersPerDp ||
         abs(to.zoom - from.zoom) >= TOUCH_SLACK_ZOOM ||
         minOf(turned, 360.0 - turned) >= TOUCH_SLACK_DEGREES
 }
 
 /**
- * The [GuidanceFollow] of the live map while [guiding]: hears [mapState]'s gestures, and takes the map
- * back to the user's [positions] by itself, but not while [busy] (a panel or a place's card is open).
+ * The [GuidanceFollow] of the live map while [guiding]: reads camera updates via [readCamera]
+ * (restarted when [guiding] or [cameraKey] changes), and takes the map back to the user's
+ * [positions] by itself, but not while [busy] (a panel or a place's card is open).
  */
 @Composable
 internal fun rememberGuidanceFollow(
     guiding: Boolean,
-    mapState: MapState,
+    cameraKey: Any?,
+    readCamera: () -> GuidedCamera,
     positions: Flow<GeoPoint>,
     busy: Boolean,
 ): GuidanceFollow {
     val follow = remember { GuidanceFollow() }
-    LaunchedEffect(guiding, mapState) {
+    val currentReadCamera by rememberUpdatedState(readCamera)
+    LaunchedEffect(guiding, cameraKey) {
         if (!guiding) return@LaunchedEffect
         follow.recentre()
-        snapshotFlow {
-            GuidedCamera(mapState.cameraPosition, mapState.cameraMoveReason == CameraMoveReason.Gesture, mapState.isCameraMoving)
-        }.collectLatest {
+        snapshotFlow { currentReadCamera() }.collectLatest {
             follow.onCamera(it)
             if (follow.held) {
                 delay(HELD_AT_MOST)
