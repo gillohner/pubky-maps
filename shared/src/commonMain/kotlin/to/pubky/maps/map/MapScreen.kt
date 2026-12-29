@@ -431,6 +431,7 @@ fun MapScreen(
             NoticeActions(
                 onRetryMap = onRetryMap,
                 onOpenOfflineMaps = regions?.onOpenOfflineMaps ?: {},
+                onFixPosition = guidance?.onFixPosition ?: {},
                 onRegionTap = regions?.onNoticeTap ?: {},
                 onDismissRegion = regions?.onDismissNotice ?: {},
                 onSearchThisArea = search?.actions?.onSearchThisArea ?: {},
@@ -1009,7 +1010,8 @@ fun MapScreen(
             // Over the map alone: the banner and the bar slide in when a route starts guiding, and out when it ends.
             if (!pickingMode) {
                 // Under the banner, the one notice guidance has: what is missing (a route that fails says so in the banner).
-                val guidanceNotice = guidanceNotice(offline, chipParts, dismissedParts)
+                val guidanceNotice =
+                    guidanceNotice(offline, chipParts, dismissedParts, guidance?.positionTrouble, guidance?.onFixPosition != null)
                 GuidanceOverlay(
                     guidance,
                     attribution,

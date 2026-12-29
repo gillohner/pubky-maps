@@ -20,6 +20,7 @@ import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.PositionTrouble
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.Directions
@@ -213,6 +214,26 @@ class GuidanceScreenshotTest {
     fun offRouteTabletLight() =
         capture("guidance-off-route", Device.Tablet, dark = false) {
             Guiding(guidance(onTheWay.copy(offRoute = true, offBy = 120.0), following = false))
+        }
+
+    /** Only approximate location is allowed: why the map stands still, under the turn, with Allow. */
+    @Test
+    fun approximateLocationPhoneLight() =
+        capture("guidance-approximate-location", Device.Phone, dark = false) {
+            Guiding(guidance(onTheWay).copy(positionTrouble = PositionTrouble.Approximate, onFixPosition = {}))
+        }
+
+    @Test
+    fun approximateLocationLargeFontPhoneDark() =
+        capture("guidance-approximate-location", Device.Phone, dark = true, largeFont = true) {
+            Guiding(guidance(onTheWay).copy(positionTrouble = PositionTrouble.Approximate, onFixPosition = {}))
+        }
+
+    /** In a tunnel, or before the phone has found the satellites. */
+    @Test
+    fun noSignalPhoneDark() =
+        capture("guidance-no-signal", Device.Phone, dark = true) {
+            Guiding(guidance(onTheWay).copy(positionTrouble = PositionTrouble.NoSignal))
         }
 
     /** No new route came: why, with Find a new route again, the route still guiding; routing named as missing. */

@@ -305,6 +305,11 @@ planning fades out under them; when it ends they slide out again and route plann
   follows again. So does the map by itself, 10 seconds after you last moved it and once you are 25 m
   further on; standing still, or with a place's card or the search along the route open, it stays
   where you put it.
+- When the map cannot follow you, the notice chip under the banner says why, and the turn stays readable
+  over it: "The map can't follow you: only approximate location is allowed" or "… location access is
+  off" (a tap on **Allow** opens the app's settings), "… location is off" (**Turn on** opens the phone's
+  location setting), and "Waiting for a GPS signal" after 15 seconds without a position, as in a tunnel.
+  A trip by public transport and a route you have arrived on say none of it.
 - The screen stays on.
 - While it guides, tapping a place on the map or long-pressing to drop a pin opens a compact card
   over the bar with **Add stop** (keeping guidance running); tapping the empty map dismisses it.
@@ -405,7 +410,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.
 - `routing/Valhalla.kt`, `routing/Routing.kt`: the Valhalla client and server list.
-- `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`,
+- `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`, `map/GuidancePosition.kt`,
   `map/GuidanceOverlay.kt`: guidance.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
 - `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route (and its stops as `<wpt>`) as a GPX file;

@@ -92,6 +92,14 @@ sealed interface MapNotice {
         override val priority = 1
     }
 
+    /** While a route guides the user: why the map cannot follow them. [fixable]: a tap opens the setting that helps. */
+    data class NoPosition(
+        val trouble: PositionTrouble,
+        val fixable: Boolean,
+    ) : MapNotice {
+        override val priority = 1
+    }
+
     /** The region of the view: its download chip, its progress, "is ready". */
     data class Region(
         val notice: RegionNotice,
@@ -213,13 +221,15 @@ fun shownNotices(
     return ShownNotices(chip)
 }
 
-/** Guidance's one notice, under its banner: what is missing, as on the map. */
+/** Guidance's one notice, under its banner: why the map cannot follow the user ([trouble]), else what is missing, as on the map. */
 fun guidanceNotice(
     offline: Boolean,
     missing: Set<ServicePart>,
     dismissedParts: Set<ServicePart>,
+    trouble: PositionTrouble? = null,
+    troubleFixable: Boolean = false,
 ): MapNotice? =
-    shownNotices(
+    trouble?.let { MapNotice.NoPosition(it, troubleFixable) } ?: shownNotices(
         mapUnavailable = false,
         offline = offline,
         connected = true,
@@ -274,12 +284,33 @@ fun MapNotice.text(): String =
     when (this) {
         is MapNotice.MapFailed -> if (connected) "The map could not load" else "The map could not load. Check your connection."
         MapNotice.NoMap -> RegionNotice.NoMap.text()
+        is MapNotice.NoPosition -> trouble.text
         is MapNotice.Region -> notice.text()
         MapNotice.SearchThisArea -> SEARCH_THIS_AREA
         is MapNotice.LayerStatus -> layerStatusMessage(detail, status).orEmpty()
         is MapNotice.Missing -> missingChipText(parts)
         MapNotice.UpdateReady -> "Update ready"
     }
+
+private val PositionTrouble.text: String
+    get() =
+        when (this) {
+            PositionTrouble.Approximate -> "The map can't follow you: only approximate location is allowed"
+            PositionTrouble.AccessOff -> "The map can't follow you: location access is off"
+            PositionTrouble.LocationOff -> "The map can't follow you: location is off"
+            PositionTrouble.NoSignal -> "Waiting for a GPS signal"
+        }
+
+/** The words for the tap that helps: "Allow" opens the app's settings, "Turn on" the phone's location setting; null when only waiting does. */
+private val PositionTrouble.fix: String?
+    get() =
+        when (this) {
+            PositionTrouble.Approximate, PositionTrouble.AccessOff -> "Allow"
+            PositionTrouble.LocationOff -> "Turn on"
+            PositionTrouble.NoSignal -> null
+        }
+
+private val MapNotice.NoPosition.fix: String? get() = trouble.fix?.takeIf { fixable }
 
 /** "Search this area", as Google Maps says it. */
 internal const val SEARCH_THIS_AREA = "Search this area"
@@ -288,6 +319,7 @@ internal const val SEARCH_THIS_AREA = "Search this area"
 class NoticeActions(
     val onRetryMap: () -> Unit = {},
     val onOpenOfflineMaps: () -> Unit = {},
+    val onFixPosition: () -> Unit = {},
     val onRegionTap: () -> Unit = {},
     val onDismissRegion: () -> Unit = {},
     val onSearchThisArea: () -> Unit = {},
@@ -423,6 +455,7 @@ private fun ChipSurface(
         when (notice) {
             is MapNotice.MapFailed -> null
             MapNotice.NoMap -> "Open offline maps" to actions.onOpenOfflineMaps
+            is MapNotice.NoPosition -> notice.fix?.let { it to actions.onFixPosition }
             is MapNotice.Region -> (if (notice.notice is RegionNotice.Download) "Download" else "Open offline maps") to actions.onRegionTap
             MapNotice.SearchThisArea -> null to actions.onSearchThisArea
             is MapNotice.LayerStatus -> layerNoticeTap(notice.status, actions.onTapLayerStatus)
@@ -519,6 +552,10 @@ private fun TapCue(notice: MapNotice) {
             Text("Install", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
 
+        notice is MapNotice.NoPosition -> {
+            notice.fix?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
+        }
+
         notice is MapNotice.LayerStatus && notice.status == MapDetailStatus.Unreachable -> {
             Text("Try again", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
@@ -555,6 +592,10 @@ private fun NoticeIcon(notice: MapNotice) {
                     LabelIcon(AppIcons.CloudOff)
                 }
             }
+        }
+
+        is MapNotice.NoPosition -> {
+            LabelIcon(AppIcons.WrongLocation)
         }
 
         MapNotice.SearchThisArea -> {

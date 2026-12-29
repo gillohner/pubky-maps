@@ -620,6 +620,7 @@ the update chip ends with **Install** and an unreachable layer chip with **Try a
 | --- | --- | --- | --- |
 | 1 | No map style could load, with a connection and Offline mode off | "The map could not load", in the error colours | **Retry** asks the style list again |
 | 1 | In Offline mode or without a connection the phone has no map of the view, and the download chip does not apply. This includes a map whose styles failed without a connection | "No map of this area on this phone" | Opens Offline maps. Without a connection the map also comes back by itself once the connection does |
+| 1 | A route guides you and the map cannot follow | Why ([Following you](directions.md#following-you)) | **Allow** or **Turn on** opens the setting that helps |
 | 2 | In Offline mode or without a connection, the region of the view is not on the phone | The download chip ([Offline maps](offline.md#on-the-map)) | Downloads, or opens Offline maps |
 | 3 | Results are open and you moved the map | "Search this area" | Searches the view ([Search](search.md#search-this-area)) |
 | 4 (first) | The layer switched on last is on and draws nothing (until it draws, is dismissed, or the app restarts) | "Zoom in to see …", "Loading …", "No … here", "… needs a connection once", or "Can't reach …" | Zooms to its minimum zoom, moves to the nearest known place, or retries |
@@ -628,7 +629,7 @@ the update chip ends with **Install** and an unreachable layer chip with **Try a
 
 - A chip waits while one of a higher priority shows, and shows when that one leaves. "Search this
   area" is an action, so it also shows under a priority 1 chip, 8 dp under it.
-- A priority 1 chip says why the map is blank: it cannot be put away. A build without regions keeps the older sentence without a connection: "The map
+- A priority 1 chip says why the map is blank or cannot follow you: it cannot be put away. A build without regions keeps the older sentence without a connection: "The map
   could not load. Check your connection." with **Retry**.
 - A swipe to the side puts away a chip of priority 2 ("Download …"), 4 or 5; TalkBack has the action
   Dismiss. A download chip stays away for that region, and the update chip, until the app starts

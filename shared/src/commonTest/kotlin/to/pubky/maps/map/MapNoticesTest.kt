@@ -167,6 +167,14 @@ class MapNoticesTest {
     }
 
     @Test
+    fun guidanceSaysFirstWhyTheMapCannotFollow() {
+        val approximate =
+            guidanceNotice(offline = true, missing = two, dismissedParts = two, PositionTrouble.Approximate, troubleFixable = true)
+        assertEquals(MapNotice.NoPosition(PositionTrouble.Approximate, fixable = true), approximate)
+        assertEquals("The map can't follow you: only approximate location is allowed", approximate?.text())
+    }
+
+    @Test
     fun guidanceHasTheMissingPartsOnly() {
         assertEquals(MapNotice.Missing(two), guidanceNotice(offline = false, missing = two, dismissedParts = emptySet()))
         assertNull(guidanceNotice(offline = true, missing = two, dismissedParts = emptySet()))
