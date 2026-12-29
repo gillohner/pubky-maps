@@ -204,7 +204,7 @@ def npm_unpack(spec: str, dest: pathlib.Path) -> pathlib.Path:
     subprocess.run(["npm", "pack", spec], cwd=sub, check=True, stdout=subprocess.DEVNULL)
     tgz = next(sub.glob("*.tgz"))
     with tarfile.open(tgz, "r:gz") as tar:
-        tar.extractall(sub)
+        tar.extractall(sub, filter="data")
     return sub / "package"
 
 

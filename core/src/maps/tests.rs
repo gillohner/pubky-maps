@@ -896,3 +896,44 @@ fn rating_post_of_reads_only_valid_place_ratings_and_normalizes_place() {
         .is_none()
     );
 }
+
+#[tokio::test]
+async fn delete_dir_entries_stops_when_a_page_repeats() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let deleted = Arc::new(Mutex::new(Vec::<String>::new()));
+    let result = delete_dir_entries(
+        || {
+            let calls = Arc::clone(&calls);
+            async move {
+                let mut guard = calls.lock().unwrap();
+                *guard += 1;
+                assert!(
+                    *guard <= 2,
+                    "delete loop repeated an unchanged page too many times"
+                );
+                Ok(ListPage {
+                    entries: vec![ListEntry {
+                        uri: format!("pubky://{AUTHOR}/pub/maps/v1/posts/0034/0034.json"),
+                        path: "/pub/maps/v1/posts/0034/0034.json".into(),
+                    }],
+                    next_cursor: None,
+                })
+            }
+        },
+        |path| {
+            let deleted = Arc::clone(&deleted);
+            async move {
+                deleted.lock().unwrap().push(path);
+                Ok(())
+            }
+        },
+        "0034",
+    )
+    .await;
+    assert!(matches!(result, Err(CoreError::Internal { .. })));
+    assert_eq!(*calls.lock().unwrap(), 2);
+    assert_eq!(
+        *deleted.lock().unwrap(),
+        vec!["/pub/maps/v1/posts/0034/0034.json"]
+    );
+}

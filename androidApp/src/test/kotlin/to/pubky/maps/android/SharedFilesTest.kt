@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,38 +34,59 @@ class SharedFilesTest {
     @Test
     fun aSharedFileOpensTheShareSheetWithItsContentUri() {
         runBlocking { app.shareFile(gpx) }
-        val chooser = checkNotNull(shadowOf(app).nextStartedActivity)
-        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val chooser1 = checkNotNull(shadowOf(app).nextStartedActivity)
+        assertEquals(Intent.ACTION_CHOOSER, chooser1.action)
         @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33+; the app runs from 26.
-        val send = checkNotNull(chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
-        assertEquals(Intent.ACTION_SEND, send.action)
-        assertEquals(GPX_MIME_TYPE, send.type)
-        assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        val send1 = checkNotNull(chooser1.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+        assertEquals(Intent.ACTION_SEND, send1.action)
+        assertEquals(GPX_MIME_TYPE, send1.type)
+        assertTrue(send1.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         @Suppress("DEPRECATION")
-        val uri = checkNotNull(send.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
-        assertEquals("content", uri.scheme)
-        assertEquals(sharedFilesAuthority(app), uri.authority)
-        assertEquals("To Kunsthaus by car.gpx", uri.lastPathSegment)
+        val uri1 = checkNotNull(send1.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        assertEquals("content", uri1.scheme)
+        assertEquals(sharedFilesAuthority(app), uri1.authority)
+        assertEquals("To Kunsthaus by car.gpx", uri1.lastPathSegment)
         // The chooser hands the grant of the clip on to the app picked.
-        assertEquals(uri, send.clipData?.getItemAt(0)?.uri)
-        assertEquals(gpx.text, File(app.cacheDir, "shared/To Kunsthaus by car.gpx").readText())
+        assertEquals(uri1, send1.clipData?.getItemAt(0)?.uri)
+        assertFalse(File(app.cacheDir, "shared/To Kunsthaus by car.gpx").exists())
+
+        // Sharing the same file name again gives a fresh address so an older grant stays isolated.
+        runBlocking { app.shareFile(gpx.copy(text = "<gpx version=\"1.1\" second=\"true\"></gpx>\n")) }
+        val chooser2 = checkNotNull(shadowOf(app).nextStartedActivity)
+
+        @Suppress("DEPRECATION")
+        val send2 = checkNotNull(chooser2.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+
+        @Suppress("DEPRECATION")
+        val uri2 = checkNotNull(send2.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        assertEquals("To Kunsthaus by car.gpx", uri2.lastPathSegment)
+        assertNotEquals(uri1, uri2)
     }
 
     @Test
     fun filesSharedOverADayAgoAreDeletedWhenTheNextIsWritten() {
         val dir = createTempDirectory("shared").toFile()
         val now = 1_795_608_000_000L
-        val old = File(dir, "From Kunsthaus on foot.gpx").apply { writeText("old") }
+        val oldDir = File(dir, "old-share").apply { mkdirs() }
+        val old = File(oldDir, "From Kunsthaus on foot.gpx").apply { writeText("old") }
         old.setLastModified(now - 25 * 3_600_000L)
-        val recent = File(dir, "To Zürich HB by bike.gpx").apply { writeText("recent") }
+        oldDir.setLastModified(now - 25 * 3_600_000L)
+        val recentDir = File(dir, "recent-share").apply { mkdirs() }
+        val recent = File(recentDir, "To Zürich HB by bike.gpx").apply { writeText("recent") }
         recent.setLastModified(now - 3_600_000L)
+        recentDir.setLastModified(now - 3_600_000L)
         val written = checkNotNull(writeSharedFile(dir, gpx, now))
         assertEquals(gpx.text, written.readText())
-        assertFalse(old.exists())
+        assertEquals("To Kunsthaus by car.gpx", written.name)
+        assertNotEquals(dir, written.parentFile)
+        assertEquals(dir, written.parentFile?.parentFile)
+        assertFalse(oldDir.exists())
         assertTrue(recent.exists())
-        // The same name again replaces it.
-        writeSharedFile(dir, gpx.copy(text = "again"), now)
-        assertEquals("again", written.readText())
+        // The same file name again gets its own subfolder and leaves the recent one intact.
+        val second = checkNotNull(writeSharedFile(dir, gpx.copy(text = "again"), now))
+        assertEquals("again", second.readText())
+        assertEquals(gpx.text, written.readText())
+        assertNotEquals(written.parentFile, second.parentFile)
         dir.deleteRecursively()
     }
 

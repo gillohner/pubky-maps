@@ -12,7 +12,9 @@ import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.buildDirectionsLink
 import to.pubky.maps.core.buildPlaceLink
 import to.pubky.maps.core.buildRouteLink
+import to.pubky.maps.core.findMapLink
 import to.pubky.maps.core.placeFromText
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.core.TravelMode as CoreTravelMode
 
 /**
@@ -21,14 +23,20 @@ import to.pubky.maps.core.TravelMode as CoreTravelMode
  */
 class CoreMapLinks(
     private val core: suspend () -> PubkyMapsCore,
+    private val offlineMode: () -> Boolean,
 ) : MapLinks {
+    constructor(core: suspend () -> PubkyMapsCore) : this(core, { OfflineMode.on })
+
     override fun read(text: String): OpenedLink? = placeFromText(text)?.toOpenedLink()
 
     override suspend fun open(
         text: String,
         pinakesServers: List<String>,
     ): OpenedLink? {
-        if (placeFromText(text) == null) return null
+        val fromText = placeFromText(text)?.toOpenedLink() ?: return null
+        if (offlineMode()) {
+            return fromText.copy(shortLinkUnfollowed = findMapLink(text)?.needsRedirect == true)
+        }
         return core().openMapLink(text, pinakesServers).toOpenedLink()
     }
 

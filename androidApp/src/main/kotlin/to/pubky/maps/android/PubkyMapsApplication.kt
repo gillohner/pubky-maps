@@ -262,8 +262,10 @@ class PubkyMapsApplication : Application() {
      */
     private val core = SharedCore { createPubkyMapsCore(settingsRepository.coreServersForTheRun()) }
 
+    private val linkOfflineMode: () -> Boolean = { settingsRepository.settings.value?.offlineMode ?: OfflineMode.on }
+
     /** Map links, read and built by the core. */
-    val mapLinks: MapLinks = CoreMapLinks(core::get)
+    val mapLinks: MapLinks = CoreMapLinks(core::get, linkOfflineMode)
 
     /** The place a link from another app opened; kept for the whole process like the map's other state. */
     val linkedPlaces =
@@ -273,6 +275,7 @@ class PubkyMapsApplication : Application() {
             onPinakesReachable = { reachable ->
                 if (reachable) serviceHealth.recovered(ServicePart.Pinakes) else serviceHealth.failed(ServicePart.Pinakes)
             },
+            offlineMode = linkOfflineMode,
             readablePinakes = pinakesShapes::readable,
         )
 

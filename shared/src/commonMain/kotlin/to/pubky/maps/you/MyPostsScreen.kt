@@ -285,6 +285,7 @@ fun MyPostsScreen(
     if (deletingPost != null && deletePost != null) {
         DeletePostDialog(
             isRating = deletingPost.isRating,
+            hasPhotos = deletingPost.photo,
             onConfirm = {
                 deletingPostUri = null
                 deletePost(deletingPost)

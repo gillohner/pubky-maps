@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.toPlaceRef
 import to.pubky.maps.tracks.SharedFile
@@ -61,6 +62,7 @@ class LinkedPlaces(
     private val clock: Clock = Clock.System,
     /** The Pinakes servers of a list the app can read (see [to.pubky.maps.search.PinakesCardShapes]). */
     private val readablePinakes: (List<String>) -> List<String> = { it },
+    private val offlineMode: () -> Boolean = { OfflineMode.on },
     private val onPinakesReachable: (Boolean) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(LinkedPlaceState())
@@ -98,16 +100,19 @@ class LinkedPlaces(
                         fromText.origin != null ||
                         fromText.waypoints.isNotEmpty()
                 if (shownNow) write(generation) { placed(fromText, generation, placedAt = nextPlacedAt(it)) }
+                val offline = offlineMode()
                 val refined =
                     try {
-                        links.open(text, pinakesServers) ?: fromText
+                        links.open(text, if (offline) emptyList() else pinakesServers) ?: fromText
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         // No core (it could not be built): the link text is all there is.
                         fromText.copy(coreUnavailable = true)
                     }
-                if (pinakesServers.isNotEmpty() && !refined.coreUnavailable) onPinakesReachable(!refined.pinakesUnreachable)
+                if (!offline && pinakesServers.isNotEmpty() && !refined.coreUnavailable) {
+                    onPinakesReachable(!refined.pinakesUnreachable)
+                }
                 write(generation) {
                     val moved = !shownNow || refined.point != fromText.point
                     placed(refined, generation, placedAt = if (moved) nextPlacedAt(it) else it.placedAt)

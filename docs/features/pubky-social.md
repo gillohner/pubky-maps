@@ -430,7 +430,8 @@ The same job sends waiting [map notes](map-notes.md#waiting-notes).
   newest version on the homeserver (last edit wins for text and kept or removed photos while
   keeping `parent`, `embed`, `lock`, unknown fields, kept attachment metadata, and photos added
   concurrently by another app since the last scan); deleting a post removes every version in its
-  `/pub/social/v1/posts/<id>/` folder without deleting shared files under `/pub/social/v1/files/`.
+  `/pub/social/v1/posts/<id>/` folder without deleting shared files under `/pub/social/v1/files/`
+  (the delete dialog notes this when deleting a photo post).
 - What is kept on the phone only has its own database (`phone-data.db`), which sign-out keeps.
 
 See [Architecture](../architecture.md#data-on-the-phone).

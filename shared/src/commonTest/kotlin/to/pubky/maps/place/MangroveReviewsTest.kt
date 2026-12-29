@@ -20,6 +20,7 @@ import to.pubky.maps.write.Kept
 import to.pubky.maps.write.SavedEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -381,5 +382,18 @@ class MangroveReviewsTest {
                 ),
             ),
         )
+    }
+
+    @Test
+    fun autoLoadOnlyAppliesToFilesMangroveReviewsHost() {
+        assertTrue(isAutoLoadedMangrovePhotoUrl("https://files.mangrove.reviews/hash.jpg"))
+        assertTrue(isAutoLoadedMangrovePhotoUrl("HTTPS://FILES.MANGROVE.REVIEWS/hash.jpg#view"))
+        assertFalse(isAutoLoadedMangrovePhotoUrl("https://files.mangrove.reviews:8443/hash.jpg"))
+        assertFalse(isAutoLoadedMangrovePhotoUrl("http://files.mangrove.reviews/hash.jpg"))
+        assertFalse(isAutoLoadedMangrovePhotoUrl("https://tracker.example/photo.jpg"))
+        assertFalse(isAutoLoadedMangrovePhotoUrl("https://user:pass@files.mangrove.reviews/hash.jpg"))
+        assertEquals("files.mangrove.reviews", mangrovePhotoHost("https://files.mangrove.reviews/hash.jpg"))
+        assertEquals("tracker.example", mangrovePhotoHost("https://tracker.example:8443/photo.jpg"))
+        assertEquals("sub_host.example", mangrovePhotoHost("https://sub_host.example/photo.jpg"))
     }
 }

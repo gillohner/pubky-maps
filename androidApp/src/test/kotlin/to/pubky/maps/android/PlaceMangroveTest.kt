@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -27,7 +28,9 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.MangroveReview
+import to.pubky.maps.place.MangroveReviewImage
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -166,5 +169,53 @@ class PlaceMangroveTest {
         compose.onAllNodesWithText("Reviews from Mangrove").assertCountEquals(0)
         compose.onAllNodesWithText("Read on Mangrove").assertCountEquals(0)
         compose.onAllNodesWithText("Reviews: Mangrove").assertCountEquals(0)
+    }
+
+    @Test
+    fun onlyFilesMangroveReviewsAutoLoadsWhileExternalHostsWaitForTap() {
+        val loadedUrls = mutableListOf<String>()
+        val mangrovePhoto = "https://files.mangrove.reviews/abc123.jpg"
+        val externalPhoto = "https://tracker.example/photo.jpg"
+        val reviews =
+            listOf(
+                sampleReview(1).copy(
+                    images =
+                        listOf(
+                            MangroveReviewImage(url = mangrovePhoto, label = "Espresso"),
+                            MangroveReviewImage(url = externalPhoto, label = "Patio"),
+                        ),
+                ),
+            )
+        val page = PlacePageState(place = ref, mangroveReviews = reviews, loading = emptySet())
+        compose.setContent {
+            PubkyMapsTheme {
+                CompositionLocalProvider(
+                    LocalRemoteImage provides { url, _, _, _, _, _ -> loadedUrls += url },
+                ) {
+                    Column(Modifier.width(360.dp).verticalScroll(rememberScrollState())) {
+                        PlaceSections(
+                            page,
+                            context,
+                            PlacePageActions(
+                                onClose = {},
+                                onShare = null,
+                                openIn = emptyList(),
+                                onOpenIn = {},
+                                onOpenLink = {},
+                                onLoadMorePosts = {},
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithText("Load photo").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("tracker.example").assertIsDisplayed()
+        assertEquals(listOf(mangrovePhoto), loadedUrls)
+
+        compose.onNodeWithText("Load photo").performClick()
+        compose.onAllNodesWithText("Load photo").assertCountEquals(0)
+        assertEquals(listOf(mangrovePhoto, externalPhoto), loadedUrls)
     }
 }

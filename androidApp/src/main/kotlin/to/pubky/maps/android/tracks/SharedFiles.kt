@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import to.pubky.maps.tracks.SharedFile
 import java.io.File
 import java.io.IOException
+import java.security.SecureRandom
 import kotlin.time.Duration.Companion.days
 
 /** Lends other apps the files the app shares (a route's GPX): the cache's shared/ folder (res/xml/shared_files.xml). */
@@ -24,6 +25,14 @@ fun sharedFilesAuthority(context: Context): String = "${context.packageName}.fil
 
 /** A shared file older than this was taken long ago: the app that took it read it as it came. */
 private val KEPT_FOR = 1.days
+
+private val shareTokenRandom = SecureRandom()
+
+private fun nextShareFolder(): String {
+    val bytes = ByteArray(16)
+    shareTokenRandom.nextBytes(bytes)
+    return bytes.joinToString("") { "%02x".format(it) }
+}
 
 /**
  * Shares [file] through the system share sheet: written off the main thread into the cache's
@@ -59,8 +68,9 @@ suspend fun Context.shareFile(file: SharedFile) {
 }
 
 /**
- * Writes [file] into [dir] under its name and returns it, after deleting the files there older than
- * [KEPT_FOR] at [nowMillis]; null when it cannot be written (no space left, no cache).
+ * Writes [file] under its own random subfolder of [dir] and returns it, after deleting files or
+ * subfolders there older than [KEPT_FOR] at [nowMillis]; null when it cannot be written (no space
+ * left, no cache).
  */
 internal fun writeSharedFile(
     dir: File,
@@ -68,9 +78,12 @@ internal fun writeSharedFile(
     nowMillis: Long,
 ): File? =
     try {
-        dir.listFiles()?.filter { nowMillis - it.lastModified() > KEPT_FOR.inWholeMilliseconds }?.forEach { it.delete() }
+        dir.listFiles()?.filter { nowMillis - it.lastModified() > KEPT_FOR.inWholeMilliseconds }?.forEach { it.deleteRecursively() }
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("No folder $dir")
-        File(dir, file.name).also { it.writeText(file.text) }
+        val shareDir = File(dir, nextShareFolder())
+        if (!shareDir.mkdirs()) throw IOException("No folder $shareDir")
+        val safeName = File(file.name).name.ifEmpty { "shared" }
+        File(shareDir, safeName).also { it.writeText(file.text) }
     } catch (e: IOException) {
         null
     }

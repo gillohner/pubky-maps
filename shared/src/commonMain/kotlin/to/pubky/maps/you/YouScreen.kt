@@ -575,6 +575,7 @@ fun YouScreen(
     if (deletingPost != null && deletePost != null) {
         DeletePostDialog(
             isRating = deletingPost.isRating,
+            hasPhotos = deletingPost.photo,
             onConfirm = {
                 deletingPostUri = null
                 deletePost(deletingPost)
@@ -1179,13 +1180,20 @@ internal fun KeptAndPendingRow(
 @Composable
 internal fun DeletePostDialog(
     isRating: Boolean,
+    hasPhotos: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val message =
+        if (hasPhotos) {
+            "It is deleted from your homeserver. Attached photos stay public in your files. Apps and indexers that read it may still show it for a while."
+        } else {
+            "It is deleted from your homeserver. Apps and indexers that read it may still show it for a while."
+        }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isRating) "Delete this rating?" else "Delete this post?") },
-        text = { Text("It is deleted from your homeserver. Apps and indexers that read it may still show it for a while.") },
+        text = { Text(message) },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

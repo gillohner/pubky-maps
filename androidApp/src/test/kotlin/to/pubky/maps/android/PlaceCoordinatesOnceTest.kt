@@ -24,7 +24,9 @@ import to.pubky.maps.place.PlaceHeader
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSections
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.ui.PubkyMapsTheme
 
@@ -71,5 +73,40 @@ class PlaceCoordinatesOnceTest {
         show(provider = LinkProvider.Google)
         compose.onNodeWithText("From a Google Maps link").assertExists()
         compose.onAllNodesWithText("47.3497, 8.4914", substring = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun anUnfollowedShortLinkSaysItNeedsAConnection() {
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                nowMillis = 1_795_608_000_000,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+                provider = LinkProvider.Google,
+            )
+        val page =
+            PlacePageState(
+                PlaceRef(
+                    uri = "https://maps.app.goo.gl/AbCdEf123",
+                    name = "Zürich Hauptbahnhof",
+                    point = null,
+                    osm = null,
+                    source = PlaceSource.LinkText,
+                    offline = true,
+                    shortLinkUnfollowed = true,
+                ),
+                loading = emptySet(),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlaceHeader(page, context, actions)
+                    PlaceSections(page, context, actions)
+                }
+            }
+        }
+        compose.onNodeWithText("Short links need a connection").assertExists()
     }
 }

@@ -321,6 +321,10 @@ class BuildFuelPricesTest(unittest.TestCase):
         self.assertLess(manifest_pos, prune_pos)
         self.assertIn("--previous-manifest prev/fuel-manifest.json", text)
         self.assertIn("--min-age-seconds 3600", text)
+        self.assertNotIn("--dir prev || true", text)
+        download_block = text[text.index("download previous fuel prices"):text.index("build per-country fuel prices")]
+        self.assertIn("gh release view fuel-prices", download_block)
+        self.assertIn(".assets | length", download_block)
 
     def test_prune_keeps_active_and_recent_assets(self):
         assets = [

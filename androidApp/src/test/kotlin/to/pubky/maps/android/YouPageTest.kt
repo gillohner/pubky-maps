@@ -841,6 +841,7 @@ class YouPageTest {
         compose.onNodeWithContentDescription("Post options").performClick()
         compose.onNodeWithText("Delete").performClick()
         compose.onNodeWithText("Delete this post?").assertIsDisplayed()
+        compose.onAllNodesWithText("Attached photos stay public in your files.", substring = true).assertCountEquals(0)
         compose.onNodeWithText("Delete").performClick()
         assertEquals(listOf(postUri), deleted.map { it.uri })
     }
@@ -923,5 +924,11 @@ class YouPageTest {
         compose.runOnUiThread { pendingCallback?.invoke(true) }
         compose.waitForIdle()
         compose.onAllNodesWithText("Edit post").assertCountEquals(0)
+
+        // Delete dialog for the photo post notes that attached photos stay public in files.
+        compose.onNodeWithContentDescription("Post options").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete this post?").assertIsDisplayed()
+        compose.onNodeWithText("Attached photos stay public in your files.", substring = true).assertIsDisplayed()
     }
 }

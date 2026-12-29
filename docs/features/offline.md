@@ -43,7 +43,9 @@ While it is on:
 - The app asks no server for the map, search, places, routes, map notes or place details: each of
   these clients refuses a request before it leaves the phone, and the map's resource provider
   answers every map request as a failed connection, so MapLibre's own client asks nothing either.
-  Search answers from what is on the phone. A route is asked of no server: the route sheet says
+  Search answers from what is on the phone. Opened map links read only the shared link text without
+  building the core or asking Pinakes, and a short link shows `"Short links need a connection"`. A
+  route is asked of no server: the route sheet says
   "Routes need a connection" with **Turn off Offline mode**, which switches the mode off and asks
   for the route again.
 - The app looks for no app update by itself.

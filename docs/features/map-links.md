@@ -24,7 +24,9 @@ place page.
 - The map moves there once per link opened: coming back from Settings keeps where you moved the
   map, and the same link opened again moves it again. A link opened after the phone stopped the app
   in the background moves the map too, also when the app comes back on another page.
-- Short links (`maps.app.goo.gl`, `maps.apple/p/`) are followed by their redirect header only.
+- Short links (`maps.app.goo.gl`, `maps.apple/p/`) are followed by their redirect header only
+  (except in [Offline mode](offline.md#offline-mode), which uses the link text alone and shows
+  `"Short links need a connection"` without touching the network).
 - While a link or a route link's stops are still being resolved, the opening sheet ("Opening the link…") shows.
 - The place's name and point come from Pinakes when it knows the link, else from the link text.
 - Opening a link asks the Pinakes server list.

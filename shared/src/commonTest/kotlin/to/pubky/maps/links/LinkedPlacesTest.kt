@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.TestClock
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.formatCoordinate
@@ -429,5 +430,27 @@ class LinkedPlacesTest {
                 twoStopPlaces.state.value.route
                     ?.origin,
             )
+        }
+
+    @Test
+    fun offlineModeSkipsPinakesReachabilityReport() =
+        runTest(StandardTestDispatcher()) {
+            val reported = mutableListOf<Boolean>()
+            val links = FakeMapLinks { openedLink(source = it, shortLinkUnfollowed = true) }
+            val places =
+                LinkedPlaces(
+                    links,
+                    backgroundScope,
+                    clock = TestClock(),
+                    onPinakesReachable = { reported += it },
+                )
+            OfflineMode.set(true)
+            try {
+                places.open("https://maps.app.goo.gl/abc", listOf("https://pinakes.example"))
+                runCurrent()
+                assertTrue(reported.isEmpty())
+            } finally {
+                OfflineMode.set(false)
+            }
         }
 }
