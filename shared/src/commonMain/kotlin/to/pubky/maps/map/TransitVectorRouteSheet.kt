@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -61,6 +63,7 @@ fun transitVectorRouteSlot(
     onFocusStop: (TransitVectorStop) -> Unit,
     onOpenStop: (PlaceRef) -> Unit = {},
     onOpenOsmRelation: (Long) -> Unit,
+    onRetryStops: (() -> Unit)? = null,
     onClose: () -> Unit,
     stop: SheetStop,
     onStopChange: (SheetStop) -> Unit,
@@ -102,6 +105,7 @@ fun transitVectorRouteSlot(
                         onFocusStop = onFocusStop,
                         onOpenStop = onOpenStop,
                         onOpenOsmRelation = onOpenOsmRelation,
+                        onRetryStops = onRetryStops,
                         onSelectStop = onSelectStop,
                     )
                 },
@@ -129,6 +133,7 @@ fun transitVectorRouteSlot(
                     onFocusStop = onFocusStop,
                     onOpenStop = onOpenStop,
                     onOpenOsmRelation = onOpenOsmRelation,
+                    onRetryStops = onRetryStops,
                     onSelectStop = onSelectStop,
                 )
             }
@@ -228,15 +233,20 @@ fun TransitVectorRouteBody(
     onOpenStop: (PlaceRef) -> Unit = {},
     onOpenOsmRelation: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onRetryStops: (() -> Unit)? = null,
     onSelectStop: ((TransitVectorStop) -> Unit)? = null,
 ) {
     val lineColor = transitVectorColor(route.mode, route.colourHex, dark = isAppDark)
     val stops = details?.stops.orEmpty()
     val stopCountLabel =
-        when (stops.size) {
-            0 -> null
-            1 -> "1 stop in view"
-            else -> "${stops.size} stops in view"
+        if (details?.stopsStatus == TransitRouteStopsStatus.Loaded) {
+            when (stops.size) {
+                0 -> null
+                1 -> if (details.allLineStops) "1 stop" else "1 stop in view"
+                else -> if (details.allLineStops) "${stops.size} stops" else "${stops.size} stops in view"
+            }
+        } else {
+            null
         }
     val operatorText = (details?.operatorName ?: route.operatorName)?.takeIf { it.isNotBlank() }
     val summary = listOfNotNull(operatorText, stopCountLabel).joinToString(" · ")
@@ -284,7 +294,7 @@ fun TransitVectorRouteBody(
             )
         }
         when {
-            details == null -> {
+            details == null || details.stopsStatus == TransitRouteStopsStatus.Loading -> {
                 Text(
                     "Loading stops…",
                     style = MaterialTheme.typography.bodySmall,
@@ -292,9 +302,35 @@ fun TransitVectorRouteBody(
                 )
             }
 
+            details.stopsStatus == TransitRouteStopsStatus.Failed -> {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    Text(
+                        "Stops could not be loaded.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (onRetryStops != null) {
+                        TextButton(
+                            onClick = onRetryStops,
+                            modifier = Modifier.offset(x = (-12).dp),
+                        ) {
+                            Text("Try again")
+                        }
+                    }
+                }
+            }
+
+            details.stopsStatus == TransitRouteStopsStatus.Offline -> {
+                Text(
+                    "Stops need a connection.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             stops.isEmpty() -> {
                 Text(
-                    "Zoom in to load stops along this line.",
+                    if (details.allLineStops) "No stops listed for this line." else "Zoom in to load stops along this line.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

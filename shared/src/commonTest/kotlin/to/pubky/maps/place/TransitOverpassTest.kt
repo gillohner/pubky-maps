@@ -23,6 +23,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.TRANSIT_OVERPASS_PREFIX
 import to.pubky.maps.map.TappedTransitRoute
 import to.pubky.maps.map.TransitOverpassCollections
+import to.pubky.maps.map.TransitRouteStopsStatus
 import to.pubky.maps.map.buildTransitOverpassCollections
 import to.pubky.maps.map.computeTransitOverpassRouteDetails
 import to.pubky.maps.map.isAppMapLayer
@@ -30,7 +31,9 @@ import to.pubky.maps.map.nearestTransitOverpassOutsideView
 import to.pubky.maps.map.parseTransitRouteFeature
 import to.pubky.maps.map.parseTransitStopFeature
 import to.pubky.maps.map.transitOverpassDrawsInView
+import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.schedulerClock
+import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -42,6 +45,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Verifies Overpass `foreach.r` passenger transit queries, CSS/hex colour normalization, coach and
@@ -84,6 +88,10 @@ class TransitOverpassTest {
         val box = GeoBox(west = 139.6875, south = 35.65625, east = 139.703125, north = 35.671875)
         val q = overpassTransitQuery(box)
         assertTrue(q.startsWith("[out:json][timeout:20][bbox:35.656250,139.687500,35.671875,139.703125];"))
+        assertTrue(
+            "relation[\"route\"~\"^(train|light_rail|monorail|subway|tram|bus|trolleybus|ferry)$\"]" +
+                "[\"disused\"!=\"yes\"][\"abandoned\"!=\"yes\"][\"access\"!~\"^(no|private)$\"]->.r;" in q,
+        )
         assertTrue("foreach.r->.ri(way(r.ri)(35.656250,139.687500,35.671875,139.703125)->.rw;" in q)
         assertTrue("out center qt 300;" in q)
         assertTrue("node[\"highway\"=\"bus_stop\"];out qt 500;" in q)
@@ -300,7 +308,7 @@ class TransitOverpassTest {
         val dtFeature = parsedRoutes.first { it.relId == 102L }
         assertEquals("#00aa44", dtFeature.colourHex)
 
-        // Two "渋谷" rank-1 stops within 15 m collapse into one canonical station whose node alias merges relIds.
+        // Two "渋谷" rank-1 stops within 15 m collapse into one canonical station with matched member relId.
         val shibuyaStations =
             collections.stopFeatures.features
                 .mapNotNull { feat ->
@@ -310,9 +318,9 @@ class TransitOverpassTest {
         assertEquals(1, shibuyaStations.size)
         val canonicalShibuya = shibuyaStations.single()
         assertTrue(101L in canonicalShibuya.relIds)
-        assertTrue(102L in canonicalShibuya.relIds)
+        assertFalse(102L in canonicalShibuya.relIds)
 
-        // Route 101 details combine ways 501, 502, 504 across both cells and order渋谷 -> 原宿 -> 代々木.
+        // Route 101 details combine ways 501, 502, 504 across both cells without guessing stops.
         val details =
             computeTransitOverpassRouteDetails(
                 TappedTransitRoute(
@@ -331,11 +339,10 @@ class TransitOverpassTest {
                 collections,
             )
         assertEquals(3, details.segments.size)
-        assertEquals(listOf("渋谷", "原宿", "代々木"), details.stops.map { it.name })
-
-        // Route 102 (empty nids in mock) still discovers 渋谷 by segment proximity along way 501.
-        val dtDetails = computeTransitOverpassRouteDetails(dtFeature, collections)
-        assertEquals(listOf("渋谷"), dtDetails.stops.map { it.name })
+        assertEquals("JR東日本", details.operatorName)
+        assertTrue(details.allLineStops)
+        assertEquals(TransitRouteStopsStatus.Loading, details.stopsStatus)
+        assertTrue(details.stops.isEmpty())
 
         // Overpass layer prefix integrates with StyleOverlay app-layer filtering.
         assertTrue(isAppMapLayer("${TRANSIT_OVERPASS_PREFIX}lines"))
@@ -404,54 +411,213 @@ class TransitOverpassTest {
     }
 
     @Test
-    fun stopsOrderGeometricallyAlongRouteEvenWhenOverpassNidsAreSortedAscendingById() {
-        // Assign middle stop a lower node ID than the first stop so ascending Overpass nids order is wrong.
-        val west = GeoPoint(35.6580, 139.7010)
-        val middle = GeoPoint(35.6595, 139.7025)
-        val east = GeoPoint(35.6610, 139.7040)
-        val box = gridCellOf(west.lat, west.lon)
-        val cell =
-            TransitOverpassCell(
-                cell = box,
-                routes =
-                    listOf(
-                        TransitOverpassRoute(
-                            relId = 301L,
-                            mode = "train",
-                            ref = "JY",
-                            wayIds = listOf(501L),
-                            // Overpass `rn.set(id())` emits IDs ascending: 10 (middle), 20 (west), 30 (east).
-                            nodeIds = listOf(10L, 20L, 30L),
-                        ),
-                    ),
-                ways = mapOf(501L to listOf(west, middle, east)),
-                stops =
-                    listOf(
-                        TransitOverpassStop(OsmId(OsmType.Node, 10L), "Middle Stop", middle, "train", rank = 1),
-                        TransitOverpassStop(OsmId(OsmType.Node, 20L), "First Stop", west, "train", rank = 1),
-                        TransitOverpassStop(OsmId(OsmType.Node, 30L), "Last Stop", east, "train", rank = 1),
-                    ),
-            )
-        val collections = buildTransitOverpassCollections(listOf(cell))
-        val details =
-            computeTransitOverpassRouteDetails(
-                TappedTransitRoute(
-                    301L,
-                    "train",
-                    to.pubky.maps.routing.TransitLegMode.Rail,
-                    "JY",
-                    listOf("JY"),
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    emptyList(),
-                ),
-                collections,
-            )
-        assertEquals(listOf("First Stop", "Middle Stop", "Last Stop"), details.stops.map { it.name })
+    fun relationQueryPreservesOrderAgainstWayIdsDeduplicatesConsecutiveAndKeepsRingClosingStop() {
+        val relId = 900L
+        assertEquals("[out:json][timeout:20];relation(900);out body;node(r);out body;", overpassTransitRelationQuery(relId))
+        // Way IDs 10, 20, 30 run opposite to travel direction, while relation members are ordered Start -> Mid -> End -> Start.
+        val json =
+            """{"elements":[
+                {"type":"relation","id":900,"tags":{"route":"train","operator":"JR東日本"},"members":[
+                    {"type":"node","ref":40,"role":"stop"},
+                    {"type":"node","ref":30,"role":"stop_exit_only"},
+                    {"type":"node","ref":31,"role":"stop"},
+                    {"type":"node","ref":20,"role":"stop"},
+                    {"type":"node","ref":10,"role":"stop"},
+                    {"type":"node","ref":40,"role":"stop"},
+                    {"type":"way","ref":10,"role":""},
+                    {"type":"way","ref":20,"role":""},
+                    {"type":"way","ref":30,"role":""}
+                ]},
+                {"type":"node","id":10,"lat":35.69,"lon":139.70,"tags":{"public_transport":"stop_position","name":"End"}},
+                {"type":"node","id":20,"lat":35.67,"lon":139.70,"tags":{"public_transport":"stop_position","name":"Second"}},
+                {"type":"node","id":30,"lat":35.66,"lon":139.70,"tags":{"public_transport":"stop_position","name":"First"}},
+                {"type":"node","id":31,"lat":35.6601,"lon":139.7001,"tags":{"public_transport":"stop_position","name":"First"}},
+                {"type":"node","id":40,"lat":35.65,"lon":139.70,"tags":{"public_transport":"stop_position","name":"Origin"}}
+            ]}"""
+        val parsed = assertNotNull(parseOverpassTransitRelation(relId, json))
+        assertTrue(parsed.found)
+        val stops = assertNotNull(parsed.stops)
+        assertEquals("JR東日本", stops.operatorName)
+        // Consecutive "First" nodes collapse to one row; closing ring stop "Origin" stays.
+        assertEquals(listOf("Origin", "First", "Second", "End", "Origin"), stops.stops.map { it.name })
     }
+
+    @Test
+    fun relationQueryTakesOnlyMemberStopAmongFiveShibuyaNodes() {
+        val relId = 1972920L
+        val json =
+            """{"elements":[
+                {"type":"relation","id":1972920,"tags":{"route":"train","ref":"JY","operator":"JR東日本"},"members":[
+                    {"type":"node","ref":2218777508,"role":"stop"},
+                    {"type":"node","ref":1593485539,"role":"stop"},
+                    {"type":"node","ref":1579675415,"role":"stop"}
+                ]},
+                {"type":"node","id":2218777508,"lat":35.6467,"lon":139.7101,"tags":{"public_transport":"stop_position","name":"恵比寿"}},
+                {"type":"node","id":1593485539,"lat":35.6585,"lon":139.7013,"tags":{"public_transport":"stop_position","name":"渋谷"}},
+                {"type":"node","id":1579675415,"lat":35.6702,"lon":139.7027,"tags":{"public_transport":"stop_position","name":"原宿"}},
+                {"type":"node","id":9001,"lat":35.6584,"lon":139.7014,"tags":{"railway":"station","name":"渋谷"}},
+                {"type":"node","id":9002,"lat":35.6586,"lon":139.7015,"tags":{"railway":"station","name":"渋谷"}},
+                {"type":"node","id":9003,"lat":35.6583,"lon":139.7012,"tags":{"railway":"station","name":"渋谷"}},
+                {"type":"node","id":9004,"lat":35.6587,"lon":139.7011,"tags":{"railway":"station","name":"渋谷"}}
+            ]}"""
+        val parsed = assertNotNull(parseOverpassTransitRelation(relId, json))
+        val stops = assertNotNull(parsed.stops)
+        assertEquals(listOf("恵比寿", "渋谷", "原宿"), stops.stops.map { it.name })
+        assertEquals(1593485539L, stops.stops[1].osm.id)
+    }
+
+    @Test
+    fun relationQueryFallsBackToNodePlatformsWhenFewerStopsAndSkipsWayAndRelationPlatforms() {
+        // 1. Platforms only (way & relation platforms skipped; node platforms kept in order).
+        val platformsOnly =
+            """{"elements":[
+                {"type":"relation","id":501,"tags":{"route":"bus"},"members":[
+                    {"type":"way","ref":1001,"role":"platform"},
+                    {"type":"relation","ref":1002,"role":"platform"},
+                    {"type":"node","ref":201,"role":"platform"},
+                    {"type":"node","ref":202,"role":"platform_entry_only"},
+                    {"type":"node","ref":203,"role":"platform_exit_only"}
+                ]},
+                {"type":"node","id":201,"lat":47.05,"lon":8.30,"tags":{"public_transport":"platform","name":"Alpha"}},
+                {"type":"node","id":202,"lat":47.06,"lon":8.31,"tags":{"highway":"bus_stop","name":"Beta"}},
+                {"type":"node","id":203,"lat":47.07,"lon":8.32,"tags":{"highway":"bus_stop","name":"Gamma"}}
+            ]}"""
+        val parsedPlatformsOnly = assertNotNull(parseOverpassTransitRelation(501L, platformsOnly))
+        assertEquals(listOf("Alpha", "Beta", "Gamma"), parsedPlatformsOnly.stops?.stops?.map { it.name })
+
+        // 2. Coach line with 1 stop node and 4 platform nodes -> picks the 4 platform nodes.
+        val coachJson =
+            """{"elements":[
+                {"type":"relation","id":502,"tags":{"route":"bus"},"members":[
+                    {"type":"node","ref":300,"role":"stop"},
+                    {"type":"node","ref":301,"role":"platform"},
+                    {"type":"node","ref":302,"role":"platform"},
+                    {"type":"node","ref":303,"role":"platform"},
+                    {"type":"node","ref":304,"role":"platform"}
+                ]},
+                {"type":"node","id":300,"lat":47.05,"lon":8.30,"tags":{"name":"Only Stop"}},
+                {"type":"node","id":301,"lat":47.05,"lon":8.30,"tags":{"name":"P1"}},
+                {"type":"node","id":302,"lat":47.06,"lon":8.31,"tags":{"name":"P2"}},
+                {"type":"node","id":303,"lat":47.07,"lon":8.32,"tags":{"name":"P3"}},
+                {"type":"node","id":304,"lat":47.08,"lon":8.33,"tags":{"name":"P4"}}
+            ]}"""
+        val parsedCoach = assertNotNull(parseOverpassTransitRelation(502L, coachJson))
+        assertEquals(listOf("P1", "P2", "P3", "P4"), parsedCoach.stops?.stops?.map { it.name })
+
+        // 3. Equal count (2 stops, 2 platforms) -> prefers stops.
+        val equalJson =
+            """{"elements":[
+                {"type":"relation","id":503,"tags":{"route":"tram"},"members":[
+                    {"type":"node","ref":401,"role":"stop"},
+                    {"type":"node","ref":402,"role":"stop"},
+                    {"type":"node","ref":403,"role":"platform"},
+                    {"type":"node","ref":404,"role":"platform"}
+                ]},
+                {"type":"node","id":401,"lat":47.05,"lon":8.30,"tags":{"name":"Stop 1"}},
+                {"type":"node","id":402,"lat":47.06,"lon":8.31,"tags":{"name":"Stop 2"}},
+                {"type":"node","id":403,"lat":47.05,"lon":8.30,"tags":{"name":"Plat 1"}},
+                {"type":"node","id":404,"lat":47.06,"lon":8.31,"tags":{"name":"Plat 2"}}
+            ]}"""
+        val parsedEqual = assertNotNull(parseOverpassTransitRelation(503L, equalJson))
+        assertEquals(listOf("Stop 1", "Stop 2"), parsedEqual.stops?.stops?.map { it.name })
+
+        // Invalid HTML, truncated JSON or Overpass runtime remark returns null.
+        assertNull(parseOverpassTransitRelation(501L, "<html>504</html>"))
+        assertNull(parseOverpassTransitRelation(501L, """{"elements":[],"remark":"runtime error: Query timed out"}"""))
+    }
+
+    @Test
+    fun loadRouteStopsEnforcesCache7DayExpiryOfflineCooldownMutexAndResponseSizeLimit() =
+        runTest {
+            val clock = schedulerClock()
+            var requests = 0
+            var failNext = false
+            val relationJson =
+                """{"elements":[
+                    {"type":"relation","id":1972920,"tags":{"route":"train","operator":"JR東日本"},"members":[
+                        {"type":"node","ref":10,"role":"stop"},
+                        {"type":"node","ref":20,"role":"stop"}
+                    ]},
+                    {"type":"node","id":10,"lat":35.658,"lon":139.701,"tags":{"name":"渋谷"}},
+                    {"type":"node","id":20,"lat":35.670,"lon":139.702,"tags":{"name":"原宿"}}
+                ]}"""
+            val engine =
+                MockEngine { _ ->
+                    requests++
+                    if (failNext) {
+                        respondError(HttpStatusCode.GatewayTimeout)
+                    } else {
+                        respond(relationJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    }
+                }
+            val gate = Mutex()
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fallback = ServerFallback(clock, backOffOnFailure = true)
+            val layer =
+                TransitOverpassLayer(
+                    source = OverpassTransit(HttpClient(engine), clock = clock, fallback = fallback),
+                    scope = backgroundScope,
+                    clock = clock,
+                    io = dispatcher,
+                    requestMutex = gate,
+                    onTryAgain = fallback::clearErrorCooldowns,
+                )
+
+            // 1. Offline before cache -> Offline, 0 requests.
+            assertEquals(
+                TransitRouteStopsResult.Offline,
+                layer.loadRouteStops(1972920L, shibuyaWest.box, listOf("https://overpass.example"), online = false),
+            )
+            assertEquals(0, requests)
+
+            // 2. Online failure -> Failed, cooldown blocks immediate auto-retry until backoff or forceRetry.
+            failNext = true
+            assertEquals(
+                TransitRouteStopsResult.Failed,
+                layer.loadRouteStops(1972920L, shibuyaWest.box, listOf("https://overpass.example"), online = true),
+            )
+            assertEquals(1, requests)
+            assertEquals(
+                TransitRouteStopsResult.Failed,
+                layer.loadRouteStops(1972920L, shibuyaWest.box, listOf("https://overpass.example"), online = true),
+            )
+            assertEquals(1, requests)
+
+            // 3. Explicit Try again (forceRetry = true) bypasses cooldown and succeeds.
+            failNext = false
+            val loaded =
+                layer.loadRouteStops(1972920L, shibuyaWest.box, listOf("https://overpass.example"), online = true, forceRetry = true)
+                    as TransitRouteStopsResult.Loaded
+            assertEquals(2, requests)
+            assertEquals(listOf("渋谷", "原宿"), loaded.stops.stops.map { it.name })
+
+            // 4. Cached offline & online for 7 days; expires after 7 days.
+            assertTrue(
+                layer.loadRouteStops(1972920L, shibuyaWest.box, listOf("https://overpass.example"), online = false)
+                    is TransitRouteStopsResult.Loaded,
+            )
+            assertEquals(2, requests)
+            advanceTimeBy(7.days + 1.hours)
+            failNext = true
+            assertEquals(
+                TransitRouteStopsResult.Failed,
+                layer.loadRouteStops(1972920L, shibuyaWest.box, listOf("https://overpass.example"), online = true),
+            )
+            assertEquals(3, requests)
+
+            // 5. Response exceeding ResponseLimits.SEARCH_AND_PLACE_BYTES is rejected.
+            val oversizedEngine =
+                MockEngine {
+                    val oversized = ByteArray(ResponseLimits.SEARCH_AND_PLACE_BYTES.toInt() + 16) { ' '.code.toByte() }
+                    respond(oversized, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            val oversizedSource = OverpassTransit(HttpClient(oversizedEngine), clock = clock)
+            assertEquals(
+                SourceAnswer.Unreachable,
+                oversizedSource.routeStops(listOf("https://overpass.example"), 888L, shibuyaWest.box),
+            )
+            advanceTimeBy(2.minutes)
+        }
 
     @Test
     fun sharedOverpassMutexSerializesTransitAndWheelchair() =
@@ -505,4 +671,69 @@ class TransitOverpassTest {
             runCurrent()
             assertEquals(1, maxConcurrent)
         }
+
+    @Test
+    fun parseOverpassTransitSkipsStationTerminalAndBuildingMemberWays() {
+        val response =
+            """{"elements":[
+                {"type":"relation","id":401,"tags":{"route":"ferry","name":"City Ferry"}},
+                {"type":"m","id":1,"tags":{"id":"401","wids":"801;802;803;804;805;806","nids":""}},
+                {"type":"way","id":801,"geometry":[{"lat":35.6580,"lon":139.7010},{"lat":35.6590,"lon":139.7020}]},
+                {"type":"way","id":802,"geometry":[{"lat":35.6580,"lon":139.7010},{"lat":35.6581,"lon":139.7011}],"tags":{"amenity":"ferry_terminal","name":"Pier"}},
+                {"type":"way","id":803,"geometry":[{"lat":35.6580,"lon":139.7010},{"lat":35.6581,"lon":139.7011}],"tags":{"railway":"station","name":"Hall"}},
+                {"type":"way","id":804,"geometry":[{"lat":35.6580,"lon":139.7010},{"lat":35.6581,"lon":139.7011}],"tags":{"amenity":"bus_station","name":"Terminal"}},
+                {"type":"way","id":805,"geometry":[{"lat":35.6580,"lon":139.7010},{"lat":35.6581,"lon":139.7011}],"tags":{"public_transport":"station","name":"Hub"}},
+                {"type":"way","id":806,"geometry":[{"lat":35.6580,"lon":139.7010},{"lat":35.6581,"lon":139.7011}],"tags":{"building":"yes"}},
+                {"type":"probe","id":1,"tags":{"name":"20"}},
+                {"type":"end","id":2}
+            ]}"""
+        val parsed = assertNotNull(parseOverpassTransit(shibuyaWest, response))
+        val cell = parsed.places.single()
+        assertEquals(listOf(801L), cell.routes.single().wayIds)
+        assertEquals(setOf(801L), cell.ways.keys)
+    }
+
+    @Test
+    fun attachRoutesToStopsSkipsProximityWhenMembersMatchAndRequiresSameModeKind() {
+        val shibuyaPt = GeoPoint(35.6581, 139.7015)
+        val otherOperatorStation = GeoPoint(35.6581, 139.7017)
+        val cell =
+            TransitOverpassCell(
+                cell = shibuyaWest,
+                routes =
+                    listOf(
+                        // Route 101 matches member stop 701 explicitly, so nearby operator stop 702 ("Keio Shibuya") must stay clean.
+                        TransitOverpassRoute(
+                            relId = 101L,
+                            mode = "train",
+                            ref = "JY",
+                            wayIds = listOf(501L),
+                            nodeIds = listOf(701L),
+                        ),
+                        // Bus route 202 has no member stops in cell, so proximity must attach bus stop 703 but NEVER train station 701.
+                        TransitOverpassRoute(
+                            relId = 202L,
+                            mode = "bus",
+                            ref = "B1",
+                            wayIds = listOf(501L),
+                            nodeIds = emptyList(),
+                        ),
+                    ),
+                ways = mapOf(501L to listOf(shibuyaPt, GeoPoint(35.6581, 139.7022))),
+                stops =
+                    listOf(
+                        TransitOverpassStop(OsmId(OsmType.Node, 701L), "渋谷", shibuyaPt, "train", rank = 1),
+                        TransitOverpassStop(OsmId(OsmType.Node, 702L), "京王渋谷", otherOperatorStation, "train", rank = 1),
+                        TransitOverpassStop(OsmId(OsmType.Node, 703L), "渋谷バス停", shibuyaPt, "bus", rank = 3),
+                    ),
+            )
+        val collections = buildTransitOverpassCollections(listOf(cell))
+        val byId = collections.stops.associateBy { it.osmId.id }
+        assertEquals("JY", byId.getValue(701L).refs)
+        assertEquals(setOf(101L), byId.getValue(701L).relIds)
+        assertNull(byId.getValue(702L).refs)
+        assertTrue(byId.getValue(702L).relIds.isEmpty())
+        assertEquals("B1", byId.getValue(703L).refs)
+        assertEquals(setOf(202L), byId.getValue(703L).relIds)
+    }
 }

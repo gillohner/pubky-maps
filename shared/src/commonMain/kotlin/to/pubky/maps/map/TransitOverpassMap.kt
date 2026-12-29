@@ -1,9 +1,23 @@
 package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.maplibre.compose.map.MapState
 import org.maplibre.compose.sources.GeoJsonData
 import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.spatialk.geojson.Feature
@@ -19,8 +33,9 @@ import to.pubky.maps.place.TransitOverpassCell
 import to.pubky.maps.place.TransitOverpassLayer
 import to.pubky.maps.place.TransitOverpassRoute
 import to.pubky.maps.place.TransitOverpassStop
+import to.pubky.maps.place.TransitRouteStopsResult
+import to.pubky.maps.place.gridCellOf
 import to.pubky.maps.search.distanceMeters
-import kotlin.math.abs
 import kotlin.math.cos
 
 /**
@@ -36,6 +51,9 @@ class TransitOverpassCollections internal constructor(
 ) {
     val isEmpty: Boolean
         get() = routeFeatures.features.isEmpty() && stopFeatures.features.isEmpty()
+
+    val routeCount: Int
+        get() = routeFeatures.features.size
 
     companion object {
         val Empty =
@@ -120,8 +138,179 @@ fun buildTransitOverpassCollections(cells: List<TransitOverpassCell>): TransitOv
 }
 
 /**
- * Computes geometry segments and route-ordered stops in view for a tapped Overpass [route] off
- * the main thread.
+ * Builds and retains [TransitOverpassCollections] off the main thread while [active] and [rawCells]
+ * are present, keeping the last built collection on screen while incoming cells compute so layers
+ * and open line sheets never drop out between cells. Clears immediately when inactive or empty.
+ */
+@Composable
+fun rememberTransitOverpassCollections(
+    rawCells: List<TransitOverpassCell>?,
+    active: Boolean,
+    workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): State<TransitOverpassCollections?> {
+    val isReady by rememberUpdatedState(active && rawCells != null)
+    val computed = remember { mutableStateOf<TransitOverpassCollections?>(null) }
+    LaunchedEffect(active, rawCells, workerDispatcher) {
+        if (!active || rawCells == null) {
+            computed.value = null
+        } else {
+            computed.value = withContext(workerDispatcher) { buildTransitOverpassCollections(rawCells) }
+        }
+    }
+    return remember {
+        derivedStateOf {
+            if (!isReady) null else computed.value
+        }
+    }
+}
+
+/**
+ * Coordinates tapped transit route details for both PMTiles vector packs and global Overpass
+ * fallback lines, returning the Overpass stop retry callback when applicable.
+ */
+@Composable
+internal fun rememberTappedTransitRouteRetry(
+    tappedRoute: TappedTransitRoute?,
+    mapState: MapState,
+    transitVectorActive: Boolean,
+    transitOn: Boolean,
+    transitReloadToken: Int,
+    restKey: Any?,
+    transitVectorDrawn: Boolean?,
+    overpassTransitCollections: TransitOverpassCollections?,
+    transitOverpassLayer: TransitOverpassLayer?,
+    restViewBox: GeoBox?,
+    overpassServers: List<String>,
+    online: Boolean,
+    detailsState: MutableState<TransitVectorRouteDetails?>,
+    workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): (() -> Unit)? {
+    val latestOverpassLayer by rememberUpdatedState(transitOverpassLayer)
+    val latestRestView by rememberUpdatedState(restViewBox)
+    val latestOverpassServers by rememberUpdatedState(overpassServers)
+    val latestCollections by rememberUpdatedState(overpassTransitCollections)
+    var retryToken by remember { mutableIntStateOf(0) }
+    var forceRetryFlag by remember { mutableStateOf(false) }
+    var loadedOverpassStops by remember { mutableStateOf<Pair<Long, TransitRouteStopsResult?>?>(null) }
+    var loadedVectorRelId by remember { mutableStateOf<Long?>(null) }
+
+    val tappedRelId = tappedRoute?.relId
+    val overpassRouteMode = !transitVectorActive && transitOn
+    LaunchedEffect(tappedRelId, overpassRouteMode, online, retryToken) {
+        if (!overpassRouteMode || tappedRelId == null) {
+            loadedOverpassStops = null
+            forceRetryFlag = false
+            return@LaunchedEffect
+        }
+        val force = forceRetryFlag
+        forceRetryFlag = false
+        val layer = latestOverpassLayer
+        if (layer == null) {
+            loadedOverpassStops = tappedRelId to TransitRouteStopsResult.Failed
+            return@LaunchedEffect
+        }
+        loadedOverpassStops = tappedRelId to null
+        val nearBox =
+            latestRestView
+                ?: latestCollections
+                    ?.let { cols ->
+                        cols.routes[tappedRelId]?.wayIds?.firstNotNullOfOrNull { wid -> cols.ways[wid]?.firstOrNull() }
+                    }?.let { pt -> gridCellOf(pt.lat, pt.lon).box }
+                ?: GeoBox(-180.0, -90.0, 180.0, 90.0)
+        val result =
+            layer.loadRouteStops(
+                relId = tappedRelId,
+                nearBox = nearBox,
+                servers = latestOverpassServers,
+                online = online,
+                forceRetry = force,
+            )
+        loadedOverpassStops = tappedRelId to result
+    }
+
+    LaunchedEffect(
+        tappedRoute,
+        transitVectorActive,
+        transitOn,
+        transitReloadToken,
+        restKey,
+        transitVectorDrawn,
+        overpassTransitCollections,
+        loadedOverpassStops,
+        workerDispatcher,
+    ) {
+        val route = tappedRoute
+        if (route == null || !transitOn) {
+            loadedVectorRelId = null
+            detailsState.value = null
+            return@LaunchedEffect
+        }
+        if (transitVectorActive) {
+            if (route.relId != loadedVectorRelId) {
+                detailsState.value = null
+            }
+            val details = mapState.loadTransitRouteDetails(route, workerDispatcher)
+            loadedVectorRelId = route.relId
+            detailsState.value = details
+        } else if (overpassTransitCollections != null) {
+            loadedVectorRelId = null
+            val base =
+                withContext(workerDispatcher) {
+                    computeTransitOverpassRouteDetails(route, overpassTransitCollections)
+                }
+            val stopEntry = loadedOverpassStops?.takeIf { it.first == route.relId }?.second
+            detailsState.value =
+                when (stopEntry) {
+                    null -> {
+                        base.copy(stops = emptyList(), allLineStops = true, stopsStatus = TransitRouteStopsStatus.Loading)
+                    }
+
+                    is TransitRouteStopsResult.Loaded -> {
+                        base.copy(
+                            stops = stopEntry.stops.stops.map { it.toTransitVectorStop() },
+                            operatorName = stopEntry.stops.operatorName ?: base.operatorName,
+                            allLineStops = true,
+                            stopsStatus = TransitRouteStopsStatus.Loaded,
+                        )
+                    }
+
+                    TransitRouteStopsResult.Failed -> {
+                        base.copy(stops = emptyList(), allLineStops = true, stopsStatus = TransitRouteStopsStatus.Failed)
+                    }
+
+                    TransitRouteStopsResult.Offline -> {
+                        base.copy(stops = emptyList(), allLineStops = true, stopsStatus = TransitRouteStopsStatus.Offline)
+                    }
+                }
+        }
+    }
+
+    return if (!transitVectorActive && tappedRoute != null) {
+        {
+            forceRetryFlag = true
+            retryToken++
+        }
+    } else {
+        null
+    }
+}
+
+internal fun TransitOverpassStop.toTransitVectorStop(): TransitVectorStop =
+    TransitVectorStop(
+        osmId = osm,
+        name = name,
+        modeRaw = mode,
+        mode = transitVectorModeOf(mode),
+        point = point,
+        rank = rank,
+        refs = null,
+        relIds = emptySet(),
+    )
+
+/**
+ * Computes line highlight geometry segments and operator metadata for a tapped Overpass [route];
+ * ordered stops come from [TransitOverpassLayer.loadRouteStops] on demand rather than guessing from
+ * clipped cell data.
  */
 fun computeTransitOverpassRouteDetails(
     route: TappedTransitRoute,
@@ -133,29 +322,12 @@ fun computeTransitOverpassRouteDetails(
             ?.wayIds
             .orEmpty()
             .mapNotNull { id -> collections.ways[id]?.takeIf { it.size >= 2 } }
-    if (rawSegments.isEmpty()) {
-        return TransitVectorRouteDetails(
-            segments = emptyList(),
-            stops = emptyList(),
-            operatorName = merged?.operatorName ?: route.operatorName,
-        )
-    }
-    val chainedSegments = chainRouteSegments(rawSegments)
-    val directStops = collections.stops.filter { route.relId in it.relIds }
-    val matchedStops =
-        if (directStops.isNotEmpty()) {
-            directStops
-        } else {
-            collections.stops.filter { stop ->
-                isStopCompatible(stop.rank, stop.modeRaw, route.modeRaw) &&
-                    rawSegments.any { seg -> minDistanceMetersToPolyline(stop.point, seg) <= STOP_ATTACH_RADIUS_M }
-            }
-        }
-    val orderedStops = orderStopsAlongPolylines(matchedStops, chainedSegments)
     return TransitVectorRouteDetails(
         segments = rawSegments,
-        stops = orderedStops,
+        stops = emptyList(),
         operatorName = merged?.operatorName ?: route.operatorName,
+        allLineStops = true,
+        stopsStatus = TransitRouteStopsStatus.Loading,
     )
 }
 
@@ -369,20 +541,18 @@ private fun attachRoutesToStops(
     val stopGrid = buildStopGrid(clusters)
     for (route in routes) {
         val matched = LinkedHashSet<StopCluster>()
-        // Overpass `set(id())` returns node IDs sorted numerically, not relation member order,
-        // so record membership only and order stops geometrically along route polylines.
         for (nodeId in route.nodeIds) {
             nodeToClusters[nodeId]?.forEach { cluster ->
                 cluster.addRoute(route.relId, route.ref, Int.MAX_VALUE)
                 matched += cluster
             }
         }
+        if (matched.isNotEmpty()) continue
         val segs = route.wayIds.mapNotNull { ways[it]?.takeIf { pts -> pts.size >= 2 } }
         if (segs.isEmpty()) continue
         val nearby = collectNearbyStops(segs, stopGrid)
         for (cluster in nearby) {
-            if (cluster in matched) continue
-            if (!isStopCompatible(cluster.lead.rank, cluster.lead.mode, route.mode)) continue
+            if (!isStopCompatible(cluster.lead.mode, route.mode)) continue
             if (segs.any { seg -> minDistanceMetersToPolyline(cluster.lead.point, seg) <= STOP_ATTACH_RADIUS_M }) {
                 cluster.addRoute(route.relId, route.ref, Int.MAX_VALUE)
             }
@@ -430,16 +600,9 @@ private fun collectNearbyStops(
 }
 
 private fun isStopCompatible(
-    stopRank: Int,
     stopMode: String,
     routeMode: String,
-): Boolean {
-    val routeBucket = modeBucketOf(routeMode)
-    val stopBucket = modeBucketOf(stopMode)
-    if (stopBucket == routeBucket) return true
-    // Multi-modal station complexes (`rank == 1`) may hold trains, subways, light rail, or coach/bus bays.
-    return stopRank == 1 && stopMode != "ferry" && routeBucket != "ferry"
-}
+): Boolean = modeBucketOf(stopMode) == modeBucketOf(routeMode)
 
 private fun buildStopProperties(stop: TransitVectorStop): JsonObject {
     val osmTypeNum =
@@ -584,124 +747,6 @@ private fun compareNaturalRefs(
     val numB = b.takeWhile(Char::isDigit).toIntOrNull()
     if (numA != null && numB != null && numA != numB) return numA.compareTo(numB)
     return a.compareTo(b, ignoreCase = true)
-}
-
-private fun chainRouteSegments(raw: List<List<GeoPoint>>): List<List<GeoPoint>> {
-    val remaining = raw.map { it.toMutableList() }.toMutableList()
-    val chains = ArrayList<List<GeoPoint>>()
-    while (remaining.isNotEmpty()) {
-        val current = remaining.removeAt(0)
-        var extended = true
-        while (extended && remaining.isNotEmpty()) {
-            extended = false
-            val curEnd = current.last()
-            val curStart = current.first()
-            for (i in remaining.indices) {
-                val cand = remaining[i]
-                when {
-                    sameVertex(curEnd, cand.first()) -> {
-                        current.addAll(cand.drop(1))
-                        remaining.removeAt(i)
-                        extended = true
-                        break
-                    }
-
-                    sameVertex(curEnd, cand.last()) -> {
-                        current.addAll(cand.asReversed().drop(1))
-                        remaining.removeAt(i)
-                        extended = true
-                        break
-                    }
-
-                    sameVertex(curStart, cand.last()) -> {
-                        current.addAll(0, cand.dropLast(1))
-                        remaining.removeAt(i)
-                        extended = true
-                        break
-                    }
-
-                    sameVertex(curStart, cand.first()) -> {
-                        current.addAll(0, cand.asReversed().dropLast(1))
-                        remaining.removeAt(i)
-                        extended = true
-                        break
-                    }
-                }
-            }
-        }
-        chains += current
-    }
-    return chains
-}
-
-private fun sameVertex(
-    a: GeoPoint,
-    b: GeoPoint,
-): Boolean = abs(a.lat - b.lat) < 1e-6 && abs(a.lon - b.lon) < 1e-6
-
-private fun orderStopsAlongPolylines(
-    stops: List<TransitVectorStop>,
-    chains: List<List<GeoPoint>>,
-): List<TransitVectorStop> {
-    if (stops.size <= 1) return stops
-    if (chains.isEmpty()) {
-        return stops.sortedWith(compareBy<TransitVectorStop> { it.name }.thenBy { it.osmId.id })
-    }
-    val chainCumulative =
-        chains.map { poly ->
-            DoubleArray(poly.size).also { acc ->
-                for (i in 1 until poly.size) {
-                    acc[i] = acc[i - 1] + distanceMeters(poly[i - 1], poly[i])
-                }
-            }
-        }
-    val positions =
-        stops.associateWith { stop -> projectOntoPolylines(stop.point, chains, chainCumulative) }
-    return stops.sortedWith(
-        compareBy<TransitVectorStop> { positions.getValue(it).first }
-            .thenBy { positions.getValue(it).second }
-            .thenBy { it.name }
-            .thenBy { it.osmId.id },
-    )
-}
-
-private fun projectOntoPolylines(
-    point: GeoPoint,
-    chains: List<List<GeoPoint>>,
-    cumulative: List<DoubleArray>,
-): Pair<Int, Double> {
-    var bestChain = 0
-    var bestAlong = 0.0
-    var bestDist = Double.POSITIVE_INFINITY
-    val cosLat = cos(point.lat * kotlin.math.PI / 180.0).coerceAtLeast(0.1)
-    for (cIdx in chains.indices) {
-        val poly = chains[cIdx]
-        val acc = cumulative[cIdx]
-        for (i in 0 until poly.lastIndex) {
-            val a = poly[i]
-            val b = poly[i + 1]
-            val ax = a.lon * cosLat
-            val ay = a.lat
-            val bx = b.lon * cosLat
-            val by = b.lat
-            val px = point.lon * cosLat
-            val py = point.lat
-            val dx = bx - ax
-            val dy = by - ay
-            val lenSq = dx * dx + dy * dy
-            val t = if (lenSq <= 0.0) 0.0 else (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
-            val projLon = a.lon + (b.lon - a.lon) * t
-            val projLat = a.lat + (b.lat - a.lat) * t
-            val d = distanceMeters(point, GeoPoint(projLat, projLon))
-            if (d < bestDist) {
-                bestDist = d
-                bestChain = cIdx
-                val segLen = acc[i + 1] - acc[i]
-                bestAlong = acc[i] + segLen * t
-            }
-        }
-    }
-    return bestChain to bestAlong
 }
 
 private fun minDistanceMetersToPolyline(

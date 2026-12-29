@@ -1126,6 +1126,40 @@ class MapLayerStatusTest {
                 ),
             ),
         )
+        // Partial cells in view keep Loading until every cell in view finishes, and report Unreachable if one failed.
+        assertEquals(
+            MapDetailStatus.Loading,
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = 14.5,
+                    view = tokyoView,
+                    transitVectorActive = false,
+                    transitOverpass = CellLayerState(places = listOf(tokyoCell), zoomedOut = false, loading = true),
+                ),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.Unreachable,
+            detailStatus(
+                MapDetail.Transit,
+                MapDetailStatusSignals(
+                    choice = base,
+                    zoom = 14.5,
+                    view = tokyoView,
+                    transitVectorActive = false,
+                    transitOverpass =
+                        CellLayerState(
+                            places = listOf(tokyoCell),
+                            zoomedOut = false,
+                            loading = false,
+                            unreachable = true,
+                            hasFailedCellInView = true,
+                        ),
+                ),
+            ),
+        )
         assertEquals(
             MapDetailStatus.Unreachable,
             detailStatus(

@@ -1,12 +1,16 @@
 package to.pubky.maps.android
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -17,6 +21,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.CorridorTransitRoute
 import to.pubky.maps.map.TappedTransitRoute
+import to.pubky.maps.map.TransitRouteStopsStatus
 import to.pubky.maps.map.TransitVectorRouteBody
 import to.pubky.maps.map.TransitVectorRouteDetails
 import to.pubky.maps.map.TransitVectorRouteHeader
@@ -87,7 +92,7 @@ class TransitVectorRouteSheetTest {
 
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     TransitVectorRouteHeader(route = s2, onBack = { backed = true }, onClose = null)
                     TransitVectorRouteBody(
                         route = s2,
@@ -158,7 +163,7 @@ class TransitVectorRouteSheetTest {
             )
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     TransitVectorRouteHeader(route = busWithDupDir, onBack = null, onClose = null)
                     TransitVectorRouteBody(
                         route = busWithDupDir,
@@ -198,7 +203,7 @@ class TransitVectorRouteSheetTest {
         val oneStop = details.copy(stops = details.stops.take(1))
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     TransitVectorRouteBody(
                         route = s2.copy(corridorRoutes = emptyList()),
                         details = null,
@@ -240,5 +245,77 @@ class TransitVectorRouteSheetTest {
             }
         }
         compose.onNodeWithText("Zoom in to load stops along this line.").assertIsDisplayed()
+    }
+
+    @Test
+    fun displaysAllLineStopsCountFailedRetryAndOfflineMessages() {
+        var retried = 0
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TransitVectorRouteBody(
+                        route = s2.copy(corridorRoutes = emptyList()),
+                        details = details.copy(allLineStops = true, stopsStatus = TransitRouteStopsStatus.Loaded),
+                        focusedStop = null,
+                        onSelectCorridorRoute = {},
+                        onFocusStop = {},
+                        onOpenStop = {},
+                        onOpenOsmRelation = {},
+                    )
+                    TransitVectorRouteBody(
+                        route = s2.copy(corridorRoutes = emptyList()),
+                        details =
+                            TransitVectorRouteDetails(
+                                emptyList(),
+                                emptyList(),
+                                allLineStops = true,
+                                stopsStatus = TransitRouteStopsStatus.Failed,
+                            ),
+                        focusedStop = null,
+                        onSelectCorridorRoute = {},
+                        onFocusStop = {},
+                        onOpenStop = {},
+                        onOpenOsmRelation = {},
+                        onRetryStops = { retried++ },
+                    )
+                    TransitVectorRouteBody(
+                        route = s2.copy(corridorRoutes = emptyList()),
+                        details =
+                            TransitVectorRouteDetails(
+                                emptyList(),
+                                emptyList(),
+                                allLineStops = true,
+                                stopsStatus = TransitRouteStopsStatus.Offline,
+                            ),
+                        focusedStop = null,
+                        onSelectCorridorRoute = {},
+                        onFocusStop = {},
+                        onOpenStop = {},
+                        onOpenOsmRelation = {},
+                    )
+                    TransitVectorRouteBody(
+                        route = s2.copy(corridorRoutes = emptyList()),
+                        details =
+                            TransitVectorRouteDetails(
+                                emptyList(),
+                                emptyList(),
+                                allLineStops = true,
+                                stopsStatus = TransitRouteStopsStatus.Loaded,
+                            ),
+                        focusedStop = null,
+                        onSelectCorridorRoute = {},
+                        onFocusStop = {},
+                        onOpenStop = {},
+                        onOpenOsmRelation = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("SBB CFF FFS · 2 stops").assertIsDisplayed()
+        compose.onNodeWithText("Stops could not be loaded.").assertIsDisplayed()
+        compose.onNodeWithText("Try again").performClick()
+        assertEquals(1, retried)
+        compose.onNodeWithText("Stops need a connection.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("No stops listed for this line.").performScrollTo().assertIsDisplayed()
     }
 }

@@ -31,6 +31,7 @@ import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapNotice
 import to.pubky.maps.map.MapPlacesLayer
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.TransitOverpassViewMemo
 import to.pubky.maps.map.collectRestingViews
 import to.pubky.maps.map.rememberLayerStatusPresentation
 import to.pubky.maps.map.rememberSavedPins
@@ -42,12 +43,16 @@ import to.pubky.maps.place.ForagingLayer
 import to.pubky.maps.place.ForagingWeather
 import to.pubky.maps.place.ForagingWeatherSource
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.GridCell
 import to.pubky.maps.place.MapPlacesPage
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceData
 import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.ResourceView
+import to.pubky.maps.place.TransitOverpassCell
+import to.pubky.maps.place.TransitOverpassRoute
+import to.pubky.maps.place.TransitOverpassStop
 import to.pubky.maps.place.Vegan
 import to.pubky.maps.place.VeganLayer
 import to.pubky.maps.place.VeganPlace
@@ -559,5 +564,56 @@ class MapLayerStatusPresentationTest {
             )
         compose.waitForIdle()
         assertEquals(2, mapCalls)
+    }
+
+    @Test
+    fun transitOverpassEmptyViewMemoDoesNotRescanCellsAcrossZoomFrames() {
+        var zoom by mutableDoubleStateOf(14.0)
+        val outsideCell =
+            TransitOverpassCell(
+                cell = GridCell(100, 100),
+                routes = listOf(TransitOverpassRoute(1L, "bus", ref = "1", wayIds = listOf(10L))),
+                ways = mapOf(10L to listOf(GeoPoint(47.20, 8.60), GeoPoint(47.21, 8.61))),
+                stops = listOf(TransitOverpassStop(OsmId(OsmType.Node, 2L), "Far Stop", GeoPoint(47.20, 8.60), "bus", rank = 3)),
+            )
+        val activeDetail = mutableStateOf<MapDetail?>(null)
+        val cellsState = CellLayerState(places = listOf(outsideCell), zoomedOut = false)
+        val memo = TransitOverpassViewMemo()
+        var latestNotice: MapNotice.LayerStatus? = null
+
+        compose.setContent {
+            val presentation =
+                rememberLayerStatusPresentation(
+                    activeDetailState = activeDetail,
+                    baseLayersUi = MapLayersUi(choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Transit), usable = true)),
+                    cameraZoom = { zoom },
+                    restingView = { lucerneView },
+                    signalsOf = { z, view ->
+                        val check = memo.get(cellsState.places, view)
+                        MapDetailStatusSignals(
+                            choice = MapLayerChoice(MapType.Default, setOf(MapDetail.Transit), usable = true),
+                            zoom = z,
+                            view = view,
+                            transitOverpass = cellsState,
+                            transitOverpassViewCheck = check,
+                        )
+                    },
+                    onZoomTo = {},
+                    onPanToNearest = { _, _ -> },
+                    onRetryDetail = {},
+                )
+            latestNotice = presentation.notice
+        }
+        compose.waitForIdle()
+        val first = memo.get(cellsState.places, lucerneView)
+        repeat(50) { frame ->
+            zoom = 14.0 + frame * 0.05
+            compose.waitForIdle()
+        }
+        val after = memo.get(cellsState.places, lucerneView)
+        org.junit.Assert.assertFalse(after.drawsInView)
+        org.junit.Assert.assertNotNull(after.nearestOutside)
+        assertSame(first, after)
+        assertNull(latestNotice)
     }
 }

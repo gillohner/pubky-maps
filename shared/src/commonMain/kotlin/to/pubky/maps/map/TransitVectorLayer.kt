@@ -87,6 +87,7 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.offline.regions.CatalogState
 import to.pubky.maps.offline.regions.REGIONS_ORIGIN
 import to.pubky.maps.offline.regions.RegionBoundaries
@@ -239,11 +240,21 @@ data class TransitVectorStop(
         )
 }
 
+/** Status of a tapped transit route's ordered stop list. */
+enum class TransitRouteStopsStatus {
+    Loading,
+    Loaded,
+    Failed,
+    Offline,
+}
+
 /** Loaded line segments and ordered stops for a [TappedTransitRoute]. */
 data class TransitVectorRouteDetails(
     val segments: List<List<GeoPoint>>,
     val stops: List<TransitVectorStop>,
     val operatorName: String? = null,
+    val allLineStops: Boolean = false,
+    val stopsStatus: TransitRouteStopsStatus = TransitRouteStopsStatus.Loaded,
 )
 
 /** Maps a vector tile `mode` value to [TransitLegMode]. */
@@ -520,6 +531,8 @@ fun rememberTransitVectorMapState(
     transitReloadTokenState: MutableIntState,
 ): TransitVectorMapState {
     val scope = rememberCoroutineScope()
+    val regionNetwork = regions?.network?.collectAsStateWithLifecycle()?.value
+    val transitOn = MapDetail.Transit in layerChoice.shownDetails
     val hasCustomTransitServer = servers[Service.Transit] != ServerDefaults.lists[Service.Transit]
     val restViewBox =
         restView
@@ -533,18 +546,24 @@ fun rememberTransitVectorMapState(
                 online = layerChoice.usable,
                 boundaries = boundaries,
             )
+    val waitingForCatalog =
+        layerChoice.usable &&
+            catalog != null &&
+            (
+                !catalog.loaded ||
+                    (
+                        catalog.tree == null &&
+                            (
+                                catalog.refreshing ||
+                                    (transitOn && regionNetwork != NetworkKind.None && catalog.problem == null)
+                            )
+                    )
+            )
     val transitCatalogPending =
         regions != null &&
             !hasCustomTransitServer &&
             !transitVectorAvailable &&
-            (
-                phone?.loaded == false ||
-                    (
-                        layerChoice.usable &&
-                            (catalog?.loaded == false || (catalog?.tree == null && catalog?.refreshing == true))
-                    )
-            )
-    val transitOn = MapDetail.Transit in layerChoice.shownDetails
+            (phone?.loaded == false || waitingForCatalog)
     val transitRetryToken =
         regions
             ?.mapFiles
@@ -552,7 +571,7 @@ fun rememberTransitVectorMapState(
             ?.collectAsStateWithLifecycle()
             ?.value ?: 0
     var appliedRetryToken by remember { mutableIntStateOf(transitRetryToken) }
-    LaunchedEffect(regions, transitOn, hasCustomTransitServer, layerChoice.usable) {
+    LaunchedEffect(regions, transitOn, hasCustomTransitServer, layerChoice.usable, regionNetwork) {
         if (!layerChoice.usable) {
             regions?.mapFiles?.clearTransitFailures()
         } else if (transitOn && !hasCustomTransitServer) {
