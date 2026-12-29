@@ -35,6 +35,7 @@ import org.maplibre.compose.layers.SymbolLayer
 import org.maplibre.compose.map.MapState
 import org.maplibre.compose.sources.rememberVectorTileSource
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GRID_LAYER
 import to.pubky.maps.place.JUNCTION_RADIUS_M
@@ -78,7 +79,7 @@ private const val FLAT_PHOTOS_ID = "${STREET_PHOTOS_LAYER_PREFIX}pictures"
  * and bridges never cut it while labels after it stay readable.
  */
 @Composable
-internal fun StreetPhotoCoverage(
+fun StreetPhotoCoverage(
     tiles: StreetPhotoTiles,
     overlayAnchor: String?,
 ) {
@@ -104,8 +105,8 @@ private fun StreetPhotoLayers(tiles: StreetPhotoTiles) {
             id = "${STREET_PHOTOS_LAYER_PREFIX}grid",
             source = gridSource,
             sourceLayer = GRID_LAYER,
-            minZoom = STREET_PHOTO_GRID_ZOOM,
-            maxZoom = STREET_PHOTO_LINES_ZOOM,
+            minZoom = layerMinZoom(STREET_PHOTO_GRID_ZOOM),
+            maxZoom = layerMinZoom(STREET_PHOTO_LINES_ZOOM),
             filter = feature["coef"].asNumber() gt const(0f),
             color = const(MapColors.StreetPhoto),
             opacity = interpolate(linear(), feature["coef"].asNumber(), 0 to const(0.25f), 1 to const(0.8f)),
@@ -115,7 +116,7 @@ private fun StreetPhotoLayers(tiles: StreetPhotoTiles) {
             id = SEQUENCES_ID,
             source = source,
             sourceLayer = SEQUENCES_LAYER,
-            minZoom = STREET_PHOTO_LINES_ZOOM,
+            minZoom = layerMinZoom(STREET_PHOTO_LINES_ZOOM),
             color = const(MapColors.StreetPhoto),
             opacity = const(0.85f),
             width = interpolate(linear(), zoom(), 7 to const(1.5.dp), 12 to const(3.dp), 15 to const(4.dp), 18 to const(6.dp)),
@@ -126,7 +127,7 @@ private fun StreetPhotoLayers(tiles: StreetPhotoTiles) {
             id = PANORAMAS_ID,
             source = source,
             sourceLayer = PICTURES_LAYER,
-            minZoom = STREET_PHOTO_POINTS_ZOOM,
+            minZoom = layerMinZoom(STREET_PHOTO_POINTS_ZOOM),
             filter = feature["type"].asString() eq const(PANORAMA_TYPE),
             color = const(MapColors.StreetPhoto),
             radius = interpolate(linear(), zoom(), 16 to const(4.dp), 19 to const(7.dp)),
@@ -137,7 +138,7 @@ private fun StreetPhotoLayers(tiles: StreetPhotoTiles) {
             id = FLAT_PHOTOS_ID,
             source = source,
             sourceLayer = PICTURES_LAYER,
-            minZoom = STREET_PHOTO_POINTS_ZOOM,
+            minZoom = layerMinZoom(STREET_PHOTO_POINTS_ZOOM),
             filter = feature["type"].asString() neq const(PANORAMA_TYPE),
             iconImage = image(cone, ViewConeSize),
             iconRotate = feature["heading"].asNumber(),

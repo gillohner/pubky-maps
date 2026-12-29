@@ -31,6 +31,7 @@ import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.place.BitcoinLayer
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.ui.BITCOIN_SIGN
@@ -126,7 +127,7 @@ fun BitcoinPins(
             PlaceDotLayer(
                 id = BITCOIN_DOTS_LAYER_ID,
                 source = source,
-                maxZoom = BitcoinLayer.BADGE_MIN_ZOOM.toFloat(),
+                maxZoom = layerMinZoom(BitcoinLayer.BADGE_MIN_ZOOM),
                 filter = !feature.has("point_count"),
                 color = MapColors.Bitcoin,
                 onClick = onPlaceClick,
@@ -134,7 +135,7 @@ fun BitcoinPins(
             SymbolLayer(
                 id = BITCOIN_PLACES_LAYER_ID,
                 source = source,
-                minZoom = BitcoinLayer.BADGE_MIN_ZOOM.toFloat(),
+                minZoom = layerMinZoom(BitcoinLayer.BADGE_MIN_ZOOM),
                 filter = !feature.has("point_count"),
                 iconImage = image(painter, BitcoinPinSize),
                 iconAllowOverlap = const(true),
@@ -178,15 +179,15 @@ fun BitcoinOsmPins(
         PlaceDotLayer(
             id = BITCOIN_OSM_DOTS_LAYER_ID,
             source = source,
-            minZoom = BitcoinLayer.MIN_OSM_ZOOM.toFloat(),
-            maxZoom = BitcoinLayer.BADGE_MIN_ZOOM.toFloat(),
+            minZoom = layerMinZoom(BitcoinLayer.MIN_OSM_ZOOM),
+            maxZoom = layerMinZoom(BitcoinLayer.BADGE_MIN_ZOOM),
             color = MapColors.Bitcoin,
             onClick = onPlaceClick,
         )
         SymbolLayer(
             id = BITCOIN_OSM_LAYER_ID,
             source = source,
-            minZoom = BitcoinLayer.BADGE_MIN_ZOOM.toFloat(),
+            minZoom = layerMinZoom(BitcoinLayer.BADGE_MIN_ZOOM),
             iconImage = image(painter, BitcoinPinSize),
             iconAllowOverlap = const(true),
             iconIgnorePlacement = const(true),

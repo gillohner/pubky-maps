@@ -25,6 +25,7 @@ import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.place.WheelchairLayer
 import to.pubky.maps.place.WheelchairPlace
@@ -133,8 +134,8 @@ private fun WheelchairLayers(
             PlaceDotLayer(
                 id = layer.dotId,
                 source = source,
-                minZoom = WheelchairLayer.MIN_ZOOM.toFloat(),
-                maxZoom = WheelchairLayer.BADGE_MIN_ZOOM.toFloat(),
+                minZoom = layerMinZoom(WheelchairLayer.MIN_ZOOM),
+                maxZoom = layerMinZoom(WheelchairLayer.BADGE_MIN_ZOOM),
                 filter = feature[ACCESS].asString() eq const(access.name),
                 color = fill,
                 onClick = onClick,
@@ -142,7 +143,7 @@ private fun WheelchairLayers(
             SymbolLayer(
                 id = layer.id,
                 source = source,
-                minZoom = WheelchairLayer.BADGE_MIN_ZOOM.toFloat(),
+                minZoom = layerMinZoom(WheelchairLayer.BADGE_MIN_ZOOM),
                 filter = feature[ACCESS].asString() eq const(access.name),
                 iconImage = image(painter, WheelchairPinSize),
                 iconAllowOverlap = const(layer.allowOverlap),

@@ -167,6 +167,9 @@ def forest_loop_problems(script):
     rc, _, err, shot, _ = run_case(ask_on_sleep=6, spots_on_shot=0)
     if rc == 0 or not shot or "(foraging-forests.png)" not in err:
         found.append(f"wait_for_forest_badges failed without taking foraging-forests.png: rc={rc} shot={shot} err={err!r}")
+    rc, _, err, shot, sleeps = run_case(ask_on_sleep=1, spots_on_shot=0, spots_rc=1)
+    if rc == 0 or not shot or sleeps != 1 or "png_spots could not read foraging-forests.png" not in err:
+        found.append(f"wait_for_forest_badges swallowed in-loop png_spots failure: rc={rc} shot={shot} sleeps={sleeps} err={err!r}")
     rc, _, err, shot, _ = run_case(ask_on_sleep=6, spots_on_shot=0, spots_rc=1)
     if rc == 0 or not shot or "png_spots could not read foraging-forests.png" not in err:
         found.append(f"wait_for_forest_badges swallowed png_spots failure: rc={rc} shot={shot} err={err!r}")
@@ -219,8 +222,9 @@ def main():
 
     if not problems(OLD_POINT, forests, forest_region, cell_region, landings=(605,)):
         failures.append("self-test: the old point 47.35, 8.55 passes at y 605, where run 52063549600 failed")
-    edge_cell = (cell_region[0] * WIDTH + 11 * DENSITY, (cell_region[1] + cell_region[3]) / 2 * HEIGHT)
-    if inside(cell_region, edge_cell, FORECAST_BADGE_HALF):
+    cell_at_landing = on_screen(point, LANDINGS[0], *cell_centre(point))
+    edge_cell_region = ((cell_at_landing[0] - 11 * DENSITY) / WIDTH, *cell_region[1:])
+    if not problems(point, forests, forest_region, edge_cell_region, landings=(LANDINGS[0],)):
         failures.append("self-test: an 11 dp margin passed for the 24 dp (12 dp half) forecast badge")
     nearest = min((on_screen(OLD_POINT, 1160, *f) for f in forests), key=lambda xy: math.dist(xy, MEASURED_FOREST))
     if math.dist(nearest, MEASURED_FOREST) > 15:

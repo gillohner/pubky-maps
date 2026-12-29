@@ -68,6 +68,7 @@ import org.maplibre.compose.sources.VectorSource
 import org.maplibre.compose.sources.VectorTileSourceHandle
 import org.maplibre.compose.sources.getBaseSource
 import org.maplibre.compose.style.BaseStyle
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.search.badgeIcon
 import to.pubky.maps.search.ringIcon
@@ -435,8 +436,8 @@ private fun HighlightLayers(
                         id = "$prefix-ring",
                         source = source,
                         sourceLayer = poiSource.sourceLayer,
-                        minZoom = band.minZoom.toFloat(),
-                        maxZoom = band.maxZoom.toFloat(),
+                        minZoom = layerMinZoom(band.minZoom),
+                        maxZoom = if (band.maxZoom < MAX_ZOOM) layerMinZoom(band.maxZoom) else band.maxZoom.toFloat(),
                         filter = withStyleIcon(allIds, icon, has = true),
                         iconImage = image(ring, PubkyPoiSize),
                         iconAllowOverlap = const(true),
@@ -528,8 +529,8 @@ private fun PubkyPoiLayer(
         id = id,
         source = source,
         sourceLayer = sourceLayer,
-        minZoom = band.minZoom.toFloat(),
-        maxZoom = band.maxZoom.toFloat(),
+        minZoom = layerMinZoom(band.minZoom),
+        maxZoom = if (band.maxZoom < MAX_ZOOM) layerMinZoom(band.maxZoom) else band.maxZoom.toFloat(),
         filter = filter,
         iconImage = iconImage,
         iconSize = const(iconSize),

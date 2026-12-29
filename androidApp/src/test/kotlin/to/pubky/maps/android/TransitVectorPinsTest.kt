@@ -148,14 +148,17 @@ class TransitVectorPinsTest {
         for (id in expectedBaseIds) {
             assertTrue("missing $id when satellite=$satellite: ${layers.keys}", id in layers)
         }
-        assertEquals(13, layers.getValue(TRANSIT_VECTOR_BUS_ID).optInt("minzoom"))
-        assertEquals(6, layers.getValue(TRANSIT_VECTOR_FERRY_ID).optInt("minzoom"))
-        assertEquals(6, layers.getValue(TRANSIT_VECTOR_LINES_ID).optInt("minzoom"))
-        assertEquals(12, layers.getValue(TRANSIT_VECTOR_REF_LABELS_ID).optInt("minzoom"))
-        assertEquals(10, layers.getValue(TRANSIT_VECTOR_STOPS_1_ID).optInt("minzoom"))
-        assertEquals(12, layers.getValue(TRANSIT_VECTOR_STOPS_2_ID).optInt("minzoom"))
-        assertEquals(13, layers.getValue(TRANSIT_VECTOR_STOPS_3_ID).optInt("minzoom"))
-        assertEquals(10, layers.getValue(TRANSIT_VECTOR_STOPS_FERRY_ID).optInt("minzoom"))
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_BUS_CASING_ID).getDouble("minzoom"), 13.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_BUS_ID).getDouble("minzoom"), 13.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_FERRY_CASING_ID).getDouble("minzoom"), 6.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_FERRY_ID).getDouble("minzoom"), 6.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_CASING_ID).getDouble("minzoom"), 6.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_LINES_ID).getDouble("minzoom"), 6.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_REF_LABELS_ID).getDouble("minzoom"), 12.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_STOPS_1_ID).getDouble("minzoom"), 10.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_STOPS_2_ID).getDouble("minzoom"), 12.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_STOPS_3_ID).getDouble("minzoom"), 13.0)
+        assertLayerZoom(layers.getValue(TRANSIT_VECTOR_STOPS_FERRY_ID).getDouble("minzoom"), 10.0)
 
         val refLayer = layers.getValue(TRANSIT_VECTOR_REF_LABELS_ID)
         val refLayout = refLayer.getJSONObject("layout")
@@ -322,7 +325,7 @@ class TransitVectorPinsTest {
         )) {
             val id = "$TRANSIT_OVERPASS_PREFIX$suffix"
             assertTrue("missing Overpass layer $id (dark=$dark)", id in layers)
-            assertEquals(14, layers.getValue(id).optInt("minzoom"))
+            assertLayerZoom(layers.getValue(id).getDouble("minzoom"), 14.0)
             val layer = layers.getValue(id)
             assertTrue(
                 "unexpected source-layer in $id: $layer",
@@ -608,6 +611,16 @@ class TransitVectorPinsTest {
         active = false
         compose.waitForIdle()
         assertFalse(sheetOpen)
+    }
+
+    private fun assertLayerZoom(
+        actual: Double,
+        limit: Double,
+    ) {
+        val settled = limit - 5e-9
+        assertTrue("expected minzoom=$actual < $limit", actual < limit)
+        assertTrue("expected settled zoom $settled >= minzoom=$actual", settled >= actual)
+        assertTrue("expected minzoom=$actual close to $limit", actual > limit - 1e-4)
     }
 
     private fun composeLayerMap(content: @androidx.compose.runtime.Composable () -> Unit): Map<String, JSONObject> {

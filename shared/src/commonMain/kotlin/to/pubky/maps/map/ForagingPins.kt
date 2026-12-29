@@ -80,6 +80,7 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.config.reaches
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -285,7 +286,7 @@ private fun ForagingRating.heatOpacity(): Float =
  * else falls through to points of interest and the map.
  */
 @Composable
-internal fun ForagingPins(
+fun ForagingPins(
     forecasts: List<ForagingForecast>,
     under: String?,
     onSelect: (ForagingForecast) -> Unit,
@@ -304,7 +305,7 @@ private fun ForagingMapLayers(
 ) {
     val heatSource = rememberGeoJsonSource(GeoJsonData.Features(remember(forecasts) { foragingHeatFeatures(forecasts) }))
     val badgeSource = rememberGeoJsonSource(GeoJsonData.Features(remember(forecasts) { foragingBadgeFeatures(forecasts) }))
-    val minZoom = ForagingLayer.MIN_ZOOM.toFloat()
+    val minZoom = layerMinZoom(ForagingLayer.MIN_ZOOM)
 
     for (rating in ForagingRating.entries) {
         val (fillColor, _) = rating.colors()
@@ -364,7 +365,7 @@ private fun foragingBadge(rating: ForagingRating): ImageVector {
  * names ([under]). Badges yield to each other and to street names where crowded.
  */
 @Composable
-internal fun ForagingForestPins(
+fun ForagingForestPins(
     forests: List<ForagingForest>,
     under: String?,
     onSelect: (ForagingForest) -> Unit,
@@ -382,7 +383,7 @@ private fun ForagingForestLayers(
     onSelect: (ForagingForest) -> Unit,
 ) {
     val source = rememberGeoJsonSource(GeoJsonData.Features(remember(forests) { foragingForestFeatures(forests) }))
-    val minZoom = ForagingForestLayer.MIN_ZOOM.toFloat()
+    val minZoom = layerMinZoom(ForagingForestLayer.MIN_ZOOM)
     for (type in ForestType.entries) {
         key("forest-${type.name}") {
             val painter = rememberVectorPainter(remember(type) { forestBadge(type) })
@@ -419,7 +420,7 @@ private fun forestBadge(type: ForestType): ImageVector {
  * [ForagingFindLayer.MIN_ZOOM] under street names ([under]). Exact spots are never drawn.
  */
 @Composable
-internal fun ForagingFindPins(
+fun ForagingFindPins(
     finds: List<ForagingFindArea>,
     under: String?,
     onSelect: (ForagingFindArea) -> Unit,
@@ -438,7 +439,7 @@ private fun ForagingFindLayers(
 ) {
     val boxSource = rememberGeoJsonSource(GeoJsonData.Features(remember(finds) { foragingFindCellFeatures(finds) }))
     val badgeSource = rememberGeoJsonSource(GeoJsonData.Features(remember(finds) { foragingFindBadgeFeatures(finds) }))
-    val minZoom = ForagingFindLayer.MIN_ZOOM.toFloat()
+    val minZoom = layerMinZoom(ForagingFindLayer.MIN_ZOOM)
     FillLayer(
         id = "${APP_LAYER_PREFIX}foraging-find-cells",
         source = boxSource,

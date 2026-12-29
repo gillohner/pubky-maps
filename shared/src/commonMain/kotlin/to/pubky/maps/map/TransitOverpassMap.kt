@@ -25,6 +25,7 @@ import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -401,7 +402,7 @@ fun TransitOverpassMapLayers(
     val style = rememberTransitLayerStyle(font = font, dark = dark, satellite = satellite)
     val routesSource = rememberGeoJsonSource(GeoJsonData.Features(collections.routeFeatures))
     val stopsSource = rememberGeoJsonSource(GeoJsonData.Features(collections.stopFeatures))
-    val minZoom = TransitOverpassLayer.MIN_ZOOM.toFloat()
+    val minZoom = layerMinZoom(TransitOverpassLayer.MIN_ZOOM)
 
     TransitCorridorAndStopLayers(
         ids = TRANSIT_OVERPASS_IDS,

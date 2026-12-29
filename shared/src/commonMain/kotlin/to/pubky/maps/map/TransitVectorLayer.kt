@@ -88,6 +88,7 @@ import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -829,13 +830,13 @@ fun TransitVectorMapLayers(
             overlayAnchor = overlayAnchor,
             stopsAnchor = stopsAnchor,
             style = style,
-            railMinZoom = 6f,
-            ferryMinZoom = 6f,
-            busMinZoom = 13f,
-            refLabelsMinZoom = 12f,
-            stops1MinZoom = 10f,
-            stops2MinZoom = 12f,
-            stops3MinZoom = 13f,
+            railMinZoom = layerMinZoom(6),
+            ferryMinZoom = layerMinZoom(6),
+            busMinZoom = layerMinZoom(13),
+            refLabelsMinZoom = layerMinZoom(12),
+            stops1MinZoom = layerMinZoom(10),
+            stops2MinZoom = layerMinZoom(12),
+            stops3MinZoom = layerMinZoom(13),
             onSelectStop = onSelectStop,
         )
     }
