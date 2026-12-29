@@ -32,6 +32,12 @@ class GuidancePositionTest {
     }
 
     @Test
+    fun locationOffComesBeforeApproximateWhichAloneWouldNotHelp() {
+        val approximate = LocationPermission.Granted(LocationAccuracyAuthorization.Approximate)
+        assertEquals(PositionTrouble.LocationOff, trouble(approximate, unavailable = true))
+    }
+
+    @Test
     fun accessOffLocationOffAndNoSignalAreToldApart() {
         assertEquals(PositionTrouble.AccessOff, trouble(LocationPermission.NotGranted(canRequest = false), unavailable = true))
         assertEquals(PositionTrouble.LocationOff, trouble(unavailable = true, quietFor = NO_SIGNAL_AFTER))

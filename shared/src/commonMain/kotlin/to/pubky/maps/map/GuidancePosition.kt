@@ -50,8 +50,8 @@ internal fun positionTrouble(
 ): PositionTrouble? =
     when {
         permission is LocationPermission.NotGranted -> PositionTrouble.AccessOff
-        (permission as? LocationPermission.Granted)?.accuracy == LocationAccuracyAuthorization.Approximate -> PositionTrouble.Approximate
         unavailable -> PositionTrouble.LocationOff
+        (permission as? LocationPermission.Granted)?.accuracy == LocationAccuracyAuthorization.Approximate -> PositionTrouble.Approximate
         quietFor >= NO_SIGNAL_AFTER -> PositionTrouble.NoSignal
         else -> null
     }
@@ -67,13 +67,16 @@ internal fun rememberPositionTrouble(): PositionTrouble? {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val since = TimeSource.Monotonic.markNow()
             while (true) {
+                val unavailable = fixes.status is LocationTrackingStatus.Unavailable
                 val lastFix = fixes.lastLocationMeasurementMark?.elapsedNow() ?: Duration.INFINITE
                 trouble =
                     positionTrouble(
                         permission = fixes.permission,
-                        unavailable = fixes.status is LocationTrackingStatus.Unavailable,
+                        unavailable = unavailable,
                         quietFor = minOf(since.elapsedNow(), lastFix),
                     )
+                // Unavailable stays until a position comes, also with location on again: asked anew, it says what holds now.
+                if (unavailable) fixes.retry()
                 delay(1.seconds)
             }
         }
