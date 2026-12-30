@@ -1,11 +1,13 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -15,10 +17,13 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -26,12 +31,14 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
@@ -1311,5 +1318,151 @@ class GuidanceWithoutAnimationsTest {
         compose.onNodeWithText("End").assertDoesNotExist()
         compose.onNodeWithText("Turn right onto Seilergraben.").assertDoesNotExist()
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
+    }
+}
+
+/**
+ * At Android's largest font size (200 %), the tapped-place card and guidance stop rows show long
+ * stop and place names whole instead of cutting them on one line.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+class GuidanceCardsLargeFontTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun assertShownWhole(vararg texts: String) {
+        texts.forEach { text ->
+            val nodes = compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes()
+            assertTrue("'$text' is not displayed", nodes.isNotEmpty())
+            nodes.forEach { node ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+                val layout = layouts.single()
+                assertFalse(
+                    "'$text' is cut off",
+                    layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun tappedPlaceCardShowsWholeTitleAndDetailWithCloseAtTopAndAddStopBelowAtLargeFont() {
+        val tapped = mutableListOf<String>()
+        val ui =
+            GuidanceFixtures.ui(
+                tapped = tapped,
+                guidedPlace =
+                    GuidedPlaceCardUi(
+                        name = "Conditorei Schober & Café",
+                        detail = "Café · Napfgasse 4, 8001 Zürich · 180 m",
+                        canAddStop = true,
+                        onAddStop = { tapped += "add" },
+                        onClose = { tapped += "close" },
+                    ),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    MapScreen(
+                        attribution =
+                            ServerDefaults.lists
+                                .mapStyles(darkTheme = false)
+                                .first()
+                                .attribution,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenYou = {},
+                        guidance = ui,
+                    ) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertShownWhole("Conditorei Schober & Café", "Café · Napfgasse 4, 8001 Zürich · 180 m")
+        val titleBounds = compose.onNodeWithText("Conditorei Schober & Café").getUnclippedBoundsInRoot()
+        val addBounds = compose.onNodeWithText("Add stop").getUnclippedBoundsInRoot()
+        val closeBounds = compose.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot()
+        assertTrue("Close button should stay beside the title at top-end: $closeBounds vs $titleBounds", closeBounds.top < addBounds.top)
+        assertTrue("Add stop should drop below the wrapped text: $addBounds vs $titleBounds", addBounds.top >= titleBounds.bottom)
+        compose.onNodeWithText("Add stop").performClick()
+        assertEquals(listOf("add"), tapped)
+    }
+
+    @Test
+    fun tappedPlaceCardWithoutAddStopShowsWholeTitleAndDetailBesideCloseAtLargeFont() {
+        val ui =
+            GuidanceFixtures.ui(
+                guidedPlace =
+                    GuidedPlaceCardUi(
+                        name = "Conditorei Schober & Café",
+                        detail = "Café · Napfgasse 4, 8001 Zürich · 180 m",
+                        canAddStop = false,
+                        onAddStop = {},
+                        onClose = {},
+                    ),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    MapScreen(
+                        attribution =
+                            ServerDefaults.lists
+                                .mapStyles(darkTheme = false)
+                                .first()
+                                .attribution,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenYou = {},
+                        guidance = ui,
+                    ) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertShownWhole("Conditorei Schober & Café", "Café · Napfgasse 4, 8001 Zürich · 180 m")
+        compose.onNodeWithText("Add stop").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Close").assertIsDisplayed()
+    }
+
+    @Test
+    fun guidanceBarStopsShowWholeNamesCollapsedAndExpandedAtLargeFont() {
+        val longStop = RouteStop("osm:node/2", GeoPoint(47.372, 8.545), "Conditorei Schober & Café", OsmId(OsmType.Node, 2))
+        val base = GuidanceFixtures.ui(onSkipNextStop = {}, onRemoveStop = {})
+        val ui =
+            base.copy(
+                placeName = "Kunsthaus Zürich Kunsthalle",
+                directions = base.directions.copy(stops = listOf(longStop, RouteFixtures.stop1)),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    MapScreen(
+                        attribution =
+                            ServerDefaults.lists
+                                .mapStyles(darkTheme = false)
+                                .first()
+                                .attribution,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenYou = {},
+                        guidance = ui,
+                    ) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertShownWhole("Next: Conditorei Schober & Café (+1)")
+        compose.onNodeWithContentDescription("Stops").performClick()
+        compose.waitForIdle()
+        assertShownWhole("Conditorei Schober & Café", "Kunsthaus Zürich Kunsthalle")
     }
 }

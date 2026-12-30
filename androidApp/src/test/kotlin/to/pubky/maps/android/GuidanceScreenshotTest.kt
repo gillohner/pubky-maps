@@ -621,6 +621,14 @@ class GuidanceScreenshotTest {
     @Test
     fun guidanceTappedPlaceTabletDark() = capture("guidance-tapped-place", Device.Tablet, dark = true) { Guiding(tappedPlaceUi) }
 
+    @Test
+    fun guidanceTappedPlaceLargeFontPhoneLight() =
+        capture("guidance-tapped-place", Device.Phone, dark = false, largeFont = true) { Guiding(tappedPlaceUi) }
+
+    @Test
+    fun guidanceTappedPlaceLargeFontPhoneDark() =
+        capture("guidance-tapped-place", Device.Phone, dark = true, largeFont = true) { Guiding(tappedPlaceUi) }
+
     private val searchFuelUi =
         guidance(onTheWay).copy(
             onSearchAlongRoute = {},

@@ -356,8 +356,9 @@ planning fades out under them; when it ends they slide out again and route plann
 - A missing part of the app is named in the map's notice chip under the banner, but not routing:
   when a new route cannot be had, the banner says so ("No new route", "Can't reach routing").
 - At a larger font size the turn's icon grows with the distance beside it (60 dp instead of 40 dp
-  at 200 %), and **End** goes under the time left when it does not fit beside it. The round buttons
-  keep the size of the map's others.
+  at 200 %), **End**, **Skip stop** and **Add stop** on a tapped place card drop below their text
+  when they do not fit beside it (keeping **Close** at top-end), and stop rows wrap up to two
+  lines instead of cutting off after one. The round buttons keep the size of the map's others.
 
 ### Following you
 
