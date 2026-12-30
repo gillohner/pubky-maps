@@ -690,7 +690,8 @@ stops keeping `~/.cargo/bin`, or it saves other than with `save` and `android` b
 fails the action when it writes the version only on a condition, installs cargo-ndk on another
 condition than `android`, or installs another cargo-ndk version.
 
-Every workflow and composite action pins external actions to 40-character commit SHAs, enforced by
+Every workflow and composite action pins each external action to the same 40-character commit SHA
+(and Docker action to the same `sha256` digest) across the repository, enforced by
 `scripts/ci/action-pins-check.py` in the build job. Markdown links, `#anchors`, and duplicate
 decisions or section headings in `docs/decisions/*.md` are checked by
 `.agents/skills/verify/check-links.py` in the build job (self-checked by
