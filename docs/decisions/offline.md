@@ -61,6 +61,7 @@ The design these decisions belong to: [Offline regions](../design/offline-region
 - 2026-12-15 **The file of a region that is deleted or updated is closed as that happens, not at the next search.** An open file keeps its room on the phone after it is deleted.
 - 2026-12-30 **Stopping the closed-app region downloads job before the phone's download state finishes loading asks Android to reschedule (`rescheduleRegionDownloadsOnStop`).** While `RegionsState.loaded` is false, `networkFor` returns null; returning false from `onStopJob` dropped the scheduled job before disk reads settled.
 - 2026-12-30 **`RegionOvertureFile` wraps longitudes across `±180°` in `covers`, `detailsOf`, box queries, and SQL/Kotlin distance ranking, using `CAST(... AS REAL)` for squared longitude deltas.** Unwrapped longitudes near `±180°` (such as Fiji) missed nearby Overture places and details across the dateline, reversed opposite-hemisphere box results, and overflowed 64-bit `e7` SQL multiplication.
+- 2026-12-30 **An Overture box search whose north lies below its south, that lies wholly beyond a pole, or whose latitude is not a number finds no places.** Clamped, such a box left a row at one latitude whose places counted and showed, and a `NaN` latitude stopped the search.
 
 ## Offline mode and the regions on the map
 
