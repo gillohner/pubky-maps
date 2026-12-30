@@ -52,17 +52,28 @@ class MapLibreTiles(
                     regions.forEachIndexed { i, id -> bindLong(i, id) }
                     bindLong(regions.size, OfflineLimits.MAX_ZOOM.toLong())
                 },
-            ) { LinkedTile(it.getLong(0)!!, it.getString(1)!!, it.getLong(2)!!, it.getLong(3)!!) }
+            ) { cursor ->
+                val tileId = cursor.getLong(0) ?: return@query null
+                val urlTemplate = cursor.getString(1) ?: return@query null
+                val x = cursor.getLong(2) ?: return@query null
+                val y = cursor.getLong(3) ?: return@query null
+                if (!isValidTileCoords(OfflineLimits.MAX_ZOOM.toLong(), x, y)) return@query null
+                LinkedTile(tileId, urlTemplate, x, y)
+            }
         val tiles = newestOfEachSource(linked)
         return tiles.asSequence().flatMap { id -> placesOfStoredTile(id) }
     }
 
-    private fun placesOfStoredTile(id: Long): List<OfflinePlace> {
+    internal fun placesOfStoredTile(id: Long): List<OfflinePlace> {
         val tile =
             query("SELECT z, x, y, data, compressed FROM tiles WHERE id = ?", 1, binders = { bindLong(0, id) }) { cursor ->
+                val z = cursor.getLong(0) ?: return@query null
+                val x = cursor.getLong(1) ?: return@query null
+                val y = cursor.getLong(2) ?: return@query null
+                if (!isValidTileCoords(z, x, y)) return@query null
                 val data = cursor.getBytes(3) ?: return@query null
                 Triple(
-                    Triple(cursor.getLong(0)!!.toInt(), cursor.getLong(1)!!.toInt(), cursor.getLong(2)!!.toInt()),
+                    Triple(z.toInt(), x.toInt(), y.toInt()),
                     data,
                     cursor.getLong(4) == 1L,
                 )

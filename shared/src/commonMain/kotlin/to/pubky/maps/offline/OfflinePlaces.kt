@@ -74,6 +74,20 @@ private const val STREET = "Street"
 /** About 1 km: the pieces of one street in neighbouring tiles. */
 private const val SAME_PLACE_GRID = 100.0
 
+/** Maximum Web Mercator tile zoom accepted by [placesOfTile] and stored-tile readers (`1L shl 24` stays safe). */
+internal const val MAX_TILE_ZOOM = 24
+
+/** True when ([z], [x], [y]) is a valid Web Mercator tile coordinate within `0..MAX_TILE_ZOOM` and `0 until 2^z`. */
+internal fun isValidTileCoords(
+    z: Long,
+    x: Long,
+    y: Long,
+): Boolean {
+    if (z !in 0L..MAX_TILE_ZOOM.toLong()) return false
+    val gridSize = 1L shl z.toInt()
+    return x in 0L until gridSize && y in 0L until gridSize
+}
+
 /**
  * The named places of the vector tile at [z]/[x]/[y], in the OpenMapTiles schema (OpenFreeMap) or
  * the Shortbread schema (VersaTiles). A feature counts in the tile that holds its point, not in the
@@ -85,6 +99,7 @@ internal fun placesOfTile(
     y: Int,
     layers: List<TileLayer>,
 ): List<OfflinePlace> {
+    if (!isValidTileCoords(z.toLong(), x.toLong(), y.toLong())) return emptyList()
     val places = ArrayList<OfflinePlace>()
     for (layer in layers) {
         for (feature in layer.features) {
