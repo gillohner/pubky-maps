@@ -250,7 +250,7 @@ class RouteTollsTest {
             assertTrue(chunkMeters <= MAX_TRACE_METERS, "Chunk $chunk exceeded 800 km: $chunkMeters")
         }
 
-        // Non-heavy car route with tolled steps traces ONLY tolled stretches, whereas heavy routes trace full legs.
+        // Multi-leg route slices cover each leg within MAX_TRACE_POINTS and MAX_TRACE_METERS.
         val pts = List(300) { i -> GeoPoint(47.0 + i * 0.001, 8.0) }
         val route =
             Route(
@@ -266,14 +266,12 @@ class RouteTollsTest {
                 legs = listOf(RouteLeg(1_800.0, 30_000.0, 0..2, pts.lastIndex, hasToll = true)),
                 hasToll = true,
             )
-        val lightSlices = buildTraceTollSlices(route, VehicleProfile.Default)
-        assertEquals(listOf(248..272), lightSlices.map { it.range })
-        val heavySlices = buildTraceTollSlices(route, VehicleProfile(weightTonnes = 4.2))
-        assertEquals(listOf(0..299), heavySlices.map { it.range })
+        val slices = buildTraceRouteSlices(route)
+        assertEquals(listOf(0..299), slices.map { it.range })
     }
 
     @Test
-    fun computeTraceTollsReassemblesSequentialChunksAndAbortsOnFailure() =
+    fun computeRouteTraceAttributesReassemblesSequentialChunksAndAbortsOnFailure() =
         runTest {
             val pts = List(121) { i -> GeoPoint(45.0, 0.0 + i * 0.14) }
             val route =
@@ -305,10 +303,18 @@ class RouteTollsTest {
                             """"edges":[{"toll":true,"length":500.0,"begin_shape_index":0,"end_shape_index":$end,"end_node":{"admin_index":0}}]}"""
                     }
                 }
-            val geo = computeTraceTolls(route, "https://trace.example", VehicleProfile(weightTonnes = 4.2), twoSliceTrace, workDispatcher)
+            val result =
+                computeRouteTraceAttributes(
+                    route = route,
+                    mode = TravelMode.Car,
+                    server = "https://trace.example",
+                    includeTolls = true,
+                    traceClient = twoSliceTrace,
+                    work = workDispatcher,
+                )
             assertEquals(2, seenPolylines.size)
-            assertEquals(setOf("AT", "IT"), geo?.tolledCountries)
-            assertEquals(setOf(1), geo?.nonVignetteTollSteps)
+            assertEquals(setOf("AT", "IT"), result?.tollGeo?.tolledCountries)
+            assertEquals(setOf(1), result?.tollGeo?.nonVignetteTollSteps)
 
             // Failure on any chunk immediately aborts and returns null.
             var calls = 0
@@ -324,7 +330,14 @@ class RouteTollsTest {
                     }
                 }
             assertNull(
-                computeTraceTolls(route, "https://trace.example", VehicleProfile(weightTonnes = 4.2), partialFailTrace, workDispatcher),
+                computeRouteTraceAttributes(
+                    route = route,
+                    mode = TravelMode.Car,
+                    server = "https://trace.example",
+                    includeTolls = true,
+                    traceClient = partialFailTrace,
+                    work = workDispatcher,
+                ),
             )
         }
 

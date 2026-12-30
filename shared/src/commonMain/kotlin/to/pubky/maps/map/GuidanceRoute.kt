@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -377,6 +378,7 @@ internal fun rememberGuidance(
             .mapNotNull { loc -> loc?.point?.let { it to loc } }
             .collect { (pt, loc) -> directions.guide(pt, loc.accuracyMeters, loc.measuredAt) }
     }
+    GuidanceEstimationTickEffect(directions, active = guiding && !isTransit && !arrived && !bgLocationActive)
     LaunchedEffect(directions, followingState.followsNow) {
         if (!followingState.followsNow) return@LaunchedEffect
         directions.directions
@@ -424,7 +426,17 @@ internal fun rememberGuidance(
     val now = rememberTransitArrivalNow(directions, guiding)
     if (open == null || !open.guiding) return null
     // A trip by public transport goes by the timetable, also in a tunnel, and who has arrived needs no position.
-    val trouble = if (isTransit || open.progress?.arrived == true) null else rememberPositionTrouble()
+    val trouble =
+        if (isTransit || open.progress?.arrived == true) {
+            null
+        } else {
+            rememberPositionTrouble(
+                tunnelEstimated = open.tunnelEstimated,
+                waitingAtTunnelEnd = open.waitingAtTunnelEnd,
+                estimatingOutside = open.estimatingOutside,
+                signalQuietFor = open.signalQuietFor,
+            )
+        }
     val settings = rememberSystemSettingsLauncher()
     val transitFound = open.status as? RouteStatus.TransitFound
     val arrival =
@@ -514,18 +526,18 @@ internal fun rememberGuidance(
                     if (settings.canOpenLocationServicesSettings) ({ settings.openLocationServicesSettings() }) else null
                 }
 
-                PositionTrouble.NoSignal, null -> {
+                PositionTrouble.TunnelEstimated, PositionTrouble.NoSignal, null -> {
                     null
                 }
             },
     )
 }
 
-/** Chooses the current position for **Find a new route**, preferring the background service's latest fix. */
+/** Chooses the current position for **Find a new route**, preferring the background service's latest real fix. */
 internal fun guidanceRouteAgainPosition(
     open: Directions,
     uiLastLocation: GeoPoint?,
-): GeoPoint? = open.position ?: uiLastLocation
+): GeoPoint? = (if (open.positionEstimated) open.realPosition else open.position) ?: uiLastLocation
 
 /**
  * The time guidance names in its bar: at the route's end, when the user first came there
@@ -1174,4 +1186,22 @@ fun GuidanceSpeechEffect(
         speakGuidance(directions.directions, directions.voicePrompts, { currentSpeaker }, { currentVoice }, { currentUnit })
     }
     LaunchedEffect(speaker, voice) { if (!voice) speaker?.stop() }
+}
+
+/** Ticks tunnel/gap dead-reckoning once a second while guiding on screen without [GuidanceService]. */
+@Composable
+internal fun GuidanceEstimationTickEffect(
+    directions: DirectionsController,
+    active: Boolean,
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(directions, active, lifecycle) {
+        if (!active) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(1.seconds)
+                directions.tickGuidance()
+            }
+        }
+    }
 }

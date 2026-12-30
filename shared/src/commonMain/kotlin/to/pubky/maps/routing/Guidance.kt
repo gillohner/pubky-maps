@@ -114,6 +114,62 @@ fun routeProgress(
     )
 }
 
+/**
+ * Computes on-route [RouteProgress] for an estimated distance [alongMeters] along [route], never
+ * marking the route off-route or arrived (arrival requires a real position).
+ */
+internal fun routeProgressAtAlong(
+    route: Route,
+    alongMeters: Double,
+): RouteProgress {
+    val points = route.points
+    val along = cumulativeMeters(points)
+    val total = along.last()
+    val clampedAlong = alongMeters.coerceIn(0.0, total)
+    val segment = segmentAtAlong(along, clampedAlong)
+    val left = (total - clampedAlong).coerceAtLeast(0.0)
+    val next = route.steps.indexOfFirst { it.shapeIndex > segment }.takeIf { it >= 0 }
+    val toNext =
+        next?.let { (along[route.steps[it].shapeIndex.coerceAtMost(points.size - 1)] - clampedAlong).coerceAtLeast(0.0) }
+            ?: left
+    return RouteProgress(
+        segment = segment,
+        along = clampedAlong,
+        onRouteAlong = clampedAlong,
+        offBy = 0.0,
+        offRoute = false,
+        arrived = false,
+        nextStep = next,
+        toNextStep = toNext,
+        metersLeft = left,
+        secondsLeft = if (total > 0) route.seconds * left / total else 0.0,
+        ahead = bearingAhead(points, along, segment, clampedAlong),
+    )
+}
+
+/** Returns the interpolated [GeoPoint] at [alongMeters] along [route]. */
+internal fun pointAtAlong(
+    route: Route,
+    alongMeters: Double,
+): GeoPoint {
+    val points = route.points
+    val along = cumulativeMeters(points)
+    val clampedAlong = alongMeters.coerceIn(0.0, along.last())
+    val segment = segmentAtAlong(along, clampedAlong)
+    return pointAt(points, along, segment, clampedAlong)
+}
+
+private fun segmentAtAlong(
+    along: DoubleArray,
+    clampedAlong: Double,
+): Int {
+    val lastSeg = along.size - 2
+    for (i in 0 until lastSeg) {
+        if (along[i + 1] > along[i] && clampedAlong < along[i + 1]) return i
+    }
+    return lastSeg
+}
+
 /** The distance from the start of [points] to each of them, along the line. */
 internal fun cumulativeMeters(points: List<GeoPoint>): DoubleArray {
     val along = DoubleArray(points.size)

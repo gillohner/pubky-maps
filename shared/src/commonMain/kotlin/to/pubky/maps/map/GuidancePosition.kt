@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -19,6 +20,7 @@ import org.maplibre.compose.location.rememberLocationState
 import org.maplibre.spatialk.units.extensions.meters
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /** Why the map cannot follow the user while a route guides them: no position comes, or none good enough. */
@@ -32,7 +34,10 @@ enum class PositionTrouble {
     /** The phone's location is off. */
     LocationOff,
 
-    /** Allowed and on, and still no position for [NO_SIGNAL_AFTER]: a tunnel, a garage, or a phone that has not found the satellites yet. */
+    /** In a tunnel without GPS: position, progress, and turns are dead-reckoned along the route. */
+    TunnelEstimated,
+
+    /** Allowed and on, and still no position for [NO_SIGNAL_AFTER]: a tunnel exit wait, a garage, or a phone searching for satellites. */
     NoSignal,
 }
 
@@ -47,34 +52,70 @@ internal fun positionTrouble(
     permission: LocationPermission,
     unavailable: Boolean,
     quietFor: Duration,
+    tunnelEstimated: Boolean = false,
+    waitingAtTunnelEnd: Boolean = false,
+    estimatingOutside: Boolean = false,
 ): PositionTrouble? =
     when {
         permission is LocationPermission.NotGranted -> PositionTrouble.AccessOff
         unavailable -> PositionTrouble.LocationOff
         (permission as? LocationPermission.Granted)?.accuracy == LocationAccuracyAuthorization.Approximate -> PositionTrouble.Approximate
+        tunnelEstimated -> PositionTrouble.TunnelEstimated
+        estimatingOutside -> null
+        waitingAtTunnelEnd -> if (quietFor >= NO_SIGNAL_AFTER) PositionTrouble.NoSignal else null
         quietFor >= NO_SIGNAL_AFTER -> PositionTrouble.NoSignal
         else -> null
     }
 
 /** What keeps the map from following the user now, for a route that guides them; composed only while one does. */
 @Composable
-internal fun rememberPositionTrouble(): PositionTrouble? {
+internal fun rememberPositionTrouble(
+    tunnelEstimated: Boolean = false,
+    waitingAtTunnelEnd: Boolean = false,
+    estimatingOutside: Boolean = false,
+    signalQuietFor: Duration = Duration.ZERO,
+): PositionTrouble? {
     val fixes = rememberLocationState(provider = rememberDefaultLocationProvider(), request = EveryPosition)
     var trouble by remember { mutableStateOf<PositionTrouble?>(null) }
+    val currentTunnel by rememberUpdatedState(tunnelEstimated)
+    val currentWaiting by rememberUpdatedState(waitingAtTunnelEnd)
+    val currentOutside by rememberUpdatedState(estimatingOutside)
+    val currentQuiet by rememberUpdatedState(signalQuietFor)
+    var sinceMark by remember { mutableStateOf<TimeMark?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+
+    fun currentTrouble(): PositionTrouble? {
+        val unavailable = fixes.status is LocationTrackingStatus.Unavailable
+        val lastFix = fixes.lastLocationMeasurementMark?.elapsedNow() ?: Duration.INFINITE
+        val sinceElapsed = sinceMark?.elapsedNow() ?: Duration.ZERO
+        val boundedLastFix = minOf(sinceElapsed, lastFix)
+        val quiet =
+            if (currentTunnel || currentWaiting || currentOutside) {
+                maxOf(boundedLastFix, currentQuiet)
+            } else {
+                boundedLastFix
+            }
+        return positionTrouble(
+            permission = fixes.permission,
+            unavailable = unavailable,
+            quietFor = quiet,
+            tunnelEstimated = currentTunnel,
+            waitingAtTunnelEnd = currentWaiting,
+            estimatingOutside = currentOutside,
+        )
+    }
+
+    LaunchedEffect(tunnelEstimated, waitingAtTunnelEnd, estimatingOutside, signalQuietFor) {
+        trouble = currentTrouble()
+    }
+
     LaunchedEffect(fixes, lifecycle) {
         // No position comes while the app is not on the screen: the wait starts again on return.
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val since = TimeSource.Monotonic.markNow()
+            sinceMark = TimeSource.Monotonic.markNow()
             while (true) {
                 val unavailable = fixes.status is LocationTrackingStatus.Unavailable
-                val lastFix = fixes.lastLocationMeasurementMark?.elapsedNow() ?: Duration.INFINITE
-                trouble =
-                    positionTrouble(
-                        permission = fixes.permission,
-                        unavailable = unavailable,
-                        quietFor = minOf(since.elapsedNow(), lastFix),
-                    )
+                trouble = currentTrouble()
                 // Unavailable stays until a position comes, also with location on again: asked anew, it says what holds now.
                 if (unavailable) fixes.retry()
                 delay(1.seconds)

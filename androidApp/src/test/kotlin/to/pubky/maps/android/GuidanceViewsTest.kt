@@ -14,10 +14,12 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
@@ -270,6 +272,17 @@ class GuidanceViewsTest {
     fun aMissingSignalIsSaidAndOffersNothingToTap() {
         guiding(GuidanceFixtures.ui().copy(positionTrouble = PositionTrouble.NoSignal))
         compose.onNodeWithText("Waiting for a GPS signal").assertIsDisplayed()
+        compose.onNodeWithText("Allow").assertDoesNotExist()
+        compose.onNodeWithText("Turn on").assertDoesNotExist()
+    }
+
+    @Test
+    fun tunnelEstimateSaysWhyPolitelyAndOffersNothingToTap() {
+        guiding(GuidanceFixtures.ui().copy(positionTrouble = PositionTrouble.TunnelEstimated))
+        compose
+            .onNodeWithText("In a tunnel, position estimated")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         compose.onNodeWithText("Allow").assertDoesNotExist()
         compose.onNodeWithText("Turn on").assertDoesNotExist()
     }

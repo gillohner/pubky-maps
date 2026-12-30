@@ -448,7 +448,9 @@ class ValhallaTest {
         assertEquals(
             setOf(
                 "edge.toll",
+                "edge.tunnel",
                 "edge.length",
+                "edge.speed",
                 "edge.begin_shape_index",
                 "edge.end_shape_index",
                 "edge.end_node.admin_index",
@@ -457,6 +459,22 @@ class ValhallaTest {
             ),
             attributes,
         )
+
+        val bikeBody = Json.parseToJsonElement(valhallaTraceAttributesBody("abc~def", TravelMode.Bike)).jsonObject
+        assertEquals("bicycle", bikeBody["costing"]!!.jsonPrimitive.content)
+        assertEquals("edge_walk", bikeBody["shape_match"]!!.jsonPrimitive.content)
+        assertEquals(
+            setOf("edge.tunnel", "edge.length", "edge.speed", "edge.begin_shape_index", "edge.end_shape_index"),
+            bikeBody["filters"]!!
+                .jsonObject["attributes"]!!
+                .jsonArray
+                .map { it.jsonPrimitive.content }
+                .toSet(),
+        )
+
+        val walkBody = Json.parseToJsonElement(valhallaTraceAttributesBody("abc~def", TravelMode.Walk)).jsonObject
+        assertEquals("pedestrian", walkBody["costing"]!!.jsonPrimitive.content)
+        assertEquals("walk_or_snap", walkBody["shape_match"]!!.jsonPrimitive.content)
     }
 
     @Test

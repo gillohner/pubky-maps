@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -89,7 +90,10 @@ import org.maplibre.compose.util.DpPadding
 import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import org.maplibre.spatialk.units.Bearing
+import org.maplibre.spatialk.units.extensions.degrees
 import org.maplibre.spatialk.units.extensions.inMeters
+import org.maplibre.spatialk.units.extensions.meters
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.DistanceUnit
@@ -900,6 +904,7 @@ fun MapRoute(
                     visibleStops = visibleStops,
                     throughPoints = visibleThroughPoints(directionsState, ui.routeDragActiveState.value?.editingIndex),
                     markedStep = markedStep,
+                    estimatedLocation = estimatedLocationOf(directionsState),
                     transitVectorActive = transitVector.active && transitOn && !transitVector.remoteFailed,
                     transitOverpassCollections =
                         if (transitOverpassDrawn) detailLayers.transitOverpassCollections.value else null,
@@ -3092,17 +3097,52 @@ internal class SatelliteImageryState(
     val noSharperImagery: Boolean,
 )
 
+/** Dead-reckoned guidance position and heading drawn instead of the live GPS dot when estimated. */
+@Immutable
+internal data class EstimatedLocation(
+    val point: GeoPoint,
+    val bearingDegrees: Double,
+)
+
+internal fun estimatedLocationOf(directions: Directions?): EstimatedLocation? {
+    if (directions == null || !directions.guiding || !directions.positionEstimated) return null
+    val pos = directions.position ?: return null
+    return EstimatedLocation(pos, directions.progress?.ahead ?: 0.0)
+}
+
 @Composable
-internal fun UserLocationIndicator(locationState: LocationState) {
-    LocationIndicatorLayer(
-        id = USER_LOCATION_LAYER_ID,
-        locationState = locationState,
-        bearingAccuracyColor = const(MapColors.LocationBearingAccuracy),
-        accuracyRadiusColor = MapColors.LocationAccuracyFill,
-        accuracyRadiusBorderColor = MapColors.LocationAccuracyBorder,
-        topImage = LocationIndicatorDefaults.topImage(color = MapColors.LocationDot),
-        bearingImage = LocationIndicatorDefaults.bearingImage(color = MapColors.LocationDot),
-    )
+internal fun UserLocationIndicator(
+    locationState: LocationState,
+    estimated: EstimatedLocation? = null,
+) {
+    if (estimated != null) {
+        LocationIndicatorLayer(
+            id = USER_LOCATION_LAYER_ID,
+            location = Position(longitude = estimated.point.lon, latitude = estimated.point.lat),
+            bearing = Bearing.North + estimated.bearingDegrees.degrees,
+            accuracyRadius = 0.meters,
+            bearingAccuracy = null,
+            bearingAccuracyColor = const(Color.Transparent),
+            accuracyRadiusColor = Color.Transparent,
+            accuracyRadiusBorderColor = Color.Transparent,
+            topImage =
+                LocationIndicatorDefaults.topImage(
+                    color = MapColors.LocationDotEstimatedCenter,
+                    borderColor = MapColors.LocationDotEstimated,
+                ),
+            bearingImage = LocationIndicatorDefaults.bearingImage(color = MapColors.LocationBearingEstimated),
+        )
+    } else {
+        LocationIndicatorLayer(
+            id = USER_LOCATION_LAYER_ID,
+            locationState = locationState,
+            bearingAccuracyColor = const(MapColors.LocationBearingAccuracy),
+            accuracyRadiusColor = MapColors.LocationAccuracyFill,
+            accuracyRadiusBorderColor = MapColors.LocationAccuracyBorder,
+            topImage = LocationIndicatorDefaults.topImage(color = MapColors.LocationDot),
+            bearingImage = LocationIndicatorDefaults.bearingImage(color = MapColors.LocationDot),
+        )
+    }
 }
 
 @Composable
