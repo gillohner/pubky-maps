@@ -3628,4 +3628,44 @@ class DirectionsControllerTest {
             val restartedSpoken = c.voicePrompts.next(c.directions.value!!)
             assertEquals("Drive south.", restartedSpoken)
         }
+
+    @Test
+    fun emissionZoneCheckFinishingAfterStartGuidanceKeepsGuidanceActive() =
+        runTest {
+            val pts = listOf(GeoPoint(47.3769, 8.5417), GeoPoint(47.3755, 8.5425), GeoPoint(47.3702, 8.5450))
+            val route =
+                Route(
+                    seconds = 120.0,
+                    meters = 1000.0,
+                    points = pts,
+                    steps =
+                        listOf(
+                            RouteStep("Drive south.", Turn.Depart, 200.0, pts[0], shapeIndex = 0, seconds = 30.0),
+                            RouteStep("Turn right.", Turn.Right, 800.0, pts[1], shapeIndex = 1, seconds = 90.0),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, pts[2], shapeIndex = 2, seconds = 0.0),
+                        ),
+                )
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val c =
+                DirectionsController(
+                    routing = Routing { _, _ -> RouteAnswer.Found(route, "s") },
+                    scope = backgroundScope,
+                    work = StandardTestDispatcher(testScheduler),
+                    emissionZonesProvider = {
+                        gate.await()
+                        emptyList()
+                    },
+                )
+            c.start("osm:node/1", pts.last(), pts.first(), mode = TravelMode.Car)
+            runCurrent()
+
+            c.startGuidance(pts.first())
+            assertTrue(c.directions.value?.guiding == true)
+
+            gate.complete(Unit)
+            runCurrent()
+
+            assertTrue(c.directions.value?.guiding == true)
+            assertEquals("Drive south.", c.voicePrompts.next(c.directions.value!!))
+        }
 }

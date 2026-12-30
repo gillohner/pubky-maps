@@ -44,6 +44,7 @@ import org.maplibre.compose.util.DpPadding
 import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.units.extensions.inMeters
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceClock
@@ -60,6 +61,7 @@ import to.pubky.maps.routing.KeepScreenOn
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.Speaker
 import to.pubky.maps.routing.TransitStepKind
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.VoiceQueryInput
@@ -157,14 +159,13 @@ internal fun rememberGuidance(
     var arrivedSpeakerAvailable by remember(guiding) { mutableStateOf(false) }
     if (!arrived) arrivedSpeakerAvailable = liveSpeakerAvailable
     val voiceAvailable = if (arrived) (liveSpeakerAvailable || arrivedSpeakerAvailable) else liveSpeakerAvailable
-    val currentSpeaker by rememberUpdatedState(speaker)
-    val currentVoice by rememberUpdatedState(voice)
-    val currentUnit by rememberUpdatedState(currentDistanceUnit)
-    LaunchedEffect(directions, useInUiSpeaker) {
-        if (!useInUiSpeaker) return@LaunchedEffect
-        speakGuidance(directions.directions, directions.voicePrompts, { currentSpeaker }, { currentVoice }, { currentUnit })
-    }
-    LaunchedEffect(speaker, voice) { if (!voice) speaker?.stop() }
+    GuidanceSpeechEffect(
+        directions = directions,
+        useInUiSpeaker = useInUiSpeaker,
+        speaker = speaker,
+        voice = voice,
+        distanceUnit = currentDistanceUnit,
+    )
     // The vibrations, voice or no voice: at a turn and on arrival, as the phone's vibration setting allows.
     // Held before guiding starts, so a first turn right at the start finds it there.
     val vibrator = rememberGuidanceVibrator()
@@ -1009,4 +1010,27 @@ internal suspend fun pollTransitTicks(
             onTick(now())
         }
     }
+}
+
+/**
+ * Speaks turn-by-turn prompts through the on-screen [speaker] when [useInUiSpeaker] is true,
+ * restarting collection once [speaker] becomes ready so the first prompt is not missed while
+ * waiting for speech initialization.
+ */
+@Composable
+fun GuidanceSpeechEffect(
+    directions: DirectionsController,
+    useInUiSpeaker: Boolean,
+    speaker: Speaker?,
+    voice: Boolean,
+    distanceUnit: DistanceUnit,
+) {
+    val currentSpeaker by rememberUpdatedState(speaker)
+    val currentVoice by rememberUpdatedState(voice)
+    val currentUnit by rememberUpdatedState(distanceUnit)
+    LaunchedEffect(directions, useInUiSpeaker, speaker != null) {
+        if (!useInUiSpeaker || speaker == null) return@LaunchedEffect
+        speakGuidance(directions.directions, directions.voicePrompts, { currentSpeaker }, { currentVoice }, { currentUnit })
+    }
+    LaunchedEffect(speaker, voice) { if (!voice) speaker?.stop() }
 }

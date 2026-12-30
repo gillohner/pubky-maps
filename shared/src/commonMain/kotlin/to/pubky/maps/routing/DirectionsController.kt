@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDateTime
@@ -2395,10 +2396,13 @@ class DirectionsController(
                         val zones = emissionZonesProvider()
                         evaluateRouteEmissionZones(route, fullVehicle, zones, nowAtPoint)
                     }
-                val current = state.value ?: return@launch
-                if (current.mode != TravelMode.Car) return@launch
-                if ((current.status as? RouteStatus.Found)?.route != route) return@launch
-                state.value = current.copy(emissionZones = warnings)
+                state.update { current ->
+                    if (current == null || current.mode != TravelMode.Car || (current.status as? RouteStatus.Found)?.route != route) {
+                        current
+                    } else {
+                        current.copy(emissionZones = warnings)
+                    }
+                }
             }
     }
 
@@ -2416,20 +2420,22 @@ class DirectionsController(
                 if (tollGeo != null) {
                     cacheTollGeo(tollGeoKeyFor(requestId, route, server, activeVehicle), tollGeo)
                 }
-                val current = state.value ?: return@launch
-                if (current.mode != TravelMode.Car) return@launch
-                if ((current.status as? RouteStatus.Found)?.route != route) return@launch
-                val newTolledCountries = tollGeo?.tolledCountries ?: emptySet()
-                val clearsAvoidBaseline =
-                    current.vehicle?.let { routeKeepsAvoidedFeature(it, route, newTolledCountries) } == true
-                state.value =
-                    current.copy(
-                        tollsPending = false,
-                        routeCountries = tollGeo?.routeCountries ?: emptySet(),
-                        tolledCountries = newTolledCountries,
-                        nonVignetteTollSteps = tollGeo?.nonVignetteTollSteps,
-                        avoidBaselineSeconds = if (clearsAvoidBaseline) null else current.avoidBaselineSeconds,
-                    )
+                state.update { current ->
+                    if (current == null || current.mode != TravelMode.Car || (current.status as? RouteStatus.Found)?.route != route) {
+                        current
+                    } else {
+                        val newTolledCountries = tollGeo?.tolledCountries ?: emptySet()
+                        val clearsAvoidBaseline =
+                            current.vehicle?.let { routeKeepsAvoidedFeature(it, route, newTolledCountries) } == true
+                        current.copy(
+                            tollsPending = false,
+                            routeCountries = tollGeo?.routeCountries ?: emptySet(),
+                            tolledCountries = newTolledCountries,
+                            nonVignetteTollSteps = tollGeo?.nonVignetteTollSteps,
+                            avoidBaselineSeconds = if (clearsAvoidBaseline) null else current.avoidBaselineSeconds,
+                        )
+                    }
+                }
             }
         return tollJob
     }
@@ -2464,11 +2470,18 @@ class DirectionsController(
                 val foundBase = answer as? RouteAnswer.Found ?: return@launch
                 cacheAvoidBaseline(BaselineKey(points, baselineVehicle, foundBase.server), foundBase.route.seconds)
                 if (foundBase.server != server) return@launch
-                val current = state.value ?: return@launch
-                if (current.guiding || current.mode != TravelMode.Car) return@launch
-                if ((current.status as? RouteStatus.Found)?.route != route) return@launch
-                if (current.vehicle?.hasAvoids != true) return@launch
-                state.value = current.copy(avoidBaselineSeconds = foundBase.route.seconds)
+                state.update { current ->
+                    if (current == null ||
+                        current.guiding ||
+                        current.mode != TravelMode.Car ||
+                        (current.status as? RouteStatus.Found)?.route != route ||
+                        current.vehicle?.hasAvoids != true
+                    ) {
+                        current
+                    } else {
+                        current.copy(avoidBaselineSeconds = foundBase.route.seconds)
+                    }
+                }
             }
     }
 
