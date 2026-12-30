@@ -137,7 +137,9 @@ const val SHEET_HANDLE = "Drag handle"
  *   same way; a stop whose height changes (a page that grows) is animated to, never jumped to.
  * - The handle, the header and [body] drag it. Let go, it settles by [SheetStops.settle] (a flick of
  *   [SheetFlingVelocity] goes to the next stop, never past it), with the sheet spring started at the
- *   finger's speed, and tells [onStopChange]. A tap on the handle steps lowest → half → full → half.
+ *   finger's speed, and tells [onStopChange] when the sheet has more than one open stop or closes
+ *   ([SheetStop.Hidden]): with one open stop a cancelled close drag leaves the owner's stop as it
+ *   is. A tap on the handle steps lowest → half → full → half.
  *   [body] drags it before it scrolls: up until the sheet is at its top, down once it is at its start.
  *   Only a finger does: a field scrolled into view over the keyboard leaves the sheet to its stops.
  * - With [onClosed], a drag down from the lowest stop closes it: [onStopChange] hears
@@ -379,8 +381,13 @@ fun MapSheet(
             if (!dragging) return
             dragging = false
             val next = currentStops.settle(height(), -velocityDown, flingPx)
-            userTarget = next
-            currentOnStopChange(next)
+            // With a single open stop there is no other height to pick: only a close drag changes
+            // the owner's stop, so a cancelled close does not save Full (which would jump open if
+            // more stops appear later).
+            if (next == SheetStop.Hidden || currentStops.stops.size > 1) {
+                userTarget = next
+                currentOnStopChange(next)
+            }
             // Holding the sheet before the anchors that changed under the finger come in, so they move
             // the settle's end instead of snapping the sheet; the stop it goes to is its target meanwhile.
             scope.launch(start = CoroutineStart.UNDISPATCHED) {

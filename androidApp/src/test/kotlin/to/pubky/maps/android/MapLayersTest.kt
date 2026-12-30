@@ -765,6 +765,44 @@ class MapLayersTest {
     }
 
     @Test
+    @Config(qualifiers = "w412dp-h1700dp-notnight-mdpi")
+    fun aCancelledCloseDragWithOneOpenStopStaysAtHalfWhenThePanelGrows() {
+        show()
+        openLayers()
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE)
+        assertFalse(handleActions().contains("Expand"))
+        assertFalse(handleActions().contains("Collapse"))
+
+        // Cancelled close drag while the panel has only one open stop.
+        handle.performTouchInput { swipeDown(centerY, centerY + 80f, durationMillis = 1000) }
+        compose.waitForIdle()
+        panel().assertIsDisplayed()
+
+        // Content grows past half: the panel stays at half instead of jumping to Full.
+        usable = false
+        foragingInSeason = true
+        hasEmissionClass = true
+        details = details + MapDetail.Bitcoin + MapDetail.Foraging + MapDetail.EmissionZones
+        bitcoinNeedsList = true
+        unreachable = listOf("street-level photos", "the hiking layer")
+        compose.waitForIdle()
+        handle.assert(stateIs("Collapsed"))
+
+        // Dragging all the way down while only one open stop exists still closes the panel.
+        usable = true
+        foragingInSeason = false
+        hasEmissionClass = false
+        details = MapLayerChoice.DEFAULT_DETAILS
+        bitcoinNeedsList = false
+        unreachable = emptyList()
+        compose.waitForIdle()
+        assertFalse(handleActions().contains("Expand"))
+        handle.performTouchInput { swipeDown(centerY, centerY + 450f, durationMillis = 300) }
+        compose.waitForIdle()
+        panel().assertDoesNotExist()
+    }
+
+    @Test
     fun aPhonesSearchPageTakingTheMapClosesThePanel() {
         show()
         openLayers()

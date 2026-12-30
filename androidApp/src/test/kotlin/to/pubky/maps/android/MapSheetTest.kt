@@ -636,6 +636,87 @@ class MapSheetTest {
     }
 
     @Test
+    fun aCancelledCloseDragWithOneOpenStopDoesNotReportStopChangeAndStaysHalfWhenStopsReturn() {
+        var containerHeight by mutableStateOf(915.dp)
+        var bodyHeight by mutableStateOf(200.dp)
+        stop = SheetStop.Lowest
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxWidth().height(containerHeight)) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = {
+                            asked += it
+                            stop = it
+                        },
+                        paneTitle = "Map layers",
+                        topSpace = 115.dp,
+                        bottomInset = 0.dp,
+                        heights = SheetHeights.HalfAndFull,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Map layers") } },
+                        body = { Box(Modifier.fillMaxWidth().height(bodyHeight)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        // 48 + 100 + 200 + 16 = 364 dp < 400 dp half: only one open stop (Full).
+        assertEquals(364f, sheetHeight().value, 1f)
+        assertEquals(listOf("Close"), actionsOfTheHandle())
+
+        // Cancelled close drag: released above halfway, so it settles back to the single open stop.
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipeDown(centerY, centerY + 100f, durationMillis = 300) }
+        compose.waitForIdle()
+        assertEquals(emptyList<SheetStop>(), asked)
+        assertEquals(0, closed)
+        assertEquals(SheetStop.Lowest, stop)
+        assertEquals(364f, sheetHeight().value, 1f)
+
+        // Content grows past half: the sheet settles at Lowest (half = 400 dp), not Full (800 dp).
+        compose.runOnUiThread {
+            bodyHeight = 1200.dp
+            Snapshot.sendApplyNotifications()
+        }
+        compose.waitForIdle()
+        assertEquals(400f, sheetHeight().value, 1f)
+        assertEquals(listOf("Expand", "Close"), actionsOfTheHandle())
+
+        // Window shrinks into split screen so handle + header is within 24 dp of maxSheet (1 open stop).
+        compose.runOnUiThread {
+            containerHeight = 280.dp
+            Snapshot.sendApplyNotifications()
+        }
+        compose.waitForIdle()
+        assertEquals(165f, sheetHeight().value, 1f)
+        assertEquals(listOf("Close"), actionsOfTheHandle())
+
+        // Cancelled close drag in split screen, then window grows back: stays at half (400 dp), not Full.
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipeDown(centerY, centerY + 40f, durationMillis = 300) }
+        compose.waitForIdle()
+        assertEquals(emptyList<SheetStop>(), asked)
+        compose.runOnUiThread {
+            containerHeight = 915.dp
+            Snapshot.sendApplyNotifications()
+        }
+        compose.waitForIdle()
+        assertEquals(400f, sheetHeight().value, 1f)
+
+        // A full swipe down with one open stop still closes the sheet.
+        compose.runOnUiThread {
+            bodyHeight = 200.dp
+            Snapshot.sendApplyNotifications()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipeDown(centerY, centerY + 250f, durationMillis = 300) }
+        compose.waitForIdle()
+        assertEquals(listOf(SheetStop.Hidden), asked)
+        assertEquals(1, closed)
+        assertEquals(0f, sheetHeight().value, 1f)
+    }
+
+    @Test
     fun aPanelWithoutRideKeepsItsRidingSnackbarVisibleInTheLowerFadeSpan() {
         stop = SheetStop.Lowest
         compose.setContent {
