@@ -6,6 +6,7 @@ import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.location.Location
@@ -756,7 +757,7 @@ class GuidanceServiceTest {
                         settings = FakeSettingsRepository(),
                         mainScope = mainScope,
                         ioScope = ioScope,
-                        isAppForeground = background,
+                        isAppForeground = MutableStateFlow(true),
                     )
                 var askCalls = 0
                 runtime.bindPermissionRequester { onResult ->
@@ -778,6 +779,125 @@ class GuidanceServiceTest {
                 ioScope.cancel()
             }
         }
+
+    @Test
+    fun coldStartPrepareStartDropsPendingStartWhenAppMovesToBackgroundBeforeAskedFileReadCompletes() =
+        runTest {
+            // (a) askedFile missing: leaving before askedLoad finishes drops Start without prompting unseen.
+            assertFalse(askedFile.exists())
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+            val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+            try {
+                val foreground = MutableStateFlow(true)
+                val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope)
+                val runtime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = directions,
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = ioScope,
+                        isAppForeground = foreground,
+                    )
+                var askCalls = 0
+                runtime.bindPermissionRequester { onResult ->
+                    askCalls += 1
+                    onResult()
+                }
+                runtime.start()
+
+                var firstStarted = false
+                runtime.prepareStart { firstStarted = true }
+                foreground.value = false
+                runCurrent()
+
+                assertEquals("Must not ask permission unseen after app moved to background", 0, askCalls)
+                assertFalse("Must not start guidance in the background", firstStarted)
+                assertFalse("Must not mark askedFile when prompt was never shown", askedFile.exists())
+
+                // Returning to foreground allows a fresh Start tap to prompt once and proceed.
+                foreground.value = true
+                var secondStarted = false
+                runtime.prepareStart { secondStarted = true }
+                runCurrent()
+                assertEquals(1, askCalls)
+                assertTrue(secondStarted)
+                assertTrue(askedFile.exists())
+
+                // (b) askedFile already present: leaving before askedLoad finishes still drops Start.
+                val secondRuntime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = directions,
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = ioScope,
+                        isAppForeground = foreground,
+                    )
+                var alreadyAskedStarted = false
+                secondRuntime.start()
+                secondRuntime.prepareStart { alreadyAskedStarted = true }
+                foreground.value = false
+                runCurrent()
+                assertFalse("Must not runStartReady in background even when askedFile existed", alreadyAskedStarted)
+
+                foreground.value = true
+                var foregroundRetryStarted = false
+                secondRuntime.prepareStart { foregroundRetryStarted = true }
+                assertTrue("Returning to foreground must not leave notificationsPromptPending stuck", foregroundRetryStarted)
+
+                // (c) bindPermissionRequester invoked while backgrounded drops recreated pending Start cleanly.
+                val thirdFile = askedFile
+                thirdFile.delete()
+                val thirdRuntime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = directions,
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = ioScope,
+                        isAppForeground = foreground,
+                    )
+                var bgRecreatedAskCalls = 0
+                var bgRecreatedStarted = false
+                thirdRuntime.bindPermissionRequester { _ -> bgRecreatedAskCalls += 1 }
+                thirdRuntime.start()
+                thirdRuntime.prepareStart { bgRecreatedStarted = true }
+                foreground.value = false
+                thirdRuntime.unbindPermissionRequester(preservePending = true)
+                runCurrent()
+                thirdRuntime.bindPermissionRequester { onResult ->
+                    bgRecreatedAskCalls += 1
+                    onResult()
+                }
+                assertEquals("Must not prompt when recreated Activity binds while backgrounded", 0, bgRecreatedAskCalls)
+                assertFalse("Must not start guidance when recreated Activity binds while backgrounded", bgRecreatedStarted)
+
+                foreground.value = true
+                var afterBgRecreatedStarted = false
+                thirdRuntime.prepareStart { afterBgRecreatedStarted = true }
+                runCurrent()
+                assertEquals(1, bgRecreatedAskCalls)
+                assertTrue(afterBgRecreatedStarted)
+            } finally {
+                mainScope.cancel()
+                ioScope.cancel()
+            }
+        }
+
+    @Test
+    fun findActivityReturnsActivityThroughContextWrapperAndNullForEmptyWrapper() {
+        assertNull(ContextWrapper(null).findActivity())
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            assertEquals(activity, ContextWrapper(activity).findActivity())
+        } finally {
+            controller.destroy()
+        }
+    }
 
     @Test
     fun configurationChangeRecreationWhilePermissionPromptIsPendingPreservesStart() {
@@ -824,6 +944,7 @@ class GuidanceServiceTest {
             val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
             val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
             try {
+                val foreground = MutableStateFlow(true)
                 val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope)
                 val runtime =
                     AndroidGuidanceRuntime(
@@ -832,7 +953,7 @@ class GuidanceServiceTest {
                         settings = FakeSettingsRepository(),
                         mainScope = mainScope,
                         ioScope = ioScope,
-                        isAppForeground = background,
+                        isAppForeground = foreground,
                     )
                 var firstAskCalls = 0
                 runtime.bindPermissionRequester { _ -> firstAskCalls += 1 }
@@ -842,21 +963,25 @@ class GuidanceServiceTest {
                 runtime.prepareStart { started = true }
                 assertEquals("Prompt waits until initial askedFile read finishes", 0, firstAskCalls)
 
-                // Activity recreates for config change before askedLoad finishes.
+                // Activity stops and recreates for config change while askedLoad finishes mid-transition.
+                foreground.value = false
                 runtime.unbindPermissionRequester(preservePending = true)
+                runCurrent()
+
                 var secondAskCalls = 0
                 var completeSecond: (() -> Unit)? = null
+                foreground.value = true
                 runtime.bindPermissionRequester { complete ->
                     secondAskCalls += 1
                     completeSecond = complete
                 }
 
-                runCurrent()
                 assertEquals(0, firstAskCalls)
                 assertEquals("New Activity must dispatch prompt once askedLoad sees no askedFile", 1, secondAskCalls)
                 assertFalse(started)
 
                 completeSecond?.invoke()
+                runCurrent()
                 assertTrue(started)
                 assertTrue(askedFile.exists())
             } finally {

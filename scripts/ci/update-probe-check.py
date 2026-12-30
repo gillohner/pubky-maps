@@ -488,6 +488,14 @@ err, fake = run_tap_install([OFFER_INSTALL, "", DOWNLOADING])
 expect(err is None and fake.taps == [("850", "1250")],
        f"tap_install succeeds after transient empty read then Downloading: err={err!r}, taps={fake.taps}")
 
+err, fake = run_tap_install([OFFER_INSTALL, "", "", "", DOWNLOADING])
+expect(err is None and fake.taps == [("850", "1250")],
+       f"tap_install polls past 3 empty reads without re-tapping stale coordinates: err={err!r}, taps={fake.taps}")
+
+err, fake = run_tap_install([OFFER_INSTALL, ""])
+expect(isinstance(err, probe.Missing) and len(fake.taps) == 1 and fake.shots == ["missing-install-leave"],
+       f"tap_install never re-taps on empty screen reads: err={err!r}, taps={fake.taps}, shots={fake.shots}")
+
 err, fake = run_tap_install([OFFER_INSTALL])
 expect(isinstance(err, probe.Missing) and len(fake.taps) == 3 and fake.shots == ["missing-install-leave"],
        f"tap_install stuck offer fails after 3 taps: err={err!r}, taps={fake.taps}, shots={fake.shots}")
