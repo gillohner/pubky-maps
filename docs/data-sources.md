@@ -29,6 +29,11 @@ The app uses only public sources that need no key. Each one is credited where it
   [transport.data.gouv.fr / BNZFE](https://www.data.gouv.fr/datasets/base-nationale-consolidee-des-zones-a-faibles-emissions/)
   (ODbL), Netherlands [NDW Open Data](https://opendata.ndw.nu) (`emissiezones.xml.gz`, CC0 1.0), and
   [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL).
+- Fixed enforcement cameras dataset (`scripts/cameras/build-cameras.py`): worldwide speed,
+  red-light and average-speed cameras built offline from
+  [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL 1.0) via University of Freiburg's
+  [QLever OSM Planet](https://qlever.dev/api/osm-planet) SPARQL endpoint (`highway=speed_camera`
+  and `type=enforcement` relations).
 - Public transport routes: [Transitous](https://transitous.org) (MOTIS 2, worldwide), credited under
   each trip list (`https://transitous.org/sources/`) and in Map data, with Swiss 1st/2nd class
   occupancy and platform enrichment from [opentransportdata.swiss](https://opentransportdata.swiss)

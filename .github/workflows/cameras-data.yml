@@ -1,0 +1,40 @@
+name: cameras-data
+# Rebuilds the bundled offline fixed enforcement cameras dataset (cameras.tsv.gz) from
+# OpenStreetMap via QLever's OSM Planet SPARQL endpoint and fails loudly if coverage drops.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/cameras/**"
+      - ".github/workflows/cameras-data.yml"
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: cameras-data
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build-cameras:
+    name: Verify and rebuild enforcement cameras dataset
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: self-test cameras builder
+        run: python3 -I scripts/cameras/cameras-check.py
+      - name: build enforcement cameras dataset from QLever
+        run: python3 -I scripts/cameras/build-cameras.py --out "${RUNNER_TEMP}/cameras.tsv.gz"
+      - name: upload built cameras dataset artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cameras-dataset
+          path: ${{ runner.temp }}/cameras.tsv.gz
+          retention-days: 14
+          if-no-files-found: error
