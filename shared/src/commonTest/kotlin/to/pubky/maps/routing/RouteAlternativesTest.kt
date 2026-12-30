@@ -211,4 +211,67 @@ class RouteAlternativesTest {
         assertEquals(null, pickTappedAlternative(tapOnSharedDualCarriageway, chosen.points, options))
         assertEquals(1, pickTappedAlternative(tapOnDivergentBranch, chosen.points, options)?.routeIndex)
     }
+
+    @Test
+    fun emissionZoneNotesLabelBlockedAndAvoidingAlternatives() {
+        val primary = Route(primaryPoints, seconds = 1_440.0, meters = 25_000.0)
+        val bypass =
+            Route(
+                southPoints,
+                seconds = 1_680.0,
+                meters = 39_000.0,
+                hasHighway = false,
+                hasHighwayKnown = true,
+            )
+
+        // When primary (0) is blocked and bypass (1) is auto-selected, primary pill explains why.
+        val fromBypass =
+            buildAlternativeOptions(
+                TravelMode.Car,
+                listOf(primary.copy(hasHighway = true, hasHighwayKnown = true), bypass),
+                selectedIndex = 1,
+                blockedRouteIndices = setOf(0),
+            ).single()
+        assertEquals(AlternativeEmissionNote.BlockedZone, fromBypass.emissionNote)
+        assertEquals("-4 min\nEmission zone", alternativeRouteLabelText(fromBypass))
+
+        // When user switches back to blocked primary (0), bypass pill shows Avoids zone (+ No motorway).
+        val fromPrimary =
+            buildAlternativeOptions(
+                TravelMode.Car,
+                listOf(primary.copy(hasHighway = true, hasHighwayKnown = true), bypass),
+                selectedIndex = 0,
+                blockedRouteIndices = setOf(0),
+            ).single()
+        assertEquals(AlternativeEmissionNote.AvoidsBlockedZone, fromPrimary.emissionNote)
+        assertEquals("+4 min\nNo motorway · Avoids zone", alternativeRouteLabelText(fromPrimary))
+
+        // Walk/Bike never attach emission zone notes even if blockedRouteIndices is passed.
+        val walkOption =
+            buildAlternativeOptions(
+                TravelMode.Walk,
+                listOf(primary, bypass),
+                selectedIndex = 0,
+                blockedRouteIndices = setOf(0),
+            ).single()
+        assertEquals(null, walkOption.emissionNote)
+    }
+
+    @Test
+    fun avoidsZoneShownOnlyWhenAlternativeHasNoEmissionWarnings() {
+        val primary = Route(primaryPoints, seconds = 1_440.0, meters = 25_000.0)
+        val checkAlt = Route(northPoints, seconds = 1_560.0, meters = 27_000.0)
+        val clearAlt = Route(southPoints, seconds = 1_680.0, meters = 39_000.0)
+
+        val options =
+            buildAlternativeOptions(
+                TravelMode.Car,
+                listOf(primary, checkAlt, clearAlt),
+                selectedIndex = 0,
+                blockedRouteIndices = setOf(0),
+                warningRouteIndices = setOf(0, 1),
+            )
+        assertEquals(null, options.first { it.routeIndex == 1 }.emissionNote)
+        assertEquals(AlternativeEmissionNote.AvoidsBlockedZone, options.first { it.routeIndex == 2 }.emissionNote)
+    }
 }

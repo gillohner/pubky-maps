@@ -470,6 +470,9 @@ class DirectionsController(
     /** What guidance has said aloud, kept with it for the process: a recreated screen does not say it again. */
     val voicePrompts = VoicePrompts()
 
+    /** What guidance has vibrated for, kept with it for the process as [voicePrompts]. */
+    val guidanceCues = GuidanceCues()
+
     /** The mode of the next directions: the one the user picked last, by car at first. */
     private var lastMode = TravelMode.Car
     private var request: Job? = null
@@ -1470,7 +1473,7 @@ class DirectionsController(
             launchAvoidBaseline(endedFound.route, endedFound.server, endedPoints, activeVehicle, tollJob)
         }
         if (endedFound != null && !current.rerouting && endedFound.routes.size > 1 && endedFound.alternativeOptions.isEmpty()) {
-            launchAlternativeOptions(current.request, current.mode, endedFound.routes, endedFound.selectedIndex)
+            launchAlternativeOptions(current.request, current.mode, endedFound.routes, endedFound.selectedIndex, vehicle().sanitized())
         }
     }
 
@@ -1513,7 +1516,7 @@ class DirectionsController(
                 allowBaseline = true,
             )
         state.value = updated
-        launchAlternativeOptions(updated.request, updated.mode, found.routes, index)
+        launchAlternativeOptions(updated.request, updated.mode, found.routes, index, vehicle().sanitized())
         launchCarRouteExtras(
             route = nextRoute,
             server = found.server,
@@ -1529,6 +1532,7 @@ class DirectionsController(
         mode: TravelMode,
         routes: List<Route>,
         selectedIndex: Int,
+        fullVehicle: VehicleProfile,
     ) {
         altOptionsJob?.cancel()
         if (routes.size <= 1) {
@@ -1537,13 +1541,42 @@ class DirectionsController(
         }
         altOptionsJob =
             scope.launch {
-                val options = withContext(work) { buildAlternativeOptions(mode, routes, selectedIndex) }
+                val options =
+                    withContext(work) {
+                        val (blockedIndices, warningIndices) =
+                            if (mode == TravelMode.Car) {
+                                val zones = emissionZonesProvider()
+                                routeEmissionSets(routes, fullVehicle, zones, nowAtPoint)
+                            } else {
+                                emptySet<Int>() to emptySet()
+                            }
+                        buildAlternativeOptions(mode, routes, selectedIndex, blockedIndices, warningIndices)
+                    }
                 val current = state.value ?: return@launch
                 if (current.request != requestId || current.guiding || current.mode != mode) return@launch
                 val currentFound = current.status as? RouteStatus.Found ?: return@launch
                 if (currentFound.selectedIndex != selectedIndex || currentFound.routes != routes) return@launch
                 state.value = current.copy(status = currentFound.copy(alternativeOptions = options))
             }
+    }
+
+    private fun routeEmissionSets(
+        routes: List<Route>,
+        fullVehicle: VehicleProfile,
+        zones: List<EmissionZone>,
+        nowAtPoint: (GeoPoint) -> kotlinx.datetime.LocalDateTime,
+    ): Pair<Set<Int>, Set<Int>> {
+        if (zones.isEmpty()) return emptySet<Int>() to emptySet()
+        val blocked = LinkedHashSet<Int>(routes.size)
+        val withWarnings = LinkedHashSet<Int>(routes.size)
+        for (i in routes.indices) {
+            val warnings = evaluateRouteEmissionZones(routes[i], fullVehicle, zones, nowAtPoint)
+            if (warnings.isNotEmpty()) {
+                withWarnings += i
+                if (routeHasBlockedEmissionZone(warnings)) blocked += i
+            }
+        }
+        return blocked to withWarnings
     }
 
     /**
@@ -1921,7 +1954,11 @@ class DirectionsController(
             return
         }
         val found = current.status as? RouteStatus.Found ?: return
-        launchEmissionZoneCheck(found.route, next.sanitized())
+        val sanitized = next.sanitized()
+        launchEmissionZoneCheck(found.route, sanitized)
+        if (found.routes.size > 1) {
+            launchAlternativeOptions(current.request, current.mode, found.routes, found.selectedIndex, sanitized)
+        }
     }
 
     private fun activeVehicleFor(mode: TravelMode): VehicleProfile? =
@@ -1973,17 +2010,66 @@ class DirectionsController(
                     val answer = routeWithAlternatives(points, asked.mode, activeVehicle)
                     if (asking !== asked || state.value == null) return@launch
                     val rawStatus = statusOf(answer, points = points)
+                    var evaluatedVehicle: VehicleProfile? = null
+                    var precomputedZones: List<RouteEmissionZoneWarning>? = null
                     val status =
                         if (rawStatus is RouteStatus.Found && rawStatus.routes.size > 1) {
-                            val options =
-                                withContext(work) { buildAlternativeOptions(asked.mode, rawStatus.routes, rawStatus.selectedIndex) }
-                            rawStatus.copy(alternativeOptions = options)
+                            if (asked.mode == TravelMode.Car) {
+                                val fullVehicle = vehicle().sanitized()
+                                evaluatedVehicle = fullVehicle
+                                val (chosenIndex, options, chosenWarnings) =
+                                    withContext(work) {
+                                        val zones = emissionZonesProvider()
+                                        val warningsByRoute =
+                                            if (zones.isEmpty()) {
+                                                List(rawStatus.routes.size) { emptyList() }
+                                            } else {
+                                                rawStatus.routes.map { route ->
+                                                    evaluateRouteEmissionZones(route, fullVehicle, zones, nowAtPoint)
+                                                }
+                                            }
+                                        val preferredIndex = selectPreferredCarRouteIndex(warningsByRoute)
+                                        val blockedIndices =
+                                            buildSet {
+                                                for (i in warningsByRoute.indices) {
+                                                    if (routeHasBlockedEmissionZone(warningsByRoute[i])) add(i)
+                                                }
+                                            }
+                                        val warningIndices =
+                                            buildSet {
+                                                for (i in warningsByRoute.indices) {
+                                                    if (warningsByRoute[i].isNotEmpty()) add(i)
+                                                }
+                                            }
+                                        val altOptions =
+                                            buildAlternativeOptions(
+                                                asked.mode,
+                                                rawStatus.routes,
+                                                preferredIndex,
+                                                blockedIndices,
+                                                warningIndices,
+                                            )
+                                        Triple(preferredIndex, altOptions, warningsByRoute[preferredIndex])
+                                    }
+                                precomputedZones = chosenWarnings
+                                rawStatus.copy(
+                                    route = rawStatus.routes[chosenIndex],
+                                    selectedIndex = chosenIndex,
+                                    alternativeOptions = options,
+                                )
+                            } else {
+                                val options =
+                                    withContext(work) { buildAlternativeOptions(asked.mode, rawStatus.routes, rawStatus.selectedIndex) }
+                                rawStatus.copy(alternativeOptions = options)
+                            }
                         } else {
                             rawStatus
                         }
                     val now = state.value
                     if (asking !== asked || now == null) return@launch
                     if (status is RouteStatus.Found) {
+                        val latestVehicle = vehicle().sanitized()
+                        val vehicleChangedMeanwhile = evaluatedVehicle != null && latestVehicle != evaluatedVehicle
                         val updated =
                             applyCarRouteExtras(
                                 base =
@@ -1997,6 +2083,7 @@ class DirectionsController(
                                 points = points,
                                 activeVehicle = activeVehicle,
                                 allowBaseline = true,
+                                precomputedEmissionZones = precomputedZones,
                             )
                         state.value = updated
                         launchCarRouteExtras(
@@ -2006,7 +2093,11 @@ class DirectionsController(
                             activeVehicle = activeVehicle,
                             directions = updated,
                             allowBaseline = true,
+                            skipEmissionZoneLaunch = precomputedZones != null && !vehicleChangedMeanwhile,
                         )
+                        if (vehicleChangedMeanwhile && status.routes.size > 1) {
+                            launchAlternativeOptions(updated.request, updated.mode, status.routes, status.selectedIndex, latestVehicle)
+                        }
                     } else {
                         state.value = now.copy(status = status)
                     }
@@ -2065,6 +2156,7 @@ class DirectionsController(
         points: List<GeoPoint>,
         activeVehicle: VehicleProfile?,
         allowBaseline: Boolean,
+        precomputedEmissionZones: List<RouteEmissionZoneWarning>? = null,
     ): Directions {
         if (base.mode != TravelMode.Car) {
             return base.copy(
@@ -2103,7 +2195,7 @@ class DirectionsController(
             tolledCountries = cachedTollGeo?.tolledCountries ?: emptySet(),
             nonVignetteTollSteps = cachedTollGeo?.nonVignetteTollSteps,
             avoidBaselineSeconds = cachedBaseline,
-            emissionZones = emptyList(),
+            emissionZones = precomputedEmissionZones ?: emptyList(),
         )
     }
 
@@ -2114,6 +2206,7 @@ class DirectionsController(
         activeVehicle: VehicleProfile?,
         directions: Directions,
         allowBaseline: Boolean,
+        skipEmissionZoneLaunch: Boolean = false,
     ) {
         if (directions.mode != TravelMode.Car) {
             tollJob?.cancel()
@@ -2124,7 +2217,12 @@ class DirectionsController(
             lezJob = null
             return
         }
-        launchEmissionZoneCheck(route, vehicle().sanitized())
+        if (!skipEmissionZoneLaunch) {
+            launchEmissionZoneCheck(route, vehicle().sanitized())
+        } else {
+            lezJob?.cancel()
+            lezJob = null
+        }
         val runningTrace =
             if (directions.tollsPending) {
                 launchTollTrace(directions.request, route, server, activeVehicle)

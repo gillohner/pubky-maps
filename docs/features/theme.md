@@ -45,6 +45,32 @@ least 4.5:1 on `surface` and on every `surfaceContainer` role, and every "on" co
 control. White on the seed `#00897B` is only 4.32:1, which is why `primary` is the darker `#006B5F`.
 `ThemeContrastTest` computes these pairs.
 
+### More contrast
+
+When the phone asks for more contrast, the app draws a higher-contrast set of both themes: Android's
+contrast setting at Medium or High (Color contrast,
+Android 14+), or high contrast text (Android 16+); Increase Contrast on iOS. On Android it follows
+a change while the app is open. The surfaces stay the same; text, links, icons and lines are darker in light
+and lighter in dark.
+
+| Role | Light | Dark |
+| --- | --- | --- |
+| `primary` / `onPrimary` | `#00463E` / `#FFFFFF` | `#A0F0E2` / `#00201C` |
+| `onSurface` / `onBackground` | `#0E1110` | `#F4F7F5` |
+| `onSurfaceVariant` | `#252E2B` | `#DDE8E4` |
+| `error` / `onError` | `#8C0009` / `#FFFFFF` | `#FFD2CC` / `#410002` |
+| `secondary` / `tertiary` | `#2F4743` / `#2A455C` | `#C8E3DD` / `#C6E0FA` |
+| `outline` / `outlineVariant` | `#4B5552` / `#8E9895` | `#B8C3BF` / `#6F7976` |
+| `inversePrimary` | `#A0F0E2` | `#00463E` |
+| `successColor` | `#004A1A` | `#A6F0AC` |
+
+Dark also changes `onSecondary` (`#06201C`), `onTertiary` (`#001E31`) and the "on" colours of its
+containers (`onPrimaryContainer` `#D6F8F0`,
+`onSecondaryContainer` `#E2F6F1`, `onTertiaryContainer` `#E3F1FF`, `onErrorContainer` `#FFEDEA`,
+`inverseOnSurface` `#191C1B`). Every text pair above is at least 7:1 (AAA) and `outline` at least
+4.5:1 on every surface; a muted species in the foraging sheet is drawn at 88 % instead of 82 % to
+stay at 7:1. What the map itself draws keeps its colours.
+
 ### What the map draws
 
 What the map itself draws keeps colours of its own, in one file (`ui/MapColors.kt`): a pin must
@@ -210,7 +236,7 @@ Two checks tell a screen when not to move things by itself:
 
 ## Checks
 
-- `ThemeContrastTest`: the contrast pairs above.
+- `ThemeContrastTest`: the contrast pairs above, standard and higher-contrast.
 - `ThemeLiteralsTest`: no colour literal (`Color(0x…)`, `Color.argb(…)`, `Color.rgb(…)`,
   `Color.parseColor(…)`) outside `ui/Theme.kt` and
   `ui/MapColors.kt`, and no `RoundedCornerShape(…)` outside `ui/Theme.kt`, in the app's own Kotlin.

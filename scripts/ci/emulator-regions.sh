@@ -228,24 +228,12 @@ check_alive "house search in the region"
 
 # 4b. Wheelchair access in Offline mode and flight mode from Liechtenstein's kept details.
 open_map "$vaduz_lat" "$vaduz_lon" 16
-wheelchair_switch() {
-    local xy state dump
-    xy=$(wait_for "Map layers" 15) || fail "no Map layers button for offline wheelchair"
-    xy=$(tap_to "$xy" "Map layers" "Wheelchair access" 10) || fail "the layers panel did not open or has no Wheelchair access"
-    adb shell input tap $xy  # not tap_to: a switch
-    sleep 1
-    dump=$(dump_ui "region-wheelchair-$1") || exit 1
-    state=$(checked_of "$dump" "Wheelchair access") || true
-    [ "$state" = "$1" ] || fail "the switch did not turn Wheelchair access to $1 in Offline mode (it is ${state:-not found})"
-    adb shell input keyevent KEYCODE_BACK
-    wait_gone "Wheelchair access" 5 || fail "Back did not close the layers panel"
-}
 green_spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#157332,#188038' 400; }
 expect_drawn region-wheelchair-before 10 0.97
 check_alive "before offline wheelchair"
 green_spots region-wheelchair-before > "$out/region-wheelchair-before.txt" || fail "png_spots could not read region-wheelchair-before.png"
 before=$(head -1 "$out/region-wheelchair-before.txt")
-wheelchair_switch true
+layer_switch "Wheelchair access" true
 for take in 1 2 3 4 5; do
     sleep 2
     screenshot region-wheelchair
@@ -283,7 +271,7 @@ check_alive "offline wheelchair access"
 check_strict_mode "offline wheelchair access"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search offline" 10 > /dev/null || fail "back from the offline wheelchair place did not return to the map"
-wheelchair_switch false
+layer_switch "Wheelchair access" false
 
 # 5. A view without a region: the download chip.
 open_map 47.3769 8.5417 10

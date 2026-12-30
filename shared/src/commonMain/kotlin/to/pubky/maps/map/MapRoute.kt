@@ -100,6 +100,7 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.config.fallbackSatelliteViewBox
 import to.pubky.maps.config.nextSatelliteLayerWindow
 import to.pubky.maps.config.reaches
@@ -132,6 +133,7 @@ import to.pubky.maps.osm.OsmEditTarget
 import to.pubky.maps.place.BitcoinLayerState
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.place.CellRegionLookup
+import to.pubky.maps.place.DepartureTapKey
 import to.pubky.maps.place.DeparturesState
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingFindArea
@@ -186,9 +188,13 @@ import to.pubky.maps.routes.SavedRouteMessage
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.EmissionZone
+import to.pubky.maps.routing.EmissionZoneStore
 import to.pubky.maps.routing.KeptRoute
 import to.pubky.maps.routing.KeptRouteState
 import to.pubky.maps.routing.LastRouteStore
+import to.pubky.maps.routing.LocalRouteOptions
+import to.pubky.maps.routing.MapEmissionZoneDetail
 import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
@@ -246,6 +252,7 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import to.pubky.maps.links.TravelMode as LinkTravelMode
 
 /** Remembers the initial camera position once so Compose/R8 never aliases [startView] across a huge slot scope. */
@@ -774,6 +781,22 @@ fun MapRoute(
             transitReloadTokenState = ui.transitReloadTokenState,
         )
     val transitOn = MapDetail.Transit in shownDetails
+    val vehicle = LocalRouteOptions.current?.vehicle ?: VehicleProfile.Default
+    val hasEmissionClass = showsEmissionZonesToggle(vehicle)
+    val emissionZonesOn = MapDetail.EmissionZones in shownDetails
+    LaunchedEffect(emissionZonesOn) {
+        if (emissionZonesOn) {
+            launch { EmissionZoneStore.ensureLoaded() }
+            launch { PlaceTimeZones.ensureLoaded() }
+        }
+    }
+    val emissionZonesVersion by EmissionZoneStore.version.collectAsStateWithLifecycle()
+    val timeZonesVersion by PlaceTimeZones.version.collectAsStateWithLifecycle()
+    val emissionZonesLoaded = remember(emissionZonesVersion) { EmissionZoneStore.isLoaded }
+    val emissionZones =
+        remember(emissionZonesVersion, emissionZonesOn) { if (emissionZonesOn) EmissionZoneStore.currentZones() else emptyList() }
+    val emissionZoneNow = rememberEmissionZonesClock(emissionZonesOn)
+    val emissionZoneMapData = rememberEmissionZoneMapData(emissionZones, vehicle, timeZonesVersion, emissionZoneNow)
     val detailLayers =
         rememberMapDetailLayers(
             places = places,
@@ -782,6 +805,10 @@ fun MapRoute(
             currentStyleUrl = fallback.current?.url,
             foraging = foraging,
             foragingInSeason = isForagingSeason(rest?.lat ?: startView?.lat ?: 0.0),
+            hasEmissionClass = hasEmissionClass,
+            emissionZonesLoaded = emissionZonesLoaded,
+            emissionZones = emissionZones,
+            emissionZoneMapData = emissionZoneMapData,
             layers = layers,
             transitVectorActive = transitVector.active,
             customTransitServer = transitVector.customTransitServer,
@@ -831,6 +858,7 @@ fun MapRoute(
             pickingArea = pickingArea,
             locationState = locationState,
             foraging = foraging,
+            emissionZoneMapData = emissionZoneMapData,
             places = places,
             writes = writes,
             scope = scope,
@@ -884,6 +912,7 @@ fun MapRoute(
                     pinsUnderPage = pinsUnderPage,
                     onClusterTarget = { clusterTarget = it },
                     alongRoutePins = ui.alongRoutePinsState,
+                    mapFuelPins = ui.mapFuelOverlayState,
                 ),
         )
     val mapState =
@@ -1048,6 +1077,7 @@ fun MapRoute(
             heldDetailsPendingMove = heldDetailsPendingMove,
             poiTiles = poiTiles,
             satelliteWindow = satelliteWindow,
+            emissionZoneMapData = emissionZoneMapData,
         )
     MapRouteSessionAndOverlays(
         context = context,
@@ -1161,6 +1191,13 @@ private fun MapRouteSessionAndOverlays(
             clearDepartureRunNavigation(ui, places?.departures)
         }
         previousSearchMode = mode
+    }
+    LaunchedEffect(searchOpen, linkOpening, linkedShownPlace, tapped, guiding, MapDetail.EmissionZones in shownDetails) {
+        if (searchOpen || linkOpening || linkedShownPlace != null || tapped != null || guiding ||
+            MapDetail.EmissionZones !in shownDetails
+        ) {
+            ui.selectedEmissionZoneState.value = null
+        }
     }
     LaunchedEffect(searchOpen, linkOpening, linkedShownPlace, tapped, guiding) {
         if (searchOpen || linkOpening || linkedShownPlace != null || tapped != null || guiding) {
@@ -2242,6 +2279,14 @@ fun rememberPlacePage(
         inlineTagTrigger = inlineTagTrigger,
         bar = route?.let { ui -> { modifier -> RoutePanel(ui, page.title, modifier) } },
         composerOpen = canWrite && composer.open && route == null,
+        shows =
+            PlaceShows(
+                uri = page.place.uri,
+                directions = route != null,
+                run = activeDepartureRunUi?.run?.key?.takeIf { route == null },
+                tripPage = transitFound?.tripPageOpen == true,
+                tripRun = transitFound?.tripRun != null,
+            ),
         composer =
             writes?.takeIf { canWrite }?.let { controller ->
                 { snackbars ->
@@ -2297,6 +2342,18 @@ fun rememberPlacePage(
 }
 
 /**
+ * What a place's slot shows ([PlacePageSlot.shows]): the place, and whether its directions, a
+ * departure's run, a transit trip's page or its run are open over it.
+ */
+private data class PlaceShows(
+    val uri: String,
+    val directions: Boolean,
+    val run: DepartureTapKey?,
+    val tripPage: Boolean,
+    val tripRun: Boolean,
+)
+
+/**
  * The place page's slot in the map screen: the sheet on a phone, the panel on a wide screen. One for a
  * link still being read ([page] null) and for its place, so the sheet that opens for the link is the
  * one the place then fills. [onSheetShown] hears whether the phone's sheet is on the screen. [bar] is
@@ -2315,8 +2372,10 @@ private fun placePageSlot(
     bar: (@Composable (Modifier) -> Unit)? = null,
     composerOpen: Boolean = false,
     composer: (@Composable (@Composable () -> Unit) -> Unit)? = null,
+    shows: Any? = null,
 ): PlacePageSlot =
     PlacePageSlot(
+        shows = shows,
         full = stop == SheetStop.Full,
         sheet = { frame ->
             DisposableEffect(Unit) {
@@ -3330,6 +3389,17 @@ internal fun foragingIdleEffects(
     return pickedForagingCell
 }
 
+@Composable
+private fun rememberEmissionZonesClock(active: Boolean): Instant? {
+    if (!active) return null
+    var resumeTick by remember { mutableStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        resumeTick++
+    }
+    val now by remember(resumeTick) { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
+    return now
+}
+
 @Stable
 internal class MapDetailLayers(
     val typeTiles: State<Pair<MapType, ServerEntry>?>,
@@ -3357,6 +3427,9 @@ internal class MapDetailLayers(
     val customTransitServer: Boolean,
     val transitCatalogPending: Boolean,
     val transitVectorDrawn: State<Boolean>,
+    val emissionZonesLoaded: Boolean = false,
+    val emissionZones: List<EmissionZone> = emptyList(),
+    val emissionZoneMapDataState: State<EmissionZoneMapData> = mutableStateOf(EmptyEmissionZoneMapData),
     val onRetryDetail: (MapDetail) -> Unit,
 ) {
     val satelliteActive: Boolean get() = typeTiles.value?.first == MapType.Satellite
@@ -3367,7 +3440,8 @@ internal class MapDetailLayers(
                 motorhomePlaces.value != null ||
                 trailWays.value != null ||
                 transitVectorDrawn.value ||
-                transitOverpassCollections.value?.isEmpty == false
+                transitOverpassCollections.value?.isEmpty == false ||
+                emissionZones.isNotEmpty()
 
     fun creditLayers(satelliteCredits: List<AttributionLink>): List<AttributionLink> =
         (
@@ -3393,6 +3467,10 @@ private fun rememberMapDetailLayers(
     currentStyleUrl: String?,
     foraging: ForagingMapState,
     foragingInSeason: Boolean,
+    hasEmissionClass: Boolean,
+    emissionZonesLoaded: Boolean,
+    emissionZones: List<EmissionZone>,
+    emissionZoneMapData: EmissionZoneMapData = EmptyEmissionZoneMapData,
     layers: MapLayerConfig,
     transitVectorActive: Boolean = false,
     customTransitServer: Boolean = false,
@@ -3603,6 +3681,7 @@ private fun rememberMapDetailLayers(
                 },
                 bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),
                 foragingInSeason = foragingInSeason,
+                hasEmissionClass = hasEmissionClass,
             )
         } else {
             null
@@ -3618,6 +3697,7 @@ private fun rememberMapDetailLayers(
     val trailConditionsStateHolder = rememberUpdatedState(trailConditionsState)
     val transitOverpassStateHolder = rememberUpdatedState(transitOverpassState)
     val transitVectorDrawnHolder = rememberUpdatedState(transitVectorActive && transitOn && transitVectorDrawn)
+    val emissionZoneMapDataHolder = rememberUpdatedState(emissionZoneMapData)
     return MapDetailLayers(
         typeTiles = typeTiles,
         overlayTiles = overlayTiles,
@@ -3644,6 +3724,9 @@ private fun rememberMapDetailLayers(
         customTransitServer = customTransitServer,
         transitCatalogPending = transitCatalogPending,
         transitVectorDrawn = transitVectorDrawnHolder,
+        emissionZonesLoaded = emissionZonesLoaded,
+        emissionZones = emissionZones,
+        emissionZoneMapDataState = emissionZoneMapDataHolder,
         onRetryDetail = { detail ->
             when (detail) {
                 MapDetail.PubkyPlaces -> {
@@ -3691,7 +3774,7 @@ private fun rememberMapDetailLayers(
                     foraging.retryAll()
                 }
 
-                MapDetail.Bookmarks, MapDetail.Outdoor -> {}
+                MapDetail.Bookmarks, MapDetail.Outdoor, MapDetail.EmissionZones -> {}
             }
         },
     )
@@ -4203,6 +4286,7 @@ fun rememberOpenTrackSlot(
         val mark = trackMark?.takeIf { it.openedAt == open.openedAt }?.fraction
         val onMark = { at: Double -> onTrackMarkChange(TrackMarkAt(open.openedAt, at)) }
         PlacePageSlot(
+            shows = open.openedAt,
             full = false,
             sheet = { frame ->
                 DisposableEffect(Unit) {

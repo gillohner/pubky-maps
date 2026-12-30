@@ -101,14 +101,21 @@ data class MapLayersUi(
     val bitcoinNeedsList: Boolean = false,
     /** Whether [MapDetail.Foraging] is currently in season (shown in the panel only in season until Nature exists). */
     val foragingInSeason: Boolean = false,
+    /** Whether Settings → My vehicle sets an emission class or electric/hydrogen fuel (gates [MapDetail.EmissionZones] in the panel). */
+    val hasEmissionClass: Boolean = false,
 )
 
+/** Whether the **Emission zones** layer toggle should appear in the Layers panel for [vehicle]. */
+internal fun showsEmissionZonesToggle(vehicle: to.pubky.maps.config.VehicleProfile): Boolean =
+    vehicle.emissionClass != null || vehicle.isElectricOrHydrogen()
+
 /**
- * The map's layers, as Google Maps' Layers sheet: a panel at the bottom over a shaded map (a tap on
- * the shade, Back or TalkBack's Close on its handle closes it) with **Map type** as three little
- * maps (one picked), **On the map**, and **Highlight places** as toggles, one per [MapDetail], so a
- * new layer needs no work here. What needs a connection is greyed out while there is none or Offline
- * mode is on, with one line why. See [MapPanel].
+ * The map's layers: a panel at the bottom over half the screen, with no shade, so what a switch does
+ * shows on the map above it, and the map moves while it is open (a drag up or a scroll shows the rest;
+ * a drag down, Back or TalkBack's Close on its handle closes it). **Map type** as three little maps
+ * (one picked), **On the map**, and **Highlight places** as toggles, one per [MapDetail], so a new
+ * layer needs no work here. What needs a connection is greyed out while there is none or Offline mode
+ * is on, with one line why. See [MapPanel].
  */
 @Composable
 internal fun MapLayersPanel(
@@ -119,7 +126,14 @@ internal fun MapLayersPanel(
     /** The map's snackbars, drawn above the panel while it is open so they stay in sight and in TalkBack's reach. */
     snackbars: @Composable () -> Unit = {},
 ) {
-    MapPanel(visible = visible, title = MAP_LAYERS_TITLE, onClose = onClose, modifier = modifier, snackbars = snackbars) {
+    MapPanel(
+        visible = visible,
+        title = MAP_LAYERS_TITLE,
+        onClose = onClose,
+        modifier = modifier,
+        keepsMapInSight = true,
+        snackbars = snackbars,
+    ) {
         if (!ui.choice.usable) {
             Text(
                 NEEDS_CONNECTION_LINE,
@@ -131,16 +145,21 @@ internal fun MapLayersPanel(
         SectionTitle("Map type")
         MapTypeRow(ui.choice, ui.onMapTypeChange)
         var keepForagingWhileOpen by remember { mutableStateOf(false) }
+        var keepEmissionZonesWhileOpen by remember { mutableStateOf(false) }
         var wasVisible by remember { mutableStateOf(false) }
         if (visible != wasVisible) {
-            if (visible) keepForagingWhileOpen = MapDetail.Foraging in ui.choice.details
+            if (visible) {
+                keepForagingWhileOpen = MapDetail.Foraging in ui.choice.details
+                keepEmissionZonesWhileOpen = MapDetail.EmissionZones in ui.choice.details
+            }
             wasVisible = visible
         }
         val onTheMapDetails = MapDetail.entries.filter { it.section == MapDetailSection.OnTheMap }
         val highlightDetails =
             MapDetail.entries.filter {
                 it.section == MapDetailSection.HighlightPlaces &&
-                    (it != MapDetail.Foraging || ui.foragingInSeason || it in ui.choice.details || keepForagingWhileOpen)
+                    (it != MapDetail.Foraging || ui.foragingInSeason || it in ui.choice.details || keepForagingWhileOpen) &&
+                    (it != MapDetail.EmissionZones || ui.hasEmissionClass || it in ui.choice.details || keepEmissionZonesWhileOpen)
             }
         SectionTitle(MapDetailSection.OnTheMap.title)
         DetailGrid(onTheMapDetails, ui.choice, ui.statuses, ui.onDetailChange)
@@ -448,6 +467,7 @@ internal val MapDetail.look: DetailLook
             MapDetail.Wheelchair -> DetailLook(AppIcons.Accessible, MapColors.WheelchairLayer)
             MapDetail.Vegan -> DetailLook(AppIcons.Eco, MapColors.VeganLayer)
             MapDetail.Motorhomes -> DetailLook(AppIcons.RvHookup, MapColors.MotorhomesLayer)
+            MapDetail.EmissionZones -> DetailLook(AppIcons.Shield, MapColors.EmissionZonesLayer)
             MapDetail.Foraging -> DetailLook(AppIcons.Forest, MapColors.ForagingLayer)
         }
 
@@ -524,10 +544,12 @@ private val LAYER_ROWS_MAX_WIDTH = 384.dp
 private val DETAIL_TILE_WIDTH = 76.dp
 
 /**
- * A sheet of one height at the bottom of the map over a shaded map, with [title]: the Layers and the
- * Map data panels, on [MapSheet]. It slides up from the bottom edge with the sheet spring while the
- * shade fades in, as [visible] says, and back down; a drag down, a tap on the shade or Back closes it,
- * and TalkBack's Close on its handle. Its width stops at Material's 640 dp for a bottom sheet, so on a
+ * A sheet of one height at the bottom of the map over a shaded map, with [title]: Map data, the
+ * offline panel, the foraging forecast and the list of missing parts, on [MapSheet]. It slides up from the bottom edge with the sheet spring
+ * while the shade fades in, as [visible] says, and back down; a drag down, a tap on the shade or Back
+ * closes it, and TalkBack's Close on its handle. With [keepsMapInSight] (Layers) there is no shade and
+ * the sheet stops at half the screen ([SheetHeights.HalfAndFull]): the map above shows what the panel
+ * changes and takes a finger; a drag up or a scroll shows the rest. Its width stops at Material's 640 dp for a bottom sheet, so on a
  * tablet it stays a panel in the middle and the map shows on both sides. It reaches at most under the
  * status bar; its rows scroll under the title when they do not fit (a phone in landscape, the largest
  * font). TalkBack announces it by its title, as a pane. [snackbars] ride on its top edge while it is
@@ -539,6 +561,7 @@ internal fun MapPanel(
     title: String,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    keepsMapInSight: Boolean = false,
     snackbars: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -556,8 +579,8 @@ internal fun MapPanel(
         topSpace = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + MapControlMargin,
         bottomInset = navBottom,
         modifier = modifier,
-        heights = SheetHeights.One,
-        scrim = true,
+        heights = if (keepsMapInSight) SheetHeights.HalfAndFull else SheetHeights.One,
+        scrim = !keepsMapInSight,
         maxSheetWidth = PanelSheetMaxWidth,
         snackbars = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { snackbars() } },
         snackbarSpace = navBottom,

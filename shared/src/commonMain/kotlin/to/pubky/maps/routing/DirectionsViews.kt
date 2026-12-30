@@ -1078,11 +1078,12 @@ private fun RouteSummary(
 }
 
 @Composable
-private fun EmissionZoneDetailDialog(
+internal fun EmissionZoneDetailDialog(
     warning: RouteEmissionZoneWarning,
     onOpenUrl: (String) -> Unit,
     onOpenMyVehicle: (() -> Unit)?,
     onDismiss: () -> Unit,
+    showCrossing: Boolean = true,
 ) {
     val first = warning.details.firstOrNull()
     val title = if (warning.details.size == 1 && first != null) first.zone.name else "Low emission zones on route"
@@ -1099,17 +1100,19 @@ private fun EmissionZoneDetailDialog(
                         if (warning.details.size > 1) {
                             Text(detail.zone.name, style = MaterialTheme.typography.titleSmall)
                         }
-                        val crossingText =
-                            when (detail.crossing) {
-                                ZoneCrossing.EndsInZone -> "Destination is inside this zone."
-                                ZoneCrossing.StartsInZone -> "Route starts inside this zone."
-                                ZoneCrossing.Crosses -> "Route crosses this zone."
-                            }
-                        Text(
-                            crossingText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (showCrossing) {
+                            val crossingText =
+                                when (detail.crossing) {
+                                    ZoneCrossing.EndsInZone -> "Destination is inside this zone."
+                                    ZoneCrossing.StartsInZone -> "Route starts inside this zone."
+                                    ZoneCrossing.Crosses -> "Route crosses this zone."
+                                }
+                            Text(
+                                crossingText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Text(
                             detail.ruleText,
                             style = MaterialTheme.typography.bodyMedium,
@@ -1121,7 +1124,12 @@ private fun EmissionZoneDetailDialog(
                                 },
                         )
                         detail.hoursText?.let { hours ->
-                            val stateNote = if (detail.outOfHours) " (outside active hours for this drive)" else ""
+                            val stateNote =
+                                if (detail.outOfHours) {
+                                    if (showCrossing) " (outside active hours for this drive)" else " (outside active hours now)"
+                                } else {
+                                    ""
+                                }
                             Text(
                                 "Active hours: $hours$stateNote",
                                 style = MaterialTheme.typography.bodyMedium,

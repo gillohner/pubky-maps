@@ -1,13 +1,18 @@
 package to.pubky.maps.android
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -38,6 +43,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -58,29 +66,43 @@ import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.FORAGING_LAYER_NOTE
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.CellRegionLookup
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingForecast
 import to.pubky.maps.place.ForagingRating
 import to.pubky.maps.place.ForagingRegion
 import to.pubky.maps.place.ForagingSpecies
+import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.SpeciesForecast
+import to.pubky.maps.routing.EmissionZone
+import to.pubky.maps.routing.EmissionZoneMapCompliance
+import to.pubky.maps.routing.EmissionZoneSeverity
+import to.pubky.maps.routing.LocalRouteOptions
+import to.pubky.maps.routing.MapEmissionZoneDetail
+import to.pubky.maps.routing.RouteEmissionZoneDetail
+import to.pubky.maps.routing.RouteOptions
+import to.pubky.maps.routing.ZoneCrossing
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SHEET_HANDLE
+import to.pubky.maps.ui.SheetStop
 import kotlin.time.Instant
 
 /**
- * The map's layers, as Google Maps' Layers sheet: a panel at the bottom over a shaded map (a tap on
- * the shade, Back or TalkBack's Close on its handle closes it) with **Map type** (three little maps,
- * one picked) and **On the map** / **Highlight places** (one toggle per layer); Back, a tap on the
- * shaded map or the handle's Close closes it. Without a connection or in Offline mode what needs one
+ * The map's layers: a panel over the bottom half of the map with no shade, so the map above shows
+ * what a switch does and moves under a finger, with **Map type** (three little maps, one picked) and
+ * **On the map** / **Highlight places** (one toggle per layer); a drag up shows the rest, and Back, a
+ * drag down or the handle's Close closes it. Without a connection or in Offline mode what needs one
  * is greyed out with one line why; a layer whose servers do not answer is named with Try again.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -95,6 +117,9 @@ class MapLayersTest {
     private var details by mutableStateOf(MapLayerChoice.DEFAULT_DETAILS)
     private var usable by mutableStateOf(true)
     private var foragingInSeason by mutableStateOf(false)
+    private var hasEmissionClass by mutableStateOf(false)
+    private var emissionZone by mutableStateOf<MapEmissionZoneDetail?>(null)
+    private var openedMyVehicle = 0
     private var unreachable by mutableStateOf(emptyList<String>())
     private var bitcoinNeedsList by mutableStateOf(false)
     private val changes = mutableListOf<String>()
@@ -106,40 +131,60 @@ class MapLayersTest {
     private var mushroomPickingBans by mutableStateOf(true)
     private var openedMushroomPickingBans = 0
     private var foragingNow by mutableStateOf<Instant?>(null)
+    private var placePage by mutableStateOf<PlacePageSlot?>(null)
+    private val mapDataShown = mutableStateOf(false)
+
+    /** How far a finger moved the map, in px. */
+    private var mapDragged = 0f
 
     private fun show(layers: Boolean = true) {
         compose.setContent {
-            PubkyMapsTheme {
-                PlaceholderMap(
-                    snackbarHostState = snackbars,
-                    foragingCell = foragingCell,
-                    foragingRegion = foragingRegion,
-                    mushroomPickingBans = mushroomPickingBans,
-                    onOpenMushroomPickingBans = { openedMushroomPickingBans++ },
-                    foragingNow = foragingNow,
-                    onCloseForagingCell = { foragingCell = null },
-                    search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
-                    layers =
-                        if (layers) {
-                            MapLayersUi(
-                                choice = MapLayerChoice(type, details, usable),
-                                onMapTypeChange = {
-                                    changes += "type ${it.key}"
-                                    type = it
-                                },
-                                onDetailChange = { detail, on ->
-                                    changes += "${detail.key} $on"
-                                    details = if (on) details + detail else details - detail
-                                },
-                                unreachable = unreachable,
-                                onRetry = { retries++ },
-                                bitcoinNeedsList = bitcoinNeedsList,
-                                foragingInSeason = foragingInSeason,
-                            )
-                        } else {
-                            null
-                        },
-                )
+            CompositionLocalProvider(
+                LocalRouteOptions provides
+                    RouteOptions(
+                        vehicle = to.pubky.maps.config.VehicleProfile.Default,
+                        onVehicleChange = {},
+                        onOpenMyVehicle = { openedMyVehicle++ },
+                    ),
+            ) {
+                PubkyMapsTheme {
+                    PlaceholderMap(
+                        mapModifier = Modifier.pointerInput(Unit) { detectDragGestures { _, drag -> mapDragged += drag.getDistance() } },
+                        snackbarHostState = snackbars,
+                        foragingCell = foragingCell,
+                        foragingRegion = foragingRegion,
+                        mushroomPickingBans = mushroomPickingBans,
+                        onOpenMushroomPickingBans = { openedMushroomPickingBans++ },
+                        foragingNow = foragingNow,
+                        onCloseForagingCell = { foragingCell = null },
+                        emissionZone = emissionZone,
+                        onCloseEmissionZone = { emissionZone = null },
+                        placePage = placePage,
+                        mapDataShown = mapDataShown,
+                        search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
+                        layers =
+                            if (layers) {
+                                MapLayersUi(
+                                    choice = MapLayerChoice(type, details, usable),
+                                    onMapTypeChange = {
+                                        changes += "type ${it.key}"
+                                        type = it
+                                    },
+                                    onDetailChange = { detail, on ->
+                                        changes += "${detail.key} $on"
+                                        details = if (on) details + detail else details - detail
+                                    },
+                                    unreachable = unreachable,
+                                    onRetry = { retries++ },
+                                    bitcoinNeedsList = bitcoinNeedsList,
+                                    foragingInSeason = foragingInSeason,
+                                    hasEmissionClass = hasEmissionClass,
+                                )
+                            } else {
+                                null
+                            },
+                    )
+                }
             }
         }
     }
@@ -174,15 +219,18 @@ class MapLayersTest {
         show()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         openLayers()
+        expandPanel()
         compose.onNodeWithText("Map type").assertIsDisplayed()
         compose.onNodeWithText("On the map").assertIsDisplayed()
         compose.onNodeWithText("Highlight places").assertIsDisplayed()
         compose.onNodeWithText("Offline mode").assertDoesNotExist()
         compose.onNodeWithText("Trail conditions").assertDoesNotExist()
         compose.onNodeWithText("Foraging").assertDoesNotExist()
-        val visibleDetails = MapDetail.entries.filter { it != MapDetail.Foraging }
+        compose.onNodeWithText("Emission zones").assertDoesNotExist()
+        val visibleDetails = MapDetail.entries.filter { it != MapDetail.Foraging && it != MapDetail.EmissionZones }
         assertEquals(
-            listOf("Default", "Terrain", "Satellite") + visibleDetails.map { it.title },
+            // The handle steps the panel between half the screen and its top.
+            listOf(SHEET_HANDLE, "Default", "Terrain", "Satellite") + visibleDetails.map { it.title },
             tapTargets(),
         )
         for (name in listOf("Default", "Terrain", "Satellite")) mapType(name).assertTouchTargetAtLeast48Dp()
@@ -197,7 +245,7 @@ class MapLayersTest {
 
         foragingInSeason = true
         compose.waitForIdle()
-        detail("Foraging").assertIsDisplayed().assertIsOff()
+        detail("Foraging").performScrollTo().assertIsDisplayed().assertIsOff()
 
         foragingInSeason = false
         compose.waitForIdle()
@@ -206,7 +254,7 @@ class MapLayersTest {
         closeByTheHandle()
         details = details + MapDetail.Foraging
         openLayers()
-        detail("Foraging").assertIsDisplayed().assertIsOn()
+        detail("Foraging").performScrollTo().assertIsDisplayed().assertIsOn()
 
         // Turning Foraging off while out of season keeps its tile in the open panel until closed so
         // an accidental tap can be undone (and UI tests can verify the off state), then hides on reopen.
@@ -215,6 +263,133 @@ class MapLayersTest {
         closeByTheHandle()
         openLayers()
         detail("Foraging").assertDoesNotExist()
+    }
+
+    @Test
+    fun emissionZonesShowsOnlyWhenVehicleHasEmissionClassOrAlreadyOn() {
+        show()
+        openLayers()
+        detail("Emission zones").assertDoesNotExist()
+
+        hasEmissionClass = true
+        compose.waitForIdle()
+        detail("Emission zones").performScrollTo().assertIsDisplayed().assertIsOff()
+
+        hasEmissionClass = false
+        compose.waitForIdle()
+        detail("Emission zones").assertDoesNotExist()
+
+        closeByTheHandle()
+        details = details + MapDetail.EmissionZones
+        openLayers()
+        detail("Emission zones").performScrollTo().assertIsDisplayed().assertIsOn()
+
+        // Turning Emission zones off while no emission class is set keeps the tile until closed.
+        detail("Emission zones").performClick()
+        detail("Emission zones").assertIsDisplayed().assertIsOff()
+        closeByTheHandle()
+        openLayers()
+        detail("Emission zones").assertDoesNotExist()
+    }
+
+    @Test
+    fun emissionZonesTileScreenshotsLight() {
+        hasEmissionClass = true
+        details = details + MapDetail.EmissionZones
+        show()
+        openLayers()
+        detail("Emission zones").performScrollTo().assertIsDisplayed().assertIsOn()
+        captureScreenRoboImage("screenshots/map-layers-emission-zones-phone-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun emissionZonesTileScreenshotsDark() {
+        hasEmissionClass = true
+        details = details + MapDetail.EmissionZones
+        show()
+        openLayers()
+        detail("Emission zones").performScrollTo().assertIsDisplayed().assertIsOn()
+        captureScreenRoboImage("screenshots/map-layers-emission-zones-phone-dark.png")
+    }
+
+    @Test
+    fun tappingEmissionZoneOnMapOpensRuleDialogWithoutRouteCrossingSentence() {
+        val munich =
+            EmissionZone(
+                id = "osm:r4016166",
+                country = "DE",
+                name = "Umweltzone München",
+                dieselMinEuro = 5,
+                sticker = "de_green",
+                hours = "24/7",
+                source = "Umweltbundesamt + OpenStreetMap",
+                checkedDate = "2026-12-29",
+                url = "https://stadt.muenchen.de/infos/umweltzone-muenchen.html",
+                ruleNote = "Green sticker required; diesel Euro 5 or better",
+            )
+        show()
+        emissionZone =
+            MapEmissionZoneDetail(
+                zone = munich,
+                compliance = EmissionZoneMapCompliance.Blocked,
+                detail =
+                    RouteEmissionZoneDetail(
+                        zone = munich,
+                        shortName = "Munich",
+                        crossing = ZoneCrossing.Crosses,
+                        severity = EmissionZoneSeverity.Blocked,
+                        ruleText = "Diesel below Euro 5 not allowed",
+                        hoursText = "24/7",
+                        outOfHours = false,
+                        needsEmissionClassAction = true,
+                    ),
+            )
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Umweltzone München").assertIsDisplayed()
+        compose.onNodeWithText("Diesel below Euro 5 not allowed").assertIsDisplayed()
+        compose.onNodeWithText("Route crosses this zone.").assertDoesNotExist()
+        compose.onNodeWithText("Active hours: 24/7").assertIsDisplayed()
+        compose.onNodeWithText("Source: Umweltbundesamt + OpenStreetMap · checked 2026-12-29").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/map-emission-zone-dialog-phone-light.png")
+        compose.onNodeWithText("My vehicle").performClick()
+        assertEquals(1, openedMyVehicle)
+        assertEquals(null, emissionZone)
+    }
+
+    @Test
+    fun tappedMapEmissionZoneOutOfHoursSaysNowInsteadOfForThisDrive() {
+        val milan =
+            EmissionZone(
+                id = "osm:r99",
+                country = "IT",
+                name = "Area B",
+                hours = "Mo-Fr 07:30-19:30",
+                source = "OpenStreetMap",
+                checkedDate = "2026-12-29",
+                ruleNote = "Diesel Euro 5 or better",
+            )
+        show()
+        emissionZone =
+            MapEmissionZoneDetail(
+                zone = milan,
+                compliance = EmissionZoneMapCompliance.CheckOrNote,
+                detail =
+                    RouteEmissionZoneDetail(
+                        zone = milan,
+                        shortName = "Milan Area B",
+                        crossing = ZoneCrossing.Crosses,
+                        severity = EmissionZoneSeverity.Note,
+                        ruleText = "Diesel Euro 5 or better",
+                        hoursText = "Mo-Fr 07:30-19:30",
+                        outOfHours = true,
+                        needsEmissionClassAction = false,
+                    ),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Active hours: Mo-Fr 07:30-19:30 (outside active hours now)").assertIsDisplayed()
+        compose.onNodeWithText("Active hours: Mo-Fr 07:30-19:30 (outside active hours for this drive)").assertDoesNotExist()
     }
 
     @Test
@@ -264,6 +439,7 @@ class MapLayersTest {
     fun talkBackReadsMapTypesAsRadioButtonsDetailsAsSwitchesAndThePanelByItsTitle() {
         show()
         openLayers()
+        expandPanel()
         mapType("Terrain").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
         detail("Hiking").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers")).assertIsDisplayed()
@@ -272,7 +448,7 @@ class MapLayersTest {
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Highlight places")).assertIsDisplayed()
         // Its handle closes it, for TalkBack too.
         assertTrue(handleActions().contains("Close"))
-        // As under a modal sheet, the map's controls behind the shade are out of TalkBack's reach.
+        // TalkBack has the panel to itself: the map's controls behind it are out of its reach.
         for (control in listOf("You", "Map layers", "Show my location")) {
             compose.onNodeWithContentDescription(control).assertDoesNotExist()
         }
@@ -344,7 +520,7 @@ class MapLayersTest {
         compose.onNodeWithText("The Bitcoin layer needs a connection once to get its places.").assertDoesNotExist()
         bitcoinNeedsList = true
         compose.waitForIdle()
-        compose.onNodeWithText("The Bitcoin layer needs a connection once to get its places.").assertIsDisplayed()
+        compose.onNodeWithText("The Bitcoin layer needs a connection once to get its places.").performScrollTo().assertIsDisplayed()
         // The toggle stays usable: once the list is in, the layer draws it without a connection.
         detail("Bitcoin").assertIsEnabled().assertIsOn()
         captureScreenRoboImage("screenshots/map-layers-bitcoin-needs-list-phone-light.png")
@@ -353,7 +529,7 @@ class MapLayersTest {
     }
 
     @Test
-    fun theHandleBackAndATapOnTheShadedMapCloseThePanel() {
+    fun theHandleBackAndADragDownCloseThePanel() {
         show()
         openLayers()
         closeByTheHandle()
@@ -363,10 +539,50 @@ class MapLayersTest {
         compose.waitForIdle()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         openLayers()
-        compose.onRoot().performTouchInput { click(Offset(centerX, height * 0.15f)) }
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipeDown(startY = centerY, endY = centerY + 900f) }
         compose.waitForIdle()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         assertEquals(emptyList<String>(), changes)
+    }
+
+    private fun panel() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers"))
+
+    @Test
+    fun thePanelLeavesHalfTheMapInSightWithoutAShadeAndTheMapMovesWhileItIsOpen() {
+        show()
+        openLayers()
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        val top = panel().getUnclippedBoundsInRoot().top.value
+        assertTrue("the panel's top at $top of ${screen.bottom}", top >= screen.bottom.value * 0.5f - 1f)
+        // A drag on the map above the panel moves the map, and the panel stays open: no shade takes it.
+        compose.onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f, durationMillis = 300) }
+        compose.waitForIdle()
+        assertTrue("the map moved $mapDragged px", mapDragged > 100f)
+        panel().assertIsDisplayed()
+        // A switch shows on the map above at once: the panel stays where it was.
+        detail("Street view").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("street_photos true"), changes)
+        assertEquals(top, panel().getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    @Test
+    fun aDragUpOnTheHandleShowsTheRestOfTheLayersAndTalkBackCollapsesItAgain() {
+        show()
+        openLayers()
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE)
+        handle.assert(stateIs("Collapsed"))
+        val lowTop = panel().getUnclippedBoundsInRoot().top.value
+        handle.performTouchInput { swipeUp(startY = centerY, endY = centerY - 900f) }
+        compose.waitForIdle()
+        val highTop = panel().getUnclippedBoundsInRoot().top.value
+        assertTrue("the panel rose from $lowTop to $highTop", highTop < lowTop - 100f)
+        handle.assert(stateIs("Open"))
+        detail(MapDetail.entries.last { it != MapDetail.Foraging && it != MapDetail.EmissionZones }.title).assertIsDisplayed()
+        val collapse = handle.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Collapse" }
+        compose.runOnIdle { collapse.action() }
+        compose.waitForIdle()
+        assertEquals(lowTop, panel().getUnclippedBoundsInRoot().top.value, 1f)
     }
 
     @Test
@@ -376,9 +592,13 @@ class MapLayersTest {
         unreachable = listOf("the terrain map", "street-level photos", "the hiking layer")
         show()
         openLayers()
-        compose.onNodeWithText("Can't reach the terrain map, street-level photos and the hiking layer").assertIsDisplayed()
+        compose
+            .onNodeWithText(
+                "Can't reach the terrain map, street-level photos and the hiking layer",
+            ).performScrollTo()
+            .assertIsDisplayed()
         captureScreenRoboImage("screenshots/map-layers-unreachable-phone-light.png")
-        compose.onNodeWithText("Try again").performClick()
+        compose.onNodeWithText("Try again").performScrollTo().performClick()
         assertEquals(1, retries)
         unreachable = emptyList()
         compose.waitForIdle()
@@ -416,6 +636,22 @@ class MapLayersTest {
         searchState = SearchState()
         compose.waitForIdle()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun onAWideScreenTheSearchOpeningInTheSidePanelClosesThePanelAndLayersStillOpenBesideIt() {
+        show()
+        openLayers()
+        // As a tap on the search bar above the unshaded panel: the search opens in the side panel.
+        searchState = SearchState(mode = SearchMode.Editing, query = "Ca")
+        compose.waitForIdle()
+        compose.onNodeWithText("Map layers").assertDoesNotExist()
+        // Opened beside a panel that is already there, it stays.
+        searchState = SearchState(mode = SearchMode.Results, query = "Cafe", resultsQuery = "Cafe")
+        compose.waitForIdle()
+        openLayers()
+        panel().assertIsDisplayed()
     }
 
     @Test
@@ -459,6 +695,82 @@ class MapLayersTest {
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         compose.onNodeWithContentDescription("Map layers").assertIsDisplayed()
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
+    }
+
+    /** A place's page at its lowest stop, showing the place [uri] (and its composer while [composerOpen]). */
+    private fun place(
+        uri: String,
+        composerOpen: Boolean = false,
+    ) = placeSlot(
+        PlacePageState(PlaceRef(uri, "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.Pinakes)),
+        stop = SheetStop.Lowest,
+        shows = uri,
+        composerOpen = composerOpen,
+        composer = { Text("Write about the place") },
+    )
+
+    private fun back() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun mapDataTheForagingForecastOrTheComposerOpeningClosesThePanelSoTwoSheetsNeverStack() {
+        show()
+        openLayers()
+        // As the credits chip tapped beside the unshaded panel: Map data opens, and once Back closes it
+        // the map is there, not Layers left under it.
+        mapDataShown.value = true
+        compose.waitForIdle()
+        back()
+        assertFalse(mapDataShown.value)
+        panel().assertDoesNotExist()
+        // As a foraging badge tapped on the map above the panel.
+        openLayers()
+        foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-15T10:00:00Z")
+        compose.waitForIdle()
+        back()
+        compose.onNodeWithText("Foraging forecast").assertDoesNotExist()
+        panel().assertDoesNotExist()
+        // Opened over a place's sheet Layers still opens; the place's composer opening closes it.
+        placePage = place("osm:node/1")
+        compose.waitForIdle()
+        openLayers()
+        panel().assertIsDisplayed()
+        placePage = place("osm:node/1", composerOpen = true)
+        compose.waitForIdle()
+        panel().assertDoesNotExist()
+        assertEquals(emptyList<String>(), changes)
+    }
+
+    @Test
+    fun anotherPlaceOpeningBesideThePanelClosesItAndTheSamePlaceKeepsIt() {
+        placePage = place("osm:node/1")
+        show()
+        openLayers()
+        panel().assertIsDisplayed()
+        // The same place given again (the page recomposed) leaves the panel open.
+        placePage = place("osm:node/1")
+        compose.waitForIdle()
+        panel().assertIsDisplayed()
+        // As another pin tapped on the map above the unshaded panel: still a place's sheet, another place.
+        placePage = place("osm:node/2")
+        compose.waitForIdle()
+        panel().assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun onAWideScreenAnotherPlaceOpeningInTheSidePanelClosesThePanel() {
+        placePage = place("osm:node/1")
+        show()
+        openLayers()
+        panel().assertIsDisplayed()
+        placePage = place("osm:node/2")
+        compose.waitForIdle()
+        panel().assertDoesNotExist()
     }
 
     private fun someChosen() {
@@ -519,13 +831,47 @@ class MapLayersTest {
     }
 
     @Test
+    @Config(qualifiers = "w915dp-h412dp-notnight-mdpi")
+    fun inLandscapeThePanelKeepsHalfTheMapAndADragUpShowsTheRest() {
+        someChosen()
+        show()
+        openLayers()
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        val lowTop = panel().getUnclippedBoundsInRoot().top.value
+        assertTrue("the panel's top at $lowTop of ${screen.bottom}", lowTop >= screen.bottom.value * 0.5f - 1f)
+        mapType("Terrain").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/map-layers-landscape-phone-light.png")
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipeUp(startY = centerY, endY = centerY - 600f) }
+        compose.waitForIdle()
+        assertTrue(panel().getUnclippedBoundsInRoot().top.value < lowTop - 100f)
+        detail("Motorhomes").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h160dp-notnight-mdpi")
+    fun inAShortWindowAtTheLargestFontThePanelIsNeverLowerThanItsHandleAndTitle() {
+        RuntimeEnvironment.setFontScale(2f)
+        show()
+        openLayers()
+        // Half of a split screen's room is less than the handle and the title at twice the font size:
+        // the panel stops at both, so the title is whole above the window's bottom edge.
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        val title = compose.onNode(hasText("Map layers") and inPanel).getUnclippedBoundsInRoot()
+        assertTrue("the title ends at ${title.bottom} under the window's ${screen.bottom}", title.bottom <= screen.bottom)
+    }
+
+    @Test
     fun theLargestFontKeepsEveryNameWhole() {
         RuntimeEnvironment.setFontScale(2f)
         someChosen()
         unreachable = listOf("the hiking layer")
         show()
         openLayers()
-        for (layer in MapDetail.entries.filter { it != MapDetail.Foraging }) detail(layer.title).assertExists()
+        for (layer in MapDetail.entries.filter { it != MapDetail.Foraging && it != MapDetail.EmissionZones }) {
+            detail(
+                layer.title,
+            ).assertExists()
+        }
         captureScreenRoboImage("screenshots/map-layers-large-font-phone-light.png")
         // No text of the panel is cut or ellipsized: each wraps to the lines it needs and every line fits its box.
         val texts =
@@ -545,7 +891,8 @@ class MapLayersTest {
                 assertTrue("\"$text\" line $line is ${width}px in ${layout.size.width}px", width <= layout.size.width + 1f)
             }
         }
-        // The panel scrolls to its end: the last details and the line of layers it cannot reach.
+        // Raised, the panel scrolls to its end: the last details and the line of layers it cannot reach.
+        expandPanel()
         compose.onNodeWithText("Try again").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Can't reach the hiking layer").assertIsDisplayed()
         detail("Hiking").assertIsDisplayed()
@@ -560,7 +907,7 @@ class MapLayersTest {
         details = details + MapDetail.Foraging
         show()
         openLayers()
-        compose.onNodeWithText(FORAGING_LAYER_NOTE).assertIsDisplayed()
+        compose.onNodeWithText(FORAGING_LAYER_NOTE).performScrollTo().assertIsDisplayed()
         closeByTheHandle()
 
         foragingCell = sampleForagingForecast()
@@ -731,6 +1078,13 @@ class MapLayersTest {
             .config[SemanticsActions.CustomActions]
             .map { it.label }
 
+    /** Raises the panel to its top, as TalkBack's Expand on its handle (a drag up does the same). */
+    private fun expandPanel() {
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode()
+        compose.runOnIdle { handle.config[SemanticsActions.CustomActions].single { it.label == "Expand" }.action() }
+        compose.waitForIdle()
+    }
+
     /** TalkBack's Close on the panel's handle; the panel slides out and leaves. */
     private fun closeByTheHandle() {
         val handle = compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode()
@@ -804,11 +1158,12 @@ class MapLayersWithoutAnimationsTest {
         val root = compose.onRoot().getUnclippedBoundsInRoot()
         assertEquals(root.bottom.value, panel.getUnclippedBoundsInRoot().bottom.value, 1f)
         compose.onNode(isSelectable() and hasText("Terrain")).performClick()
-        compose.onNode(isToggleable() and hasText("Hiking")).performClick()
+        // In view at the panel's half-screen stop: a scroll would wait for a clock that is stopped here.
+        compose.onNode(isToggleable() and hasText("Street view")).performClick()
         compose.runOnUiThread { Snapshot.sendApplyNotifications() }
         twoFrames()
         compose.onNode(isSelectable() and hasText("Terrain")).assertIsSelected()
-        compose.onNode(isToggleable() and hasText("Hiking")).assertIsOn()
+        compose.onNode(isToggleable() and hasText("Street view")).assertIsOn()
         compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode().let { handle ->
             compose.runOnUiThread { handle.config[SemanticsActions.CustomActions].single { it.label == "Close" }.action() }
         }

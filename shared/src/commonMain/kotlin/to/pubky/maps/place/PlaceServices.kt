@@ -63,6 +63,8 @@ class PlaceServices(
     /** Looks up a bookmarked or collected Overture place in downloaded regions by target URI. */
     val findOverturePlace: (suspend (uri: String) -> PlaceRef?)? = null,
     val health: to.pubky.maps.status.ServiceHealth? = null,
+    /** Shared European fuel-price lookup for map fuel pins and last-chosen grade tracking. */
+    val fuelPrices: to.pubky.maps.fuel.FuelPriceLookup? = null,
 )
 
 /** What "Open in" and "Look it up on" offer for a place or route, and how an entry is opened; none where map links are missing. */

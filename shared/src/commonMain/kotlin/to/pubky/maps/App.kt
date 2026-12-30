@@ -132,6 +132,7 @@ import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.ScreenTransitions
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.rememberPhoneHighContrast
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.update.UpdateController
 import to.pubky.maps.update.UpdateDialogHost
@@ -452,7 +453,7 @@ fun App(
 /**
  * The app's theme as the user's Settings > Theme ([settings], null until the file is read: the phone's
  * own theme then) picks it, reported to [onDarkChange] at the start and on each change, over the
- * theme's background.
+ * theme's background; in its higher-contrast colours while the phone asks for more contrast.
  */
 @Composable
 fun AppTheme(
@@ -464,7 +465,7 @@ fun AppTheme(
     val distanceUnit = (settings?.distance ?: DistanceChoice.Automatic).resolve(rememberPhoneDistanceUnit())
     val onDark by rememberUpdatedState(onDarkChange)
     LaunchedEffect(dark) { onDark(dark) }
-    PubkyMapsTheme(darkTheme = dark, distanceUnit = distanceUnit) {
+    PubkyMapsTheme(darkTheme = dark, distanceUnit = distanceUnit, highContrast = rememberPhoneHighContrast()) {
         // The window's own background is the phone's theme (values-night); it would show through
         // while one screen fades into the next.
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }

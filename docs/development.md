@@ -251,6 +251,10 @@ check them against a fake adb).
   the tap dismissed another app's "isn't responding" dialog and the page still did not open, the row
   or button is tapped again, as the tap may have fallen on the dialog. `scripts/ci/emulator-lib-check.py`
   checks this against a fake adb.
+- Map layers opens over half the screen, and `uiautomator` leaves out every row below the edge. A test that
+  switches a layer uses `layer_switch` (`scripts/ci/emulator-lib.sh`), one that only reads the panel
+  `open_layers` and `layer_row`: they raise the panel by one tap on its handle and scroll to the row. The
+  smoke test alone reads the panel at half, by Street view in its first row.
 
 ### Links (`scripts/ci/emulator-links.sh`)
 

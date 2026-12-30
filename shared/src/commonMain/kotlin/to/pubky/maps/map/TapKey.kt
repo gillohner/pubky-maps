@@ -10,6 +10,9 @@ internal const val TAP_KEY = "key"
 /** A feature's [TAP_KEY] property: the [key] of the item it is drawn for. */
 internal fun tapKeyProperty(key: String): Pair<String, JsonPrimitive> = TAP_KEY to JsonPrimitive(key)
 
+/** Extracts the [TAP_KEY] string from a tapped feature's [properties], or null when missing. */
+internal fun tapKeyOf(properties: JsonObject?): String? = (properties?.get(TAP_KEY) as? JsonPrimitive)?.contentOrNull
+
 /**
  * The item of [items] the features a tap hit (their [properties], in the order the map lists them) are drawn for: the
  * first whose [key] is a feature's [TAP_KEY]; null when none of [items] has any of them. A feature carries its item's key, not its
@@ -24,6 +27,5 @@ internal fun <T> tappedItem(
     key: (T) -> String,
 ): T? =
     properties.firstNotNullOfOrNull { feature ->
-        val tapped = (feature?.get(TAP_KEY) as? JsonPrimitive)?.contentOrNull
-        tapped?.let { items.firstOrNull { item -> key(item) == it } }
+        tapKeyOf(feature)?.let { items.firstOrNull { item -> key(item) == it } }
     }

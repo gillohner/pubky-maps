@@ -181,6 +181,71 @@ tap_to() {
     return 1
 }
 
+# Presses Back and waits up to $2 seconds until no node is labelled $1; Back is pressed again when another
+# app's "isn't responding" dialog was dismissed meanwhile, as the first may have gone to it.
+back_until_gone() {
+    local label=$1 deadline=$((SECONDS + $2)) dialogs dump
+    dialogs=$(anr_dialogs)
+    adb shell input keyevent KEYCODE_BACK
+    while ((SECONDS < deadline)); do
+        dump=$(dump_ui "wait") || exit 1
+        if ! centre_of "$dump" "$label" > /dev/null; then return 0; fi
+        if [ "$(anr_dialogs)" != "$dialogs" ]; then
+            dialogs=$(anr_dialogs)
+            adb shell input keyevent KEYCODE_BACK
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+# Opens Map layers and raises its panel ($1: what for). It opens over half the screen, where the dump
+# holds only the first row of "On the map": uiautomator leaves out what is below the edge. One tap on the
+# handle raises it to its full height; a second would lower it again.
+open_layers() {
+    local xy half
+    xy=$(wait_for "Map layers" 15) || fail "no Map layers button ($1)"
+    tap_to "$xy" "Map layers" "On the map" 10 > /dev/null || fail "the layers panel did not open ($1)"
+    xy=$(wait_for "Drag handle" 5) || fail "no handle on the layers panel ($1)"
+    half=${xy#* }
+    adb shell input tap $xy
+    for _ in 1 2 3; do
+        sleep 1
+        xy=$(wait_for "Drag handle" 5) || fail "the layers panel closed instead of rising ($1)"
+        if [ "${xy#* }" -lt "$half" ]; then return 0; fi
+    done
+    fail "the layers panel did not rise from half the screen ($1)"
+}
+
+# Puts the centre of the row labelled $1 in the open layers panel into $layer_xy, scrolling down to it
+# when it is below the edge or in the navigation bar; returns 1 when the panel has no such row. Not for
+# `$(...)`: it runs in the main shell.
+layer_row() {
+    local dump
+    for _ in 1 2 3 4; do
+        dump=$(dump_ui "layers") || exit 1
+        if layer_xy=$(centre_of "$dump" "$1") && [ "${layer_xy#* }" -lt 2270 ]; then return 0; fi
+        adb shell input swipe 540 1900 540 1300 600
+        sleep 1
+    done
+    return 1
+}
+
+# layer_switch NAME STATE: taps the layer's switch in Map layers, expects it at STATE, closes the panel.
+# Every script that switches a layer uses it. The handle tells that the panel closed: unlike a row, it is
+# in the dump wherever the panel is scrolled.
+layer_switch() {
+    local name="$1" want="$2" state dump
+    open_layers "$name"
+    layer_row "$name" || fail "the layers panel has no $name"
+    adb shell input tap $layer_xy  # not tap_to: a switch tapped twice would undo itself
+    sleep 1
+    dump=$(dump_ui "layer-${name// /-}-$want") || exit 1
+    state=$(checked_of "$dump" "$name") || true
+    [ "$state" = "$want" ] || fail "the switch did not turn $name to $want (it is ${state:-not found})"
+    back_until_gone "Drag handle" 15 || fail "Back did not close the layers panel ($name)"
+}
+
 # Fails when the app crashed or stopped responding ($1: the step); a Java crash names the process, a
 # native one (MapLibre) shows it in the tombstone header, an ANR is the system's "ANR in" line.
 check_no_crash() {

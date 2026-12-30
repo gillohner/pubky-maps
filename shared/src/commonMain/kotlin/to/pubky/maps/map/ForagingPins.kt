@@ -114,6 +114,7 @@ import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TAG_GLYPH
+import to.pubky.maps.ui.isAppHighContrast
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import kotlin.math.roundToInt
@@ -135,6 +136,9 @@ private val FindBadgeSize = DpSize(22.dp, 22.dp)
 
 const val FORAGING_PICKER_DOT_TAG = "foraging-picker-dot"
 internal const val FORAGING_MUTED_SPECIES_ALPHA = 0.82f
+
+/** The muted species' alpha in the higher-contrast colours: still muted, and its text at 7:1 there (ThemeContrastTest). */
+internal const val FORAGING_MUTED_SPECIES_ALPHA_HIGH_CONTRAST = 0.88f
 internal const val FORAGING_DISCLAIMER = "Forecast, not a guarantee. Never eat any wild mushroom unless you are certain of its identity."
 internal const val FORAGING_LOCAL_RULES = "Check local picking rules (closed days, daily limits, and protected areas)."
 internal const val FORAGING_CELL_BOUNDARY_NOTE =
@@ -1169,10 +1173,11 @@ internal fun ForagingForecastPanel(
                                 item.species.habitat
                             }
                         }
+                    val mutedAlpha = if (isAppHighContrast) FORAGING_MUTED_SPECIES_ALPHA_HIGH_CONTRAST else FORAGING_MUTED_SPECIES_ALPHA
                     val speciesAlpha =
                         when {
-                            activeForest != null && !item.species.matchesForest(activeForest.leafType) -> FORAGING_MUTED_SPECIES_ALPHA
-                            summary != null && !summary.matches(item.species) -> FORAGING_MUTED_SPECIES_ALPHA
+                            activeForest != null && !item.species.matchesForest(activeForest.leafType) -> mutedAlpha
+                            summary != null && !summary.matches(item.species) -> mutedAlpha
                             else -> 1f
                         }
                     Row(

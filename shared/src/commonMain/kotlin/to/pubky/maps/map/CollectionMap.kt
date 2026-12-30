@@ -1264,6 +1264,7 @@ private fun rememberPlaceListMapSlot(
     }
     return visible?.takeIf { !hasPlacePage }?.let { open ->
         PlacePageSlot(
+            shows = open.mapKey,
             full = sheetStop == SheetStop.Full,
             sheet = { frame ->
                 DisposableEffect(Unit) {

@@ -391,19 +391,6 @@ wait_for "Search" 10 > /dev/null || fail "back from the crowded category search 
 # its water-blue badges (#0288D1, or #027abc at 90 % as the red marks above) from the base map's own
 # tiles, and a badge's tap opens its place, named by its kind when it has no name. The layer is
 # turned off again for the steps after (the choice is kept in the settings).
-# layer_switch NAME STATE: taps the layer's switch in Map layers, expects it at STATE, closes the panel.
-layer_switch() {
-    local name="$1" want="$2" xy state dump
-    xy=$(wait_for "Map layers" 15) || fail "no Map layers button for $name"
-    xy=$(tap_to "$xy" "Map layers" "$name" 10) || fail "the layers panel did not open or has no $name"
-    adb shell input tap $xy  # not tap_to: a switch
-    sleep 1
-    dump=$(dump_ui "layer-${name// /-}-$want") || exit 1
-    state=$(checked_of "$dump" "$name") || true
-    [ "$state" = "$want" ] || fail "the switch did not turn $name to $want (it is ${state:-not found})"
-    adb shell input keyevent KEYCODE_BACK
-    wait_gone "$name" 5 || fail "Back did not close the layers panel"
-}
 xy=$(wait_for "Search" 10) || fail "no search bar for Outdoor essentials"
 tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
 sleep 1
@@ -611,16 +598,13 @@ foraging_spots() {
 }
 foraging_spots foraging-before > "$out/foraging-before.txt" || fail "png_spots could not read foraging-before.png"
 before=$(head -1 "$out/foraging-before.txt")
-xy=$(wait_for "Map layers" 15) || fail "no Map layers button for Foraging"
-tap_to "$xy" "Map layers" "On the map" 10 > /dev/null || fail "the layers panel did not open for Foraging"
-dump_layers=$(dump_ui "foraging-layers") || exit 1
-if centre_of "$dump_layers" "Foraging" > /dev/null; then
-    adb shell input keyevent KEYCODE_BACK
-    wait_gone "On the map" 5 || fail "Back did not close the layers panel"
+open_layers "Foraging"
+in_season=false
+if layer_row "Foraging"; then in_season=true; fi
+back_until_gone "Drag handle" 15 || fail "Back did not close the layers panel"
+if $in_season; then
     layer_switch "Foraging" true
 else
-    adb shell input keyevent KEYCODE_BACK
-    wait_gone "On the map" 5 || fail "Back did not close the layers panel"
     xy=$(wait_for "Search" 10) || fail "no search bar for Sydney Foraging"
     tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open for Sydney Foraging"
     sleep 1

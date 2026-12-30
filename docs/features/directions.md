@@ -177,11 +177,19 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     `Milan Area B: outside active hours (...)`); permit-based zones (`Brussels: pass needed, check`),
     zones without stated active hours (`Grand Paris: check hours`), zones without structured rules,
     hours/validity boundaries crossed during the drive, public or school holidays (`PH`/`SH`) that
-    could change the answer, or missing weight/emission class show a neutral `Check` line instead of
+    could change the answer, or missing weight (including motorhomes and vans without a saved weight
+    on weight-gated zones, where weight in **My vehicle** decides) or emission class show a neutral `Check` line instead of
     a ban. Tapping any zone line shows whether the route crosses or ends inside the zone, the rule,
     active hours, official link, source, check date and a road-sign disclaimer. Changing only fuel,
     emission class or stickers re-evaluates the route locally without asking the routing server
-    again. The app never says a route is allowed or clear of zones.
+    again. For two-point **Car** routes, when the primary route crosses a blocked zone and one of
+    the routing server's returned alternatives has neither blocked nor `Check` warnings (and does
+    not cross any of the primary route's blocked zones), the app picks the first completely
+    warning-free alternative (else the first remaining clear alternative) automatically (with no
+    extra routing request) and labels blocked (`Emission zone`) or warning-free (`Avoids zone`) pills
+    on the map; when no returned alternative
+    clears the zone (including destinations inside a zone or metro-spanning zones), the app warns
+    only. The app never says a route is allowed or clear of zones.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps
@@ -477,6 +485,21 @@ and formats warning distances in the active [Distance](settings-and-servers.md#m
   guidance"). The choice is kept for the next route.
 - A phone without a speech engine or an English voice shows no button.
 
+### Vibration
+
+Guidance also vibrates, with the voice on or off, so a turn is felt with the phone in a pocket or
+on a bike mount.
+
+- One short vibration at each turn itself: about 2 s before the point at the pace of the stretch,
+  at least 30 m by car, 15 m by bike, 10 m on foot. A straight step gives none, and a turn already
+  passed is not felt late.
+- One longer vibration at each stop of the route and on arrival. On a transit trip, one short
+  vibration as you should get off and one longer on arrival.
+- Each is felt once per route; off the route there is none.
+- The phone's own setting decides: guidance vibrates as notifications do, so Android's notification
+  vibration setting turns it off or down, a phone set to silent does not vibrate, and Battery Saver
+  may hold it back as it does for notifications. The app has no switch of its own.
+
 ## Code
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
@@ -496,6 +519,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
   `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`, `map/GuidancePosition.kt`,
   `map/GuidanceOverlay.kt`, `map/AlongRoutePins.kt`: guidance and along-route stop pins.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
+- `routing/GuidanceCues.kt`, `androidMain/.../routing/GuidanceCues.android.kt`: vibration.
 - `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route (and its stops as `<wpt>`) as a GPX file;
   `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/SharedFiles.kt` writes and shares it.
 - `routing/LastRoute.kt`, `androidMain/.../routing/AndroidLastRoute.kt`: persists the last route and

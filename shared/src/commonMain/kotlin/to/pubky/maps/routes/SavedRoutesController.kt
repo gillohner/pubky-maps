@@ -26,6 +26,7 @@ import to.pubky.maps.account.AccountState
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.tracks.GPX_MIME_TYPE
+import to.pubky.maps.tracks.GpxWriter
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.gpxFileName
@@ -487,7 +488,11 @@ class SavedRoutesController(
                     } else {
                         loaded.phoneGpx?.let { raw ->
                             withContext(processing) {
-                                val gpxText = trimGpxForShare(raw, loaded.route.name, trimEnds) ?: return@withContext null
+                                val copyright =
+                                    if (loaded.route.kind == SavedRouteKind.Planned) GpxWriter.OpenStreetMap else null
+                                val gpxText =
+                                    trimGpxForShare(raw, loaded.route.name, trimEnds, copyright = copyright)
+                                        ?: return@withContext null
                                 SharedFile(gpxFileName(loaded.route.name), GPX_MIME_TYPE, gpxText)
                             }
                         }

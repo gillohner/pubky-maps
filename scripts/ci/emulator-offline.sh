@@ -416,21 +416,6 @@ check_alive "the area in Offline mode"
 # Bitcoin in Offline mode: the area's kept details hold payment:lightning on the bakery, so turning
 # Bitcoin on draws its amber dot from zoom 14 without a connection or BTC Map's list and tapping it shows Accepts Lightning.
 # Rest inside the custom area's bounds (so Offline mode keeps its style) at a zoom from 14 that keeps the bakery in view.
-back_until_gone() {
-    local label=$1 deadline=$((SECONDS + $2)) dialogs dump
-    dialogs=$(anr_dialogs)
-    adb shell input keyevent KEYCODE_BACK
-    while ((SECONDS < deadline)); do
-        dump=$(dump_ui "wait") || exit 1
-        if ! centre_of "$dump" "$label" > /dev/null; then return 0; fi
-        if [ "$(anr_dialogs)" != "$dialogs" ]; then
-            dialogs=$(anr_dialogs)
-            adb shell input keyevent KEYCODE_BACK
-        fi
-        sleep 2
-    done
-    return 1
-}
 open_at "47.3785,8.5405?z=14.8"
 wait_for "You" 30 > /dev/null || fail "the map screen did not appear over the bakery in Offline mode"
 wait_for "Directions" 15 > /dev/null || fail "the geo link did not open its place sheet"
@@ -481,18 +466,7 @@ expect_water offline-bitcoin-before "$water"
 amber_spots() { python3 -I "$here/png_spots.py" "$out/$1.png" 0.03 0.11 0.97 0.78 '#c36b05,#d97706' 80; }
 amber_spots offline-bitcoin-before > "$out/offline-bitcoin-before.txt" || fail "png_spots could not read offline-bitcoin-before.png"
 before_btc=$(head -1 "$out/offline-bitcoin-before.txt")
-bitcoin_switch() {
-    local xy dump state
-    xy=$(wait_for "Map layers" 15) || fail "no Map layers button for offline bitcoin"
-    xy=$(tap_to "$xy" "Map layers" "Bitcoin" 10) || fail "the layers panel did not open or has no Bitcoin"
-    adb shell input tap $xy  # not tap_to: a switch tapped twice would undo itself
-    sleep 1
-    dump=$(dump_ui "offline-bitcoin-$1") || exit 1
-    state=$(checked_of "$dump" "Bitcoin") || true
-    [ "$state" = "$1" ] || fail "the switch did not turn Bitcoin to $1 in Offline mode (it is ${state:-not found})"
-    back_until_gone "Bitcoin" 15 || fail "Back did not close the layers panel"
-}
-bitcoin_switch true
+layer_switch "Bitcoin" true
 for take in 1 2 3 4 5; do
     sleep 2
     screenshot offline-bitcoin
@@ -527,7 +501,7 @@ screenshot offline-bitcoin-card
 check_alive "offline bitcoin"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search offline" 10 > /dev/null || fail "back from the offline bitcoin place did not return to the map"
-bitcoin_switch false
+layer_switch "Bitcoin" false
 
 open_offline_maps
 wait_ready offline-final 20 || fail "the offline map is not Ready on the list"

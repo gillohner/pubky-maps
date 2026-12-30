@@ -72,6 +72,37 @@ greys:
 - unnamed points from 17 with a smaller icon;
 - street furniture (benches, waste baskets, fire hydrants, surveillance cameras) from 18.
 
+## Fuel prices on the map
+
+From zoom 15 (`Double.reaches(15)`), when the map rests in a country with station-level official
+fuel price feeds (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, up to 60 nearest stations in view),
+stations holding a fresh price draw a pump-icon price pill (`€1.679` or `13.49 kr`, scaled up to
+`1.3x` font scale) over the map, while tapping a pill opens the station's page.
+
+- The shown grade comes from **Settings → My vehicle**, else the fuel grade last picked in Search or
+  along-route search (saved on the phone off the main thread), else `Diesel`, `Petrol 95` or `E10`.
+  When an EV plug is set in **My vehicle** without a fuel type, or when the chosen vehicle fuel is
+  absent from the stations in view, no ambient price pills draw.
+- The cheapest fresh station in view (compared across currencies) uses the app's primary colour and
+  wins label collisions first; stations with older prices, country-wide legal maximums only (`lu`,
+  `be`), or outside supported countries show no pill and no missing-price notice.
+- Pills hide while search result pins, along-route results, a collection/bookmarks map, or an area
+  picker are active, and an open station's red pin suppresses its own nearby pill while keeping the
+  in-view cheapest highlight accurate.
+- **Map data** credits each shown feed while pills are on the map; in Offline mode or without a
+  connection, only cached country files on the phone are read.
+- Nothing is asked for while the map shows typed coordinates, a dropped pin or an opened `geo:`
+  point you have not moved from yet, as for the other layers; Luxembourg and Belgium (legal
+  maximums only) are never asked for by the map, nor anything when **My vehicle** is electric.
+- A country file that is loading keeps loading when you pan on, and every view shares it; with
+  Offline mode on or no connection, a search or a station's page shows the phone's copy at once
+  instead of waiting for it. A missing file, a bad checksum or a file that cannot be read is not
+  asked for again for 5 minutes. After no answer or a server error the server backs off (from
+  30 seconds, longer after more failures) and is asked again after that, or as soon as the
+  connection returns; after a `429` it waits for its `Retry-After` (60 seconds without one, at
+  most 10 minutes), connection or not. Moving the map never sends a request per move. A fuel search or a
+  station's page meanwhile shows the station without prices, as when the feed cannot be reached.
+
 ## Pubky places on the map
 
 The map shows the places people referenced on Pubky: places someone tagged, posted about or put in
@@ -208,7 +239,7 @@ A control riding on a rising sheet takes no tap from under half its opacity and 
 
 ### Motion
 
-The search bar slides with `Motion.spatial()`, and a changed icon (My location starting to follow) cross-fades and grows from 80 %. The Layers and Map data panels are sheets of one height (`ui/MapSheet.kt`): they rise from the bottom edge with the sheet spring while their 32 % shade fades in with them, at most 640 dp wide and centred. A drag down, a tap on the shade, Back or TalkBack's Close on their handle slides them out; they have no Close button.
+The search bar slides with `Motion.spatial()`, and a changed icon (My location starting to follow) cross-fades and grows from 80 %. The Layers and Map data panels are sheets at the bottom (`ui/MapSheet.kt`): they rise from the bottom edge with the sheet spring, at most 640 dp wide and centred. Map data is one height, and its 32 % shade fades in with it. Layers has no shade and stops at half the screen (lower when its content is shorter); a drag up, a tap on its handle or TalkBack's Expand raises it to its content's height. A drag down, Back or TalkBack's Close on their handle slides them out (a tap on Map data's shade too); they have no Close button.
 
 Every move the app makes with the camera has its animation (`map/CameraMoves.kt`):
 
@@ -232,8 +263,14 @@ end state on their first frame.
 The **Layers** button sits above My location on the map, riding on a peeking or half sheet on a
 phone and beside a wide screen's panel; it leaves only under a full-height sheet, a full-screen
 page, guidance or the area picker. It opens **Map layers**, a
-sheet of one height at the bottom (a panel at most 640 wide on a wide screen), as Google Maps' Layers
-sheet:
+sheet over the bottom half of the map with no shade (a panel at most 640 wide on a wide screen): the
+map above shows at once what a switch does and moves under your finger while the panel is open. Drag
+it up or scroll for the rest. In a short window (split screen, a large font) it never stops lower
+than its handle and title. Whatever opens while it is up closes it, so two sheets never stack: a
+place, another place, Directions or a departure's run opened or closed (a pin, a line or a button
+tapped above it), a link's place once it is read,
+the search, the offline sheet, Map data, the list of missing parts, a foraging forecast or a place's
+post composer:
 
 1. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
    **Terrain** shades the hills over the base map's fills, buildings, roads and bridges, under
@@ -285,7 +322,9 @@ sheet:
    off until you turn them on.
 3. **Highlight places**: **Bitcoin** (places that take bitcoin), **Vegan**, **Wheelchair access**,
    **Outdoor essentials** (drinking water, toilets, shelters and picnic sites), and **Motorhomes**
-   (caravan sites, campsites, dump stations and water points), off until you turn them on. Until the
+   (caravan sites, campsites, dump stations and water points), off until you turn them on.
+   **Emission zones** appears here when Settings → **My vehicle** sets an **Emission class** or an electric or hydrogen fuel (or
+   while it is switched on). Until the
    Nature theme exists, **Foraging** (mushroom fruiting forecast) also appears here when foraging
    is in season at the map's hemisphere (March–November in the Northern Hemisphere, September–May in
    the Southern Hemisphere) or while it is switched on. Offline mode is in Settings → Offline maps
@@ -305,6 +344,7 @@ sheet:
 | Wheelchair access | Green, yellow and red dots from zoom 14, badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
 | Motorhomes | Small slate-teal, pine and brown dots from zoom 11, badges from zoom 14 ([below](#motorhomes)) | Place details and map layers: Overpass online, and your regions and areas offline |
+| Emission zones | Bundled low emission and urban-toll polygons from zoom 9 under transit, cycling, hiking and street-view overlays, coloured red (blocked), amber (check/sticker/hours/toll/unset motorhome or van weight) or green (allowed) for your vehicle, refreshing on clock ticks and app resume; tap a zone for rules, hours, official link and **My vehicle** | Bundled offline boundaries (`routing/lez.tsv.gz`: UBA, BNZFE, NDW, OpenStreetMap) |
 | Foraging (in season) | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
 
 - The choice is kept in the settings, and the map opens with it the next time (an older saved
@@ -692,7 +732,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `net/Connection.kt`: whether the phone has a connection.
 - `map/LastMapView.kt`: the stored view.
 - `map/MapPoiDensity.kt`, `map/PoiDensity.kt`: point-of-interest zooms per style.
-- `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/MapPlacesPins.kt`, `map/ClusterPinPainter.kt`, `map/StyleIcons.kt`: Pubky places, highlights, single-pin kind badges, and bitmap cluster badges.
+- `map/MapPlacesLayer.kt`, `map/MapPubkyPois.kt`, `map/MapPlacesPins.kt`, `map/MapFuelPins.kt`, `map/ClusterPinPainter.kt`, `map/StyleIcons.kt`: Pubky places, highlights, single-pin kind badges, ambient zoom-15+ fuel price pills, and bitmap cluster badges.
 - `map/MapTap.kt`: which place a tap opens.
 - `map/MapLayers.kt`, `map/MapLayerStatus.kt`, `map/StyleFallback.kt`, `map/MapRetry.kt`: layers panel, per-layer active status and map notice messages, style list fallback,
   the list tried again by itself.

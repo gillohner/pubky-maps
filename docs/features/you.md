@@ -77,9 +77,10 @@ Sections appear in this order:
    stored climb, including GPX tracks without timestamps kept privately;
    when Settings → Experimental → **Typed posts (experimental)** is on, badges show **Private**,
    **Not sent yet**, or **On this phone**); tapping opens the route on the map. **All routes** (or
-   **See all `N` routes** past 3) opens **Routes** to open, rename, share as GPX (asking first and
-   checking **Cut first and last 200 m** by default for every route with a trimmable line) or delete
-   with **Undo**. When **Typed posts
+   **See all `N` routes** past 3) opens **Routes** to open, rename, share as GPX (asking first,
+   checking **Cut first and last 200 m** by default for every route with a trimmable line, and
+   keeping OpenStreetMap's copyright on planned routes, and on a track the copyright its own file has) or
+   delete with **Undo**. When **Typed posts
    (experimental)** is switched on and your sign-in grants `/priv/maps/v1/posts/`, newly saved
    planned routes and tracks with a line save privately on your homeserver through the outbox and
    cache in `no_backup/private-routes.json`, rebuilding GPX from the `route` post on open, share

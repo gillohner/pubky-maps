@@ -196,6 +196,12 @@ object MapColors {
     val MotorhomeService = Color(0xFF5D4037)
     val MotorhomesLayer = MotorhomeSite
 
+    /** Low emission and urban-toll zones on the optional map layer: indigo tile, red/amber/green zones. */
+    val EmissionZonesLayer = Color(0xFF283593)
+    val EmissionZoneBlocked = WheelchairNo
+    val EmissionZoneCheck = WheelchairLimited
+    val EmissionZoneAllowed = WheelchairYes
+
     /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
      * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for

@@ -178,6 +178,19 @@ enum class MapDetail(
     ),
 
     /**
+     * Low emission and urban-toll zones from bundled boundaries, coloured for the user's vehicle.
+     * Shown in the Layers panel only when Settings → My vehicle sets an emission class.
+     */
+    EmissionZones(
+        "emission_zones",
+        "Emission zones",
+        onByDefault = false,
+        service = null,
+        needsConnection = false,
+        section = MapDetailSection.HighlightPlaces,
+    ),
+
+    /**
      * Mushroom and foraging fruiting forecast from the last 14 days of rain and temperature
      * (Open-Meteo, per 0.1° grid cell) and species season. Shown in the panel only in season until
      * the Nature theme exists.

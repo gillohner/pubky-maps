@@ -95,7 +95,11 @@ import to.pubky.maps.account.ProfileAvatar
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.routing.EmissionZoneDetailDialog
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.LocalRouteOptions
+import to.pubky.maps.routing.MapEmissionZoneDetail
+import to.pubky.maps.routing.RouteEmissionZoneWarning
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SEARCH_HINT
 import to.pubky.maps.search.SEARCH_OFFLINE_HINT
@@ -128,6 +132,7 @@ import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.TransitionScopes
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberAssistiveService
+import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.sharedBoundsOf
 import to.pubky.maps.ui.sidePanelWidth
 
@@ -169,7 +174,9 @@ data class MapControlsUi(
  * gives it: the room under the search bar, the controls riding on it, the snackbars), [panel] beside
  * the map on a wide screen. [full] is true while the phone sheet takes the whole screen. With [bar]
  * (the route panel of the place's directions) that takes the search bar's place while the page shows,
- * and the sheet's and the panel's room starts under it.
+ * and the sheet's and the panel's room starts under it. [shows] says what the slot shows (a place, its
+ * directions, a departure's run, a transit line, a track), compared by value: a new one closes an open
+ * Layers panel, as a sheet newly opening does; null where a test does not tell.
  */
 class PlacePageSlot(
     val full: Boolean,
@@ -178,6 +185,7 @@ class PlacePageSlot(
     val bar: (@Composable (modifier: Modifier) -> Unit)? = null,
     val composerOpen: Boolean = false,
     val composer: (@Composable (snackbars: @Composable () -> Unit) -> Unit)? = null,
+    val shows: Any? = null,
 )
 
 /** What the map screen shows of search: plain state, so screenshots need no network. */
@@ -298,6 +306,9 @@ fun MapScreen(
     foragingNow: kotlin.time.Instant? = null,
     foragingCredits: List<AttributionLink> = emptyList(),
     onCloseForagingCell: () -> Unit = {},
+    /** Selected emission zone tapped on the map when the optional Emission zones layer is active. */
+    emissionZone: MapEmissionZoneDetail? = null,
+    onCloseEmissionZone: () -> Unit = {},
     /** A small passive note shown above the credits chip (e.g. "No sharper imagery here" past zoom 14 on Sentinel-2). */
     imageryNote: String? = null,
     /** Status notice for the detail layer switched on last while it draws nothing. */
@@ -497,6 +508,14 @@ fun MapScreen(
         val closePanels = searchPage || startSearch != null
         val composerShown = placePage?.composer != null && placePage.composerOpen && !pickingMode && guidance == null && !closePanels
         val foragingOpen = foragingCell != null || foragingForest != null || foragingFind != null
+        // Layers has no shade: the credits and missing-parts chips, a foraging badge and a wide place
+        // panel's composer stay in reach under it. Whatever of them opens closes Layers, so two sheets
+        // never stack and Back closes the one on top.
+        val sheetOverLayers = mapDataOpen || missingOpen || foragingOpen || composerShown
+        LaunchedEffect(sheetOverLayers) { if (sheetOverLayers) layersOpen = false }
+        // What the place page, transit line, collection or track shows: another one opening (a pin, a
+        // line or Directions tapped beside the unshaded panel) closes Layers, though the kind of part stays.
+        val pageShows = page?.shows
         val phoneSheet =
             when {
                 sheetShown -> MapPart.Results
@@ -557,10 +576,11 @@ fun MapScreen(
                     exit = fadeOut(Motion.effectsFast()),
                 ) {
                     // A phone sheet newly opening (turning to portrait beside a panel, a link opening a
-                    // place), a full-screen search page or end search closes an already-open Layers or
-                    // offline panel. Tapping Layers while a peeking or half sheet is already open opens
-                    // the panel over the sheet.
-                    LaunchedEffect(phoneSheet) {
+                    // place) or showing something else (another place, a link's place once read, Directions
+                    // or a run opened or closed), a full-screen search page or end search closes an
+                    // already-open Layers or offline panel. Tapping Layers while a peeking or half sheet is
+                    // already open opens the panel over the sheet.
+                    LaunchedEffect(phoneSheet, pageShows) {
                         if (phoneSheet != MapPart.None) {
                             layersOpen = false
                             offlineOpen = false
@@ -589,6 +609,21 @@ fun MapScreen(
                             Modifier.graphicsLayer { alpha = underSearchAlpha }
                         }
                     val searchPanel = search != null && wide && (mode == SearchMode.Editing || mode == SearchMode.Results)
+                    // On a wide screen a place or the search newly opening in the side panel (a pin or the
+                    // search bar tapped beside the unshaded Layers panel) closes Layers too, as a phone's sheet does.
+                    val widePanel =
+                        when {
+                            !wide -> MapPart.None
+                            page != null -> MapPart.Page
+                            searchPanel -> MapPart.Results
+                            else -> MapPart.None
+                        }
+                    LaunchedEffect(widePanel, pageShows) {
+                        if (widePanel != MapPart.None) {
+                            layersOpen = false
+                            offlineOpen = false
+                        }
+                    }
                     // What each part showed while it was the one on screen: it fades out with that, not with
                     // the state search or the place went on to (a closed search is an empty one).
                     val kept = remember { KeptParts() }
@@ -599,8 +634,9 @@ fun MapScreen(
                     }
                     if (page != null) kept.page = page
                     kept.sheets.see(phoneSheet)
-                    // Under an open Layers, offline or composer sheet nothing behind its shade (including any phone
-                    // sheet) is in TalkBack's reach.
+                    // Under an open Layers, offline or composer sheet nothing behind it (including any phone sheet)
+                    // is in TalkBack's reach. Layers has no shade, so a finger still moves the map; TalkBack has
+                    // the panel to itself until Back or the handle's Close.
                     Box(
                         Modifier.fillMaxSize().then(
                             if (layersShown || offlineShown ||
@@ -684,7 +720,13 @@ fun MapScreen(
                                                                     if (regions !=
                                                                         null
                                                                     ) {
-                                                                        ({ offlineOpen = true })
+                                                                        (
+                                                                            {
+                                                                                // One sheet at the bottom: Layers has no shade to keep this icon from a finger.
+                                                                                layersOpen = false
+                                                                                offlineOpen = true
+                                                                            }
+                                                                        )
                                                                     } else {
                                                                         controls.onOfflineIcon
                                                                     },
@@ -971,8 +1013,8 @@ fun MapScreen(
                             snackbars = { if (snackbarOwner == SnackbarOwner.StartSearch) PanelSnackbars(snackbarHostState) },
                         )
                     }
-                    // Over everything else, as a modal sheet; opened from the Layers button (on the map, over a
-                    // peeking or half sheet, or beside a wide screen's panel).
+                    // Over everything else: the offline sheet over a shade, Layers without one (both opened over
+                    // the map, a peeking or half sheet, or beside a wide screen's panel).
                     if (regions != null) {
                         if (offlineShown) SystemBack { offlineOpen = false }
                         OfflinePanel(
@@ -1060,6 +1102,30 @@ fun MapScreen(
             credits = foragingCredits,
             snackbars = { if (snackbarOwner == SnackbarOwner.Foraging) PanelSnackbars(snackbarHostState) },
         )
+        if (emissionZone != null) {
+            val openLink = rememberSafeLinkOpener()
+            val routeOptions = LocalRouteOptions.current
+            SystemBack { onCloseEmissionZone() }
+            EmissionZoneDetailDialog(
+                warning =
+                    RouteEmissionZoneWarning(
+                        severity = emissionZone.detail.severity,
+                        line = emissionZone.zone.name,
+                        details = listOf(emissionZone.detail),
+                        needsEmissionClassAction = emissionZone.detail.needsEmissionClassAction,
+                    ),
+                onOpenUrl = openLink,
+                onOpenMyVehicle =
+                    routeOptions?.onOpenMyVehicle?.let { open ->
+                        {
+                            onCloseEmissionZone()
+                            open()
+                        }
+                    },
+                onDismiss = onCloseEmissionZone,
+                showCrossing = false,
+            )
+        }
     }
 }
 

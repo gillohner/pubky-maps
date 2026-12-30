@@ -715,4 +715,38 @@ class TrackFilesTest {
             runCurrent()
             assertEquals(file, restartedShared.single())
         }
+
+    @Test
+    fun openedPlannedRouteSharedCutFromTheMapKeepsOpenStreetMapCreditAndAFileWithoutOneGetsNone() =
+        runTest(StandardTestDispatcher()) {
+            val line = listOf(GeoPoint(47.3700, 8.5400), GeoPoint(47.3745, 8.5400), GeoPoint(47.3790, 8.5400))
+            // Routes opens a planned route kept on the phone with the GPX it was kept as.
+            val planned = GpxWriter.track("Kunsthaus by bike", line, GpxWriter.OpenStreetMap)
+            val files = files(FakeKept()) { TrackFile.Unreadable }
+            files.openText(name = "Kunsthaus by bike", text = planned, preferName = true)
+            runCurrent()
+            assertEquals(
+                GpxWriter.OpenStreetMap,
+                files.state.value
+                    ?.track
+                    ?.copyright,
+            )
+            val shared = mutableListOf<SharedFile>()
+            files.share(trimEnds = true) { shared += it }
+            runCurrent()
+            val cut = shared.single().text
+            assertEquals(GpxWriter.OpenStreetMap, Gpx.read(cut)?.copyright)
+            assertTrue("<copyright author=\"OpenStreetMap contributors\">" in cut)
+            assertTrue(Gpx.read(cut)!!.length < Gpx.read(planned)!!.length - 300.0)
+
+            // A file without a credit, as a recorded track's, gets none in its cut copy.
+            val recorded = GpxWriter.track("Morning walk", line)
+            val walk = files(FakeKept()) { TrackFile.Unreadable }
+            walk.openText(name = "Morning walk", text = recorded)
+            runCurrent()
+            val walkShared = mutableListOf<SharedFile>()
+            walk.share(trimEnds = true) { walkShared += it }
+            runCurrent()
+            assertFalse("<copyright" in walkShared.single().text)
+        }
 }

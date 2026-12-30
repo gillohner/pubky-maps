@@ -107,12 +107,14 @@ class MapLayerKindsTest {
                 MapDetail.Wheelchair,
                 MapDetail.Outdoor,
                 MapDetail.Motorhomes,
+                MapDetail.EmissionZones,
             ),
             offline.shownDetails,
         )
         assertTrue(offline.available(MapDetail.Transit))
         assertTrue(offline.available(MapDetail.Vegan))
         assertTrue(offline.available(MapDetail.Motorhomes))
+        assertTrue(offline.available(MapDetail.EmissionZones))
         assertFalse(offline.available(MapDetail.Hiking))
         assertFalse(offline.available(MapDetail.Foraging))
         assertTrue(offline.available(MapType.Default))
@@ -173,7 +175,7 @@ class MapLayerKindsTest {
         // Each layer that needs a server names its list; Transit, Bitcoin and Wheelchair access name theirs but draw from the phone too.
         for (type in MapType.entries) assertEquals(type != MapType.Default, type.service != null)
         for (detail in MapDetail.entries - MapDetail.Transit - MapDetail.Bitcoin - MapDetail.Wheelchair - MapDetail.Vegan -
-            MapDetail.Motorhomes) {
+            MapDetail.Motorhomes - MapDetail.EmissionZones) {
             assertEquals(detail.needsConnection, detail.service != null, "$detail")
         }
         assertEquals(Service.Transit, MapDetail.Transit.service)
@@ -210,6 +212,7 @@ class MapLayerKindsTest {
                 MapDetail.Wheelchair,
                 MapDetail.Outdoor,
                 MapDetail.Motorhomes,
+                MapDetail.EmissionZones,
                 MapDetail.Foraging,
             ),
             MapDetail.entries.filter { it.section == MapDetailSection.HighlightPlaces },

@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.map.ClusterLayerKind
 import to.pubky.maps.map.FORAGING_MUTED_SPECIES_ALPHA
+import to.pubky.maps.map.FORAGING_MUTED_SPECIES_ALPHA_HIGH_CONTRAST
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -28,6 +29,13 @@ class ThemeContrastTest {
         listOf(
             Theme("light", LightColors, SuccessLight, dark = false),
             Theme("dark", DarkColors, SuccessDark, dark = true),
+        )
+
+    /** The sets for a phone that asks for more contrast: text at 7:1 (AAA). */
+    private val highContrastThemes =
+        listOf(
+            Theme("high-contrast light", HighContrastLightColors, SuccessHighContrastLight, dark = false),
+            Theme("high-contrast dark", HighContrastDarkColors, SuccessHighContrastDark, dark = true),
         )
 
     private fun composite(
@@ -97,6 +105,31 @@ class ThemeContrastTest {
             val low = theme.textPairs().filter { (_, text, fill) -> contrast(text, fill) < 4.5 }
             assertTrue(low.isEmpty(), "${theme.name}: under 4.5:1: " + low.joinToString { "${it.first} ${contrast(it.second, it.third)}" })
         }
+    }
+
+    @Test
+    fun everyTextPairMeetsAaaWhenThePhoneAsksForMoreContrast() {
+        for (theme in highContrastThemes) {
+            val low = theme.textPairs().filter { (_, text, fill) -> contrast(text, fill) < 7.0 }
+            assertTrue(low.isEmpty(), "${theme.name}: under 7:1: " + low.joinToString { "${it.first} ${contrast(it.second, it.third)}" })
+            for ((surface, fill) in theme.scheme.surfaces()) {
+                val ratio = contrast(theme.scheme.outline, fill)
+                assertTrue(ratio >= 4.5, "${theme.name}: outline on $surface is $ratio")
+                // Hairlines, the dark edge and skeleton bars stay visible, and stronger than in the standard set.
+                assertTrue(contrast(theme.scheme.outlineVariant, fill) >= 2.0, "${theme.name}: outlineVariant on $surface")
+            }
+        }
+        // The same surfaces as the standard sets: only text, links and lines change.
+        assertEquals(LightColors.surfaces(), HighContrastLightColors.surfaces())
+        assertEquals(DarkColors.surfaces(), HighContrastDarkColors.surfaces())
+    }
+
+    @Test
+    fun theSchemeFollowsThemeAndThePhonesContrast() {
+        assertEquals(LightColors, appColorScheme(dark = false, highContrast = false))
+        assertEquals(DarkColors, appColorScheme(dark = true, highContrast = false))
+        assertEquals(HighContrastLightColors, appColorScheme(dark = false, highContrast = true))
+        assertEquals(HighContrastDarkColors, appColorScheme(dark = true, highContrast = true))
     }
 
     @Test
@@ -173,17 +206,22 @@ class ThemeContrastTest {
     }
 
     @Test
-    fun foragingMutedSpeciesTextMeetsAaInBothThemes() {
-        for (theme in themes) {
+    fun foragingMutedSpeciesTextMeetsAaInBothThemesAndAaaInHighContrast() {
+        val sets =
+            themes.map { Triple(it, FORAGING_MUTED_SPECIES_ALPHA, 4.5) } +
+                highContrastThemes.map { Triple(it, FORAGING_MUTED_SPECIES_ALPHA_HIGH_CONTRAST, 7.0) }
+        for ((theme, alpha, needed) in sets) {
             val sheet = mapSurfaceStyle(theme.scheme, theme.dark).sheet
             val surfaces = mapOf("sheet" to sheet) + theme.scheme.surfaces()
             for ((name, bg) in surfaces) {
                 for ((role, fg) in listOf("onSurface" to theme.scheme.onSurface, "onSurfaceVariant" to theme.scheme.onSurfaceVariant)) {
-                    val ratio = contrast(composite(fg, FORAGING_MUTED_SPECIES_ALPHA, bg), bg)
-                    assertTrue(ratio >= 4.5, "${theme.name}: muted $role on $name is $ratio, needs >= 4.5:1")
+                    val ratio = contrast(composite(fg, alpha, bg), bg)
+                    assertTrue(ratio >= needed, "${theme.name}: muted $role on $name is $ratio, needs >= $needed:1")
                 }
             }
         }
+        // Still muted in the higher-contrast colours.
+        assertTrue(FORAGING_MUTED_SPECIES_ALPHA_HIGH_CONTRAST < 1f)
     }
 
     @Test

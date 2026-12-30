@@ -97,7 +97,7 @@ val PanelSheetMaxWidth = 640.dp
 /** A list's share of the lowest stop until its first row is measured: a row of two lines at the normal font. */
 private val ListRowFallback = 72.dp
 
-/** The scrim under a sheet of one height (Layers, Map data). */
+/** The scrim under a sheet of one height (Map data, the list of missing parts). */
 private const val SCRIM_ALPHA = 0.32f
 
 /** Which stops a sheet has above its lowest. */
@@ -110,6 +110,13 @@ enum class SheetHeights {
 
     /** The lowest, half the screen, and as high as the page goes (a place). */
     Three,
+
+    /**
+     * Half the screen, or its content's height if shorter, and as high as its content goes above that
+     * (Layers): the map above stays in sight and in reach while the sheet is open, and the rest of the
+     * content shows by a drag up or a scroll.
+     */
+    HalfAndFull,
 }
 
 /** What TalkBack's actions on a sheet's handle are called. */
@@ -232,6 +239,12 @@ fun MapSheet(
                     (whole + imeExtraPx).coerceAtMost(maxSheet)
                 }
 
+                // Never under the handle and the title: half a short window (split screen, a large font)
+                // could be less, and the title would be cut at the bottom edge.
+                heights == SheetHeights.HalfAndFull -> {
+                    (whole + imeExtraPx).coerceAtMost(maxSheet * 0.5f).coerceAtLeast((handlePx + headerPx).coerceAtMost(maxSheet))
+                }
+
                 // Until the list's first row is measured, the handle and a row at the normal font size.
                 listBody -> {
                     val row = if (lowestBody > 0) lowestBody.toFloat() else with(density) { ListRowFallback.toPx() }
@@ -244,13 +257,14 @@ fun MapSheet(
             }
         val halfWanted =
             when (heights) {
-                SheetHeights.One -> null
+                SheetHeights.One, SheetHeights.HalfAndFull -> null
                 SheetHeights.LowestAndHalf -> (maxSheet * 0.5f).coerceAtMost(whole)
                 SheetHeights.Three -> maxSheet * 0.5f
             }
         val fullWanted =
             when {
                 heights == SheetHeights.One -> null
+                heights == SheetHeights.HalfAndFull -> (whole + imeExtraPx).coerceAtMost(maxSheet)
                 heights == SheetHeights.LowestAndHalf -> if (whole > maxSheet * 0.5f) (whole + imeExtraPx).coerceAtMost(maxSheet) else null
                 lengthUnknown || listBody || (body != null && bodyPx == 0) -> maxSheet
                 else -> (whole + imeExtraPx).coerceAtMost(maxSheet)
@@ -486,9 +500,11 @@ fun MapSheet(
         }
         val scrimShown = scrim && onClosed != null
         // A page under its header, on a sheet with a stop above its lowest (not a sheet of one stop, whose
-        // page shows whole there, nor a list, which is what the lowest stop shows): at the lowest stop it
-        // lies in the room kept for the navigation bar.
-        val pageUnderHeader = body != null && bodyColumn && heights != SheetHeights.One && stops.stops.size > 1
+        // page shows whole there, nor a list, which is what the lowest stop shows, nor a sheet whose lowest
+        // stop shows half the screen of its page): at the lowest stop it lies in the room kept for the
+        // navigation bar.
+        val pageUnderHeader =
+            body != null && bodyColumn && (heights == SheetHeights.LowestAndHalf || heights == SheetHeights.Three) && stops.stops.size > 1
         // Under a header that stays in place the page fades; one whose header scrolls with it is cut off
         // at the header's end instead, as the header is in the same column and must stay.
         val pageFades = pageUnderHeader && !headerScrolls

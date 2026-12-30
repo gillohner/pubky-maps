@@ -57,6 +57,7 @@ class AppIconsTest {
             AppIcons.Group,
             AppIcons.Warning,
             AppIcons.Tune,
+            AppIcons.Shield,
         )
 
     @Test

@@ -20,9 +20,12 @@ import to.pubky.maps.ui.PubkyMapsTheme
  * place sheet of write-inline-tag-smallphone-dark once stayed hidden, its opening effect never run).
  */
 @Composable
-fun ScreenshotTheme(content: @Composable () -> Unit) {
+fun ScreenshotTheme(
+    highContrast: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     // In the composition, before any effect of the capture is dispatched; once per capture. It remembers
     // revive's result, so the remembered value is not Unit (lint checks test sources).
     remember { ComposeDispatcherRevival.revive() }
-    CompositionLocalProvider(LocalCursorBlinkEnabled provides false) { PubkyMapsTheme { content() } }
+    CompositionLocalProvider(LocalCursorBlinkEnabled provides false) { PubkyMapsTheme(highContrast = highContrast) { content() } }
 }

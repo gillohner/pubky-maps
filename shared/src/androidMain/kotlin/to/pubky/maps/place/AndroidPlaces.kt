@@ -371,5 +371,6 @@ fun androidPlaceServices(
             },
         findOverturePlace = findOverturePlace,
         health = health,
+        fuelPrices = fuelPrices,
     )
 }

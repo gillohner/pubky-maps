@@ -1,6 +1,6 @@
 # Low emission zones and tolls by vehicle
 
-Status: Slice A and route/vehicle LEZ checks built (2026-12-29); optional LEZ map layer and detour spike remain design/research — not built yet.
+Status: Built (`Slices A–C`, optional **Emission zones** map layer, and Valhalla `alternates` detour check); see [Directions](../features/directions.md) and [Map](../features/map.md).
 
 Today [Settings → My vehicle](../features/settings-and-servers.md) lets drivers pick Car, Motorhome or Van, enter height, width, length and weight, pick a fuel or EV plug, and toggle **Avoid tolls**, **Avoid ferries** and **Avoid motorways**. Car routes send `costing_options.auto` (`height`, `width`, `length`, `weight`, `use_tolls`, `use_ferry`, `use_highways`) to Valhalla, while Valhalla's own toll flags (`summary.has_toll`, `maneuvers[].toll`), heavy-vehicle (`> 3.5 t`) toll rules, urban congestion charges, and low emission zones (LEZs) are not surfaced anywhere on the route sheet or map.
 
@@ -49,6 +49,10 @@ Measured live on `valhalla1.openstreetmap.de`:
 - `UK London outer -> City` (crossing both ULEZ and London Congestion Charge, `14.2 km`, `40.5 min`): `has_toll = false`, zero warnings even with `use_tolls = 0.0`.
 
 Valhalla does not read `boundary=low_emission_zone` or `type=toll` boundary relations (`London Congestion Charge` `relation/3045928`, `£15.00 GBP/day`).
+
+Measured `2026-12-30` on `valhalla1.openstreetmap.de` for LEZ detours:
+- `exclude_polygons` around `Umweltzone München` (`~33 km` circumference) failed with HTTP 400 `error_code: 167` (`"Exceeded maximum circumference for exclude_polygons: 10000 meters"`), ruling out city-sized `exclude_polygons` on the public server (Berlin `~45 km`, Stuttgart `~79 km`).
+- Asking `alternates: 2` in the same `/route` request returned an outer-ring bypass avoiding `Umweltzone München` completely on `Garching -> Unterhaching` (`alt=0`: `25.8 km, 24.6 min` through the zone vs `alt=1`: `40.6 km, 28.8 min` via A99), while `Berlin Charlottenburg -> Adlershof` (`1` route), `Brussels E->W` (`1` route), `Grand Paris` (`3/3` routes inside A86 zone), `Stuttgart NW->SE` (`3/3`), `Madrid W->E` (`3/3`), and `Milan NW->SE` (`3/3`) had no non-crossing alternative. Checking the already-returned `alternates` locally picks clear bypasses with zero extra network requests, leaving warn-only where no clear alternative exists.
 
 ---
 

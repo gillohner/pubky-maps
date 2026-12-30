@@ -985,6 +985,10 @@ class SearchController(
 
     /** Picks the fuel grade for cheapest sorting and headline pricing without re-asking servers. */
     fun setFuelGrade(grade: FuelGrade?) {
+        if (grade != null) {
+            fuelPrices?.rememberLastFuelGrade(grade)
+            scope.launch { fuelPrices?.saveLastFuelGrade(grade) }
+        }
         val current = state.value
         val next = current.filters.copy(fuelGrade = grade)
         if (next == current.filters) return

@@ -38,6 +38,15 @@ data class ValhallaRouteWithAlternatives(
     val alternatives: List<Route>,
 )
 
+/** Whether an unselected car alternative differs in low-emission-zone blocking from the chosen route. */
+enum class AlternativeEmissionNote {
+    /** This unselected alternative crosses a zone that blocks the user's vehicle, while the chosen route does not. */
+    BlockedZone,
+
+    /** This unselected alternative avoids blocked emission zones while the currently selected route enters one. */
+    AvoidsBlockedZone,
+}
+
 /** One unselected alternative route with its map label placement and short label text. */
 data class AlternativeRouteOption(
     val routeIndex: Int,
@@ -45,6 +54,7 @@ data class AlternativeRouteOption(
     val labelPoint: GeoPoint,
     val timeText: String,
     val noMotorway: Boolean,
+    val emissionNote: AlternativeEmissionNote? = null,
 )
 
 /**
@@ -187,10 +197,13 @@ fun buildAlternativeOptions(
     mode: TravelMode,
     routes: List<Route>,
     selectedIndex: Int,
+    blockedRouteIndices: Set<Int> = emptySet(),
+    warningRouteIndices: Set<Int> = blockedRouteIndices,
 ): List<AlternativeRouteOption> {
     if (routes.size <= 1 || selectedIndex !in routes.indices) return emptyList()
     val selected = routes[selectedIndex]
     val selectedMinutes = displayedRouteMinutes(selected.seconds)
+    val selectedBlocked = mode == TravelMode.Car && selectedIndex in blockedRouteIndices
     val anyMotorway =
         mode == TravelMode.Car &&
             routes.any { it.hasHighwayKnown && it.hasHighway }
@@ -201,11 +214,20 @@ fun buildAlternativeOptions(
         val altMinutes = displayedRouteMinutes(route.seconds)
         val diffMinutes = altMinutes - selectedMinutes
         val noMotorway = anyMotorway && route.hasHighwayKnown && !route.hasHighway
+        val altBlocked = mode == TravelMode.Car && index in blockedRouteIndices
+        val altHasWarning = mode == TravelMode.Car && (altBlocked || index in warningRouteIndices)
+        val emissionNote =
+            when {
+                mode != TravelMode.Car -> null
+                !selectedBlocked && altBlocked -> AlternativeEmissionNote.BlockedZone
+                selectedBlocked && !altHasWarning -> AlternativeEmissionNote.AvoidsBlockedZone
+                else -> null
+            }
         val timeText =
             when {
                 diffMinutes > 0 -> "+${durationText(diffMinutes * 60.0)}"
                 diffMinutes < 0 -> "-${durationText((-diffMinutes) * 60.0)}"
-                noMotorway -> ""
+                noMotorway || emissionNote != null -> ""
                 else -> "Same time"
             }
         val otherPoints =
@@ -221,17 +243,31 @@ fun buildAlternativeOptions(
                 labelPoint = labelPoint,
                 timeText = timeText,
                 noMotorway = noMotorway,
+                emissionNote = emissionNote,
             )
     }
     return options
 }
 
-/** Multi-line pill label for [option] (for example `"+12 min"` or `"+12 min\nNo motorway"`). */
-fun alternativeRouteLabelText(option: AlternativeRouteOption): String =
-    when {
-        option.noMotorway && option.timeText.isEmpty() -> "No motorway"
-        option.noMotorway -> "${option.timeText}\nNo motorway"
-        else -> option.timeText
+/** Multi-line pill label for [option] (for example `"+12 min"`, `"+12 min\nNo motorway"`, or `"-4 min\nEmission zone"`). */
+fun alternativeRouteLabelText(option: AlternativeRouteOption): String {
+    val zoneLabel = option.emissionNote?.label()
+    val tags =
+        listOfNotNull(
+            if (option.noMotorway) "No motorway" else null,
+            zoneLabel,
+        ).joinToString(" · ")
+    return when {
+        tags.isEmpty() -> option.timeText
+        option.timeText.isEmpty() -> tags
+        else -> "${option.timeText}\n$tags"
+    }
+}
+
+internal fun AlternativeEmissionNote.label(): String =
+    when (this) {
+        AlternativeEmissionNote.BlockedZone -> "Emission zone"
+        AlternativeEmissionNote.AvoidsBlockedZone -> "Avoids zone"
     }
 
 /**

@@ -5,19 +5,32 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import kotlinx.datetime.LocalDateTime
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -69,10 +82,12 @@ class SearchRowLargeFontTest {
         kind = PlaceKind.Culture,
     )
 
-    private fun showAtLargeFont(
+    private fun showAtFontScale(
+        fontScale: Float,
         vararg results: SearchResult,
         now: PlaceClock? = null,
         recents: List<RecentSearch> = emptyList(),
+        actions: SearchActions = SearchActions(),
     ) {
         // With no results asked for, the empty bar lists the recent searches instead.
         val state =
@@ -90,13 +105,13 @@ class SearchRowLargeFontTest {
             }
         compose.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = fontScale)) {
                 PubkyMapsTheme {
                     SearchList(
                         state,
                         recents = recents,
                         userLocation = here,
-                        actions = SearchActions(),
+                        actions = actions,
                         modifier = Modifier.fillMaxSize(),
                         now = now,
                     )
@@ -105,14 +120,25 @@ class SearchRowLargeFontTest {
         }
     }
 
+    private fun showAtLargeFont(
+        vararg results: SearchResult,
+        now: PlaceClock? = null,
+        recents: List<RecentSearch> = emptyList(),
+        actions: SearchActions = SearchActions(),
+    ) = showAtFontScale(2f, *results, now = now, recents = recents, actions = actions)
+
+    private fun textLayoutOf(text: String): TextLayoutResult {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        return layouts.single()
+    }
+
     /** Each of [texts] is in the list and laid out without cutting a line. */
     private fun assertShownWhole(vararg texts: String) {
         texts.forEach { text ->
-            val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
-            val layouts = mutableListOf<TextLayoutResult>()
-            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            val layout = textLayoutOf(text)
             // Not hasVisualOverflow: it reports an ellipsized text as too wide even when it fits.
-            val layout = layouts.single()
             assertFalse("'$text' is cut", (0 until layout.lineCount).any(layout::isLineEllipsized))
         }
     }
@@ -163,5 +189,141 @@ class SearchRowLargeFontTest {
     fun aRecentTextWraps() {
         showAtLargeFont(recents = listOf(RecentSearch("bahnhofstrasse 1, 8001 zürich")))
         assertShownWhole("bahnhofstrasse 1, 8001 zürich")
+    }
+
+    @Test
+    fun aChargerResultShowsItsWholePlugAndPaymentDetails() {
+        val facts =
+            mapOf(
+                "amenity" to "charging_station",
+                "socket:type2_combo" to "4",
+                "socket:type2_combo:output" to "300 kW",
+                "socket:chademo" to "1",
+                "socket:chademo:output" to "50 kW",
+                "fee" to "yes",
+                "payment:contactless" to "yes",
+                "payment:app" to "yes",
+            )
+        val charger =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/101",
+                        name = "Fastned Berlin Mitte",
+                        point = here,
+                        osm = OsmId(OsmType.Node, 101L),
+                        source = PlaceSource.Map,
+                        address = "Invalidenstraße 65, 10557 Berlin",
+                        category = "Charging station",
+                        facts = facts,
+                    ),
+                osmDetails = OsmDetails.from(facts),
+                kind = PlaceKind.Fuel,
+            )
+        showAtLargeFont(charger)
+        assertShownWhole(
+            "Fastned Berlin Mitte",
+            "Charging station · 0 m",
+            "4× CCS 300 kW, 1× CHAdeMO 50 kW · Paid · Contactless, App",
+            "Invalidenstraße 65, 10557 Berlin",
+        )
+    }
+
+    @Test
+    fun aMultiGradeFuelResultShowsAllPricesWhole() {
+        val meta =
+            FuelCountryMeta(
+                country = "be",
+                sourceName = "SPF Economie",
+                sourceUrl = "https://example.org/",
+                rhythmHours = 24,
+                priceRhythmHours = 24,
+                fetchedAt = 1_796_996_400L,
+                file = "be.json.gz",
+            )
+        val station =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/301",
+                        name = "TotalEnergies Bruxelles",
+                        point = here,
+                        osm = OsmId(OsmType.Node, 301L),
+                        source = PlaceSource.Map,
+                        address = "Boulevard du Souverain 100, 1170 Bruxelles",
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel"),
+                    ),
+                osmDetails = OsmDetails.from(mapOf("amenity" to "fuel")),
+                kind = PlaceKind.Fuel,
+                fuelPrices =
+                    FuelStationPrices(
+                        FuelStation(
+                            id = "be-1",
+                            country = "be",
+                            lat = here.lat,
+                            lon = here.lon,
+                            brand = "TotalEnergies",
+                            prices =
+                                listOf(
+                                    FuelPriceEntry(FuelGrade.Diesel, 1.829, updatedAtEpochSec = 1_796_800_000L),
+                                    FuelPriceEntry(FuelGrade.Petrol95, 1.789, updatedAtEpochSec = 1_796_800_000L),
+                                ),
+                        ),
+                        meta,
+                        isCountryMax = true,
+                    ),
+            )
+        showAtLargeFont(station)
+        assertShownWhole(
+            "TotalEnergies Bruxelles",
+            "At most: Diesel €1.829 (Old) · Petrol 95 €1.789 (Old)",
+            "Boulevard du Souverain 100, 1170 Bruxelles",
+        )
+    }
+
+    @Test
+    fun aLongAddressResultShowsItsWholeAddress() {
+        val longAddress = "Kurfürstendamm 123, Charlottenburg-Wilmersdorf, 10711 Berlin"
+        showAtLargeFont(result("Theater am Kurfürstendamm", "Theatre", longAddress))
+        assertShownWhole("Theater am Kurfürstendamm", longAddress)
+    }
+
+    @Test
+    fun aLongAddressRecentPlaceShowsItsWholeAddress() {
+        val longAddress = "Kurfürstendamm 123, Charlottenburg-Wilmersdorf, 10711 Berlin"
+        val place = result("Theater am Kurfürstendamm", "Theatre", longAddress).place
+        showAtLargeFont(recents = listOf(RecentSearch("kurfürstendamm", place)))
+        assertShownWhole("Theater am Kurfürstendamm", longAddress)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h915dp")
+    fun startPageEventsAndBookmarksRowsShowWholeSubtitlesOnNarrowPhone() {
+        showAtLargeFont(actions = SearchActions(onOpenSaved = {}))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Upcoming events around the map"))
+        assertShownWhole("Upcoming events around the map")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Your bookmarks and collections"))
+        assertShownWhole("Your bookmarks and collections")
+    }
+
+    @Test
+    fun oversizedRawAddressCapsAtTwoLinesAtNormalFont() {
+        val hugeAddress =
+            "Building 12, North Industrial Corridor, Long Street Name Extension, District 9, 8001 Zürich, Switzerland"
+        showAtFontScale(1f, result("Test Place", "Museum", hugeAddress))
+        val layout = textLayoutOf(hugeAddress)
+        assertEquals(2, layout.lineCount)
+        assertTrue(layout.isLineEllipsized(1))
+    }
+
+    @Test
+    fun oversizedRawAddressCapsAtFourLinesAtLargeFont() {
+        val hugeAddress =
+            "Building 12, North Industrial Corridor, Long Street Name Extension, District 9, 8001 Zürich, Switzerland"
+        showAtLargeFont(result("Test Place", "Museum", hugeAddress))
+        val layout = textLayoutOf(hugeAddress)
+        assertEquals(4, layout.lineCount)
+        assertTrue(layout.isLineEllipsized(3))
     }
 }

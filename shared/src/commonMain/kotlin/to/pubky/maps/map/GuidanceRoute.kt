@@ -63,9 +63,11 @@ import to.pubky.maps.routing.TransitStepKind
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.routing.metersBetween
+import to.pubky.maps.routing.rememberGuidanceVibrator
 import to.pubky.maps.routing.rememberSpeaker
 import to.pubky.maps.routing.resolveTransitZone
 import to.pubky.maps.routing.speakGuidance
+import to.pubky.maps.routing.vibrateGuidance
 import to.pubky.maps.search.AlongRouteController
 import to.pubky.maps.search.AlongRouteSearch
 import to.pubky.maps.search.AlongRouteState
@@ -150,6 +152,11 @@ internal fun rememberGuidance(
         speakGuidance(directions.directions, directions.voicePrompts, { currentSpeaker }, { currentVoice }, { currentUnit })
     }
     LaunchedEffect(speaker, voice) { if (!voice) speaker?.stop() }
+    // The vibrations, voice or no voice: at a turn and on arrival, as the phone's vibration setting allows.
+    // Held before guiding starts, so a first turn right at the start finds it there.
+    val vibrator = rememberGuidanceVibrator()
+    val currentVibrator by rememberUpdatedState(vibrator)
+    LaunchedEffect(directions) { vibrateGuidance(directions.directions, directions.guidanceCues) { currentVibrator } }
     val positions = remember(directions) { directions.directions.mapNotNull { it?.position } }
     val followingState =
         rememberGuidanceFollowingState(

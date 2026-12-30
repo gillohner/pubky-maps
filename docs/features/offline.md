@@ -64,7 +64,7 @@ connection.
   missing services does not show (the icon says it once). Without a connection is the map's one
   state ([Map](map.md#controls)); the region downloads read the same network, with whether it is
   metered.
-- A tap on the icon opens a sheet over a shaded map, as Layers and Map data do: "Offline mode is on"
+- A tap on the icon opens a sheet over a shaded map, as Map data does (it closes Layers if that is open): "Offline mode is on"
   (or "No connection: showing your regions"), the Offline mode switch and **Offline maps**.
 
 ### The map's style without a network

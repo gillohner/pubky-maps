@@ -81,16 +81,20 @@ class ScreenshotTest {
         TallPhone(412, 2200),
     }
 
-    /** [largeFont] captures at Android's largest font size (200 %) to check that nothing is cut off. */
+    /**
+     * [largeFont] captures at Android's largest font size (200 %) to check that nothing is cut off;
+     * [highContrast] in the colours for a phone that asks for more contrast.
+     */
     private fun capture(
         name: String,
         device: Device,
         dark: Boolean,
         largeFont: Boolean = false,
+        highContrast: Boolean = false,
         content: @Composable () -> Unit,
     ) {
         val theme = if (dark) "dark" else "light"
-        val variant = if (largeFont) "-large-font" else ""
+        val variant = (if (largeFont) "-large-font" else "") + (if (highContrast) "-high-contrast" else "")
         captureRoboImage(
             filePath = "screenshots/$name$variant-${device.name.lowercase()}-$theme.png",
             roborazziComposeOptions =
@@ -100,7 +104,7 @@ class ScreenshotTest {
                     if (largeFont) fontScale(2f)
                 },
         ) {
-            ScreenshotTheme { content() }
+            ScreenshotTheme(highContrast = highContrast) { content() }
         }
     }
 
@@ -515,6 +519,21 @@ class ScreenshotTest {
 
     @Test
     fun settingsPhoneLight() = capture("settings", Device.Phone, dark = false) { Settings() }
+
+    @Test
+    fun settingsHighContrastPhoneLight() = capture("settings", Device.Phone, dark = false, highContrast = true) { Settings() }
+
+    @Test
+    fun settingsHighContrastPhoneDark() = capture("settings", Device.Phone, dark = true, highContrast = true) { Settings() }
+
+    @Test
+    fun youHighContrastPhoneLight() = capture("you", Device.Phone, dark = false, highContrast = true) { You() }
+
+    @Test
+    fun youHighContrastPhoneDark() = capture("you", Device.Phone, dark = true, highContrast = true) { You() }
+
+    @Test
+    fun youHighContrastTabletDark() = capture("you", Device.Tablet, dark = true, highContrast = true) { You() }
 
     @Test
     fun settingsPhoneDark() = capture("settings", Device.Phone, dark = true) { Settings() }

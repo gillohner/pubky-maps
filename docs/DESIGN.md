@@ -45,7 +45,11 @@ designs for work not built yet are in [docs/design/](design/).
 ## Everyone can use it
 
 - Tap targets are at least 48 dp (`TouchTarget`).
-- Text and its background meet WCAG AA in both themes; `ThemeContrastTest` computes the pairs.
+- Text and its background meet WCAG AA in both themes, and AAA (7:1) when the phone asks for more
+  contrast, because that setting is how a user with low vision says the standard colours are not
+  enough; `ThemeContrastTest` computes the pairs.
+- What guidance says aloud at a turn or on arrival is also felt as a vibration, so it reaches a user
+  who cannot hear it or has the voice off.
 - At 200 % font size, text wraps instead of being cut after one line. Add a large-font screenshot when
   a text can wrap.
 - TalkBack hears what each control does and its state, and cannot reach what a sheet or page covers.
