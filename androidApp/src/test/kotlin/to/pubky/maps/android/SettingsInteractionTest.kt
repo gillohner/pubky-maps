@@ -7,12 +7,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
@@ -22,8 +25,13 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -33,6 +41,8 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +64,7 @@ import to.pubky.maps.settings.StoredOnlineScreen
 import to.pubky.maps.ui.PubkyMapsTheme
 
 private const val PHONE = "w412dp-h915dp"
+private const val SPLIT_PHONE = "w280dp-h915dp"
 private const val TABLET = "w1280dp-h800dp"
 
 /** Share of pixels that may differ: a text cursor is about 60 of 377,000 pixels on a phone. */
@@ -76,10 +87,20 @@ class SettingsInteractionTest {
 
     private var settings by mutableStateOf(AppSettings())
 
-    private fun show(content: @Composable (onUpdate: ((AppSettings) -> AppSettings) -> Unit) -> Unit) {
+    private fun show(
+        fontScale: Float = 1f,
+        direction: LayoutDirection = LayoutDirection.Ltr,
+        content: @Composable (onUpdate: ((AppSettings) -> AppSettings) -> Unit) -> Unit,
+    ) {
         compose.setContent {
-            PubkyMapsTheme {
-                content { transform -> settings = transform(settings) }
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = fontScale),
+                LocalLayoutDirection provides direction,
+            ) {
+                PubkyMapsTheme {
+                    content { transform -> settings = transform(settings) }
+                }
             }
         }
     }
@@ -102,8 +123,10 @@ class SettingsInteractionTest {
         address: String,
         service: Service = Service.Photon,
         check: ServerChecker? = null,
+        fontScale: Float = 1f,
+        direction: LayoutDirection = LayoutDirection.Ltr,
     ) {
-        show { onUpdate ->
+        show(fontScale = fontScale, direction = direction) { onUpdate ->
             var adding by remember { mutableStateOf(false) }
             if (adding) {
                 AddServerScreen(service, settings, onUpdate, onDone = { adding = false }, check = check)
@@ -303,6 +326,89 @@ class SettingsInteractionTest {
     @Test
     @Config(qualifiers = "$TABLET-night-mdpi")
     fun addPinakesUnreachableTabletDark() = addUnreachablePinakes("add-server-unreachable-tablet-dark")
+
+    private fun textLayout(text: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose
+            .onNodeWithText(text, useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(layouts)
+        return layouts.single()
+    }
+
+    @Test
+    @Config(qualifiers = "$SPLIT_PHONE-notnight-mdpi")
+    fun addPinakesUnreachableLargeFontSplitPhoneLightWrapsButtonsWithoutSqueezing() {
+        openAddServerAndType(
+            pinakes,
+            Service.Pinakes,
+            answering(ServerCheck.Unreachable("No answer from this address. Check it, or add it anyway.")),
+            fontScale = 2f,
+        )
+        compose.onNodeWithText("Add anyway").assertExists()
+        compose.onNodeWithText("Add anyway").performScrollTo()
+        val addButton = compose.onNodeWithText("Add").getUnclippedBoundsInRoot()
+        val anywayButton = compose.onNodeWithText("Add anyway").getUnclippedBoundsInRoot()
+        val addLayout = textLayout("Add")
+        val anywayLayout = textLayout("Add anyway")
+        assertEquals(1, addLayout.lineCount)
+        assertEquals(1, anywayLayout.lineCount)
+        assertFalse(addLayout.didOverflowHeight)
+        assertFalse(anywayLayout.didOverflowHeight)
+        assertTrue("Add anyway sits in the screen", anywayButton.right <= 280.dp - 16.dp)
+        assertTrue("Add anyway stacks cleanly below Add: add=$addButton anyway=$anywayButton", anywayButton.top >= addButton.bottom)
+        assertEquals(addButton.left, anywayButton.left)
+        capture("add-server-unreachable-large-font-split-phone-light", textCursor = true)
+    }
+
+    @Test
+    @Config(qualifiers = "$SPLIT_PHONE-notnight-mdpi")
+    fun addPinakesUnreachableLargeFontRtlSplitPhoneAlignsButtonsAtStart() {
+        openAddServerAndType(
+            pinakes,
+            Service.Pinakes,
+            answering(ServerCheck.Unreachable("No answer from this address. Check it, or add it anyway.")),
+            fontScale = 2f,
+            direction = LayoutDirection.Rtl,
+        )
+        compose.onNodeWithText("Add anyway").assertExists()
+        val addButton = compose.onNodeWithText("Add").getUnclippedBoundsInRoot()
+        val anywayButton = compose.onNodeWithText("Add anyway").getUnclippedBoundsInRoot()
+        val addLayout = textLayout("Add")
+        val anywayLayout = textLayout("Add anyway")
+        assertEquals(1, addLayout.lineCount)
+        assertEquals(1, anywayLayout.lineCount)
+        assertFalse(addLayout.didOverflowHeight)
+        assertFalse(anywayLayout.didOverflowHeight)
+        assertTrue("Add sits in the screen", addButton.left >= 16.dp && addButton.right <= 280.dp - 16.dp)
+        assertTrue("Add anyway sits in the screen", anywayButton.left >= 16.dp && anywayButton.right <= 280.dp - 16.dp)
+        assertTrue("Add anyway stacks cleanly below Add in RTL: add=$addButton anyway=$anywayButton", anywayButton.top >= addButton.bottom)
+        assertEquals(addButton.right, anywayButton.right)
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun addPinakesUnreachableLargeFontPhoneLight() {
+        openAddServerAndType(
+            pinakes,
+            Service.Pinakes,
+            answering(ServerCheck.Unreachable("No answer from this address. Check it, or add it anyway.")),
+            fontScale = 2f,
+        )
+        compose.onNodeWithText("Add anyway").assertExists()
+        capture("add-server-unreachable-large-font-phone-light", textCursor = true)
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun addPinakesUnreachableNormalFontKeepsButtonsOnOneRow() {
+        addUnreachablePinakes()
+        val addButton = compose.onNodeWithText("Add").getUnclippedBoundsInRoot()
+        val anywayButton = compose.onNodeWithText("Add anyway").getUnclippedBoundsInRoot()
+        assertTrue("side by side at normal font: add=$addButton anyway=$anywayButton", anywayButton.left > addButton.right)
+    }
 
     // Reorder a server list: drag a row by its handle or after a long press; TalkBack moves it by actions.
 

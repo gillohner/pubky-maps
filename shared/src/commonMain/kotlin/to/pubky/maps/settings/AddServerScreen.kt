@@ -2,7 +2,7 @@ package to.pubky.maps.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
@@ -37,6 +37,7 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.SectionHeader
+import to.pubky.maps.ui.Space
 
 /**
  * Adds a server at the end of [service]'s list: its address and an optional name. An address that
@@ -192,9 +193,10 @@ fun AddServerScreen(
             }
         }
         item {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                verticalArrangement = Arrangement.spacedBy(Space.sm),
+                itemVerticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(16.dp),
             ) {
                 // While the address is asked, the button says so instead of a spinner: the check takes
