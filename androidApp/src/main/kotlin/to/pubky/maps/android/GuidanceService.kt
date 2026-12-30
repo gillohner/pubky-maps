@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -25,6 +26,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,10 +36,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
@@ -52,6 +54,7 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceBackground
 import to.pubky.maps.routing.GuidanceNotificationContent
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.guidanceNotificationContent
 import to.pubky.maps.routing.hasArrived
 import to.pubky.maps.routing.processGuidancePrompt
@@ -71,6 +74,7 @@ class AndroidGuidanceRuntime(
     private val mainScope: CoroutineScope,
     private val ioScope: CoroutineScope,
     private val startService: (Context) -> Boolean = { GuidanceService.start(it) },
+    private val isAppForeground: StateFlow<Boolean>? = null,
 ) : GuidanceBackground {
     private val askedFile = File(application.noBackupFilesDir, "guidance-notifications-asked")
 
@@ -89,10 +93,50 @@ class AndroidGuidanceRuntime(
     private val _speakerAvailable = MutableStateFlow<Boolean?>(null)
     override val speakerAvailable: StateFlow<Boolean?> = _speakerAvailable.asStateFlow()
 
+    private val activityForeground = MutableStateFlow(false)
+    private var startedActivities = 0
     private var permissionRequester: ((onResult: () -> Unit) -> Unit)? = null
     private var pendingStartReady: (() -> Unit)? = null
     private var watching = false
     private var serviceStartedForSession = false
+    private var activeSessionToken: Any? = null
+    private var foregroundStartBlocked = false
+
+    init {
+        if (isAppForeground == null) {
+            application.registerActivityLifecycleCallbacks(
+                object : Application.ActivityLifecycleCallbacks {
+                    override fun onActivityStarted(activity: Activity) {
+                        startedActivities += 1
+                        activityForeground.value = true
+                    }
+
+                    override fun onActivityStopped(activity: Activity) {
+                        startedActivities = (startedActivities - 1).coerceAtLeast(0)
+                        activityForeground.value = startedActivities > 0
+                    }
+
+                    override fun onActivityCreated(
+                        activity: Activity,
+                        savedInstanceState: Bundle?,
+                    ) = Unit
+
+                    override fun onActivityResumed(activity: Activity) = Unit
+
+                    override fun onActivityPaused(activity: Activity) = Unit
+
+                    override fun onActivitySaveInstanceState(
+                        activity: Activity,
+                        outState: Bundle,
+                    ) = Unit
+
+                    override fun onActivityDestroyed(activity: Activity) = Unit
+                },
+            )
+        }
+    }
+
+    private fun foregroundFlow(): StateFlow<Boolean> = isAppForeground ?: activityForeground
 
     fun start() {
         if (watching) return
@@ -102,15 +146,27 @@ class AndroidGuidanceRuntime(
                 notificationsAsked = true
             }
         }
+        val fgFlow = foregroundFlow()
         mainScope.launch {
-            directions.directions.collect { d ->
+            var wasForeground = fgFlow.value
+            combine(directions.directions, fgFlow, ::Pair).collect { (d, inForeground) ->
+                if (inForeground && !wasForeground) {
+                    foregroundStartBlocked = false
+                }
+                wasForeground = inForeground
                 if (d != null && d.guiding && !d.hasArrived) {
-                    if (!serviceStartedForSession && hasAnyLocationPermission(application)) {
+                    if (inForeground && !foregroundStartBlocked && !serviceStartedForSession && hasAnyLocationPermission(application)) {
+                        serviceStartedForSession = true
+                        _speechOwned.value = true
                         val started = startService(application)
-                        serviceStartedForSession = started
-                        _speechOwned.value = started
+                        if (!started) {
+                            foregroundStartBlocked = true
+                            serviceStartedForSession = false
+                            _speechOwned.value = false
+                        }
                     }
                 } else if (d == null || !d.guiding) {
+                    foregroundStartBlocked = false
                     serviceStartedForSession = false
                     _locationActive.value = false
                     _speechOwned.value = false
@@ -122,31 +178,61 @@ class AndroidGuidanceRuntime(
 
     internal fun bindPermissionRequester(requester: ((onResult: () -> Unit) -> Unit)?) {
         permissionRequester = requester
+        if (requester == null && notificationsPromptPending) {
+            notificationsPromptPending = false
+            pendingStartReady = null
+        }
     }
 
-    internal fun setLocationActive(active: Boolean) {
+    internal fun claimSession(token: Any) {
+        activeSessionToken = token
+        serviceStartedForSession = true
+    }
+
+    internal fun isSessionOwner(token: Any): Boolean = activeSessionToken === token
+
+    internal fun onOwnerRunning(token: Any) {
+        if (activeSessionToken === token) {
+            _speechOwned.value = true
+        }
+    }
+
+    internal fun setLocationActive(
+        active: Boolean,
+        token: Any? = null,
+    ) {
+        if (token != null && activeSessionToken !== token) return
         _locationActive.value = active
     }
 
-    internal fun setSpeakerAvailable(available: Boolean?) {
+    internal fun setSpeakerAvailable(
+        available: Boolean?,
+        token: Any? = null,
+    ) {
+        if (token != null && activeSessionToken !== token) return
         _speakerAvailable.value = available
     }
 
-    internal fun onServiceStopped() {
+    internal fun onServiceStopped(token: Any? = null) {
+        if (token != null && activeSessionToken !== token) return
+        activeSessionToken = null
         _locationActive.value = false
         _speechOwned.value = false
         _speakerAvailable.value = null
         serviceStartedForSession = false
     }
 
+    internal fun onForegroundStartFailed(token: Any) {
+        if (activeSessionToken !== token) return
+        foregroundStartBlocked = true
+        onServiceStopped(token)
+    }
+
     internal fun completePermissionRequest() {
         notificationsPromptPending = false
         val onReady = pendingStartReady ?: return
         pendingStartReady = null
-        if (watching && hasAnyLocationPermission(application)) {
-            _speechOwned.value = true
-        }
-        onReady()
+        runStartReady(onReady)
     }
 
     override fun prepareStart(onReady: () -> Unit) {
@@ -156,10 +242,7 @@ class AndroidGuidanceRuntime(
             ContextCompat.checkSelfPermission(application, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         ) {
-            if (watching && hasAnyLocationPermission(application)) {
-                _speechOwned.value = true
-            }
-            onReady()
+            runStartReady(onReady)
             return
         }
         notificationsAsked = true
@@ -170,10 +253,18 @@ class AndroidGuidanceRuntime(
             pendingStartReady = onReady
             requester(::completePermissionRequest)
         } else {
-            if (watching && hasAnyLocationPermission(application)) {
-                _speechOwned.value = true
-            }
-            onReady()
+            runStartReady(onReady)
+        }
+    }
+
+    private fun runStartReady(onReady: () -> Unit) {
+        if (watching && foregroundFlow().value && hasAnyLocationPermission(application)) {
+            _speechOwned.value = true
+        }
+        onReady()
+        val current = directions.directions.value
+        if (current == null || !current.guiding || current.hasArrived) {
+            _speechOwned.value = false
         }
     }
 }
@@ -205,9 +296,11 @@ internal fun BindGuidanceNotificationPermission(runtime: AndroidGuidanceRuntime)
  * until End, arrival, or app swipe-away, without background location permission.
  */
 class GuidanceService : Service() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope by lazy { CoroutineScope(SupervisorJob() + (serviceDispatcher ?: Dispatchers.Main.immediate)) }
     private var runJob: Job? = null
     private var tickerJob: Job? = null
+    private var arrivalStopJob: Job? = null
+    private var activeSessionToken: Any? = null
     private var locationMonitor: GuidanceLocationMonitor? = null
     private var speaker: AndroidSpeaker? = null
     private val speakerReady = MutableStateFlow<Boolean?>(null)
@@ -240,9 +333,19 @@ class GuidanceService : Service() {
         val initialContent =
             current?.let { contentFor(it, runtime) }
                 ?: GuidanceNotificationContent("Turn-by-turn guidance", "")
+        val existingToken = activeSessionToken?.takeIf { runJob != null && runtime.isSessionOwner(it) }
+        val token =
+            existingToken ?: Any().also {
+                activeSessionToken = it
+                runtime.claimSession(it)
+            }
         val startedForeground = enterForeground(buildNotification(this, initialContent))
         if (!startedForeground) {
-            stopCleanly(runtime)
+            val failedToken = activeSessionToken
+            activeSessionToken = null
+            if (failedToken != null) runtime.onForegroundStartFailed(failedToken)
+            cleanupSession(runtime, null)
+            stopSelf()
             return START_NOT_STICKY
         }
         lastNotification = initialContent
@@ -250,7 +353,7 @@ class GuidanceService : Service() {
             stopCleanly(runtime)
             return START_NOT_STICKY
         }
-        ensureRunning(runtime)
+        ensureRunning(runtime, token)
         return START_NOT_STICKY
     }
 
@@ -263,25 +366,31 @@ class GuidanceService : Service() {
 
     override fun onDestroy() {
         val runtime = resolveRuntime(application)
-        cleanupSession(runtime)
+        val token = activeSessionToken
+        activeSessionToken = null
+        cleanupSession(runtime, token)
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private fun ensureRunning(runtime: AndroidGuidanceRuntime) {
+    private fun ensureRunning(
+        runtime: AndroidGuidanceRuntime,
+        token: Any,
+    ) {
+        runtime.onOwnerRunning(token)
         if (runJob != null) return
-        ensureLocationActive(runtime)
+        ensureLocationActive(runtime, token)
         if (speaker == null) {
             speaker =
                 AndroidSpeaker(
                     applicationContext,
                     onUnavailable = {
                         speakerReady.value = false
-                        runtime.setSpeakerAvailable(false)
+                        runtime.setSpeakerAvailable(false, token)
                     },
                     onReady = {
                         speakerReady.value = true
-                        runtime.setSpeakerAvailable(true)
+                        runtime.setSpeakerAvailable(true, token)
                     },
                 )
         }
@@ -293,7 +402,7 @@ class GuidanceService : Service() {
                     speakerReady,
                 ) { directions, settings, ready ->
                     Triple(directions, settings, ready)
-                }.collectLatest { (directions, settings, ready) ->
+                }.collect { (directions, settings, ready) ->
                     val effectiveSettings = settings ?: AppSettings()
                     val voice = effectiveSettings.voiceGuidance
                     val unit = effectiveSettings.distance.resolve(phoneDistanceUnit())
@@ -311,33 +420,18 @@ class GuidanceService : Service() {
                     )
                     if (directions == null || !directions.guiding) {
                         stopCleanly(runtime)
-                        return@collectLatest
+                        return@collect
                     }
                     if (directions.hasArrived) {
-                        stopLocationUpdates(runtime)
-                        if (voice && ready != false) {
-                            if (ready == null) {
-                                withTimeoutOrNull(SPEAKER_INIT_WAIT_MS) { speakerReady.first { it != null } }
-                                val initializedSpeaker = speaker?.takeIf { speakerReady.value == true }
-                                if (initializedSpeaker != null) {
-                                    processGuidancePrompt(
-                                        directions = runtime.directions.directions.value,
-                                        prompts = runtime.directions.voicePrompts,
-                                        speaker = initializedSpeaker,
-                                        voice = voice,
-                                        distanceUnit = unit,
-                                    )
-                                }
-                            }
-                            speaker?.awaitIdle(ARRIVAL_SPEECH_WAIT_MS)
+                        stopLocationUpdates(runtime, token)
+                        if (arrivalStopJob == null) {
+                            arrivalStopJob = launchArrivalStop(runtime, effectiveSettings)
                         }
-                        val latest = runtime.directions.directions.value
-                        if (latest == null || !latest.guiding || latest.hasArrived) {
-                            stopCleanly(runtime)
-                        }
-                        return@collectLatest
+                        return@collect
                     }
-                    ensureLocationActive(runtime)
+                    arrivalStopJob?.cancel()
+                    arrivalStopJob = null
+                    ensureLocationActive(runtime, token)
                     val content = contentFor(directions, runtime, effectiveSettings)
                     updateNotificationIfChanged(content)
                 }
@@ -348,13 +442,56 @@ class GuidanceService : Service() {
                     delay(NOTIFICATION_TICK_MS)
                     val directions = runtime.directions.directions.value ?: continue
                     if (!directions.guiding || directions.hasArrived) continue
+                    if (directions.mode == TravelMode.Transit) {
+                        runtime.directions.tickTransit()
+                    }
+                    val current = runtime.directions.directions.value ?: continue
+                    if (!current.guiding || current.hasArrived) continue
                     val settings = runtime.settings.settings.value ?: AppSettings()
-                    updateNotificationIfChanged(contentFor(directions, runtime, settings))
+                    updateNotificationIfChanged(contentFor(current, runtime, settings))
                 }
             }
     }
 
-    private fun ensureLocationActive(runtime: AndroidGuidanceRuntime) {
+    private fun launchArrivalStop(
+        runtime: AndroidGuidanceRuntime,
+        fallbackSettings: AppSettings,
+    ): Job =
+        serviceScope.launch {
+            try {
+                val initialVoice = (runtime.settings.settings.value ?: fallbackSettings).voiceGuidance
+                if (initialVoice && speakerReady.value != false) {
+                    if (speakerReady.value == null) {
+                        withTimeoutOrNull(SPEAKER_INIT_WAIT_MS) { speakerReady.first { it != null } }
+                        val latestSettings = runtime.settings.settings.value ?: fallbackSettings
+                        val initializedSpeaker = speaker?.takeIf { speakerReady.value == true }
+                        if (initializedSpeaker != null && latestSettings.voiceGuidance) {
+                            processGuidancePrompt(
+                                directions = runtime.directions.directions.value,
+                                prompts = runtime.directions.voicePrompts,
+                                speaker = initializedSpeaker,
+                                voice = latestSettings.voiceGuidance,
+                                distanceUnit = latestSettings.distance.resolve(phoneDistanceUnit()),
+                            )
+                        }
+                    }
+                    speaker?.awaitIdle(ARRIVAL_SPEECH_WAIT_MS)
+                }
+                val latest = runtime.directions.directions.value
+                if (latest == null || !latest.guiding || latest.hasArrived) {
+                    stopCleanly(runtime)
+                }
+            } finally {
+                if (arrivalStopJob === coroutineContext.job) {
+                    arrivalStopJob = null
+                }
+            }
+        }
+
+    private fun ensureLocationActive(
+        runtime: AndroidGuidanceRuntime,
+        token: Any,
+    ) {
         if (locationMonitor != null) return
         val monitor =
             GuidanceLocationMonitor(applicationContext) { pt, accuracy, measuredAt ->
@@ -364,13 +501,18 @@ class GuidanceService : Service() {
         if (registered) {
             locationMonitor = monitor
         }
-        runtime.setLocationActive(registered)
+        runtime.setLocationActive(registered, token)
     }
 
-    private fun stopLocationUpdates(runtime: AndroidGuidanceRuntime?) {
+    private fun stopLocationUpdates(
+        runtime: AndroidGuidanceRuntime?,
+        token: Any?,
+    ) {
         locationMonitor?.stop()
         locationMonitor = null
-        runtime?.setLocationActive(false)
+        if (token != null && (runtime == null || runtime.isSessionOwner(token))) {
+            runtime?.setLocationActive(false, token)
+        }
     }
 
     private fun updateNotificationIfChanged(content: GuidanceNotificationContent) {
@@ -384,34 +526,56 @@ class GuidanceService : Service() {
 
     private fun enterForeground(notification: Notification): Boolean =
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
+            val testHook = startForegroundForTest
+            when {
+                testHook != null -> {
+                    testHook(notification)
+                }
+
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                }
+
+                else -> {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
             }
             true
         } catch (_: SecurityException) {
             false
+        } catch (_: IllegalStateException) {
+            false
         }
 
-    private fun cleanupSession(runtime: AndroidGuidanceRuntime?) {
+    private fun cleanupSession(
+        runtime: AndroidGuidanceRuntime?,
+        token: Any?,
+    ) {
         runJob?.cancel()
         runJob = null
         tickerJob?.cancel()
         tickerJob = null
-        stopLocationUpdates(runtime)
+        arrivalStopJob?.cancel()
+        arrivalStopJob = null
+        locationMonitor?.stop()
+        locationMonitor = null
         speaker?.shutdown()
         speaker = null
         speakerReady.value = null
         lastNotification = null
         lastVoiceEnabled = null
-        runtime?.onServiceStopped()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        val ownsSession = token != null && (runtime == null || runtime.isSessionOwner(token))
+        if (ownsSession) {
+            runtime?.onServiceStopped(token)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        }
     }
 
     private fun stopCleanly(runtime: AndroidGuidanceRuntime?) {
-        cleanupSession(runtime)
+        val token = activeSessionToken
+        activeSessionToken = null
+        cleanupSession(runtime, token)
         stopSelf()
     }
 
@@ -432,6 +596,8 @@ class GuidanceService : Service() {
 
     companion object {
         internal var testRuntime: AndroidGuidanceRuntime? = null
+        internal var serviceDispatcher: CoroutineDispatcher? = null
+        internal var startForegroundForTest: ((Notification) -> Unit)? = null
         internal const val CHANNEL_ID = "guidance"
         internal const val NOTIFICATION_ID = 1001
         internal const val ACTION_START = "to.pubky.maps.android.guidance.START"
@@ -498,6 +664,15 @@ class GuidanceService : Service() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
             val endAction = Notification.Action.Builder(null, "End", endPending).build()
+            val publicVersion =
+                Notification
+                    .Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_guidance_notification)
+                    .setContentTitle("Turn-by-turn guidance")
+                    .setOngoing(true)
+                    .setCategory(Notification.CATEGORY_NAVIGATION)
+                    .setLocalOnly(true)
+                    .build()
             return Notification
                 .Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_guidance_notification)
@@ -507,7 +682,8 @@ class GuidanceService : Service() {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_NAVIGATION)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion)
                 .setLocalOnly(true)
                 .addAction(endAction)
                 .build()
@@ -541,6 +717,11 @@ internal fun locationToGuidanceFix(location: Location): Triple<GeoPoint, Double?
  */
 internal class GuidanceLocationMonitor(
     private val context: Context,
+    private val requestUpdates: (LocationManager, String, Long, Float, LocationListener) -> Unit =
+        { manager, provider, minTimeMs, minDistanceM, listener ->
+            @SuppressLint("MissingPermission")
+            manager.requestLocationUpdates(provider, minTimeMs, minDistanceM, listener, Looper.getMainLooper())
+        },
     private val onFix: (GeoPoint, Double?, Instant) -> Unit,
 ) {
     private val locationManager = context.getSystemService(LocationManager::class.java)
@@ -559,18 +740,9 @@ internal class GuidanceLocationMonitor(
         if (hasFine) {
             if (LocationManager.GPS_PROVIDER in available) {
                 val listener =
-                    object : LocationListener {
-                        override fun onLocationChanged(location: Location) {
-                            lastGpsFixElapsedMs = SystemClock.elapsedRealtime()
-                            locationToGuidanceFix(location)?.let { (pt, acc, ts) -> onFix(pt, acc, ts) }
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onStatusChanged(
-                            provider: String?,
-                            status: Int,
-                            extras: Bundle?,
-                        ) = Unit
+                    locationListener { location ->
+                        lastGpsFixElapsedMs = SystemClock.elapsedRealtime()
+                        locationToGuidanceFix(location)?.let { (pt, acc, ts) -> onFix(pt, acc, ts) }
                     }
                 if (tryRequest(manager, LocationManager.GPS_PROVIDER, listener)) {
                     gpsListener = listener
@@ -586,30 +758,18 @@ internal class GuidanceLocationMonitor(
                     add(LocationManager.NETWORK_PROVIDER)
                     if (!preferFused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
                 }
-            val fallbackProvider = pickProvider(manager, available, fallbackCandidates)
-            if (fallbackProvider != null) {
-                val listener =
-                    object : LocationListener {
-                        override fun onLocationChanged(location: Location) {
-                            val gpsAge = SystemClock.elapsedRealtime() - lastGpsFixElapsedMs
-                            if (lastGpsFixElapsedMs == 0L || gpsAge > GPS_PREFERENCE_WINDOW_MS) {
-                                locationToGuidanceFix(location)?.let { (pt, acc, ts) -> onFix(pt, acc, ts) }
-                            }
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onStatusChanged(
-                            provider: String?,
-                            status: Int,
-                            extras: Bundle?,
-                        ) = Unit
+            val listener =
+                locationListener { location ->
+                    val gpsAge = SystemClock.elapsedRealtime() - lastGpsFixElapsedMs
+                    if (lastGpsFixElapsedMs == 0L || gpsAge > GPS_PREFERENCE_WINDOW_MS) {
+                        locationToGuidanceFix(location)?.let { (pt, acc, ts) -> onFix(pt, acc, ts) }
                     }
-                val minTime = if (gpsListener == null) UPDATE_INTERVAL_MS else FALLBACK_INTERVAL_MS
-                val minDist = if (gpsListener == null) 0f else FALLBACK_MIN_DISTANCE_METERS
-                if (tryRequest(manager, fallbackProvider, listener, minTime, minDist)) {
-                    fallbackListener = listener
-                    registered = true
                 }
+            val minTime = if (gpsListener == null) UPDATE_INTERVAL_MS else FALLBACK_INTERVAL_MS
+            val minDist = if (gpsListener == null) 0f else FALLBACK_MIN_DISTANCE_METERS
+            if (requestFirstProvider(manager, available, fallbackCandidates, listener, minTime, minDist)) {
+                fallbackListener = listener
+                registered = true
             }
         } else {
             val coarseCandidates =
@@ -617,25 +777,13 @@ internal class GuidanceLocationMonitor(
                     add(LocationManager.NETWORK_PROVIDER)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
                 }
-            val coarseProvider = pickProvider(manager, available, coarseCandidates)
-            if (coarseProvider != null) {
-                val listener =
-                    object : LocationListener {
-                        override fun onLocationChanged(location: Location) {
-                            locationToGuidanceFix(location)?.let { (pt, acc, ts) -> onFix(pt, acc, ts) }
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onStatusChanged(
-                            provider: String?,
-                            status: Int,
-                            extras: Bundle?,
-                        ) = Unit
-                    }
-                if (tryRequest(manager, coarseProvider, listener)) {
-                    fallbackListener = listener
-                    registered = true
+            val listener =
+                locationListener { location ->
+                    locationToGuidanceFix(location)?.let { (pt, acc, ts) -> onFix(pt, acc, ts) }
                 }
+            if (requestFirstProvider(manager, available, coarseCandidates, listener)) {
+                fallbackListener = listener
+                registered = true
             }
         }
         return registered
@@ -650,20 +798,50 @@ internal class GuidanceLocationMonitor(
         lastGpsFixElapsedMs = 0L
     }
 
+    private fun locationListener(onLocation: (Location) -> Unit): LocationListener =
+        object : LocationListener {
+            override fun onLocationChanged(location: Location) = onLocation(location)
+
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(
+                provider: String?,
+                status: Int,
+                extras: Bundle?,
+            ) = Unit
+
+            // Abstract on Android 8-9 (API 26-28); keep explicit overrides alongside minSdk 26.
+            override fun onProviderEnabled(provider: String) = Unit
+
+            override fun onProviderDisabled(provider: String) = Unit
+        }
+
     private fun isProviderEnabled(
         manager: LocationManager,
         provider: String,
     ): Boolean = runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
 
-    private fun pickProvider(
+    private fun orderedProviders(
         manager: LocationManager,
         available: List<String>,
         candidates: List<String>,
-    ): String? =
-        candidates.firstOrNull { it in available && isProviderEnabled(manager, it) }
-            ?: candidates.firstOrNull { it in available }
+    ): List<String> {
+        val inAvailable = candidates.filter { it in available }.distinct()
+        val (enabled, disabled) = inAvailable.partition { isProviderEnabled(manager, it) }
+        return enabled + disabled
+    }
 
-    @SuppressLint("MissingPermission")
+    private fun requestFirstProvider(
+        manager: LocationManager,
+        available: List<String>,
+        candidates: List<String>,
+        listener: LocationListener,
+        minTimeMs: Long = UPDATE_INTERVAL_MS,
+        minDistanceM: Float = 0f,
+    ): Boolean =
+        orderedProviders(manager, available, candidates).any { provider ->
+            tryRequest(manager, provider, listener, minTimeMs, minDistanceM)
+        }
+
     private fun tryRequest(
         manager: LocationManager,
         provider: String,
@@ -672,9 +850,11 @@ internal class GuidanceLocationMonitor(
         minDistanceM: Float = 0f,
     ): Boolean =
         try {
-            manager.requestLocationUpdates(provider, minTimeMs, minDistanceM, listener, Looper.getMainLooper())
+            requestUpdates(manager, provider, minTimeMs, minDistanceM, listener)
             true
         } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalStateException) {
             false
         } catch (_: IllegalArgumentException) {
             false

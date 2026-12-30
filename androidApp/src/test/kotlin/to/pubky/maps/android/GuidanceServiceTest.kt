@@ -1,6 +1,7 @@
 package to.pubky.maps.android
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
@@ -20,7 +21,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -48,12 +51,22 @@ import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteAnswer
 import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.Routing
+import to.pubky.maps.routing.TransitItinerary
+import to.pubky.maps.routing.TransitLeg
+import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.routing.TransitPlan
+import to.pubky.maps.routing.TransitPlanAnswer
+import to.pubky.maps.routing.TransitRouting
+import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
 import to.pubky.maps.routing.hasArrived
 import java.io.File
 import java.util.Locale
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 /**
  * Background guidance service, notification, first-Start permission prompt, and LocationManager
@@ -127,6 +140,8 @@ class GuidanceServiceTest {
     @After
     fun tearDown() {
         GuidanceService.testRuntime = null
+        GuidanceService.serviceDispatcher = null
+        GuidanceService.startForegroundForTest = null
         askedFile.delete()
         testScope.cancel()
     }
@@ -173,7 +188,11 @@ class GuidanceServiceTest {
         assertEquals("Arrive at 14:32 · 5 min · 1.4 km", extras.getString(Notification.EXTRA_TEXT))
         assertTrue((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
         assertEquals(Notification.CATEGORY_NAVIGATION, notification.category)
-        assertEquals(Notification.VISIBILITY_PUBLIC, notification.visibility)
+        assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+        val publicVersion = notification.publicVersion
+        assertNotNull("Lock-screen public version must hide destination and streets", publicVersion)
+        assertEquals("Turn-by-turn guidance", publicVersion!!.extras.getString(Notification.EXTRA_TITLE))
+        assertNull(publicVersion.extras.getString(Notification.EXTRA_TEXT))
         assertNotNull(notification.contentIntent)
         val contentIntent = shadowOf(notification.contentIntent).savedIntent
         assertEquals(GuidanceService.ACTION_OPEN_GUIDANCE, contentIntent.action)
@@ -259,6 +278,7 @@ class GuidanceServiceTest {
                         startCount += 1
                         true
                     },
+                    isAppForeground = MutableStateFlow(true),
                 )
             runtime.start()
             runCurrent()
@@ -539,5 +559,570 @@ class GuidanceServiceTest {
             assertTrue(shadowOf(swipeService).isStoppedBySelf)
             assertTrue(shadowOf(swipeService).isForegroundStopped)
             swipeController.destroy()
+        }
+
+    @Test
+    fun staleServiceDestroyDoesNotWipeActiveSessionOrCancelNewNotification() =
+        runTest(UnconfinedTestDispatcher()) {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val lm = context.getSystemService(LocationManager::class.java)
+            shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
+            val directions = DirectionsController(routing, backgroundScope)
+            val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), backgroundScope, backgroundScope)
+            GuidanceService.testRuntime = runtime
+
+            directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
+            val oldController =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            val oldService = oldController.create().startCommand(0, 0).get()
+            runCurrent()
+
+            // End guidance via notification (stopCleanly), leaving oldController.destroy() delayed.
+            oldService.onStartCommand(Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_END), 0, 1)
+            runCurrent()
+
+            // Start a second guidance session on a new service before AMS delivers onDestroy() to oldService.
+            directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
+            val newController =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            newController.create().startCommand(0, 0).get()
+            runCurrent()
+
+            val nm = context.getSystemService(NotificationManager::class.java)
+            assertTrue(runtime.speechOwned.value)
+            assertTrue(runtime.locationActive.value)
+            assertTrue(nm.activeNotifications.any { it.id == GuidanceService.NOTIFICATION_ID })
+
+            // Late onDestroy of the superseded service must not wipe the new session or cancel its notification.
+            oldController.destroy()
+            assertTrue("New session must retain speech ownership", runtime.speechOwned.value)
+            assertTrue("New session must keep background location active", runtime.locationActive.value)
+            assertTrue(
+                "New session notification must remain posted",
+                nm.activeNotifications.any { it.id == GuidanceService.NOTIFICATION_ID },
+            )
+            newController.destroy()
+        }
+
+    @Suppress("DEPRECATION") // Robolectric ShadowLocationManager exposes registered listeners via a deprecated property.
+    @Test
+    fun locationListenersDeclareOnProviderEnabledAndDisabledForApi26To28() {
+        val lm = context.getSystemService(LocationManager::class.java)
+        val shadowLm = shadowOf(lm)
+        shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+
+        shadowOf(context).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        val fineMonitor = GuidanceLocationMonitor(context) { _, _, _ -> }
+        assertTrue(fineMonitor.start())
+        val fineListeners = shadowLm.locationUpdateListeners
+        assertTrue(fineListeners.isNotEmpty())
+        for (listener in fineListeners) {
+            listener::class.java.getDeclaredMethod("onProviderEnabled", String::class.java)
+            listener::class.java.getDeclaredMethod("onProviderDisabled", String::class.java)
+            listener.onProviderDisabled(LocationManager.GPS_PROVIDER)
+            listener.onProviderEnabled(LocationManager.GPS_PROVIDER)
+        }
+        fineMonitor.stop()
+
+        shadowOf(context).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        shadowOf(context).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val coarseMonitor = GuidanceLocationMonitor(context) { _, _, _ -> }
+        assertTrue(coarseMonitor.start())
+        val coarseListeners = shadowLm.locationUpdateListeners
+        assertTrue(coarseListeners.isNotEmpty())
+        for (listener in coarseListeners) {
+            listener::class.java.getDeclaredMethod("onProviderEnabled", String::class.java)
+            listener::class.java.getDeclaredMethod("onProviderDisabled", String::class.java)
+            listener.onProviderDisabled(LocationManager.NETWORK_PROVIDER)
+            listener.onProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+        coarseMonitor.stop()
+    }
+
+    @Test
+    fun destroyedActivityClearsPendingNotificationPromptSoLaterStartWorks() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope)
+        runtime.bindPermissionRequester { /* destroyed before result arrives */ }
+
+        var firstReady = false
+        runtime.prepareStart { firstReady = true }
+        assertFalse(firstReady)
+
+        // Activity destroyed/disposed while permission dialog was open.
+        runtime.bindPermissionRequester(null)
+
+        var secondAskCalls = 0
+        var secondReady = false
+        runtime.bindPermissionRequester { onResult ->
+            secondAskCalls += 1
+            onResult()
+        }
+        runtime.prepareStart { secondReady = true }
+        assertTrue("Later Start after Activity destruction must proceed instead of hanging", secondReady)
+    }
+
+    @Test
+    fun prepareStartClearsSpeechOwnedWhenStartGuidanceReturnsEarly() {
+        shadowOf(context).grantPermissions(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.POST_NOTIFICATIONS,
+        )
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope)
+        runtime.start()
+
+        // No found route: startGuidance returns early without guiding.
+        runtime.prepareStart { directions.startGuidance(origin, 5.0) }
+        assertFalse("speechOwned must be cleared when startGuidance did not start guiding", runtime.speechOwned.value)
+    }
+
+    @Test
+    fun enterForegroundIllegalStateStopsServiceAndHandsGuidanceBackToScreen() =
+        runTest(UnconfinedTestDispatcher()) {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
+            val directions = DirectionsController(routing, backgroundScope)
+            directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
+
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = MutableStateFlow(true),
+                )
+            GuidanceService.testRuntime = runtime
+            GuidanceService.startForegroundForTest = {
+                throw IllegalStateException("ForegroundServiceStartNotAllowedException")
+            }
+
+            val controller =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            val service = controller.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+
+                assertTrue("Service must stop itself when startForeground throws IllegalStateException", shadowOf(service).isStoppedBySelf)
+                assertFalse("speechOwned must hand speech back to on-screen GuidanceRoute", runtime.speechOwned.value)
+                assertFalse("locationActive must hand location back to on-screen GuidanceRoute", runtime.locationActive.value)
+                assertTrue("Guidance itself remains active on screen", directions.directions.value?.guiding == true)
+            } finally {
+                controller.destroy()
+            }
+
+            // While runtime.start() is running in foreground, a blocked foreground start must not spin on 1 Hz fixes
+            // until the app leaves and returns to the foreground.
+            var restartAttempts = 0
+            val foreground = MutableStateFlow(true)
+            val retryRuntime =
+                AndroidGuidanceRuntime(
+                    application = context,
+                    directions = directions,
+                    settings = FakeSettingsRepository(),
+                    mainScope = backgroundScope,
+                    ioScope = backgroundScope,
+                    startService = { ctx ->
+                        restartAttempts += 1
+                        val c =
+                            Robolectric.buildService(
+                                GuidanceService::class.java,
+                                Intent(ctx, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                            )
+                        c.create().startCommand(0, 0).get()
+                        c.destroy()
+                        true
+                    },
+                    isAppForeground = foreground,
+                )
+            GuidanceService.testRuntime = retryRuntime
+            retryRuntime.start()
+            runCurrent()
+            assertEquals(1, restartAttempts)
+
+            directions.guide(GeoPoint(origin.lat - 0.0001, origin.lon), 5.0, Instant.fromEpochMilliseconds(2_000L))
+            runCurrent()
+            assertEquals("Failed foreground start must not retry on subsequent GPS fixes", 1, restartAttempts)
+            assertFalse(retryRuntime.speechOwned.value)
+
+            // Leaving and returning to foreground clears the block and allows starting again.
+            GuidanceService.startForegroundForTest = null
+            foreground.value = false
+            runCurrent()
+            foreground.value = true
+            runCurrent()
+            assertEquals(2, restartAttempts)
+        }
+
+    @Test
+    fun runtimeDoesNotStartServiceInBackgroundAndStartsWhenForegroundReturns() =
+        runTest {
+            shadowOf(context).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+            var startCount = 0
+            val foreground = MutableStateFlow(false)
+            val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
+            val directions = DirectionsController(routing, backgroundScope)
+            directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
+
+            val runtime =
+                AndroidGuidanceRuntime(
+                    application = context,
+                    directions = directions,
+                    settings = FakeSettingsRepository(),
+                    mainScope = backgroundScope,
+                    ioScope = backgroundScope,
+                    startService = {
+                        startCount += 1
+                        true
+                    },
+                    isAppForeground = foreground,
+                )
+            runtime.start()
+            runCurrent()
+
+            assertEquals("Must not call startForegroundService while app is backgrounded", 0, startCount)
+            assertFalse(runtime.speechOwned.value)
+
+            foreground.value = true
+            runCurrent()
+            assertEquals("Must start service once app returns to foreground", 1, startCount)
+            assertTrue(runtime.speechOwned.value)
+        }
+
+    @Test
+    fun arrivalStopTimeoutStillFiresWhenDirectionsEmitsEverySecond() =
+        runTest {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val lm = context.getSystemService(LocationManager::class.java)
+            shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
+            val directions = DirectionsController(routing, backgroundScope)
+            directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
+
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = dispatcher
+            val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), backgroundScope, backgroundScope)
+            GuidanceService.testRuntime = runtime
+
+            val controller =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            val service = controller.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+
+                // Leave TextToSpeech uninitialized (ready == null) and arrive, then simulate 1 Hz UI fixes.
+                directions.guide(dest, 5.0, Instant.fromEpochMilliseconds(1_000L))
+                runCurrent()
+                assertTrue(directions.directions.value?.hasArrived == true)
+                assertFalse("Must wait for speaker init deadline before stopping", shadowOf(service).isStoppedBySelf)
+
+                repeat(5) { step ->
+                    advanceTimeBy(500)
+                    runCurrent()
+                    if (step < 2) {
+                        assertFalse("Must still wait before 1.5 s init deadline expires", shadowOf(service).isStoppedBySelf)
+                    }
+                    directions.guide(
+                        GeoPoint(dest.lat + (step + 1) * 0.00001, dest.lon),
+                        5.0,
+                        Instant.fromEpochMilliseconds(2_000L + step * 500L),
+                    )
+                    runCurrent()
+                }
+                assertTrue(
+                    "Arrival stop deadline must fire despite continuous guide() emissions",
+                    shadowOf(service).isStoppedBySelf,
+                )
+            } finally {
+                controller.destroy()
+            }
+
+            // Also verify the 8 s arrival speech timeout fires despite continuous 1 Hz fixes when TTS stalls mid-speech.
+            directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
+            val speechController =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            val speechService = speechController.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+                ShadowTextToSpeech.addLanguageAvailability(Locale.US)
+                val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+                tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+                runCurrent()
+
+                directions.guide(dest, 5.0, Instant.fromEpochMilliseconds(10_000L))
+                runCurrent()
+                assertTrue(directions.directions.value?.hasArrived == true)
+                assertFalse("Must wait for arrival speech before stopping", shadowOf(speechService).isStoppedBySelf)
+
+                // Simulate 1 Hz GPS jitter within 25 m for 9 s without TTS ever calling onDone().
+                repeat(9) { step ->
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                    if (step < 7) {
+                        assertFalse("Must still wait before 8 s speech deadline expires", shadowOf(speechService).isStoppedBySelf)
+                    }
+                    directions.guide(
+                        GeoPoint(dest.lat + (step + 1) * 0.00001, dest.lon),
+                        5.0,
+                        Instant.fromEpochMilliseconds(11_000L + step * 1_000L),
+                    )
+                    runCurrent()
+                }
+                assertTrue(
+                    "Arrival speech timeout must stop service even when GPS fixes arrive every second",
+                    shadowOf(speechService).isStoppedBySelf,
+                )
+            } finally {
+                speechController.destroy()
+            }
+        }
+
+    @Test
+    fun transitGuidanceTicksInBackgroundAndStopsServiceOnTimetableArrival() =
+        runTest {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            var now = Instant.parse("2026-12-30T10:10:00Z")
+            val fakeClock =
+                object : Clock {
+                    override fun now(): Instant = now
+                }
+            val startTime = Instant.parse("2026-12-30T10:05:00Z")
+            val endTime = Instant.parse("2026-12-30T10:11:00Z")
+            val leg =
+                TransitLeg(
+                    mode = TransitLegMode.Tram,
+                    routeShortName = "4",
+                    routeLongName = "Tram 4",
+                    routeColorHex = null,
+                    routeTextColorHex = null,
+                    headsign = "Kunsthaus",
+                    agencyName = "VBZ",
+                    from = TransitStopPoint("Central", origin, time = startTime, timeZoneId = "UTC"),
+                    to = TransitStopPoint("Kunsthaus", dest, arrivalTime = endTime, timeZoneId = "UTC"),
+                    durationSeconds = 360L,
+                    distanceMeters = 1400.0,
+                    points = listOf(origin, dest),
+                    intermediateStops = emptyList(),
+                    realTime = true,
+                    cancelled = false,
+                )
+            val trip =
+                TransitItinerary(
+                    id = "trip-bg-1",
+                    startTime = startTime,
+                    endTime = endTime,
+                    durationSeconds = 360L,
+                    transfers = 0,
+                    legs = listOf(leg),
+                )
+            val transit =
+                TransitRouting { _, _, _, _ ->
+                    TransitPlanAnswer.Found(TransitPlan(itineraries = listOf(trip), server = "https://t.test"))
+                }
+            val directions =
+                DirectionsController(
+                    routing = Routing { _, _ -> RouteAnswer.Unreachable },
+                    scope = backgroundScope,
+                    transit = transit,
+                    clock = fakeClock,
+                )
+            directions.start("osm:node/1", dest, origin, mode = TravelMode.Transit)
+            runCurrent()
+            directions.startGuidance(null, placeName = "Kunsthaus Zurich")
+            runCurrent()
+            assertFalse(directions.directions.value?.hasArrived ?: true)
+
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = dispatcher
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(AppSettings(voiceGuidance = false)),
+                    backgroundScope,
+                    backgroundScope,
+                )
+            GuidanceService.testRuntime = runtime
+
+            val controller =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            val service = controller.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+                assertFalse(shadowOf(service).isStoppedBySelf)
+
+                // Advance timetable past arrival with screen off (no UI tickTransit running).
+                now = endTime + 1.minutes
+                advanceTimeBy(15_000L)
+                runCurrent()
+
+                assertTrue("Background ticker must call tickTransit() and reach arrival", directions.directions.value?.hasArrived == true)
+                assertTrue("Service must stop itself once transit arrives", shadowOf(service).isStoppedBySelf)
+            } finally {
+                controller.destroy()
+            }
+        }
+
+    @SuppressLint("MissingPermission")
+    @Test
+    fun coarseLocationFallsBackToNextProviderWhenFirstThrows() {
+        val lm = context.getSystemService(LocationManager::class.java)
+        val shadowLm = shadowOf(lm)
+        shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+        shadowLm.setProviderEnabled(LocationManager.FUSED_PROVIDER, true)
+        shadowOf(context).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+
+        val attempted = mutableListOf<String>()
+        val monitor =
+            GuidanceLocationMonitor(
+                context = context,
+                requestUpdates = { manager, provider, minTimeMs, minDistanceM, listener ->
+                    attempted += provider
+                    if (provider == LocationManager.NETWORK_PROVIDER) {
+                        throw SecurityException("network provider refused")
+                    }
+                    manager.requestLocationUpdates(provider, minTimeMs, minDistanceM, listener, Looper.getMainLooper())
+                },
+            ) { _, _, _ -> }
+
+        assertTrue("Must fall back to next candidate when first throws", monitor.start())
+        assertEquals(listOf(LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER), attempted)
+        monitor.stop()
+    }
+
+    @Test
+    fun recreatedActivityStillHandlesOpenGuidanceNotificationIntent() {
+        val guidanceIntent = Intent(context, MainActivity::class.java).setAction(GuidanceService.ACTION_OPEN_GUIDANCE)
+        var reopened = 0
+        var otherHandled = 0
+        handleCreateIntent(
+            intent = guidanceIntent,
+            hasSavedState = true,
+            onGuidanceOpen = { reopened += 1 },
+            onOtherIntent = { otherHandled += 1 },
+        )
+        assertEquals(1, reopened)
+        assertEquals(0, otherHandled)
+        assertNull("Handled guidance action is cleared so later rotations stay on current screen", guidanceIntent.action)
+
+        // Regular map links are still skipped when recreated from savedState.
+        val viewIntent = Intent(Intent.ACTION_VIEW)
+        handleCreateIntent(
+            intent = viewIntent,
+            hasSavedState = true,
+            onGuidanceOpen = { reopened += 1 },
+            onOtherIntent = { otherHandled += 1 },
+        )
+        assertEquals(1, reopened)
+        assertEquals(0, otherHandled)
+    }
+
+    @Test
+    fun uiEndGuidanceWithActiveRuntimeStopsServiceAndRemovesNotification() =
+        runTest {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val lm = context.getSystemService(LocationManager::class.java)
+            shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
+            val directions = DirectionsController(routing, backgroundScope)
+            GuidanceService.serviceDispatcher = StandardTestDispatcher(testScheduler)
+
+            var serviceController: org.robolectric.android.controller.ServiceController<GuidanceService>? = null
+            val runtime =
+                AndroidGuidanceRuntime(
+                    application = context,
+                    directions = directions,
+                    settings = FakeSettingsRepository(),
+                    mainScope = backgroundScope,
+                    ioScope = backgroundScope,
+                    startService = { ctx ->
+                        val c =
+                            Robolectric.buildService(
+                                GuidanceService::class.java,
+                                Intent(ctx, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                            )
+                        serviceController = c
+                        c.create().startCommand(0, 0)
+                        true
+                    },
+                    isAppForeground = MutableStateFlow(true),
+                )
+            GuidanceService.testRuntime = runtime
+            runtime.start()
+
+            directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
+            runCurrent()
+
+            val controller = serviceController
+            assertNotNull(controller)
+            val service = controller!!.get()
+            try {
+                val nm = context.getSystemService(NotificationManager::class.java)
+                assertTrue(nm.activeNotifications.any { it.id == GuidanceService.NOTIFICATION_ID })
+
+                // Ending from UI (End button / System Back) triggers runtime.start() before GuidanceService.runJob.
+                directions.endGuidance()
+                runCurrent()
+
+                assertTrue("Service must stop itself when UI ends guidance", shadowOf(service).isStoppedBySelf)
+                assertTrue("Foreground state must be removed on UI End", shadowOf(service).isForegroundStopped)
+                assertFalse(
+                    "Ongoing notification must be cancelled on UI End",
+                    nm.activeNotifications.any { it.id == GuidanceService.NOTIFICATION_ID },
+                )
+            } finally {
+                controller.destroy()
+            }
         }
 }

@@ -364,7 +364,7 @@ internal fun rememberGuidance(
             if (open.mode == TravelMode.Transit) {
                 directions.replanTransit()
             } else {
-                locationState.lastLocation?.let { loc -> loc.point?.let(directions::routeAgainFrom) }
+                guidanceRouteAgainPosition(open, locationState.lastLocation?.point)?.let(directions::routeAgainFrom)
             }
         },
         onEnd = directions::endGuidance,
@@ -401,6 +401,12 @@ internal fun rememberGuidance(
             },
     )
 }
+
+/** Chooses the current position for **Find a new route**, preferring the background service's latest fix. */
+internal fun guidanceRouteAgainPosition(
+    open: Directions,
+    uiLastLocation: GeoPoint?,
+): GeoPoint? = open.position ?: uiLastLocation
 
 /**
  * The time guidance names in its bar: at the route's end, when the user first came there

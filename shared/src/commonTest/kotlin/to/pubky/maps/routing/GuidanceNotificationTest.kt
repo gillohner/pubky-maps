@@ -3,6 +3,7 @@ package to.pubky.maps.routing
 import kotlinx.datetime.TimeZone
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.guidanceRouteAgainPosition
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -256,5 +257,24 @@ class GuidanceNotificationTest {
         val content = guidanceNotificationContent(d, phoneZone = TimeZone.UTC)
         assertNotNull(content)
         assertEquals("You have arrived at Cafe Odeon.", content.title)
+    }
+
+    @Test
+    fun `route again prefers background service position over stale ui location`() {
+        val route = sampleRoute()
+        val bgPos = GeoPoint(47.3755, 8.5425)
+        val staleUi = GeoPoint(47.3769, 8.5417)
+        val withBg =
+            Directions(
+                placeUri = "osm:node/1",
+                place = dest,
+                mode = TravelMode.Car,
+                position = bgPos,
+                status = RouteStatus.Found(route, "s"),
+                guiding = true,
+            )
+        assertEquals(bgPos, guidanceRouteAgainPosition(withBg, staleUi))
+        assertEquals(bgPos, guidanceRouteAgainPosition(withBg, null))
+        assertEquals(staleUi, guidanceRouteAgainPosition(withBg.copy(position = null), staleUi))
     }
 }

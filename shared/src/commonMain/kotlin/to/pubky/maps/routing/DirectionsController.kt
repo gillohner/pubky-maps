@@ -1536,6 +1536,7 @@ class DirectionsController(
     fun endGuidance() {
         val current = state.value ?: return
         if (!current.guiding) return
+        voicePrompts.forget()
         rebuildingForStopChange = false
         pendingStops = null
         transitReplanJob?.cancel()

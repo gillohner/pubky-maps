@@ -3597,4 +3597,35 @@ class DirectionsControllerTest {
                     ?.map { it.name },
             )
         }
+
+    @Test
+    fun endGuidanceForgetsSpokenPromptsSoSameRouteSpeaksAgain() =
+        runTest {
+            val pts = listOf(GeoPoint(47.3769, 8.5417), GeoPoint(47.3755, 8.5425), GeoPoint(47.3702, 8.5450))
+            val route =
+                Route(
+                    seconds = 120.0,
+                    meters = 1000.0,
+                    points = pts,
+                    steps =
+                        listOf(
+                            RouteStep("Drive south.", Turn.Depart, 200.0, pts[0], shapeIndex = 0, seconds = 30.0),
+                            RouteStep("Turn right.", Turn.Right, 800.0, pts[1], shapeIndex = 1, seconds = 90.0),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, pts[2], shapeIndex = 2, seconds = 0.0),
+                        ),
+                )
+            val c = DirectionsController(Routing { _, _ -> RouteAnswer.Found(route, "s") }, backgroundScope)
+            c.start("osm:node/1", pts.last(), pts.first())
+            runCurrent()
+
+            c.startGuidance(pts.first())
+            val firstSpoken = c.voicePrompts.next(c.directions.value!!)
+            assertEquals("Drive south.", firstSpoken)
+
+            // Simulates GuidanceService ACTION_END cancelling collection before guiding=false is collected.
+            c.endGuidance()
+            c.startGuidance(pts.first())
+            val restartedSpoken = c.voicePrompts.next(c.directions.value!!)
+            assertEquals("Drive south.", restartedSpoken)
+        }
 }

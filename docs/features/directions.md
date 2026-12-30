@@ -349,7 +349,8 @@ planning fades out under them; when it ends they slide out again and route plann
 - On a wide screen the banner and the bar are as wide as the side panel, at the start, with the
   credits beside the bar and the buttons at the screen's end.
 - While guidance runs, one low-importance ongoing notification shows the next turn and distance,
-  the arrival time, and an **End** action; tapping it opens the map back onto guidance.
+  the arrival time, and an **End** action (using `VISIBILITY_PRIVATE` on the lock screen with only
+  `"Turn-by-turn guidance"` shown publicly); tapping it opens the map back onto guidance.
 - While all goes well the screen has four tap targets: the voice, **Search**, **End** and the
   credits (or three where the phone cannot speak or when eight stops already lie ahead).
 - A missing part of the app is named in the map's notice chip under the banner, but not routing:

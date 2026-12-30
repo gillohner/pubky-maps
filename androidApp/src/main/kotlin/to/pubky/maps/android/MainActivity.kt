@@ -48,8 +48,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val appInfo = AppInfo(versionName = BuildConfig.VERSION_NAME, versionCode = BuildConfig.VERSION_CODE.toLong())
-        // A recreated activity (rotation) gets the intent it was started with again: handle it once.
-        if (savedInstanceState == null) handleIntent(intent)
+        // A recreated activity (rotation) gets the intent it was started with again: handle it once,
+        // except a guidance notification tap while restored in another screen.
+        handleCreateIntent(
+            intent = intent,
+            hasSavedState = savedInstanceState != null,
+            onGuidanceOpen = { openMapFromNotification.trySend(Unit) },
+            onOtherIntent = { handleIncomingIntent(it) },
+        )
         val links =
             AppLinks(
                 mapLinks = app.mapLinks,
@@ -120,8 +126,13 @@ class MainActivity : ComponentActivity() {
     /** Pubky Ring's return link, a map link another app sent (a link or shared text), or a GPX file. */
     private fun handleIntent(intent: Intent?) {
         if (dispatchGuidanceNotificationIntent(intent) { openMapFromNotification.trySend(Unit) }) {
+            intent?.action = null
             return
         }
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
         when (val incoming = intent?.incoming()) {
             is IncomingIntent.RingReturn -> {
                 app.account.onRingCallback(incoming.url)
@@ -154,6 +165,20 @@ internal fun dispatchGuidanceNotificationIntent(
     if (intent?.action != GuidanceService.ACTION_OPEN_GUIDANCE) return false
     openMap()
     return true
+}
+
+/** Handles initial launch intents and still honors guidance notification taps when recreated from saved state. */
+internal fun handleCreateIntent(
+    intent: Intent?,
+    hasSavedState: Boolean,
+    onGuidanceOpen: () -> Unit,
+    onOtherIntent: (Intent?) -> Unit,
+) {
+    if (dispatchGuidanceNotificationIntent(intent, onGuidanceOpen)) {
+        intent?.action = null
+        return
+    }
+    if (!hasSavedState) onOtherIntent(intent)
 }
 
 /**
