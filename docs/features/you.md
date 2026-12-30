@@ -94,7 +94,13 @@ Sections appear in this order:
    phone-only items, and shows `"Routes on your homeserver are hidden while Experimental is off."`
    on **You** and **Routes** when the account has private routes; if a queued delete completes while
    typed posts are off, a 1-item check of `/priv/maps/v1/posts/` clears that notice once no
-   homeserver routes remain.
+   homeserver routes remain. Deleting the last route shown clears the account's private routes only when
+   a scan of `/priv/maps/v1/posts/` since the cache was read listed every route; when it failed,
+   met a route this version cannot read or stopped at its 500-route limit, the phone scans again
+   (when it is next online, if the connection just dropped), lists what is left and keeps the
+   notice while any route remains. If that scan fails, or Experimental is turned off before it
+   ends, the 1-item check runs once Experimental is off and the phone is online, while the app keeps
+   running; after a restart the notice stays until a scan with Experimental on.
 6. **Tags (`N`):** your tags as a wrapping cloud, ordered by how many places carry each tag (with
    pending tags highlighted with a clock and higher-count tags emphasised); up to 12 tags show
    before **Show all `N` tags** expands inline. Tapping a tag opens a page of every place carrying
