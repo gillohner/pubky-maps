@@ -9,8 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.filter
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -1250,6 +1254,7 @@ class AlongRouteGuidanceEffectsTest {
                 ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
             }
         lateinit var directions: DirectionsController
+        lateinit var alongController: AlongRouteController
         lateinit var searchUi: to.pubky.maps.routing.GuidanceSearchUi
         val alongState =
             mutableStateOf(
@@ -1273,7 +1278,7 @@ class AlongRouteGuidanceEffectsTest {
                         scope,
                     )
                 }
-            val alongController =
+            alongController =
                 remember {
                     AlongRouteController(AlongRouteSearch(emptySearch, io = Dispatchers.Unconfined), { pts -> pts.map { null } }, scope)
                 }
@@ -1308,6 +1313,7 @@ class AlongRouteGuidanceEffectsTest {
         }
         compose.runOnIdle {
             directions.startGuidance(p0)
+            alongController.open()
             // Near 20:00 campsite at 311 km (~p2): must be inserted between stop100 and stop400.
             searchUi.onPickPlace(
                 AlongRoutePlace(
@@ -1338,6 +1344,7 @@ class AlongRouteGuidanceEffectsTest {
         // Switching to ordinary along-route results (nearEvening = false) still prepends first.
         compose.runOnIdle {
             alongState.value = alongState.value.copy(nearEvening = false)
+            alongController.open()
         }
         compose.waitForIdle()
         compose.runOnIdle {
@@ -1544,6 +1551,7 @@ class AlongRouteGuidanceEffectsTest {
             )
         var currentRoute = initialRoute
         lateinit var directions: DirectionsController
+        lateinit var alongController: AlongRouteController
         lateinit var searchUi: to.pubky.maps.routing.GuidanceSearchUi
         val alongState =
             mutableStateOf(
@@ -1581,7 +1589,7 @@ class AlongRouteGuidanceEffectsTest {
                         scope,
                     )
                 }
-            val alongController =
+            alongController =
                 remember {
                     AlongRouteController(AlongRouteSearch(emptySearch, io = Dispatchers.Unconfined), { pts -> pts.map { null } }, scope)
                 }
@@ -1613,6 +1621,7 @@ class AlongRouteGuidanceEffectsTest {
             (directions.directions.value?.status as? RouteStatus.Found)?.route == reroutedRoute
         }
         compose.runOnIdle {
+            alongController.open()
             // Pick a stale AlongRoutePlace from initialRoute (routeAlongMeters ~378 km > rerouted Late Stop ~333.6 km).
             searchUi.onPickPlace(
                 AlongRoutePlace(
@@ -1644,7 +1653,7 @@ class AlongRouteGuidanceEffectsTest {
     fun plannedAlongRouteOvernightNearEveningInsertsStopInRouteOrderAndClosesCleanly() {
         val p0 = GeoPoint(46.0, 8.0)
         val pEarly = GeoPoint(47.0, 8.0)
-        val pCamp = GeoPoint(48.8, 8.0)
+        val pCamp = GeoPoint(49.0, 8.0)
         val pLate = GeoPoint(49.5, 8.0)
         val pDest = GeoPoint(50.0, 8.0)
         val baseLine = listOf(p0, pEarly, pCamp, pLate, pDest)
@@ -1697,8 +1706,9 @@ class AlongRouteGuidanceEffectsTest {
                     "overpass",
                 )
             }
-        val fixedNow = LocalDateTime(2026, 12, 29, 17, 0).toInstant(TimeZone.UTC)
-        val fixedClock = PlaceClock(fixedNow, TimeZone.UTC)
+        val zurich = TimeZone.of("Europe/Zurich")
+        val fixedNow = LocalDateTime(2026, 12, 29, 17, 0).toInstant(zurich)
+        val fixedClock = PlaceClock(fixedNow, zurich)
         lateinit var directions: DirectionsController
         lateinit var alongController: AlongRouteController
 
@@ -1828,5 +1838,169 @@ class AlongRouteGuidanceEffectsTest {
         compose.onNodeWithContentDescription("Close").assertIsDisplayed().performClick()
         compose.waitForIdle()
         assertFalse(alongController.state.value.open)
+    }
+
+    @Test
+    fun plannedAlongRouteNearEveningOffStillInsertsInOrderAndIgnoresDuplicateTap() {
+        val p0 = GeoPoint(46.0, 8.0)
+        val pEarly = GeoPoint(46.05, 8.0)
+        val pMid = GeoPoint(46.15, 8.0)
+        val pLate = GeoPoint(49.5, 8.0)
+        val pDest = GeoPoint(50.0, 8.0)
+        val baseLine = listOf(p0, pEarly, pMid, pLate, pDest)
+        val plannedRoute =
+            Route(
+                baseLine,
+                seconds = 14_400.0,
+                meters = 444_800.0,
+                legs =
+                    listOf(
+                        RouteLeg(300.0, 5_560.0, endPointIndex = 1),
+                        RouteLeg(12_300.0, 383_640.0, endPointIndex = 3),
+                        RouteLeg(1_800.0, 55_600.0, endPointIndex = 4),
+                    ),
+            )
+        val earlyStop = RouteStop("osm:node/10", pEarly, "Early Stop")
+        val lateStop = RouteStop("osm:node/40", pLate, "Late Stop")
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+
+                override suspend fun overpassCorridor(
+                    category: SearchCategory,
+                    bands: List<CorridorBand>,
+                    box: GeoBox,
+                    centre: GeoPoint,
+                ) = SourceAnswer.Answered(
+                    listOf(
+                        OfflinePlace(
+                            osm = OsmId(OsmType.Node, 20),
+                            name = "Start Camp",
+                            point = pMid,
+                            category = "Campsite",
+                            key = "tourism",
+                            value = "camp_site",
+                        ),
+                    ),
+                    "overpass",
+                )
+            }
+        val zurich = TimeZone.of("Europe/Zurich")
+        val fixedNow = LocalDateTime(2026, 12, 29, 17, 0).toInstant(zurich)
+        val fixedClock = PlaceClock(fixedNow, zurich)
+        lateinit var directions: DirectionsController
+        lateinit var alongController: AlongRouteController
+        lateinit var latestSearchUi: to.pubky.maps.routing.GuidanceSearchUi
+        var showExitingOverlay by mutableStateOf(false)
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            directions =
+                remember {
+                    DirectionsController(Routing { _, _ -> RouteAnswer.Found(plannedRoute, "https://v.test") }, scope)
+                }
+            alongController =
+                remember {
+                    AlongRouteController(
+                        AlongRouteSearch(
+                            search,
+                            io = Dispatchers.Unconfined,
+                            clock = { fixedClock },
+                            ensureTimeZonesLoaded = {},
+                        ),
+                        detourSeconds = { pts -> pts.map { 60.0 } },
+                        scope = scope,
+                        detourSecondsFrom = { pts, _ -> pts.map { 180.0 } },
+                    )
+                }
+            val open by directions.directions.collectAsState()
+            val alongState by alongController.state.collectAsState()
+            LaunchedEffect(Unit) {
+                directions.start("osm:node/99", pDest, p0, mode = TravelMode.Car, stops = listOf(earlyStop, lateStop))
+            }
+            val searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongState,
+                    directions = directions,
+                    voiceInput = null,
+                    now = fixedNow,
+                    hasTileSheet = false,
+                )
+            latestSearchUi = searchUi
+            PubkyMapsTheme(darkTheme = false) {
+                RouteScreen(
+                    route = open?.let { RouteFixtures.ui(it) },
+                    plannedAlongSearch =
+                        searchUi.takeIf {
+                            showExitingOverlay ||
+                                (open != null && !open!!.guiding && alongState.open && alongState.showingResults)
+                        },
+                )
+            }
+        }
+        compose.waitUntil(5_000) { directions.directions.value?.status is RouteStatus.Found }
+        compose.runOnIdle {
+            alongController.pickTile(AlongRouteTile.Overnight, directions.directions.value!!, nearEvening = false)
+        }
+        compose.waitUntil(5_000) {
+            val s = alongController.state.value
+            !s.nearEvening && !s.loading && s.results.isNotEmpty()
+        }
+        val picked =
+            alongController.state.value.results
+                .single()
+        compose.runOnIdle {
+            // Two rapid taps on Add stop: second arrives after alongController.close() while sheet slides out.
+            latestSearchUi.onPickPlace(picked)
+            latestSearchUi.onPickPlace(picked)
+        }
+        compose.waitUntil(5_000) {
+            !alongController.state.value.open &&
+                directions.directions.value
+                    ?.stops
+                    ?.size == 3
+        }
+        assertEquals(
+            listOf("Early Stop", "Start Camp", "Late Stop"),
+            directions.directions.value
+                ?.stops
+                ?.map { it.name },
+        )
+
+        // While PlannedAlongRouteOverlay is animating out (active = false), Add stop must be disabled.
+        compose.runOnIdle {
+            alongController.pickTile(AlongRouteTile.Overnight, directions.directions.value!!, nearEvening = false)
+        }
+        compose.waitUntil(5_000) {
+            val s = alongController.state.value
+            !s.loading && s.results.isNotEmpty()
+        }
+        compose.runOnIdle {
+            alongController.selectPlace(picked.result.place.uri)
+            showExitingOverlay = true
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Add stop").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread {
+            alongController.close()
+            showExitingOverlay = false
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onAllNodesWithText("Add stop").filter(isNotEnabled()).assertCountEquals(1)
+        compose.mainClock.autoAdvance = true
     }
 }

@@ -222,7 +222,7 @@ internal fun AlongRouteResultsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (ui.hasTileSheet || picked != null) {
-                    IconButton(onClick = backAction) {
+                    IconButton(onClick = backAction, enabled = active) {
                         Icon(AppIcons.ArrowBack, contentDescription = "Back")
                     }
                 } else {
@@ -242,7 +242,7 @@ internal fun AlongRouteResultsSheet(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).semantics { heading() },
                 )
-                IconButton(onClick = ui.onClose) {
+                IconButton(onClick = ui.onClose, enabled = active) {
                     Icon(AppIcons.Close, contentDescription = "Close")
                 }
             }
@@ -252,6 +252,7 @@ internal fun AlongRouteResultsSheet(
                         picked = picked,
                         preferredFuelGrade = state.activeFuelGrade,
                         now = ui.now,
+                        enabled = active,
                         onAddStop = { ui.onPickPlace(picked) },
                         modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                     )
@@ -276,6 +277,7 @@ internal fun AlongRouteResultsSheet(
                                     FilterChip(
                                         selected = state.sortByCheapest,
                                         onClick = ui.onToggleCheapestFuel,
+                                        enabled = active,
                                         label = { Text("Cheapest") },
                                         leadingIcon = if (state.sortByCheapest) ({ LabelIcon(AppIcons.Check) }) else null,
                                     )
@@ -286,10 +288,14 @@ internal fun AlongRouteResultsSheet(
                                             FilterChip(
                                                 selected = false,
                                                 onClick = { gradeMenuOpen = true },
+                                                enabled = active,
                                                 label = { Text(state.activeFuelGrade?.label ?: "Fuel") },
                                                 trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
                                             )
-                                            AppDropdownMenu(expanded = gradeMenuOpen, onDismissRequest = { gradeMenuOpen = false }) {
+                                            AppDropdownMenu(
+                                                expanded = active && gradeMenuOpen,
+                                                onDismissRequest = { gradeMenuOpen = false },
+                                            ) {
                                                 for (grade in state.availableFuelGrades) {
                                                     val selected = grade == state.activeFuelGrade
                                                     DropdownMenuItem(
@@ -313,6 +319,7 @@ internal fun AlongRouteResultsSheet(
                                         FilterChip(
                                             selected = state.nearEvening,
                                             onClick = ui.onToggleNearEvening,
+                                            enabled = active,
                                             label = { Text(evening.label) },
                                             leadingIcon = if (state.nearEvening) ({ LabelIcon(AppIcons.Check) }) else null,
                                         )
@@ -323,6 +330,7 @@ internal fun AlongRouteResultsSheet(
                                     includeNoCampsites = state.offersNoCampsitesFilter,
                                     onToggle = ui.onToggleOvernightFilter,
                                     keyPrefix = "along-overnight",
+                                    enabled = active,
                                 )
                             }
                         }
@@ -391,7 +399,7 @@ internal fun AlongRouteResultsSheet(
                             modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = maxListHeight),
                         ) {
                             items(state.results, key = { it.result.place.uri }) { item ->
-                                AlongRouteResultRow(item, ui.now, state.activeFuelGrade) {
+                                AlongRouteResultRow(item, ui.now, state.activeFuelGrade, enabled = active) {
                                     ui.onSelectPlace(item.result.place.uri)
                                 }
                             }
@@ -408,6 +416,7 @@ private fun AlongRoutePickedCard(
     picked: AlongRoutePlace,
     preferredFuelGrade: FuelGrade?,
     now: PlaceClock?,
+    enabled: Boolean,
     onAddStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -495,6 +504,7 @@ private fun AlongRoutePickedCard(
         Spacer(Modifier.height(Space.xs))
         Button(
             onClick = onAddStop,
+            enabled = enabled,
             modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
         ) {
             Text("Add stop")
@@ -624,6 +634,7 @@ private fun AlongRouteResultRow(
     item: AlongRoutePlace,
     now: PlaceClock?,
     preferredFuelGrade: FuelGrade? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val place = item.result.place
@@ -654,7 +665,7 @@ private fun AlongRouteResultRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = TouchTarget)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = Space.xs, vertical = Space.xs)
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,

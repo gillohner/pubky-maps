@@ -619,7 +619,7 @@ class AlongRouteController(
         val fallbackAhead =
             when {
                 route == null -> listOfNotNull(position, directions.place)
-                !directions.guiding -> route.points
+                !directions.guiding -> routePointsAhead(route, progress = null, position = null)
                 else -> routePointsAhead(route, progress, position)
             }
         if (fallbackAhead.isEmpty()) return

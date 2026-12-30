@@ -146,6 +146,7 @@ class EveningWindowTest {
             // Where the route is at 20:00: three quarters of the way, at about 49° N.
             val evening = site(2, "Aire du Nord", GeoPoint(49.0, 8.002))
             val askedBands = mutableListOf<List<GeoPoint>>()
+            val askedBoxes = mutableListOf<GeoBox>()
             val fakeSearch =
                 object : PlaceSearch {
                     override suspend fun photon(
@@ -169,16 +170,8 @@ class EveningWindowTest {
                         centre: GeoPoint,
                     ): SourceAnswer<List<OfflinePlace>> {
                         askedBands += bands.flatMap { it.points }
-                        return SourceAnswer.Answered(
-                            listOf(nearby, evening).filter { place ->
-                                bands.any { band ->
-                                    band.points.any { pt ->
-                                        abs(pt.lat - place.point.lat) < 0.3 && abs(pt.lon - place.point.lon) < 0.3
-                                    }
-                                }
-                            },
-                            "overpass",
-                        )
+                        askedBoxes += box
+                        return SourceAnswer.Answered(listOf(nearby, evening), "overpass")
                     }
                 }
             val fromDriver = mutableListOf<Int>()
@@ -232,6 +225,7 @@ class EveningWindowTest {
             val window = assertNotNull(ahead.eveningWindow)
             assertEquals("Near 20:00", window.label)
             assertTrue(askedBands.last().all { it.lat < 46.4 }, "first search covers the 30 km ahead")
+            assertTrue(askedBoxes.last().north < 46.4, "first corridor box stays within 30 km: ${askedBoxes.last()}")
             assertEquals(listOf(1), fromDriver)
 
             controller.toggleNearEvening(directions)
@@ -745,6 +739,7 @@ class EveningWindowTest {
                     point = GeoPoint(49.0, 8.002),
                 )
             val askedBands = mutableListOf<List<GeoPoint>>()
+            val askedBoxes = mutableListOf<GeoBox>()
             val fakeSearch =
                 object : PlaceSearch {
                     override suspend fun photon(
@@ -768,16 +763,8 @@ class EveningWindowTest {
                         centre: GeoPoint,
                     ): SourceAnswer<List<OfflinePlace>> {
                         askedBands += bands.flatMap { it.points }
-                        return SourceAnswer.Answered(
-                            listOf(nearby, evening).filter { place ->
-                                bands.any { band ->
-                                    band.points.any { pt ->
-                                        abs(pt.lat - place.point.lat) < 0.3 && abs(pt.lon - place.point.lon) < 0.3
-                                    }
-                                }
-                            },
-                            "overpass",
-                        )
+                        askedBoxes += box
+                        return SourceAnswer.Answered(listOf(nearby, evening), "overpass")
                     }
                 }
             val fromStart = mutableListOf<Int>()
@@ -836,6 +823,7 @@ class EveningWindowTest {
             val startCorridor = controller.state.value
             assertFalse(startCorridor.nearEvening)
             assertTrue(askedBands.last().all { it.lat < 46.4 }, "un-toggling searches from the planned route start")
+            assertTrue(askedBoxes.last().north < 46.4, "planned corridor box stays within 30 km of start: ${askedBoxes.last()}")
             assertEquals(listOf("Stellplatz Süd"), startCorridor.results.map { it.result.place.title })
             assertEquals(listOf(1), fromStart)
 

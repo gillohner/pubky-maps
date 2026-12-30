@@ -182,27 +182,32 @@ class StartHereTest {
     @Test
     fun addStopSearchShowsOvernightNearEveningOptionAndInvokesAction() {
         var opened = 0
-        val searchWithEvening =
-            StartSearch(
-                MapSearch(SearchState(mode = SearchMode.Editing), recents = emptyList(), userLocation = null, actions = SearchActions()),
-                hint = "Add stop",
-                onChooseOnMap = {},
-                onOvernightNearEvening = { opened += 1 },
-            )
-        planning(RouteFixtures.directions(), mutableListOf(), searchWithEvening)
+        var offerEvening by mutableStateOf<(() -> Unit)?>({ opened += 1 })
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                RouteScreen(
+                    RouteFixtures.ui(RouteFixtures.directions(), tapped = mutableListOf()),
+                    startSearch =
+                        StartSearch(
+                            MapSearch(
+                                SearchState(mode = SearchMode.Editing),
+                                recents = emptyList(),
+                                userLocation = null,
+                                actions = SearchActions(),
+                            ),
+                            hint = "Add stop",
+                            onChooseOnMap = {},
+                            onOvernightNearEvening = offerEvening,
+                        ),
+                )
+            }
+        }
+        compose.waitForIdle()
         compose.onNodeWithText("Overnight near 20:00").assertIsDisplayed().performClick()
         assertEquals(1, opened)
 
-        planning(
-            RouteFixtures.directions(),
-            mutableListOf(),
-            StartSearch(
-                MapSearch(SearchState(mode = SearchMode.Editing), recents = emptyList(), userLocation = null, actions = SearchActions()),
-                hint = "Add stop",
-                onChooseOnMap = {},
-                onOvernightNearEvening = null,
-            ),
-        )
+        compose.runOnIdle { offerEvening = null }
+        compose.waitForIdle()
         compose.onNodeWithText("Overnight near 20:00").assertDoesNotExist()
     }
 }

@@ -290,7 +290,7 @@ internal fun rememberStartSearch(
     val clockNow = instant?.let { PlaceClock(it, TimeZone.currentSystemDefault(), tzVersion) }
     val now = if (rowsTellTime(state.listed)) clockNow else null
     val offerEvening =
-        remember(choosing, open, clockNow, onOvernightNearEvening) {
+        remember(choosing, open, clockNow, onOvernightNearEvening != null) {
             onOvernightNearEvening != null && clockNow != null && shouldOfferOvernightNearEvening(choosing, open, clockNow)
         }
     return StartSearch(

@@ -1008,30 +1008,32 @@ fun rememberAlongRouteSearchUi(
     val onPickPlace =
         remember(alongController, directions, alongState.nearEvening, alongState.searchedRoute) {
             { picked: to.pubky.maps.search.AlongRoutePlace ->
-                val p = picked.result.place
-                val pt = p.point
-                if (pt != null) {
-                    val liveState = alongController.state.value
-                    val nearEvening = alongState.nearEvening || liveState.nearEvening
-                    val searchedRoute = alongState.searchedRoute ?: liveState.searchedRoute
-                    val stop = RouteStop(p.uri, pt, alongRoutePlaceTitle(picked.result), p.osm)
-                    if (directions.directions.value?.guiding == true) {
-                        directions.addNextStop(
-                            stop,
-                            insertAfterEarlierStops = nearEvening,
-                            routeAlongMeters = picked.routeAlongMeters,
-                            searchedRoute = searchedRoute,
-                        )
-                    } else {
-                        directions.addStop(
-                            stop,
-                            insertAfterEarlierStops = nearEvening,
-                            routeAlongMeters = picked.routeAlongMeters,
-                            searchedRoute = searchedRoute,
-                        )
+                val liveState = alongController.state.value
+                if (liveState.open) {
+                    val p = picked.result.place
+                    val pt = p.point
+                    if (pt != null) {
+                        val nearEvening = alongState.nearEvening || liveState.nearEvening
+                        val searchedRoute = alongState.searchedRoute ?: liveState.searchedRoute
+                        val stop = RouteStop(p.uri, pt, alongRoutePlaceTitle(picked.result), p.osm)
+                        if (directions.directions.value?.guiding == true) {
+                            directions.addNextStop(
+                                stop,
+                                insertAfterEarlierStops = nearEvening,
+                                routeAlongMeters = picked.routeAlongMeters,
+                                searchedRoute = searchedRoute,
+                            )
+                        } else {
+                            directions.addStop(
+                                stop,
+                                insertAfterEarlierStops = true,
+                                routeAlongMeters = picked.routeAlongMeters,
+                                searchedRoute = searchedRoute,
+                            )
+                        }
                     }
+                    alongController.close()
                 }
-                alongController.close()
             }
         }
     val onSelectPlace = remember(alongController) { { uri: String? -> alongController.selectPlace(uri) } }
