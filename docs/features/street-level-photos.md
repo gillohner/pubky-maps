@@ -21,7 +21,7 @@ The page shows Panoramax' photos that are:
 - nearest first, one per sequence (a walk or drive past takes many nearly equal frames);
 - at most six, in a row that scrolls sideways.
 
-Each photo shows who took it (wrapping when needed) and the month, and is one TalkBack stop naming
+Each photo shows who took it (wrapping up to four lines; TalkBack reads the full name) and the month, and is one TalkBack stop naming
 both. Under the row, each licence of the photos shown (CC BY-SA 4.0, Etalab 2.0) opens its text. Each
 thumbnail loads from the Panoramax instance that holds it.
 
@@ -49,7 +49,7 @@ Street view fills the screen with one photo on a dark stage, using the instance'
   up at zoom 17, with a dot where the photo was taken and a cone as wide as the view (20° to 120°)
   where you look. It moves along with each step.
 - **Credits.** A card beside the minimap names who took the photo (on one line; the place page's
-  row shows a long name whole), the month, "360° photo" for one, and its licence ("Panoramax,
+  row wraps up to four lines), the month, "360° photo" for one, and its licence ("Panoramax,
   CC BY-SA 4.0"), which opens the licence's text. Its flag button, **Report**, opens the photo on
   the Panoramax instance that holds it, where it is reported.
 - **While it loads.** Before the first photo: "Loading street view…". A step to a photo not known

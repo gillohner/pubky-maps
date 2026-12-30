@@ -143,42 +143,58 @@ class StreetPhotosScreenshotTest {
     @Test
     fun largeFontSectionPhoneLight() =
         capture("place-street-photos-section-large-font-phone", 412, 915, dark = false, largeFont = true) {
-            val sparsePage =
-                PlacePageState(
-                    place =
-                        PlaceRef(
-                            "https://www.openstreetmap.org/node/4",
-                            "Café Kaserne",
-                            GeoPoint(47.3752, 8.5302),
-                            null,
-                            PlaceSource.Map,
-                        ),
-                    loading = emptySet(),
-                )
-            val context =
-                PlacePageContext(
-                    now = LocalDateTime(LocalDate(2026, 11, 25), LocalTime(12, 0)),
-                    nowMillis = 1_795_608_000_000,
-                    timeZone = TimeZone.UTC,
-                    language = "en",
-                    distance = null,
-                )
-            val sectionActions =
-                PlacePageActions(
-                    onClose = {},
-                    onShare = null,
-                    openIn = emptyList(),
-                    onOpenIn = {},
-                    onOpenLink = {},
-                    onLoadMorePosts = {},
-                    streetPhotos = listOf(photo(0, "Marie-Claire Dupont", "Apr 2024", "CC-BY-SA-4.0")) + photos,
-                )
-            Surface {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    PlaceSections(sparsePage, context, sectionActions)
-                }
+            sectionContent(listOf(photo(0, "Marie-Claire Dupont", "Apr 2024", "CC-BY-SA-4.0")) + photos)
+        }
+
+    @Test
+    fun veryLongAuthorLargeFontSectionPhoneLight() =
+        capture("place-street-photos-long-author-large-font-phone", 412, 915, dark = false, largeFont = true) {
+            sectionContent(
+                listOf(
+                    photo(0, "Association de cartographie libre du Grand Est (France)", "Apr 2024", "CC-BY-SA-4.0"),
+                    photo(1, "Marie-Claire Dupont", "Apr 2024", "CC-BY-SA-4.0"),
+                ) + photos.drop(1),
+            )
+        }
+
+    @Composable
+    private fun sectionContent(sectionPhotos: List<StreetPhoto>) {
+        val sparsePage =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        "https://www.openstreetmap.org/node/4",
+                        "Café Kaserne",
+                        GeoPoint(47.3752, 8.5302),
+                        null,
+                        PlaceSource.Map,
+                    ),
+                loading = emptySet(),
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate(2026, 11, 25), LocalTime(12, 0)),
+                nowMillis = 1_795_608_000_000,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+            )
+        val sectionActions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                streetPhotos = sectionPhotos,
+            )
+        Surface {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                PlaceSections(sparsePage, context, sectionActions)
             }
         }
+    }
 }
 
 /** A drawn stand-in for a street photo: sky, house fronts, the street. */
