@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
@@ -44,6 +45,7 @@ import to.pubky.maps.routing.MapEmissionZoneDetail
 import to.pubky.maps.routing.evaluateMapEmissionZone
 import to.pubky.maps.ui.MapColors
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 /** Minimum map zoom at which bundled low emission and urban-toll zone polygons draw. */
 internal const val EMISSION_ZONE_MIN_ZOOM = 9.0
@@ -61,9 +63,11 @@ private val LEZ_FILL_LAYER_IDS = EmissionZoneMapCompliance.entries.mapTo(linkedS
 internal data class EmissionZoneMapData(
     val features: FeatureCollection<Polygon, JsonObject>,
     val detailsById: Map<String, MapEmissionZoneDetail>,
+    val activeZones: List<EmissionZone> = emptyList(),
+    val ready: Boolean = false,
 )
 
-internal val EmptyEmissionZoneMapData = EmissionZoneMapData(FeatureCollection(emptyList()), emptyMap())
+internal val EmptyEmissionZoneMapData = EmissionZoneMapData(FeatureCollection(emptyList()), emptyMap(), emptyList(), ready = false)
 
 private fun BoundaryRing.toClosedPositions(): List<Position>? {
     if (count < 3) return null
@@ -86,9 +90,10 @@ internal fun emissionZoneMapData(
         PlaceClock(Clock.System.now(), TimeZone.currentSystemDefault()).at(pt)
     },
 ): EmissionZoneMapData {
-    if (zones.isEmpty()) return EmptyEmissionZoneMapData
+    if (zones.isEmpty()) return EmissionZoneMapData(FeatureCollection(emptyList()), emptyMap(), emptyList(), ready = true)
     val features = ArrayList<Feature<Polygon, JsonObject>>(zones.size)
     val detailsById = LinkedHashMap<String, MapEmissionZoneDetail>(zones.size)
+    val activeZones = ArrayList<EmissionZone>(zones.size)
     for (zone in zones) {
         val evaluated = evaluateMapEmissionZone(zone, vehicle, nowAtPoint) ?: continue
         var addedAny = false
@@ -114,30 +119,79 @@ internal fun emissionZoneMapData(
         }
         if (addedAny) {
             detailsById[zone.id] = evaluated
+            activeZones += zone
         }
     }
-    return EmissionZoneMapData(FeatureCollection(features), detailsById)
+    return EmissionZoneMapData(FeatureCollection(features), detailsById, activeZones, ready = true)
 }
 
 /**
- * Evaluates [zones] against [vehicle] off the main thread so toggling the layer or updating
- * vehicle emission settings never blocks UI frames.
+ * Evaluates [zones] against [vehicle] at [clockInstant] off the main thread, reusing [previous]
+ * when [zones], [vehicle], and every evaluated zone's detail match.
+ */
+internal suspend fun resolveEmissionZoneMapData(
+    zones: List<EmissionZone>,
+    vehicle: VehicleProfile,
+    clockInstant: Instant?,
+    previous: EmissionZoneMapData,
+    previousZones: List<EmissionZone>?,
+    previousVehicle: VehicleProfile?,
+    workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): EmissionZoneMapData {
+    if (zones.isEmpty()) return EmptyEmissionZoneMapData
+    val evalInstant = clockInstant ?: Clock.System.now()
+    val next =
+        withContext(workDispatcher) {
+            emissionZoneMapData(zones, vehicle) { pt ->
+                PlaceClock(evalInstant, TimeZone.currentSystemDefault()).at(pt)
+            }
+        }
+    val unchanged =
+        previous.ready &&
+            previousZones === zones &&
+            previousVehicle == vehicle &&
+            previous.detailsById == next.detailsById
+    return if (unchanged) previous else next
+}
+
+private class EmissionZoneCacheInputs(
+    var zones: List<EmissionZone>? = null,
+    var vehicle: VehicleProfile? = null,
+)
+
+/**
+ * Evaluates [zones] against [vehicle] off the main thread so toggling the layer, clock ticks,
+ * app resumes, or updating vehicle emission settings never blocks UI frames.
  */
 @Composable
 internal fun rememberEmissionZoneMapData(
     zones: List<EmissionZone>,
     vehicle: VehicleProfile,
     timeZonesVersion: Int = 0,
+    clockInstant: Instant? = null,
     workDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ): EmissionZoneMapData {
+    val lastInputs = remember { EmissionZoneCacheInputs() }
     val data by
-        produceState(initialValue = EmptyEmissionZoneMapData, zones, vehicle, timeZonesVersion) {
-            value =
-                if (zones.isEmpty()) {
-                    EmptyEmissionZoneMapData
-                } else {
-                    withContext(workDispatcher) { emissionZoneMapData(zones, vehicle) }
-                }
+        produceState(initialValue = EmptyEmissionZoneMapData, zones, vehicle, timeZonesVersion, clockInstant) {
+            val resolved =
+                resolveEmissionZoneMapData(
+                    zones = zones,
+                    vehicle = vehicle,
+                    clockInstant = clockInstant,
+                    previous = value,
+                    previousZones = lastInputs.zones,
+                    previousVehicle = lastInputs.vehicle,
+                    workDispatcher = workDispatcher,
+                )
+            if (zones.isEmpty()) {
+                lastInputs.zones = null
+                lastInputs.vehicle = null
+            } else {
+                lastInputs.zones = zones
+                lastInputs.vehicle = vehicle
+            }
+            value = resolved
         }
     return data
 }

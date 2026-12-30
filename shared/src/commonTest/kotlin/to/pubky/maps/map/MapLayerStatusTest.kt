@@ -78,6 +78,7 @@ import to.pubky.maps.place.gridCellOf
 import to.pubky.maps.place.osmBitcoinPlace
 import to.pubky.maps.routing.EmissionZone
 import to.pubky.maps.routing.EmissionZoneStore
+import to.pubky.maps.routing.isEmissionZoneActiveToday
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -1393,6 +1394,61 @@ class MapLayerStatusTest {
                 emptySignalsFor(MapDetail.EmissionZones, lucerneView).copy(emissionZones = futureAndExpired),
             )
         assertEquals(MapDetailStatus.Empty(null), status)
+    }
+
+    @Test
+    fun emissionZonesStatusSkipsTimezoneLookupWhenDatesAreEmptyAndUsesViewMemo() {
+        val zoneWithoutDates = syntheticZonesAt(lucerneView.center).single()
+        var clockLookups = 0
+        assertTrue(
+            isEmissionZoneActiveToday(zoneWithoutDates) {
+                clockLookups++
+                error("must not call nowAtPoint when validFrom and validTo are empty")
+            },
+        )
+        assertEquals(0, clockLookups)
+
+        val memo = EmissionZonesViewMemo()
+        val activeZones = listOf(zoneWithoutDates)
+        val first = memo.get(activeZones, lucerneView)
+        val second = memo.get(activeZones, lucerneView)
+        assertTrue(first === second)
+        assertTrue(first.ready)
+        assertTrue(first.drawsInView)
+
+        val farView = GeoBox(west = -1.0, south = -1.0, east = 1.0, north = 1.0)
+        val outside = memo.get(listOf(zoneWithoutDates), farView)
+        assertTrue(outside.ready)
+        assertEquals(false, outside.drawsInView)
+        assertEquals(zoneWithoutDates.center, outside.nearestOutside)
+
+        assertEquals(
+            MapDetailStatus.Loading,
+            detailStatus(
+                MapDetail.EmissionZones,
+                emptySignalsFor(MapDetail.EmissionZones, lucerneView).copy(
+                    emissionZonesViewCheck = EmissionZonesViewCheck(ready = false, drawsInView = false),
+                ),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.Drawn,
+            detailStatus(
+                MapDetail.EmissionZones,
+                emptySignalsFor(MapDetail.EmissionZones, lucerneView).copy(
+                    emissionZonesViewCheck = first,
+                ),
+            ),
+        )
+        assertEquals(
+            MapDetailStatus.Empty(outside.nearestOutside),
+            detailStatus(
+                MapDetail.EmissionZones,
+                emptySignalsFor(MapDetail.EmissionZones, farView).copy(
+                    emissionZonesViewCheck = outside,
+                ),
+            ),
+        )
     }
 
     private fun minZoomOf(detail: MapDetail): Double =

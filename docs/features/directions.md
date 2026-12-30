@@ -177,14 +177,17 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     `Milan Area B: outside active hours (...)`); permit-based zones (`Brussels: pass needed, check`),
     zones without stated active hours (`Grand Paris: check hours`), zones without structured rules,
     hours/validity boundaries crossed during the drive, public or school holidays (`PH`/`SH`) that
-    could change the answer, or missing weight/emission class show a neutral `Check` line instead of
+    could change the answer, or missing weight (including motorhomes and vans without a saved weight
+    on weight-gated zones, where weight in **My vehicle** decides) or emission class show a neutral `Check` line instead of
     a ban. Tapping any zone line shows whether the route crosses or ends inside the zone, the rule,
     active hours, official link, source, check date and a road-sign disclaimer. Changing only fuel,
     emission class or stickers re-evaluates the route locally without asking the routing server
     again. For two-point **Car** routes, when the primary route crosses a blocked zone and one of
-    the routing server's returned alternatives clears all blocked zones, the app picks the first
-    clear alternative automatically (with no extra routing request) and labels blocked
-    (`Emission zone`) or clearing (`Avoids zone`) pills on the map; when no returned alternative
+    the routing server's returned alternatives has neither blocked nor `Check` warnings (and does
+    not cross any of the primary route's blocked zones), the app picks the first completely
+    warning-free alternative (else the first remaining clear alternative) automatically (with no
+    extra routing request) and labels blocked (`Emission zone`) or warning-free (`Avoids zone`) pills
+    on the map; when no returned alternative
     clears the zone (including destinations inside a zone or metro-spanning zones), the app warns
     only. The app never says a route is allowed or clear of zones.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).

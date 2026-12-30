@@ -198,6 +198,7 @@ fun buildAlternativeOptions(
     routes: List<Route>,
     selectedIndex: Int,
     blockedRouteIndices: Set<Int> = emptySet(),
+    warningRouteIndices: Set<Int> = blockedRouteIndices,
 ): List<AlternativeRouteOption> {
     if (routes.size <= 1 || selectedIndex !in routes.indices) return emptyList()
     val selected = routes[selectedIndex]
@@ -214,11 +215,12 @@ fun buildAlternativeOptions(
         val diffMinutes = altMinutes - selectedMinutes
         val noMotorway = anyMotorway && route.hasHighwayKnown && !route.hasHighway
         val altBlocked = mode == TravelMode.Car && index in blockedRouteIndices
+        val altHasWarning = mode == TravelMode.Car && (altBlocked || index in warningRouteIndices)
         val emissionNote =
             when {
                 mode != TravelMode.Car -> null
                 !selectedBlocked && altBlocked -> AlternativeEmissionNote.BlockedZone
-                selectedBlocked && !altBlocked -> AlternativeEmissionNote.AvoidsBlockedZone
+                selectedBlocked && !altHasWarning -> AlternativeEmissionNote.AvoidsBlockedZone
                 else -> null
             }
         val timeText =

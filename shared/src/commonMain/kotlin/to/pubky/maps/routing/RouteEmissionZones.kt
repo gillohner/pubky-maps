@@ -344,7 +344,8 @@ fun evaluateRouteEmissionZones(
     val timeAtPoint = timeAtRoutePoints(route)
     val hits = ArrayList<ZoneHit>()
     for (zone in zones) {
-        if (!appliesToVehicleKindAndWeight(zone, vehicle)) continue
+        val weightMatch = matchVehicleKindAndWeight(zone, vehicle)
+        if (weightMatch == WeightAndKindMatch.NotApplicable) continue
         if (!zoneOverlapsBox(zone, minLon, minLat, maxLon, maxLat)) continue
         val crossingInfo = routeCrossingInfo(pts, timeAtPoint, zone) ?: continue
         val center = zone.center ?: pts.last()
@@ -366,6 +367,7 @@ fun evaluateRouteEmissionZones(
                 nowLocal = nowLocal,
                 endLocal = endLocal,
                 dateValidityChanges = dateValidityChanges,
+                needsWeightCheck = weightMatch == WeightAndKindMatch.NeedsWeightCheck,
             )
     }
     if (hits.isEmpty()) return emptyList()
@@ -421,15 +423,56 @@ fun evaluateRouteEmissionZones(
 fun routeHasBlockedEmissionZone(warnings: List<RouteEmissionZoneWarning>): Boolean =
     warnings.any { it.severity == EmissionZoneSeverity.Blocked }
 
+/** True when any warning in this route evaluation is [EmissionZoneSeverity.Blocked] or [EmissionZoneSeverity.Check]. */
+fun routeHasBlockedOrCheckEmissionZone(warnings: List<RouteEmissionZoneWarning>): Boolean =
+    warnings.any { it.severity == EmissionZoneSeverity.Blocked || it.severity == EmissionZoneSeverity.Check }
+
 /**
  * Picks the primary car route (`0`) unless it crosses a [EmissionZoneSeverity.Blocked] zone and at
- * least one returned alternative crosses no blocked zone, returning the first clear alternative.
+ * least one returned alternative has neither [EmissionZoneSeverity.Blocked] nor
+ * [EmissionZoneSeverity.Check] warnings (and does not enter any of the primary route's blocked
+ * zones), preferring a completely warning-free alternative first.
  */
 fun selectPreferredCarRouteIndex(warningsByRoute: List<List<RouteEmissionZoneWarning>>): Int {
     if (warningsByRoute.size <= 1) return 0
-    if (!routeHasBlockedEmissionZone(warningsByRoute[0])) return 0
-    val clearIndex = (1 until warningsByRoute.size).firstOrNull { !routeHasBlockedEmissionZone(warningsByRoute[it]) }
-    return clearIndex ?: 0
+    val primaryWarnings = warningsByRoute[0]
+    if (!routeHasBlockedEmissionZone(primaryWarnings)) return 0
+    val blockedPrimaryIds =
+        primaryWarnings
+            .filter { it.severity == EmissionZoneSeverity.Blocked }
+            .flatMap { w -> w.details.map { it.zone.id } }
+            .toSet()
+    var firstNoteOnly: Int? = null
+    for (i in 1 until warningsByRoute.size) {
+        val candidate = warningsByRoute[i]
+        if (routeHasBlockedOrCheckEmissionZone(candidate)) continue
+        val hitsPrimaryBlocked =
+            blockedPrimaryIds.isNotEmpty() &&
+                candidate.any { w -> w.details.any { it.zone.id in blockedPrimaryIds } }
+        if (hitsPrimaryBlocked) continue
+        if (candidate.isEmpty()) return i
+        if (firstNoteOnly == null) firstNoteOnly = i
+    }
+    return firstNoteOnly ?: 0
+}
+
+/**
+ * True when [zone] has at least one valid polygon ring and its date window (`validFrom`..`validTo`)
+ * includes today at [zone]'s centre, skipping time-zone lookups when neither bound is set.
+ */
+internal fun isEmissionZoneActiveToday(
+    zone: EmissionZone,
+    nowAtPoint: (GeoPoint) -> LocalDateTime = { pt ->
+        PlaceClock(Clock.System.now(), TimeZone.currentSystemDefault()).at(pt)
+    },
+): Boolean {
+    if (zone.polygons.none { it.outer.count >= 3 }) return false
+    if (zone.validFrom.isEmpty() && zone.validTo.isEmpty()) return true
+    val center = zone.center ?: return false
+    val todayIso = nowAtPoint(center).date.toString()
+    if (zone.validTo.isNotEmpty() && todayIso > zone.validTo) return false
+    if (zone.validFrom.isNotEmpty() && todayIso < zone.validFrom) return false
+    return true
 }
 
 /**
@@ -463,23 +506,47 @@ fun evaluateMapEmissionZone(
 ): MapEmissionZoneDetail? {
     val nowLocal = emissionZoneActiveLocalTime(zone, nowAtPoint) ?: return null
     val shortName = shortZoneDisplayName(zone)
-    if (!appliesToVehicleKindAndWeight(zone, vehicle)) {
-        val ruleDesc = zone.ruleNote.ifEmpty { "Applies to heavier or commercial vehicles." }
-        return MapEmissionZoneDetail(
-            zone = zone,
-            compliance = EmissionZoneMapCompliance.Allowed,
-            detail =
-                RouteEmissionZoneDetail(
-                    zone = zone,
-                    shortName = shortName,
-                    crossing = ZoneCrossing.Crosses,
-                    severity = EmissionZoneSeverity.Note,
-                    ruleText = ruleDesc,
-                    hoursText = zone.hours.takeIf { it.isNotEmpty() },
-                    outOfHours = false,
-                    needsEmissionClassAction = false,
-                ),
-        )
+    when (matchVehicleKindAndWeight(zone, vehicle)) {
+        WeightAndKindMatch.NotApplicable -> {
+            val ruleDesc = zone.ruleNote.ifEmpty { "Applies to heavier or commercial vehicles." }
+            return MapEmissionZoneDetail(
+                zone = zone,
+                compliance = EmissionZoneMapCompliance.Allowed,
+                detail =
+                    RouteEmissionZoneDetail(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = ZoneCrossing.Crosses,
+                        severity = EmissionZoneSeverity.Note,
+                        ruleText = ruleDesc,
+                        hoursText = zone.hours.takeIf { it.isNotEmpty() },
+                        outOfHours = false,
+                        needsEmissionClassAction = false,
+                    ),
+            )
+        }
+
+        WeightAndKindMatch.NeedsWeightCheck -> {
+            val hoursEval = evaluateZoneHours(zone.hours, nowLocal, nowLocal)
+            return MapEmissionZoneDetail(
+                zone = zone,
+                compliance = EmissionZoneMapCompliance.CheckOrNote,
+                detail =
+                    RouteEmissionZoneDetail(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = ZoneCrossing.Crosses,
+                        severity = EmissionZoneSeverity.Check,
+                        ruleText = weightCheckRuleText(zone),
+                        hoursText = zone.hours.takeIf { it.isNotEmpty() },
+                        outOfHours = hoursEval == HoursEvaluation.OutOfHours,
+                        needsEmissionClassAction = true,
+                    ),
+            )
+        }
+
+        WeightAndKindMatch.Applies -> {
+        }
     }
     val hit =
         ZoneHit(
@@ -574,6 +641,34 @@ private fun evaluateSingleZoneHit(
     val shortName = shortZoneDisplayName(zone)
     val hoursEval = evaluateZoneHours(zone.hours, hit.nowLocal, hit.endLocal)
     val outOfHours = hoursEval == HoursEvaluation.OutOfHours
+
+    if (hit.needsWeightCheck) {
+        val warning =
+            if (!hit.dateValidityChanges && outOfHours && zone.hours.isNotEmpty()) {
+                buildWarning(
+                    zone = zone,
+                    shortName = shortName,
+                    crossing = crossing,
+                    severity = EmissionZoneSeverity.Note,
+                    line = "$shortName: outside active hours (${zone.hours})",
+                    ruleText = weightCheckRuleText(zone),
+                    outOfHours = true,
+                    needsEmissionClassAction = true,
+                )
+            } else {
+                buildWarning(
+                    zone = zone,
+                    shortName = shortName,
+                    crossing = crossing,
+                    severity = EmissionZoneSeverity.Check,
+                    line = "Check $shortName — weight in My vehicle decides",
+                    ruleText = weightCheckRuleText(zone),
+                    outOfHours = false,
+                    needsEmissionClassAction = true,
+                )
+            }
+        return ZoneHitOutcome.Warnings(listOf(warning))
+    }
 
     if (zone.isToll) {
         return ZoneHitOutcome.Warnings(listOf(evaluateTollZone(zone, shortName, crossing, hoursEval, hit.dateValidityChanges)))
@@ -693,7 +788,14 @@ private data class ZoneHit(
     val nowLocal: LocalDateTime,
     val endLocal: LocalDateTime,
     val dateValidityChanges: Boolean,
+    val needsWeightCheck: Boolean = false,
 )
+
+private enum class WeightAndKindMatch {
+    Applies,
+    NotApplicable,
+    NeedsWeightCheck,
+}
 
 private fun parseEuroExemptions(encoded: String): List<EuroExemption> {
     if (encoded.isEmpty()) return emptyList()
@@ -708,14 +810,35 @@ private fun parseEuroExemptions(encoded: String): List<EuroExemption> {
     }
 }
 
-private fun appliesToVehicleKindAndWeight(
+private fun matchVehicleKindAndWeight(
     zone: EmissionZone,
     vehicle: VehicleProfile,
-): Boolean {
+): WeightAndKindMatch {
+    if (zone.vanOnly && vehicle.kind != VehicleKind.Van) return WeightAndKindMatch.NotApplicable
+    val minWeight = zone.weightMinTonnes ?: return WeightAndKindMatch.Applies
+    val weight = vehicle.weightTonnes
+    if (weight != null) {
+        return if (weight > minWeight) WeightAndKindMatch.Applies else WeightAndKindMatch.NotApplicable
+    }
+    return when (vehicle.kind) {
+        VehicleKind.Car -> if (minWeight >= 3.5) WeightAndKindMatch.NotApplicable else WeightAndKindMatch.NeedsWeightCheck
+        VehicleKind.Motorhome, VehicleKind.Van -> WeightAndKindMatch.NeedsWeightCheck
+    }
+}
+
+private fun weightThresholdText(minWeight: Double): String {
+    val asInt = minWeight.toInt()
+    return if (minWeight == asInt.toDouble()) asInt.toString() else minWeight.toString()
+}
+
+private fun weightCheckRuleText(zone: EmissionZone): String {
     val minWeight = zone.weightMinTonnes
-    if (minWeight != null && (vehicle.weightTonnes ?: 0.0) <= minWeight) return false
-    if (zone.vanOnly && vehicle.kind != VehicleKind.Van) return false
-    return true
+    val threshold = if (minWeight != null) "Applies above ${weightThresholdText(minWeight)} t" else "Applies above weight limit"
+    return if (zone.ruleNote.isNotEmpty()) {
+        "${zone.ruleNote} — weight in My vehicle decides."
+    } else {
+        "$threshold — weight in My vehicle decides."
+    }
 }
 
 private fun zoneOverlapsBox(

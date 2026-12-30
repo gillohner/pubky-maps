@@ -359,6 +359,40 @@ class MapLayersTest {
     }
 
     @Test
+    fun tappedMapEmissionZoneOutOfHoursSaysNowInsteadOfForThisDrive() {
+        val milan =
+            EmissionZone(
+                id = "osm:r99",
+                country = "IT",
+                name = "Area B",
+                hours = "Mo-Fr 07:30-19:30",
+                source = "OpenStreetMap",
+                checkedDate = "2026-12-29",
+                ruleNote = "Diesel Euro 5 or better",
+            )
+        show()
+        emissionZone =
+            MapEmissionZoneDetail(
+                zone = milan,
+                compliance = EmissionZoneMapCompliance.CheckOrNote,
+                detail =
+                    RouteEmissionZoneDetail(
+                        zone = milan,
+                        shortName = "Milan Area B",
+                        crossing = ZoneCrossing.Crosses,
+                        severity = EmissionZoneSeverity.Note,
+                        ruleText = "Diesel Euro 5 or better",
+                        hoursText = "Mo-Fr 07:30-19:30",
+                        outOfHours = true,
+                        needsEmissionClassAction = false,
+                    ),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("Active hours: Mo-Fr 07:30-19:30 (outside active hours now)").assertIsDisplayed()
+        compose.onNodeWithText("Active hours: Mo-Fr 07:30-19:30 (outside active hours for this drive)").assertDoesNotExist()
+    }
+
+    @Test
     fun aMapTypeIsPickedOneAtATime() {
         show()
         openLayers()

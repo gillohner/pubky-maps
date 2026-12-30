@@ -252,6 +252,7 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import to.pubky.maps.links.TravelMode as LinkTravelMode
 
 /** Remembers the initial camera position once so Compose/R8 never aliases [startView] across a huge slot scope. */
@@ -781,7 +782,7 @@ fun MapRoute(
         )
     val transitOn = MapDetail.Transit in shownDetails
     val vehicle = LocalRouteOptions.current?.vehicle ?: VehicleProfile.Default
-    val hasEmissionClass = vehicle.emissionClass != null
+    val hasEmissionClass = showsEmissionZonesToggle(vehicle)
     val emissionZonesOn = MapDetail.EmissionZones in shownDetails
     LaunchedEffect(emissionZonesOn) {
         if (emissionZonesOn) {
@@ -794,7 +795,8 @@ fun MapRoute(
     val emissionZonesLoaded = remember(emissionZonesVersion) { EmissionZoneStore.isLoaded }
     val emissionZones =
         remember(emissionZonesVersion, emissionZonesOn) { if (emissionZonesOn) EmissionZoneStore.currentZones() else emptyList() }
-    val emissionZoneMapData = rememberEmissionZoneMapData(emissionZones, vehicle, timeZonesVersion)
+    val emissionZoneNow = rememberEmissionZonesClock(emissionZonesOn)
+    val emissionZoneMapData = rememberEmissionZoneMapData(emissionZones, vehicle, timeZonesVersion, emissionZoneNow)
     val detailLayers =
         rememberMapDetailLayers(
             places = places,
@@ -806,6 +808,7 @@ fun MapRoute(
             hasEmissionClass = hasEmissionClass,
             emissionZonesLoaded = emissionZonesLoaded,
             emissionZones = emissionZones,
+            emissionZoneMapData = emissionZoneMapData,
             layers = layers,
             transitVectorActive = transitVector.active,
             customTransitServer = transitVector.customTransitServer,
@@ -3386,6 +3389,17 @@ internal fun foragingIdleEffects(
     return pickedForagingCell
 }
 
+@Composable
+private fun rememberEmissionZonesClock(active: Boolean): Instant? {
+    if (!active) return null
+    var resumeTick by remember { mutableStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        resumeTick++
+    }
+    val now by remember(resumeTick) { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
+    return now
+}
+
 @Stable
 internal class MapDetailLayers(
     val typeTiles: State<Pair<MapType, ServerEntry>?>,
@@ -3415,6 +3429,7 @@ internal class MapDetailLayers(
     val transitVectorDrawn: State<Boolean>,
     val emissionZonesLoaded: Boolean = false,
     val emissionZones: List<EmissionZone> = emptyList(),
+    val emissionZoneMapDataState: State<EmissionZoneMapData> = mutableStateOf(EmptyEmissionZoneMapData),
     val onRetryDetail: (MapDetail) -> Unit,
 ) {
     val satelliteActive: Boolean get() = typeTiles.value?.first == MapType.Satellite
@@ -3455,6 +3470,7 @@ private fun rememberMapDetailLayers(
     hasEmissionClass: Boolean,
     emissionZonesLoaded: Boolean,
     emissionZones: List<EmissionZone>,
+    emissionZoneMapData: EmissionZoneMapData = EmptyEmissionZoneMapData,
     layers: MapLayerConfig,
     transitVectorActive: Boolean = false,
     customTransitServer: Boolean = false,
@@ -3681,6 +3697,7 @@ private fun rememberMapDetailLayers(
     val trailConditionsStateHolder = rememberUpdatedState(trailConditionsState)
     val transitOverpassStateHolder = rememberUpdatedState(transitOverpassState)
     val transitVectorDrawnHolder = rememberUpdatedState(transitVectorActive && transitOn && transitVectorDrawn)
+    val emissionZoneMapDataHolder = rememberUpdatedState(emissionZoneMapData)
     return MapDetailLayers(
         typeTiles = typeTiles,
         overlayTiles = overlayTiles,
@@ -3709,6 +3726,7 @@ private fun rememberMapDetailLayers(
         transitVectorDrawn = transitVectorDrawnHolder,
         emissionZonesLoaded = emissionZonesLoaded,
         emissionZones = emissionZones,
+        emissionZoneMapDataState = emissionZoneMapDataHolder,
         onRetryDetail = { detail ->
             when (detail) {
                 MapDetail.PubkyPlaces -> {

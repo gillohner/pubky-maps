@@ -324,6 +324,14 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             reducedMotion = noMotion,
         )
     }
+    if (input.emissionZoneMapData.features.features
+            .isNotEmpty()
+    ) {
+        EmissionZoneMapLayers(
+            mapData = input.emissionZoneMapData,
+            under = poiBase?.overlayAnchor,
+        )
+    }
     for ((detail, server) in detailLayers.overlayTiles.value) {
         DetailTiles(detail, server, overlayAnchor = poiBase?.overlayAnchor, reducedMotion = noMotion)
     }
@@ -371,14 +379,6 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             shown,
             under = poiBase?.overlayAnchor,
             onSelect = { trail, at -> openTapped(trail.toPlaceRef(at)) },
-        )
-    }
-    if (input.emissionZoneMapData.features.features
-            .isNotEmpty()
-    ) {
-        EmissionZoneMapLayers(
-            mapData = input.emissionZoneMapData,
-            under = poiBase?.overlayAnchor,
         )
     }
     val pins = input.pins
@@ -1905,6 +1905,7 @@ private fun rememberLayerStatusPresentation(
     }
 
     val transitViewMemo = remember(mapState) { TransitOverpassViewMemo() }
+    val emissionZonesViewMemo = remember(mapState) { EmissionZonesViewMemo() }
     return rememberLayerStatusPresentation(
         activeDetailState = ui.lastSwitchedOnDetailState,
         baseLayersUi = map.detailLayers.layersUi,
@@ -1918,6 +1919,17 @@ private fun rememberLayerStatusPresentation(
             val currentMap = latestMap
             val transitOverpassState = currentMap.detailLayers.transitOverpassState.value
             val transitOverpassCells = transitOverpassState?.takeIf { !it.zoomedOut }?.places.orEmpty()
+            val emissionZonesData = currentMap.detailLayers.emissionZoneMapDataState.value
+            val emissionZonesCheck =
+                if (currentMap.detailLayers.emissionZonesLoaded && currentMap.detailLayers.emissionZones.isNotEmpty()) {
+                    if (!emissionZonesData.ready) {
+                        EmissionZonesViewCheck(ready = false, drawsInView = false)
+                    } else {
+                        emissionZonesViewMemo.get(emissionZonesData.activeZones, view)
+                    }
+                } else {
+                    null
+                }
             MapDetailStatusSignals(
                 choice = currentMap.layerChoice,
                 zoom = zoom,
@@ -1949,6 +1961,7 @@ private fun rememberLayerStatusPresentation(
                 transitOverpassViewCheck = transitViewMemo.get(transitOverpassCells, view),
                 emissionZonesLoaded = currentMap.detailLayers.emissionZonesLoaded,
                 emissionZones = currentMap.detailLayers.emissionZones,
+                emissionZonesViewCheck = emissionZonesCheck,
                 held = currentMap.layerHeld.value,
                 heldDetails = currentMap.heldDetailsPendingMove.value,
             )

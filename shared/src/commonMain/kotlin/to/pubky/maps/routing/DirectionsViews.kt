@@ -1124,7 +1124,12 @@ internal fun EmissionZoneDetailDialog(
                                 },
                         )
                         detail.hoursText?.let { hours ->
-                            val stateNote = if (detail.outOfHours) " (outside active hours for this drive)" else ""
+                            val stateNote =
+                                if (detail.outOfHours) {
+                                    if (showCrossing) " (outside active hours for this drive)" else " (outside active hours now)"
+                                } else {
+                                    ""
+                                }
                             Text(
                                 "Active hours: $hours$stateNote",
                                 style = MaterialTheme.typography.bodyMedium,

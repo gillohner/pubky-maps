@@ -256,4 +256,22 @@ class RouteAlternativesTest {
             ).single()
         assertEquals(null, walkOption.emissionNote)
     }
+
+    @Test
+    fun avoidsZoneShownOnlyWhenAlternativeHasNoEmissionWarnings() {
+        val primary = Route(primaryPoints, seconds = 1_440.0, meters = 25_000.0)
+        val checkAlt = Route(northPoints, seconds = 1_560.0, meters = 27_000.0)
+        val clearAlt = Route(southPoints, seconds = 1_680.0, meters = 39_000.0)
+
+        val options =
+            buildAlternativeOptions(
+                TravelMode.Car,
+                listOf(primary, checkAlt, clearAlt),
+                selectedIndex = 0,
+                blockedRouteIndices = setOf(0),
+                warningRouteIndices = setOf(0, 1),
+            )
+        assertEquals(null, options.first { it.routeIndex == 1 }.emissionNote)
+        assertEquals(AlternativeEmissionNote.AvoidsBlockedZone, options.first { it.routeIndex == 2 }.emissionNote)
+    }
 }

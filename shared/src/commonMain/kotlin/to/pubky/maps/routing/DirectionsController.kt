@@ -1543,14 +1543,14 @@ class DirectionsController(
             scope.launch {
                 val options =
                     withContext(work) {
-                        val blockedIndices =
+                        val (blockedIndices, warningIndices) =
                             if (mode == TravelMode.Car) {
                                 val zones = emissionZonesProvider()
-                                blockedRouteIndices(routes, fullVehicle, zones, nowAtPoint)
+                                routeEmissionSets(routes, fullVehicle, zones, nowAtPoint)
                             } else {
-                                emptySet()
+                                emptySet<Int>() to emptySet()
                             }
-                        buildAlternativeOptions(mode, routes, selectedIndex, blockedIndices)
+                        buildAlternativeOptions(mode, routes, selectedIndex, blockedIndices, warningIndices)
                     }
                 val current = state.value ?: return@launch
                 if (current.request != requestId || current.guiding || current.mode != mode) return@launch
@@ -1560,20 +1560,23 @@ class DirectionsController(
             }
     }
 
-    private fun blockedRouteIndices(
+    private fun routeEmissionSets(
         routes: List<Route>,
         fullVehicle: VehicleProfile,
         zones: List<EmissionZone>,
         nowAtPoint: (GeoPoint) -> kotlinx.datetime.LocalDateTime,
-    ): Set<Int> {
-        if (zones.isEmpty()) return emptySet()
-        return buildSet {
-            for (i in routes.indices) {
-                if (routeHasBlockedEmissionZone(evaluateRouteEmissionZones(routes[i], fullVehicle, zones, nowAtPoint))) {
-                    add(i)
-                }
+    ): Pair<Set<Int>, Set<Int>> {
+        if (zones.isEmpty()) return emptySet<Int>() to emptySet()
+        val blocked = LinkedHashSet<Int>(routes.size)
+        val withWarnings = LinkedHashSet<Int>(routes.size)
+        for (i in routes.indices) {
+            val warnings = evaluateRouteEmissionZones(routes[i], fullVehicle, zones, nowAtPoint)
+            if (warnings.isNotEmpty()) {
+                withWarnings += i
+                if (routeHasBlockedEmissionZone(warnings)) blocked += i
             }
         }
+        return blocked to withWarnings
     }
 
     /**
@@ -2032,12 +2035,19 @@ class DirectionsController(
                                                     if (routeHasBlockedEmissionZone(warningsByRoute[i])) add(i)
                                                 }
                                             }
+                                        val warningIndices =
+                                            buildSet {
+                                                for (i in warningsByRoute.indices) {
+                                                    if (warningsByRoute[i].isNotEmpty()) add(i)
+                                                }
+                                            }
                                         val altOptions =
                                             buildAlternativeOptions(
                                                 asked.mode,
                                                 rawStatus.routes,
                                                 preferredIndex,
                                                 blockedIndices,
+                                                warningIndices,
                                             )
                                         Triple(preferredIndex, altOptions, warningsByRoute[preferredIndex])
                                     }

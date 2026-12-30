@@ -101,9 +101,13 @@ data class MapLayersUi(
     val bitcoinNeedsList: Boolean = false,
     /** Whether [MapDetail.Foraging] is currently in season (shown in the panel only in season until Nature exists). */
     val foragingInSeason: Boolean = false,
-    /** Whether Settings → My vehicle sets an emission class (gates [MapDetail.EmissionZones] in the panel). */
+    /** Whether Settings → My vehicle sets an emission class or electric/hydrogen fuel (gates [MapDetail.EmissionZones] in the panel). */
     val hasEmissionClass: Boolean = false,
 )
+
+/** Whether the **Emission zones** layer toggle should appear in the Layers panel for [vehicle]. */
+internal fun showsEmissionZonesToggle(vehicle: to.pubky.maps.config.VehicleProfile): Boolean =
+    vehicle.emissionClass != null || vehicle.isElectricOrHydrogen()
 
 /**
  * The map's layers: a panel at the bottom over half the screen, with no shade, so what a switch does

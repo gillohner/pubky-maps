@@ -34,7 +34,7 @@ import to.pubky.maps.place.VeganLayerState
 import to.pubky.maps.place.WheelchairLayer
 import to.pubky.maps.place.WheelchairLayerState
 import to.pubky.maps.routing.EmissionZone
-import to.pubky.maps.routing.emissionZoneActiveLocalTime
+import to.pubky.maps.routing.isEmissionZoneActiveToday
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.write.SavedEntry
@@ -117,6 +117,55 @@ class TransitOverpassViewMemo {
     }
 }
 
+/** Precomputed viewport overlap and nearest-outside-view zone centre for emission zones. */
+data class EmissionZonesViewCheck(
+    val ready: Boolean,
+    val drawsInView: Boolean,
+    val nearestOutside: GeoPoint? = null,
+)
+
+/** Single-entry memo avoiding per-zoom-frame emission-zone bbox and nearest-centre scans while [activeZones] and [view] hold. */
+class EmissionZonesViewMemo {
+    private var lastActiveZones: List<EmissionZone>? = null
+    private var lastView: GeoBox? = null
+    private var lastCheck: EmissionZonesViewCheck? = null
+
+    fun get(
+        activeZones: List<EmissionZone>,
+        view: GeoBox?,
+    ): EmissionZonesViewCheck {
+        lastCheck?.takeIf { lastActiveZones === activeZones && lastView == view }?.let { return it }
+        val draws =
+            if (view == null) {
+                activeZones.isNotEmpty()
+            } else {
+                activeZones.any { zone ->
+                    zone.polygons.any { poly ->
+                        poly.outer.count >= 3 &&
+                            view.east >= poly.west &&
+                            view.west <= poly.east &&
+                            view.north >= poly.south &&
+                            view.south <= poly.north
+                    }
+                }
+            }
+        val check =
+            if (draws) {
+                EmissionZonesViewCheck(ready = true, drawsInView = true)
+            } else {
+                EmissionZonesViewCheck(
+                    ready = true,
+                    drawsInView = false,
+                    nearestOutside = nearestGeoPoint(view, activeZones) { it.center },
+                )
+            }
+        lastActiveZones = activeZones
+        lastView = view
+        lastCheck = check
+        return check
+    }
+}
+
 /** Inputs needed to evaluate [MapDetailStatus] for every enabled [MapDetail]. */
 data class MapDetailStatusSignals(
     val choice: MapLayerChoice,
@@ -149,6 +198,7 @@ data class MapDetailStatusSignals(
     val transitOverpassViewCheck: TransitOverpassViewCheck? = null,
     val emissionZonesLoaded: Boolean = false,
     val emissionZones: List<EmissionZone> = emptyList(),
+    val emissionZonesViewCheck: EmissionZonesViewCheck? = null,
     val held: Boolean = false,
     val heldDetails: Set<MapDetail> = emptySet(),
 ) {
@@ -257,6 +307,7 @@ fun detailStatus(
                 view = view,
                 loaded = signals.emissionZonesLoaded,
                 zones = signals.emissionZones,
+                viewCheck = signals.emissionZonesViewCheck,
             )
         }
 
@@ -524,15 +575,24 @@ private fun emissionZonesStatus(
     view: GeoBox?,
     loaded: Boolean,
     zones: List<EmissionZone>,
+    viewCheck: EmissionZonesViewCheck? = null,
     nowAtPoint: (GeoPoint) -> LocalDateTime = { pt ->
         PlaceClock(Clock.System.now(), TimeZone.currentSystemDefault()).at(pt)
     },
 ): MapDetailStatus {
     if (!(zoom reaches EMISSION_ZONE_MIN_ZOOM)) return MapDetailStatus.TooFarOut(EMISSION_ZONE_MIN_ZOOM)
     if (!loaded) return MapDetailStatus.Loading
+    if (viewCheck != null) {
+        if (!viewCheck.ready) return MapDetailStatus.Loading
+        return if (viewCheck.drawsInView) {
+            MapDetailStatus.Drawn
+        } else {
+            MapDetailStatus.Empty(viewCheck.nearestOutside)
+        }
+    }
     val activeZones =
         zones.filter { zone ->
-            emissionZoneActiveLocalTime(zone, nowAtPoint) != null && zone.polygons.any { it.outer.count >= 3 }
+            isEmissionZoneActiveToday(zone, nowAtPoint)
         }
     val inView =
         if (view == null) {
