@@ -229,8 +229,9 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   **More** at the top, the steps under them.
 - When the route has intermediate stops, the raised sheet (and side panel) adds a **Stops** section
   listing each stop and the destination with its arrival time and leg summary (`<duration> · <distance>`),
-  and groups the turn steps under each leg ("To <stop or destination> · <leg summary>"). Tapping a
-  stop in **Stops** jumps to and marks its arrival on the map.
+  and groups the turn steps under each leg ("To <stop or destination> · <leg summary>"). Both the
+  **Stops** rows and the leg step rows share the same leading icon slot width so their text columns
+  align at every font size. Tapping a stop in **Stops** jumps to and marks its arrival on the map.
 
 ### Steps
 

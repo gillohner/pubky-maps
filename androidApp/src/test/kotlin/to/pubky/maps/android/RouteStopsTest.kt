@@ -388,6 +388,102 @@ class RouteStopsTest {
     }
 
     @Test
+    fun routeStepListAlignsStepTextWithStopsAtAllFontScalesInLtrAndRtl() {
+        var fontScale by mutableStateOf(0.85f)
+        var layoutDirection by mutableStateOf(LayoutDirection.Ltr)
+        val dir =
+            RouteFixtures.directions(
+                status = RouteFixtures.multiStopFound,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale),
+                LocalLayoutDirection provides layoutDirection,
+            ) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        RouteFixtures.ui(
+                            dir,
+                            arrival = "12:09",
+                            legArrivals = listOf("12:03", "12:07", "12:09"),
+                            tapped = tapped,
+                        ),
+                        stop = SheetStop.Full,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        fun sheetTextBounds(label: String): androidx.compose.ui.unit.DpRect {
+            val node = compose.onAllNodes(hasText(label) and hasAnyAncestor(hasTestTag("sheet")), useUnmergedTree = true).onFirst()
+            node.performScrollTo()
+            return node.getUnclippedBoundsInRoot()
+        }
+
+        val mismatches = mutableListOf<String>()
+
+        fun checkAligned(caseLabel: String) {
+            compose.waitForIdle()
+            val stopBounds = sheetTextBounds("Central")
+            val destBounds = sheetTextBounds("Kunsthaus Zürich")
+            val stepBounds = sheetTextBounds("Drive south onto Bahnhofquai.")
+            if (layoutDirection == LayoutDirection.Ltr) {
+                if (abs((stepBounds.left - stopBounds.left).value) > 1f) {
+                    mismatches += "$caseLabel LTR: step left=${stepBounds.left} != stop left=${stopBounds.left}"
+                }
+                if (abs((destBounds.left - stopBounds.left).value) > 1f) {
+                    mismatches += "$caseLabel LTR: dest left=${destBounds.left} != stop left=${stopBounds.left}"
+                }
+            } else {
+                if (abs((stepBounds.right - stopBounds.right).value) > 1f) {
+                    mismatches += "$caseLabel RTL: step right=${stepBounds.right} != stop right=${stopBounds.right}"
+                }
+                if (abs((destBounds.right - stopBounds.right).value) > 1f) {
+                    mismatches += "$caseLabel RTL: dest right=${destBounds.right} != stop right=${stopBounds.right}"
+                }
+            }
+        }
+
+        for (scale in listOf(0.85f, 1.0f, 1.5f, 2.0f)) {
+            fontScale = scale
+            layoutDirection = LayoutDirection.Ltr
+            checkAligned("fontScale=$scale")
+            layoutDirection = LayoutDirection.Rtl
+            checkAligned("fontScale=$scale")
+        }
+        assertEquals(emptyList<String>(), mismatches)
+    }
+
+    @Test
+    fun singleLegRouteStepRowKeepsStepIconWidthWithoutMultiStopSlot() {
+        var fontScale by mutableStateOf(0.85f)
+        val dir = RouteFixtures.directions(status = RouteFixtures.found, stops = emptyList())
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                PubkyMapsTheme { RouteScreen(RouteFixtures.ui(dir), stop = SheetStop.Full) }
+            }
+        }
+        compose.waitForIdle()
+
+        val node =
+            compose
+                .onAllNodes(hasText("Drive north.") and hasAnyAncestor(hasTestTag("sheet")), useUnmergedTree = true)
+                .onFirst()
+                .performScrollTo()
+        val smallLeft = node.getUnclippedBoundsInRoot().left
+        assertTrue("0.85x single-leg step left=$smallLeft should use 20.4 dp icon slot (~52 dp)", abs(smallLeft.value - 52f) <= 1f)
+
+        fontScale = 1.5f
+        compose.waitForIdle()
+        val midLeft = node.getUnclippedBoundsInRoot().left
+        assertTrue("1.5x single-leg step left=$midLeft should use 28 dp (24 sp) icon slot (~60 dp)", abs(midLeft.value - 60f) <= 1f)
+    }
+
+    @Test
     @Config(qualifiers = "w800dp-h360dp-notnight-mdpi")
     fun landscapePhoneStopsRoutePanelLeavesSidePanelVisible() {
         val dir =

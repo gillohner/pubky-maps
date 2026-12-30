@@ -1465,7 +1465,7 @@ fun RouteStepList(
                         } else {
                             step
                         }
-                    RouteStepRow(directions, shownStep, i, tapped = i == shown, onStep = onStep)
+                    RouteStepRow(directions, shownStep, i, tapped = i == shown, onStep = onStep, iconSlot = stopIconSlot)
                 }
             }
         } else {
@@ -1483,6 +1483,7 @@ private fun RouteStepRow(
     index: Int,
     tapped: Boolean,
     onStep: (Int) -> Unit,
+    iconSlot: Dp = stepIconSize(),
 ) {
     Row(
         Modifier
@@ -1493,12 +1494,14 @@ private fun RouteStepRow(
             .padding(horizontal = Space.lg, vertical = Space.md),
         verticalAlignment = Alignment.Top,
     ) {
-        TextIcon(
-            directions.stepIcon(step.turn),
-            contentDescription = null,
-            size = STEP_ICON_SIZE,
-            tint = if (tapped) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Box(Modifier.width(iconSlot), contentAlignment = Alignment.Center) {
+            TextIcon(
+                directions.stepIcon(step.turn),
+                contentDescription = null,
+                size = STEP_ICON_SIZE,
+                tint = if (tapped) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.width(Space.lg))
         Column(Modifier.weight(1f)) {
             Text(step.instruction, style = MaterialTheme.typography.bodyLarge)
