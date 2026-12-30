@@ -2,6 +2,8 @@ package to.pubky.maps.offline
 
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.splitViewBoxes
+import to.pubky.maps.place.squaredDegreeDistance
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.hasNormalizedWordStartingWith
@@ -182,12 +184,14 @@ internal class WordSearch(
         view: GeoBox,
         at: GeoPoint,
         count: Long,
-    ): List<OfflinePlace> {
-        val inView = Box(view.south, view.north, view.west, view.east)
-        return nearest(at, count, within = inView) { box ->
-            if (box == null) index.fromWithin(word, view, at, CANDIDATES) else index.fromIn(word, box.geo, at, CANDIDATES)
+    ): List<OfflinePlace> =
+        nearest(at, count, within = view) { boxes ->
+            if (boxes == null) {
+                index.fromWithin(word, view, at, CANDIDATES)
+            } else {
+                searchBoxes(boxes, at) { box -> index.fromIn(word, box, at, CANDIDATES) }
+            }
         }
-    }
 
     /**
      * [search]'s candidates for [word]: the places nearest [at] with a word of their name or
@@ -207,13 +211,11 @@ internal class WordSearch(
         count: Long,
     ): Candidates {
         val starting =
-            nearest(at, count) {
-                if (it ==
-                    null
-                ) {
+            nearest(at, count) { boxes ->
+                if (boxes == null) {
                     index.from(word, at, CANDIDATES)
                 } else {
-                    index.fromIn(word, it.geo, at, CANDIDATES)
+                    searchBoxes(boxes, at) { box -> index.fromIn(word, box, at, CANDIDATES) }
                 }
             }
         if (count <= CANDIDATES) return Candidates(starting)
@@ -226,11 +228,11 @@ internal class WordSearch(
         val labels = index.labels(word, at, CANDIDATES)
         if (labels.size >= CANDIDATES) return Candidates(starting, labels)
         val others =
-            nearest(at, exact) {
-                if (it == null) {
+            nearest(at, exact) { boxes ->
+                if (boxes == null) {
                     index.exact(word, at, CANDIDATES).filter { p -> p.key != "place" }
                 } else {
-                    index.exactIn(word, it.geo, at, CANDIDATES)
+                    searchBoxes(boxes, at) { box -> index.exactIn(word, box, at, CANDIDATES) }
                 }
             }
         return Candidates(starting, labels + others.take(CANDIDATES.toInt() - labels.size))
@@ -291,9 +293,9 @@ internal class WordSearch(
             at: GeoPoint,
         ): Boolean {
             if (starting.size < CANDIDATES) return true
-            val reach = sqrt(starting.maxOf { squared(it.point.lat - at.lat) + squared(it.point.lon - at.lon) })
-            return view.south <= at.lat - reach && view.north >= at.lat + reach && view.west <= at.lon - reach &&
-                view.east >= at.lon + reach
+            val reach = sqrt(starting.maxOf { squaredDegreeDistance(it.point, at) })
+            val reachBoxes = splitViewBoxes(at.lon - reach, at.lat - reach, at.lon + reach, at.lat + reach)
+            return reachBoxes.size == 1 && view.contains(reachBoxes[0])
         }
     }
 
@@ -312,18 +314,18 @@ internal class WordSearch(
     private fun nearest(
         at: GeoPoint,
         count: Long,
-        within: Box? = null,
-        find: (Box?) -> List<OfflinePlace>,
+        within: GeoBox? = null,
+        find: (List<GeoBox>?) -> List<OfflinePlace>,
     ): List<OfflinePlace> {
         if (count <= boxFrom) return find(null)
         var half = FIRST_BOX_DEGREES
         repeat(BOX_STEPS) {
-            val around = Box(at.lat - half, at.lat + half, at.lon - half, at.lon + half)
-            val box = within?.let(around::cutTo) ?: around
-            if (index.countIn(box.geo) >= count) return find(null)
-            val found = find(box)
-            if (within != null && around.holds(within)) return found
-            val inCircle = found.count { squared(it.point.lat - at.lat) + squared(it.point.lon - at.lon) <= half * half }
+            val around = splitViewBoxes(at.lon - half, at.lat - half, at.lon + half, at.lat + half)
+            val boxes = if (within != null) around.mapNotNull { it.intersectedWith(within) } else around
+            if (boxes.sumOf(index::countIn) >= count) return find(null)
+            val found = find(boxes)
+            if (within != null && around.any { it.contains(within) }) return found
+            val inCircle = found.count { squaredDegreeDistance(it.point, at) <= half * half }
             if (inCircle >= CANDIDATES) return found
             // A box with the places of the word as dense as this circle has them holds the nearest;
             // with none in the circle, the largest step. Reading every place of a word that a whole
@@ -332,6 +334,29 @@ internal class WordSearch(
         }
         return find(null)
     }
+
+    private fun searchBoxes(
+        boxes: List<GeoBox>,
+        at: GeoPoint,
+        query: (GeoBox) -> List<OfflinePlace>,
+    ): List<OfflinePlace> =
+        when (boxes.size) {
+            0 -> {
+                emptyList()
+            }
+
+            1 -> {
+                query(boxes[0])
+            }
+
+            else -> {
+                boxes
+                    .flatMap(query)
+                    .distinct()
+                    .sortedBy { squaredDegreeDistance(it.point, at) }
+                    .take(CANDIDATES.toInt())
+            }
+        }
 
     companion object {
         /** Places read for one search, nearest first, before the words are checked. */
@@ -370,8 +395,6 @@ internal class WordSearch(
         const val BOX_STEPS = 6
     }
 }
-
-private fun squared(x: Double) = x * x
 
 /**
  * Whether the place is named exactly as [typed] ([normalizeForMatch]): by its name, or a city or a

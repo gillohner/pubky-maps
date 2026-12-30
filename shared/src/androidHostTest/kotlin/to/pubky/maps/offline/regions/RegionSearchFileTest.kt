@@ -752,4 +752,123 @@ class RegionSearchFileTest {
             custom.close()
         }
     }
+
+    @Test
+    fun placesByTagsAndLocalityWorkAcrossTheAntimeridian() {
+        val dbPath = File(dir, "antimeridian.search.db")
+        val row = (-167_900_000L + 900_000_000L) / 100_000L
+        val westEdgeCol = (-1_799_950_000L + 1_800_000_000L) / 100_000L // [-180.00, -179.99) -> col 0
+        val distractorCol = (1_792_000_000L + 1_800_000_000L) / 100_000L // [179.20, 179.21) -> col 35920
+        val townCol = (1_799_850_000L + 1_800_000_000L) / 100_000L // [179.98, 179.99) -> col 35998
+        val eastEdgeCol = (1_799_950_000L + 1_800_000_000L) / 100_000L // [179.99, 180.00) -> col 35999
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE term (id INTEGER PRIMARY KEY, word TEXT NOT NULL, places INTEGER NOT NULL, streets INTEGER NOT NULL)",
+                    "CREATE TABLE word (term INTEGER NOT NULL, place INTEGER NOT NULL)",
+                    "CREATE TABLE place_word (place INTEGER NOT NULL, term INTEGER NOT NULL)",
+                    "CREATE TABLE street (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+                    "CREATE TABLE street_word (street INTEGER NOT NULL, term INTEGER NOT NULL)",
+                    "CREATE TABLE area (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+                    "CREATE TABLE address (id INTEGER PRIMARY KEY, houses BLOB NOT NULL)",
+                    "INSERT INTO meta VALUES ('west','-1800000000'),('south','-170000000'),('east','1800000000'),('north','-160000000')",
+                    // Mark cafe count > THROUGH_WORDS (5000) so placesByTags uses the box search path.
+                    "INSERT INTO kind VALUES (1,'amenity','cafe',0,6000),(2,'place','town',0,1)",
+                    "INSERT INTO cell VALUES " +
+                        "(${row * 65_536L + westEdgeCol}, 1, 20)," +
+                        "(${row * 65_536L + distractorCol}, 21, 35)," +
+                        "(${row * 65_536L + townCol}, 56, 1)," +
+                        "(${row * 65_536L + eastEdgeCol}, 57, 15)",
+                ).forEach(st::execute)
+                val inserts = ArrayList<String>()
+                var id = 1
+                repeat(20) { i ->
+                    inserts += "($id,'Dateline Cafe W$i',NULL,0,${100 + id},1,-167900000,-1799950000,NULL,NULL,NULL,NULL)"
+                    id++
+                }
+                repeat(35) { i ->
+                    inserts += "($id,'Far Cafe $i',NULL,0,${100 + id},1,-167900000,1792000000,NULL,NULL,NULL,NULL)"
+                    id++
+                }
+                inserts += "($id,'Somosomo',NULL,0,900,2,-167900000,1799850000,NULL,NULL,NULL,NULL)"
+                id++
+                repeat(15) { i ->
+                    inserts += "($id,'Dateline Cafe E$i',NULL,0,${100 + id},1,-167900000,1799950000,NULL,NULL,NULL,NULL)"
+                    id++
+                }
+                st.execute("INSERT INTO place VALUES ${inserts.joinToString(",")}")
+                // Street with houses on both 179.2° and -179.995° so houses() must rank the dateline house first from +179.995°.
+                st.execute("INSERT INTO term VALUES (1,'coastal',0,1)")
+                st.execute("INSERT INTO street VALUES (1,'Coastal Road')")
+                st.execute("INSERT INTO street_word VALUES (1,1)")
+                st.execute("INSERT INTO area VALUES (1,'Taveuni West'),(2,'Dateline Edge')")
+
+                fun packHouse(
+                    number: String,
+                    dLat: Long,
+                    dLon: Long,
+                    osmId: Long,
+                    areaId: Long,
+                ): ByteArray {
+                    val out = ArrayList<Byte>()
+
+                    fun putVarint(v: Long) {
+                        var value = v
+                        while (true) {
+                            val chunk = (value and 0x7fL).toInt()
+                            value = value ushr 7
+                            if (value == 0L) {
+                                out += chunk.toByte()
+                                break
+                            }
+                            out += (chunk or 0x80).toByte()
+                        }
+                    }
+
+                    val bytes = number.encodeToByteArray()
+                    putVarint(bytes.size.toLong())
+                    bytes.forEach(out::add)
+                    putVarint(dLat)
+                    putVarint(dLon)
+                    putVarint(osmId * 4L)
+                    putVarint(areaId)
+                    return out.toByteArray()
+                }
+
+                val addrRow = (-167_900_000L + 900_000_000L) / 1_000_000L
+                val addrWestCol = (-1_799_950_000L + 1_800_000_000L) / 1_000_000L
+                val addrFarCol = (1_792_000_000L + 1_800_000_000L) / 1_000_000L
+                db.prepareStatement("INSERT INTO address VALUES (?, ?)").use { ps ->
+                    ps.setLong(1, 8_388_608L + addrRow * 4_096L + addrWestCol)
+                    ps.setBytes(2, packHouse("1", 100_000L, 50_000L, 801L, 2L))
+                    ps.executeUpdate()
+                    ps.setLong(1, 8_388_608L + addrRow * 4_096L + addrFarCol)
+                    ps.setBytes(2, packHouse("1", 100_000L, 0L, 802L, 1L))
+                    ps.executeUpdate()
+                }
+            }
+        }
+        val custom = RegionSearchFile.open(JdbcSqliteReader(dbPath.toOkioPath()))
+        try {
+            val area = SearchArea(GeoPoint(-16.7900, 179.9950), zoom = 14.0, halfDiagonalMeters = 3_000.0)
+            val cafes = custom.placesByTags(listOf(OsmTag("amenity", "cafe")), area)
+            assertTrue(cafes.any { it.point.lon < 0.0 }, "must find cafes across ±180° via split boxes: $cafes")
+            // Pin on -179.995° within 500 m of Dateline Cafe, named by town across ±180° at +179.985°.
+            assertEquals("Somosomo", custom.localityOf(GeoPoint(-16.7900, -179.9955), null)?.name)
+            // House at -179.995° must rank before far house at 179.2° when searching from +179.995°.
+            val houses = custom.houses(listOf("coastal", "1"), area.centre, limit = 2)
+            assertEquals(listOf("Dateline Edge", "Taveuni West"), houses.map { it.address })
+        } finally {
+            custom.close()
+        }
+    }
 }

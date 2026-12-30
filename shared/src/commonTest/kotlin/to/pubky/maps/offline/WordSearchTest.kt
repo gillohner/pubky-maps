@@ -4,6 +4,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.squaredDegreeDistance
 import to.pubky.maps.search.SearchArea
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,10 +34,7 @@ class WordSearchTest {
             found: List<OfflinePlace>,
             at: GeoPoint,
             limit: Long,
-        ) = found
-            .sortedBy {
-                (it.point.lat - at.lat) * (it.point.lat - at.lat) + (it.point.lon - at.lon) * (it.point.lon - at.lon)
-            }.take(limit.toInt())
+        ) = found.sortedBy { squaredDegreeDistance(it.point, at) }.take(limit.toInt())
 
         override fun countFrom(word: String): Long = places.count { has(it, word) }.toLong()
 
@@ -245,5 +243,159 @@ class WordSearchTest {
         // The same places as reading every one of them gives.
         val all = WordSearch(Places(streets), boxFrom = Long.MAX_VALUE).search("weg", zurich)
         assertEquals(all.map { it.osm }, found.map { it.osm })
+    }
+
+    @Test
+    fun commonWordAndPolarSearchesWrapAcrossAntimeridianAndClampToGlobe() {
+        // Places straddling ±180° around 179.99° / -179.99° (Fiji): box searches must split at ±180°
+        // and count places across the dateline in the circle instead of scanning outside or passing > 180°.
+        val eastSide =
+            (0 until 35).map {
+                OfflinePlace(
+                    "Coastal Track E$it",
+                    OsmId(OsmType.Way, 10_000L + it),
+                    "highway",
+                    "path",
+                    "Street",
+                    GeoPoint(-16.79 + (it % 7) * 0.001, 179.985 + (it / 7) * 0.002),
+                )
+            }
+        val westSide =
+            (0 until 5_965).map {
+                val nearDateline = it < 35
+                val lon = if (nearDateline) -179.998 + (it / 7) * 0.002 else -179.5 + (it / 80) * 0.01
+                val lat = if (nearDateline) -16.79 + (it % 7) * 0.001 else -16.79 + (it % 80) * 0.005
+                OfflinePlace(
+                    "Coastal Track W$it",
+                    OsmId(OsmType.Way, 20_000L + it),
+                    "highway",
+                    "path",
+                    "Street",
+                    GeoPoint(lat, lon),
+                )
+            }
+        val seenBoxes = ArrayList<GeoBox>()
+        val baseIndex = Places(eastSide + westSide)
+        val checkingIndex =
+            object : PlaceWords by baseIndex {
+                override fun fromIn(
+                    word: String,
+                    box: GeoBox,
+                    at: GeoPoint,
+                    limit: Long,
+                ): List<OfflinePlace> {
+                    seenBoxes += box
+                    return baseIndex.fromIn(word, box, at, limit)
+                }
+
+                override fun countIn(box: GeoBox): Long {
+                    seenBoxes += box
+                    return baseIndex.countIn(box)
+                }
+            }
+        val taveuni = SearchArea(GeoPoint(-16.79, 179.995), zoom = 14.0, halfDiagonalMeters = 3_000.0)
+        val found = WordSearch(checkingIndex).search("track", taveuni)
+        assertTrue(seenBoxes.isNotEmpty())
+        assertTrue(
+            seenBoxes.all { it.west >= -180.0 && it.east <= 180.0 && it.south >= -90.0 && it.north <= 90.0 },
+            "boxes must stay within globe bounds: $seenBoxes",
+        )
+        assertTrue(found.any { it.point.lon < 0.0 }, "must find nearest tracks across -180°: $found")
+        assertEquals(0, baseIndex.everywhere, "common word near ±180° should resolve via split boxes")
+
+        // Near the north pole, queried boxes must clamp to north <= 90.0.
+        seenBoxes.clear()
+        val polar =
+            (0 until 450).map {
+                OfflinePlace(
+                    "Pole Buoy $it",
+                    OsmId(OsmType.Node, 30_000L + it),
+                    "man_made",
+                    "beacon",
+                    "Beacon",
+                    GeoPoint(
+                        89.995,
+                        -179.5 + it * 0.001,
+                    ),
+                )
+            } +
+                (0 until 5_600).map {
+                    OfflinePlace(
+                        "Pole Buoy Far $it",
+                        OsmId(OsmType.Node, 40_000L + it),
+                        "man_made",
+                        "beacon",
+                        "Beacon",
+                        GeoPoint(
+                            89.5,
+                            0.0 + it * 0.001,
+                        ),
+                    )
+                }
+        val polarArea = SearchArea(GeoPoint(89.995, 179.995), zoom = 14.0, halfDiagonalMeters = 3_000.0)
+        val polarIndex = Places(polar)
+        WordSearch(
+            object : PlaceWords by polarIndex {
+                override fun countIn(box: GeoBox): Long {
+                    seenBoxes += box
+                    return polarIndex.countIn(box)
+                }
+            },
+        ).search("buoy", polarArea)
+        assertTrue(seenBoxes.all { it.north <= 90.0 && it.south >= -90.0 }, "polar boxes must clamp to ±90°: $seenBoxes")
+
+        // View-constrained common-word searches near ±180° and near 90° exercise within(), nearestIn(), and intersectedWith().
+        seenBoxes.clear()
+        val viewBoxes = ArrayList<GeoBox>()
+        val eastViewArea =
+            SearchArea(
+                GeoPoint(-16.79, 179.995),
+                zoom = 14.0,
+                halfDiagonalMeters = 3_000.0,
+                view = GeoBox(west = 179.985, south = -16.80, east = 180.0, north = -16.78),
+            )
+        val inViewFound =
+            WordSearch(
+                object : PlaceWords by baseIndex {
+                    override fun fromIn(
+                        word: String,
+                        box: GeoBox,
+                        at: GeoPoint,
+                        limit: Long,
+                    ): List<OfflinePlace> {
+                        viewBoxes += box
+                        return baseIndex.fromIn(word, box, at, limit)
+                    }
+
+                    override fun countIn(box: GeoBox): Long {
+                        viewBoxes += box
+                        return baseIndex.countIn(box)
+                    }
+                },
+            ).search("track", eastViewArea)
+        assertTrue(
+            eastViewArea.view in viewBoxes,
+            "within() must intersect antimeridian box with view: $viewBoxes",
+        )
+        assertTrue(
+            inViewFound.isNotEmpty() && inViewFound.any { it.point.lon < 0.0 },
+            "must return outside dateline hits after in-view: $inViewFound",
+        )
+
+        val polarViewArea =
+            SearchArea(
+                GeoPoint(89.995, -179.3),
+                zoom = 14.0,
+                halfDiagonalMeters = 3_000.0,
+                view = GeoBox(west = -179.6, south = 89.98, east = -179.0, north = 90.0),
+            )
+        val polarInView = WordSearch(Places(polar)).search("buoy", polarViewArea)
+        assertEquals(30, polarInView.size)
+
+        // Direct GeoBox.intersectedWith checks: overlapping vs disjoint.
+        val a = GeoBox(west = 179.9, south = -17.0, east = 180.0, north = -16.5)
+        val b = GeoBox(west = 179.95, south = -16.8, east = 180.0, north = -16.0)
+        assertEquals(GeoBox(west = 179.95, south = -16.8, east = 180.0, north = -16.5), a.intersectedWith(b))
+        assertEquals(null, GeoBox(west = -180.0, south = -17.0, east = -179.9, north = -16.5).intersectedWith(a))
     }
 }

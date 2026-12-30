@@ -14,6 +14,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OfflineLocality
+import to.pubky.maps.place.splitBoxesAround
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.SearchJson
@@ -21,8 +22,6 @@ import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.matchesRequiredFacts
 import to.pubky.maps.search.normalizeForMatch
-import kotlin.math.PI
-import kotlin.math.cos
 
 /** Search in the places of the offline areas, for when the search servers cannot be reached. */
 fun interface OfflinePlaceSearch {
@@ -151,10 +150,17 @@ class SqlOfflinePlaceIndex internal constructor(
                 .firstNotNullOfOrNull { it.locality }
                 ?.let { return it }
         }
-        val near = Box.around(point, NEAR_METERS)
-        if (queries.anyIn(near.south, near.north, near.west, near.east).executeAsOneOrNull() == null) return null
-        val reach = Box.around(point, Localities.MAX_REACH_METERS)
-        val labels = queries.labelsIn(reach.south, reach.north, reach.west, reach.east, placeOfRow).executeAsList().skipIdentity(SKIP_PLACE)
+        if (splitBoxesAround(point.lat, point.lon, NEAR_METERS).none { box ->
+                queries.anyIn(box.south, box.north, box.west, box.east).executeAsOneOrNull() != null
+            }
+        ) {
+            return null
+        }
+        val labels =
+            splitBoxesAround(point.lat, point.lon, Localities.MAX_REACH_METERS)
+                .flatMap { box ->
+                    queries.labelsIn(box.south, box.north, box.west, box.east, placeOfRow).executeAsList().skipIdentity(SKIP_PLACE)
+                }.distinct()
         return Localities(labels).named(name, point.lat, point.lon)
     }
 
@@ -465,34 +471,6 @@ private val placeOfRow: (
     geoPointOrNull(lat, lon)?.let { point ->
         OfflinePlace(name, osmOf(osmType, osmId), key, value, category, point, locality)
     } ?: SKIP_PLACE
-}
-
-/** The box [around] a point, in degrees. */
-internal class Box(
-    val south: Double,
-    val north: Double,
-    val west: Double,
-    val east: Double,
-) {
-    val geo: GeoBox get() = GeoBox(west = west, south = south, east = east, north = north)
-
-    /** The part of this box inside [other] (none, south above north, when they do not meet). */
-    fun cutTo(other: Box) = Box(maxOf(south, other.south), minOf(north, other.north), maxOf(west, other.west), minOf(east, other.east))
-
-    fun holds(other: Box) = south <= other.south && north >= other.north && west <= other.west && east >= other.east
-
-    companion object {
-        fun around(
-            point: GeoPoint,
-            meters: Double,
-        ): Box {
-            val lat = meters / METERS_PER_DEGREE
-            val lon = lat / cos(point.lat * PI / 180).coerceAtLeast(0.01)
-            return Box(point.lat - lat, point.lat + lat, point.lon - lon, point.lon + lon)
-        }
-
-        const val METERS_PER_DEGREE = 111_320.0
-    }
 }
 
 private fun osmOf(

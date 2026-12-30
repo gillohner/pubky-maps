@@ -1,5 +1,6 @@
 package to.pubky.maps.offline
 
+import to.pubky.maps.place.wrappedLongitudeDelta
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.math.PI
 import kotlin.math.ceil
@@ -89,8 +90,15 @@ internal class Localities(
                 val lonCells = latCells / cos(label.lat * PI / 180).coerceAtLeast(MIN_COS)
                 val row = label.lat / CELL_DEGREES
                 val column = label.lon / CELL_DEGREES
+                val rawColumns = floor(column - lonCells).toInt()..ceil(column + lonCells).toInt()
+                val columns =
+                    if (rawColumns.last - rawColumns.first + 1 >= GRID_COLUMNS) {
+                        0 until GRID_COLUMNS
+                    } else {
+                        rawColumns.map(::wrapColumn).distinct()
+                    }
                 for (r in floor(row - latCells).toInt()..ceil(row + latCells).toInt()) {
-                    for (c in floor(column - lonCells).toInt()..ceil(column + lonCells).toInt()) {
+                    for (c in columns) {
                         cells.getOrPut(key(r, c)) { ArrayList() } += label
                     }
                 }
@@ -105,7 +113,7 @@ internal class Localities(
         ): Label? {
             var best: Label? = null
             var bestShare = Double.MAX_VALUE
-            for (label in cells[key(floor(lat / CELL_DEGREES).toInt(), floor(lon / CELL_DEGREES).toInt())].orEmpty()) {
+            for (label in cells[cellKey(lat, lon)].orEmpty()) {
                 val share = metersBetween(lat, lon, label.lat, label.lon) / label.reach
                 if (share > 1.0 || share >= bestShare || label.match == own) continue
                 best = label
@@ -120,9 +128,16 @@ internal class Localities(
             lon: Double,
             match: String,
         ): Boolean =
-            cells[key(floor(lat / CELL_DEGREES).toInt(), floor(lon / CELL_DEGREES).toInt())].orEmpty().any {
+            cells[cellKey(lat, lon)].orEmpty().any {
                 it.match == match && metersBetween(lat, lon, it.lat, it.lon) <= it.reach
             }
+
+        private fun cellKey(
+            lat: Double,
+            lon: Double,
+        ): Long = key(floor(lat / CELL_DEGREES).toInt(), wrapColumn(floor(lon / CELL_DEGREES).toInt()))
+
+        private fun wrapColumn(column: Int): Int = ((column % GRID_COLUMNS) + GRID_COLUMNS) % GRID_COLUMNS
 
         private fun key(
             row: Int,
@@ -149,6 +164,7 @@ internal class Localities(
 
         /** About 2 km: a city's reach spans some 12 cells each way, a district's one or two. */
         private const val CELL_DEGREES = 0.02
+        private const val GRID_COLUMNS = 18_000
 
         private const val METERS_PER_DEGREE = 111_320.0
 
@@ -163,7 +179,7 @@ internal class Localities(
             lon2: Double,
         ): Double {
             val dLat = (lat1 - lat2) * METERS_PER_DEGREE
-            val dLon = (lon1 - lon2) * METERS_PER_DEGREE * cos((lat1 + lat2) / 2 * PI / 180)
+            val dLon = wrappedLongitudeDelta(lon2, lon1) * METERS_PER_DEGREE * cos((lat1 + lat2) / 2 * PI / 180)
             return sqrt(dLat * dLat + dLon * dLon)
         }
     }

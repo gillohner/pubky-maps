@@ -29,7 +29,9 @@ import to.pubky.maps.search.mayResolve
 import to.pubky.maps.search.parameter
 import to.pubky.maps.search.postSearchText
 import to.pubky.maps.search.readSearchTextOrThrow
+import kotlin.math.PI
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -115,6 +117,15 @@ data class GeoBox(
 ) {
     fun contains(other: GeoBox): Boolean = other.west >= west && other.east <= east && other.south >= south && other.north <= north
 
+    /** The intersection of this box and [other], or null when they do not meet. */
+    fun intersectedWith(other: GeoBox): GeoBox? {
+        val w = maxOf(west, other.west)
+        val s = maxOf(south, other.south)
+        val e = minOf(east, other.east)
+        val n = minOf(north, other.north)
+        return if (w <= e && s <= n) GeoBox(w, s, e, n) else null
+    }
+
     fun overlaps(other: GeoBox): Boolean = west < other.east && east > other.west && south < other.north && north > other.south
 
     fun contains(point: GeoPoint): Boolean = point.lon in west..east && point.lat in south..north
@@ -179,6 +190,38 @@ fun splitViewBoxes(
         )
     }
 }
+
+/** Shortest signed longitude step from [fromLon] to [toLon] in degrees, in `[-180.0, 180.0)`. */
+fun wrappedLongitudeDelta(
+    fromLon: Double,
+    toLon: Double,
+): Double = wrapLongitude(toLon - fromLon)
+
+/** Squared Euclidean distance in degrees between [point] and [at], wrapping across `±180°`. */
+internal fun squaredDegreeDistance(
+    point: GeoPoint,
+    at: GeoPoint,
+): Double {
+    val dLat = point.lat - at.lat
+    val dLon = wrappedLongitudeDelta(at.lon, point.lon)
+    return dLat * dLat + dLon * dLon
+}
+
+/**
+ * Splits a box extending [radiusMeters] north, south, east, and west from ([lat], [lon]) into
+ * one or two [GeoBox]es in `[-180, 180]` by `[-90, 90]`.
+ */
+fun splitBoxesAround(
+    lat: Double,
+    lon: Double,
+    radiusMeters: Double,
+): List<GeoBox> {
+    val dLat = radiusMeters / METERS_PER_DEGREE
+    val dLon = dLat / cos(lat * PI / 180.0).coerceAtLeast(0.01)
+    return splitViewBoxes(lon - dLon, lat - dLat, lon + dLon, lat + dLat)
+}
+
+private const val METERS_PER_DEGREE = 111_320.0
 
 /**
  * [PlaceData] over HTTP: Pinakes and Nexus through their server lists (read at every request, so a

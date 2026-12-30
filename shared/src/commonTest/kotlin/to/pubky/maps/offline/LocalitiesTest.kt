@@ -69,4 +69,15 @@ class LocalitiesTest {
         assertEquals("Zürich", localities.at(47.4690, 8.5400))
         assertNull(localities.at(47.4800, 8.5400))
     }
+
+    @Test
+    fun labelsReachAcrossTheAntimeridian() {
+        // Taveuni / Rabi in Fiji: a town at 179.98° names places 4 km east at -179.98° across ±180°.
+        val town = label("Somosomo", "town", -16.7900, 179.9800)
+        val district = label("Wairiki", "quarter", -16.7900, -179.9950)
+        val across = Localities(listOf(town, district))
+        assertEquals("Wairiki, Somosomo", across.at(-16.7900, -179.9980))
+        assertEquals("Wairiki, Somosomo", across.of(cafe(-16.7900, 179.9980)))
+        assertEquals("Somosomo", across.at(-16.7900, -179.9800))
+    }
 }
