@@ -2587,6 +2587,7 @@ class DirectionsController(
         if (camerasFor == found.route && camerasForRule == followCountryRules && current.cameras != null) return
         camerasFor = null
         camerasForRule = null
+        state.value = current.copy(cameras = null)
         launchCameraCheck(found.route, followCountryRules)
     }
 

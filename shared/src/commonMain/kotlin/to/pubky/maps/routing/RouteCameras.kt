@@ -291,7 +291,7 @@ private class FixedCameraBuilder(
 
         var endLa = Double.NaN
         var endLo = Double.NaN
-        var ruleCode = RULE_CODE_SHOW
+        var ruleCode = RULE_CODE_HIDE
         if (t6 >= 0) {
             val t7 = line.indexOf('\t', t6 + 1)
             if (t7 >= 0) {

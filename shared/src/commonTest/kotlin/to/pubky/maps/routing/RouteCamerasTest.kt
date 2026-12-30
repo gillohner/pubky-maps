@@ -1,8 +1,10 @@
 package to.pubky.maps.routing
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
 import to.pubky.maps.config.readBundledAssetText
@@ -33,10 +35,10 @@ class RouteCamerasTest {
     fun parsesTheBuilderFormatAndSkipsBrokenLines() {
         val parsed =
             cameras(
-                "C\tn:1\t47.00010\t8.00500\tspeed\t50\t\t\t",
-                "C\tr:2\t47.00000\t8.01300\taverage_speed\t80\tt:90\t47.00000\t8.01900",
-                "C\tn:3\tnot-a-number\t8.0\tspeed\t\t\t\t",
-                "C\tn:4\t47.0\t8.0\tunknown_kind\t\t\t\t",
+                "C\tn:1\t47.00010\t8.00500\tspeed\t50\t\t\t\t",
+                "C\tr:2\t47.00000\t8.01300\taverage_speed\t80\tt:90\t47.00000\t8.01900\t",
+                "C\tn:3\tnot-a-number\t8.0\tspeed\t\t\t\t\t",
+                "C\tn:4\t47.0\t8.0\tunknown_kind\t\t\t\t\t",
                 "X\tsomething else",
             )
         assertEquals(2, parsed.size)
@@ -45,20 +47,42 @@ class RouteCamerasTest {
     }
 
     @Test
+    fun rowsMissingRuleColumnCountAsHiddenNotShown() {
+        val all =
+            cameras(
+                // 9 columns (truncated before the 10th rule column) -> fails closed to Hide.
+                "C\tn:1\t47.00000\t8.00500\tspeed\t50\t\t\t",
+                // 8 columns (truncated before endLon and rule) -> fails closed to Hide.
+                "C\tr:2\t47.00000\t8.01300\taverage_speed\t80\tt:90\t47.00000",
+                // 7 columns (truncated before end coords and rule) -> fails closed to Hide.
+                "C\tn:3\t47.00000\t8.01500\tspeed\t50\t",
+            )
+        assertEquals(3, all.size)
+        assertEquals(CameraCountryRule.Hide, all.ruleAt(0))
+        assertEquals(CameraCountryRule.Hide, all.ruleAt(1))
+        assertEquals(CameraCountryRule.Hide, all.ruleAt(2))
+        assertTrue(routeCameras(eastbound, all, followCountryRules = true).isEmpty)
+        assertEquals(
+            listOf(CameraKind.Speed, CameraKind.AverageSpeed, CameraKind.Speed),
+            kindsOn(eastbound, all, followCountryRules = false),
+        )
+    }
+
+    @Test
     fun aCameraBesideTheRoadCountsAndOneOnAnotherRoadDoesNot() {
         val all =
             cameras(
                 // 11 m north of the road, no direction: counts.
-                "C\tn:1\t47.00010\t8.00500\tspeed\t50\t\t\t",
+                "C\tn:1\t47.00010\t8.00500\tspeed\t50\t\t\t\t",
                 // 111 m north: a parallel road or a side street.
-                "C\tn:2\t47.00100\t8.00900\tspeed\t50\t\t\t",
+                "C\tn:2\t47.00100\t8.00900\tspeed\t50\t\t\t\t",
             )
         assertEquals(listOf(CameraKind.Speed), kindsOn(eastbound, all))
     }
 
     @Test
     fun aCameraForTheOtherCarriagewayDoesNotCount() {
-        val all = cameras("C\tr:1\t47.00000\t8.00700\tspeed\t50\tt:270\t\t")
+        val all = cameras("C\tr:1\t47.00000\t8.00700\tspeed\t50\tt:270\t\t\t")
         assertEquals(emptyList(), kindsOn(eastbound, all))
         assertEquals(listOf(CameraKind.Speed), kindsOn(eastbound.reversed(), all))
     }
@@ -67,8 +91,8 @@ class RouteCamerasTest {
     fun aDirectionTagCountsEitherWayAlongItsAxisButNotAcross() {
         val all =
             cameras(
-                "C\tn:1\t47.00000\t8.01100\tred_light\t\tn:270\t\t",
-                "C\tn:2\t47.00000\t8.01200\tspeed\t\tn:0\t\t",
+                "C\tn:1\t47.00000\t8.01100\tred_light\t\tn:270\t\t\t",
+                "C\tn:2\t47.00000\t8.01200\tspeed\t\tn:0\t\t\t",
             )
         assertEquals(listOf(CameraKind.RedLight), kindsOn(eastbound, all))
         assertEquals(listOf(CameraKind.RedLight), kindsOn(eastbound.reversed(), all))
@@ -78,8 +102,8 @@ class RouteCamerasTest {
     fun anAverageSpeedSectionCountsOnlyWhenTheRouteReachesItsEnd() {
         val all =
             cameras(
-                "C\tr:1\t47.00000\t8.01300\taverage_speed\t80\tt:90\t47.00000\t8.01900",
-                "C\tr:2\t47.00000\t8.01400\taverage_speed\t80\tt:90\t47.00000\t8.03000",
+                "C\tr:1\t47.00000\t8.01300\taverage_speed\t80\tt:90\t47.00000\t8.01900\t",
+                "C\tr:2\t47.00000\t8.01400\taverage_speed\t80\tt:90\t47.00000\t8.03000\t",
             )
         val found = routeCameras(eastbound, all).cameras
         assertEquals(1, found.size)
@@ -89,7 +113,7 @@ class RouteCamerasTest {
     @Test
     fun aWindingSectionCountsWhateverItsStartToEndBearingButNotDrivenBackwards() {
         // The section's stored bearing points north (start to end), the road at its entry goes east.
-        val all = cameras("C\tr:1\t47.00000\t8.00500\taverage_speed\t80\tt:0\t47.00000\t8.01500")
+        val all = cameras("C\tr:1\t47.00000\t8.00500\taverage_speed\t80\tt:0\t47.00000\t8.01500\t")
         assertEquals(listOf(CameraKind.AverageSpeed), kindsOn(eastbound, all))
         assertEquals(emptyList(), kindsOn(eastbound.reversed(), all))
     }
@@ -101,9 +125,9 @@ class RouteCamerasTest {
         val all =
             cameras(
                 // 20 m north of the corner, checking northbound traffic on the road straight on.
-                "C\tr:1\t47.01018\t8.00000\tspeed\t\tt:0\t\t",
+                "C\tr:1\t47.01018\t8.00000\tspeed\t\tt:0\t\t\t",
                 // 8 m out from the corner on its outer side: on the route.
-                "C\tn:2\t47.01005\t7.99993\tred_light\t\t\t\t",
+                "C\tn:2\t47.01005\t7.99993\tred_light\t\t\t\t\t",
             )
         assertEquals(listOf(CameraKind.RedLight), kindsOn(turning, all))
     }
@@ -112,8 +136,8 @@ class RouteCamerasTest {
     fun camerasComeInRouteOrderWithTheirDistance() {
         val all =
             cameras(
-                "C\tn:2\t47.00000\t8.01500\tspeed\t\t\t\t",
-                "C\tn:1\t47.00000\t8.00500\tred_light\t\t\t\t",
+                "C\tn:2\t47.00000\t8.01500\tspeed\t\t\t\t\t",
+                "C\tn:1\t47.00000\t8.00500\tred_light\t\t\t\t\t",
             )
         val found = routeCameras(eastbound, all).cameras
         assertEquals(listOf(CameraKind.RedLight, CameraKind.Speed), found.map { it.kind })
@@ -360,8 +384,49 @@ class RouteCamerasTest {
         }
 
     @Test
+    fun onCameraRulesChangedClearsPreviousCamerasImmediatelyWhileReevaluating() =
+        runTest {
+            val route = Route(eastbound, seconds = 120.0, meters = 1_500.0)
+            val routing =
+                object : Routing {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(route, "https://v.test")
+                }
+            val sample = cameras("C\tn:1\t47.00000\t8.00500\tspeed\t\t\t\t\th")
+            var gate: CompletableDeferred<RouteCameras?>? = null
+            val controller =
+                DirectionsController(
+                    routing = routing,
+                    scope = this,
+                    work = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+                    emissionZonesProvider = { emptyList() },
+                    cameraRulesByCountry = { false },
+                    camerasOnRoute = { r, rules ->
+                        val activeGate = gate
+                        if (activeGate != null) activeGate.await() else routeCameras(r.points, sample, rules)
+                    },
+                )
+            controller.start("osm:node/1", eastbound.last(), eastbound.first())
+            advanceUntilIdle()
+            assertEquals("1 speed camera on the way", routeCameraLine(controller.directions.value?.cameras))
+
+            // Switching Local rules on while the new check is pending (or returns null) must clear the old line immediately.
+            val pending = CompletableDeferred<RouteCameras?>()
+            gate = pending
+            controller.onCameraRulesChanged(true)
+            assertNull(controller.directions.value?.cameras)
+            runCurrent()
+            assertNull(controller.directions.value?.cameras)
+            pending.complete(null)
+            advanceUntilIdle()
+            assertNull(controller.directions.value?.cameras)
+        }
+
+    @Test
     fun aRouteOverTheDateLineSkipsThatSegment() {
-        val all = cameras("C\tn:1\t-16.50000\t179.99000\tspeed\t\t\t\t")
+        val all = cameras("C\tn:1\t-16.50000\t179.99000\tspeed\t\t\t\t\t")
         val overTheLine = listOf(GeoPoint(-16.5, 179.98), GeoPoint(-16.5, -179.98))
         assertTrue(routeCameras(overTheLine, all).isEmpty)
     }
@@ -418,7 +483,7 @@ class RouteCamerasTest {
                         checks++
                         routeCameras(
                             r.points,
-                            cameras("C\tn:1\t47.00000\t8.00500\tspeed\t\t\t\t"),
+                            cameras("C\tn:1\t47.00000\t8.00500\tspeed\t\t\t\t\t"),
                             followRules,
                         )
                     },
