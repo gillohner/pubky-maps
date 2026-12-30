@@ -587,12 +587,12 @@ done
 
 open_satellite satellite-light-lucerne
 
-xy=$(wait_for "Map layers" 10) || fail "no Map layers button on Satellite"
-xy=$(tap_to "$xy" "Map layers" "Default" 10) || fail "the layers panel did not open on Satellite"
+open_layers "Satellite"  # raised: its "Can't reach" line is under the last row
+layer_row "Default" || fail "the layers panel has no Default on Satellite"
 dump=$(dump_ui sat-panel) || exit 1
 [ "$(checked_of "$dump" "Satellite")" = true ] || fail "Satellite is not checked in the layers panel"
 if grep -q "Can't reach" "$dump"; then fail "Satellite is unreachable in the layers panel"; fi
-adb shell input tap $xy  # not tap_to: a radio map-type choice
+adb shell input tap $layer_xy  # not tap_to: a radio map-type choice
 restored=false
 for _ in $(seq 1 5); do
     dump=$(dump_ui sat-default) || exit 1
@@ -709,8 +709,8 @@ for layer_spec in \
 JSON
     open_with_settings "$shot" "$out/settings-$shot.json" "$lat" "$lon" "$zoom"
     check_no_refused_edits "$shot"
-    xy=$(wait_for "Map layers" 10) || fail "no Map layers button on $label ($theme)"
-    xy=$(tap_to "$xy" "Map layers" "$label" 10) || fail "the layers panel did not open on $label ($theme)"
+    open_layers "$label, $theme"
+    layer_row "$label" || fail "the layers panel has no $label ($theme)"
     dump=$(dump_ui "$shot-panel") || exit 1
     [ "$(checked_of "$dump" "$label")" = true ] || fail "$label is not checked in the layers panel ($theme)"
     if grep -q "Can't reach" "$dump"; then

@@ -14,7 +14,8 @@ arguments only ends that command substitution on this app's own dialog: a check 
 not show would then pass. A fail inside `$(wait_for ...)` and the caller's `|| fail` both print
 their error line, the app's last log lines once. tap_to taps a row again on the first read that shows it after a read
 dismissed such a dialog and the page did not open, once per dismissal, where the row is then, and
-never when no dialog came or the page opened behind it; every other tap in scripts/ci/*.sh says why
+never when no dialog came or the page opened behind it; layer_switch raises the half-height layers panel
+once and scrolls to a row that is still below the edge; every other tap in scripts/ci/*.sh says why
 it is not one. The first check of each screenshot emulator-pubky-pois.sh's open_at takes goes
 through its again, which takes the screenshot again while the check fails.
 CI: android.yml, build job.
@@ -174,6 +175,56 @@ status, stdout, stderr, dumps, taps, sleeps = run(
     [anr("Pixel Launcher"), LAYERS], 'checked_of "$(dump_ui layers-false)" "Street view"')
 expect((status, stdout, dumps, taps) == (0, "false", 2, [WAIT_CENTRE]),
        f"layers Street view switch through a dialog: {(status, stdout, dumps, taps)}; {stderr}")
+
+# The layers panel opens over half the screen, its second row below the edge and so not in the dump; one tap
+# on its handle raises it. open_layers taps the handle once, layer_row finds the row, layer_switch does both.
+MAP_WITH_LAYERS = hierarchy(node("Map layers", "android.view.View", "to.pubky.maps", "[944,2043][1007,2106]"))
+
+
+def panel(top, *rows, checked="false"):
+    """The panel with its handle at top; each row is a (name, label top) switch."""
+    return hierarchy(node("Drag handle", "android.view.View", "to.pubky.maps", f"[0,{top}][1080,{top + 126}]")
+                     + node("On the map", "android.widget.TextView", "to.pubky.maps", f"[63,{top + 708}][285,{top + 771}]")
+                     + "".join(node("", "android.view.View", "to.pubky.maps", f"[63,{y - 170}][277,{y + 52}]", "true", checked,
+                                    children=node(name, "android.widget.TextView", "to.pubky.maps", f"[100,{y}][240,{y + 42}]"))
+                               for name, y in rows))
+
+
+HALF = panel(1289, ("Transit", 2261))
+RAISED = panel(277, ("Transit", 1249), ("Vegan", 1904))
+VEGAN_ON = panel(277, ("Transit", 1249), ("Vegan", 1904), checked="true")
+LAYERS_BUTTON, HANDLE, VEGAN = "975 2074", "540 1352", "170 1925"
+SWITCH = 'layer_switch "Vegan" true; echo "went on"'
+
+
+def swipes():
+    return [c for c in calls if c.startswith("shell input swipe")]
+
+
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [MAP_WITH_LAYERS, HALF, HALF, RAISED, RAISED, VEGAN_ON, MAP_WITH_LAYERS], SWITCH)
+expect((status, stdout, taps, swipes()) == (0, "went on", [LAYERS_BUTTON, HANDLE, VEGAN], []),
+       f"layer_switch on a row below half the screen: {(status, stdout, taps, swipes())}; {stderr}")
+
+# A row still below the edge of the raised panel, or in the navigation bar, is scrolled to and never tapped there.
+for low in (panel(277, ("Transit", 1249)), panel(277, ("Transit", 1249), ("Vegan", 2300))):
+    status, stdout, stderr, dumps, taps, sleeps = run(
+        [MAP_WITH_LAYERS, HALF, HALF, RAISED, low, RAISED, VEGAN_ON, MAP_WITH_LAYERS], SWITCH)
+    expect((status, stdout, taps, len(swipes())) == (0, "went on", [LAYERS_BUTTON, HANDLE, VEGAN], 1),
+           f"layer_switch on a row below the raised panel's edge: {(status, stdout, taps, swipes())}; {stderr}")
+
+# No such row, a panel that stays at half, a switch that does not turn and a panel that Back leaves open all
+# fail, and nothing but the row is tapped after the handle.
+NO_VEGAN = panel(277, ("Transit", 1249))
+for screens, error, tapped in (
+    ([MAP_WITH_LAYERS, HALF, HALF, NO_VEGAN], "the layers panel has no Vegan", [LAYERS_BUTTON, HANDLE]),
+    ([MAP_WITH_LAYERS, HALF], "the layers panel did not rise from half the screen (Vegan)", [LAYERS_BUTTON, HANDLE]),
+    ([MAP_WITH_LAYERS, HALF, HALF, RAISED], "the switch did not turn Vegan to true (it is false)", [LAYERS_BUTTON, HANDLE, VEGAN]),
+    ([MAP_WITH_LAYERS, HALF, HALF, RAISED, RAISED, VEGAN_ON], "Back did not close the layers panel (Vegan)", [LAYERS_BUTTON, HANDLE, VEGAN]),
+):
+    status, stdout, stderr, dumps, taps, sleeps = run(screens, SWITCH)
+    expect(status == 1 and f"::error::{error}" in stdout and "went on" not in stdout and taps == tapped,
+           f"layer_switch, expected {error!r}: {(status, stdout[:300], taps)}; {stderr}")
 
 # tap_to: Server lists with its Map style, light row, and the list it opens.
 SERVERS = hierarchy(node("", "android.view.View", "to.pubky.maps", "[0,0][1080,2400]", children=(
