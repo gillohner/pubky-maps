@@ -53,6 +53,15 @@ while the app is on the screen, as Ring's does.
   (`/pub/maps/v1/posts/`); off, it asks for exactly the folders it always did.
 - A running sign-in and the session are stored encrypted with an Android Keystore key, never in a
   backup.
+- Sign out deletes the session, a running sign-in and your data on the phone step by step; when one
+  step fails the others still run, and the Account page says what is left. What is left (also when
+  the app was closed during the sign-out, even before the homeserver answered the revoke) is deleted
+  at the next start, and you stay signed out; the page then says that Pubky Ring may still list the
+  sign-in. While the phone's storage keeps refusing, a new sign-in does not start; the page says so
+  and that restarting the app may help.
+- A sign-in you cancel just as Ring approves it, or one Ring approved that the phone cannot store,
+  is dropped on the phone only, so the next sign-in never takes it over; the page says that Pubky
+  Ring may still list it, and you can revoke it there.
 - When the homeserver cannot be reached, the app stays signed in, shows the cached data and says so
   in the map's notice ("Can't reach your homeserver"; its **Try again** tries at once). While the app is open it tries again after 15 s, 30 s, 1
   and 2 minutes, then every 5 minutes, and at once when the network comes back or the app comes back

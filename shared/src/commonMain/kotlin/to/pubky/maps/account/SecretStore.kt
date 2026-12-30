@@ -12,7 +12,11 @@ interface SecretStore {
         value: String,
     )
 
+    /** Throws when [name] stays stored. */
     suspend fun delete(name: String)
+
+    /** Whether [name] is stored, without reading it: also one that could not be decrypted. */
+    suspend fun has(name: String): Boolean = read(name) != null
 
     companion object {
         /** The session's credential, while signed in. */
@@ -20,6 +24,9 @@ interface SecretStore {
 
         /** A running sign-in's state, only while it runs. */
         const val PENDING_SIGN_IN = "pending-sign-in"
+
+        /** Empty; from a sign-out's start until [SESSION] and [PENDING_SIGN_IN] are gone. No sign-in under it. */
+        const val SIGNED_OUT = "signed-out"
 
         /** The OpenStreetMap OAuth 2 session, while signed in. */
         const val OSM_SESSION = "osm-session"

@@ -5,11 +5,14 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import to.pubky.maps.cache.AccountCache
 import to.pubky.maps.cache.CachedAccount
 import kotlin.coroutines.CoroutineContext
@@ -100,10 +103,26 @@ class FakePubkyCore : PubkyCore {
         return link(n, signer).also { current = it }
     }
 
+    /**
+     * When set, an approval [awaitSignIn] received is handed out only once this completes, and the
+     * session is installed in the core first, as the core's hand-out does: a wait cancelled meanwhile
+     * still installs it, and its result never arrives.
+     */
+    var handOut: CompletableDeferred<Unit>? = null
+
     override suspend fun awaitSignIn(): SignInStep {
         awaiting++
         try {
-            return signInSteps.receive().getOrThrow()
+            val step = signInSteps.receive().getOrThrow()
+            handOut?.let { gate ->
+                withContext(NonCancellable) {
+                    gate.await()
+                    installed = step as? SignInStep.SignedIn
+                }
+                // A cancelled wait never gets the result.
+                currentCoroutineContext().ensureActive()
+            }
+            return step
         } finally {
             awaiting--
         }
@@ -139,6 +158,7 @@ class FakePubkyCore : PubkyCore {
 
     override fun forgetSession() {
         forgotten++
+        installed = null
     }
 
     override suspend fun publicGet(uri: String): ByteArray {
@@ -211,8 +231,19 @@ class MemorySecretStore : SecretStore {
     /** Thrown by [read], as by a Keystore that does not answer. */
     var readFailure: Exception? = null
 
+    /** Thrown by [delete], as by a file the system does not delete. */
+    var deleteFailure: Exception? = null
+
+    /** Called before each delete, with the name (a test takes what was stored as a process died there). */
+    var beforeDelete: (String) -> Unit = {}
+
+    /** When set, the failures above hit only these secrets. */
+    var failOnly: Set<String>? = null
+
+    private fun fails(name: String) = failOnly?.contains(name) ?: true
+
     override suspend fun read(name: String): String? {
-        readFailure?.let { throw it }
+        readFailure?.takeIf { fails(name) }?.let { throw it }
         return values[name]
     }
 
@@ -220,11 +251,13 @@ class MemorySecretStore : SecretStore {
         name: String,
         value: String,
     ) {
-        writeFailure?.let { throw it }
+        writeFailure?.takeIf { fails(name) }?.let { throw it }
         values[name] = value
     }
 
     override suspend fun delete(name: String) {
+        beforeDelete(name)
+        deleteFailure?.takeIf { fails(name) }?.let { throw it }
         values.remove(name)
     }
 }

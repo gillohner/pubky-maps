@@ -10,7 +10,8 @@ works without an OpenStreetMap account.
 - Tap **Sign in with OpenStreetMap** to approve access in a browser Custom Tab (OAuth 2 with PKCE
   `S256`, scopes `read_prefs`, `write_api` and `write_notes`, returning to `pubkymaps://osm`).
 - See your OpenStreetMap display name and refresh it, or tap **Sign out** to revoke the token on
-  the server (`/oauth2/revoke`) and remove it from the phone.
+  the server (`/oauth2/revoke`) and remove it from the phone. When the phone cannot delete it, the
+  sign-out still ends and the page says so (and that the revoke failed, when it did).
 - On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
   website, wheelchair access, vegan and vegetarian diet options, payment methods (with **Yes** /
   **No** chips stacking below full-width labels when narrow or at large fonts), or to mark a place
@@ -90,11 +91,14 @@ works without an OpenStreetMap account.
   OpenStreetMap server accepts an optional OAuth client ID.
 - The OAuth `state` and PKCE `code_verifier` are kept encrypted in `SecretStore` while the browser
   tab is open, checked on callback, and cleared only on a matching exchange or cancellation
-  (stray or mismatched callbacks are ignored).
+  (stray or mismatched callbacks are ignored). When the phone cannot delete them, the restore, the
+  callback, the cancel and the sign-out go on all the same, and a sign-in left on the phone can
+  show again after a restart.
 - The OAuth access token is kept encrypted in `SecretStore` (outside Android backups) and never
   logged or exposed to the UI state.
 - A token is sent only to the exact server URL it was issued for. If the server rejects a request
-  with `401 Unauthorized`, the stored token is cleared and the app asks you to sign in again.
+  with `401 Unauthorized`, the stored token is cleared and the app asks you to sign in again; when
+  the phone cannot delete it, the page says that too.
 
 ## Privacy
 
