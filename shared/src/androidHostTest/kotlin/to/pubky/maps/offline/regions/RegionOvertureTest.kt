@@ -30,6 +30,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -545,5 +546,229 @@ class RegionOvertureTest {
         val found = runBlocking { overture.search("muster", seldwyla) }.orEmpty()
         assertEquals(listOf("ov-unique-bakery"), found.map { it.overtureId })
         assertNull(runBlocking { overture.findPlace("https://corrupt.example/bakery") })
+    }
+
+    @Test
+    fun antimeridianSearchRanksNearestAcrossDatelineAndSplitsCrossingBoxes() {
+        val fijiFixtures =
+            listOf(
+                OvertureFixture(
+                    ovId = "ov-fiji-edge",
+                    name = "Kava House",
+                    category = "cafe",
+                    lat = -16.8,
+                    lon = 179.998,
+                    locality = "Taveuni",
+                    uri = "geo:-16.8,179.998",
+                    factsJson = """{"phone":"+679 111"}""",
+                ),
+                OvertureFixture(
+                    ovId = "ov-fiji-kind",
+                    name = "Bistro Dateline",
+                    category = "kava_bar",
+                    lat = -16.8,
+                    lon = 179.99,
+                    locality = "Taveuni",
+                ),
+                OvertureFixture(
+                    ovId = "ov-fiji-far",
+                    name = "Kava Far",
+                    category = "cafe",
+                    lat = -16.8,
+                    lon = 178.2,
+                    locality = "Suva",
+                ),
+                OvertureFixture(
+                    ovId = "ov-fiji-west",
+                    name = "Kava West",
+                    category = "cafe",
+                    lat = -16.8,
+                    lon = -179.997,
+                    locality = "Taveuni",
+                ),
+                OvertureFixture(
+                    ovId = "ov-fiji-west-2",
+                    name = "Kava Reef",
+                    category = "cafe",
+                    lat = -16.8,
+                    lon = -179.95,
+                    locality = "Taveuni",
+                ),
+            )
+        val dbFile = buildOvertureDb("fiji-both.overture.db", fijiFixtures)
+        val file = RegionOvertureFile.open(JdbcSqliteReader(dbFile.toOkioPath()))
+        try {
+            val atWest = GeoPoint(-16.8, -179.998)
+            assertEquals(listOf("ov-fiji-west"), file.from("kava", atWest, limit = 1).map { it.overtureId })
+            assertEquals(
+                listOf("ov-fiji-west", "ov-fiji-edge", "ov-fiji-kind", "ov-fiji-west-2", "ov-fiji-far"),
+                file.from("kava", atWest, limit = 10).map { it.overtureId },
+            )
+            assertEquals(listOf("ov-fiji-west"), file.exact("cafe", atWest, limit = 1).map { it.overtureId })
+
+            // Single-hemisphere box queried from the opposite side of ±180° still ranks nearest the dateline first.
+            val easternBox = GeoBox(west = 178.0, south = -17.0, east = 180.0, north = -16.5)
+            assertEquals(listOf("ov-fiji-edge"), file.fromIn("kava", easternBox, atWest, limit = 1).map { it.overtureId })
+            assertEquals(listOf("ov-fiji-edge"), file.exactIn("cafe", easternBox, atWest, limit = 1).map { it.overtureId })
+
+            // Crossing box (west > east) and unwrapped box (east > 180°) both sum cells and merge top-limit rows from both sides.
+            val crossingBox = GeoBox(west = 179.5, south = -17.0, east = -179.5, north = -16.5)
+            val unwrappedBox = GeoBox(west = 179.5, south = -17.0, east = 180.5, north = -16.5)
+            assertEquals(4L, file.countIn(crossingBox))
+            assertEquals(4L, file.countIn(unwrappedBox))
+            assertEquals(
+                listOf("ov-fiji-west", "ov-fiji-edge"),
+                file.fromIn("kava", crossingBox, atWest, limit = 2).map { it.overtureId },
+            )
+            assertEquals(
+                listOf("ov-fiji-west", "ov-fiji-edge"),
+                file.exactIn("cafe", crossingBox, atWest, limit = 2).map { it.overtureId },
+            )
+            assertEquals(
+                listOf("ov-fiji-west", "ov-fiji-edge"),
+                file.fromWithin("kava", crossingBox, atWest, limit = 2).map { it.overtureId },
+            )
+            assertEquals(
+                listOf("ov-fiji-edge", "ov-fiji-west"),
+                file.fromIn("kava", unwrappedBox, GeoPoint(-16.8, 179.999), limit = 2).map { it.overtureId },
+            )
+        } finally {
+            file.close()
+        }
+    }
+
+    @Test
+    fun antimeridianCoversAndDetailsOfReachAcrossDatelineAndClampPoles() {
+        val eastDb =
+            buildOvertureDb(
+                "fiji-east-details.overture.db",
+                listOf(
+                    OvertureFixture(
+                        ovId = "ov-fiji-east",
+                        name = "East Side",
+                        category = "cafe",
+                        lat = -16.8,
+                        lon = 179.998,
+                        factsJson = """{"phone":"+679 111"}""",
+                    ),
+                ),
+            )
+        val westDb =
+            buildOvertureDb(
+                "fiji-west-details.overture.db",
+                listOf(
+                    OvertureFixture(
+                        ovId = "ov-fiji-west",
+                        name = "West Side",
+                        category = "cafe",
+                        lat = -16.8,
+                        lon = -179.998,
+                        factsJson = """{"phone":"+679 222"}""",
+                    ),
+                ),
+            )
+        val wrappingMetaDb =
+            buildOvertureDb(
+                "fiji-wrapping-meta.overture.db",
+                listOf(
+                    OvertureFixture(
+                        ovId = "ov-wrap-east",
+                        name = "Wrap East",
+                        category = "cafe",
+                        lat = -16.8,
+                        lon = 179.9,
+                        factsJson = """{"phone":"+679 333"}""",
+                    ),
+                    OvertureFixture(
+                        ovId = "ov-wrap-west",
+                        name = "Wrap West",
+                        category = "cafe",
+                        lat = -16.8,
+                        lon = -179.9,
+                        factsJson = """{"phone":"+679 444"}""",
+                    ),
+                ),
+            ).also { dbFile ->
+                DriverManager.getConnection("jdbc:sqlite:${dbFile.path}", Properties()).use { conn ->
+                    conn.prepareStatement("INSERT OR REPLACE INTO meta VALUES (?, ?)").use { ps ->
+                        for ((k, v) in listOf(
+                            "west" to "1795000000",
+                            "south" to "-170000000",
+                            "east" to "-1795000000",
+                            "north" to "-165000000",
+                        )) {
+                            ps.setString(1, k)
+                            ps.setString(2, v)
+                            ps.addBatch()
+                        }
+                        ps.executeBatch()
+                    }
+                }
+            }
+        val poleDb =
+            buildOvertureDb(
+                "pole-details.overture.db",
+                listOf(
+                    OvertureFixture(
+                        ovId = "ov-pole",
+                        name = "North Camp",
+                        category = "camp_site",
+                        lat = 89.999,
+                        lon = -179.8,
+                        factsJson = """{"phone":"+47 999"}""",
+                    ),
+                    OvertureFixture(
+                        ovId = "ov-south-pole",
+                        name = "South Camp",
+                        category = "camp_site",
+                        lat = -89.999,
+                        lon = 10.0,
+                    ),
+                ),
+            )
+
+        val eastFile = RegionOvertureFile.open(JdbcSqliteReader(eastDb.toOkioPath()))
+        val westFile = RegionOvertureFile.open(JdbcSqliteReader(westDb.toOkioPath()))
+        val wrapFile = RegionOvertureFile.open(JdbcSqliteReader(wrappingMetaDb.toOkioPath()))
+        val poleFile = RegionOvertureFile.open(JdbcSqliteReader(poleDb.toOkioPath()))
+        try {
+            val westQueryPoint = GeoPoint(-16.8, -179.998)
+            assertTrue(eastFile.covers(westQueryPoint))
+            assertFalse(eastFile.covers(GeoPoint(-16.8, -179.9)))
+            assertEquals("+679 111", eastFile.detailsOf("ov-fiji-east", westQueryPoint)?.get("phone"))
+
+            val eastQueryPoint = GeoPoint(-16.8, 179.998)
+            assertTrue(westFile.covers(eastQueryPoint))
+            assertFalse(westFile.covers(GeoPoint(-16.8, 179.9)))
+            assertEquals("+679 222", westFile.detailsOf("ov-fiji-west", eastQueryPoint)?.get("phone"))
+
+            // Explicit meta bounds with west > east work across covers, countIn, search, and detailsOf.
+            assertTrue(wrapFile.covers(GeoPoint(-16.8, 179.8)))
+            assertTrue(wrapFile.covers(GeoPoint(-16.8, -179.8)))
+            assertFalse(wrapFile.covers(GeoPoint(-16.8, 0.0)))
+            assertEquals(2L, wrapFile.countIn(GeoBox(west = -180.0, south = -17.0, east = 180.0, north = -16.5)))
+            assertEquals("+679 333", wrapFile.detailsOf("ov-wrap-east", GeoPoint(-16.8, 179.9))?.get("phone"))
+            assertEquals("+679 444", wrapFile.detailsOf("ov-wrap-west", GeoPoint(-16.8, -179.9))?.get("phone"))
+
+            // Near-pole detailsOf crosses ±180° when cos(lat) widens lon, and out-of-range pole boxes clamp cleanly.
+            assertEquals("+47 999", poleFile.detailsOf("ov-pole", GeoPoint(89.999, 179.8))?.get("phone"))
+            val overNorth = GeoBox(west = 179.0, south = 89.9, east = -179.0, north = 95.0)
+            assertEquals(1L, poleFile.countIn(overNorth))
+            assertEquals(listOf("ov-pole"), poleFile.fromIn("north", overNorth, GeoPoint(89.999, 179.8), limit = 5).map { it.overtureId })
+            val overSouth = GeoBox(west = 9.0, south = -95.0, east = 11.0, north = -89.9)
+            assertEquals(1L, poleFile.countIn(overSouth))
+            assertEquals(
+                listOf("ov-south-pole"),
+                poleFile.fromWithin("south", overSouth, GeoPoint(-89.999, 10.0), limit = 5).map { it.overtureId },
+            )
+        } finally {
+            eastFile.close()
+            westFile.close()
+            wrapFile.close()
+            poleFile.close()
+        }
+
+        phone.value = RegionsState(loaded = true, installed = listOf(pack("fiji-west", westDb)))
+        assertEquals("+679 222", overture.detailsOfOverture("ov-fiji-west", GeoPoint(-16.8, 179.998))?.facts?.get("phone"))
     }
 }
