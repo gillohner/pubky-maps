@@ -2,7 +2,11 @@ package to.pubky.maps.write
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,15 +18,24 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.account.ARTICLE
+import to.pubky.maps.account.AccountController
+import to.pubky.maps.account.AccountSession
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.account.Connection
 import to.pubky.maps.account.CoreFailure
+import to.pubky.maps.account.FakePubkyCore
 import to.pubky.maps.account.FakeWebPagePlaces
 import to.pubky.maps.account.HoldingDispatcher
 import to.pubky.maps.account.MUSEUM
+import to.pubky.maps.account.MemoryAccountCache
+import to.pubky.maps.account.MemorySecretStore
 import to.pubky.maps.account.PageAnswer
+import to.pubky.maps.account.SecretStore
+import to.pubky.maps.account.SignInAgain
+import to.pubky.maps.account.SignInStep
 import to.pubky.maps.account.UNANSWERED
+import to.pubky.maps.account.USER
 import to.pubky.maps.account.WebPagePlaces
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedBookmark
@@ -34,6 +47,7 @@ import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.unopenableSettings
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.status.ServiceHealth
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -325,7 +339,7 @@ class WriteControllerTest {
             assertEquals(listOf("Pubky Maps could not store your change on this phone (IllegalStateException)."), messages)
             assertEquals(ME, writer.privateRoutesAccount.value, "a Keep tap waits for this account, not for one that never comes")
             assertFalse(writer.accountSignedOut.value)
-            assertEquals(false, writer.waiting.value, "the account is known, with nothing read to send")
+            assertNull(writer.waiting.value, "the account is known, while its unread outbox stays unknown")
         }
 
     @Test
@@ -353,11 +367,161 @@ class WriteControllerTest {
             account.value = otherAccount(Connection.Offline)
             runCurrent()
             assertEquals(other, writer.privateRoutesAccount.value, "private routes follow the new account")
-            assertEquals(false, writer.waiting.value, "the earlier account's outbox is not shown as the new one's")
+            assertNull(writer.waiting.value, "the earlier account's outbox is gone, while the new one's unread outbox stays unknown")
 
             account.value = otherAccount(Connection.Online)
             runCurrent()
             assertEquals(emptyList(), sent, "the earlier account's tag never goes out under the new pubky")
+        }
+
+    @Test
+    fun signInAgainDoesNotSignOutOrDeleteWhenReadingTheOutboxFailed() =
+        runTest {
+            val core = FakePubkyCore()
+            val secrets = MemorySecretStore()
+            val cache = MemoryAccountCache()
+            var typedPosts = false
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val accountController =
+                AccountController(
+                    createCore = { core },
+                    secrets = secrets,
+                    cache = cache,
+                    health = ServiceHealth(),
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { clock },
+                    webPages = webPages,
+                    typedPosts = { typedPosts },
+                )
+            accountController.start()
+            accountController.onForeground()
+            val link = async { accountController.signIn() }
+            runCurrent()
+            link.await()
+            core.signInSteps.trySend(Result.success(SignInStep.SignedIn(AccountSession(USER, "homeserver"), "grant-secret")))
+            runCurrent()
+
+            val unreadStore =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> = throw IllegalStateException("disk I/O error")
+                }
+            unreadStore.enqueue(WriteOp.Tag(OSM, "cake"))
+            val writer =
+                WriteController(
+                    writes = { writes },
+                    store = unreadStore,
+                    phone = phone,
+                    files = files,
+                    account = accountController.state,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { settings },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { clock },
+                    webPages = webPages,
+                    pinakesServers = pinakesLists,
+                    covers = covers,
+                )
+            runCurrent()
+            assertNull(writer.waiting.value)
+
+            typedPosts = true
+            val result = async { accountController.signInAgain { writer.writesWaiting() } }
+            runCurrent()
+
+            assertEquals(SignInAgain.WritesWaiting, result.await())
+            assertTrue(accountController.state.value is AccountState.SignedIn, "still signed in")
+            assertEquals("grant-secret", secrets.values[SecretStore.SESSION], "session secret kept")
+            assertNotNull(cache.stored, "account cache kept")
+            assertEquals(1, unreadStore.outbox.size, "unread outbox write kept")
+            assertEquals(listOf(false), core.signInsTypedPosts, "no new sign-in started")
+        }
+
+    @Test
+    fun aQueuedWriteForOneAccountIsNotSentWhenTheLiveAccountSwitchesBeforeItsDataLoads() =
+        runTest {
+            val other = "o1aba5m5ry7dbsdcr7b3fpmwnsbo6c56yq3kf4kyfd5rbkzjbiay"
+            val held = HoldingDispatcher(StandardTestDispatcher(testScheduler))
+            diskDispatcher = held
+            val accountQueues =
+                mutableMapOf(
+                    ME to listOf(WriteOp.Tag(OSM, "cake")),
+                    other to listOf(WriteOp.Tag(OSM, "tea")),
+                )
+            val perAccountStore =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        outbox.clear()
+                        val key = (account.value as? AccountState.SignedIn)?.user?.publicKey
+                        accountQueues[key].orEmpty().forEach { enqueue(it) }
+                        return super.queue()
+                    }
+                }
+            val writer = controller(writeStore = perAccountStore)
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(true, writer.waiting.value)
+            assertEquals(emptyList(), sent)
+
+            // Live account switches to B (Online) after flush() is queued and before accountChanged(B)
+            // runs; hold B's disk load so we also check nothing went out before B loaded.
+            held.holding = true
+            writer.flush()
+            account.value =
+                AccountState.SignedIn(
+                    AccountUser(other, "Bo"),
+                    CachedAccount(other, "Bo", 500, emptyList(), emptyList()),
+                    Connection.Online,
+                )
+            runCurrent()
+
+            assertEquals(emptyList(), sent, "A's tag must not go out under B's live session")
+
+            held.release()
+            runCurrent()
+
+            assertEquals(listOf("tag($OSM, tea)"), sent, "only B's own queued write goes out once B is loaded")
+        }
+
+    @Test
+    fun cancellingDuringAccountLoadDoesNotPublishTheNewAccount() =
+        runTest {
+            val held = HoldingDispatcher(StandardTestDispatcher(testScheduler))
+            val controllerScope = CoroutineScope(backgroundScope.coroutineContext + Job())
+            val writer =
+                WriteController(
+                    writes = { writes },
+                    store = store,
+                    phone = phone,
+                    files = files,
+                    account = account,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { settings },
+                    scope = controllerScope,
+                    io = held,
+                    now = { clock },
+                    webPages = webPages,
+                    pinakesServers = pinakesLists,
+                    covers = covers,
+                )
+            runCurrent()
+            assertNull(writer.privateRoutesAccount.value)
+            assertFalse(writer.accountSignedOut.value)
+
+            held.holding = true
+            signedIn()
+            runCurrent()
+            assertTrue(held.held > 0, "loadAccount is suspended reading the outbox")
+
+            controllerScope.cancel()
+            held.release()
+            runCurrent()
+
+            assertNull(writer.privateRoutesAccount.value, "cancelled switch must not advance privateRoutesAccount")
+            assertFalse(writer.accountSignedOut.value)
         }
 
     @Test

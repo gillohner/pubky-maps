@@ -221,8 +221,11 @@ class WriteController(
      */
     val waiting: StateFlow<Boolean?> = mutableWaiting.asStateFlow()
 
-    /** The account the controller acts on is known (not [AccountState.Loading]) and its outbox was read. */
+    /** The account the controller acts on is known (not [AccountState.Loading]). */
     private var accountKnown = false
+
+    /** Whether the signed-in [viewer]'s outbox was read from [store] without error. */
+    private var outboxRead = false
 
     private val actions = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -1902,14 +1905,20 @@ class WriteController(
             state is AccountState.SignedOut ||
                 state is AccountState.SigningIn ||
                 state is AccountState.Unavailable
+        var cancelled = false
         try {
             loadAccount(user, noAccount)
+        } catch (e: CancellationException) {
+            cancelled = true
+            throw e
         } finally {
-            // Published even when the disk failed above: the routes and Keep taps follow the account
-            // the writes now go to, never the one before it (nor wait for one that never comes).
-            mutablePrivateRoutesAccount.value = viewer
-            mutableAccountSignedOut.value = noAccount
-            accountKnown = state != AccountState.Loading
+            if (!cancelled) {
+                // Published even when the disk failed above: the routes and Keep taps follow the account
+                // the writes now go to, never the one before it (nor wait for one that never comes).
+                mutablePrivateRoutesAccount.value = viewer
+                mutableAccountSignedOut.value = noAccount
+                accountKnown = state != AccountState.Loading
+            }
         }
         publish()
         if (canSend()) {
@@ -1972,6 +1981,7 @@ class WriteController(
             offline = false
             toldOffline = false
             viewer = user
+            outboxRead = false
             // The earlier account's data goes before the disk is read, so a read that fails sends,
             // shows and edits nothing of it under the new account.
             queue = emptyList()
@@ -1996,6 +2006,7 @@ class WriteController(
                     }
                 }
                 queue = loaded.filterNot { it.op is WriteOp.RetiredTypedPost }
+                outboxRead = true
                 lists = io { store.lists() }
                 cachedPosts = io { store.posts() }
                 ratings = io { store.ratings() }
@@ -2032,7 +2043,10 @@ class WriteController(
         }
     }
 
-    private fun canSend(): Boolean = signedIn?.connection == Connection.Online
+    private fun canSend(): Boolean {
+        val live = signedIn ?: return false
+        return live.connection == Connection.Online && viewer != null && live.user.publicKey == viewer
+    }
 
     // --- Sending ----------------------------------------------------------------------------
 
@@ -3080,7 +3094,14 @@ class WriteController(
         expectedAccount != null && viewer == expectedAccount && currentSignedInKey() == expectedAccount && privateRoutesEnabled()
 
     private fun publish() {
-        mutableWaiting.value = if (accountKnown) viewer != null && queue.isNotEmpty() else null
+        mutableWaiting.value =
+            when {
+                !accountKnown -> null
+                viewer == null -> false
+                queue.isNotEmpty() -> true
+                outboxRead -> false
+                else -> null
+            }
         val activePrivate = accountKnown && viewer != null && privateRoutesEnabled()
         mutablePrivateRoutes.value = if (activePrivate) projectPrivateRoutes(cachedPrivateRoutes, queue) else emptyList()
         mutablePrivateRoutesHidden.value =
