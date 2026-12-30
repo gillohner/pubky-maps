@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -62,6 +63,7 @@ import to.pubky.maps.routing.distanceToSegmentMeters
 import to.pubky.maps.routing.wrapLongitude
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.LABEL_ICON_SIZE
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
@@ -439,12 +441,16 @@ fun RouteThroughRemovePill(
     val padPx = with(density) { Space.md.roundToPx() }
     val belowGapPx = with(density) { Space.lg.roundToPx() }
     val touchTargetPx = with(density) { TouchTarget.roundToPx() }
+    val rowOverheadPx = with(density) { (Space.md * 2 + Space.xs + LABEL_ICON_SIZE.toDp()).roundToPx() }
     val anchorXPx = with(density) { anchorDp.x.roundToPx() }
     val anchorYPx = with(density) { anchorDp.y.roundToPx() }
     val safeLeftPx = safeBounds?.let { with(density) { it.left.roundToPx() } }
     val safeTopPx = safeBounds?.let { with(density) { it.top.roundToPx() } }
     val safeRightPx = safeBounds?.let { with(density) { it.right.roundToPx() } }
     val safeBottomPx = safeBounds?.let { with(density) { it.bottom.roundToPx() } }
+    val labelText = "Remove"
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val textMeasurer = rememberTextMeasurer()
 
     Layout(
         modifier = modifier.fillMaxSize(),
@@ -452,7 +458,7 @@ fun RouteThroughRemovePill(
             Surface(
                 modifier =
                     Modifier
-                        .defaultMinSize(minHeight = TouchTarget)
+                        .defaultMinSize(minWidth = TouchTarget, minHeight = TouchTarget)
                         .clickable(role = Role.Button, onClick = onRemove)
                         .semantics { contentDescription = "Remove route point" },
                 shape = pillShape(TouchTarget),
@@ -468,8 +474,8 @@ fun RouteThroughRemovePill(
                     LabelIcon(AppIcons.Close)
                     Spacer(Modifier.width(Space.xs))
                     Text(
-                        "Remove",
-                        style = MaterialTheme.typography.labelLarge,
+                        labelText,
+                        style = labelStyle,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -499,15 +505,32 @@ fun RouteThroughRemovePill(
         val maxX = clampedRight?.let { (it - padPx).coerceAtLeast(minX) }
         val minY = clampedTop + padPx
         val maxY = clampedBottom?.let { (it - padPx).coerceAtLeast(minY) }
-        val availW = maxX?.let { (it - minX).coerceAtLeast(1) } ?: Constraints.Infinity
-        val availH = maxY?.let { (it - minY).coerceAtLeast(touchTargetPx) } ?: Constraints.Infinity
+        val containerMaxW = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
+        val containerMaxH = if (constraints.hasBoundedHeight) constraints.maxHeight else Constraints.Infinity
+        val safeInnerW = maxX?.let { it - minX }
+        val textAvailW = safeInnerW?.let { (it - rowOverheadPx).coerceAtLeast(0) } ?: 0
+        // Wrap inside safeBounds only when the 2-line label fits without ellipsizing; tighter slivers
+        // measure against the container so the pill stays >= TouchTarget and readable.
+        val textFitsInSafe =
+            safeInnerW != null &&
+                safeInnerW >= touchTargetPx &&
+                textAvailW > 0 &&
+                !textMeasurer
+                    .measure(
+                        text = labelText,
+                        style = labelStyle,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        constraints = Constraints(maxWidth = textAvailW),
+                    ).hasVisualOverflow
+        val availW = if (textFitsInSafe) safeInnerW.coerceAtMost(containerMaxW) else containerMaxW
         val placeable =
             measurables.single().measure(
-                Constraints(minWidth = 0, maxWidth = availW, minHeight = 0, maxHeight = availH),
+                Constraints(minWidth = 0, maxWidth = availW, minHeight = 0, maxHeight = containerMaxH),
             )
         val pillW = placeable.width
         val pillH = placeable.height
-        val targetX =
+        val rawTargetX =
             if (maxX != null) {
                 (anchorXPx - pillW / 2).coerceIn(minX, (maxX - pillW).coerceAtLeast(minX))
             } else {
@@ -515,7 +538,7 @@ fun RouteThroughRemovePill(
             }
         val aboveY = anchorYPx - pillH - padPx
         val belowY = anchorYPx + belowGapPx
-        val targetY =
+        val rawTargetY =
             if (maxY != null) {
                 if (aboveY >= minY) {
                     aboveY.coerceAtMost((maxY - pillH).coerceAtLeast(minY))
@@ -525,8 +548,10 @@ fun RouteThroughRemovePill(
             } else {
                 if (aboveY >= minY) aboveY else belowY.coerceAtLeast(minY)
             }
-        val containerW = constraints.constrainWidth(clampedRight ?: (targetX + pillW + padPx))
-        val containerH = constraints.constrainHeight(clampedBottom ?: (targetY + pillH + padPx))
+        val containerW = constraints.constrainWidth((clampedRight ?: (rawTargetX + pillW + padPx)).coerceAtLeast(pillW))
+        val containerH = constraints.constrainHeight((clampedBottom ?: (rawTargetY + pillH + padPx)).coerceAtLeast(pillH))
+        val targetX = rawTargetX.coerceIn(0, (containerW - pillW).coerceAtLeast(0))
+        val targetY = rawTargetY.coerceIn(0, (containerH - pillH).coerceAtLeast(0))
         layout(containerW, containerH) {
             // anchorDp and safeBounds are physical root coordinates, so place() avoids RTL double-mirroring.
             placeable.place(targetX, targetY)
