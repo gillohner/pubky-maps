@@ -79,6 +79,7 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 class OsmAddPlacePageTest {
@@ -920,6 +921,87 @@ class OsmAddPlacePageTest {
         } finally {
             presetsGate.countDown()
             countriesGate.countDown()
+            CategoryPresets.clearLoadedForTest()
+            CountryLanguages.clearLoadedForTest()
+            registerBundledAssets { path -> app.assets.open(path).use { it.readBytes() } }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun disposingAddPlaceRouteMidLoadDoesNotDeadlockSubsequentLazyLoad() {
+        val presetsEntered = CountDownLatch(1)
+        val countriesEntered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val failFirst = AtomicBoolean(true)
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        CategoryPresets.clearLoadedForTest()
+        CountryLanguages.clearLoadedForTest()
+        registerBundledAssets { path ->
+            if (failFirst.get()) {
+                when (path) {
+                    "search/id-presets.tsv.gz" -> {
+                        presetsEntered.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                        return@registerBundledAssets null
+                    }
+
+                    "search/countries.tsv.gz" -> {
+                        countriesEntered.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                        return@registerBundledAssets null
+                    }
+                }
+            }
+            app.assets.open(path).use { it.readBytes() }
+        }
+        try {
+            val outbox = MemoryEditOutbox()
+            val edits =
+                FakeEdits(
+                    OsmNearbyFetchResult.Loaded(emptyList()),
+                    OsmEditAnswer.Sent(1L, mapOf("amenity" to "pharmacy"), OsmId(OsmType.Node, 999)),
+                )
+            val controller =
+                OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = outbox, io = Dispatchers.Unconfined)
+            var show by mutableStateOf(true)
+            compose.setContent {
+                PubkyMapsTheme {
+                    if (show) {
+                        OsmAddPlaceRoute(
+                            osmEdits = controller,
+                            point = pin,
+                            onClose = {},
+                            onSwitchToEdit = {},
+                            onOpenOsmAccount = {},
+                            osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                            activeServerName = "OpenStreetMap dev",
+                            activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                        )
+                    }
+                }
+            }
+            compose.waitForIdle()
+            assertTrue(presetsEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(countriesEntered.await(5, TimeUnit.SECONDS))
+
+            show = false
+            compose.waitForIdle()
+            // Keep the same mutex/generation (no clearLoadedForTest()) so reopening proves IO unlocks it.
+            failFirst.set(false)
+            release.countDown()
+
+            show = true
+            compose.waitForIdle()
+            compose
+                .onNode(hasSetTextAction() and hasText("Search place type", substring = true))
+                .performScrollTo()
+                .performTextReplacement("apotheke")
+            compose.waitUntil(timeoutMillis = 5_000) {
+                compose.onAllNodesWithText("Pharmacy").fetchSemanticsNodes().isNotEmpty()
+            }
+        } finally {
+            release.countDown()
             CategoryPresets.clearLoadedForTest()
             CountryLanguages.clearLoadedForTest()
             registerBundledAssets { path -> app.assets.open(path).use { it.readBytes() } }
