@@ -517,19 +517,28 @@ private fun MyPostRow(
                 PostPhotoGrid(item = item, nexusServers = nexusServers, onOpenLink = onOpenLink)
             }
             if (item.pending) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextIcon(AppIcons.Schedule, contentDescription = null, size = POST_PENDING_ICON_SIZE)
-                    Spacer(Modifier.width(Space.xs))
-                    Text(
-                        rowFactsText(facts = null, pending = true),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (showRetry && onRetryWrites != null) {
-                        Spacer(Modifier.width(Space.sm))
-                        TextButton(onClick = onRetryWrites) { Text("Retry") }
-                    }
-                }
+                val retryAction = onRetryWrites?.takeIf { showRetry }
+                NoteWithAction(
+                    note = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(end = if (retryAction != null) Space.sm else 0.dp),
+                        ) {
+                            TextIcon(AppIcons.Schedule, contentDescription = null, size = POST_PENDING_ICON_SIZE)
+                            Spacer(Modifier.width(Space.xs))
+                            Text(
+                                rowFactsText(facts = null, pending = true),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    action =
+                        retryAction?.let { retry ->
+                            { TextButton(onClick = retry) { Text("Retry") } }
+                        },
+                    hug = true,
+                )
             }
         }
     }

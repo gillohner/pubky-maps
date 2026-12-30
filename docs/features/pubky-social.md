@@ -68,7 +68,7 @@ See [Architecture](../architecture.md#the-rust-core) for how the Rust core does 
 ## The Account page
 
 The Account page shows sign-in with Pubky Ring or Pubky Passport and, once signed in, your Profile
-picture (or name initial), Profile name, shortened pubky (`8pin…mfye` without a `pubky` prefix),
+picture (or name initial), Profile name (wrapping up to two lines), shortened pubky (`8pin…mfye` without a `pubky` prefix),
 homeserver connection status, **Refresh**, and **Sign out**. Your Bookmarks, Collections, Posts,
 Routes and Tags live on the [You](you.md) page.
 

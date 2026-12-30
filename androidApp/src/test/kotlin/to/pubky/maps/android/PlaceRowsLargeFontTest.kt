@@ -1,7 +1,10 @@
 package to.pubky.maps.android
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasScrollAction
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,10 +37,15 @@ import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.cache.CachedBookmark
 import to.pubky.maps.cache.CachedTag
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routes.SavedRoute
+import to.pubky.maps.routes.SavedRouteKind
+import to.pubky.maps.routes.savedRouteFactsText
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
+import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.OwnTag
 import to.pubky.maps.write.SavedEntry
 import to.pubky.maps.write.SavedRow
@@ -262,5 +271,244 @@ class PlaceRowsLargeFontTest {
     fun signedInLargeFontPhoneDark() {
         show { Account() }
         compose.onRoot().captureRoboImage("screenshots/signed-in-large-font-phone-dark.png")
+    }
+
+    @Test
+    fun theAccountPageShowsALongProfileNameWhole() {
+        val longName = "Maximilian Mustermann-Zürich"
+        val longUser = user.copy(name = longName)
+        show {
+            AccountScreen(
+                state =
+                    AccountState.SignedIn(
+                        longUser,
+                        CachedAccount(
+                            publicKey = longUser.publicKey,
+                            name = longUser.name,
+                            refreshedAt = 1,
+                            tags = emptyList(),
+                            bookmarks = emptyList(),
+                        ),
+                        Connection.Online,
+                    ),
+                ringOnThisPhone = false,
+                onSignIn = {},
+                onOpenRing = {},
+                onCancelSignIn = {},
+                onRefresh = {},
+                onSignOut = {},
+                onBack = {},
+            )
+        }
+        assertWholeOnMoreLines(longName)
+    }
+
+    @Test
+    fun theYouPageShowsRouteFactsAndSeeAllRowsWhole() {
+        val r1 =
+            SavedRoute(
+                id = "r1",
+                name = "Uetliberg & Felsenegg",
+                kind = SavedRouteKind.Track,
+                meters = 123_400.0,
+                seconds = 38_100.0,
+                climbUpMeters = 1468.0,
+                climbDownMeters = 1230.0,
+                savedAt = 400L,
+            )
+        val manyRoutes =
+            listOf(r1) +
+                (2..120).map { i ->
+                    SavedRoute(
+                        id = "r$i",
+                        name = "Route $i",
+                        kind = SavedRouteKind.Track,
+                        meters = 1800.0,
+                        savedAt = (400 - i).toLong(),
+                    )
+                }
+        val manyBookmarks =
+            (1..120).map { i ->
+                SavedEntry("https://www.openstreetmap.org/node/$i", Kept.Private, "Place $i")
+            }
+        val manyCollections =
+            (1..120).map { i ->
+                OwnList("phone:$i", Kept.Phone, "Collection $i", listOf(COOP))
+            }
+        val manyPosts =
+            (1..120).map { i ->
+                OwnPost(
+                    place = COOP,
+                    text = "Note $i",
+                    at = (1_795_600_000_000L - i * 1_000L),
+                    uri = "pubky://${user.publicKey}/pub/social/v1/posts/p$i",
+                )
+            }
+        val own =
+            OwnData(
+                viewer = user.publicKey,
+                known = true,
+                postsKnown = true,
+                saved = manyBookmarks,
+                lists = manyCollections,
+                posts = manyPosts,
+                names = mapOf(COOP to "Coop"),
+            )
+        val routeFacts = savedRouteFactsText(r1)
+        show {
+            Box(Modifier.width(360.dp)) {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account =
+                                AccountState.SignedIn(
+                                    user,
+                                    CachedAccount(
+                                        publicKey = user.publicKey,
+                                        name = user.name,
+                                        refreshedAt = 1,
+                                        tags = emptyList(),
+                                        bookmarks = emptyList(),
+                                    ),
+                                    Connection.Online,
+                                ),
+                            own = own,
+                            placeLabel = { place -> accountPlaceLabel(place, own.names, normalize = { it }) },
+                            savedRoutes = manyRoutes,
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onOpenAllBookmarks = {},
+                    onOpenAllCollections = {},
+                    onOpenAllPosts = {},
+                    onOpenRoute = {},
+                    onOpenAllRoutes = {},
+                )
+            }
+        }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("See all 120 bookmarks"))
+        assertWholeOnMoreLines("See all 120 bookmarks")
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("See all 120 collections"))
+        assertWholeOnMoreLines("See all 120 collections")
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(routeFacts))
+        assertWholeOnMoreLines(routeFacts)
+    }
+
+    @Test
+    fun youRoutesLargeFontPhoneLight() {
+        val r1 =
+            SavedRoute(
+                id = "r1",
+                name = "Uetliberg & Felsenegg",
+                kind = SavedRouteKind.Track,
+                meters = 123_400.0,
+                seconds = 38_100.0,
+                climbUpMeters = 1468.0,
+                climbDownMeters = 1230.0,
+                savedAt = 400L,
+            )
+        val routes =
+            listOf(
+                r1,
+                SavedRoute(
+                    id = "r2",
+                    name = "To Kunsthaus Zürich by bike",
+                    kind = SavedRouteKind.Planned,
+                    mode = TravelMode.Bike,
+                    meters = 2400.0,
+                    seconds = 540.0,
+                    savedAt = 300L,
+                ),
+                SavedRoute(id = "r3", name = "Lindenhof loop", kind = SavedRouteKind.Track, meters = 1800.0, savedAt = 200L),
+                SavedRoute(id = "r4", name = "Lakefront walk", kind = SavedRouteKind.Track, meters = 3200.0, savedAt = 100L),
+            )
+        show {
+            YouScreen(
+                state =
+                    youUiState(
+                        account = AccountState.SignedOut(),
+                        own = OwnData(),
+                        placeLabel = { it },
+                        savedRoutes = routes,
+                    ),
+                onBack = {},
+                onOpenSettings = {},
+                onOpenRoute = {},
+                onOpenAllRoutes = {},
+            )
+        }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("See all 4 routes"))
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/you-routes-large-font-phone-light.png")
+    }
+
+    @Test
+    fun theYouPageShowsPostDateWholeWhenNarrow() {
+        val now = 1_795_600_000_000L
+        val manyPosts =
+            (1..10).map { i ->
+                OwnPost(
+                    place = COOP,
+                    text = "Good coffee $i",
+                    at = now - 10 * 86_400_000L,
+                    uri = "pubky://${user.publicKey}/pub/social/v1/posts/p$i",
+                )
+            }
+        val manyRoutes =
+            (1..10).map { i ->
+                SavedRoute(
+                    id = "r$i",
+                    name = "Route $i",
+                    kind = SavedRouteKind.Track,
+                    meters = 1800.0,
+                    savedAt = (100 - i).toLong(),
+                )
+            }
+        val own =
+            OwnData(
+                viewer = user.publicKey,
+                known = true,
+                postsKnown = true,
+                posts = manyPosts,
+                names = mapOf(COOP to "Coop"),
+            )
+        show {
+            Box(Modifier.width(210.dp)) {
+                YouScreen(
+                    state =
+                        youUiState(
+                            account =
+                                AccountState.SignedIn(
+                                    user,
+                                    CachedAccount(
+                                        publicKey = user.publicKey,
+                                        name = user.name,
+                                        refreshedAt = 1,
+                                        tags = emptyList(),
+                                        bookmarks = emptyList(),
+                                    ),
+                                    Connection.Online,
+                                ),
+                            own = own,
+                            placeLabel = { place -> accountPlaceLabel(place, own.names, normalize = { it }) },
+                            savedRoutes = manyRoutes,
+                        ),
+                    onBack = {},
+                    onOpenSettings = {},
+                    onOpenAllPosts = {},
+                    onOpenAllRoutes = {},
+                    onEditPost = { _, _ -> },
+                    onDeletePost = {},
+                    nowMillis = now,
+                    timeZone = kotlinx.datetime.TimeZone.UTC,
+                )
+            }
+        }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("15 Nov 2026"))
+        assertWholeOnMoreLines("15 Nov 2026", times = 3)
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("See all 10 posts"))
+        assertWholeOnMoreLines("See all 10 posts")
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("See all 10 routes"))
+        assertWholeOnMoreLines("See all 10 routes")
     }
 }

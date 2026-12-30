@@ -71,11 +71,12 @@ Sections appear in this order:
    scan is not yet complete), which shows each post in a borderless list with its photo grid,
    opens its place or remote photos on tap, offers **Retry** when waiting offline or busy, and shows
    kind filter chips (**All**, **Posts**, **Ratings**, **Payments**, **Conditions**, **Facts**,
-   **Finds**) whenever two or more kinds are present. A note states that only things about places
+   **Finds**) whenever two or more kinds are present; pending posts wrap their `Not sent yet` status
+   full-width above **Retry** when narrow (`NoteWithAction`). A note states that only things about places
    show here (other Pubky posts stay out).
 5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone or privately on your
    homeserver (newest first, up to 3 previews with a small offline map, length, duration and any
-   stored climb, including GPX tracks without timestamps kept privately;
+   stored climb wrapping up to three lines to match **Routes**, including GPX tracks without timestamps kept privately;
    when Settings → Experimental → **Typed posts (experimental)** is on, badges show **Private**,
    **Not sent yet**, or **On this phone**); tapping opens the route on the map. **All routes** (or
    **See all `N` routes** past 3) opens **Routes** to open, rename, share as GPX (asking first,
@@ -107,7 +108,7 @@ homeserver, empty sections explain that they are kept on your homeserver and how
 **Phone only** in **Settings → What is stored online** instead of telling you to tap
 **Bookmark** or add a place to a collection while signed out.
 **Posts (`0`)** and **Tags (`0`)** note that they are kept on your homeserver without repeating
-sign-in prompts.
+sign-in prompts. Section **See all** / **All** rows and post dates wrap cleanly at large fonts.
 
 On screens wider than 720 dp (tablets and phones in landscape), **You** uses the same centred
 720 dp column as Settings, Account and Bookmarks (`ui/PageBar.kt`).

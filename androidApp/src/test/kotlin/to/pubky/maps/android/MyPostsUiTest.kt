@@ -1,6 +1,8 @@
 package to.pubky.maps.android
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -8,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -19,6 +22,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isHeading
@@ -29,6 +33,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -1469,4 +1476,63 @@ class MyPostsUiTest {
             compose.onAllNodesWithText("Edit post").assertCountEquals(0)
             compose.onNodeWithText("Draft caption that must stay").assertIsDisplayed()
         }
+
+    @Test
+    fun pendingPostRetryStacksCleanlyWhenNarrowAtLargeFont() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                offline = true,
+                posts =
+                    listOf(
+                        OwnPost(
+                            place = cafe,
+                            text = "Waiting note",
+                            at = now - 60_000L,
+                            uri = null,
+                        ),
+                    ),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(240.dp)) {
+                        MyPostsScreen(
+                            state =
+                                youUiState(
+                                    account = AccountState.SignedIn(user, cached, Connection.Offline),
+                                    own = own,
+                                    placeLabel = { accountPlaceLabel(it, own.names) { s -> s } },
+                                ),
+                            onBack = {},
+                            onOpenPlace = {},
+                            onRetryWrites = {},
+                            nowMillis = now,
+                            timeZone = TimeZone.UTC,
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val statusNode = compose.onNodeWithText("Not sent yet", useUnmergedTree = true)
+        val statusLayouts = mutableListOf<TextLayoutResult>()
+        statusNode
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(statusLayouts)
+        assertEquals("Not sent yet must stay on 1 full-width line", 1, statusLayouts.single().lineCount)
+        val retryBounds = compose.onAllNodesWithText("Retry")[1].getUnclippedBoundsInRoot()
+        val statusBounds = statusNode.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Retry (${retryBounds.top}) should stack below Not sent yet (${statusBounds.bottom}) when narrow at 200 %",
+            retryBounds.top >= statusBounds.bottom - 1.dp,
+        )
+    }
 }
