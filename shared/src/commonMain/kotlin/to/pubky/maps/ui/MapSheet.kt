@@ -239,8 +239,10 @@ fun MapSheet(
                     (whole + imeExtraPx).coerceAtMost(maxSheet)
                 }
 
+                // Never under the handle and the title: half a short window (split screen, a large font)
+                // could be less, and the title would be cut at the bottom edge.
                 heights == SheetHeights.HalfAndFull -> {
-                    (whole + imeExtraPx).coerceAtMost(maxSheet * 0.5f)
+                    (whole + imeExtraPx).coerceAtMost(maxSheet * 0.5f).coerceAtLeast((handlePx + headerPx).coerceAtMost(maxSheet))
                 }
 
                 // Until the list's first row is measured, the handle and a row at the normal font size.

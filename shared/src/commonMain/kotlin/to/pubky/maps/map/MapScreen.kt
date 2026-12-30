@@ -169,7 +169,9 @@ data class MapControlsUi(
  * gives it: the room under the search bar, the controls riding on it, the snackbars), [panel] beside
  * the map on a wide screen. [full] is true while the phone sheet takes the whole screen. With [bar]
  * (the route panel of the place's directions) that takes the search bar's place while the page shows,
- * and the sheet's and the panel's room starts under it.
+ * and the sheet's and the panel's room starts under it. [shows] says what the slot shows (a place, its
+ * directions, a departure's run, a transit line, a track), compared by value: a new one closes an open
+ * Layers panel, as a sheet newly opening does; null where a test does not tell.
  */
 class PlacePageSlot(
     val full: Boolean,
@@ -178,6 +180,7 @@ class PlacePageSlot(
     val bar: (@Composable (modifier: Modifier) -> Unit)? = null,
     val composerOpen: Boolean = false,
     val composer: (@Composable (snackbars: @Composable () -> Unit) -> Unit)? = null,
+    val shows: Any? = null,
 )
 
 /** What the map screen shows of search: plain state, so screenshots need no network. */
@@ -497,6 +500,14 @@ fun MapScreen(
         val closePanels = searchPage || startSearch != null
         val composerShown = placePage?.composer != null && placePage.composerOpen && !pickingMode && guidance == null && !closePanels
         val foragingOpen = foragingCell != null || foragingForest != null || foragingFind != null
+        // Layers has no shade: the credits and missing-parts chips, a foraging badge and a wide place
+        // panel's composer stay in reach under it. Whatever of them opens closes Layers, so two sheets
+        // never stack and Back closes the one on top.
+        val sheetOverLayers = mapDataOpen || missingOpen || foragingOpen || composerShown
+        LaunchedEffect(sheetOverLayers) { if (sheetOverLayers) layersOpen = false }
+        // What the place page, transit line, collection or track shows: another one opening (a pin, a
+        // line or Directions tapped beside the unshaded panel) closes Layers, though the kind of part stays.
+        val pageShows = page?.shows
         val phoneSheet =
             when {
                 sheetShown -> MapPart.Results
@@ -557,10 +568,11 @@ fun MapScreen(
                     exit = fadeOut(Motion.effectsFast()),
                 ) {
                     // A phone sheet newly opening (turning to portrait beside a panel, a link opening a
-                    // place), a full-screen search page or end search closes an already-open Layers or
-                    // offline panel. Tapping Layers while a peeking or half sheet is already open opens
-                    // the panel over the sheet.
-                    LaunchedEffect(phoneSheet) {
+                    // place) or showing something else (another place, a link's place once read, Directions
+                    // or a run opened or closed), a full-screen search page or end search closes an
+                    // already-open Layers or offline panel. Tapping Layers while a peeking or half sheet is
+                    // already open opens the panel over the sheet.
+                    LaunchedEffect(phoneSheet, pageShows) {
                         if (phoneSheet != MapPart.None) {
                             layersOpen = false
                             offlineOpen = false
@@ -598,7 +610,7 @@ fun MapScreen(
                             searchPanel -> MapPart.Results
                             else -> MapPart.None
                         }
-                    LaunchedEffect(widePanel) {
+                    LaunchedEffect(widePanel, pageShows) {
                         if (widePanel != MapPart.None) {
                             layersOpen = false
                             offlineOpen = false

@@ -132,6 +132,7 @@ import to.pubky.maps.osm.OsmEditTarget
 import to.pubky.maps.place.BitcoinLayerState
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.place.CellRegionLookup
+import to.pubky.maps.place.DepartureTapKey
 import to.pubky.maps.place.DeparturesState
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingFindArea
@@ -2243,6 +2244,14 @@ fun rememberPlacePage(
         inlineTagTrigger = inlineTagTrigger,
         bar = route?.let { ui -> { modifier -> RoutePanel(ui, page.title, modifier) } },
         composerOpen = canWrite && composer.open && route == null,
+        shows =
+            PlaceShows(
+                uri = page.place.uri,
+                directions = route != null,
+                run = activeDepartureRunUi?.run?.key?.takeIf { route == null },
+                tripPage = transitFound?.tripPageOpen == true,
+                tripRun = transitFound?.tripRun != null,
+            ),
         composer =
             writes?.takeIf { canWrite }?.let { controller ->
                 { snackbars ->
@@ -2298,6 +2307,18 @@ fun rememberPlacePage(
 }
 
 /**
+ * What a place's slot shows ([PlacePageSlot.shows]): the place, and whether its directions, a
+ * departure's run, a transit trip's page or its run are open over it.
+ */
+private data class PlaceShows(
+    val uri: String,
+    val directions: Boolean,
+    val run: DepartureTapKey?,
+    val tripPage: Boolean,
+    val tripRun: Boolean,
+)
+
+/**
  * The place page's slot in the map screen: the sheet on a phone, the panel on a wide screen. One for a
  * link still being read ([page] null) and for its place, so the sheet that opens for the link is the
  * one the place then fills. [onSheetShown] hears whether the phone's sheet is on the screen. [bar] is
@@ -2316,8 +2337,10 @@ private fun placePageSlot(
     bar: (@Composable (Modifier) -> Unit)? = null,
     composerOpen: Boolean = false,
     composer: (@Composable (@Composable () -> Unit) -> Unit)? = null,
+    shows: Any? = null,
 ): PlacePageSlot =
     PlacePageSlot(
+        shows = shows,
         full = stop == SheetStop.Full,
         sheet = { frame ->
             DisposableEffect(Unit) {
@@ -4204,6 +4227,7 @@ fun rememberOpenTrackSlot(
         val mark = trackMark?.takeIf { it.openedAt == open.openedAt }?.fraction
         val onMark = { at: Double -> onTrackMarkChange(TrackMarkAt(open.openedAt, at)) }
         PlacePageSlot(
+            shows = open.openedAt,
             full = false,
             sheet = { frame ->
                 DisposableEffect(Unit) {

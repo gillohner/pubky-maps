@@ -1,5 +1,6 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.Composable
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -43,16 +44,25 @@ internal val signedOutActions =
         routeStart = RouteStartChoice(chosen = false, onToggle = {}),
     )
 
-/** The place page of [page] (null: a link still being read) as the map screen shows it, the sheet at [stop]. */
+/**
+ * The place page of [page] (null: a link still being read) as the map screen shows it, the sheet at [stop];
+ * [shows] what the slot shows, as the live map names it, and its [composer] while [composerOpen].
+ */
 internal fun placeSlot(
     page: PlacePageState?,
     context: PlacePageContext = fixedPlaceContext(),
     actions: PlacePageActions = signedOutActions,
     stop: SheetStop = SheetStop.Half,
+    shows: Any? = null,
+    composerOpen: Boolean = false,
+    composer: (@Composable (snackbars: @Composable () -> Unit) -> Unit)? = null,
 ) = PlacePageSlot(
     full = stop == SheetStop.Full,
     sheet = { frame -> PlaceSheet(page, context, actions, stop, {}, frame) },
     panel = { modifier -> PlacePanel(page, context, actions, modifier) },
+    composerOpen = composerOpen,
+    composer = composer,
+    shows = shows,
 )
 
 /** An open track as the map screen shows it: its sheet on a phone at [stop], its panel on a wide screen. */

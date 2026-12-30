@@ -3,6 +3,7 @@ package to.pubky.maps.android
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -64,22 +65,28 @@ import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.FORAGING_LAYER_NOTE
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.CellRegionLookup
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingForecast
 import to.pubky.maps.place.ForagingRating
 import to.pubky.maps.place.ForagingRegion
 import to.pubky.maps.place.ForagingSpecies
+import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.SpeciesForecast
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SHEET_HANDLE
+import to.pubky.maps.ui.SheetStop
 import kotlin.time.Instant
 
 /**
@@ -112,6 +119,8 @@ class MapLayersTest {
     private var mushroomPickingBans by mutableStateOf(true)
     private var openedMushroomPickingBans = 0
     private var foragingNow by mutableStateOf<Instant?>(null)
+    private var placePage by mutableStateOf<PlacePageSlot?>(null)
+    private val mapDataShown = mutableStateOf(false)
 
     /** How far a finger moved the map, in px. */
     private var mapDragged = 0f
@@ -128,6 +137,8 @@ class MapLayersTest {
                     onOpenMushroomPickingBans = { openedMushroomPickingBans++ },
                     foragingNow = foragingNow,
                     onCloseForagingCell = { foragingCell = null },
+                    placePage = placePage,
+                    mapDataShown = mapDataShown,
                     search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
                     layers =
                         if (layers) {
@@ -534,6 +545,82 @@ class MapLayersTest {
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
     }
 
+    /** A place's page at its lowest stop, showing the place [uri] (and its composer while [composerOpen]). */
+    private fun place(
+        uri: String,
+        composerOpen: Boolean = false,
+    ) = placeSlot(
+        PlacePageState(PlaceRef(uri, "Kunsthaus", GeoPoint(47.3702, 8.5486), null, PlaceSource.Pinakes)),
+        stop = SheetStop.Lowest,
+        shows = uri,
+        composerOpen = composerOpen,
+        composer = { Text("Write about the place") },
+    )
+
+    private fun back() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun mapDataTheForagingForecastOrTheComposerOpeningClosesThePanelSoTwoSheetsNeverStack() {
+        show()
+        openLayers()
+        // As the credits chip tapped beside the unshaded panel: Map data opens, and once Back closes it
+        // the map is there, not Layers left under it.
+        mapDataShown.value = true
+        compose.waitForIdle()
+        back()
+        assertFalse(mapDataShown.value)
+        panel().assertDoesNotExist()
+        // As a foraging badge tapped on the map above the panel.
+        openLayers()
+        foragingCell = sampleForagingForecast()
+        foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
+        foragingNow = Instant.parse("2026-09-15T10:00:00Z")
+        compose.waitForIdle()
+        back()
+        compose.onNodeWithText("Foraging forecast").assertDoesNotExist()
+        panel().assertDoesNotExist()
+        // Opened over a place's sheet Layers still opens; the place's composer opening closes it.
+        placePage = place("osm:node/1")
+        compose.waitForIdle()
+        openLayers()
+        panel().assertIsDisplayed()
+        placePage = place("osm:node/1", composerOpen = true)
+        compose.waitForIdle()
+        panel().assertDoesNotExist()
+        assertEquals(emptyList<String>(), changes)
+    }
+
+    @Test
+    fun anotherPlaceOpeningBesideThePanelClosesItAndTheSamePlaceKeepsIt() {
+        placePage = place("osm:node/1")
+        show()
+        openLayers()
+        panel().assertIsDisplayed()
+        // The same place given again (the page recomposed) leaves the panel open.
+        placePage = place("osm:node/1")
+        compose.waitForIdle()
+        panel().assertIsDisplayed()
+        // As another pin tapped on the map above the unshaded panel: still a place's sheet, another place.
+        placePage = place("osm:node/2")
+        compose.waitForIdle()
+        panel().assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun onAWideScreenAnotherPlaceOpeningInTheSidePanelClosesThePanel() {
+        placePage = place("osm:node/1")
+        show()
+        openLayers()
+        panel().assertIsDisplayed()
+        placePage = place("osm:node/2")
+        compose.waitForIdle()
+        panel().assertDoesNotExist()
+    }
+
     private fun someChosen() {
         type = MapType.Terrain
         details = details + MapDetail.StreetPhotos + MapDetail.Hiking
@@ -606,6 +693,19 @@ class MapLayersTest {
         compose.waitForIdle()
         assertTrue(panel().getUnclippedBoundsInRoot().top.value < lowTop - 100f)
         detail("Motorhomes").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h160dp-notnight-mdpi")
+    fun inAShortWindowAtTheLargestFontThePanelIsNeverLowerThanItsHandleAndTitle() {
+        RuntimeEnvironment.setFontScale(2f)
+        show()
+        openLayers()
+        // Half of a split screen's room is less than the handle and the title at twice the font size:
+        // the panel stops at both, so the title is whole above the window's bottom edge.
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        val title = compose.onNode(hasText("Map layers") and inPanel).getUnclippedBoundsInRoot()
+        assertTrue("the title ends at ${title.bottom} under the window's ${screen.bottom}", title.bottom <= screen.bottom)
     }
 
     @Test

@@ -72,6 +72,7 @@ fun transitVectorRouteSlot(
     val title = routeTitleOf(route)
     val scroll = key(route.relId) { rememberScrollState(0) }
     return PlacePageSlot(
+        shows = route.relId,
         full = stop == SheetStop.Full,
         sheet = { frame ->
             MapSheet(
