@@ -1,7 +1,9 @@
 package to.pubky.maps.tracks
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -16,6 +18,7 @@ import to.pubky.maps.routes.PrivateRouteRecord
 import to.pubky.maps.routes.gpxSha256
 import to.pubky.maps.routes.privateRouteOpenedGpx
 import to.pubky.maps.routes.toPrivateRouteDraft
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -36,8 +39,36 @@ class TrackFilesTest {
     private fun TestScope.files(
         kept: KeptTrackStore? = null,
         clock: Clock = TestClock(),
+        parsing: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
         reader: TrackReader,
-    ) = TrackFiles(reader, backgroundScope, parsing = StandardTestDispatcher(testScheduler), kept = kept, clock = clock)
+    ) = TrackFiles(reader, backgroundScope, parsing = parsing, kept = kept, clock = clock)
+
+    /** Holds dispatches on [delegate] while [paused] is true so tests can interrupt during parsing. */
+    private class HeldParsingDispatcher(
+        private val delegate: CoroutineDispatcher,
+    ) : CoroutineDispatcher() {
+        var paused = false
+        private val held = ArrayDeque<Pair<CoroutineContext, Runnable>>()
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            if (paused) {
+                held += context to block
+            } else {
+                delegate.dispatch(context, block)
+            }
+        }
+
+        fun release() {
+            paused = false
+            while (held.isNotEmpty()) {
+                val (context, block) = held.removeFirst()
+                delegate.dispatch(context, block)
+            }
+        }
+    }
 
     /**
      * The phone's kept file, in memory; [reading] and [writing] hold a read or a write back until
@@ -501,6 +532,74 @@ class TrackFilesTest {
             runCurrent()
             assertEquals(emptyList(), shared)
             // Nor does it say it could not be shared: the user closed it.
+            assertTrue(message.isActive)
+            message.cancel()
+        }
+
+    @Test
+    fun aTrackClosedWhileItsFileIsParsedForShareIsNotShared() =
+        runTest(StandardTestDispatcher()) {
+            val parsing = HeldParsingDispatcher(StandardTestDispatcher(testScheduler))
+            val files = files(FakeKept(), parsing = parsing) { TrackFile.Read("ride.gpx", unnamed) }
+            files.open("content://a")
+            runCurrent()
+            parsing.paused = true
+            val message = async { files.messages.first() }
+            val shared = mutableListOf<SharedFile>()
+            files.share(trimEnds = false) { shared += it }
+            runCurrent()
+            files.close()
+            parsing.release()
+            runCurrent()
+            assertEquals(emptyList(), shared)
+            assertTrue(message.isActive)
+            message.cancel()
+        }
+
+    @Test
+    fun aShortTrackClosedWhileTrimmedForShareSaysNothing() =
+        runTest(StandardTestDispatcher()) {
+            val shortGpx =
+                """<gpx><trk><name>Short</name><trkseg><trkpt lat="1" lon="1"/><trkpt lat="1.001" lon="1"/></trkseg></trk></gpx>"""
+            val parsing = HeldParsingDispatcher(StandardTestDispatcher(testScheduler))
+            val files = files(FakeKept(), parsing = parsing) { TrackFile.Read("short.gpx", shortGpx) }
+            files.open("content://short")
+            runCurrent()
+            parsing.paused = true
+            val message = async { files.messages.first() }
+            val shared = mutableListOf<SharedFile>()
+            files.share(trimEnds = true) { shared += it }
+            runCurrent()
+            files.close()
+            parsing.release()
+            runCurrent()
+            assertEquals(emptyList(), shared)
+            assertTrue(message.isActive)
+            message.cancel()
+        }
+
+    @Test
+    fun aTrackReplacedWhileItsFileIsParsedForShareIsNotShared() =
+        runTest(StandardTestDispatcher()) {
+            val parsing = HeldParsingDispatcher(StandardTestDispatcher(testScheduler))
+            var next = TrackFile.Read("first.gpx", unnamed)
+            val files = files(FakeKept(), parsing = parsing) { next }
+            files.open("content://first")
+            runCurrent()
+            parsing.paused = true
+            val message = async { files.messages.first() }
+            val shared = mutableListOf<SharedFile>()
+            files.share(trimEnds = false) { shared += it }
+            runCurrent()
+            // Allow the replacement track to parse while the earlier share's trimGpxForShare stays held.
+            parsing.paused = false
+            next = TrackFile.Read("second.gpx", gpx)
+            files.open("content://second")
+            runCurrent()
+            parsing.release()
+            runCurrent()
+            assertEquals("Ride", files.state.value?.title)
+            assertEquals(emptyList(), shared)
             assertTrue(message.isActive)
             message.cancel()
         }

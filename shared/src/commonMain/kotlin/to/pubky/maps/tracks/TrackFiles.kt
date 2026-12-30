@@ -313,6 +313,8 @@ class TrackFiles(
                         } else {
                             text
                         }
+                    // Closed or another file opened while it was parsed: that one was not asked for.
+                    if (_state.value?.openedAt != shown.openedAt) return@launch
                     if (outgoing == null) {
                         _messages.trySend(TOO_SHORT_TO_TRIM)
                     } else {
