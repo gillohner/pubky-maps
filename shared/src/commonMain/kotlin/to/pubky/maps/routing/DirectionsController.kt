@@ -628,7 +628,7 @@ class DirectionsController(
         val current = state.value ?: return
         if (current.guiding || start.isPlace(current.placeUri, current.place, current.placeOsm)) return
         chosen.value = start
-        ask(current.copy(from = start, reachedStops = 0))
+        ask(current.copy(from = start, reachedStops = 0, throughPoints = throughPointsForNewStart(current), passedThrough = 0))
     }
 
     /** Directions start from the user's position again. Open directions are started again by the caller. */
@@ -748,11 +748,7 @@ class DirectionsController(
      */
     fun swap() {
         val current = state.value ?: return
-        val lastLeg = current.stops.size
-        val swappedThrough =
-            current.throughPoints.reversed().map { tp ->
-                tp.copy(legIndex = (lastLeg - tp.legIndex).coerceIn(0, lastLeg))
-            }
+        val swappedThrough = reversedThroughPoints(current.throughPoints, current.stops.size)
         val changed =
             current.copy(
                 reversed = !current.reversed,
@@ -786,8 +782,7 @@ class DirectionsController(
             }
         val target = current.stops.toMutableList().apply { add(insertIndex, stop) }
         val nextReached = if (!insertAfterEarlierStops) current.reachedStops else minOf(current.reachedStops, insertIndex)
-        val adjustedThrough = adjustThroughPointsOnStopInserted(current.throughPoints, insertIndex)
-        updateStops(current, target, nextReached, adjustedThrough)
+        updateStops(current, target, nextReached, remapThroughLegs(current.stops, target, current.throughPoints))
     }
 
     /** Replaces the stop at [index] with [stop] and asks again if an origin is known. */
@@ -805,19 +800,26 @@ class DirectionsController(
         val current = state.value ?: return
         if (current.guiding || current.mode == TravelMode.Transit || index !in current.stops.indices) return
         val nextReached = if (index < current.reachedStops) (current.reachedStops - 1).coerceAtLeast(0) else current.reachedStops
-        val adjustedThrough = adjustThroughPointsOnStopRemoved(current.throughPoints, index)
-        updateStops(current, current.stops.toMutableList().apply { removeAt(index) }, nextReached, adjustedThrough)
+        val next = current.stops.toMutableList().apply { removeAt(index) }
+        updateStops(current, next, nextReached, remapThroughLegs(current.stops, next, current.throughPoints))
     }
 
-    /** Inserts [stop] back at [index] (for Undo after removing a stop) when still under [MAX_ROUTE_STOPS]. */
+    /**
+     * Inserts [stop] back at [index] (for Undo after removing a stop) when still under [MAX_ROUTE_STOPS],
+     * with the `through` points of before the removal ([throughPoints], on the route the way round it
+     * is now) when known: removing the stop moved the points after it onto the leg before it.
+     */
     fun restoreStop(
         index: Int,
         stop: RouteStop,
+        throughPoints: List<RouteThroughPoint>? = null,
     ) {
         val current = state.value ?: return
         if (current.guiding || !current.canAddStop) return
         val at = index.coerceIn(0, current.stops.size)
-        updateStops(current, current.stops.toMutableList().apply { add(at, stop) }, minOf(current.reachedStops, at))
+        val next = current.stops.toMutableList().apply { add(at, stop) }
+        val through = throughPoints ?: remapThroughLegs(current.stops, next, current.throughPoints)
+        updateStops(current, next, minOf(current.reachedStops, at), through)
     }
 
     /** Moves the stop at [fromIndex] to [toIndex] and asks again if an origin is known. */
@@ -837,19 +839,30 @@ class DirectionsController(
         updateStops(current, reordered, nextReached, emptyList())
     }
 
-    /** Replaces all intermediate stops with [stops] (capped to [MAX_ROUTE_STOPS]) and asks again if an origin is known. */
-    fun setStops(stops: List<RouteStop>) {
+    /**
+     * Replaces all intermediate stops with [stops] (capped to [MAX_ROUTE_STOPS]) and asks again if an
+     * origin is known; the `through` points become [throughPoints] (none by default: they were laid
+     * on the legs of the other stops), as Undo after **Best order** brings them back.
+     */
+    fun setStops(
+        stops: List<RouteStop>,
+        throughPoints: List<RouteThroughPoint> = emptyList(),
+    ) {
         val current = state.value ?: return
         if (current.guiding || current.mode == TravelMode.Transit) return
-        updateStops(current, stops.take(MAX_ROUTE_STOPS), 0, emptyList())
+        updateStops(current, stops.take(MAX_ROUTE_STOPS), 0, throughPoints.take(MAX_ROUTE_THROUGH_POINTS))
     }
 
     /**
      * Inserts a `through` shaping point near [point] into the active planned road route, snapping it
-     * to the returned route line on success and keeping the existing route on failure.
+     * to the returned route line on success and keeping the existing route on failure. Its leg and
+     * order come from [grabbed], the place on the line the finger took it from (the point itself when
+     * added from a place page): a drop nearer another leg of a route that runs beside itself stays on
+     * the leg it was dragged from.
      */
     fun addThroughPoint(
         point: GeoPoint,
+        grabbed: GeoPoint = point,
         onResult: (RouteDragEditOutcome) -> Unit = {},
     ) {
         val current = state.value ?: return
@@ -859,24 +872,30 @@ class DirectionsController(
             onResult(RouteDragEditOutcome.KeptPrevious("You can add up to $MAX_ROUTE_THROUGH_POINTS route points"))
             return
         }
-        val (legIndex, insertIdx) = throughPointInsertion(found.route, current.stops.size, current.throughPoints, point)
+        val (legIndex, insertIdx) = throughPointInsertion(found.route, current.stops.size, current.throughPoints, grabbed)
         val nextThrough = current.throughPoints.toMutableList().apply { add(insertIdx, RouteThroughPoint(point, legIndex)) }
         editThroughPoints(current, nextThrough, onResult)
     }
 
-    /** Moves an existing `through` point at [index] to [point], keeping the existing route on failure. */
+    /**
+     * Moves an existing `through` point at [index] to [point], keeping the existing route on failure:
+     * it is taken out and put in again where [point] lies along the route, so a point dragged past
+     * another point or a stop is asked for in its new order and on its new leg (a leg nearer by less
+     * than [THROUGH_LEG_SWITCH_METERS] than its own keeps it on its own).
+     */
     fun moveThroughPoint(
         index: Int,
         point: GeoPoint,
         onResult: (RouteDragEditOutcome) -> Unit = {},
     ) {
         val current = state.value ?: return
-        if (current.guiding || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found || current.origin == null) return
+        val found = current.status as? RouteStatus.Found ?: return
+        if (current.guiding || current.mode == TravelMode.Transit || current.origin == null) return
         if (index !in current.throughPoints.indices) return
-        val nextThrough =
-            current.throughPoints.mapIndexed { i, tp ->
-                if (i == index) tp.copy(point = point) else tp
-            }
+        val others = current.throughPoints.filterIndexed { i, _ -> i != index }
+        val oldLeg = current.throughPoints[index].legIndex
+        val (legIndex, insertIdx) = throughPointInsertion(found.route, current.stops.size, others, point, keepLeg = oldLeg)
+        val nextThrough = others.toMutableList().apply { add(insertIdx, RouteThroughPoint(point, legIndex)) }
         editThroughPoints(current, nextThrough, onResult)
     }
 
@@ -927,8 +946,7 @@ class DirectionsController(
             if (now.reversed == snapshot.reversed && now.stops == snapshot.stops) {
                 prev.throughPoints
             } else if (now.reversed != snapshot.reversed && now.stops == snapshot.stops.reversed()) {
-                val lastLeg = now.stops.size
-                prev.throughPoints.reversed().map { it.copy(legIndex = (lastLeg - it.legIndex).coerceIn(0, lastLeg)) }
+                reversedThroughPoints(prev.throughPoints, now.stops.size)
             } else {
                 return
             }
@@ -944,7 +962,9 @@ class DirectionsController(
         val current = state.value ?: return
         if (!current.canOptimizeStops) return
         val optimizer = routing as? OptimizedRouting ?: return
-        val points = current.routePoints() ?: return
+        // Only the start, the stops and the end: `through` points sent as stops would come back as
+        // stops of their own, and the order would not fit the stops.
+        val points = current.copy(throughPoints = emptyList(), passedThrough = 0).routePoints() ?: return
         val activeVehicle = activeVehicleFor(current.mode)
         cancelJobs()
         val asked =
@@ -983,6 +1003,12 @@ class DirectionsController(
                                 asked.stops
                             }
                         val changed = reordered != asked.stops
+                        if (!changed && asked.throughPoints.isNotEmpty()) {
+                            // Already in best order: the route keeps its `through` points, asked again with them.
+                            onOptimized(asked.stops, false)
+                            ask(now)
+                            return@launch
+                        }
                         val optimizedDirections =
                             now.copy(
                                 stops = reordered,
@@ -1095,20 +1121,19 @@ class DirectionsController(
                 val status = statusOf(answer, reportFailure = false, waypoints = waypoints)
                 if (status is RouteStatus.Found) {
                     val snappedThrough = snapThroughPointsToRoute(status.route, clampedThrough, current.stops.size)
-                    val updatedDirections =
-                        now.copy(
-                            status = status,
+                    val fullVehicle = vehicle().sanitized()
+                    val (resolvedStatus, precomputedZones) = resolveAlternativesAndZones(asked.mode, status, fullVehicle)
+                    // The emission zones above wait for work: the route may have been closed, changed or
+                    // undone meanwhile, and this answer then must not replace it, as in ask().
+                    val latest = state.value
+                    if (asking !== asked || latest == null) return@launch
+                    val finalBase =
+                        latest.copy(
+                            status = resolvedStatus,
                             stops = current.stops,
                             reachedStops = 0,
                             throughPoints = snappedThrough,
                             passedThrough = 0,
-                            routeFitted = true,
-                        )
-                    val fullVehicle = vehicle().sanitized()
-                    val (resolvedStatus, precomputedZones) = resolveAlternativesAndZones(updatedDirections.mode, status, fullVehicle)
-                    val finalBase =
-                        updatedDirections.copy(
-                            status = resolvedStatus,
                             routeFitted = true,
                         )
                     val updated =
@@ -1301,12 +1326,27 @@ class DirectionsController(
                 reachedStops = reachedStops,
                 alreadyPassed = current.passedThrough,
             )
-        if (reachedStops > current.reachedStops) {
-            val newlyReached = current.stops.subList(current.reachedStops, reachedStops.coerceAtMost(current.stops.size))
-            pendingStops = pendingStops?.let { dropReachedStops(it, newlyReached) }
-            repeat(reachedStops - current.reachedStops) {
-                pendingThrough = pendingThrough?.let { adjustThroughPointsOnStopRemoved(it, 0) }
-            }
+        val pending = pendingStops
+        if (pending != null && (reachedStops > current.reachedStops || passedThrough > current.passedThrough)) {
+            // A stop change is out: what was reached or passed meanwhile leaves the stops it asks for.
+            val (stopsLeft, throughLeft) =
+                stopsAndThroughAfterProgress(
+                    stops = pending,
+                    points = pendingThrough.orEmpty(),
+                    reached =
+                        current.stops.subList(
+                            current.reachedStops.coerceAtMost(reachedStops),
+                            reachedStops.coerceAtMost(current.stops.size),
+                        ),
+                    passed =
+                        current.throughPoints
+                            .subList(
+                                current.passedThrough.coerceAtMost(passedThrough),
+                                passedThrough,
+                            ).map { it.point },
+                )
+            pendingStops = stopsLeft
+            pendingThrough = throughLeft
         }
         if (!progress.offRoute) {
             offFixes = 0
@@ -1668,7 +1708,7 @@ class DirectionsController(
             } else {
                 remainingThroughPoints(current, baseStops.size)
             }
-        val targetThrough = adjustThroughPointsOnStopInserted(baseThrough, insertIndex)
+        val targetThrough = remapThroughLegs(baseStops, target, baseThrough)
         pendingStops = target
         pendingThrough = targetThrough
         val announcement =
@@ -1747,7 +1787,7 @@ class DirectionsController(
             } else {
                 remainingThroughPoints(current, baseStops.size)
             }
-        val targetThrough = adjustThroughPointsOnStopRemoved(baseThrough, 0)
+        val targetThrough = remapThroughLegs(baseStops, target, baseThrough)
         pendingStops = target
         pendingThrough = targetThrough
         reroute(
@@ -1782,7 +1822,7 @@ class DirectionsController(
             } else {
                 remainingThroughPoints(current, baseStops.size)
             }
-        val targetThrough = adjustThroughPointsOnStopRemoved(baseThrough, aheadIndex)
+        val targetThrough = remapThroughLegs(baseStops, target, baseThrough)
         pendingStops = target
         pendingThrough = targetThrough
         reroute(
@@ -2967,25 +3007,30 @@ class DirectionsController(
                     } else {
                         emptyList()
                     }
-                val adjustedTarget =
-                    if (forStopChange && reachedMeanwhile.isNotEmpty()) {
-                        dropReachedStops(targetRemaining, reachedMeanwhile)
-                    } else {
-                        targetRemaining
-                    }
-                val newlyPassedThrough =
+                val passedMeanwhile =
                     if (now.guiding && now.passedThrough > asked.passedThrough) {
-                        (now.passedThrough - asked.passedThrough).coerceIn(0, targetRemainingThrough.size)
+                        now.throughPoints.subList(asked.passedThrough, now.passedThrough.coerceAtMost(now.throughPoints.size))
                     } else {
-                        0
+                        emptyList()
                     }
-                val adjustedThrough =
-                    if (forStopChange && newlyPassedThrough > 0) {
-                        targetRemainingThrough.drop(newlyPassedThrough)
+                val newlyPassedThrough = passedMeanwhile.size.coerceAtMost(targetRemainingThrough.size)
+                // A stop change asked for stops and points of its own: a stop reached or a point passed
+                // while it was out leaves them by its place in them, and they are asked for again.
+                val (adjustedTarget, adjustedThrough) =
+                    if (forStopChange) {
+                        stopsAndThroughAfterProgress(
+                            stops = targetRemaining,
+                            points = targetRemainingThrough,
+                            reached = reachedMeanwhile,
+                            passed = passedMeanwhile.map { it.point },
+                        )
                     } else {
-                        targetRemainingThrough
+                        targetRemaining to targetRemainingThrough
                     }
-                if (forStopChange && status is RouteStatus.Found && adjustedTarget.size != targetRemaining.size) {
+                if (forStopChange &&
+                    status is RouteStatus.Found &&
+                    (adjustedTarget != targetRemaining || adjustedThrough != targetRemainingThrough)
+                ) {
                     pendingStops = adjustedTarget
                     pendingThrough = adjustedThrough
                     reroute(
@@ -3171,23 +3216,6 @@ class DirectionsController(
             }
             add(RouteWaypoint(end))
         }
-
-    private fun adjustThroughPointsOnStopRemoved(
-        throughPoints: List<RouteThroughPoint>,
-        removedIndex: Int,
-    ): List<RouteThroughPoint> =
-        throughPoints.map { tp ->
-            if (tp.legIndex > removedIndex) tp.copy(legIndex = tp.legIndex - 1) else tp
-        }
-
-    private fun adjustThroughPointsOnStopInserted(
-        throughPoints: List<RouteThroughPoint>,
-        insertedIndex: Int,
-    ): List<RouteThroughPoint> =
-        throughPoints.map { tp ->
-            if (tp.legIndex >= insertedIndex) tp.copy(legIndex = tp.legIndex + 1) else tp
-        }
-
     private fun routeDragFailureMessage(status: RouteStatus): String =
         when (status) {
             is RouteStatus.NoRoute -> {
@@ -3226,20 +3254,5 @@ class DirectionsController(
             }
         if (status == RouteStatus.Unreachable) health?.failed(ServicePart.Routing) else health?.recovered(ServicePart.Routing)
         return status
-    }
-
-    private fun dropReachedStops(
-        target: List<RouteStop>,
-        reached: List<RouteStop>,
-    ): List<RouteStop> {
-        if (reached.isEmpty() || target.isEmpty()) return target
-        val counts = HashMap<RouteStop, Int>(reached.size)
-        for (stop in reached) counts[stop] = (counts[stop] ?: 0) + 1
-        return buildList(target.size) {
-            for (stop in target) {
-                val left = counts[stop] ?: 0
-                if (left > 0) counts[stop] = left - 1 else add(stop)
-            }
-        }
     }
 }

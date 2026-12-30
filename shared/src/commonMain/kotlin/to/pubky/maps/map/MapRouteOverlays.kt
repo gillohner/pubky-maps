@@ -106,6 +106,8 @@ import to.pubky.maps.routing.TransitItinerary
 import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.VoiceQueryInput
+import to.pubky.maps.routing.throughPointsForNewPlace
+import to.pubky.maps.routing.throughPointsForNewStart
 import to.pubky.maps.search.SearchController
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
@@ -1226,14 +1228,23 @@ internal fun MapRouteOverlaysAndScreen(
                     val next = directionsForPickedPlace(picked.place, directionsState)
                     if (next != null && startDirections != null) {
                         session.openTapped(picked.place)
-                        startDirections(next.uri, next.to, next.osm, next.reversed, directionsState?.stops.orEmpty())
+                        startDirections(
+                            next.uri,
+                            next.to,
+                            next.osm,
+                            next.reversed,
+                            directionsState?.stops.orEmpty(),
+                            throughPointsForNewPlace(directionsState),
+                        )
                     }
                 },
                 onYourLocation = {
                     val open = directionsState
                     if (open != null && startDirections != null) {
                         directions.leaveStart()
-                        startDirections.again(open)
+                        // From a chosen start to the user: the points on the way from the old start go.
+                        val through = if (open.from != null) throughPointsForNewStart(open) else open.throughPoints
+                        startDirections(open.placeUri, open.place, open.placeOsm, open.reversed, open.stops, through)
                     }
                 },
                 onOpenBookmarks = context.onPickRouteBookmark,

@@ -279,6 +279,14 @@ missing.
   shaping points (already passed ones are never revisited), while moving the map, two-finger
   gestures, and long-pressing beside the line work as usual; if no road is near the point, you are
   offline, or the server fails, the old route stays with a notice. Not offered on **Transit**.
+- A shaping point keeps the stop it leads to: adding, removing or skipping a stop, and **Undo** of a
+  removed stop, leave each point on the way to the same stop (a point whose stop is gone leads to the
+  next one). A point takes its leg from where it was grabbed on the line, and a dragged dot moves to
+  where it is let go along the route, past other points or stops. **Best order** orders the stops
+  alone and drops the points (its **Undo** brings them back); already in best order, the points stay.
+  **Try again** and coming back from Settings keep the points; another destination or start keeps
+  those that lead to a stop. Reordering stops by hand drops the points. A stop reached or a point
+  passed while a change of stops is being asked for is never gone back to.
 - On a wide screen the panels under the search fade out, so their shadows do not show past its edge.
 - The place itself picked as its own start changes nothing. A result with no point (a web page) is
   no end: the list stays for another pick.

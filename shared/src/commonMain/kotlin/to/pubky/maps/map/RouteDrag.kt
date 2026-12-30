@@ -248,7 +248,7 @@ internal fun Modifier.routeDragGesture(
     onTapThroughDot: (Int) -> Unit,
     onDismissRemove: () -> Unit,
     onLimitReached: () -> Unit,
-    onCommit: (editingIndex: Int?, dropPoint: GeoPoint) -> Unit,
+    onCommit: (editingIndex: Int?, dropPoint: GeoPoint, grabbed: GeoPoint) -> Unit,
 ): Modifier {
     val density = LocalDensity.current
     val currentPoints by rememberUpdatedState(routePoints)
@@ -282,7 +282,7 @@ fun Modifier.routeDragGesture(
     onTapThroughDot: (Int) -> Unit,
     onDismissRemove: () -> Unit,
     onLimitReached: () -> Unit,
-    onCommit: (editingIndex: Int?, dropPoint: GeoPoint) -> Unit,
+    onCommit: (editingIndex: Int?, dropPoint: GeoPoint, grabbed: GeoPoint) -> Unit,
 ): Modifier {
     val currentEnabled by rememberUpdatedState(enabled)
     val currentHitTest by rememberUpdatedState(hitTest)
@@ -359,35 +359,41 @@ fun Modifier.routeDragGesture(
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             currentOnDismissRemove()
             val editingIndex = (hit as? RouteDragHit.ThroughDot)?.index
-            currentOnActiveChange(RouteDragActive(screenOffset = lastPos, editingIndex = editingIndex))
-            var cancelledByMultiTouch = false
+            val grabbed =
+                when (hit) {
+                    is RouteDragHit.ThroughDot -> hit.point
+                    is RouteDragHit.Line -> hit.point
+                }
+            var cancelled = false
             var finalPos = lastPos
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (event.changes.count { it.pressed } > 1) {
-                    cancelledByMultiTouch = true
-                    event.changes.forEach { it.consume() }
-                    break
+            // The dot goes however the gesture ends: released, cancelled, or the drag switched off.
+            try {
+                currentOnActiveChange(RouteDragActive(screenOffset = lastPos, editingIndex = editingIndex))
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    // A second finger, or the drag switched off, hands the gesture back to the map
+                    // unconsumed, so pinch-to-zoom goes on.
+                    if (!currentEnabled || event.changes.count { it.pressed } > 1) {
+                        cancelled = true
+                        break
+                    }
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                    if (change == null) {
+                        cancelled = true
+                        break
+                    }
+                    change.consume()
+                    finalPos = change.position
+                    if (!change.pressed) break
+                    currentOnActiveChange(RouteDragActive(screenOffset = finalPos, editingIndex = editingIndex))
                 }
-                val change = event.changes.firstOrNull { it.id == down.id }
-                if (change == null) {
-                    cancelledByMultiTouch = true
-                    break
-                }
-                change.consume()
-                finalPos = change.position
-                if (!change.pressed) break
-                currentOnActiveChange(RouteDragActive(screenOffset = finalPos, editingIndex = editingIndex))
-            }
-            if (cancelledByMultiTouch) {
+            } finally {
                 currentOnActiveChange(null)
-                consumeRemainingPointers()
-                return@awaitEachGesture
             }
-            currentOnActiveChange(null)
+            if (cancelled) return@awaitEachGesture
             val dropPoint = currentScreenToGeo(finalPos)
             if (dropPoint != null) {
-                currentOnCommit(editingIndex, dropPoint)
+                currentOnCommit(editingIndex, dropPoint, grabbed)
             }
         }
     }
@@ -396,14 +402,6 @@ fun Modifier.routeDragGesture(
 private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.consumeUntilAllUp(
     @Suppress("UNUSED_PARAMETER") down: PointerInputChange,
 ) {
-    while (true) {
-        val event = awaitPointerEvent(PointerEventPass.Initial)
-        event.changes.forEach { it.consume() }
-        if (event.changes.none { it.pressed }) break
-    }
-}
-
-private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.consumeRemainingPointers() {
     while (true) {
         val event = awaitPointerEvent(PointerEventPass.Initial)
         event.changes.forEach { it.consume() }
@@ -552,6 +550,8 @@ internal fun RouteMapWithDragOverlay(
         if (!dragEnabled || mapState.isCameraMoving || removeIdx == null || removeIdx !in throughPoints.indices) {
             ui.routeThroughRemoveIndexState.value = null
         }
+        // Switched off mid-drag (a sheet opened, guidance started): no dot is left under a finger.
+        if (!dragEnabled) ui.routeDragActiveState.value = null
     }
     Box(Modifier.fillMaxSize()) {
         MaplibreMap(
@@ -574,14 +574,14 @@ internal fun RouteMapWithDragOverlay(
                             snackbarHostState.showSnackbar(ROUTE_DRAG_LIMIT_MESSAGE, duration = SnackbarDuration.Short)
                         }
                     },
-                    onCommit = { editingIndex, dropPoint ->
+                    onCommit = { editingIndex, dropPoint, grabbed ->
                         val dir = directions ?: return@routeDragGesture
                         if (editingIndex != null) {
                             dir.moveThroughPoint(editingIndex, dropPoint) { outcome ->
                                 handleRouteDragOutcome(outcome, "Route updated", dir, snackbarHostState, scope)
                             }
                         } else {
-                            dir.addThroughPoint(dropPoint) { outcome ->
+                            dir.addThroughPoint(dropPoint, grabbed) { outcome ->
                                 handleRouteDragOutcome(outcome, "Route updated", dir, snackbarHostState, scope)
                             }
                         }

@@ -86,7 +86,9 @@ class RouteDragUiTest {
     fun gesturePressAndHoldCommitsPanPassesThroughAndTwoFingersAbort() {
         var active: RouteDragActive? = null
         val commits = ArrayList<Pair<Int?, GeoPoint>>()
+        val grabbedPoints = ArrayList<GeoPoint>()
         var pannedX = 0f
+        var enabled by mutableStateOf(true)
         compose.setContent {
             PubkyMapsTheme {
                 Surface(Modifier.fillMaxSize()) {
@@ -94,7 +96,7 @@ class RouteDragUiTest {
                         Modifier
                             .size(width = 400.dp, height = 600.dp)
                             .routeDragGesture(
-                                enabled = true,
+                                enabled = enabled,
                                 key = "drag",
                                 hitTest = { RouteDragHit.Line(GeoPoint(47.375, 8.543)) },
                                 screenToGeo = { off -> GeoPoint(47.37 + off.y * 1e-4, 8.54 + off.x * 1e-4) },
@@ -103,7 +105,10 @@ class RouteDragUiTest {
                                 onTapThroughDot = {},
                                 onDismissRemove = {},
                                 onLimitReached = {},
-                                onCommit = { idx, pt -> commits += idx to pt },
+                                onCommit = { idx, pt, grabbed ->
+                                    commits += idx to pt
+                                    grabbedPoints += grabbed
+                                },
                             ).pointerInput(Unit) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
@@ -148,6 +153,8 @@ class RouteDragUiTest {
         compose.waitForIdle()
         assertNull(active)
         assertEquals(1, commits.size)
+        // The place on the line it was grabbed from goes with the drop (it sets the leg).
+        assertEquals(listOf(GeoPoint(47.375, 8.543)), grabbedPoints)
 
         // 3. Second finger during active drag aborts cleanly without committing a second edit.
         surface.performTouchInput { down(0, Offset(150f, 150f)) }
@@ -162,11 +169,36 @@ class RouteDragUiTest {
         compose.waitForIdle()
         assertNull(active)
 
+        // The rest of the two-finger gesture goes to the map (pinch-to-zoom), not swallowed until all fingers are up.
+        val pannedBeforePinch = pannedX
+        surface.performTouchInput {
+            moveTo(0, Offset(60f, 150f))
+            advanceEventTime(50L)
+        }
+        compose.waitForIdle()
+        assertTrue("expected the map to get the second-finger gesture, pannedX=$pannedX", pannedX < pannedBeforePinch - 20f)
+
         surface.performTouchInput {
             up(0)
             up(1)
         }
         compose.waitForIdle()
+        assertEquals(1, commits.size)
+
+        // 4. Drag switched off mid-gesture (a sheet opened): the dot goes and nothing is committed.
+        surface.performTouchInput { down(Offset(150f, 150f)) }
+        compose.mainClock.advanceTimeBy(420L)
+        compose.waitForIdle()
+        assertNotNull(active)
+        enabled = false
+        compose.waitForIdle()
+        surface.performTouchInput {
+            moveTo(Offset(200f, 220f))
+            advanceEventTime(50L)
+            up()
+        }
+        compose.waitForIdle()
+        assertNull(active)
         assertEquals(1, commits.size)
     }
 
@@ -190,7 +222,7 @@ class RouteDragUiTest {
                                 onTapThroughDot = {},
                                 onDismissRemove = {},
                                 onLimitReached = {},
-                                onCommit = { _, pt -> commits += pt },
+                                onCommit = { _, pt, _ -> commits += pt },
                             ),
                     ) {
                         androidx.compose.material3.Text("uncovered-map")
@@ -293,7 +325,7 @@ class RouteDragUiTest {
                                     onTapThroughDot = { removeVisible = true },
                                     onDismissRemove = {},
                                     onLimitReached = { limitCount++ },
-                                    onCommit = { _, _ -> },
+                                    onCommit = { _, _, _ -> },
                                 ),
                         ) {
                             Text("dot-surface")

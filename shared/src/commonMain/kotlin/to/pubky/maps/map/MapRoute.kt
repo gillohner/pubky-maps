@@ -204,6 +204,8 @@ import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitMapFocus
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.VoiceQueryInput
+import to.pubky.maps.routing.reversedThroughPoints
+import to.pubky.maps.routing.throughPointsForNewPlace
 import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
@@ -1423,6 +1425,7 @@ private fun MapRouteSessionAndOverlays(
                         dir.directions.value
                             ?.stops
                             .orEmpty(),
+                        throughPointsForNewPlace(dir.directions.value),
                     )
                 }
             }
@@ -4154,6 +4157,8 @@ private fun rememberMapDirections(
                     val opening = directionsState.opening
                     val wasReversed = directionsState.reversed
                     val remainingStops = directionsState.stops.filterIndexed { i, _ -> i != index }
+                    // Removing the stop moves the points after it onto the leg before it: Undo brings back these.
+                    val throughBefore = directionsState.throughPoints
                     directions.removeStop(index)
                     if (stop != null) {
                         scope.launch {
@@ -4166,13 +4171,22 @@ private fun rememberMapDirections(
                                 )
                             val now = directions.directions.value
                             if (result == SnackbarResult.ActionPerformed && now?.opening == opening) {
-                                val restoreAt =
-                                    when {
-                                        now.reversed == wasReversed && now.stops == remainingStops -> index
-                                        now.reversed != wasReversed && now.stops == remainingStops.reversed() -> now.stops.size - index
-                                        else -> null
+                                // A point added or removed since: the points as they are now, each before its own stop.
+                                val samePoints = now.throughPoints.size == throughBefore.size
+                                when {
+                                    now.reversed == wasReversed && now.stops == remainingStops -> {
+                                        directions.restoreStop(index, stop, throughBefore.takeIf { samePoints })
                                     }
-                                if (restoreAt != null) directions.restoreStop(restoreAt, stop)
+
+                                    now.reversed != wasReversed && now.stops == remainingStops.reversed() -> {
+                                        val restoreAt = now.stops.size - index
+                                        directions.restoreStop(
+                                            restoreAt,
+                                            stop,
+                                            reversedThroughPoints(throughBefore, remainingStops.size + 1).takeIf { samePoints },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -4183,6 +4197,8 @@ private fun rememberMapDirections(
                         {
                             val opening = directionsState.opening
                             val wasReversed = directionsState.reversed
+                            // Best order drops the `through` points (they were laid on the old legs): Undo brings them back.
+                            val throughBefore = directionsState.throughPoints
                             directions.optimizeStops { previousStops, changed ->
                                 val currentNow = directions.directions.value
                                 if (currentNow?.opening != opening) return@optimizeStops
@@ -4198,13 +4214,18 @@ private fun rememberMapDirections(
                                             )
                                         val after = directions.directions.value
                                         if (result == SnackbarResult.ActionPerformed && after?.opening == opening) {
+                                            // A point added since Best order dropped them: no old points over it.
+                                            val before = throughBefore.takeIf { after.throughPoints.isEmpty() }.orEmpty()
                                             when {
                                                 after.reversed == wasReversed && after.stops == optimizedStops -> {
-                                                    directions.setStops(previousStops)
+                                                    directions.setStops(previousStops, before)
                                                 }
 
                                                 after.reversed != wasReversed && after.stops == optimizedStops.reversed() -> {
-                                                    directions.setStops(previousStops.reversed())
+                                                    directions.setStops(
+                                                        previousStops.reversed(),
+                                                        reversedThroughPoints(before, previousStops.size),
+                                                    )
                                                 }
                                             }
                                         }

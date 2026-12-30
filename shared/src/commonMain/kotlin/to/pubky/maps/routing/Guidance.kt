@@ -353,17 +353,26 @@ internal fun snapThroughPointsToRoute(
     }
 }
 
-/** Computes the leg index and insertion position in [existing] for a new `through` point near [point] on [route]. */
+/** How much nearer another leg must be than a moved `through` point's own leg before the point changes leg. */
+internal const val THROUGH_LEG_SWITCH_METERS = 50.0
+
+/**
+ * Computes the leg index and insertion position in [existing] for a new `through` point near [point]
+ * on [route]. A moved point passes its old leg as [keepLeg]: it stays on it unless another leg is
+ * nearer by [THROUGH_LEG_SWITCH_METERS], so on a road that runs beside itself (out and back) a dot
+ * dragged a little does not jump to the other way.
+ */
 internal fun throughPointInsertion(
     route: Route,
     stopsCount: Int,
     existing: List<RouteThroughPoint>,
     point: GeoPoint,
+    keepLeg: Int? = null,
 ): Pair<Int, Int> {
     if (route.points.size < 2) return 0 to existing.size
     val proj = projectOnLine(route.points, point)
     val along = cumulativeMeters(route.points)
-    val legIndex =
+    val nearestLeg =
         if (route.legs.size == stopsCount + 1 && stopsCount > 0) {
             route.legs.indices
                 .firstOrNull { i ->
@@ -372,6 +381,15 @@ internal fun throughPointInsertion(
                 }?.coerceIn(0, stopsCount) ?: stopsCount
         } else {
             0
+        }
+    val legIndex =
+        if (keepLeg != null && keepLeg in 0..stopsCount && keepLeg != nearestLeg) {
+            val own = legPointRange(route, keepLeg, stopsCount)
+            val ownPts = route.points.subList(own.first, own.last + 1)
+            val ownOff = if (ownPts.size >= 2) projectOnLine(ownPts, point).offMeters else Double.MAX_VALUE
+            if (ownOff <= proj.offMeters + THROUGH_LEG_SWITCH_METERS) keepLeg else nearestLeg
+        } else {
+            nearestLeg
         }
     val range = legPointRange(route, legIndex, stopsCount)
     val legPts = route.points.subList(range.first, range.last + 1)

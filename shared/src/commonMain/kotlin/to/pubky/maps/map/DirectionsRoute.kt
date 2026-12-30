@@ -236,7 +236,8 @@ internal operator fun StartDirections.invoke(
     osm: OsmId?,
     reversed: Boolean,
     stops: List<RouteStop>,
-) = invoke(uri, to, osm, reversed, stops, null, true, emptyList())
+    throughPoints: List<RouteThroughPoint> = emptyList(),
+) = invoke(uri, to, osm, reversed, stops, null, true, throughPoints)
 
 /** Directions on the page of [place] at [to], from [start]: to the place, none without a point. */
 internal fun directionsAction(
@@ -245,9 +246,12 @@ internal fun directionsAction(
     to: GeoPoint?,
 ): (() -> Unit)? = to?.let { point -> { start(place.uri, point, place.osm, false, emptyList()) } }
 
-/** [directions] asked again (Try again, Your location in the search for the start, back from Settings): the same place, the same way round. */
+/**
+ * [directions] asked again (Try again, back from Settings): the same place, the same way round, the
+ * same stops and `through` points.
+ */
 internal fun StartDirections.again(directions: Directions) =
-    this(directions.placeUri, directions.place, directions.placeOsm, directions.reversed, directions.stops)
+    this(directions.placeUri, directions.place, directions.placeOsm, directions.reversed, directions.stops, directions.throughPoints)
 
 /**
  * "Start here" on the page of [page]'s place, for [directions]: chosen while [chosen] is the place,
