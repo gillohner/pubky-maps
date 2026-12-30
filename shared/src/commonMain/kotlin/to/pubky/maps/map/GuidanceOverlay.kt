@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,12 +39,15 @@ import to.pubky.maps.routing.AlongRouteResultsSheet
 import to.pubky.maps.routing.AlongRouteTilesSheet
 import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
+import to.pubky.maps.routing.GuidanceStopsCard
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.GuidedPlaceCard
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.VoiceSwitch
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SidePanelMinWidth
+import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.sidePanelWidth
 
 /**
@@ -77,6 +81,18 @@ fun GuidanceOverlay(
     val searchOpen = searchUi?.state?.open == true
     val activeResultsUi = searchUi?.takeIf { searchOpen && it.state.showingResults }
     val searchShowingResults = activeResultsUi != null
+    val stopsAhead = if (ui.directions.mode == TravelMode.Transit) emptyList() else ui.directions.stopsAhead
+    var wasGuiding by rememberSaveable { mutableStateOf(guiding) }
+    var stopsExpanded by rememberSaveable { mutableStateOf(false) }
+    if (guiding && !wasGuiding) stopsExpanded = false
+    wasGuiding = guiding
+    val showRecenter =
+        !ui.following &&
+            (
+                !searchShowingResults ||
+                    !activeResultsUi.state.loading ||
+                    activeResultsUi.state.results.any { it.result.place.point != null }
+            )
     if (guiding) StatusBarScrim()
     BoxWithConstraints(
         Modifier
@@ -94,11 +110,12 @@ fun GuidanceOverlay(
                 if (largeFont) 184.dp else 128.dp
             } else if (largeFont) {
                 // Leave room for the top turn banner plus the floating credits/buttons row above the bottom sheet.
-                296.dp
+                336.dp
             } else {
                 216.dp
             }
         val resultsSheetMaxHeight = (maxHeight - bannerReserve).coerceAtLeast(156.dp)
+        val sideOverlayAtTopEnd = wide && resultsSheetMaxHeight < 264.dp
         val resultsListMaxHeight =
             minOf(
                 ALONG_ROUTE_RESULTS_MAX_HEIGHT * density.fontScale.coerceIn(1f, 1.45f),
@@ -129,13 +146,6 @@ fun GuidanceOverlay(
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapButtonGap),
                     )
                 }
-                val showRecenter =
-                    !ui.following &&
-                        (
-                            !searchShowingResults ||
-                                !activeResultsUi.state.loading ||
-                                activeResultsUi.state.results.any { it.result.place.point != null }
-                        )
                 val buttons: @Composable () -> Unit = {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(MapButtonGap)) {
                         AnimatedVisibility(
@@ -157,7 +167,7 @@ fun GuidanceOverlay(
                 if (wide) {
                     // The bar (or along-route results sheet) at the start, credits beside it on the bottom line, buttons at the end.
                     Column(Modifier.fillMaxWidth()) {
-                        if (!searchOpen) {
+                        if (!searchOpen && !sideOverlayAtTopEnd) {
                             ui.guidedPlace?.let { place ->
                                 GuidedPlaceCard(place, width.padding(bottom = MapButtonGap))
                             }
@@ -171,7 +181,14 @@ fun GuidanceOverlay(
                                     modifier = width.heightIn(max = resultsSheetMaxHeight),
                                 )
                             } else {
-                                GuidanceBar(ui, width, showStops = !searchOpen)
+                                GuidanceBar(
+                                    ui = ui,
+                                    modifier = width.heightIn(max = resultsSheetMaxHeight),
+                                    showStops = !searchOpen && ui.guidedPlace == null,
+                                    stopsExpanded = stopsExpanded,
+                                    onStopsExpandedChange = { stopsExpanded = it },
+                                    renderStops = !sideOverlayAtTopEnd,
+                                )
                             }
                             Spacer(Modifier.width(MapControlMargin))
                             credits()
@@ -198,9 +215,46 @@ fun GuidanceOverlay(
                             modifier = Modifier.heightIn(max = resultsSheetMaxHeight),
                         )
                     } else {
-                        GuidanceBar(ui, showStops = !searchOpen)
+                        GuidanceBar(
+                            ui = ui,
+                            modifier = Modifier.heightIn(max = resultsSheetMaxHeight),
+                            showStops = !searchOpen && ui.guidedPlace == null,
+                            stopsExpanded = stopsExpanded,
+                            onStopsExpandedChange = { stopsExpanded = it },
+                        )
                     }
                 }
+            }
+        }
+        if (sideOverlayAtTopEnd) {
+            var keptPlace by remember { mutableStateOf(ui.guidedPlace) }
+            if (ui.guidedPlace != null) keptPlace = ui.guidedPlace
+            val topEndButtons =
+                (if (showRecenter) 1 else 0) +
+                    (if (ui.voice != null) 1 else 0) +
+                    (if (!searchOpen && ui.onSearchAlongRoute != null) 1 else 0)
+            val topEndReserve = if (topEndButtons == 0) 0.dp else (TouchTarget * topEndButtons) + (MapButtonGap * topEndButtons)
+            val topEndMaxHeight = (maxHeight - topEndReserve).coerceAtLeast(156.dp)
+            val topEndWidth = minOf(panelWidth, (maxWidth - panelWidth - MapControlMargin).coerceAtLeast(0.dp))
+            AnimatedVisibility(
+                visible = guiding && !searchOpen && ui.guidedPlace != null,
+                modifier = Modifier.align(Alignment.TopEnd).width(topEndWidth).heightIn(max = topEndMaxHeight),
+                enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
+                exit = slideOutVertically(Motion.spatial()) { -it } + fadeOut(Motion.effectsFast()),
+            ) {
+                keptPlace?.let { place -> GuidedPlaceCard(place) }
+            }
+            AnimatedVisibility(
+                visible = guiding && !searchOpen && ui.guidedPlace == null && stopsAhead.isNotEmpty(),
+                modifier = Modifier.align(Alignment.TopEnd).width(topEndWidth).heightIn(max = topEndMaxHeight),
+                enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
+                exit = slideOutVertically(Motion.spatial()) { -it } + fadeOut(Motion.effectsFast()),
+            ) {
+                GuidanceStopsCard(
+                    ui = ui,
+                    expanded = stopsExpanded,
+                    onExpandedChange = { stopsExpanded = it },
+                )
             }
         }
         val searchMaxHeight =

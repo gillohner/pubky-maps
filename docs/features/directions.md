@@ -343,9 +343,11 @@ planning fades out under them; when it ends they slide out again and route plann
   **Report a map error**. At its end, the round buttons: the voice's switch, a **Search** button
   to add a stop along the route, and over them **Re-centre**, the one filled button, once you moved the map away. There is no
   search bar, Layers button or compass.
-- When intermediate stops lie ahead, the bar shows the next stop with **Skip stop** and expands
-  into a **Stops ahead** sheet listing each upcoming stop with **Skip stop**, remove, and **Add
-  stop**.
+- When intermediate stops lie ahead, the bar (or a separate card beside the turn banner at the top
+  end on short wide screens) shows the next stop with **Skip stop** and expands into a **Stops
+  ahead** sheet listing each upcoming stop with **Skip stop**, remove, and **Add stop**
+  (scrolling within the room left by the banner and buttons so the stops, **Add stop**, and
+  **End** stay on screen).
 - On a wide screen the banner and the bar are as wide as the side panel, at the start, with the
   credits beside the bar and the buttons at the screen's end.
 - While guidance runs, one low-importance ongoing notification shows the next turn and distance,
@@ -357,8 +359,9 @@ planning fades out under them; when it ends they slide out again and route plann
   when a new route cannot be had, the banner says so ("No new route", "Can't reach routing").
 - At a larger font size the turn's icon grows with the distance beside it (60 dp instead of 40 dp
   at 200 %), **End**, **Skip stop** and **Add stop** on a tapped place card drop below their text
-  when they do not fit beside it (keeping **Close** at top-end), and stop rows wrap up to two
-  lines instead of cutting off after one. The round buttons keep the size of the map's others.
+  when they do not fit beside it (keeping **Close** at top-end when stacked, and centred beside
+  **Add stop** when both fit on one row), and stop rows wrap up to two lines instead of cutting off
+  after one. The round buttons keep the size of the map's others.
 
 ### Following you
 
@@ -383,8 +386,9 @@ planning fades out under them; when it ends they slide out again and route plann
   background guidance still run without the ongoing notification, and later **Start** taps do not
   ask again.
 - While it guides, tapping a place on the map or long-pressing to drop a pin opens a compact card
-  over the bar with **Add stop** (keeping guidance running); tapping the empty map dismisses it.
-  Panning works.
+  over the bar (or at the top end on short wide screens so the banner stays clear) with **Add stop**
+  (keeping guidance running and hiding the guidance bar's upcoming-stop rows meanwhile); tapping the
+  empty map dismisses it. Panning works.
 
 ### Adding and skipping stops while guiding
 
