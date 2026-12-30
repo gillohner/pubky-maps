@@ -18,6 +18,8 @@ import org.maplibre.compose.location.LocationTrackingStatus
 import org.maplibre.compose.location.rememberDefaultLocationProvider
 import org.maplibre.compose.location.rememberLocationState
 import org.maplibre.spatialk.units.extensions.meters
+import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.TravelMode
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -65,6 +67,23 @@ internal fun positionTrouble(
         waitingAtTunnelEnd -> if (quietFor >= NO_SIGNAL_AFTER) PositionTrouble.NoSignal else null
         quietFor >= NO_SIGNAL_AFTER -> PositionTrouble.NoSignal
         else -> null
+    }
+
+/**
+ * Position trouble for active guidance [open]: a trip by public transport goes by the timetable,
+ * who has arrived needs no position, and tunnel/gap estimates are forwarded to [rememberPositionTrouble].
+ */
+@Composable
+internal fun rememberGuidancePositionTrouble(open: Directions): PositionTrouble? =
+    if (open.mode == TravelMode.Transit || open.progress?.arrived == true) {
+        null
+    } else {
+        rememberPositionTrouble(
+            tunnelEstimated = open.tunnelEstimated,
+            waitingAtTunnelEnd = open.waitingAtTunnelEnd,
+            estimatingOutside = open.estimatingOutside,
+            signalQuietFor = open.signalQuietFor,
+        )
     }
 
 /** What keeps the map from following the user now, for a route that guides them; composed only while one does. */

@@ -213,6 +213,8 @@ private data class StoredSettings(
     val mapType: String? = null,
     /** The Layers panel's details switched away from their default, by [MapDetail] key; unknown keys are dropped. */
     val mapDetails: Map<String, Boolean> = emptyMap(),
+    /** Written only when off, as [mushroomPickingBans]. */
+    val guidanceOnLockScreen: Boolean? = null,
 )
 
 private fun AppSettings.toStored(schemaVersion: Int) =
@@ -249,6 +251,7 @@ private fun AppSettings.toStored(schemaVersion: Int) =
         offlineMode = if (offlineMode) true else null,
         mapType = mapType.takeUnless { it == MapType.Default }?.key,
         mapDetails = mapDetails.mapKeys { it.key.key },
+        guidanceOnLockScreen = if (guidanceOnLockScreen) null else false,
     )
 
 private fun StoredSettings.toSettings(): AppSettings {
@@ -335,5 +338,6 @@ private fun StoredSettings.toSettings(): AppSettings {
                 put(MapDetail.Hiking, true)
             }
         },
+        guidanceOnLockScreen ?: true,
     )
 }

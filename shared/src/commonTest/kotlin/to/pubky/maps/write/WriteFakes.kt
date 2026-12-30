@@ -458,6 +458,14 @@ open class MemoryWriteStore : WriteStore {
         privateRoutesKnown = has
     }
 
+    var privateRoutesCheck = false
+
+    override fun privateRoutesCheckDue(): Boolean = privateRoutesCheck
+
+    override fun setPrivateRoutesCheckDue(due: Boolean) {
+        privateRoutesCheck = due
+    }
+
     override fun namelessPlaces(
         since: Long,
         until: Long,

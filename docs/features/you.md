@@ -54,7 +54,8 @@ Sections appear in this order:
    public place posts and photo posts carry **Post options** (`⋮`) with **Edit** (opening **Edit
    post**, with **Save** and a font-scaled public globe icon in the top bar, to revise text or
    captions, edit/add/remove photos and their alt text—with a font-scaled check mark on each filled
-   **Alt** pill—up to the homeserver limit while keeping the last photo of an image post, and ask
+   **Alt** pill and extra top clearance under the place heading and thumbnails when floating field
+   labels grow at large fonts—up to the homeserver limit while keeping the last photo of an image post, and ask
    before discarding unsaved changes; when saving photos fails on the phone, the editor stays open
    with your draft and shows why). When another app edited the same post since your last scan, your saved text or
    caption and kept or removed photos win for those fields, while `parent`, `embed`, `lock`, unknown
@@ -99,8 +100,9 @@ Sections appear in this order:
    met a route this version cannot read or stopped at its 500-route limit, the phone scans again
    (when it is next online, if the connection just dropped), lists what is left and keeps the
    notice while any route remains. If that scan fails, or Experimental is turned off before it
-   ends, the 1-item check runs once Experimental is off and the phone is online, while the app keeps
-   running; after a restart the notice stays until a scan with Experimental on.
+   ends, the 1-item check runs once Experimental is off and the phone is online; the phone keeps
+   that check due across a restart, so it also runs after the next start, once the phone is online
+   (with Experimental on, the scan decides instead).
 6. **Tags (`N`):** your tags as a wrapping cloud, ordered by how many places carry each tag (with
    pending tags highlighted with a clock and higher-count tags emphasised); up to 12 tags show
    before **Show all `N` tags** expands inline. Tapping a tag opens a page of every place carrying

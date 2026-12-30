@@ -573,6 +573,61 @@ class OsmAccountControllerTest {
         }
 
     @Test
+    fun aSignInEndedOnThisPhoneIsNotFinishedByALateCallbackWhenItCannotBeDeleted() =
+        runTest {
+            // Each way a running sign-in ends in this run: Cancel, a sign-out, OpenStreetMap's own "denied" link,
+            // and a code link whose exchange found no server (the same link must not be exchanged again).
+            val endings: List<Pair<String, (OsmAccountController, FakeOsmAuthClient) -> Unit>> =
+                listOf(
+                    "cancel" to { controller, _ -> controller.cancelSignIn() },
+                    "sign-out" to { controller, _ -> controller.signOut() },
+                    "denied" to { controller, _ ->
+                        controller.onCallback("pubkymaps://osm?error=access_denied&state=state-abc")
+                    },
+                    "no server" to { controller, auth ->
+                        auth.tokenResult = OsmTokenResult.Unreachable
+                        controller.onCallback("pubkymaps://osm?code=code-123&state=state-abc")
+                    },
+                )
+            for ((ending, end) in endings) {
+                val secrets = MemorySecretStore()
+                val auth = FakeOsmAuthClient()
+                val controller =
+                    OsmAccountController(
+                        authClient = auth,
+                        secrets = secrets,
+                        scope = backgroundScope,
+                        io = StandardTestDispatcher(testScheduler),
+                        createState = { "state-abc" },
+                    ).apply { start() }
+                runCurrent()
+                secrets.deleteFailure = Exception("storage refuses")
+                secrets.failOnly = setOf(SecretStore.OSM_PENDING_SIGN_IN)
+
+                controller.signIn(devServer)
+                runCurrent()
+                end(controller, auth)
+                runCurrent()
+                auth.tokenResult = OsmTokenResult.Token("tok-dev")
+                val exchanged = auth.exchanges
+                val ended = controller.state.value
+                assertIs<OsmAccountState.SignedOut>(ended, ending)
+                assertNotNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN], ending)
+
+                // The browser tab was still open: its code comes back after the sign-in ended.
+                var matched = false
+                controller.onCallback("pubkymaps://osm?code=code-123&state=state-abc") { matched = true }
+                runCurrent()
+
+                assertEquals(exchanged, auth.exchanges, ending)
+                assertFalse(matched, ending)
+                assertEquals(ended, controller.state.value, ending)
+                assertNull(controller.currentAuth(), ending)
+                assertNull(secrets.values[SecretStore.OSM_SESSION], ending)
+            }
+        }
+
+    @Test
     fun aRejectedSessionThatCannotBeDeletedSaysBoth() =
         runTest {
             for (byRefresh in listOf(true, false)) {

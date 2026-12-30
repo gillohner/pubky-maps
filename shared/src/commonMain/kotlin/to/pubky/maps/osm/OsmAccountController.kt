@@ -212,7 +212,10 @@ class OsmAccountController(
         enqueue {
             restored.await()
             val currentCredentials = credentials
-            val flow = pending ?: io { secrets.read(SecretStore.OSM_PENDING_SIGN_IN) }?.let(::decodePendingOsmSignIn)
+            // Only the running sign-in in memory: [start] restored the stored one already, and a sign-in
+            // ended in this run (cancel, sign-out, a matched callback) may still lie on the phone when
+            // its delete failed; reading it back would let a late link finish a cancelled sign-in.
+            val flow = pending
             if (currentCredentials != null || flow == null) return@enqueue
             when (val parsed = parseOsmCallback(url)) {
                 is OsmCallback.Error -> {

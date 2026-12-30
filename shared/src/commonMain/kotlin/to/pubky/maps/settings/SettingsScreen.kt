@@ -108,6 +108,7 @@ fun SettingsScreen(
     onOpenMyVehicle: () -> Unit = {},
     onOpenMushroomPickingBans: () -> Unit = {},
     onOpenCameraRules: () -> Unit = {},
+    onGuidanceOnLockScreenChange: (Boolean) -> Unit = {},
     onUpdateSettings: (suspend ((AppSettings) -> AppSettings, afterStored: () -> Unit) -> Boolean)? = null,
     settingsStored: Boolean = true,
 ) {
@@ -222,6 +223,15 @@ fun SettingsScreen(
                 item { SectionHeader("Privacy") }
                 item {
                     LinkRow("What is stored online", "Phone, homeserver or public, for each kind", onOpenStoredOnline, AppIcons.Cloud)
+                }
+                item {
+                    SwitchRow(
+                        title = GUIDANCE_ON_LOCK_SCREEN_TITLE,
+                        summary = GUIDANCE_ON_LOCK_SCREEN_SUMMARY,
+                        checked = settings.guidanceOnLockScreen,
+                        onCheckedChange = onGuidanceOnLockScreenChange,
+                        icon = AppIcons.Lock,
+                    )
                 }
                 if (recentSearchCount != null) {
                     item {
@@ -413,6 +423,10 @@ fun SettingsScreen(
 
 /** The Zoom buttons switch's line. */
 internal const val ZOOM_BUTTONS_SUMMARY = "Always shown with assistive apps"
+
+/** Title and summary of Settings → Privacy → Show guidance on the lock screen. */
+internal const val GUIDANCE_ON_LOCK_SCREEN_TITLE = "Show guidance on the lock screen"
+internal const val GUIDANCE_ON_LOCK_SCREEN_SUMMARY = "Only guidance shows without unlocking"
 
 /** The Open in other apps row's line: how many of the apps and sites a place offers. */
 internal fun openInSummary(

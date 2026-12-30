@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.fuel.FuelPriceEntry
@@ -20,7 +21,10 @@ import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.LockedGuidanceContent
+import to.pubky.maps.map.MapNotice
 import to.pubky.maps.map.PositionTrouble
+import to.pubky.maps.map.guidanceNotice
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -42,6 +46,7 @@ import to.pubky.maps.search.OvernightFilters
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.status.ServicePart
+import to.pubky.maps.ui.isAppDark
 
 /**
  * Screenshots of the map while a route guides the user (phone 412x915 dp, tablet 1280x800 dp, light
@@ -867,4 +872,97 @@ class GuidanceScreenshotTest {
     @Test
     fun guidanceSearchPickedLargeFontPhoneLight() =
         capture("guidance-search-picked", Device.Phone, dark = false, largeFont = true) { Guiding(searchPickedUi) }
+
+    private val lockedUi =
+        GuidanceUi(
+            directions =
+                Directions(
+                    "osm:relation/3768127",
+                    kunsthaus,
+                    TravelMode.Car,
+                    hb,
+                    RouteFixtures.multiStopFound,
+                    stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2),
+                    guiding = true,
+                    progress = onTheWay,
+                ),
+            placeName = RouteFixtures.PLACE_NAME,
+            arrival = "12:05",
+            following = false,
+            onRecenter = {},
+            onRouteAgain = {},
+            onEnd = {},
+            voice = true,
+        )
+
+    @Composable
+    private fun LockedGuidance(
+        ui: GuidanceUi,
+        notice: MapNotice? = null,
+    ) {
+        LockedGuidanceContent(
+            guidance = ui,
+            attribution =
+                ServerDefaults.lists
+                    .mapStyles(darkTheme = isAppDark)
+                    .first()
+                    .attribution,
+            notice = notice,
+        ) {
+            PlaceholderMapBox()
+        }
+    }
+
+    @Test
+    fun lockedPhoneLight() = capture("guidance-locked", Device.Phone, dark = false) { LockedGuidance(lockedUi) }
+
+    @Test
+    fun lockedPhoneDark() = capture("guidance-locked", Device.Phone, dark = true) { LockedGuidance(lockedUi) }
+
+    private val lockedTunnelNotice =
+        guidanceNotice(
+            offline = false,
+            missing = emptySet(),
+            dismissedParts = emptySet(),
+            trouble = PositionTrouble.TunnelEstimated,
+            troubleFixable = false,
+        )
+
+    @Test
+    fun lockedTunnelEstimatedPhoneLight() =
+        capture("guidance-locked-tunnel-estimated", Device.Phone, dark = false) {
+            LockedGuidance(
+                lockedUi.copy(
+                    directions = lockedUi.directions.copy(tunnelEstimated = true, positionEstimated = true),
+                    following = true,
+                    positionTrouble = PositionTrouble.TunnelEstimated,
+                ),
+                notice = lockedTunnelNotice,
+            )
+        }
+
+    @Test
+    fun lockedTunnelEstimatedPhoneDark() =
+        capture("guidance-locked-tunnel-estimated", Device.Phone, dark = true) {
+            LockedGuidance(
+                lockedUi.copy(
+                    directions = lockedUi.directions.copy(tunnelEstimated = true, positionEstimated = true),
+                    following = true,
+                    positionTrouble = PositionTrouble.TunnelEstimated,
+                ),
+                notice = lockedTunnelNotice,
+            )
+        }
+
+    @Test
+    fun lockedLandscapePhoneLight() = capture("guidance-locked", Device.PhoneLandscape, dark = false) { LockedGuidance(lockedUi) }
+
+    @Test
+    fun lockedLandscapePhoneDark() = capture("guidance-locked", Device.PhoneLandscape, dark = true) { LockedGuidance(lockedUi) }
+
+    @Test
+    fun lockedTabletLight() = capture("guidance-locked", Device.Tablet, dark = false) { LockedGuidance(lockedUi) }
+
+    @Test
+    fun lockedTabletDark() = capture("guidance-locked", Device.Tablet, dark = true) { LockedGuidance(lockedUi) }
 }

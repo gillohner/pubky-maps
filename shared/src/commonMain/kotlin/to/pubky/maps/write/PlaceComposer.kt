@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,13 +63,19 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -85,6 +92,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
+import kotlin.math.roundToInt
 
 /** The spec's limit for a note post and a photo's caption, in characters (code points). */
 const val POST_MAX = 2000
@@ -518,24 +526,86 @@ private fun PlaceComposerHeader(
     onPost: () -> Unit,
 ) {
     val currentOnPost by rememberUpdatedState(onPost)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = Space.lg, end = Space.lg, bottom = Space.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = placeName ?: "Share your experience",
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).semantics { heading() },
-        )
-        Spacer(Modifier.width(Space.sm))
-        PublicPostIcon()
-        Spacer(Modifier.width(Space.sm))
-        Button(onClick = { if (canSubmit) currentOnPost() }, enabled = canSubmit) {
-            Text("Post")
+    Layout(
+        contents =
+            listOf(
+                {
+                    Text(
+                        text = placeName ?: "Share your experience",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                },
+                {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PublicPostIcon()
+                        Button(onClick = { if (canSubmit) currentOnPost() }, enabled = canSubmit) {
+                            Text("Post")
+                        }
+                    }
+                },
+            ),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = Space.lg, end = Space.lg, bottom = Space.sm),
+    ) { (titleParts, actionParts), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val actionsPlaceable = actionParts.single().measure(loose)
+        val titlePart = titleParts.single()
+        val hGap = Space.sm.roundToPx()
+        val vGap = Space.xs.roundToPx()
+        val rowWidth =
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                constraints.constrainWidth(
+                    titlePart.maxIntrinsicWidth(Constraints.Infinity) + hGap + actionsPlaceable.width,
+                )
+            }
+        val besideWidth = (rowWidth - actionsPlaceable.width - hGap).coerceAtLeast(0)
+        val longestWordWidth = titlePart.minIntrinsicWidth(Constraints.Infinity)
+        val beside = longestWordWidth <= besideWidth
+        val titleMaxWidth = if (beside) besideWidth else rowWidth
+        val titleMaxHeight =
+            if (!beside && constraints.hasBoundedHeight) {
+                (constraints.maxHeight - actionsPlaceable.height - vGap).coerceAtLeast(0)
+            } else {
+                constraints.maxHeight
+            }
+        val titlePlaceable =
+            titlePart.measure(
+                Constraints(
+                    minWidth = 0,
+                    maxWidth = titleMaxWidth,
+                    minHeight = 0,
+                    maxHeight = titleMaxHeight,
+                ),
+            )
+        val totalHeight =
+            constraints.constrainHeight(
+                if (beside) {
+                    maxOf(titlePlaceable.height, actionsPlaceable.height)
+                } else {
+                    actionsPlaceable.height + vGap + titlePlaceable.height
+                },
+            )
+        layout(rowWidth, totalHeight) {
+            if (beside) {
+                titlePlaceable.placeRelative(0, (totalHeight - titlePlaceable.height) / 2)
+                actionsPlaceable.placeRelative(
+                    rowWidth - actionsPlaceable.width,
+                    (totalHeight - actionsPlaceable.height) / 2,
+                )
+            } else {
+                actionsPlaceable.placeRelative(rowWidth - actionsPlaceable.width, 0)
+                titlePlaceable.placeRelative(0, actionsPlaceable.height + vGap)
+            }
         }
     }
 }
@@ -653,6 +723,62 @@ private fun PlaceComposerBody(
     }
 }
 
+/**
+ * Reserves extra top padding above an outlined text field whenever its floating [label] grows or
+ * wraps past Material 3's built-in 8 dp top reserve at large fonts or narrow widths.
+ */
+@Composable
+internal fun Modifier.floatingFieldLabelClearance(label: String): Modifier {
+    if (label.isEmpty()) return this
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.bodySmall
+    val notchPadding = 32.dp
+    val reservedTop = 8.dp
+    return layout { measurable, constraints ->
+        val notchPaddingPx = notchPadding.roundToPx()
+        val reservedTopPx = reservedTop.toPx()
+
+        fun extraTopForWidth(width: Int): Int {
+            val availableWidth = (width - notchPaddingPx).coerceAtLeast(1)
+            val labelHeight =
+                measurer
+                    .measure(
+                        text = label,
+                        style = labelStyle,
+                        constraints = Constraints(maxWidth = availableWidth),
+                    ).size.height
+            return (labelHeight / 2f - reservedTopPx).roundToInt().coerceAtLeast(0)
+        }
+
+        if (constraints.hasBoundedHeight) {
+            val probeWidth =
+                if (constraints.hasBoundedWidth) {
+                    constraints.maxWidth
+                } else {
+                    constraints.constrainWidth(measurable.maxIntrinsicWidth(constraints.maxHeight))
+                }
+            val extraTop = extraTopForWidth(probeWidth)
+            val maxH = (constraints.maxHeight - extraTop).coerceAtLeast(0)
+            val placeable =
+                measurable.measure(
+                    constraints.copy(
+                        minHeight = constraints.minHeight.coerceAtMost(maxH),
+                        maxHeight = maxH,
+                    ),
+                )
+            layout(placeable.width, constraints.constrainHeight(placeable.height + extraTop)) {
+                placeable.placeRelative(0, extraTop)
+            }
+        } else {
+            val placeable = measurable.measure(constraints)
+            val extraTop = extraTopForWidth(placeable.width)
+            layout(placeable.width, constraints.constrainHeight(placeable.height + extraTop)) {
+                placeable.placeRelative(0, extraTop)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun PostAltField(
     photoNumber: Int,
@@ -662,13 +788,14 @@ internal fun PostAltField(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val label = "Alt text for photo $photoNumber (optional)"
     val altLen = altLength(alt)
     val showAltCount = altLen >= ALT_MAX - ALT_COUNT_FROM
     OutlinedTextField(
         value = alt,
         onValueChange = { if (enabled) onAltChange(it) },
         enabled = enabled,
-        label = { Text("Alt text for photo $photoNumber (optional)") },
+        label = { Text(label) },
         placeholder = { Text("For people who cannot see this photo") },
         supportingText = if (showAltCount) ({ Text(countText(altLen, ALT_MAX)) }) else null,
         isError = altLen > ALT_MAX,
@@ -678,7 +805,7 @@ internal fun PostAltField(
             }
         },
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().floatingFieldLabelClearance(label),
     )
 }
 
@@ -688,16 +815,18 @@ private fun StarsRow(
     enabled: Boolean,
     onRatingChange: (Int) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
-            HalfStarPickerRow(rating = rating, enabled = enabled, onRatingChange = onRatingChange)
-            if (rating in TypedLimits.RATING_MIN_HALF_STARS..TypedLimits.RATING_MAX_HALF_STARS) {
-                Text(
-                    ratingStarsText(rating),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Space.xs),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        HalfStarPickerRow(rating = rating, enabled = enabled, onRatingChange = onRatingChange)
+        if (rating in TypedLimits.RATING_MIN_HALF_STARS..TypedLimits.RATING_MAX_HALF_STARS) {
+            Text(
+                ratingStarsText(rating),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

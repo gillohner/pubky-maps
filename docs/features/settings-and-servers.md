@@ -21,6 +21,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
 | Map | Open in other apps | Choose which apps **Open in** and which sites **Look it up on** offer | [Open in other apps](#open-in-other-apps) |
 | Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
+| Privacy | Show guidance on the lock screen | Show only active turn-by-turn guidance over Android's secure lock screen (on by default) | [Directions](directions.md#on-the-lock-screen) |
 | Privacy | What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
 | Privacy | Clear search history | Delete recent searches (asks first). With none, the row only says so | [Search](search.md#recent-searches) |
 | Privacy | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
@@ -66,7 +67,10 @@ phone that reads from the left and the left on one that reads from the right. Wi
 On a screen wider than 720 dp (a tablet, a phone in landscape) Settings and each of its pages are a
 720 dp column in the middle, the bar too: the back arrow sits over the rows' start and the title
 beside it, not at the screen's edge. With a navigation bar at the screen's side, the column and its
-bar are centred in the room the navigation bar leaves. Open-source licences too: a library's
+bar are centred in the room the navigation bar leaves. When a page bar's navigation button and
+actions leave less room than the title's longest word (for example on a narrow split screen at
+200 % font), the title moves onto its own full-width row below them so words never break mid-word;
+search fields stay on the button row beside Back and Clear. Open-source licences too: a library's
 version sits at the end of its name's line in the column, not at the screen's far edge.
 
 ## Server lists
@@ -254,7 +258,7 @@ its default, or while the settings file could not be read from the phone, it say
 tap.
 
 A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Distance, Zoom buttons, My vehicle, the map's type and layers, Offline mode, Download on Wi-Fi only,
-Keep new regions on the SD card, Open in other apps, What is stored online (naming where each kind
+Keep new regions on the SD card, Open in other apps, Show guidance on the lock screen, What is stored online (naming where each kind
 goes, "Bookmarks to Homeserver, private"), Mushroom picking bans, Camera rules by country, Voice guidance, the server lists you changed ("2 server
 lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:
 your sign-in, Bookmarks, Collections, Tags and Posts, downloaded maps, recent searches and what waits

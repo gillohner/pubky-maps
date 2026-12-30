@@ -58,7 +58,8 @@ while the app is on the screen, as Ring's does.
   the app was closed during the sign-out, even before the homeserver answered the revoke) is deleted
   at the next start, and you stay signed out; the page then says that Pubky Ring may still list the
   sign-in. While the phone's storage keeps refusing, a new sign-in does not start; the page says so
-  and that restarting the app may help.
+  and that restarting the app may help. The network coming back during a sign-out does not sign you
+  in again.
 - A sign-in you cancel just as Ring approves it, or one Ring approved that the phone cannot store,
   is dropped on the phone only, so the next sign-in never takes it over; the page says that Pubky
   Ring may still list it, and you can revoke it there.
@@ -78,7 +79,7 @@ See [Architecture](../architecture.md#the-rust-core) for how the Rust core does 
 
 The Account page shows sign-in with Pubky Ring or Pubky Passport and, once signed in, your Profile
 picture (or name initial), Profile name (wrapping up to two lines), shortened pubky (`8pin…mfye` without a `pubky` prefix),
-homeserver connection status, **Refresh**, and **Sign out**. Your Bookmarks, Collections, Posts,
+homeserver connection status, **Refresh**, and **Sign out**. When waiting with the QR code and **Get Pubky Ring**, wrapped **Google Play**, **App Store**, and **GitHub** buttons keep `8 dp` vertical spacing. Your Bookmarks, Collections, Posts,
 Routes and Tags live on the [You](you.md) page.
 
 On a screen wider than 720 dp (a tablet, a phone in landscape) the page is a 720 dp column in the
@@ -158,7 +159,9 @@ re-attached after an activity restart.
   posted. The character counter (`1800 / 2000`) shows only from 200 characters left on (red past
   2000).
 - **Stars (experimental):** when [typed posts](typed-posts.md) are on in Settings → Experimental, a
-  row of 1 to 5 stars sits at the top (tapping the chosen star clears it). If your sign-in does not
+  row of 1 to 5 stars sits at the top (tapping the chosen star clears it). On narrow split phones
+  all five touch targets tighten their gaps down to `0 dp` to stay on one unclipped row while the
+  rating text (`4.5 stars`) wraps cleanly onto a line below instead of breaking mid-word. If your sign-in does not
   allow typed posts yet, choosing a rating asks you to sign in again and keeps **Post** off until
   you sign in again or clear the rating. With a rating, text up to 1000 characters is posted as a
   `Review` typed post; longer text is sent alongside the rating as a separate `note` post (or as the
@@ -172,9 +175,11 @@ re-attached after an activity restart.
 - Each attached photo shows as a thumbnail with an **×** button to remove it and a small **Alt**
   pill (with a check mark when filled, scaling with the font size) that opens an optional
   description field (up to 1000 characters, counter from 800 on) for people who cannot see the
-  photo.
+  photo, reserving extra top clearance whenever the wrapped floating label grows past Material's
+  `8 dp` notch allowance.
 - **Post** (with a public globe icon beside it that scales with the font size showing posts are
-  public) queues the rating (when set) and **one** `image` post attaching every photo (uploading
+  public; on narrow phones at large fonts, the place title drops full-width under it instead of
+  splitting a word) queues the rating (when set) and **one** `image` post attaching every photo (uploading
   every file before writing the post) or one `note` post when no photo is attached, atomically so a failure leaves nothing queued. While it
   is being saved to the outbox, **Post** stays off and the draft cannot be edited; the draft is
   cleared only once it is in the outbox (if building or saving to the phone fails, the composer

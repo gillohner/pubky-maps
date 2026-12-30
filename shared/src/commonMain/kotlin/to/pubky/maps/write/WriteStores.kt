@@ -146,6 +146,12 @@ interface WriteStore {
 
     /** Stores whether this signed-in account has private `route` posts on its homeserver. */
     fun setHasPrivateRoutes(has: Boolean) {}
+
+    /** Whether a 1-item check of the homeserver's private routes is still due (a delete left [hasPrivateRoutes] unsure). */
+    fun privateRoutesCheckDue(): Boolean = false
+
+    /** Stores whether that 1-item check is still due, so a restart with Experimental off still runs it. */
+    fun setPrivateRoutesCheckDue(due: Boolean) {}
 }
 
 /**
@@ -376,8 +382,16 @@ class SqlWriteStore(
         queries.putAccountFlag(FLAG_PRIVATE_ROUTES, if (has) 1L else 0L)
     }
 
+    override fun privateRoutesCheckDue(): Boolean =
+        queries.accountFlag(FLAG_PRIVATE_ROUTES_CHECK).executeAsOneOrNull()?.let { it != 0L } ?: false
+
+    override fun setPrivateRoutesCheckDue(due: Boolean) {
+        queries.putAccountFlag(FLAG_PRIVATE_ROUTES_CHECK, if (due) 1L else 0L)
+    }
+
     private companion object {
         const val FLAG_PRIVATE_ROUTES = "private_routes"
+        const val FLAG_PRIVATE_ROUTES_CHECK = "private_routes_check"
     }
 }
 

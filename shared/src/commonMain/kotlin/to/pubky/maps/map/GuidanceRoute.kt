@@ -290,9 +290,7 @@ internal fun rememberGuidance(
     )
     // The vibrations, voice or no voice: at a turn and on arrival, as the phone's vibration setting allows.
     // Held before guiding starts, so a first turn right at the start finds it there.
-    val vibrator = rememberGuidanceVibrator()
-    val currentVibrator by rememberUpdatedState(vibrator)
-    LaunchedEffect(directions) { vibrateGuidance(directions.directions, directions.guidanceCues) { currentVibrator } }
+    GuidanceVibrationEffect(directions)
     val positions = remember(directions) { directions.directions.mapNotNull { it?.position } }
     val followingState =
         rememberGuidanceFollowingState(
@@ -429,18 +427,7 @@ internal fun rememberGuidance(
     // Also while the user stands still (at a light or on a train): the arrival and transit progress tick with the clock.
     val now = rememberTransitArrivalNow(directions, guiding)
     if (open == null || !open.guiding) return null
-    // A trip by public transport goes by the timetable, also in a tunnel, and who has arrived needs no position.
-    val trouble =
-        if (isTransit || open.progress?.arrived == true) {
-            null
-        } else {
-            rememberPositionTrouble(
-                tunnelEstimated = open.tunnelEstimated,
-                waitingAtTunnelEnd = open.waitingAtTunnelEnd,
-                estimatingOutside = open.estimatingOutside,
-                signalQuietFor = open.signalQuietFor,
-            )
-        }
+    val trouble = rememberGuidancePositionTrouble(open)
     val settings = rememberSystemSettingsLauncher()
     val transitFound = open.status as? RouteStatus.TransitFound
     val arrival =
@@ -1265,4 +1252,15 @@ internal fun GuidanceEstimationTickEffect(
             }
         }
     }
+}
+
+/**
+ * Emits turn and arrival vibrations for [directions] while composed; kept in [GuidanceRoute] only
+ * so [LockedGuidancePage] never duplicates vibrations when both activities are alive.
+ */
+@Composable
+fun GuidanceVibrationEffect(directions: DirectionsController) {
+    val vibrator = rememberGuidanceVibrator()
+    val currentVibrator by rememberUpdatedState(vibrator)
+    LaunchedEffect(directions) { vibrateGuidance(directions.directions, directions.guidanceCues) { currentVibrator } }
 }

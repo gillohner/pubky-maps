@@ -318,6 +318,7 @@ private fun RegionsScaffold(
         topBar = {
             PageBar(
                 maxWidth = PageWidth,
+                stackOverflowingTitle = search?.open != true,
                 title = {
                     if (search != null && search.open) {
                         SearchField(search.query, search.onQueryChange, searchFocus)

@@ -31,6 +31,7 @@ class SettingsResetTest {
             .withStorage(DataKind.PhotoLocations, StorageChoice.Public)
             .withOpenIn(OpenInApp.Waze, false)
             .copy(
+                guidanceOnLockScreen = false,
                 mushroomPickingBans = false,
                 cameraRulesByCountry = false,
                 voiceGuidance = false,
@@ -97,6 +98,7 @@ class SettingsResetTest {
                 "Keep new regions on the SD card",
                 "Open in other apps",
                 "What is stored online: Bookmarks and Collections to Homeserver, private; Photo locations to Phone only",
+                "Show guidance on the lock screen",
                 "Mushroom picking bans",
                 "Camera rules by country",
                 "Voice guidance",
@@ -112,6 +114,7 @@ class SettingsResetTest {
     fun theDialogNamesOnlyWhatIsNotAtItsDefault() {
         assertEquals(emptyList(), settingsToReset(AppSettings()))
         assertEquals(listOf("Theme"), settingsToReset(AppSettings(theme = ThemeChoice.Light)))
+        assertEquals(listOf("Show guidance on the lock screen"), settingsToReset(AppSettings(guidanceOnLockScreen = false)))
         assertEquals(listOf("Distance"), settingsToReset(AppSettings(distance = DistanceChoice.Kilometres)))
         assertEquals(listOf("My vehicle"), settingsToReset(AppSettings(vehicle = VehicleProfile(avoidFerries = true))))
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings(streetPhotosLayer = true)))

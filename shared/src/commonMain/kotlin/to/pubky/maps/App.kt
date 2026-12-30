@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -23,9 +24,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import coil3.compose.setSingletonImageLoaderFactory
@@ -397,6 +400,7 @@ fun App(
     osmAccount: OsmAccountUi? = null,
     guidanceBackground: GuidanceBackground? = null,
     openMapFromNotification: Flow<Unit> = emptyFlow(),
+    onMapDestinationChange: (Boolean) -> Unit = {},
 ) {
     val loaded by settingsRepository.settings.collectAsStateWithLifecycle()
     // Place photos and profile pictures, with the app's User-Agent like every other request;
@@ -441,6 +445,7 @@ fun App(
                     osmAccount,
                     guidanceBackground,
                     openMapFromNotification,
+                    onMapDestinationChange = onMapDestinationChange,
                     update = update,
                     navController = navController,
                 )
@@ -537,10 +542,20 @@ fun AppNavigation(
     osmAccount: OsmAccountUi? = null,
     guidanceBackground: GuidanceBackground? = null,
     openMapFromNotification: Flow<Unit> = emptyFlow(),
+    onMapDestinationChange: (Boolean) -> Unit = {},
     update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } },
     navController: NavHostController = rememberNavController(),
     mapContent: (@Composable (AppMapScreenUi) -> Unit)? = null,
 ) {
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val onMapDestination = currentBackStackEntry?.destination?.hasRoute<MapDestination>() == true
+    var lastReportedOnMap by remember { mutableStateOf<Boolean?>(null) }
+    SideEffect {
+        if (lastReportedOnMap != onMapDestination) {
+            lastReportedOnMap = onMapDestination
+            onMapDestinationChange(onMapDestination)
+        }
+    }
     // Outlives SettingsDestination so an in-flight reset finishes its post-write update even if the user leaves.
     val appScope = rememberCoroutineScope()
     val popBack: () -> Boolean = {
@@ -1120,6 +1135,7 @@ fun AppNavigation(
                 onOpenMyVehicle = { navController.open(MyVehicleDestination) },
                 onOpenMushroomPickingBans = { navController.open(MushroomPickingBansDestination) },
                 onOpenCameraRules = { navController.open(CameraRulesDestination) },
+                onGuidanceOnLockScreenChange = { on -> update { it.copy(guidanceOnLockScreen = on) } },
                 onUpdateSettings = { transform, afterStored ->
                     val result = CompletableDeferred<Boolean>()
                     appScope.launch {
@@ -1155,7 +1171,7 @@ fun AppNavigation(
                                 if (account.ring.isInstalled()) account.ring.open(result.link)
                             }
 
-                            SignInAgain.NotRevoked -> {
+                            SignInAgain.SignedOutOnly -> {
                                 navController.open(AccountDestination)
                             }
 
