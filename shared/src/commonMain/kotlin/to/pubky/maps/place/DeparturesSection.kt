@@ -11,10 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -35,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.config.ServerDefaults
@@ -45,6 +45,7 @@ import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.successColor
 import kotlin.time.Instant
 
@@ -96,19 +97,20 @@ internal fun DeparturesSection(
         val badgeStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
         val density = LocalDensity.current
         val badgeWidth =
-            (
-                with(density) {
-                    departures.maxOfOrNull { departure ->
+            with(density) {
+                val badgeIconDp = BadgeIconSize.toDp()
+                val maxBadgeWidth = MaxBadgeWidth + (badgeIconDp - BaseBadgeIconSize).coerceAtLeast(0.dp)
+                departures
+                    .maxOfOrNull { departure ->
                         val textWidth =
                             measurer
                                 .measure(departure.line, badgeStyle, maxLines = 1)
                                 .size.width
                                 .toDp()
-                        val iconWidth = if (departureVehicleIcon(departure.mode) != null) BadgeIconSize + BadgeIconGap else 0.dp
+                        val iconWidth = if (departureVehicleIcon(departure.mode) != null) badgeIconDp + BadgeIconGap else 0.dp
                         textWidth + iconWidth + BadgePadding * 2
-                    } ?: 0.dp
-                }
-            ).coerceIn(MinBadgeWidth, MaxBadgeWidth)
+                    }?.coerceIn(MinBadgeWidth, maxBadgeWidth) ?: MinBadgeWidth
+            }
         val activeNotice = rowNotice?.takeIf { it.stop.samePlace(state.stop) }
         departures.forEach { departure ->
             val notice = activeNotice?.takeIf { it.key == DepartureTapKey.of(departure) }
@@ -186,11 +188,12 @@ private fun DepartureRow(
                 horizontalArrangement = Arrangement.spacedBy(BadgeIconGap, Alignment.CenterHorizontally),
             ) {
                 if (vehicleIcon != null) {
-                    Icon(
-                        imageVector = vehicleIcon,
+                    TextIcon(
+                        icon = vehicleIcon,
                         contentDescription = null,
+                        size = BadgeIconSize,
+                        modifier = Modifier.testTag("departures-badge-icon"),
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(BadgeIconSize),
                     )
                 }
                 Text(
@@ -359,7 +362,8 @@ internal fun clockTime(
 internal val TIMETABLE_ZONE: TimeZone = TimeZone.of("Europe/Zurich")
 
 private val BadgePadding = 6.dp
-private val BadgeIconSize = 14.dp
+private val BaseBadgeIconSize = 14.dp
+private val BadgeIconSize = 14.sp
 private val BadgeIconGap = 4.dp
 
 /** A short line's badge ("S2") as wide as a thumb's tap, so a list of them reads as one column. */

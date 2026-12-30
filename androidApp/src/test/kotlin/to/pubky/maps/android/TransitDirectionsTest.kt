@@ -14,6 +14,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -2187,6 +2188,132 @@ class TransitDirectionsTest {
 
         assertAlignedToRtlRightStart("Walk 5 min (350 m) to Luzern")
         assertAlignedToRtlRightStart("5 min change · 3 min walk (190 m)")
+    }
+
+    @Test
+    fun inlineIconsScaleWithFontSizeAcrossTripListAndTripPage() {
+        val base = samplePlan()
+        val t1 = base.itineraries.first()
+        val walk1 = t1.legs[0]
+        val ir70WithStop =
+            t1.legs[1].copy(
+                intermediateStops =
+                    listOf(
+                        TransitStopPoint(
+                            "Zug",
+                            GeoPoint(47.1744, 8.5155),
+                            time = Instant.parse("2026-12-25T20:25:00Z"),
+                            timeZoneId = "Europe/Zurich",
+                        ),
+                    ),
+            )
+        val walk2 =
+            walk1.copy(
+                from = TransitStopPoint("Zürich HB", zurich, timeZoneId = "Europe/Zurich"),
+                to = TransitStopPoint("Zürich, Bahnhofquai/HB", zurich, timeZoneId = "Europe/Zurich"),
+                durationSeconds = 180,
+                distanceMeters = 190.0,
+            )
+        val tram4 =
+            t1.legs[1].copy(
+                mode = TransitLegMode.Tram,
+                routeShortName = "Tram 4",
+                from =
+                    TransitStopPoint(
+                        "Zürich, Bahnhofquai/HB",
+                        zurich,
+                        track = "Bahnhofquai",
+                        time = Instant.parse("2026-12-25T20:56:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                to =
+                    TransitStopPoint(
+                        "Kunsthaus",
+                        RouteFixtures.kunsthaus,
+                        time = Instant.parse("2026-12-25T21:03:00Z"),
+                        timeZoneId = "Europe/Zurich",
+                    ),
+                durationSeconds = 420,
+            )
+        val tightWalk =
+            walk1.copy(
+                from = TransitStopPoint("Zürich HB", zurich, timeZoneId = "Europe/Zurich"),
+                to = TransitStopPoint("Zürich, Central", zurich, timeZoneId = "Europe/Zurich"),
+                durationSeconds = 240,
+                distanceMeters = 330.0,
+            )
+        val tightTram =
+            tram4.copy(
+                from = tram4.from.copy(time = Instant.parse("2026-12-25T20:55:00Z")),
+                routeShortName = "Tram 7",
+            )
+        val directBus =
+            tram4.copy(
+                mode = TransitLegMode.Bus,
+                routeShortName = "Bus 31",
+                from = tram4.from.copy(time = Instant.parse("2026-12-25T20:51:00Z")),
+            )
+        val trip1 = t1.copy(legs = listOf(walk1, ir70WithStop, walk2, tram4, directBus))
+        val trip2 =
+            t1.copy(
+                id = "trip-tight",
+                legs = listOf(ir70WithStop, tightWalk, tightTram),
+                occupancy = TransitOccupancy(firstClass = 2, secondClass = 2),
+            )
+        val plan = TransitPlan(listOf(trip1, trip2), server = "https://api.transitous.org")
+
+        var fontScale by mutableStateOf(2f)
+        var tripPageOpen by mutableStateOf(false)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = fontScale)) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(status = RouteStatus.TransitFound(plan, tripPageOpen = tripPageOpen)),
+                        stop = SheetStop.Full,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        fun assertIconSize(
+            tag: String,
+            expectedDp: Float,
+        ) {
+            val node = compose.onAllNodesWithTag(tag, useUnmergedTree = true)[0]
+            node.performScrollTo()
+            val bounds = node.getUnclippedBoundsInRoot()
+            assertEquals("Width for $tag at fontScale=$fontScale", expectedDp, (bounds.right - bounds.left).value, 0.5f)
+            assertEquals("Height for $tag at fontScale=$fontScale", expectedDp, (bounds.bottom - bounds.top).value, 0.5f)
+        }
+
+        // Trip list at 200 % font: 14 sp badges/warning scale to 26 dp, 16 sp chevron & occupancy scale to 28 dp.
+        assertIconSize("transit-line-badge-icon", 26f)
+        assertIconSize("transit-walk-badge-icon", 26f)
+        assertIconSize("transit-leg-chevron", 28f)
+        assertIconSize("transit-tight-change-icon", 26f)
+        assertIconSize("transit-card-occupancy", 28f)
+
+        // Trip page at 200 % font: timeline walk, transfer, leg occupancy, and "1 stop" chevron scale to 28 dp.
+        tripPageOpen = true
+        compose.waitForIdle()
+
+        assertIconSize("transit-timeline-walk-icon", 28f)
+        assertIconSize("transit-timeline-transfer-icon", 28f)
+        assertIconSize("transit-stops-toggle-icon", 28f)
+        val legOcc =
+            compose
+                .onNodeWithContentDescription("Occupancy: 1st class low, 2nd class medium", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        assertEquals(28f, (legOcc.right - legOcc.left).value, 0.5f)
+
+        // At normal font (100 %), inline icons keep their 14 dp / 16 dp baseline sizes.
+        fontScale = 1f
+        compose.waitForIdle()
+        assertIconSize("transit-line-badge-icon", 14f)
+        assertIconSize("transit-timeline-walk-icon", 16f)
+        assertIconSize("transit-stops-toggle-icon", 16f)
     }
 
     private fun assertAlignedToRtlRightStart(text: String) {

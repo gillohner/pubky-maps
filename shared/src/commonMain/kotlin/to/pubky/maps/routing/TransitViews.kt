@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDateTime
@@ -98,6 +99,7 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.isAppDark
@@ -165,11 +167,12 @@ private fun TransitOccupancyIcon(
     contentDescription: String? = occupancySpokenText(occupancy),
 ) {
     val high = occupancy.firstClass == 3 || occupancy.secondClass == 3
-    Icon(
+    TextIcon(
         AppIcons.Group,
         contentDescription = contentDescription,
+        size = 16.sp,
+        modifier = modifier,
         tint = if (high) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.size(16.dp),
     )
 }
 
@@ -678,10 +681,11 @@ private fun TransitTripCardContent(
             itinerary.legs.forEachIndexed { idx, leg ->
                 if (leg.isTransit) {
                     if (idx > 0 && itinerary.legs[idx - 1].isTransit) {
-                        Icon(
+                        TextIcon(
                             AppIcons.ChevronRight,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp).align(Alignment.CenterVertically),
+                            size = 16.sp,
+                            modifier = Modifier.align(Alignment.CenterVertically).testTag("transit-leg-chevron"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -737,11 +741,12 @@ private fun TransitTripCardContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Space.xs),
                     ) {
-                        Icon(
+                        TextIcon(
                             AppIcons.Warning,
                             contentDescription = null,
+                            size = 14.sp,
+                            modifier = Modifier.testTag("transit-tight-change-icon"),
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(14.dp),
                         )
                         Text(
                             "Tight change",
@@ -862,11 +867,12 @@ internal fun TransitLineColorBadge(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
-        Icon(
+        TextIcon(
             mode.icon,
             contentDescription = null,
+            size = 14.sp,
+            modifier = Modifier.testTag("transit-line-badge-icon"),
             tint = fg,
-            modifier = Modifier.size(14.dp),
         )
         if (label.isNotEmpty()) {
             Text(
@@ -894,11 +900,12 @@ private fun TransitWalkBadge(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Icon(
+        TextIcon(
             AppIcons.Walk,
             contentDescription = null,
+            size = 14.sp,
+            modifier = Modifier.testTag("transit-walk-badge-icon"),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(14.dp),
         )
         Text(
             "$mins min",
@@ -1463,11 +1470,12 @@ private fun TransitTimelineWalkRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
-            Icon(
+            TextIcon(
                 AppIcons.Walk,
                 contentDescription = null,
+                size = 16.sp,
+                modifier = Modifier.testTag("transit-timeline-walk-icon"),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
             )
             Text(
                 label,
@@ -1583,11 +1591,12 @@ private fun TransitTimelineTransferRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.sm),
             ) {
-                Icon(
+                TextIcon(
                     icon,
                     contentDescription = null,
+                    size = 16.sp,
+                    modifier = Modifier.testTag("transit-timeline-transfer-icon"),
                     tint = contentColor,
-                    modifier = Modifier.size(16.dp),
                 )
                 Text(
                     text,
@@ -1767,11 +1776,12 @@ private fun TransitLegTimeline(
                                     maxLines = 1,
                                     softWrap = false,
                                 )
-                                Icon(
+                                TextIcon(
                                     if (stopsExpanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
                                     contentDescription = null,
+                                    size = 16.sp,
+                                    modifier = Modifier.testTag("transit-stops-toggle-icon"),
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }

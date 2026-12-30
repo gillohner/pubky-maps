@@ -3,28 +3,39 @@ package to.pubky.maps.android
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.Departure
@@ -435,5 +446,76 @@ class DeparturesSectionTest {
         shownPage = PlacePageState(damRef, card = combinedCard, loading = emptySet())
         compose.waitForIdle()
         compose.onNodeWithText("Tram and bus stop").assertExists()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun departureBadgeIconScalesWithFontSizeWithoutEllipsizingShortLines() {
+        val railBoard =
+            StopBoard(
+                "Zürich HB",
+                listOf(
+                    Departure("S2", "Ziegelbrücke", now + 60, platform = "32", mode = TransitLegMode.Rail),
+                    Departure("IR 36", "Zürich Flughafen", now + 420, platform = "33", mode = TransitLegMode.Rail),
+                    Departure("RE9 (4842)", "Angermünde, Bahnhof", now + 480, platform = "7", mode = TransitLegMode.Rail),
+                ),
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                departures = DeparturesState(TransitStop("Zürich HB", point), railBoard, loading = false),
+            )
+        var fontScale by mutableStateOf(2f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = fontScale)) {
+                PubkyMapsTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        PlaceSections(page, context, actions)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val iconBounds2x = compose.onAllNodesWithTag("departures-badge-icon", useUnmergedTree = true)[1].getUnclippedBoundsInRoot()
+        assertEquals(26f, (iconBounds2x.right - iconBounds2x.left).value, 0.5f)
+        assertEquals(26f, (iconBounds2x.bottom - iconBounds2x.top).value, 0.5f)
+
+        val labelNode = compose.onNodeWithText("IR 36", useUnmergedTree = true)
+        val labelBounds = labelNode.getUnclippedBoundsInRoot()
+        assertTrue("IR 36 must start after the scaled icon", labelBounds.left - iconBounds2x.right >= 4.dp)
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        labelNode
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(layouts)
+        assertTrue(layouts.isNotEmpty())
+        assertEquals(1, layouts.first().lineCount)
+        assertFalse(layouts.first().isLineEllipsized(0))
+
+        val longLineNode = compose.onNodeWithText("RE9 (4842)", useUnmergedTree = true)
+        val longLayouts = mutableListOf<TextLayoutResult>()
+        longLineNode
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(longLayouts)
+        assertTrue(longLayouts.isNotEmpty())
+        val longLayout = longLayouts.first()
+        assertFalse("RE9 (4842) must fit within two lines without ellipsis", longLayout.isLineEllipsized(longLayout.lineCount - 1))
+
+        // At 100 % font, the badge icon keeps its 14 dp baseline size.
+        fontScale = 1f
+        compose.waitForIdle()
+        val iconBounds1x = compose.onAllNodesWithTag("departures-badge-icon", useUnmergedTree = true)[1].getUnclippedBoundsInRoot()
+        assertEquals(14f, (iconBounds1x.right - iconBounds1x.left).value, 0.5f)
     }
 }
