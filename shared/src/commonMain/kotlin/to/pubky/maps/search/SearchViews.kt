@@ -56,10 +56,12 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
@@ -379,6 +381,7 @@ fun SearchList(
                         modifier = Modifier.rowMotion(this),
                         onClick = zoomIn,
                         onClickLabel = if (zoomIn != null) ZOOM_IN_FOR_MARKS else null,
+                        live = state.mode == SearchMode.Results,
                     )
                 }
             }
@@ -1074,6 +1077,8 @@ private fun townNotFound(state: SearchState): String? {
  * The line on what is missing. [offline], its cloud stands where a row's icon does and its text
  * where a row's text does; without an icon the line starts at the list's edge, as a title does.
  * When [onClick] is given, the line itself is a full-touch-target button in the primary colour.
+ * [live] marks the line as a polite live region on the results so TalkBack reads updates
+ * such as zooming in past the marks threshold without interrupting typing.
  */
 @Composable
 private fun StatusLine(
@@ -1082,6 +1087,7 @@ private fun StatusLine(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
+    live: Boolean = false,
 ) {
     Row(
         modifier =
@@ -1092,6 +1098,12 @@ private fun StatusLine(
                         Modifier
                             .heightIn(min = TouchTarget)
                             .clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                ).then(
+                    if (live) {
+                        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
                     } else {
                         Modifier
                     },
