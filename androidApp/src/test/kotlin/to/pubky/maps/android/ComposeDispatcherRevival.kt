@@ -35,25 +35,34 @@ class ComposeDispatcherRevival : TestEnvironmentLifecyclePlugin {
 
     companion object {
         /**
-         * Clears the main-thread dispatcher's two "posted" flags, if a test made the dispatcher. Safe while a
-         * post of this test is still waiting: the next dispatch posts a second time, so the dispatcher runs
-         * once more from the looper and once more in the same vsync. That second frame callback runs the
-         * frame work asked for during the first again, at the same frame time, which moves no animation.
-         * Returns whether the dispatcher was made, so a composition can `remember` the call.
+         * Clears the main-thread dispatcher's two "posted" flags, if a test made the dispatcher. A
+         * waiting frame callback does not post itself again from here: it needs a later dispatch (a
+         * coroutine or frame request) to schedule the dispatcher again. Safe while a real post of this
+         * test is still waiting: that later dispatch posts a second time, so the dispatcher runs once
+         * more from the looper and once more in the same vsync, where the second frame callback runs
+         * the frame work asked for during the first again at the same frame time, which moves no
+         * animation. Returns whether the dispatcher was made, so a composition can `remember` the call.
          */
         fun revive(): Boolean = setPosted(false)
 
         /**
          * Sets both "posted" flags to [posted]; `true` is what a reset that threw the posts away leaves (for
-         * tests). Returns false, and does nothing, when no test made the dispatcher yet.
+         * tests). Returns false, and does nothing, when [posted] is false and no test made the dispatcher
+         * yet; fails when [posted] is true without one.
          */
-        internal fun setPosted(posted: Boolean): Boolean {
+        internal fun setPosted(
+            posted: Boolean,
+            mainDelegate: Lazy<*> = field("Main\$delegate").get(null) as Lazy<*>,
+        ): Boolean {
             // Before any test made it, nothing can be waiting.
-            val made = field("Main\$delegate").get(null) as Lazy<*>
-            if (!made.isInitialized()) return false
-            val dispatcher = (made.value as CoroutineContext)[ContinuationInterceptor] as AndroidUiDispatcher
+            if (!mainDelegate.isInitialized()) {
+                check(!posted) { "Compose main dispatcher was never made" }
+                return false
+            }
+            val dispatcher = (mainDelegate.value as CoroutineContext)[ContinuationInterceptor] as AndroidUiDispatcher
+            val lock = checkNotNull(field("lock").get(dispatcher))
             // Other threads dispatch under this lock too.
-            synchronized(field("lock").get(dispatcher)) {
+            synchronized(lock) {
                 field("scheduledTrampolineDispatch").setBoolean(dispatcher, posted)
                 field("scheduledFrameDispatch").setBoolean(dispatcher, posted)
             }
