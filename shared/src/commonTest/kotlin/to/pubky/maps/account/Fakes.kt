@@ -228,6 +228,9 @@ class MemorySecretStore : SecretStore {
     /** Thrown by [write], as by a broken Keystore. */
     var writeFailure: Exception? = null
 
+    /** Thrown by [mark], as by a disk failure when no Keystore is needed. */
+    var markFailure: Exception? = null
+
     /** Thrown by [read], as by a Keystore that does not answer. */
     var readFailure: Exception? = null
 
@@ -254,6 +257,13 @@ class MemorySecretStore : SecretStore {
         writeFailure?.takeIf { fails(name) }?.let { throw it }
         values[name] = value
     }
+
+    override suspend fun mark(name: String) {
+        markFailure?.takeIf { fails(name) }?.let { throw it }
+        values[name] = ""
+    }
+
+    override suspend fun has(name: String): Boolean = name in values
 
     override suspend fun delete(name: String) {
         beforeDelete(name)

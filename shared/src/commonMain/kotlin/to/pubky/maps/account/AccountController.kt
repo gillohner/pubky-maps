@@ -1081,7 +1081,7 @@ class AccountController(
     }
 
     /** Writes the sign-out's mark (see [SecretStore.SIGNED_OUT]); false when the storage refused it. */
-    private suspend fun markSignedOut(): Boolean = attempt { secrets.write(SecretStore.SIGNED_OUT, "") } == null
+    private suspend fun markSignedOut(): Boolean = attempt { secrets.mark(SecretStore.SIGNED_OUT) } == null
 
     /**
      * Deletes the account from this phone, each step also after one failed: as [secretsGone], then the

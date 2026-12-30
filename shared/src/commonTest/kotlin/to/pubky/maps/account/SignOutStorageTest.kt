@@ -500,4 +500,40 @@ class SignOutStorageTest {
         assertNull(core.installed, "in-flight restore did not leave the old session installed")
         assertEquals(AccountState.SigningIn(link = link), account.state.value)
     }
+
+    @Test
+    fun aSignOutWithBrokenWritesAndUndeletableSessionStillLeavesTheMark() =
+        runTest {
+            val account = signedIn()
+            secrets.writeFailure = IllegalStateException("keystore down")
+            secrets.readFailure = IllegalStateException("keystore down")
+            secrets.deleteFailure = Exception("storage refuses")
+            secrets.failOnly = setOf(SecretStore.SESSION, SecretStore.SIGNED_OUT)
+
+            account.signOut()
+            runCurrent()
+
+            assertTrue(SecretStore.SIGNED_OUT in secrets.values, "the mark does not need SecretStore.write")
+            assertTrue(notice(account).contains("tries again at the next start"), notice(account))
+            assertFalse(notice(account).contains("sign out again"), notice(account))
+
+            val again = restarted()
+            assertEquals(emptyList(), core.restored, "the signed-out session is not restored")
+            assertTrue(notice(again).contains("tries again at the next start"), notice(again))
+        }
+
+    @Test
+    fun aSignOutWhoseMarkAndSessionDeleteBothFailWarnsTheUser() =
+        runTest {
+            val account = signedIn()
+            secrets.markFailure = Exception("disk full")
+            secrets.deleteFailure = Exception("storage refuses")
+            secrets.failOnly = setOf(SecretStore.SESSION, SecretStore.SIGNED_OUT)
+
+            account.signOut()
+            runCurrent()
+
+            assertFalse(SecretStore.SIGNED_OUT in secrets.values)
+            assertTrue(notice(account).contains("If the app signs you in at its next start, sign out again."), notice(account))
+        }
 }

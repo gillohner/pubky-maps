@@ -64,8 +64,9 @@ For the core's API, its build scripts and its advisory check, see
 2. Ring sends the user back with `pubkymaps://auth/…`; Passport sends nobody back (its link has no
    return links), and both approvals arrive through the sign-in relay.
 3. A running sign-in and the session are stored encrypted with an Android Keystore key, never in a
-   backup (`SecretStore`). A sign-out first writes the empty `signed-out` secret and deletes it only
-   once both are gone; a start that finds it deletes them and reads nothing else.
+   backup (`SecretStore`). A sign-out first writes an empty `signed-out` mark file (without needing
+   the Keystore) and deletes it only once both are gone; a start that finds it deletes them and
+   reads nothing else.
 4. When the homeserver cannot be reached, the app stays signed in, shows the cached data and says so
    in the map's notice under the search bar.
 
