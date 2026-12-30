@@ -584,20 +584,23 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   ~1 km.
 - Tapping a 0.01° grid badge opens **Foraging forecast** for that ~1 km cell (`Open ~1 km grid cell`
   opens its public `geo:` place page where community Tags and Posts collect). The 0.1° cell sheet
-  lists loaded grid finds (with **Try again** if Pubky places could not be reached) and offers
-  **Share a find (~1 km grid)**; the forest sheet offers **Share find (~1 km)** beside **View
-  place**. Both share actions open a map picker showing the 0.01° square under the map's centre
-  (starting at your location when known and inside the cell), evaluate local picking rules for the
-  picked square, and disable **Share here** when Settings → Local rules → **Mushroom picking bans**
-  is on and picking is closed. With **Mushroom picking bans** off, the picker keeps the rule and
-  shows "Sharing is on although picking is banned today" (or "at night") with a **Change** link to
-  that page.
+  lists loaded grid finds (with **Try again** if Pubky places could not be reached, stacking
+  cleanly below on narrow or large-font screens) and offers **Share a find (~1 km grid)**; the
+  forest sheet offers **Share find (~1 km)** beside **View place**. Both share actions open a map
+  picker showing the 0.01° square under the map's centre (starting at your location when known and
+  inside the cell), evaluate local picking rules for the picked square, wrap **Cancel** and
+  **Share here** when needed at large font sizes, and disable **Share here** when Settings →
+  Local rules → **Mushroom picking bans** is on and picking is closed. With **Mushroom picking
+  bans** off, the picker keeps the rule and shows "Sharing is on although picking is banned today"
+  (or "at night") with a **Change** link to that page.
 - **Map data** and the forecast sheet credit Open-Meteo (CC BY 4.0) while shown, and credit
   OpenStreetMap while forest leaf types are shown.
 - Tapping a 0.1° cell's centre badge opens **Foraging forecast**, showing the 14-day rain and 7-day
   temperature summary, any forest leaf types loaded in that cell (`"Forests loaded here: …"`, counted
   once per element), in-season species with their habitat and scores (matching species listed first
-  when forest data is loaded), verified local picking rules for the region at the cell's centre
+  when forest data is loaded, stacking each score cleanly under full-width species and habitat lines
+  when a line wraps at large font sizes), verified local picking rules for the region at the cell's
+  centre
   (noting that another canton or country can start inside the ~11 km cell; closed days, night
   restrictions, daily limits, protected areas and, in Switzerland, VAPKO inspection advice), and
   **"Forecast, not a guarantee. Never eat any wild mushroom unless you are certain of its identity."**
