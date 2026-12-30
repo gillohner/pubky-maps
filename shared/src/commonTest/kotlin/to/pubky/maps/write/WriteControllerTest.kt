@@ -63,6 +63,8 @@ import kotlin.time.Duration.Companion.seconds
 
 private const val ME = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
 private const val OSM = "https://www.openstreetmap.org/node/270803095"
+private const val UNREAD_OUTBOX =
+    "Pubky Maps could not read your changes on this phone (IllegalStateException). It tries again soon; until then nothing is sent."
 private const val GOOGLE = "https://maps.app.goo.gl/x1"
 private val SCHOBER = GeoPoint(47.37159, 8.54531)
 private const val SCHOBER_SUMMARY = "Café · Napfgasse 4, 8001 Zürich"
@@ -340,10 +342,134 @@ class WriteControllerTest {
             signedIn()
             runCurrent()
 
-            assertEquals(listOf("Pubky Maps could not store your change on this phone (IllegalStateException)."), messages)
+            assertEquals(listOf(UNREAD_OUTBOX), messages, "a read that failed is not a change that was lost")
             assertEquals(ME, writer.privateRoutesAccount.value, "a Keep tap waits for this account, not for one that never comes")
             assertFalse(writer.accountSignedOut.value)
             assertNull(writer.waiting.value, "the account is known, while its unread outbox stays unknown")
+        }
+
+    @Test
+    fun anOutboxThatCouldNotBeReadIsReadAgainAndSentBeforeWritesMadeMeanwhile() =
+        runTest {
+            var reads = 0
+            var failReads = 2
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        reads++
+                        if (failReads > 0) {
+                            failReads--
+                            error("disk I/O error")
+                        }
+                        return super.queue()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn()
+            val writer = controller(writeStore = flaky)
+            assertEquals(1, reads)
+            assertEquals(listOf(UNREAD_OUTBOX), messages)
+
+            writer.tag(target, "coffee")
+            runCurrent()
+            assertEquals(emptyList(), sent, "nothing goes out before the older writes on disk")
+            assertEquals(true, writer.waiting.value, "the new tag waits")
+
+            advanceTimeBy(15.seconds)
+            runCurrent()
+            assertEquals(2, reads, "read again after a wait")
+            assertEquals(emptyList(), sent)
+
+            advanceTimeBy(29.seconds)
+            runCurrent()
+            assertEquals(2, reads, "the next wait is longer")
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            assertEquals(3, reads)
+            assertEquals(listOf("tag($OSM, cake)", "tag($OSM, coffee)"), sent, "in the order they were made")
+            assertEquals(emptyList(), flaky.outbox)
+            assertEquals(false, writer.waiting.value)
+            assertEquals(1, messages.count { it == UNREAD_OUTBOX }, "told once: $messages")
+
+            advanceTimeBy(10.minutes)
+            runCurrent()
+            assertEquals(3, reads, "no read after one that worked")
+        }
+
+    @Test
+    fun collectionsThatCouldNotBeReadHoldBackTheOutboxUntilTheyAre() =
+        runTest {
+            var failLists = true
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun lists(): List<OwnList> {
+                        if (failLists) {
+                            failLists = false
+                            error("disk I/O error")
+                        }
+                        return super.lists()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn()
+            val writer = controller(writeStore = flaky)
+            writer.tag(target, "coffee")
+            runCurrent()
+            assertEquals(emptyList(), sent, "the outbox was read, the rest of the account not yet")
+            assertEquals(listOf(UNREAD_OUTBOX), messages.take(1))
+
+            advanceTimeBy(15.seconds)
+            runCurrent()
+            assertEquals(listOf("tag($OSM, cake)", "tag($OSM, coffee)"), sent)
+        }
+
+    @Test
+    fun aReadDueForAnAccountThatSignedOutIsDropped() =
+        runTest {
+            var reads = 0
+            val unreadable =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        reads++
+                        error("disk I/O error")
+                    }
+                }
+            signedIn()
+            val writer = controller(writeStore = unreadable)
+            assertEquals(1, reads)
+
+            account.value = AccountState.SignedOut()
+            runCurrent()
+            advanceTimeBy(10.minutes)
+            runCurrent()
+            assertEquals(1, reads, "nothing of the signed-out account is read again")
+            assertEquals(false, writer.waiting.value)
+        }
+
+    @Test
+    fun theAppComingToTheFrontReadsAnUnreadOutboxAtOnce() =
+        runTest {
+            var failReads = true
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        check(!failReads) { "disk I/O error" }
+                        return super.queue()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn()
+            val writer = controller(writeStore = flaky)
+            writer.flush()
+            runCurrent()
+            assertEquals(emptyList(), sent)
+            assertEquals(listOf(UNREAD_OUTBOX), messages, "a failed read again is not told again")
+
+            failReads = false
+            writer.flush()
+            runCurrent()
+            assertEquals(listOf("tag($OSM, cake)"), sent)
+            assertEquals(false, writer.waiting.value)
         }
 
     @Test

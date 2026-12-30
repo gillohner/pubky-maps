@@ -144,7 +144,7 @@ class WriteController(
      * answers the earlier list gave are asked again ([pinakesChanged]).
      */
     private val pinakesServers: Flow<List<String>> = emptyFlow(),
-    /** Waits between attempts while offline; the last one repeats. */
+    /** Waits between attempts while offline, and between reads of an account's data the disk failed; the last one repeats. */
     private val retryDelays: List<Duration> = listOf(15.seconds, 30.seconds, 60.seconds, 120.seconds, 300.seconds),
     /** Keeps phone-only collection covers and cached homeserver collection covers on this phone. */
     private val covers: CollectionCoverStore = NoCollectionCoverStore,
@@ -226,6 +226,19 @@ class WriteController(
 
     /** Whether the signed-in [viewer]'s outbox was read from [store] without error. */
     private var outboxRead = false
+
+    /**
+     * Whether all of the signed-in [viewer]'s data on the phone (outbox, lists, posts, names) was read:
+     * until then nothing is sent, so a write made meanwhile never goes out before older ones still on disk.
+     */
+    private var accountRead = false
+
+    /** Reads the account's data again after the disk failed ([readAccount]); [accountReadRetries] spaces the attempts. */
+    private var accountReadJob: Job? = null
+    private var accountReadRetries = 0
+
+    /** Counts scheduled reads: only the latest one runs, so a read that was due as [flush] read at once is dropped. */
+    private var accountReadAttempt = 0
 
     private val actions = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -1794,6 +1807,14 @@ class WriteController(
             retryJob?.cancel()
             retryJob = null
             coverDeletesTriedThisPass = emptySet()
+            // The app came to the front: an account whose data could not be read is read again now.
+            val user = viewer
+            if (user != null && !accountRead) {
+                accountReadJob?.cancel()
+                accountReadJob = null
+                accountReadAttempt++
+                if (readAccount(user)) accountLoaded() else return@enqueue
+            }
             send()
         }
 
@@ -1920,6 +1941,11 @@ class WriteController(
                 accountKnown = state != AccountState.Loading
             }
         }
+        accountLoaded()
+    }
+
+    /** Once the account's data is read and it is online: what waits goes out and its data is fetched. */
+    private suspend fun accountLoaded() {
         publish()
         if (canSend()) {
             send()
@@ -1982,6 +2008,11 @@ class WriteController(
             toldOffline = false
             viewer = user
             outboxRead = false
+            accountRead = false
+            accountReadJob?.cancel()
+            accountReadJob = null
+            accountReadRetries = 0
+            accountReadAttempt++
             // The earlier account's data goes before the disk is read, so a read that fails sends,
             // shows and edits nothing of it under the new account.
             queue = emptyList()
@@ -1996,39 +2027,7 @@ class WriteController(
                     ioOrNull { privateRouteCache?.clear() }
                     ioOrNull { store.setHasPrivateRoutes(false) }
                 }
-                val loaded = io { store.queue() }
-                val retired = loaded.filter { it.op is WriteOp.RetiredTypedPost }
-                if (retired.isNotEmpty()) {
-                    retired.forEach { io { store.remove(it.seq) } }
-                    retired.forEach { item ->
-                        val op = item.op as WriteOp.RetiredTypedPost
-                        tell(op.reason)
-                    }
-                }
-                queue = loaded.filterNot { it.op is WriteOp.RetiredTypedPost }
-                outboxRead = true
-                lists = io { store.lists() }
-                cachedPosts = io { store.posts() }
-                ratings = io { store.ratings() }
-                hasStoredPrivateRoutes = ioOrNull { store.hasPrivateRoutes() } == true
-                if (privateRoutesEnabled()) loadCachedPrivateRoutes(user) else cachedPrivateRoutes = emptyList()
-                labels = io { store.labels() }
-                points = io { store.points() }
-                summaries = io { store.summaries() }
-                val time = now()
-                cardsAsked =
-                    ioOrNull { store.namelessPlaces(since = time - NAMELESS_KEPT_FOR.inWholeMilliseconds, until = time) }.orEmpty()
-                // The answers Pinakes gave in this process apply at once; the next scan asks about the rest.
-                checkListPages(ask = false)
-                // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
-                // A cleanup that fails loses no change and is tried again at the next sign-in or start.
-                val keepFiles = queuedPhotoFiles(queue)
-                ioOrNull { files.deleteAllBut(keepFiles) }
-                val persistedDeletes = ioOrNull { store.pendingCoverDeletes() }.orEmpty()
-                val validDeletes = persistedDeletes.filter { isOwnCoverFileUri(it, user) }.toSet()
-                (persistedDeletes - validDeletes).forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
-                pendingCoverDeletes = validDeletes
-                syncAccountCovers(prune = false)
+                readAccount(user)
             } else {
                 extraTypedPlaces = emptyList()
             }
@@ -2045,9 +2044,84 @@ class WriteController(
         }
     }
 
+    /**
+     * Reads [user]'s data on the phone: their outbox, lists, posts and names. True when all of it was read;
+     * when the disk fails, false, told once, and read again later ([readAccountLater]), the writes waiting
+     * on disk until then.
+     */
+    private suspend fun readAccount(user: String): Boolean {
+        try {
+            val loaded = io { store.queue() }
+            val retired = loaded.filter { it.op is WriteOp.RetiredTypedPost }
+            // Each told as it leaves the outbox, so a read that fails halfway and is tried again tells each once.
+            retired.forEach { item ->
+                io { store.remove(item.seq) }
+                tell((item.op as WriteOp.RetiredTypedPost).reason)
+            }
+            queue = loaded.filterNot { it.op is WriteOp.RetiredTypedPost }
+            outboxRead = true
+            lists = io { store.lists() }
+            cachedPosts = io { store.posts() }
+            ratings = io { store.ratings() }
+            hasStoredPrivateRoutes = ioOrNull { store.hasPrivateRoutes() } == true
+            if (privateRoutesEnabled()) loadCachedPrivateRoutes(user) else cachedPrivateRoutes = emptyList()
+            labels = io { store.labels() }
+            points = io { store.points() }
+            summaries = io { store.summaries() }
+            val time = now()
+            cardsAsked =
+                ioOrNull { store.namelessPlaces(since = time - NAMELESS_KEPT_FOR.inWholeMilliseconds, until = time) }.orEmpty()
+            // The answers Pinakes gave in this process apply at once; the next scan asks about the rest.
+            checkListPages(ask = false)
+            // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
+            // A cleanup that fails loses no change and is tried again at the next sign-in or start.
+            val keepFiles = queuedPhotoFiles(queue)
+            ioOrNull { files.deleteAllBut(keepFiles) }
+            val persistedDeletes = ioOrNull { store.pendingCoverDeletes() }.orEmpty()
+            val validDeletes = persistedDeletes.filter { isOwnCoverFileUri(it, user) }.toSet()
+            (persistedDeletes - validDeletes).forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
+            pendingCoverDeletes = validDeletes
+            syncAccountCovers(prune = false)
+            accountRead = true
+            accountReadRetries = 0
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (
+            // Any disk failure (SQLiteException, IOException...): nothing of the account was lost, only not read yet.
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+            if (accountReadRetries == 0) {
+                tell(
+                    "Pubky Maps could not read your changes on this phone (${e::class.simpleName}). " +
+                        "It tries again soon; until then nothing is sent.",
+                )
+            }
+            readAccountLater(user)
+            return false
+        }
+    }
+
+    /** Reads [user]'s data again after a wait that grows with each failure, while they stay the account. */
+    private fun readAccountLater(user: String) {
+        val wait = retryDelays[minOf(accountReadRetries, retryDelays.lastIndex)]
+        accountReadRetries++
+        val made = generation
+        val attempt = ++accountReadAttempt
+        accountReadJob =
+            scope.launch {
+                delay(wait)
+                enqueue {
+                    if (made != generation || attempt != accountReadAttempt || viewer != user || accountRead) return@enqueue
+                    accountReadJob = null
+                    if (readAccount(user)) accountLoaded()
+                }
+            }
+    }
+
     private fun canSend(): Boolean {
         val live = signedIn ?: return false
-        return live.connection == Connection.Online && viewer != null && live.user.publicKey == viewer
+        return live.connection == Connection.Online && viewer != null && accountRead && live.user.publicKey == viewer
     }
 
     // --- Sending ----------------------------------------------------------------------------
