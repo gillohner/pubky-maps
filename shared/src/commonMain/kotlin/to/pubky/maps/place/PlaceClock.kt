@@ -4,7 +4,12 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.links.GeoPoint
+import kotlin.time.Clock
 import kotlin.time.Instant
+
+/** Builds a [PlaceClock] for the current instant in [clock] and the phone's current time zone. */
+internal fun defaultPlaceClock(clock: Clock = Clock.System): PlaceClock =
+    PlaceClock(clock.now(), TimeZone.currentSystemDefault(), PlaceTimeZones.version.value)
 
 /**
  * The time [now], told where a place is: a place's opening hours are its own local times, so a
@@ -18,11 +23,18 @@ data class PlaceClock(
     val phoneZone: TimeZone,
     val zonesVersion: Int = 0,
 ) {
+    /** Optional test-only time-zone lookup override, outside primary constructor so equality stays intact. */
+    internal var zoneLookup: ((GeoPoint) -> TimeZone?)? = null
+
     /** The local time at [point]. */
     fun at(point: GeoPoint?): LocalDateTime = now.toLocalDateTime(zoneAt(point))
 
     /** The zone of [point]'s clock: its own where the app knows it, else the phone's. */
-    fun zoneAt(point: GeoPoint?): TimeZone = point?.let(::placeTimeZone) ?: phoneZone
+    fun zoneAt(point: GeoPoint?): TimeZone =
+        point?.let { p ->
+            val lookup = zoneLookup
+            if (lookup != null) lookup(p) else placeTimeZone(p)
+        } ?: phoneZone
 }
 
 /**

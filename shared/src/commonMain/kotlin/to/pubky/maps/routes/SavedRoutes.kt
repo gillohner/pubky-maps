@@ -284,6 +284,7 @@ fun savedRouteFactsText(
             parts += modeLabel(route.mode)
             parts += formatDistance(route.meters, unit)
             route.seconds?.takeIf { it > 0.0 }?.let { parts += formatDuration(it, spoken) }
+            appendClimb(parts, route.climbUpMeters, route.climbDownMeters, unit, spoken)
             if (route.waypointsCount > 0) {
                 parts += if (route.waypointsCount == 1) "1 stop" else "${route.waypointsCount} stops"
             }
@@ -296,18 +297,7 @@ fun savedRouteFactsText(
                 parts += "Track"
                 parts += formatDistance(route.meters, unit)
                 route.seconds?.takeIf { it > 0.0 }?.let { parts += formatDuration(it, spoken) }
-                val up = route.climbUpMeters
-                val down = route.climbDownMeters
-                if (up != null && down != null && (up.roundToInt() != 0 || down.roundToInt() != 0)) {
-                    val (upVal, heightUnit) = elevationValueAndUnit(up, unit)
-                    val (downVal, _) = elevationValueAndUnit(down, unit)
-                    parts +=
-                        if (spoken) {
-                            "$upVal $heightUnit up, $downVal $heightUnit down"
-                        } else {
-                            "↑\u00A0$upVal\u00A0$heightUnit ↓\u00A0$downVal\u00A0$heightUnit"
-                        }
-                }
+                appendClimb(parts, route.climbUpMeters, route.climbDownMeters, unit, spoken)
                 if (route.waypointsCount > 0) {
                     parts += if (route.waypointsCount == 1) "1 waypoint" else "${route.waypointsCount} waypoints"
                 }
@@ -315,6 +305,29 @@ fun savedRouteFactsText(
         }
     }
     return parts.joinToString(sep)
+}
+
+private fun appendClimb(
+    parts: MutableList<String>,
+    up: Double?,
+    down: Double?,
+    unit: DistanceUnit,
+    spoken: Boolean,
+) {
+    val validUp = up?.takeIf { it.isFinite() && it >= 0.0 }
+    val validDown = down?.takeIf { it.isFinite() && it >= 0.0 }
+    if (validUp == null && validDown == null) return
+    val upMeters = validUp ?: 0.0
+    val downMeters = validDown ?: 0.0
+    if (upMeters.roundToInt() == 0 && downMeters.roundToInt() == 0) return
+    val (upVal, heightUnit) = elevationValueAndUnit(upMeters, unit)
+    val (downVal, _) = elevationValueAndUnit(downMeters, unit)
+    parts +=
+        if (spoken) {
+            "$upVal $heightUnit up, $downVal $heightUnit down"
+        } else {
+            "↑\u00A0$upVal\u00A0$heightUnit ↓\u00A0$downVal\u00A0$heightUnit"
+        }
 }
 
 private fun formatDuration(

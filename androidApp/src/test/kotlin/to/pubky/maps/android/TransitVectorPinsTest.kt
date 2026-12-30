@@ -174,9 +174,13 @@ class TransitVectorPinsTest {
             sortKeyJson.contains("subway") && sortKeyJson.contains("bus"),
         )
 
-        // Ferry piers use their own ferry layer and are excluded from train/tram/bus stop layers.
+        // Ferry piers use their own ferry layer with an empty-string fallback on mode and are excluded from train/tram/bus stop layers.
         val ferryStopLayer = layers.getValue(TRANSIT_VECTOR_STOPS_FERRY_ID)
-        assertTrue(ferryStopLayer.getJSONArray("filter").toString().contains("ferry"))
+        val ferryFilterJson = ferryStopLayer.getJSONArray("filter").toString()
+        assertTrue(
+            "stops-ferry filter must fall back to empty string for missing mode: $ferryFilterJson",
+            ferryFilterJson.contains("\"\"") && ferryFilterJson.contains("ferry"),
+        )
         for (nonFerryId in listOf(TRANSIT_VECTOR_STOPS_1_ID, TRANSIT_VECTOR_STOPS_2_ID, TRANSIT_VECTOR_STOPS_3_ID)) {
             val f = layers.getValue(nonFerryId).getJSONArray("filter").toString()
             assertTrue("$nonFerryId must exclude ferry piers: $f", f.contains("ferry") && f.contains("!="))
@@ -333,6 +337,11 @@ class TransitVectorPinsTest {
                 layer.isNull("source-layer") || layer.optString("source-layer").isEmpty(),
             )
         }
+        val overpassFerryFilter = layers.getValue("${TRANSIT_OVERPASS_PREFIX}stops-ferry").getJSONArray("filter").toString()
+        assertTrue(
+            "Overpass stops-ferry filter must fall back to empty string for missing mode: $overpassFerryFilter",
+            overpassFerryFilter.contains("\"\"") && overpassFerryFilter.contains("ferry"),
+        )
         val lineColor =
             layers
                 .getValue("${TRANSIT_OVERPASS_PREFIX}lines")

@@ -28,16 +28,20 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   signed in at the tap; a tap on a track shown as kept removes it at once, a phone copy whatever
   Experimental says. A
   track kept privately on your homeserver stores its simplified line, up to 98 waypoint coordinates
-  and names, and totals (distance, duration, climb) without keeping segment breaks, per-point
-  heights or timestamps, waypoint descriptions or links, extensions, or extra waypoints past 98. A
+  and names, and totals (distance, duration, climb — keeping a zero side such as `↓ 0 m` when the
+  other side climbs) without keeping segment breaks, per-point
+  heights or timestamps, waypoint descriptions or links, extensions, or extra waypoints past 98.
+  GPX files without timestamps are stored with `recorded = false` while keeping their climb on
+  **You** / **Routes** and defaulting **Cut first and last 200 m** on when sharing from **Routes**. A
   file cut by 200 m carries the route's name as you see it, never the name, description or author
   inside the original file; its waypoints outside the cut keep their names, descriptions and links.
 - Tap the file icon beside **Directions to start** (TalkBack: "Share track as GPX file", "Share
   waypoints as GPX file"): **Share as GPX file?** asks first and offers **Cut first and last
   200 m** (checked by default for any track with a line when long enough, disabled when too short)
   before handing the file to a friend or an app that leads you along it (OsmAnd, Komoot, a watch's
-  app). A private route opened from **Routes** and shared uncut carries its name in the file name
-  only; the cut file has it inside too.
+  app). When the file has no `<name>` inside (such as a private route opened from **Routes**),
+  sharing it uncut writes the sheet's title as `<name>` inside the exported file while keeping the
+  phone's copy unchanged.
 
 ## How a track opens
 
@@ -133,8 +137,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   as the crow flies, any later parts passing back inside those two 200 m circles are omitted as gaps
   between segments, and waypoints within 200 m of the original endpoints are omitted; unchecked,
   Share hands over the GPX file as it came, all of it (times, extensions, waypoints past the first
-  1,000). It is named after the sheet's title (`Uetliberg.gpx`; characters file systems refuse become
-  "-") and goes through the phone's share sheet, as a route's GPX does.
+  1,000), writing the sheet's title into `<name>` only when the file has none. It is named after the
+  sheet's title (`Uetliberg.gpx`; characters file systems refuse become "-") and goes through the
+  phone's share sheet, as a route's GPX does.
 - The file is decoded from its BOM or XML encoding declaration (including Latin-1 / Windows-1252,
   UTF-16 and Japanese exports; a header naming `utf-16` on a plain UTF-8 file is ignored). When
   none is given, or the encoding is unknown, it reads as UTF-8 and falls back to Windows-1252; a

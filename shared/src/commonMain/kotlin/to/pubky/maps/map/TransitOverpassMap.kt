@@ -733,10 +733,19 @@ private fun isNightBusRoute(route: TransitOverpassRoute): Boolean =
     (route.mode.equals("bus", ignoreCase = true) || route.mode.equals("trolleybus", ignoreCase = true)) &&
         isNightBusRef(route.ref)
 
+private fun hasMissingCorridorLabel(route: TransitOverpassRoute): Boolean =
+    if (route.mode.equals("ferry", ignoreCase = true)) {
+        route.name.isNullOrBlank()
+    } else {
+        route.ref.isNullOrBlank()
+    }
+
 private val CORRIDOR_ROUTE_ORDER =
     Comparator<TransitOverpassRoute> { a, b ->
         val m = modePriority(a.mode).compareTo(modePriority(b.mode))
         if (m != 0) return@Comparator m
+        val l = hasMissingCorridorLabel(a).compareTo(hasMissingCorridorLabel(b))
+        if (l != 0) return@Comparator l
         val n = isNightBusRoute(a).compareTo(isNightBusRoute(b))
         if (n != 0) return@Comparator n
         val c = (a.colourHex == null).compareTo(b.colourHex == null)

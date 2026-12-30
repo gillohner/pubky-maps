@@ -13,8 +13,8 @@ referenced on Pubky). Without a connection, and in Offline mode, it answers from
 - Tap **Events** on the search page, or type "events", to see what is on around the map, soonest
   first ([Events](#events)).
 - Search by Pubky tag (`#coffee`, `#coffee #cake`, `schober #coffee`, `events #meetup`).
-- Narrow the list to **This area**, **Places**, **Events** or a `#tag`, or widen it to
-  **Everywhere**.
+- Narrow the list to **This area**, **Places**, **Events**, overnight options (**Free**, **Power**,
+  **Water**, **Dump**, **Open now**, **No campsites**) or a `#tag`, or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
 - Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
   with its town (`9G8F+6X Zürich` or `Zürich 9G8F+6X`) to open it near that town.
@@ -293,7 +293,17 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   small power, water and dump icons on the first line where known (short prices inline, long tariffs
   shown as `"Paid"` while the full text stays on the place page), and hide overnight/camping
   sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**
-  (sites with no, unparseable or mixed `maxlength` stay in). The map marks only the motorhome
+  (sites with no, unparseable or mixed `maxlength` stay in). Overnight, motorhome and campsite
+  category searches (and free-text searches whose listed results are all overnight sites) also offer
+  **Free**, **Power**, **Water**, **Dump**, **Open now** (places open now by `opening_hours`
+  unless out of season, or in season by `seasonal` when no `opening_hours` are given, using the
+  place's own time zone and hemisphere, excluding closed, out-of-season, unreadable or untagged
+  sites; tapping **Open now** finishes loading bundled time zones when needed and re-filters) and
+  **No campsites** (omitted when searching strictly for campsites) filter chips that narrow the
+  results locally without extra server calls while hiding untagged base-map badges and clear when
+  switching to **Events** or a `#tag` (when all in-view results are filtered out, the list falls
+  back to nearby matches or reports `"Nothing in this area matches …"` / `"No overnight places
+  match …"`). The map marks only the motorhome
   sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the
   campsites and car parks too, with the same motorhome details as other motorhome results.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,

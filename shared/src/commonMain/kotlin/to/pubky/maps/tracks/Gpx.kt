@@ -571,21 +571,233 @@ object Gpx {
      * neither a line of two points nor a waypoint. A point outside the world's coordinates is left out.
      */
     fun read(text: String): Track? {
+        val scanner = XmlScanner(text)
         val reader = GpxReader()
-        if (!XmlScanner(text).scan(reader)) return null
+        if (!scanner.scan(reader)) return null
         return reader.track()
     }
+
+    /**
+     * Returns [rawGpx] with [title] inserted as the file's `<name>` when [rawGpx] parses as GPX
+     * without a name, keeping all existing points, heights, timestamps, extensions and waypoints
+     * unchanged. Returns [rawGpx] untouched when it already has a name, is not GPX, or [title] is blank.
+     */
+    internal fun insertTitleIfUnnamed(
+        rawGpx: String,
+        title: String,
+    ): String {
+        val cleanTitle = title.trim().ifEmpty { return rawGpx }
+        val escaped = GpxWriter.escaped(cleanTitle).trim()
+        if (escaped.isEmpty()) return rawGpx
+        val scanner = XmlScanner(rawGpx)
+        val reader = GpxReader()
+        val finder = NamePlacementScanner(scanner)
+        val combined =
+            object : XmlHandler {
+                override fun start(
+                    name: String,
+                    attributes: Map<String, String>,
+                ): Boolean = reader.start(name, attributes) && finder.start(name, attributes)
+
+                override fun text(text: String) {
+                    reader.text(text)
+                    finder.text(text)
+                }
+
+                override fun end(name: String) {
+                    reader.end(name)
+                    finder.end(name)
+                }
+            }
+        if (!scanner.scan(combined)) return rawGpx
+        val parsed = reader.track() ?: return rawGpx
+        if (parsed.name != null) return rawGpx
+        return finder.apply(rawGpx, escaped)
+    }
+}
+
+private const val GPX_10_NAMESPACE = "http://www.topografix.com/GPX/1/0"
+
+/** Tracks the open element path with case-insensitive fallback matching for closing tags. */
+private class XmlElementStack {
+    val path = ArrayList<String>()
+    private val openByName = HashMap<String, Int>()
+    private val openByLowerName = HashMap<String, Int>()
+
+    fun push(name: String) {
+        path.add(name)
+        openByName[name] = (openByName[name] ?: 0) + 1
+        name.lowercase().let { openByLowerName[it] = (openByLowerName[it] ?: 0) + 1 }
+    }
+
+    inline fun popTo(
+        name: String,
+        onPop: (closedName: String, parent: String?) -> Unit,
+    ): Boolean {
+        val lower = name.lowercase()
+        val open =
+            when {
+                (openByName[name] ?: 0) > 0 -> path.lastIndexOf(name)
+                (openByLowerName[lower] ?: 0) > 0 -> path.indexOfLast { it.lowercase() == lower }
+                else -> -1
+            }
+        if (open < 0) return false
+        while (path.size > open) {
+            val closed = path.removeAt(path.lastIndex)
+            openByName[closed] = (openByName[closed] ?: 1) - 1
+            closed.lowercase().let { openByLowerName[it] = (openByLowerName[it] ?: 1) - 1 }
+            onPop(closed, path.lastOrNull())
+        }
+        return true
+    }
+}
+
+/** Finds where a missing file-level `<name>` belongs inside the first root `<gpx>` element. */
+private class NamePlacementScanner(
+    private val scanner: XmlScanner,
+) : XmlHandler {
+    private val stack = XmlElementStack()
+    private var sawRoot = false
+    private var finishedRoot = false
+    private var gpxTagEnd = -1
+    private var gpxSelfClosing = false
+    private var gpxPrefix = ""
+    private var isGpx10 = false
+    private var metadataTagStart = -1
+    private var metadataTagEnd = -1
+    private var metadataRawName = ""
+    private var metadataSelfClosing = false
+    private var metadataSelfClosingSlash = -1
+    private var metadataPrefix = ""
+    private var emptyNameStart = -1
+    private var emptyNameEnd = -1
+    private var emptyNamePrefix = ""
+    private var candidateNameStart = -1
+    private var candidateNamePrefix = ""
+    private var candidateNameDepth = -1
+    private var candidateNameText: StringBuilder? = null
+
+    override fun start(
+        name: String,
+        attributes: Map<String, String>,
+    ): Boolean {
+        if (finishedRoot) return true
+        if (!sawRoot) {
+            if (name != "gpx") return false
+            sawRoot = true
+            gpxTagEnd = scanner.tagEnd
+            gpxSelfClosing = scanner.tagSelfClosing
+            gpxPrefix = prefixOf(scanner.tagRawName)
+            val ns = if (gpxPrefix.isEmpty()) attributes["xmlns"] else attributes[gpxPrefix]
+            isGpx10 = attributes["version"]?.trim() == "1.0" || ns?.trim() == GPX_10_NAMESPACE
+        } else if (!isGpx10 && stack.path.size == 1 && stack.path[0] == "gpx" && name == "metadata" && metadataTagStart < 0) {
+            metadataTagStart = scanner.tagStart
+            metadataTagEnd = scanner.tagEnd
+            metadataRawName = scanner.tagRawName
+            metadataSelfClosing = scanner.tagSelfClosing
+            metadataSelfClosingSlash = scanner.tagSelfClosingSlash
+            metadataPrefix = prefixOf(scanner.tagRawName)
+        } else if (emptyNameStart < 0 && name == "name") {
+            val inContainer =
+                (isGpx10 && stack.path.size == 1 && stack.path[0] == "gpx") ||
+                    (!isGpx10 && stack.path.size == 2 && stack.path[0] == "gpx" && stack.path[1] == "metadata")
+            if (inContainer) {
+                candidateNameStart = scanner.tagStart
+                candidateNamePrefix = prefixOf(scanner.tagRawName)
+                candidateNameDepth = stack.path.size + 1
+                candidateNameText = StringBuilder()
+            }
+        }
+        stack.push(name)
+        return true
+    }
+
+    override fun text(text: String) {
+        if (!finishedRoot) candidateNameText?.append(text)
+    }
+
+    override fun end(name: String) {
+        if (finishedRoot) return
+        stack.popTo(name) { closed, _ ->
+            if (closed == "name" && candidateNameStart >= 0 && stack.path.size + 1 == candidateNameDepth) {
+                val explicitClose = name.equals("name", ignoreCase = true) && scanner.tagEnd > candidateNameStart
+                if (explicitClose && candidateNameText?.toString()?.isBlank() == true && emptyNameStart < 0) {
+                    emptyNameStart = candidateNameStart
+                    emptyNameEnd = scanner.tagEnd
+                    emptyNamePrefix = candidateNamePrefix
+                }
+                candidateNameStart = -1
+                candidateNameDepth = -1
+                candidateNameText = null
+            }
+        }
+        if (sawRoot && stack.path.isEmpty()) finishedRoot = true
+    }
+
+    fun apply(
+        rawGpx: String,
+        escapedTitle: String,
+    ): String {
+        if (emptyNameStart >= 0) {
+            val p = prefixColon(emptyNamePrefix)
+            return rawGpx.substring(0, emptyNameStart) +
+                "<${p}name>$escapedTitle</${p}name>" +
+                rawGpx.substring(emptyNameEnd)
+        }
+        if (!isGpx10 && metadataTagStart >= 0) {
+            val p = prefixColon(metadataPrefix)
+            val nl = newlineAt(rawGpx, metadataTagEnd)
+            return if (metadataSelfClosing && metadataSelfClosingSlash > metadataTagStart) {
+                val openPart = rawGpx.substring(metadataTagStart, metadataSelfClosingSlash).trimEnd()
+                val body =
+                    if (nl != null) {
+                        ">$nl    <${p}name>$escapedTitle</${p}name>$nl  </$metadataRawName>"
+                    } else {
+                        "><${p}name>$escapedTitle</${p}name></$metadataRawName>"
+                    }
+                rawGpx.substring(0, metadataTagStart) + openPart + body + rawGpx.substring(metadataTagEnd)
+            } else {
+                val insert = if (nl != null) "$nl    <${p}name>$escapedTitle</${p}name>" else "<${p}name>$escapedTitle</${p}name>"
+                rawGpx.substring(0, metadataTagEnd) + insert + rawGpx.substring(metadataTagEnd)
+            }
+        }
+        if (gpxTagEnd >= 0 && !gpxSelfClosing) {
+            val p = prefixColon(gpxPrefix)
+            val nl = newlineAt(rawGpx, gpxTagEnd)
+            val insert =
+                when {
+                    isGpx10 && nl != null -> "$nl  <${p}name>$escapedTitle</${p}name>"
+                    isGpx10 -> "<${p}name>$escapedTitle</${p}name>"
+                    nl != null -> "$nl  <${p}metadata>$nl    <${p}name>$escapedTitle</${p}name>$nl  </${p}metadata>"
+                    else -> "<${p}metadata><${p}name>$escapedTitle</${p}name></${p}metadata>"
+                }
+            return rawGpx.substring(0, gpxTagEnd) + insert + rawGpx.substring(gpxTagEnd)
+        }
+        return rawGpx
+    }
+
+    private fun prefixOf(rawName: String): String {
+        val colon = rawName.indexOf(':')
+        return if (colon > 0) rawName.substring(0, colon) else ""
+    }
+
+    private fun prefixColon(prefix: String): String = if (prefix.isEmpty()) "" else "$prefix:"
+
+    private fun newlineAt(
+        text: String,
+        index: Int,
+    ): String? =
+        when {
+            text.startsWith("\r\n", index) -> "\r\n"
+            text.startsWith("\n", index) -> "\n"
+            else -> null
+        }
 }
 
 /** Builds a [Track] from the elements [XmlScanner] finds. */
 private class GpxReader : XmlHandler {
-    private val path = ArrayList<String>()
-
-    /** How many elements of each name [path] holds, so an end tag with none open is skipped at once. */
-    private val openByName = HashMap<String, Int>()
-
-    /** As [openByName], by the name in lower case, for an end tag in another case than its start. */
-    private val openByLowerName = HashMap<String, Int>()
+    private val stack = XmlElementStack()
+    private val path: List<String> get() = stack.path
     private val lines = ArrayList<List<GeoPoint>>()
     private var line: MutableList<GeoPoint>? = null
 
@@ -763,9 +975,7 @@ private class GpxReader : XmlHandler {
         }
         // Some apps write a description's HTML as markup, not as text: it reads as the HTML it is.
         waypointText?.let { if (path.size > 2) appendHtmlTag(it, "<$name>") }
-        path.add(name)
-        openByName[name] = (openByName[name] ?: 0) + 1
-        name.lowercase().let { openByLowerName[it] = (openByLowerName[it] ?: 0) + 1 }
+        stack.push(name)
         return true
     }
 
@@ -829,28 +1039,17 @@ private class GpxReader : XmlHandler {
      * exact name is open, so the points after it are not read as inside it.
      */
     override fun end(name: String) {
-        val lower = name.lowercase()
-        val open =
-            when {
-                (openByName[name] ?: 0) > 0 -> path.lastIndexOf(name)
-
-                // Compared as the counts are kept, so a count above 0 always finds its element.
-                (openByLowerName[lower] ?: 0) > 0 -> path.indexOfLast { it.lowercase() == lower }
-
-                else -> -1
+        val closed =
+            stack.popTo(name) { closedName, parent ->
+                endLast(closedName, parent)
             }
-        if (open < 0) {
-            waypointText?.let { appendHtmlTag(it, "</$name>") }
-            return
-        }
-        while (path.size > open) endLast()
+        if (!closed) waypointText?.let { appendHtmlTag(it, "</$name>") }
     }
 
-    private fun endLast() {
-        val name = path.removeAt(path.lastIndex)
-        openByName[name] = (openByName[name] ?: 1) - 1
-        name.lowercase().let { openByLowerName[it] = (openByLowerName[it] ?: 1) - 1 }
-        val parent = path.lastOrNull()
+    private fun endLast(
+        name: String,
+        parent: String?,
+    ) {
         // An element inside the description being read; the description itself ends right in its waypoint.
         waypointText?.let { if (path.size > 2) appendHtmlTag(it, "</$name>") }
         when (name) {
@@ -999,6 +1198,16 @@ private class XmlScanner(
     private val text: String,
 ) {
     private var at = 0
+    var tagStart = 0
+        private set
+    var tagEnd = 0
+        private set
+    var tagSelfClosing = false
+        private set
+    var tagSelfClosingSlash = -1
+        private set
+    var tagRawName = ""
+        private set
 
     /** Reports every element to [handler]; false when [handler] stopped it (at the first element). */
     fun scan(handler: XmlHandler): Boolean {
@@ -1033,7 +1242,13 @@ private class XmlScanner(
                 text.startsWith("</", at) -> {
                     val close = text.indexOf('>', at)
                     if (close < 0) return true
-                    handler.end(localName(text.substring(at + 2, close).trim()))
+                    val rawEndName = text.substring(at + 2, close).trim()
+                    tagStart = at
+                    tagEnd = close + 1
+                    tagSelfClosing = false
+                    tagSelfClosingSlash = -1
+                    tagRawName = rawEndName
+                    handler.end(localName(rawEndName))
                     at = close + 1
                 }
 
@@ -1050,9 +1265,11 @@ private class XmlScanner(
         var i = at + 1
         val nameStart = i
         while (i < text.length && !text[i].isWhitespace() && text[i] != '>' && text[i] != '/') i++
-        val name = localName(text.substring(nameStart, i))
+        val rawName = text.substring(nameStart, i)
+        val name = localName(rawName)
         val attributes = HashMap<String, String>()
         var selfClosing = false
+        var selfClosingSlash = -1
         while (i < text.length) {
             val c = text[i]
             when {
@@ -1063,6 +1280,7 @@ private class XmlScanner(
 
                 c == '/' -> {
                     selfClosing = true
+                    selfClosingSlash = i
                     i++
                 }
 
@@ -1089,6 +1307,11 @@ private class XmlScanner(
                 }
             }
         }
+        tagStart = at
+        tagEnd = i
+        tagSelfClosing = selfClosing
+        tagSelfClosingSlash = selfClosingSlash
+        tagRawName = rawName
         at = i
         if (name.isEmpty()) return true
         if (!handler.start(name, attributes)) return false

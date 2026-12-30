@@ -73,11 +73,13 @@ Sections appear in this order:
    **Finds**) whenever two or more kinds are present. A note states that only things about places
    show here (other Pubky posts stay out).
 5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone or privately on your
-   homeserver (newest first, up to 3 previews with a small offline map, length, duration and climb;
+   homeserver (newest first, up to 3 previews with a small offline map, length, duration and any
+   stored climb, including GPX tracks without timestamps kept privately;
    when Settings → Experimental → **Typed posts (experimental)** is on, badges show **Private**,
    **Not sent yet**, or **On this phone**); tapping opens the route on the map. **All routes** (or
    **See all `N` routes** past 3) opens **Routes** to open, rename, share as GPX (asking first and
-   offering to cut the first and last 200 m) or delete with **Undo**. When **Typed posts
+   checking **Cut first and last 200 m** by default for every route with a trimmable line) or delete
+   with **Undo**. When **Typed posts
    (experimental)** is switched on and your sign-in grants `/priv/maps/v1/posts/`, newly saved
    planned routes and tracks with a line save privately on your homeserver through the outbox and
    cache in `no_backup/private-routes.json`, rebuilding GPX from the `route` post on open, share

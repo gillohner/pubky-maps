@@ -425,6 +425,9 @@ A write shows at once and goes into an outbox on the phone, sent in order.
   homeserver cannot be reached. Through a short guard job, it also runs again when the app's process
   dies during a run.
 - A write the homeserver refuses is taken back with a message.
+- When the phone cannot read the stored outbox at sign-in, none of it shows or goes out until the
+  app starts again, a write of the account signed in before never goes out under the pubky
+  signed in now, and signing in again is held back so an unread outbox is not deleted.
 
 The same job sends waiting [map notes](map-notes.md#waiting-notes).
 

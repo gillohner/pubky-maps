@@ -7,6 +7,10 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -14,10 +18,16 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.OvernightRowSummary
+import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.SeasonState
+import to.pubky.maps.place.isOvernightOpenOrInSeason
 import to.pubky.maps.place.maxLengthText
 import to.pubky.maps.place.overnightRowSummary
 import to.pubky.maps.place.parseMaxLengthMeters
 import to.pubky.maps.place.placeDetailsSummaryText
+import to.pubky.maps.place.seasonStateAt
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -697,6 +707,27 @@ class MotorhomeDetailsAndSearchTest {
                         "NEA power line",
                         "Ф50к; Ф37Ю",
                         "electric mains",
+                        "Ф33ц",
+                        "3P+N",
+                        "Ф27ц",
+                        "Ф9Т",
+                        "Ф9ю",
+                        "car",
+                        "50 kVA",
+                        "sev_1011",
+                        "Fee",
+                        "portal",
+                        "22.08 kW",
+                        "time_limit",
+                        "15",
+                        "10",
+                        "cee_17_blue;cee_7_4",
+                        "max 6A",
+                        "free",
+                        "Zesco",
+                        "50kw",
+                        "Ф52к",
+                        "reservation",
                     ),
                 "water_point" to
                     listOf(
@@ -1336,5 +1367,334 @@ class MotorhomeDetailsAndSearchTest {
                         "15",
                     ),
             )
+    }
+
+    @Test
+    fun seasonStateAtEvaluatesHemispheresMonthsRangesAndAmbiguousTags() {
+        val jan = LocalDate(2026, 1, 15)
+        val jul = LocalDate(2026, 7, 15)
+
+        // Northern hemisphere (default / Ulm lat 48.4)
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("summer", jan, 48.4))
+        assertEquals(SeasonState.InSeason, seasonStateAt("summer", jul, 48.4))
+        assertEquals(SeasonState.InSeason, seasonStateAt("winter", jan, 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("winter", jul, 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Apr-Oct", jan, 48.4))
+        assertEquals(SeasonState.InSeason, seasonStateAt("Apr-Oct", jul, 48.4))
+        assertEquals(SeasonState.InSeason, seasonStateAt("Nov-Mar", jan, 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Nov-Mar", jul, 48.4))
+        assertEquals(SeasonState.InSeason, seasonStateAt("Apr 15-Oct 15", LocalDate(2026, 5, 1), 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Apr 15-Oct 15", LocalDate(2026, 4, 10), 48.4))
+        assertEquals(SeasonState.InSeason, seasonStateAt("spring/summer", LocalDate(2026, 4, 1), 48.4))
+        assertEquals(SeasonState.InSeason, seasonStateAt("spring-autumn", LocalDate(2026, 10, 15), 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("spring-autumn", jan, 48.4))
+        assertEquals(SeasonState.OpenAllYear, seasonStateAt("no", jan, 48.4))
+        assertEquals(SeasonState.OpenAllYear, seasonStateAt("yearlong", jan, 48.4))
+        assertEquals(SeasonState.Unknown, seasonStateAt("yes", jan, 48.4))
+        assertEquals(SeasonState.Unknown, seasonStateAt(null, jan, 48.4))
+
+        // Southern hemisphere (Sydney lat -33.86): summer is Dec-Feb, winter is Jun-Aug.
+        assertEquals(SeasonState.InSeason, seasonStateAt("summer", jan, -33.86))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("summer", jul, -33.86))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("winter", jan, -33.86))
+        assertEquals(SeasonState.InSeason, seasonStateAt("winter", jul, -33.86))
+    }
+
+    @Test
+    fun isOvernightOpenOrInSeasonChecksHoursSeasonAndTimezone() {
+        val berlin = GeoPoint(52.52, 13.40)
+        // 2026-01-12 is a Monday. 14:00 CET = 13:00 UTC; 21:00 CET = 20:00 UTC.
+        val mondayAfternoon = PlaceClock(LocalDateTime(2026, 1, 12, 13, 0).toInstant(TimeZone.UTC), TimeZone.UTC)
+        val mondayNight = PlaceClock(LocalDateTime(2026, 1, 12, 20, 0).toInstant(TimeZone.UTC), TimeZone.UTC)
+        val julyAfternoon = PlaceClock(LocalDateTime(2026, 7, 15, 12, 0).toInstant(TimeZone.UTC), TimeZone.UTC)
+
+        // Open weekday afternoon vs closed at night.
+        assertTrue(isOvernightOpenOrInSeason("Mo-Fr 08:00-18:00", null, berlin, mondayAfternoon))
+        assertFalse(isOvernightOpenOrInSeason("Mo-Fr 08:00-18:00", null, berlin, mondayNight))
+
+        // 24/7 opening_hours still excluded when seasonal=summer in January.
+        assertFalse(isOvernightOpenOrInSeason("24/7", "summer", berlin, mondayAfternoon))
+        assertTrue(isOvernightOpenOrInSeason("24/7", "summer", berlin, julyAfternoon))
+
+        // Seasonal Apr-Oct without opening_hours is closed in winter and open in summer.
+        assertFalse(isOvernightOpenOrInSeason(null, "Apr-Oct", berlin, mondayAfternoon))
+        assertTrue(isOvernightOpenOrInSeason(null, "Apr-Oct", berlin, julyAfternoon))
+
+        // Unknown hours/season or bare seasonal=yes does not claim to be open now.
+        assertFalse(isOvernightOpenOrInSeason(null, null, berlin, mondayAfternoon))
+        assertFalse(isOvernightOpenOrInSeason(null, "yes", berlin, mondayAfternoon))
+
+        // Non-blank opening_hours that cannot be parsed or evaluates to Unknown must NOT count as open even if seasonal fits.
+        assertFalse(isOvernightOpenOrInSeason("by appointment", "no", berlin, mondayAfternoon))
+        assertFalse(isOvernightOpenOrInSeason("closed for renovation", "Apr-Oct", berlin, julyAfternoon))
+        assertFalse(isOvernightOpenOrInSeason("sunrise-sunset", "no", berlin, mondayNight))
+
+        // Explicit Open opening_hours stays open even with seasonal=yes.
+        assertTrue(isOvernightOpenOrInSeason("24/7", "yes", berlin, mondayAfternoon))
+
+        // Seasonal exclusions (Apr-Oct; Aug off) and named seasons without latitude.
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Apr-Oct; Aug off", LocalDate(2026, 8, 15), 48.4))
+        assertEquals(SeasonState.InSeason, seasonStateAt("Apr-Oct; Aug off", LocalDate(2026, 7, 15), 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Apr-Oct; Aug closed", LocalDate(2026, 8, 15), 48.4))
+        assertEquals(SeasonState.Unknown, seasonStateAt("summer", LocalDate(2026, 7, 15), null))
+        assertEquals(SeasonState.Unknown, seasonStateAt("winter", LocalDate(2026, 1, 15), Double.NaN))
+        assertEquals(SeasonState.InSeason, seasonStateAt("Apr-Oct", LocalDate(2026, 7, 15), null))
+
+        // Unreadable seasonal exclusions containing off/closed must never fall through to InSeason.
+        assertEquals(SeasonState.Unknown, seasonStateAt("summer; Aug off", LocalDate(2026, 7, 15), 48.4))
+        assertEquals(SeasonState.Unknown, seasonStateAt("summer; Aug off", LocalDate(2026, 8, 15), 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Apr-Oct, Aug off", LocalDate(2026, 8, 15), 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Apr-Oct, Aug off", LocalDate(2026, 7, 15), 48.4))
+        assertEquals(SeasonState.Unknown, seasonStateAt("no; Aug off", LocalDate(2026, 7, 15), 48.4))
+        assertEquals(SeasonState.Unknown, seasonStateAt("Apr-Oct; 2026 Aug off", LocalDate(2026, 8, 15), 48.4))
+        assertFalse(isOvernightOpenOrInSeason(null, "summer; Aug off", berlin, julyAfternoon))
+        assertFalse(
+            isOvernightOpenOrInSeason(
+                null,
+                "Apr-Oct, Aug off",
+                berlin,
+                LocalDateTime(2026, 8, 15, 12, 0).let {
+                    PlaceClock(it.toInstant(TimeZone.UTC), TimeZone.UTC)
+                },
+            ),
+        )
+    }
+
+    @Test
+    fun powerSupplyAcceptsOnlyYesSocketTypesAndAmountsAcrossTaginfoTopValues() {
+        val accepted =
+            setOf(
+                "yes",
+                "Yes",
+                "y",
+                "true",
+                "electricity",
+                "power",
+                "customers",
+                "socket",
+                "cee_17_blue",
+                "nema_5_15",
+                "cee_7_3",
+                "cee_7_4",
+                "cee_7_5",
+                "USB-A",
+                "nema_14_50",
+                "30; 20",
+                "bs_1363",
+                "cee_17_blue;cee_17_red",
+                "as3112",
+                "220V",
+                "cee_17_red",
+                "USB",
+                "3",
+                "usb",
+                "20;30;50",
+                "2",
+                "30; 50; 20",
+                "schuko",
+                "as_3112",
+                "20",
+                "cee_red_63a",
+                "50; 30; 20",
+                "20; 30; 50",
+                "575 kW",
+                "cee_blue",
+                "cee_17_blue;cee_7_5",
+                "as3123_5pin",
+                "4xschuko;1xcceblue",
+                "400 kW",
+                "type;cee_17_red",
+                "110V",
+                "22 kW",
+                "12",
+                "cee_17_blue;sev_1011",
+                "5-15R",
+                "yes;cee_17_blue",
+                "yes;sites_1_to_20_only",
+                "30; 50",
+                "nema_5_20",
+                "nema_5_30",
+                "cee_17_blue;schuko",
+                "60kW",
+                "cee_7_1;cee_7_3",
+                "220",
+                "50",
+                "50 kVA",
+                "sev_1011",
+                "22.08 kW",
+                "15",
+                "10",
+                "cee_17_blue;cee_7_4",
+                "max 6A",
+                "50kw",
+            )
+        val extraRejected =
+            listOf(
+                "private",
+                "broken",
+                "disused",
+                "out_of_order",
+                "unavailable",
+                "not_available",
+                "disabled",
+                "off",
+            )
+        val allCases = TAGINFO_TOP_100.getValue("power_supply").distinct() + extraRejected
+        for (value in allCases) {
+            val details = OsmDetails.from(mapOf("tourism" to "caravan_site", "power_supply" to value))
+            val hasPower = details?.hasPowerSupply == true
+            val expected = value in accepted
+            assertEquals(expected, hasPower, "power_supply=$value -> powerSupply=${details?.powerSupply}")
+            if (!expected && value !in setOf("no", "false", "0")) {
+                assertNull(details?.powerSupply, "power_supply=$value should not format as ${details?.powerSupply}")
+            }
+        }
+    }
+
+    @Test
+    fun overnightFiltersMatchFreePowerWaterDumpOpenNowAndNoCampsites() {
+        val winterClock = PlaceClock(LocalDateTime(2026, 1, 12, 13, 0).toInstant(TimeZone.UTC), TimeZone.UTC)
+        val freeSite =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:node/9101",
+                        name = "Free Stellplatz",
+                        point = ulm,
+                        osm = OsmId(OsmType.Node, 9101),
+                        source = PlaceSource.Map,
+                        category = "Caravan site",
+                        facts =
+                            mapOf(
+                                "tourism" to "caravan_site",
+                                "fee" to "no",
+                                "power_supply" to "yes",
+                                "water_point" to "yes",
+                                "sanitary_dump_station" to "yes",
+                                "opening_hours" to "24/7",
+                            ),
+                    ),
+                kind = PlaceKind.CaravanSite,
+                osmDetails =
+                    OsmDetails.from(
+                        mapOf(
+                            "tourism" to "caravan_site",
+                            "fee" to "no",
+                            "power_supply" to "yes",
+                            "water_point" to "yes",
+                            "sanitary_dump_station" to "yes",
+                            "opening_hours" to "24/7",
+                        ),
+                    ),
+            )
+        val paidSummerCampsite =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:node/9102",
+                        name = "Summer Camp",
+                        point = ulm,
+                        osm = OsmId(OsmType.Node, 9102),
+                        source = PlaceSource.Map,
+                        category = "Campsite",
+                        facts =
+                            mapOf(
+                                "tourism" to "camp_site",
+                                "fee" to "yes",
+                                "power_supply" to "yes",
+                                "water_point" to "no",
+                                "sanitary_dump_station" to "no",
+                                "seasonal" to "summer",
+                            ),
+                    ),
+                kind = PlaceKind.CampSite,
+                osmDetails =
+                    OsmDetails.from(
+                        mapOf(
+                            "tourism" to "camp_site",
+                            "fee" to "yes",
+                            "power_supply" to "yes",
+                            "water_point" to "no",
+                            "sanitary_dump_station" to "no",
+                            "seasonal" to "summer",
+                        ),
+                    ),
+            )
+        val untaggedParking =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:node/9103",
+                        name = "Parkplatz",
+                        point = ulm,
+                        osm = OsmId(OsmType.Node, 9103),
+                        source = PlaceSource.Map,
+                        category = "Parking",
+                        facts = mapOf("amenity" to "parking", "motorhome" to "yes"),
+                    ),
+                kind = PlaceKind.Parking,
+            )
+        val standaloneWater =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:node/9104",
+                        name = "Wasserstelle",
+                        point = ulm,
+                        osm = OsmId(OsmType.Node, 9104),
+                        source = PlaceSource.Map,
+                        category = "Water",
+                        facts = mapOf("amenity" to "water_point"),
+                    ),
+                kind = PlaceKind.Other,
+            )
+        val closedWater =
+            standaloneWater.copy(
+                place =
+                    standaloneWater.place.copy(
+                        uri = "osm:node/9105",
+                        facts = mapOf("amenity" to "water_point", "water_point" to "no"),
+                    ),
+            )
+        val standaloneDump =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:node/9106",
+                        name = "Entsorgung",
+                        point = ulm,
+                        osm = OsmId(OsmType.Node, 9106),
+                        source = PlaceSource.Map,
+                        category = "Sanitary dump",
+                        facts = mapOf("amenity" to "sanitary_dump_station"),
+                    ),
+                kind = PlaceKind.CaravanSite,
+            )
+
+        val all = listOf(freeSite, paidSummerCampsite, untaggedParking)
+        assertEquals(listOf(freeSite), all.applyOvernightFilter(OvernightFilters(free = true), winterClock))
+        assertEquals(listOf(freeSite, paidSummerCampsite), all.applyOvernightFilter(OvernightFilters(power = true), winterClock))
+        assertEquals(
+            listOf(freeSite, standaloneWater),
+            (all + listOf(standaloneWater, closedWater)).applyOvernightFilter(OvernightFilters(water = true), winterClock),
+        )
+        assertEquals(
+            listOf(freeSite, standaloneDump),
+            (all + standaloneDump).applyOvernightFilter(OvernightFilters(dump = true), winterClock),
+        )
+        assertEquals(listOf(freeSite), all.applyOvernightFilter(OvernightFilters(water = true), winterClock))
+        assertEquals(listOf(freeSite), all.applyOvernightFilter(OvernightFilters(dump = true), winterClock))
+        assertEquals(listOf(freeSite), all.applyOvernightFilter(OvernightFilters(openNow = true), winterClock))
+        assertEquals(
+            listOf(freeSite, untaggedParking),
+            all.applyOvernightFilter(OvernightFilters(noCampsites = true), winterClock),
+        )
+        assertEquals(
+            listOf(freeSite),
+            all.applyOvernightFilter(
+                OvernightFilters(free = true, power = true, water = true, dump = true, openNow = true, noCampsites = true),
+                winterClock,
+            ),
+        )
     }
 }

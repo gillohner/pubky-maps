@@ -18,11 +18,14 @@ import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.OsmChargerCandidate
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.OvernightRowSummary
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.defaultPlaceClock
 import to.pubky.maps.place.geoUri
 import to.pubky.maps.place.isAddressOrBuildingPlace
 import to.pubky.maps.place.isBareHouseNumber
+import to.pubky.maps.place.isOvernightOpenOrInSeason
 import to.pubky.maps.place.matchChargers
 import to.pubky.maps.place.overnightRowSummary
 import to.pubky.maps.place.parseMaxLengthMeters
@@ -132,6 +135,23 @@ data class SearchResult(
     /** True when search rows treat this result as an overnight/camping/motorhome site. */
     internal val isOvernightPlace: Boolean
         get() = isMotorhomePlace || kind == PlaceKind.CaravanSite || kind == PlaceKind.CampSite
+
+    /** True when this result represents a motorhome/caravan site or campsite (for offering overnight filter chips). */
+    internal val isOvernightSiteKind: Boolean
+        get() =
+            kind == PlaceKind.CaravanSite ||
+                kind == PlaceKind.CampSite ||
+                place.facts["tourism"]?.trim()?.lowercase() in OVERNIGHT_TOURISM_VALUES ||
+                place.category?.trim()?.lowercase() in OVERNIGHT_CATEGORY_LABELS
+
+    /** True when this result is a campsite (`tourism=camp_site`) excluded by [OvernightFilter.NoCampsites]. */
+    internal fun isCampsitePlace(): Boolean {
+        val tourism = place.facts["tourism"]?.trim()?.lowercase()
+        if (tourism == "camp_site") return true
+        if (tourism == "caravan_site") return false
+        if (kind == PlaceKind.CampSite) return true
+        return place.category?.trim()?.lowercase() in CAMPSITE_CATEGORY_LABELS
+    }
 
     /** First-line price and utility icon summary for overnight/camping/motorhome rows. */
     internal fun overnightSummary(): OvernightRowSummary? =
@@ -249,6 +269,7 @@ object SearchRanking {
         fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
         chargerIndex: ChargerStatusIndex? = null,
         vehicleLengthMeters: Double? = null,
+        clock: PlaceClock = defaultPlaceClock(),
     ): List<SearchResult> =
         rankWithMeta(
             query,
@@ -268,6 +289,7 @@ object SearchRanking {
             fuelCountries,
             chargerIndex = chargerIndex,
             vehicleLengthMeters = vehicleLengthMeters,
+            clock = clock,
         ).results
 
     internal fun rankWithMeta(
@@ -290,6 +312,7 @@ object SearchRanking {
         chargerIndex: ChargerStatusIndex? = null,
         precomputedCharger: PrecomputedChargerMatches? = null,
         vehicleLengthMeters: Double? = null,
+        clock: PlaceClock = defaultPlaceClock(),
     ): RankedResults {
         val tagSearch = parseTagSearch(query)
         val isCategorySearch =
@@ -364,7 +387,14 @@ object SearchRanking {
                             } else {
                                 tooShortRows.size
                             }
-                        return finishLinearRanking(fittingRows, area.view, scope, filters, showUnknownChargers).copy(
+                        return finishLinearRanking(
+                            fittingRows,
+                            area.view,
+                            scope,
+                            filters,
+                            showUnknownChargers,
+                            clock = clock,
+                        ).copy(
                             hiddenTooShortCount = hiddenCount,
                             hiddenTooShortOsmIds = tooShortRows.mapNotNull { it.place.osm }.toSet(),
                         )
@@ -552,7 +582,10 @@ object SearchRanking {
                                     val tooShortUris = tooShortRows.mapTo(HashSet()) { it.place.uri }
                                     withFactsFilter.filterNot { it.place.uri in tooShortUris }
                                 }
-                            val matchingAll = if (filters.hasChargerFilter) lengthAdmitted.applyChargerFilter(filters) else lengthAdmitted
+                            val matchingAll =
+                                lengthAdmitted
+                                    .let { if (filters.hasChargerFilter) it.applyChargerFilter(filters) else it }
+                                    .let { if (filters.hasOvernightFilter) it.applyOvernightFilter(filters.overnight, clock) else it }
                             val unknownAll =
                                 if (filters.hasChargerFilter) {
                                     lengthAdmitted.filter { it.isMissingChargerData(filters) }
@@ -687,10 +720,11 @@ object SearchRanking {
                         showUnknownChargers,
                         availableGrades,
                         activeGrade,
+                        clock,
                     )
                 }
             }
-        return finishLinearRanking(ranked, area.view, scope, filters, showUnknownChargers)
+        return finishLinearRanking(ranked, area.view, scope, filters, showUnknownChargers, clock = clock)
     }
 
     private fun finishLinearRanking(
@@ -701,13 +735,14 @@ object SearchRanking {
         showUnknownChargers: Boolean,
         availableFuelGrades: List<FuelGrade> = emptyList(),
         activeFuelGrade: FuelGrade? = null,
+        clock: PlaceClock = defaultPlaceClock(),
     ): RankedResults {
         val marked =
             if (view == null) {
                 ranked
             } else {
                 ranked.map { row -> row.copy(inView = row.place.point?.let(view::contains) == true) }
-            }
+            }.let { if (filters.hasOvernightFilter) it.applyOvernightFilter(filters.overnight, clock) else it }
         if (!filters.hasChargerFilter) {
             return RankedResults(
                 results = selectByScope(marked, view, scope, MAX_RESULTS),
@@ -1751,6 +1786,50 @@ private fun List<SearchResult>.applyChargerFilter(filters: SearchFilters): List<
     } else {
         filter { it.matchesChargerFilter(filters) }
     }
+
+private val OVERNIGHT_TOURISM_VALUES = setOf("caravan_site", "camp_site")
+private val CAMPSITE_CATEGORY_LABELS = setOf("campsite", "camp site", "tourism/camp_site")
+private val OVERNIGHT_CATEGORY_LABELS =
+    setOf("caravan site", "motorhome site", "tourism/caravan_site") + CAMPSITE_CATEGORY_LABELS
+
+private fun rawSeasonalFromDisplay(display: String?): String? =
+    when {
+        display == null -> null
+        display == "Open all year" -> "no"
+        display == "Seasonal" -> "yes"
+        display.startsWith("Open in ") -> display.removePrefix("Open in ")
+        display.startsWith("Season: ") -> display.removePrefix("Season: ")
+        else -> null
+    }
+
+/** True when [this] satisfies every active flag in [filters] at [clock]. */
+internal fun SearchResult.matchesOvernightFilter(
+    filters: OvernightFilters,
+    clock: PlaceClock = defaultPlaceClock(),
+): Boolean {
+    if (!filters.active) return true
+    val details = osmDetails ?: OsmDetails.from(place.facts)
+    if (filters.free && details?.isFreeFee != true) return false
+    if (filters.power && details?.hasPowerSupply != true) return false
+    val isStandaloneWaterPoint =
+        place.facts["amenity"]?.trim()?.equals("water_point", ignoreCase = true) == true && details?.waterPoint == null
+    if (filters.water && details?.hasWaterPoint != true && !isStandaloneWaterPoint) return false
+    val isStandaloneDumpStation =
+        place.facts["amenity"]?.trim()?.equals("sanitary_dump_station", ignoreCase = true) == true && details?.dumpStation == null
+    if (filters.dump && details?.hasDumpStation != true && !isStandaloneDumpStation) return false
+    if (filters.noCampsites && isCampsitePlace()) return false
+    if (filters.openNow) {
+        val hours = openingHours ?: details?.openingHours ?: place.facts["opening_hours"]
+        val seasonal = place.facts["seasonal"] ?: rawSeasonalFromDisplay(details?.season)
+        if (!isOvernightOpenOrInSeason(hours, seasonal, place.point, clock)) return false
+    }
+    return true
+}
+
+internal fun List<SearchResult>.applyOvernightFilter(
+    filters: OvernightFilters,
+    clock: PlaceClock = defaultPlaceClock(),
+): List<SearchResult> = if (!filters.active) this else filter { it.matchesOvernightFilter(filters, clock) }
 
 /** Combines persisted [keptFacts] with facts already carried by [offline] elements (such as Overpass answers). */
 internal fun mergeFactsByOsm(

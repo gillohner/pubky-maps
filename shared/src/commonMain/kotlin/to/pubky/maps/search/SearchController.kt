@@ -27,8 +27,11 @@ import to.pubky.maps.place.ChargerStatusIndex
 import to.pubky.maps.place.ChargerStatusLookup
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OsmChargerCandidate
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.place.defaultPlaceClock
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -195,7 +198,7 @@ data class SearchState(
                     results.any {
                         it.inView == true &&
                             (!filters.hasChargerFilter || it.matchesChargerFilter(filters))
-                    } || (!filters.hasChargerFilter && marked.any { it.liesIn(markedArea) })
+                    } || (!filters.hasChargerFilter && !filters.hasOvernightFilter && marked.any { it.liesIn(markedArea) })
                 )
             ) {
                 SearchScope.ThisArea
@@ -215,7 +218,9 @@ data class SearchState(
             val scope = listedScope
             // This area only once the marks came: the results were ranked for both, all elsewhere.
             val shown = if (scope == SearchScope.ThisArea) results.filter { it.inView != false } else results
-            if (marked.isEmpty() || scope == SearchScope.Everywhere || filters.hasChargerFilter || filters.cheapestFuel) {
+            if (marked.isEmpty() || scope == SearchScope.Everywhere || filters.hasChargerFilter || filters.cheapestFuel ||
+                filters.hasOvernightFilter
+            ) {
                 return shown
             }
             val dedupedMarked =
@@ -388,9 +393,25 @@ data class SearchState(
     val offersFuelFilter: Boolean
         get() = filters.hasFuelFilter || (resultsAreCurrent && availableFuelGrades.isNotEmpty())
 
-    /** True when any chip row (scope, type, EV charger, fuel or tag filter) is shown over the results. */
+    /** True when the overnight/motorhome/camping filter chips should show over the current results. */
+    val offersOvernightFilter: Boolean
+        get() {
+            if (filters.hasOvernightFilter) return true
+            if (!resultsAreCurrent || asksPinakesOnly(searchQueryText(resultsQuery))) return false
+            val category = resolvedCategory()
+            if (category != null) return category.isOvernightCategory()
+            return listed.isNotEmpty() && listed.all { it.isOvernightSiteKind }
+        }
+
+    /** True when the **No campsites** chip should be shown alongside the other overnight chips. */
+    val offersNoCampsitesFilter: Boolean
+        get() = filters.overnight.noCampsites || (offersOvernightFilter && resolvedCategory()?.isCampsiteOnlyCategory() != true)
+
+    /** True when any chip row (scope, type, EV charger, fuel, overnight or tag filter) is shown over the results. */
     val offersChips: Boolean
-        get() = offersScope || offersTypeFilter || offersChargerFilter || offersFuelFilter || offeredTags.isNotEmpty()
+        get() =
+            offersScope || offersTypeFilter || offersChargerFilter || offersFuelFilter ||
+                offersOvernightFilter || offeredTags.isNotEmpty()
 
     /** Neither source could be reached: search is offline. */
     val offline: Boolean
@@ -450,6 +471,9 @@ class SearchController(
     private val onFuelMatch: (stationsExamined: Int) -> Unit = {},
     private val onChargerMatch: (stationsExamined: Int) -> Unit = {},
     private val vehicleLengthMeters: () -> Double? = { null },
+    private val clock: () -> PlaceClock = ::defaultPlaceClock,
+    private val zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
+    private val ensureTimeZonesLoaded: suspend () -> Unit = { PlaceTimeZones.ensureLoaded(io) },
 ) {
     private val _state = MutableStateFlow(SearchState())
     val state: StateFlow<SearchState> = _state.asStateFlow()
@@ -462,6 +486,9 @@ class SearchController(
 
     /** What Search does after the answers: open a lone result. Waits for [searchJob]. */
     private var submitJob: Job? = null
+
+    /** Deferred time-zone load triggered when **Open now** is tapped before boundaries finish loading. */
+    private var timeZoneLoadJob: Job? = null
 
     /** The answers behind the results shown, so another [SearchScope] lists them without asking again. */
     private var shown: Shown? = null
@@ -486,6 +513,8 @@ class SearchController(
     private fun cancelSearch() {
         submitJob?.cancel()
         searchJob?.cancel()
+        timeZoneLoadJob?.cancel()
+        timeZoneLoadJob = null
         searchText = null
     }
 
@@ -970,6 +999,48 @@ class SearchController(
         updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = false)
     }
 
+    /** Toggles an overnight/motorhome/camping filter chip without re-asking servers. */
+    fun toggleOvernightFilter(filter: OvernightFilter) {
+        val current = state.value
+        val next = current.filters.copy(overnight = current.filters.overnight.toggle(filter))
+        val versionBefore = zonesVersion.value
+        updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = current.showUnknownChargers)
+        if (next.overnight.openNow) {
+            refreshOpenNowWhenTimeZonesLoad(versionBefore)
+        }
+    }
+
+    private fun refreshOpenNowWhenTimeZonesLoad(versionAtTap: Int) {
+        if (zonesVersion.value != versionAtTap) {
+            val updated = state.value
+            if (updated.mode != SearchMode.Idle && updated.filters.overnight.openNow) {
+                updateLocalView(
+                    nextScope = updated.scope,
+                    nextFilters = updated.filters,
+                    pickedScope = false,
+                    nextShowUnknown = updated.showUnknownChargers,
+                    preserveFitted = true,
+                )
+            }
+            return
+        }
+        if (zonesVersion.value > 0 || timeZoneLoadJob?.isActive == true) return
+        timeZoneLoadJob =
+            scope.launch {
+                ensureTimeZonesLoaded()
+                val current = state.value
+                if (current.mode != SearchMode.Idle && current.filters.overnight.openNow && zonesVersion.value != versionAtTap) {
+                    updateLocalView(
+                        nextScope = current.scope,
+                        nextFilters = current.filters,
+                        pickedScope = false,
+                        nextShowUnknown = current.showUnknownChargers,
+                        preserveFitted = true,
+                    )
+                }
+            }
+    }
+
     /** Re-ranks active results when Settings -> My vehicle changes. */
     fun onVehicleChanged() {
         val current = state.value
@@ -1117,9 +1188,15 @@ class SearchController(
         cancelSearch()
         val nextWithFilters = current.copy(filters = next)
         val pinakesOnly = nextWithFilters.asksPinakesOnly(searchText)
+        val effectiveFilters =
+            if (pinakesOnly && next.hasOvernightFilter) {
+                next.copy(overnight = OvernightFilters())
+            } else {
+                next
+            }
         _state.update {
             it.copy(
-                filters = next,
+                filters = effectiveFilters,
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
                 hiddenTooShortCount = 0,
@@ -1699,6 +1776,7 @@ class SearchController(
             chargerIndex = a.chargerIndex,
             precomputedCharger = resolvedCharger,
             vehicleLengthMeters = vehicleLengthMeters,
+            clock = clock(),
         )
     }
 
@@ -1966,7 +2044,9 @@ class SearchController(
         // The rows "Search this area" keeps of the area before are no place in this one; ignore
         // untagged tile badges once an EV plug/power filter is active, or when Overpass already hid them.
         val survivingMarked = marked.filter { m -> m.place.osm == null || m.place.osm !in inArea.hiddenTooShortOsmIds }
-        if (inArea.matchingCount == 0 && (s.filters.hasChargerFilter || survivingMarked.none { it.liesIn(area) })) {
+        if (inArea.matchingCount == 0 &&
+            (s.filters.hasChargerFilter || s.filters.hasOvernightFilter || survivingMarked.none { it.liesIn(area) })
+        ) {
             return RankedFor(
                 both.results,
                 false,
@@ -2014,6 +2094,9 @@ class SearchController(
         val categoryText = tagSearch?.text ?: if (tagSearch == null) text else ""
         val category = if (eventsOnlyQuery) null else searchCategoryIfLoaded(categoryText, languagesFor(area))
         val askCategorySources = !pinakesOnly && category != null
+        if ((askCategorySources && category.isOvernightCategory()) || filters.overnight.openNow) {
+            ensureTimeZonesLoaded()
+        }
         val isChargingCategory = askCategorySources && category.tags.any { it.key == "amenity" && it.value == "charging_station" }
         val nextFilters =
             when {

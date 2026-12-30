@@ -152,6 +152,8 @@ data class SearchActions(
     val onToggleCheapestFuel: () -> Unit = {},
     /** The user picked a fuel grade for cheapest sorting and row pricing. */
     val onFuelGradeChange: (FuelGrade?) -> Unit = {},
+    /** The user toggled an overnight/motorhome/camping filter chip over the results. */
+    val onToggleOvernightFilter: (OvernightFilter) -> Unit = {},
     /** The user tapped a Pubky tag filter chip over the results. */
     val onToggleTagFilter: (String) -> Unit = {},
     /** Opens the user's bookmarks and collections; null where there are none. */
@@ -644,6 +646,13 @@ private fun FilterChips(
                 }
             }
         }
+        if (state.offersOvernightFilter) {
+            overnightFilterChips(
+                filters = state.filters.overnight,
+                includeNoCampsites = state.offersNoCampsitesFilter,
+                onToggle = actions.onToggleOvernightFilter,
+            )
+        }
         items(tags, key = { "tag:$it" }) { tag ->
             val picked = tag in state.filters.tags
             FilterChip(
@@ -767,6 +776,16 @@ internal fun statusLine(
             state.listed.isEmpty() &&
             !(state.filters.availableOnly && state.chargerStatusFailed) &&
             (state.overpass == SourceState.Answered || state.offlineMaps == SourceState.Answered)
+    val emptyOvernightFilter =
+        state.filters.hasOvernightFilter &&
+            !state.searching &&
+            state.resultsAreCurrent &&
+            state.listed.isEmpty() &&
+            (
+                state.overpass == SourceState.Answered ||
+                    state.offlineMaps == SourceState.Answered ||
+                    (state.overpass == SourceState.Idle && (state.photon == SourceState.Answered || state.pinakes == SourceState.Answered))
+            )
     val emptyTooShort =
         !state.searching &&
             state.resultsAreCurrent &&
@@ -776,6 +795,10 @@ internal fun statusLine(
     return when {
         emptyChargerFilter -> {
             emptyChargerFilterMessage(state)
+        }
+
+        emptyOvernightFilter -> {
+            emptyOvernightFilterMessage(state)
         }
 
         emptyTooShort -> {
@@ -845,6 +868,8 @@ internal fun statusLine(
             // A category's places in view are on the map, from its tiles (CategoryPins), list or not.
             if (state.filters.hasChargerFilter) {
                 emptyChargerFilterMessage(state)
+            } else if (state.filters.hasOvernightFilter) {
+                emptyOvernightFilterMessage(state)
             } else if (state.hiddenTooShortCount > 0) {
                 tooShortMessage(state.hiddenTooShortCount)
             } else if (state.categoryOnMap != null) {
@@ -873,6 +898,49 @@ private fun emptyChargerFilterMessage(state: SearchState): String {
         "No matching charging stations in this area"
     } else {
         "No charging stations match your plug or power filter"
+    }
+}
+
+private fun emptyOvernightFilterMessage(state: SearchState): String {
+    val summary = state.filters.overnight.summaryLabel()
+    val inArea = state.listedScope == SearchScope.ThisArea && state.resultsViewKnown
+    return when {
+        state.offline && state.offlineMaps == SourceState.Answered -> {
+            if (inArea) {
+                "Nothing in this area of your offline maps matches $summary"
+            } else {
+                "Nothing in your offline maps matches $summary"
+            }
+        }
+
+        inArea -> {
+            "Nothing in this area matches $summary"
+        }
+
+        else -> {
+            "No overnight places match $summary"
+        }
+    }
+}
+
+/** Adds overnight/motorhome/camping filter chips (`Free`, `Power`, `Water`, `Dump`, `Open now`, `No campsites`). */
+internal fun androidx.compose.foundation.lazy.LazyListScope.overnightFilterChips(
+    filters: OvernightFilters,
+    includeNoCampsites: Boolean,
+    onToggle: (OvernightFilter) -> Unit,
+    keyPrefix: String = "overnight",
+) {
+    for (filter in OvernightFilter.entries) {
+        if (filter == OvernightFilter.NoCampsites && !includeNoCampsites) continue
+        item(key = "$keyPrefix:${filter.name}") {
+            val picked = filters.isSelected(filter)
+            FilterChip(
+                selected = picked,
+                onClick = { onToggle(filter) },
+                label = { Text(filter.label) },
+                leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
+            )
+        }
     }
 }
 

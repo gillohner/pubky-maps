@@ -21,6 +21,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.PositionTrouble
+import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.Directions
@@ -36,6 +37,7 @@ import to.pubky.maps.routing.Turn
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.OvernightFilters
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.status.ServicePart
@@ -452,6 +454,83 @@ class GuidanceScreenshotTest {
 
     @Test
     fun guidanceSearchResultsTabletDark() = capture("guidance-search-results", Device.Tablet, dark = true) { Guiding(searchResultsUi) }
+
+    private val overnightAlongResultsUi =
+        guidance(onTheWay).copy(
+            onSearchAlongRoute = {},
+            alongRouteSearch =
+                GuidanceSearchUi(
+                    state =
+                        AlongRouteState(
+                            open = true,
+                            query = "Overnight",
+                            activeTile = AlongRouteTile.Overnight,
+                            overnightFilters = OvernightFilters(free = true, noCampsites = true),
+                            offersOvernightFilter = true,
+                            offersNoCampsitesFilter = true,
+                            results =
+                                listOf(
+                                    AlongRoutePlace(
+                                        result =
+                                            SearchResult(
+                                                place =
+                                                    PlaceRef(
+                                                        uri = "osm:node/501",
+                                                        name = "Stellplatz Donaubad",
+                                                        point = GeoPoint(47.3720, 8.5450),
+                                                        osm = OsmId(OsmType.Node, 501),
+                                                        source = PlaceSource.Map,
+                                                        category = "Caravan site",
+                                                        facts =
+                                                            mapOf(
+                                                                "tourism" to "caravan_site",
+                                                                "fee" to "no",
+                                                                "power_supply" to "yes",
+                                                                "water_point" to "yes",
+                                                                "sanitary_dump_station" to "yes",
+                                                            ),
+                                                    ),
+                                                osmDetails =
+                                                    OsmDetails.from(
+                                                        mapOf(
+                                                            "tourism" to "caravan_site",
+                                                            "fee" to "no",
+                                                            "power_supply" to "yes",
+                                                            "water_point" to "yes",
+                                                            "sanitary_dump_station" to "yes",
+                                                        ),
+                                                    ),
+                                                kind = PlaceKind.CaravanSite,
+                                            ),
+                                        detourMeters = 180.0,
+                                        alongMeters = 2_400.0,
+                                        detourSeconds = 120.0,
+                                    ),
+                                ),
+                        ),
+                    onClose = {},
+                    onBackToTiles = {},
+                    onPickTile = {},
+                    onSubmitQuery = {},
+                    onPickPlace = {},
+                ),
+        )
+
+    @Test
+    fun guidanceAlongRouteOvernightPhoneLight() =
+        capture("guidance-along-route-overnight", Device.Phone, dark = false) { Guiding(overnightAlongResultsUi) }
+
+    @Test
+    fun guidanceAlongRouteOvernightPhoneDark() =
+        capture("guidance-along-route-overnight", Device.Phone, dark = true) { Guiding(overnightAlongResultsUi) }
+
+    @Test
+    fun guidanceAlongRouteOvernightTabletLight() =
+        capture("guidance-along-route-overnight", Device.Tablet, dark = false) { Guiding(overnightAlongResultsUi) }
+
+    @Test
+    fun guidanceAlongRouteOvernightTabletDark() =
+        capture("guidance-along-route-overnight", Device.Tablet, dark = true) { Guiding(overnightAlongResultsUi) }
 
     @Test
     fun guidanceSearchTilesLandscapePhoneLight() =

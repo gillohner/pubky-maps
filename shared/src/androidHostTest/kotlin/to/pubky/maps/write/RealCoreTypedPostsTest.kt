@@ -17,7 +17,10 @@ import to.pubky.maps.routes.MAX_ROUTE_CONTENT_CHARS
 import to.pubky.maps.routes.PRIVATE_ROUTE_ID_PREFIX
 import to.pubky.maps.routes.Polyline5
 import to.pubky.maps.routes.PrivateRouteRecord
+import to.pubky.maps.routes.SavedRouteKind
 import to.pubky.maps.routes.privateRouteToGpx
+import to.pubky.maps.routes.privateRouteToSavedRoute
+import to.pubky.maps.routes.savedRouteFactsText
 import to.pubky.maps.routes.toPrivateRouteDraft
 import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.Gpx
@@ -193,5 +196,49 @@ class RealCoreTypedPostsTest {
         val built = writes.buildPrivateRoute(AUTHOR, draft)
         val contentJson = json(built.json)["content"]!!.jsonPrimitive.content
         assertTrue(contentJson.length <= MAX_ROUTE_CONTENT_CHARS, "content length=${contentJson.length}")
+    }
+
+    @Test
+    fun noTimesTrackWithClimbKeepsClimbInCoreRoutePostAndSavedSummary() {
+        val trackPoints =
+            listOf(
+                GeoPoint(47.3769, 8.5417),
+                GeoPoint(47.3740, 8.5440),
+                GeoPoint(47.3702, 8.5484),
+            )
+        val openTrack =
+            OpenTrack(
+                track =
+                    Track(
+                        name = "Uetliberg ridge",
+                        lines = listOf(trackPoints),
+                        climb = Climb(up = 420.0, down = 0.0),
+                    ),
+                title = "Uetliberg ridge",
+                openedAt = 3L,
+            )
+        val draft = assertNotNull(toPrivateRouteDraft(openTrack, normalizeUri = writes::normalize))
+        val built = writes.buildPrivateRoute(AUTHOR, draft)
+        val coreParsed = readPrivateRoute("pubky://$AUTHOR${built.path}", built.json.encodeToByteArray())
+        assertEquals(false, coreParsed.recorded)
+        assertEquals(420L, coreParsed.ascentM)
+        assertEquals(0L, coreParsed.descentM)
+
+        val record =
+            PrivateRouteRecord(
+                uri = built.uri,
+                path = built.path,
+                id = coreParsed.id,
+                editId = coreParsed.editId,
+                createdAtMs = coreParsed.createdAtMs,
+                draft = draft,
+            )
+        val saved = privateRouteToSavedRoute(record)
+        assertEquals(SavedRouteKind.Planned, saved.kind)
+        assertEquals(420.0, saved.climbUpMeters)
+        assertEquals(0.0, saved.climbDownMeters)
+        assertTrue(saved.canTrimEnds == true)
+        val facts = savedRouteFactsText(saved)
+        assertTrue(facts.contains("↑\u00A0420\u00A0m ↓\u00A00\u00A0m"), "missing climb in: $facts")
     }
 }

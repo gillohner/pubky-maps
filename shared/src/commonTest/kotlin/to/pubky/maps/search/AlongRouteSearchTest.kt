@@ -2,12 +2,15 @@ package to.pubky.maps.search
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.fuel.FuelCountriesAnswer
 import to.pubky.maps.fuel.FuelCountryMeta
@@ -2149,5 +2152,756 @@ class AlongRouteSearchTest {
             advanceUntilIdle()
             assertTrue(controller.state.value.sortByCheapest)
             assertEquals(FuelGrade.Petrol95, controller.state.value.activeFuelGrade)
+        }
+
+    @Test
+    fun alongRouteOvernightFiltersFilterLocallyRequestMissingDetoursAndKeepAcrossReroute() =
+        runTest {
+            val winterClock = PlaceClock(LocalDateTime(2026, 1, 15, 12, 0).toInstant(TimeZone.UTC), TimeZone.UTC)
+            var overpassCalls = 0
+            var detourCalls = 0
+            val p1 =
+                OfflinePlace(
+                    name = "Paid Camp Closed Winter",
+                    osm = OsmId(OsmType.Node, 6601),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(47.3720, 8.5401),
+                    facts = mapOf("tourism" to "camp_site", "fee" to "yes", "seasonal" to "summer"),
+                )
+            val p2 =
+                OfflinePlace(
+                    name = "Free Dump Stellplatz",
+                    osm = OsmId(OsmType.Node, 6602),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.3740, 8.5402),
+                    facts =
+                        mapOf(
+                            "tourism" to "caravan_site",
+                            "fee" to "no",
+                            "power_supply" to "yes",
+                            "water_point" to "yes",
+                            "sanitary_dump_station" to "yes",
+                            "opening_hours" to "24/7",
+                        ),
+                )
+            val p3 =
+                OfflinePlace(
+                    name = "Free No-Dump Parking",
+                    osm = OsmId(OsmType.Node, 6603),
+                    key = "amenity",
+                    value = "parking",
+                    category = "Parking",
+                    point = GeoPoint(47.3760, 8.5403),
+                    facts = mapOf("amenity" to "parking", "motorhome" to "yes", "fee" to "no"),
+                )
+            val extraSites =
+                (4..10).map { i ->
+                    OfflinePlace(
+                        name = "Paid Site $i",
+                        osm = OsmId(OsmType.Node, 6600L + i),
+                        key = "tourism",
+                        value = "caravan_site",
+                        category = "Caravan site",
+                        point = GeoPoint(47.3710 + i * 0.0005, 8.5400),
+                        facts = mapOf("tourism" to "caravan_site", "fee" to "yes"),
+                    )
+                }
+            val allPlaces = listOf(p1, p2) + extraSites + listOf(p3)
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        overpassCalls++
+                        return SourceAnswer.Answered(allPlaces, "overpass")
+                    }
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            clock = { winterClock },
+                        ),
+                    detourSeconds = { pts ->
+                        detourCalls++
+                        pts.map { pt -> if (pt == p3.point) 30.0 else 180.0 }
+                    },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, fuelDirections)
+            advanceUntilIdle()
+            assertEquals(1, overpassCalls)
+            assertEquals(1, detourCalls)
+            assertTrue(controller.state.value.offersOvernightFilter)
+            assertTrue(controller.state.value.offersNoCampsitesFilter)
+            // p3 was 10th (> MAX_ALONG_RESULTS = 8) initially, so it has no detourSeconds yet.
+            assertFalse(
+                controller.state.value.results
+                    .any { it.result.place.name == p3.name },
+            )
+
+            // Filtering by Free surfaces p3 into the shown list, triggers missing detour fetch, and orders 30s before 180s.
+            controller.toggleOvernightFilter(OvernightFilter.Free)
+            advanceUntilIdle()
+            assertEquals(1, overpassCalls)
+            assertEquals(2, detourCalls)
+            assertEquals(
+                listOf("Free No-Dump Parking", "Free Dump Stellplatz"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+
+            // Filtering further by Dump, Power, Water, OpenNow, and NoCampsites leaves only p2.
+            controller.toggleOvernightFilter(OvernightFilter.Dump)
+            controller.toggleOvernightFilter(OvernightFilter.Power)
+            controller.toggleOvernightFilter(OvernightFilter.Water)
+            controller.toggleOvernightFilter(OvernightFilter.OpenNow)
+            controller.toggleOvernightFilter(OvernightFilter.NoCampsites)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Free Dump Stellplatz"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+
+            // Reroute with preserveFuelFilter keeps active overnight filters.
+            controller.pickTile(AlongRouteTile.Overnight, fuelDirections, preserveFuelFilter = true)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.overnightFilters.free)
+            assertTrue(controller.state.value.overnightFilters.dump)
+            assertEquals(
+                listOf("Free Dump Stellplatz"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+
+            // Switching to another tile clears overnight filters, and campsite-only text search omits No campsites.
+            controller.pickTile(AlongRouteTile.Fuel, fuelDirections)
+            advanceUntilIdle()
+            assertFalse(controller.state.value.overnightFilters.active)
+
+            controller.searchText("campsite", fuelDirections)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.offersOvernightFilter)
+            assertFalse(controller.state.value.offersNoCampsitesFilter)
+        }
+
+    @Test
+    fun alongRouteOvernightToggleDuringInitialDetoursTriggersMissingDetourFetch() =
+        runTest {
+            val initialGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var detourCalls = 0
+            val p1 =
+                OfflinePlace(
+                    name = "Paid Camp 1",
+                    osm = OsmId(OsmType.Node, 6701),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(47.3720, 8.5401),
+                    facts = mapOf("tourism" to "camp_site", "fee" to "yes"),
+                )
+            val extras =
+                (2..9).map { i ->
+                    OfflinePlace(
+                        name = "Paid Site $i",
+                        osm = OsmId(OsmType.Node, 6700L + i),
+                        key = "tourism",
+                        value = "caravan_site",
+                        category = "Caravan site",
+                        point = GeoPoint(47.3720 + i * 0.0004, 8.5400),
+                        facts = mapOf("tourism" to "caravan_site", "fee" to "yes"),
+                    )
+                }
+            val freeLate =
+                OfflinePlace(
+                    name = "Late Free Stellplatz",
+                    osm = OsmId(OsmType.Node, 6799),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.3770, 8.5405),
+                    facts = mapOf("tourism" to "caravan_site", "fee" to "no"),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(p1) + extras + listOf(freeLate), "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(fakeSearch, io = StandardTestDispatcher(testScheduler)),
+                    detourSeconds = { pts ->
+                        detourCalls++
+                        if (detourCalls == 1) initialGate.await()
+                        pts.map { pt -> if (pt == freeLate.point) 45.0 else 120.0 }
+                    },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, fuelDirections)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.computingDetours)
+            assertEquals(1, detourCalls)
+
+            // Toggle Free while initial detours are still in flight.
+            controller.toggleOvernightFilter(OvernightFilter.Free)
+            assertEquals(
+                listOf("Late Free Stellplatz"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+            assertEquals(
+                null,
+                controller.state.value.results
+                    .single()
+                    .detourSeconds,
+            )
+
+            // Completing initial detours now triggers a follow-up fetch for the surfaced Free stop.
+            initialGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(2, detourCalls)
+            assertEquals(
+                45.0,
+                controller.state.value.results
+                    .single()
+                    .detourSeconds,
+            )
+        }
+
+    @Test
+    fun alongRouteOffersOvernightOnlyForOvernightTileCategoryOrAllOvernightTextResults() =
+        runTest {
+            val camp =
+                OfflinePlace(
+                    name = "Incidental Camp",
+                    osm = OsmId(OsmType.Node, 6801),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(47.3740, 8.5402),
+                    facts = mapOf("tourism" to "camp_site", "fee" to "no"),
+                )
+            val restaurant =
+                OfflinePlace(
+                    name = "Bistro",
+                    osm = OsmId(OsmType.Node, 6802),
+                    key = "amenity",
+                    value = "restaurant",
+                    category = "Restaurant",
+                    point = GeoPoint(47.3745, 8.5403),
+                    facts = mapOf("amenity" to "restaurant"),
+                )
+            val parkPhoton =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 6803),
+                    name = "Donau Park",
+                    point = GeoPoint(47.3750, 8.5404),
+                    osmKey = "leisure",
+                    osmValue = "park",
+                    type = "park",
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = "Zurich",
+                    state = null,
+                    country = "Switzerland",
+                    rank = 0,
+                )
+            val campPhoton =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 6801),
+                    name = "Donau Camp",
+                    point = GeoPoint(47.3740, 8.5402),
+                    osmKey = "tourism",
+                    osmValue = "camp_site",
+                    type = "camp_site",
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = "Zurich",
+                    state = null,
+                    country = "Switzerland",
+                    rank = 1,
+                )
+            var photonHits: List<PhotonPlace> = emptyList()
+            var overpassHits: List<OfflinePlace> = listOf(restaurant, camp)
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(photonHits, "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(overpassHits, "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(fakeSearch, io = StandardTestDispatcher(testScheduler)),
+                    detourSeconds = { pts -> pts.map { 60.0 } },
+                    scope = this,
+                )
+
+            // Non-overnight tile (Food) with an incidental campsite must NOT offer overnight chips.
+            controller.pickTile(AlongRouteTile.Food, fuelDirections)
+            advanceUntilIdle()
+            assertFalse(controller.state.value.offersOvernightFilter)
+
+            // Non-overnight category text search ("restaurant") must NOT offer overnight chips.
+            controller.searchText("restaurant", fuelDirections)
+            advanceUntilIdle()
+            assertFalse(controller.state.value.offersOvernightFilter)
+
+            // Free-text search with mixed (non-overnight + campsite) shown hits must NOT offer overnight chips.
+            photonHits = listOf(parkPhoton, campPhoton)
+            controller.searchText("Donau", fuelDirections)
+            advanceUntilIdle()
+            assertFalse(controller.state.value.offersOvernightFilter)
+
+            // Free-text search whose shown hits are ALL overnight sites DOES offer overnight chips.
+            photonHits = listOf(campPhoton)
+            controller.searchText("Donau Camp", fuelDirections)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.offersOvernightFilter)
+        }
+
+    @Test
+    fun alongRouteOpenNowLoadsTimeZonesAndReFiltersResults() =
+        runTest {
+            val tokyo = GeoPoint(35.6762, 139.6503)
+            val tokyoDirections =
+                Directions(
+                    placeUri = "osm:node/6810",
+                    place = GeoPoint(35.6600, 139.6503),
+                    mode = TravelMode.Car,
+                    position = tokyo,
+                    status =
+                        RouteStatus.Found(
+                            Route(
+                                listOf(tokyo, GeoPoint(35.6700, 139.6503), GeoPoint(35.6600, 139.6503)),
+                                seconds = 420.0,
+                                meters = 2_400.0,
+                            ),
+                            "https://valhalla.test",
+                        ),
+                    guiding = true,
+                )
+            val tokyoSite =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 6811),
+                    name = "Tokyo RV Stop",
+                    point = GeoPoint(35.6700, 139.6503),
+                    osmKey = "tourism",
+                    osmValue = "caravan_site",
+                    type = "caravan_site",
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = "Tokyo",
+                    state = null,
+                    country = "Japan",
+                    rank = 0,
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(listOf(tokyoSite), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+                }
+            val fakeHours =
+                object : KeptOpeningHours {
+                    override suspend fun hoursOf(elements: Collection<OsmId>) = mapOf(OsmId(OsmType.Node, 6811) to "Mo-Fr 09:00-17:00")
+                }
+            val zurichZone = TimeZone.of("Europe/Zurich")
+            val tokyoZone = TimeZone.of("Asia/Tokyo")
+            val instant = LocalDateTime(2026, 1, 12, 14, 0).toInstant(zurichZone)
+            val fakeZonesVersion = MutableStateFlow(0)
+            val ensureGate = CompletableDeferred<Unit>()
+            var ensureCalls = 0
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            placeSearch = fakeSearch,
+                            hours = fakeHours,
+                            io = StandardTestDispatcher(testScheduler),
+                            clock = {
+                                PlaceClock(instant, zurichZone, zonesVersion = fakeZonesVersion.value).apply {
+                                    zoneLookup = { if (fakeZonesVersion.value == 0) null else tokyoZone }
+                                }
+                            },
+                            zonesVersion = fakeZonesVersion,
+                            ensureTimeZonesLoaded = {
+                                ensureCalls++
+                                ensureGate.await()
+                                fakeZonesVersion.value = 1
+                            },
+                        ),
+                    detourSeconds = { pts -> pts.map { 60.0 } },
+                    scope = this,
+                )
+
+            controller.searchText("Tokyo RV Stop", tokyoDirections)
+            advanceUntilIdle()
+            assertEquals(0, ensureCalls)
+            assertTrue(controller.state.value.offersOvernightFilter)
+
+            controller.toggleOvernightFilter(OvernightFilter.OpenNow)
+            runCurrent()
+            assertEquals(1, ensureCalls)
+            assertEquals(
+                listOf("Tokyo RV Stop"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+
+            ensureGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(emptyList(), controller.state.value.results)
+        }
+
+    @Test
+    fun alongRouteAsksDetourSecondsOncePerStopEvenWhenRoutingReturnsNull() =
+        runTest {
+            var detourCalls = 0
+            val p1 =
+                OfflinePlace(
+                    name = "Paid Camp 1",
+                    osm = OsmId(OsmType.Node, 6821),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(47.3720, 8.5401),
+                    facts = mapOf("tourism" to "camp_site", "fee" to "yes"),
+                )
+            val extras =
+                (2..8).map { i ->
+                    OfflinePlace(
+                        name = "Paid Site $i",
+                        osm = OsmId(OsmType.Node, 6820L + i),
+                        key = "tourism",
+                        value = "caravan_site",
+                        category = "Caravan site",
+                        point = GeoPoint(47.3720 + i * 0.0004, 8.5400),
+                        facts = mapOf("tourism" to "caravan_site", "fee" to "yes"),
+                    )
+                }
+            val unroutableFree =
+                OfflinePlace(
+                    name = "Unroutable Free Site",
+                    osm = OsmId(OsmType.Node, 6899),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.3770, 8.5405),
+                    facts = mapOf("tourism" to "caravan_site", "fee" to "no", "power_supply" to "yes"),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(p1) + extras + listOf(unroutableFree), "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(fakeSearch, io = StandardTestDispatcher(testScheduler)),
+                    detourSeconds = { pts ->
+                        detourCalls++
+                        pts.map { pt -> if (pt == unroutableFree.point) null else 120.0 }
+                    },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, fuelDirections)
+            advanceUntilIdle()
+            assertEquals(1, detourCalls)
+
+            // First toggle asks routing for unroutableFree once (gets null).
+            controller.toggleOvernightFilter(OvernightFilter.Free)
+            advanceUntilIdle()
+            assertEquals(2, detourCalls)
+
+            // Subsequent filter toggles in the same search do NOT re-ask for unroutableFree.
+            controller.toggleOvernightFilter(OvernightFilter.Power)
+            advanceUntilIdle()
+            controller.toggleOvernightFilter(OvernightFilter.Power)
+            advanceUntilIdle()
+            assertEquals(2, detourCalls)
+        }
+
+    @Test
+    fun alongRouteRetriesDetourSecondsAfterFailedRequestInRunSearchAndFilterRefresh() =
+        runTest {
+            var detourCalls = 0
+            var failDetours = true
+            val p1 =
+                OfflinePlace(
+                    name = "Free Site 1",
+                    osm = OsmId(OsmType.Node, 6901),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.3720, 8.5401),
+                    facts = mapOf("tourism" to "caravan_site", "fee" to "no", "power_supply" to "yes"),
+                )
+            val p2 =
+                OfflinePlace(
+                    name = "Free Site 2",
+                    osm = OsmId(OsmType.Node, 6902),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.3740, 8.5402),
+                    facts = mapOf("tourism" to "caravan_site", "fee" to "no"),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(p1, p2), "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(fakeSearch, io = StandardTestDispatcher(testScheduler)),
+                    detourSeconds = { pts ->
+                        detourCalls++
+                        if (failDetours) error("network error")
+                        pts.map { 90.0 }
+                    },
+                    scope = this,
+                )
+
+            // Initial runSearch detour call fails: stops must NOT be marked as attempted.
+            controller.pickTile(AlongRouteTile.Overnight, fuelDirections)
+            advanceUntilIdle()
+            assertEquals(1, detourCalls)
+            assertTrue(
+                controller.state.value.results
+                    .all { it.detourSeconds == null },
+            )
+
+            // Subsequent filter toggle while still failing retries and fails again, still leaving them un-marked.
+            controller.toggleOvernightFilter(OvernightFilter.Free)
+            advanceUntilIdle()
+            assertEquals(2, detourCalls)
+            assertTrue(
+                controller.state.value.results
+                    .all { it.detourSeconds == null },
+            )
+
+            // Once routing recovers, the next filter toggle asks again and populates detourSeconds.
+            failDetours = false
+            controller.toggleOvernightFilter(OvernightFilter.Power)
+            advanceUntilIdle()
+            assertEquals(3, detourCalls)
+            assertEquals(
+                listOf(90.0),
+                controller.state.value.results
+                    .map { it.detourSeconds },
+            )
+        }
+
+    @Test
+    fun alongRouteOnVehicleChangedKeepsOvernightFilterAcrossLengthAndFuelChanges() =
+        runTest {
+            val shortFree =
+                OfflinePlace(
+                    name = "Short Free Site",
+                    osm = OsmId(OsmType.Node, 6911),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.3720, 8.5401),
+                    facts = mapOf("tourism" to "caravan_site", "fee" to "no", "maxlength" to "6"),
+                )
+            val longFree =
+                OfflinePlace(
+                    name = "Long Free Site",
+                    osm = OsmId(OsmType.Node, 6912),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.3740, 8.5402),
+                    facts = mapOf("tourism" to "caravan_site", "fee" to "no", "maxlength" to "10"),
+                )
+            val longPaid =
+                OfflinePlace(
+                    name = "Long Paid Site",
+                    osm = OsmId(OsmType.Node, 6913),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.3760, 8.5403),
+                    facts = mapOf("tourism" to "caravan_site", "fee" to "yes", "maxlength" to "10"),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(shortFree, longFree, longPaid), "overpass")
+                }
+            var vehicleLength = 5.0
+            var vehicleFuel = "fuel:diesel"
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            vehicleLengthMeters = { vehicleLength },
+                            preferredFuel = { vehicleFuel },
+                        ),
+                    detourSeconds = { pts -> pts.map { 60.0 } },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, fuelDirections)
+            advanceUntilIdle()
+            controller.toggleOvernightFilter(OvernightFilter.Free)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Short Free Site", "Long Free Site"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+
+            // Changing vehicle length alone keeps the overnight filter active and hides too-short sites.
+            vehicleLength = 8.0
+            controller.onVehicleChanged()
+            assertTrue(controller.state.value.overnightFilters.free)
+            assertEquals(1, controller.state.value.hiddenTooShortCount)
+            assertEquals(
+                listOf("Long Free Site"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+
+            // Changing fuel alone keeps the overnight filter intact.
+            vehicleFuel = "fuel:octane_95"
+            controller.onVehicleChanged()
+            assertTrue(controller.state.value.overnightFilters.free)
+            assertEquals(
+                listOf("Long Free Site"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
         }
 }

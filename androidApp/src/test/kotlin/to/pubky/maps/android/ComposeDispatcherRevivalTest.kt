@@ -6,6 +6,8 @@ import androidx.compose.ui.platform.AndroidUiDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.FixMethodOrder
 import org.junit.Test
@@ -67,5 +69,17 @@ class ComposeDispatcherRevivalTest {
         assertEquals("every frame asked for came, once", 3, frameTimes.size)
         // The second frame callback may run a frame again in the same vsync: never with an earlier time.
         assertEquals("frame times never go back", frameTimes.sorted(), frameTimes)
+    }
+
+    @Test
+    fun d_setPostedTrueFailsWhenDispatcherWasNotCreated() {
+        val uninitialized = lazy<Any> { error("must not initialize") }
+        assertFalse(ComposeDispatcherRevival.setPosted(false, uninitialized))
+        assertThrows(IllegalStateException::class.java) {
+            ComposeDispatcherRevival.setPosted(true, uninitialized)
+        }
+        AndroidUiDispatcher.Main
+        assertTrue(ComposeDispatcherRevival.setPosted(true))
+        assertTrue(ComposeDispatcherRevival.revive())
     }
 }

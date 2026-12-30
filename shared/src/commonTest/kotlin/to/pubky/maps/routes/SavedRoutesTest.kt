@@ -105,6 +105,36 @@ class SavedRoutesTest {
         assertEquals("On foot, 1.4 km, 15 minutes", savedRouteFactsText(planned, DistanceUnit.Kilometres, spoken = true))
         assertEquals("On foot · 0.9 mi · 15\u00A0min", savedRouteFactsText(planned, DistanceUnit.MilesYards))
 
+        val plannedWithClimb =
+            planned.copy(
+                climbUpMeters = 468.0,
+                climbDownMeters = 7.0,
+            )
+        assertEquals(
+            "On foot · 1.4 km · 15\u00A0min · ↑\u00A0468\u00A0m ↓\u00A07\u00A0m",
+            savedRouteFactsText(plannedWithClimb, DistanceUnit.Kilometres),
+        )
+        assertEquals(
+            "On foot, 1.4 km, 15 minutes, 468 m up, 7 m down",
+            savedRouteFactsText(plannedWithClimb, DistanceUnit.Kilometres, spoken = true),
+        )
+        assertEquals(
+            "On foot · 0.9 mi · 15\u00A0min · ↑\u00A01535\u00A0ft ↓\u00A023\u00A0ft",
+            savedRouteFactsText(plannedWithClimb, DistanceUnit.MilesYards),
+        )
+        assertEquals(
+            "On foot · 1.4 km · 15\u00A0min · ↑\u00A0120\u00A0m ↓\u00A00\u00A0m",
+            savedRouteFactsText(planned.copy(climbUpMeters = 120.0, climbDownMeters = null)),
+        )
+        assertEquals(
+            "On foot · 1.4 km · 15\u00A0min",
+            savedRouteFactsText(planned.copy(climbUpMeters = 0.0, climbDownMeters = 0.0)),
+        )
+        assertEquals(
+            "On foot · 1.4 km · 15\u00A0min",
+            savedRouteFactsText(planned.copy(climbUpMeters = Double.NaN, climbDownMeters = -5.0)),
+        )
+
         val track =
             SavedRoute(
                 id = "2",

@@ -249,11 +249,12 @@ fun filterWaypointsOutsideTrimmedEnds(
 }
 
 /**
- * Prepares [rawGpx] for sharing. When [trimEnds] is false, returns [rawGpx] unchanged (keeping
- * all timestamps, heights, extensions and waypoints). When [trimEnds] is true, trims the first and
- * last 200 m of the line (and excludes points returning within 200 m of either endpoint) and removes
- * waypoints within 200 m of the original endpoints; returns null instead of falling back to
- * untrimmed coordinates if the track is unreadable or too short.
+ * Prepares [rawGpx] for sharing. When [trimEnds] is false, preserves [rawGpx] (keeping all
+ * timestamps, heights, extensions and waypoints), writing [title] into the file's `<name>` only
+ * when the GPX has none. When [trimEnds] is true, trims the first and last 200 m of the line (and
+ * excludes points returning within 200 m of either endpoint) and removes waypoints within 200 m of
+ * the original endpoints; returns null instead of falling back to untrimmed coordinates if the track
+ * is unreadable or too short.
  */
 fun trimGpxForShare(
     rawGpx: String,
@@ -261,7 +262,7 @@ fun trimGpxForShare(
     trimEnds: Boolean,
     trimMeters: Double = GPX_SHARE_TRIM_METERS,
 ): String? {
-    if (!trimEnds) return rawGpx
+    if (!trimEnds) return Gpx.insertTitleIfUnnamed(rawGpx, title)
     val parsed = Gpx.read(rawGpx) ?: return null
     val trimmedLines = trimLineEnds(parsed.lines, trimMeters)
     if (trimmedLines.isEmpty()) return null

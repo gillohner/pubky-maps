@@ -114,7 +114,8 @@ internal fun overpassTransitQuery(box: GeoBox): String {
 
 /**
  * Parses an Overpass JSON response to [overpassTransitQuery] for [cell], returning `null` if the
- * JSON is malformed or truncated before the [PROBE_TYPE] / [END_TYPE] markers.
+ * JSON is malformed or truncated before the [PROBE_TYPE] / [END_TYPE] markers. Complete responses
+ * carrying a benign Overpass `remark` alongside both markers are accepted.
  */
 internal fun parseOverpassTransit(
     cell: GridCell,
@@ -128,7 +129,6 @@ internal fun parseOverpassTransit(
         } catch (_: IllegalArgumentException) {
             return null
         }
-    if (!dto.remark.isNullOrBlank()) return null
     val elements = dto.elements ?: return null
     val rawRoutes = LinkedHashMap<Long, RawTransitRoute>()
     val memberWays = HashMap<Long, MutableList<Long>>()
