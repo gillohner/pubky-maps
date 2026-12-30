@@ -47,6 +47,8 @@ import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.unopenableSettings
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routes.PrivateRouteCache
+import to.pubky.maps.routes.PrivateRouteRecord
 import to.pubky.maps.status.ServiceHealth
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
@@ -110,6 +112,7 @@ class WriteControllerTest {
         writeStore: WriteStore = store,
         pubkyWrites: PubkyWrites = writes,
         outboxFiles: OutboxFiles = files,
+        privateRouteCache: PrivateRouteCache? = null,
     ): WriteController {
         val controller =
             WriteController(
@@ -132,6 +135,7 @@ class WriteControllerTest {
                 webPages = webPages,
                 pinakesServers = pinakesLists,
                 covers = covers,
+                privateRouteCache = privateRouteCache,
             )
         backgroundScope.launch {
             controller.messages.collect {
@@ -543,6 +547,61 @@ class WriteControllerTest {
             account.value = AccountState.SignedOut()
             runCurrent()
             assertEquals(false, writer.waiting.value)
+        }
+
+    @Test
+    fun aFailingPhotoCleanupNeitherStopsSignInNorSignOutCleanupNorTellsOfALostChange() =
+        runTest {
+            val stuckFiles =
+                object : OutboxFiles {
+                    val kept = mutableListOf<Set<String>>()
+
+                    override fun write(bytes: ByteArray): String = error("not written here")
+
+                    override fun read(path: String): ByteArray? = null
+
+                    override fun delete(path: String) {}
+
+                    override fun deleteAllBut(keep: Set<String>) {
+                        kept += keep
+                        error("photo folder unreadable")
+                    }
+                }
+            val routeCache =
+                object : PrivateRouteCache {
+                    var clears = 0
+
+                    override fun read(): List<PrivateRouteRecord> = emptyList()
+
+                    override fun replace(routes: List<PrivateRouteRecord>) {}
+
+                    override fun put(route: PrivateRouteRecord) {}
+
+                    override fun delete(uri: String) {}
+
+                    override fun clear() {
+                        clears++
+                    }
+                }
+            val unusedCover = "pubky://$ME/priv/pubky.maps/covers/OLD.jpg"
+            store.putPendingCoverDelete(unusedCover)
+            signedIn()
+            val writer = controller(outboxFiles = stuckFiles, privateRouteCache = routeCache)
+            assertEquals(listOf(emptySet()), stuckFiles.kept, "nothing is queued, so no photo is kept")
+            assertTrue(
+                "deleteFile($unusedCover)" in writes.calls,
+                "the account goes on loading after the photo cleanup failed: ${writes.calls}",
+            )
+            covers.writeAccountCover("pubky://$ME/priv/pubky.maps/covers/KEPT.jpg", byteArrayOf(1))
+
+            account.value = AccountState.SignedOut()
+            runCurrent()
+
+            assertEquals(2, stuckFiles.kept.size, "the sign-out deletes the photos again")
+            assertTrue(covers.accountCovers.isEmpty(), "the signed-out account's covers leave the phone")
+            assertEquals(1, routeCache.clears, "the signed-out account's private routes leave the phone")
+            assertTrue(writer.accountSignedOut.value)
+            assertEquals(emptyList(), messages, "no change of the user's was lost")
         }
 
     @Test

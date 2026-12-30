@@ -42,7 +42,7 @@ in [Privacy](features/privacy.md#what-servers-learn). Paths are under
 | A photo reveals where or with what it was taken | It is re-encoded, which drops all metadata; the location goes back in only with Photo locations set to Public | `androidApp/src/main/.../photos/PhotoPreparer.kt` |
 | A server learns a point of the user's own | Its page asks no server, and map layers wait until the user moves the map | `place/PlaceRef.kt` (`PlaceSource.Coordinates`), `map/MapPlacesLayer.kt` (`layerMayAsk`) |
 | Another app reads the app's files | Its file providers are not exported. Another app gets one file by a grant for it alone: what the user shares, the photo the camera writes, a checked update for the installer | `androidApp/src/main/AndroidManifest.xml`, `androidApp/src/main/.../tracks/SharedFiles.kt` |
-| A signed-out phone still holds the account | Sign-out deletes the session, the account's cache and its waiting writes and photos; what the user kept on the phone only stays | [Data on the phone](architecture.md#data-on-the-phone) |
+| A signed-out phone still holds the account | Sign-out deletes the session, the account's cache and its waiting writes and photos (a photo that cannot be deleted then goes at the next start); what the user kept on the phone only stays | [Data on the phone](architecture.md#data-on-the-phone) |
 | A shipped library has a known hole | Advisory checks for Rust and Maven libraries, on a change and every Monday | `.github/workflows/advisories.yml`, `gradle-advisories.yml` |
 | A build step steals the signing key | Gradle never sees it; only the `sign` and `publish` jobs do, in a protected environment | `.github/workflows/release.yml`, [AGENTS.md](../AGENTS.md#no-secrets) |
 
