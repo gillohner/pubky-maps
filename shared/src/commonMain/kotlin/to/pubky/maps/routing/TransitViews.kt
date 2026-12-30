@@ -2445,7 +2445,11 @@ internal fun TransitTimeDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Space.sm, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
                 TextButton(onClick = { onConfirm(TransitTimeChoice(TransitTimeMode.DepartAt, null)) }) {
                     Text("Now")
                 }
@@ -2459,9 +2463,6 @@ internal fun TransitTimeDialog(
                     Text("Apply")
                 }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }
