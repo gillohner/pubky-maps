@@ -23,7 +23,7 @@ works without an OpenStreetMap account.
 
 - **Read live first:** opening **Correct this place** reads the live object from OpenStreetMap API
   v0.6 (`/api/0.6/<type>/<id>.json`). If the object was deleted (`410`), the page stops and tells
-  you.
+  you; **Delete edit** and **Done** go on two rows when they do not fit side by side.
 - **Review before sending:** tapping **Review** shows each changed field's **Before** and **After**
   values, the plain-English changeset summary, and whether **I checked this in person**
   (`source=survey`) is set. Tap the top-bar **Back** arrow (or system back) to return to the form.

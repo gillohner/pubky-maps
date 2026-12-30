@@ -7,27 +7,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.PlacePageActions
@@ -179,5 +184,103 @@ class StreetPhotosSectionTest {
         show(listOf(koreller, ign), images = failing)
         compose.onAllNodesWithText("Street-level photos").assertCountEquals(0)
         compose.onAllNodesWithText("Photos: Panoramax, CC BY-SA 4.0").assertCountEquals(0)
+    }
+}
+
+/**
+ * Long photographer names under place-page street photo tiles wrap onto additional lines inside the
+ * real [PlaceSections] tile row at 200 % font while keeping single-TalkBack-stop semantics and
+ * pushing the licence line cleanly below.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+class StreetPhotosLargeFontTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun longPhotographerNameWrapsOntoExtraLineInsidePlaceSectionsTileAtLargeFont() {
+        val longAuthor = "Marie-Claire Dupont"
+        val shortAuthor = "Koreller"
+        val longPhoto =
+            StreetPhoto(
+                id = "00000000-0000-4000-8000-000000000099",
+                thumbnailUrl = "https://panoramax.openstreetmap.fr/derivates/00/99/thumb.jpg",
+                viewerUrl = "https://panoramax.openstreetmap.fr/#focus=pic&pic=99",
+                author = longAuthor,
+                taken = "Apr 2024",
+                licence = "CC-BY-SA-4.0",
+                licenceUrl = "https://creativecommons.org/licenses/by-sa/4.0/",
+            )
+        val shortPhoto =
+            longPhoto.copy(
+                id = "00000000-0000-4000-8000-000000000100",
+                author = shortAuthor,
+                taken = "Jul 2025",
+            )
+        val page =
+            PlacePageState(
+                place = PlaceRef("https://www.openstreetmap.org/node/1", "Kunsthaus", GeoPoint(47.3701, 8.5481), null, PlaceSource.Map),
+                loading = emptySet(),
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                nowMillis = 1_795_608_000_000,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                streetPhotos = listOf(longPhoto, shortPhoto),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = 2f),
+                LocalRemoteImage provides { _, _, modifier, _, _, _ -> Box(modifier) },
+            ) {
+                PubkyMapsTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        PlaceSections(page, context, actions)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        // Single-TalkBack-stop semantics stays intact: child captions are not separate stops.
+        compose.onAllNodesWithText(longAuthor).assertCountEquals(0)
+        val longTileBounds =
+            compose
+                .onNodeWithContentDescription("Street-level photo by $longAuthor taken Apr 2024")
+                .performScrollTo()
+                .getUnclippedBoundsInRoot()
+        val shortTileBounds =
+            compose
+                .onNodeWithContentDescription("Street-level photo by $shortAuthor taken Jul 2025")
+                .getUnclippedBoundsInRoot()
+        val longHeight = longTileBounds.bottom - longTileBounds.top
+        val shortHeight = shortTileBounds.bottom - shortTileBounds.top
+        assertTrue(
+            "Long author tile ($longHeight) should grow taller than single-line tile ($shortHeight) when wrapping",
+            longHeight > shortHeight,
+        )
+        val licenceBounds =
+            compose
+                .onNodeWithText("Photos: Panoramax, CC BY-SA 4.0")
+                .performScrollTo()
+                .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Licence line ($licenceBounds) should sit below wrapped tile ($longTileBounds)",
+            licenceBounds.top >= longTileBounds.bottom,
+        )
     }
 }

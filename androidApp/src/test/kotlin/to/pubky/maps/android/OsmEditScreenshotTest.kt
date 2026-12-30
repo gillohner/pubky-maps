@@ -202,6 +202,41 @@ class OsmEditScreenshotTest {
     }
 
     @Test
+    fun deletedWaitingEditLargeFontSmallPhone() {
+        captureRoboImage(
+            filePath = "screenshots/osm-edit-deleted-large-font-small-phone-light.png",
+            roborazziComposeOptions =
+                RoborazziComposeOptions {
+                    size(widthDp = 320, heightDp = 780)
+                    uiMode(Configuration.UI_MODE_NIGHT_NO)
+                    fontScale(2f)
+                },
+        ) {
+            ScreenshotTheme {
+                OsmEditPage(
+                    target = bakery,
+                    form = editedForm,
+                    onFormChange = {},
+                    baseTags = null,
+                    fetching = false,
+                    fetchError = to.pubky.maps.osm.OsmEditFetchResult.Deleted,
+                    reviewing = false,
+                    onReview = {},
+                    onBackToForm = {},
+                    comment = "",
+                    onCommentChange = {},
+                    send = null,
+                    onSend = {},
+                    onAcceptRemote = {},
+                    onClose = {},
+                    osmUser = user,
+                    onDeleteWaiting = {},
+                )
+            }
+        }
+    }
+
+    @Test
     fun placeWithLocalOsmEdit() {
         val patch = OsmEditPatch(setTags = mapOf("opening_hours" to "Mo-Fr 08:00-18:30", "payment:cash" to "yes"))
         val page =
