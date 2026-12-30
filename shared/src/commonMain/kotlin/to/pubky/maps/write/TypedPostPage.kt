@@ -54,6 +54,7 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.floatingLabelClearance
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToLong
@@ -463,7 +464,7 @@ private fun FactLinkSection(
                     keyboardType = KeyboardType.Uri,
                     capitalization = KeyboardCapitalization.None,
                 ),
-            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            modifier = Modifier.fillMaxWidth().floatingLabelClearance(form.factLinkKind.fieldLabel).focusRequester(focusRequester),
         )
     }
 }
@@ -525,7 +526,7 @@ private fun FoundFields(
         isError = !validEmbed,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().floatingLabelClearance("Wikidata page (optional)"),
     )
     val count = form.count.trim()
     val number = count.toIntOrNull()
@@ -537,7 +538,7 @@ private fun FoundFields(
         supportingText = { Text("1 to ${TypedLimits.COUNT_MAX}") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().floatingLabelClearance("How many (optional)"),
     )
     val trimmedDate = form.eventDate.trim()
     OutlinedTextField(
@@ -547,7 +548,7 @@ private fun FoundFields(
         placeholder = { Text("YYYY-MM-DD") },
         isError = trimmedDate.isNotEmpty() && !isValidEventDate(trimmedDate),
         singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().floatingLabelClearance("Date (optional)"),
     )
     LimitedField(form.foundNote, { onFormChange(form.copy(foundNote = it)) }, "Note (optional)", TypedLimits.NOTE)
     WriteSection("Where") {
@@ -743,7 +744,7 @@ private fun LimitedField(
         singleLine = lines == 1,
         minLines = lines,
         keyboardOptions = KeyboardOptions(capitalization = capitalization),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().floatingLabelClearance(label),
     )
 }
 

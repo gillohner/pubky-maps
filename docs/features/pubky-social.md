@@ -304,7 +304,8 @@ The **Bookmarks** screen opens from the search page (or from **You**).
   for phone-only collections, under `/priv/pubky.maps/covers/` for private collections, and under
   `/pub/social/v1/files/` for public collections, cached locally in `collection-covers/`), drag a
   handle (or use **Move up** / **Move down** for TalkBack) to reorder places, and tap any place to
-  add, edit or clear a note (`1–1000` characters). Closing with unsaved changes asks to discard
+  add, edit or clear a note (`1–1000` characters, with extra top clearance at large fonts or narrow
+  widths so the label stays clear below the bar). Closing with unsaved changes asks to discard
   first; **Save** writes one revision (at most one new post version on your homeserver, keeping
   places added on another device and other Pubky apps' objects). Once a complete scan confirms no
   other own collection or waiting write uses an old private cover photo under

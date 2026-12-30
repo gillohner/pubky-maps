@@ -91,6 +91,9 @@ font-scaled public globe icon in the top bar. What you typed stays when you swit
   Wikidata link are optional.
 - Notes take 280 characters, a rating's text 2000, species names 100, counted as the spec counts
   them.
+- At large fonts or narrow widths, the typed post text fields (notes, link input, rating comment and
+  `Found` fields) reserve extra top clearance so wrapped floating labels stay clear of chips,
+  helpers and character counters above them.
 
 ### Where a find is
 
