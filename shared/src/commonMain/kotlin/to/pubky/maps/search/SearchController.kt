@@ -752,7 +752,7 @@ class SearchController(
     /** The map's zoom changed to [zoom], by the user or by search: see [SearchState.mapTooFarForMarks]. */
     fun mapZoomed(zoom: Double) =
         _state.update {
-            val tooFar = zoom < CATEGORY_MARKS_MIN_ZOOM
+            val tooFar = marksTooFarForZoom(zoom)
             if (it.mapTooFarForMarks == tooFar) it else it.copy(mapTooFarForMarks = tooFar)
         }
 
@@ -1449,6 +1449,7 @@ class SearchController(
                 hiddenTooShortOsmIds = restored.hiddenTooShortOsmIds,
                 tagFacets = activeFacets(snapshot.shown.answers, base.listedScope),
                 pinakesItemCount = activePinakesCount(snapshot.shown.answers, base.listedScope),
+                mapTooFarForMarks = s.mapTooFarForMarks,
             )
         }
     }

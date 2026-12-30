@@ -112,7 +112,7 @@ With an empty field the page shows, in this order:
   | Photon does not answer | "Search is not answering: no addresses or streets", or with your offline maps "Search is not answering: places from your offline maps" |
   | Pinakes does not answer | "Pubky places are not answering" |
   | Live charger status does not answer (in Netherlands EV charging search) | "Live charger status is not answering" |
-  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", in offline maps that lack the required tag (such as `LPG`) "Your offline maps don't say who sells LPG" (or "Your offline maps don't hold those details"), when every site is shorter than **My vehicle** "1 place here is shorter than your vehicle" / "N places here are shorter than your vehicle", for a kind of place "Nothing to list for “cafe”: the map marks any in view" (with the map further out than zoom 14: "Nothing to list for “cafe”: zoom in to see any on the map") |
+  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", in offline maps that lack the required tag (such as `LPG`) "Your offline maps don't say who sells LPG" (or "Your offline maps don't hold those details"), when every site is shorter than **My vehicle** "1 place here is shorter than your vehicle" / "N places here are shorter than your vehicle", for a kind of place "Nothing to list for “cafe”: the map marks any in view" (with the map further out than zoom 14: "Nothing to list for “cafe”: zoom in to see any on the map", tappable on the results) |
   | A search for events | Pinakes not answering: "Events are not answering. Check the server lists in Settings.", without a connection "Events need a connection. Check your connection.", in Offline mode "Events need a connection: Offline mode is on"; none found: "No upcoming events nearby", in **This area** "No upcoming events in this area" |
   | A `#tag` search | Pinakes not answering: "Pubky tags are not answering. Check the server lists in Settings.", without a connection "Pubky tags need a connection. Check your connection.", in Offline mode "Pubky tags need a connection: Offline mode is on"; none found: "No results for “…”" or "Nothing in this area matches “…”" |
 
@@ -342,7 +342,10 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
 - A search for a kind of place does not open a lone result at once, unlike a search for a name.
 - With nothing to list, not even a badge, the list's line says the map marks any in view. With the
   map further out than zoom 14, where its tiles hold few or no places of a kind, it says to zoom in
-  to see them on the map instead, and changes as you zoom.
+  to see them on the map instead, and changes as you zoom. On the results (the sheet or the panel
+  beside the map) tapping that line zooms the map past 14 around the middle of the map you see (or
+  in place on a phone), so the places of that kind are marked there; on a phone the sheet's lowest
+  stop shows the line whole.
 
 ### Events
 

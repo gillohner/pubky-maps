@@ -251,6 +251,8 @@ class SearchControllerTest {
             assertTrue(c.state.value.mapTooFarForMarks)
             c.mapZoomed(CATEGORY_MARKS_MIN_ZOOM - 0.1)
             assertTrue(c.state.value.mapTooFarForMarks)
+            c.mapZoomed(CATEGORY_MARKS_MIN_ZOOM - 5e-9)
+            assertFalse(c.state.value.mapTooFarForMarks, "a flight settled a hair under 14 still reaches the tiles' places")
             c.mapZoomed(CATEGORY_MARKS_MIN_ZOOM)
             assertFalse(c.state.value.mapTooFarForMarks)
             // It is the map's: a search, a pan and closing search keep it, so every line knows it at once.
@@ -3942,6 +3944,45 @@ class SearchControllerTest {
                 c.state.value.listed
                     .map { it.place.title },
             )
+        }
+
+    @Test
+    fun unhideOvertureKeepsCurrentMapTooFarForMarksAfterZoomingAcrossThreshold() =
+        runTest {
+            search.photonDown = true
+            search.pinakesDown = true
+            offlinePlaces =
+                listOf(
+                    OfflinePlace(
+                        name = "Lone Overture Bakery",
+                        osm = null,
+                        key = "overture",
+                        value = "bakery",
+                        category = "Bakery",
+                        point = GeoPoint(47.37, 8.54),
+                        overtureId = "ov-lone-zoom",
+                        uri = "http://www.lone-bakery.ch/a?id=4",
+                    ),
+                )
+            val c = controller()
+            c.mapZoomed(11.0)
+            assertTrue(c.state.value.mapTooFarForMarks)
+            c.onQueryChange("bakery", area)
+            c.submit(area)
+            advanceUntilIdle()
+
+            c.select(
+                c.state.value.listed
+                    .single(),
+            )
+            c.hideOverture("ov-lone-zoom")
+            assertEquals(SearchMode.Idle, c.state.value.mode)
+
+            // User zooms in across zoom 14 before tapping Undo: Undo must keep the live map zoom state.
+            c.mapZoomed(15.0)
+            assertFalse(c.state.value.mapTooFarForMarks)
+            c.unhideOverture("ov-lone-zoom")
+            assertFalse(c.state.value.mapTooFarForMarks)
         }
 
     @Test

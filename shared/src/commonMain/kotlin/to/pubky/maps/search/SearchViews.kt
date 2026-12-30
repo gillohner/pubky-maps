@@ -164,6 +164,12 @@ data class SearchActions(
     val onKind: (SearchGridKind) -> Unit = {},
     /** The search page's Events row: upcoming events around the map are searched at once. */
     val onEvents: () -> Unit = {},
+    /**
+     * Action when tapping the "zoom in to see any on the map" line on a kind of place's empty
+     * results ([offersZoomInForMarks]): the map zooms in to where they are drawn. Null where no map
+     * shows or the current map style cannot draw category marks.
+     */
+    val onZoomInForMarks: (() -> Unit)? = null,
 )
 
 /**
@@ -365,7 +371,16 @@ fun SearchList(
             }
             // After the results: what is missing is said once, under what was found.
             statusLine(state, reach)?.let { line ->
-                item(key = STATUS_KEY) { StatusLine(line, offline = state.linesOffline, Modifier.rowMotion(this)) }
+                val zoomIn = actions.onZoomInForMarks.takeIf { offersZoomInForMarks(state, reach) }
+                item(key = STATUS_KEY) {
+                    StatusLine(
+                        line,
+                        offline = state.linesOffline,
+                        modifier = Modifier.rowMotion(this),
+                        onClick = zoomIn,
+                        onClickLabel = if (zoomIn != null) ZOOM_IN_FOR_MARKS else null,
+                    )
+                }
             }
             if (state.listed.isEmpty() && showUnknownLine) {
                 item(key = UNKNOWN_CHARGERS_KEY) {
@@ -441,6 +456,9 @@ private fun keepChargerResultOrder(state: SearchState): Boolean = state.showUnkn
 
 private const val STATUS_KEY = "status"
 private const val UNKNOWN_CHARGERS_KEY = "unknown-chargers"
+
+/** TalkBack click label on the "zoom in to see any on the map" status line button. */
+internal const val ZOOM_IN_FOR_MARKS = "Zoom in"
 
 /** A titled part of the results; [title] is null for a list that is not split. */
 internal data class ResultGroup(
@@ -876,7 +894,7 @@ internal fun statusLine(
                 // Further out than the zoom where the base map's tiles hold every point of interest, the
                 // map has (almost) no badges to mark: say how to see them rather than point at an empty map.
                 if (state.mapTooFarForMarks) {
-                    "Nothing to list for “$text”: zoom in to see any on the map"
+                    categoryZoomInLine(text)
                 } else {
                     "Nothing to list for “$text”: the map marks any in view"
                 }
@@ -892,6 +910,19 @@ internal fun statusLine(
         }
     }
 }
+
+private fun categoryZoomInLine(text: String): String = "Nothing to list for “$text”: zoom in to see any on the map"
+
+/**
+ * Whether the results' "zoom in to see any on the map" line acts as a button: a kind of place with
+ * nothing to list while the map is further out than its tiles hold places ([SearchState.mapTooFarForMarks]).
+ * Only on the results, the sheet or panel beside the map, where the user sees the map zoom; the
+ * search page covers it on a phone.
+ */
+internal fun offersZoomInForMarks(
+    state: SearchState,
+    reach: SearchReach = SearchReach.Online,
+): Boolean = state.mode == SearchMode.Results && statusLine(state, reach) == categoryZoomInLine(state.query.trim())
 
 private fun tooShortMessage(count: Int): String =
     if (count == 1) "1 place here is shorter than your vehicle" else "$count places here are shorter than your vehicle"
@@ -1042,15 +1073,29 @@ private fun townNotFound(state: SearchState): String? {
 /**
  * The line on what is missing. [offline], its cloud stands where a row's icon does and its text
  * where a row's text does; without an icon the line starts at the list's edge, as a title does.
+ * When [onClick] is given, the line itself is a full-touch-target button in the primary colour.
  */
 @Composable
 private fun StatusLine(
     text: String,
     offline: Boolean,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .then(
+                    if (onClick != null) {
+                        Modifier
+                            .heightIn(min = TouchTarget)
+                            .clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                ).padding(horizontal = Space.lg, vertical = Space.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (offline) {
@@ -1059,7 +1104,11 @@ private fun StatusLine(
             }
             Spacer(Modifier.width(Space.sm))
         }
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

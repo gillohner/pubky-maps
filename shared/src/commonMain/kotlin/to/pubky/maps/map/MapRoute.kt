@@ -31,12 +31,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -93,6 +95,7 @@ import org.maplibre.spatialk.units.extensions.inMeters
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.LAYER_ZOOM_TARGET_EPS
 import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
@@ -214,6 +217,7 @@ import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.routing.reversedThroughPoints
 import to.pubky.maps.routing.throughPointsForNewPlace
 import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.search.CATEGORY_MARKS_MIN_ZOOM
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchArea
@@ -224,6 +228,7 @@ import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.distanceText
+import to.pubky.maps.search.marksTooFarForZoom
 import to.pubky.maps.search.notListed
 import to.pubky.maps.search.pointsToFit
 import to.pubky.maps.search.rowsTellTime
@@ -1823,6 +1828,7 @@ private fun rememberMapSearch(
     // Search takes the bottom of the screen: a place opened from a link makes way.
     val searching = state.mode != SearchMode.Idle
     LaunchedEffect(searching) { if (searching) onCloseLinkedPlace() }
+    val layoutDirection = LocalLayoutDirection.current
     // The results of a search: the map shows those near the area searched, once per search
     // (SearchState.resultsToFit: not again when a slower source adds results, back from a place or
     // from Settings, after the user moved the map).
@@ -1834,7 +1840,7 @@ private fun rememberMapSearch(
         fitBounds = { box, size ->
             moves.toFit(
                 BoundingBox(west = box.west, south = box.south, east = box.east, north = box.north),
-                CameraFit(fitPadding = resultsFitPadding(size)),
+                CameraFit(fitPadding = resultsFitPadding(size, layoutDirection)),
             )
         },
     )
@@ -1849,18 +1855,22 @@ private fun rememberMapSearch(
     }
 
     // Whether the map is too far out for the base map's tiles to hold the places of a kind: the
-    // results' line then says to zoom in rather than that the map marks them. Each step of a zoom
-    // is passed on; the state changes only when it crosses that zoom.
+    // results' line then says to zoom in rather than that the map marks them. Only crossing zoom 14
+    // is passed on.
     LaunchedEffect(controller, mapState) {
-        snapshotFlow { mapState.cameraPosition.zoom }.collect(controller::mapZoomed)
+        snapshotFlow { marksTooFarForZoom(mapState.cameraPosition.zoom) }
+            .collect { tooFar ->
+                controller.mapZoomed(if (tooFar) CATEGORY_MARKS_MIN_ZOOM - 1.0 else CATEGORY_MARKS_MIN_ZOOM)
+            }
     }
 
     // The places a search for a kind of place marks in the area searched, listed under its results.
     ListCategoryMarks(controller, state, mapState, hasPoiSources = hasPoiSources)
 
     val userLocation = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
+    val scope = rememberCoroutineScope()
     val actions =
-        remember(controller, search.recents, mapState, onOpenSaved) {
+        remember(controller, search.recents, mapState, moves, onOpenSaved, hasPoiSources, layoutDirection) {
             SearchActions(
                 onOpenSaved = onOpenSaved,
                 onRemoveRecent = search.recents::remove,
@@ -1884,6 +1894,12 @@ private fun rememberMapSearch(
                 onToggleTagFilter = controller::toggleTagFilter,
                 onKind = { controller.searchKind(it, mapState.searchArea()) },
                 onEvents = { controller.searchEvents(mapState.searchArea()) },
+                onZoomInForMarks =
+                    if (hasPoiSources == false) {
+                        null
+                    } else {
+                        { scope.launch { mapState.zoomInForMarks(moves, layoutDirection) } }
+                    },
             )
         }
     // The clock ticks only while a row tells the time: open or closed by its hours, or when an event is.
@@ -1950,13 +1966,82 @@ private const val LONE_RESULT_MARGIN_DEGREES = 0.001
  * The room around fitted results: beside the panel on a wide screen, above the half-open results
  * sheet on a phone, and under the search bar on both.
  */
-internal fun resultsFitPadding(size: DpSize?): DpPadding =
+internal fun resultsFitPadding(
+    size: DpSize?,
+    direction: LayoutDirection = LayoutDirection.Ltr,
+): DpPadding =
     if (size != null && size.width >= SidePanelMinWidth) {
-        DpPadding(left = sidePanelWidth(size.width) + 48.dp, top = RESULTS_FIT_TOP, right = 48.dp, bottom = 120.dp)
+        val panel = sidePanelWidth(size.width) + 48.dp
+        if (direction == LayoutDirection.Rtl) {
+            DpPadding(left = 48.dp, top = RESULTS_FIT_TOP, right = panel, bottom = 120.dp)
+        } else {
+            DpPadding(left = panel, top = RESULTS_FIT_TOP, right = 48.dp, bottom = 120.dp)
+        }
     } else {
         // Half the screen for the sheet, plus my location and the credits riding on its edge.
         DpPadding(left = 48.dp, top = RESULTS_FIT_TOP, right = 48.dp, bottom = (size?.height ?: 800.dp) / 2 + 120.dp)
     }
+
+/**
+ * Tapping the "zoom in to see any on the map" line under a kind of place's empty results: the map
+ * zooms slightly past [CATEGORY_MARKS_MIN_ZOOM] so floor-based tiles and [reaches] settle inside the
+ * band where its tiles hold every place. On a wide screen it keeps the middle of the map beside the
+ * panel ([resultsFitPadding]) in place; on a phone it zooms in place around the screen's middle,
+ * keeping My location follow mode active.
+ */
+private suspend fun MapState.zoomInForMarks(
+    moves: CameraMoves,
+    direction: LayoutDirection,
+) = zoomInForMarks(
+    from = cameraPosition.zoom,
+    viewportSize = viewport?.size,
+    direction = direction,
+    screenToPosition = ::positionFromScreenLocation,
+    moves = moves,
+)
+
+internal suspend fun zoomInForMarks(
+    from: Double,
+    viewportSize: DpSize?,
+    direction: LayoutDirection,
+    screenToPosition: (DpOffset) -> Position?,
+    moves: CameraMoves,
+) {
+    if (from reaches CATEGORY_MARKS_MIN_ZOOM) return
+    val to = CATEGORY_MARKS_MIN_ZOOM + LAYER_ZOOM_TARGET_EPS
+    val besidePanel =
+        viewportSize?.takeIf { it.width >= SidePanelMinWidth }?.let {
+            val room = resultsFitPadding(it, direction)
+            screenToPosition(zoomInCentre(it, room.left, room.top, room.right, room.bottom, from, to))
+        }
+    if (besidePanel != null) {
+        moves.step(CameraUpdate(center = besidePanel, zoom = to))
+    } else {
+        moves.zoomBy(to - from)
+    }
+}
+
+/**
+ * Where on the screen of a map of [size] the camera's new centre is for a zoom from [fromZoom] to
+ * [toZoom] that keeps the middle of the room left between [left], [top], [right] and [bottom] in
+ * place: the screen's middle moves towards it by the share of the view that the zoom keeps.
+ */
+internal fun zoomInCentre(
+    size: DpSize,
+    left: Dp,
+    top: Dp,
+    right: Dp,
+    bottom: Dp,
+    fromZoom: Double,
+    toZoom: Double,
+): DpOffset {
+    val keep = 2.0.pow(fromZoom - toZoom).toFloat()
+    val anchorX = (left + size.width - right) / 2
+    val anchorY = (top + size.height - bottom) / 2
+    val middleX = size.width / 2
+    val middleY = size.height / 2
+    return DpOffset(x = anchorX + (middleX - anchorX) * keep, y = anchorY + (middleY - anchorY) * keep)
+}
 
 /** How long the camera must rest before the Pubky places layer asks for its area. */
 internal const val CAMERA_REST_MS = 400L

@@ -27,3 +27,10 @@ internal fun layerMinZoom(minZoom: Number): Float {
  * zoom 14 resting a rounding error above 14.0 does not trip past-14 notices.
  */
 internal infix fun Double.isPast(limitZoom: Number): Boolean = toFloat() > limitZoom.toFloat()
+
+/**
+ * Margin added to an integer [minZoom] target when a tap zooms in to show a layer or category
+ * marks, so settling slightly below the target still leaves floor-based tile zooms and [reaches]
+ * checks inside the zoom band.
+ */
+internal const val LAYER_ZOOM_TARGET_EPS = 0.1

@@ -408,6 +408,30 @@ class SearchCategoriesTest {
     }
 
     @Test
+    fun theResultsOfferZoomInOnlyWhileTheLineSaysToZoomIn() {
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "cafe",
+                resultsQuery = "cafe",
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                mapTooFarForMarks = true,
+            )
+        assertTrue(offersZoomInForMarks(state))
+        // Without chips the line itself is item 0, so the phone sheet's lowest stop shows it whole.
+        assertNull(firstRowKey(state, recentsShown = false))
+        // With filter chips above it, the lowest stop reaches the clickable status line under the chips.
+        assertEquals("status", firstRowKey(state.copy(query = "charging", resultsQuery = "charging"), recentsShown = false))
+        // Close enough, a name, or the search page over the map: not clickable.
+        assertFalse(offersZoomInForMarks(state.copy(mapTooFarForMarks = false)))
+        assertFalse(offersZoomInForMarks(state.copy(query = "cafe odeon", resultsQuery = "cafe odeon")))
+        assertFalse(offersZoomInForMarks(state.copy(mode = SearchMode.Editing)))
+        // Still searching: the line waits, and so does the action.
+        assertFalse(offersZoomInForMarks(state.copy(overpass = SourceState.Loading, photon = SourceState.Loading)))
+    }
+
+    @Test
     fun resolvedCategoryAndListedScopeNeverReadPresetAssetsWhenUnloaded() {
         val reads = mutableListOf<String>()
         CategoryPresets.clearLoadedForTest()

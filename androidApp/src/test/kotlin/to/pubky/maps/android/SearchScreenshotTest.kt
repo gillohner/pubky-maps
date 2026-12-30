@@ -235,8 +235,8 @@ class SearchScreenshotTest {
                     state,
                     recents,
                     userLocation = userLocation,
-                    // Signed in: the page offers the user's Bookmarks.
-                    actions = SearchActions(onOpenSaved = {}),
+                    // Signed in: the page offers the user's Bookmarks; the live map can zoom in for a kind of place's marks.
+                    actions = SearchActions(onOpenSaved = {}, onZoomInForMarks = {}),
                     credits = credits,
                     now = now,
                 ),
@@ -996,6 +996,30 @@ class SearchScreenshotTest {
     ) = capture("search-category-nothing-listed", device, dark) {
         // The map has read its marks in the area: none to list, so the sheet sits low over them.
         Map(cafeSearch.copy(results = emptyList(), marksRead = true), userLocation = oldTown)
+    }
+
+    @Test
+    fun categoryZoomInPhoneLight() = categoryZoomIn(Device.Phone, dark = false)
+
+    @Test
+    fun categoryZoomInPhoneDark() = categoryZoomIn(Device.Phone, dark = true)
+
+    @Test
+    fun categoryZoomInTabletLight() = categoryZoomIn(Device.Tablet, dark = false)
+
+    @Test
+    fun categoryZoomInTabletDark() = categoryZoomIn(Device.Tablet, dark = true)
+
+    @Test
+    fun categoryZoomInLargeFontPhoneLight() = categoryZoomIn(Device.Phone, dark = false, largeFont = true)
+
+    private fun categoryZoomIn(
+        device: Device,
+        dark: Boolean,
+        largeFont: Boolean = false,
+    ) = capture("search-category-zoom-in", device, dark, largeFont = largeFont) {
+        // A whole city in view: the tiles hold almost no cafés, so the line says to zoom in and offers it.
+        Map(cafeSearch.copy(results = emptyList(), marksRead = true, mapTooFarForMarks = true), userLocation = oldTown)
     }
 
     /**
