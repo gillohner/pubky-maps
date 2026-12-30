@@ -2,7 +2,6 @@ package to.pubky.maps.android
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -74,7 +73,8 @@ class AndroidGuidanceRuntime(
     private val mainScope: CoroutineScope,
     private val ioScope: CoroutineScope,
     private val startService: (Context) -> Boolean = { GuidanceService.start(it) },
-    private val isAppForeground: StateFlow<Boolean>? = null,
+    /** Whether an activity is visible: [AppForeground.inForeground], registered before any activity starts. */
+    private val isAppForeground: StateFlow<Boolean>,
 ) : GuidanceBackground {
     private val askedFile = File(application.noBackupFilesDir, "guidance-notifications-asked")
 
@@ -93,50 +93,12 @@ class AndroidGuidanceRuntime(
     private val _speakerAvailable = MutableStateFlow<Boolean?>(null)
     override val speakerAvailable: StateFlow<Boolean?> = _speakerAvailable.asStateFlow()
 
-    private val activityForeground = MutableStateFlow(false)
-    private var startedActivities = 0
     private var permissionRequester: ((onResult: () -> Unit) -> Unit)? = null
     private var pendingStartReady: (() -> Unit)? = null
     private var watching = false
     private var serviceStartedForSession = false
     private var activeSessionToken: Any? = null
     private var foregroundStartBlocked = false
-
-    init {
-        if (isAppForeground == null) {
-            application.registerActivityLifecycleCallbacks(
-                object : Application.ActivityLifecycleCallbacks {
-                    override fun onActivityStarted(activity: Activity) {
-                        startedActivities += 1
-                        activityForeground.value = true
-                    }
-
-                    override fun onActivityStopped(activity: Activity) {
-                        startedActivities = (startedActivities - 1).coerceAtLeast(0)
-                        activityForeground.value = startedActivities > 0
-                    }
-
-                    override fun onActivityCreated(
-                        activity: Activity,
-                        savedInstanceState: Bundle?,
-                    ) = Unit
-
-                    override fun onActivityResumed(activity: Activity) = Unit
-
-                    override fun onActivityPaused(activity: Activity) = Unit
-
-                    override fun onActivitySaveInstanceState(
-                        activity: Activity,
-                        outState: Bundle,
-                    ) = Unit
-
-                    override fun onActivityDestroyed(activity: Activity) = Unit
-                },
-            )
-        }
-    }
-
-    private fun foregroundFlow(): StateFlow<Boolean> = isAppForeground ?: activityForeground
 
     fun start() {
         if (watching) return
@@ -146,10 +108,9 @@ class AndroidGuidanceRuntime(
                 notificationsAsked = true
             }
         }
-        val fgFlow = foregroundFlow()
         mainScope.launch {
-            var wasForeground = fgFlow.value
-            combine(directions.directions, fgFlow, ::Pair).collect { (d, inForeground) ->
+            var wasForeground = isAppForeground.value
+            combine(directions.directions, isAppForeground, ::Pair).collect { (d, inForeground) ->
                 if (inForeground && !wasForeground) {
                     foregroundStartBlocked = false
                 }
@@ -258,7 +219,7 @@ class AndroidGuidanceRuntime(
     }
 
     private fun runStartReady(onReady: () -> Unit) {
-        if (watching && foregroundFlow().value && hasAnyLocationPermission(application)) {
+        if (watching && isAppForeground.value && hasAnyLocationPermission(application)) {
             _speechOwned.value = true
         }
         onReady()

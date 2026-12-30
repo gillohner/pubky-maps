@@ -262,6 +262,9 @@ class PubkyMapsApplication : Application() {
         )
     }
 
+    /** Whether an activity is visible; registered first in [onCreate], before any activity starts. */
+    private lateinit var appForeground: AppForeground
+
     /** Keeps guidance location updates, voice prompts, and ongoing notification alive off screen. */
     val guidanceRuntime: AndroidGuidanceRuntime by lazy {
         AndroidGuidanceRuntime(
@@ -270,6 +273,7 @@ class PubkyMapsApplication : Application() {
             settings = settingsRepository,
             mainScope = mainScope,
             ioScope = scope,
+            isAppForeground = appForeground.inForeground,
         ).also { it.start() }
     }
 
@@ -421,6 +425,7 @@ class PubkyMapsApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        appForeground = AppForeground(this)
         registerBundledAssets { path -> assets.open(path).use { it.readBytes() } }
         scope.launch { PlaceTimeZones.ensureLoaded() }
         scope.launch { EmissionZoneStore.ensureLoaded() }

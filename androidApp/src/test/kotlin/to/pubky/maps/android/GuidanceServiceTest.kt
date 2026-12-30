@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
@@ -82,6 +83,9 @@ class GuidanceServiceTest {
     private val mid = GeoPoint(47.3755, 8.5425)
     private val dest = GeoPoint(47.3702, 8.5450)
     private lateinit var testScope: CoroutineScope
+
+    /** No activity started: the app is in the background. */
+    private val background = MutableStateFlow(false)
 
     private class FakeSettingsRepository(
         initial: AppSettings = AppSettings(),
@@ -210,7 +214,8 @@ class GuidanceServiceTest {
     @Test
     fun notificationPermissionIsAskedOnlyOnFirstStartAndProceedsEvenIfRefused() {
         val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
-        val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
         var askCalls = 0
         runtime.bindPermissionRequester { onResult ->
             askCalls += 1
@@ -235,7 +240,8 @@ class GuidanceServiceTest {
     @Test
     fun rapidSecondStartWhilePermissionPendingDoesNotBypassPrompt() {
         val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
-        val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
         var pendingComplete: (() -> Unit)? = null
         var askCalls = 0
         runtime.bindPermissionRequester { complete ->
@@ -332,7 +338,8 @@ class GuidanceServiceTest {
     fun notificationPermissionIsNotAskedWhenAlreadyGranted() {
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
-        val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
         var askCalls = 0
         runtime.bindPermissionRequester { onResult ->
             askCalls += 1
@@ -449,7 +456,15 @@ class GuidanceServiceTest {
             runCurrent()
             directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
 
-            val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), backgroundScope, backgroundScope)
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
             GuidanceService.testRuntime = runtime
 
             val controller =
@@ -572,7 +587,15 @@ class GuidanceServiceTest {
             shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
             val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
             val directions = DirectionsController(routing, backgroundScope)
-            val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), backgroundScope, backgroundScope)
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
             GuidanceService.testRuntime = runtime
 
             directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
@@ -657,7 +680,8 @@ class GuidanceServiceTest {
     @Test
     fun destroyedActivityClearsPendingNotificationPromptSoLaterStartWorks() {
         val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
-        val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
         runtime.bindPermissionRequester { /* destroyed before result arrives */ }
 
         var firstReady = false
@@ -684,13 +708,71 @@ class GuidanceServiceTest {
             Manifest.permission.POST_NOTIFICATIONS,
         )
         val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
-        val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(
+                context,
+                directions,
+                FakeSettingsRepository(),
+                testScope,
+                testScope,
+                isAppForeground = MutableStateFlow(true),
+            )
         runtime.start()
 
         // No found route: startGuidance returns early without guiding.
-        runtime.prepareStart { directions.startGuidance(origin, 5.0) }
+        var ownedWhileStarting = false
+        runtime.prepareStart {
+            ownedWhileStarting = runtime.speechOwned.value
+            directions.startGuidance(origin, 5.0)
+        }
+        assertTrue("The app is in the foreground: the service owns speech while Start runs", ownedWhileStarting)
         assertFalse("speechOwned must be cleared when startGuidance did not start guiding", runtime.speechOwned.value)
     }
+
+    @Test
+    fun firstStartAfterColdLaunchStartsTheServiceThoughTheRuntimeIsBuiltAfterTheActivityStarted() =
+        runTest {
+            shadowOf(context).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+            // As in PubkyMapsApplication.onCreate, whose first line builds the tracker before any
+            // activity starts (the whole application does not start under Robolectric: its onCreate
+            // starts the account, updater and downloads on other threads, see RegionDownloadsJobTest).
+            val foreground = AppForeground(context)
+            // The first activity is started (and resumed) before anything reads the runtime, as
+            // MainActivity's first composition reads it only after onStart.
+            val activity = Robolectric.buildActivity(Activity::class.java).setup()
+            assertTrue(foreground.inForeground.value)
+
+            var startCount = 0
+            val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
+            val directions = DirectionsController(routing, backgroundScope)
+            val runtime =
+                AndroidGuidanceRuntime(
+                    application = context,
+                    directions = directions,
+                    settings = FakeSettingsRepository(),
+                    mainScope = backgroundScope,
+                    ioScope = backgroundScope,
+                    startService = {
+                        startCount += 1
+                        true
+                    },
+                    isAppForeground = foreground.inForeground,
+                )
+            runtime.start()
+            directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
+            runCurrent()
+            runtime.prepareStart { directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich") }
+            runCurrent()
+            assertEquals("Start on a cold-launched app must start the guidance service", 1, startCount)
+            assertTrue(runtime.speechOwned.value)
+
+            // Leaving the app takes it out of the foreground; coming back puts it in again.
+            activity.pause().stop()
+            assertFalse(foreground.inForeground.value)
+            activity.start()
+            assertTrue(foreground.inForeground.value)
+            activity.stop().destroy()
+        }
 
     @Test
     fun enterForegroundIllegalStateStopsServiceAndHandsGuidanceBackToScreen() =
@@ -833,7 +915,15 @@ class GuidanceServiceTest {
 
             val dispatcher = StandardTestDispatcher(testScheduler)
             GuidanceService.serviceDispatcher = dispatcher
-            val runtime = AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), backgroundScope, backgroundScope)
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
             GuidanceService.testRuntime = runtime
 
             val controller =
@@ -984,6 +1074,7 @@ class GuidanceServiceTest {
                     FakeSettingsRepository(AppSettings(voiceGuidance = false)),
                     backgroundScope,
                     backgroundScope,
+                    isAppForeground = background,
                 )
             GuidanceService.testRuntime = runtime
 
