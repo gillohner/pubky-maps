@@ -6,7 +6,8 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import to.pubky.maps.config.readBundledAssetText
+import to.pubky.maps.config.hasBundledAssets
+import to.pubky.maps.config.readBundledAssetLines
 import to.pubky.maps.links.GeoPoint
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
@@ -29,33 +30,158 @@ enum class CameraKind(
     AverageSpeed("average_speed", "average speed"),
 }
 
+/** How "Camera rules by country" treats the cameras in one country. */
+enum class CameraCountryRule {
+    /** Every camera is shown. */
+    Show,
+
+    /** None is shown: Switzerland (SVG Art. 98a) and Liechtenstein (SVG Art. 53a). */
+    Hide,
+
+    /** Shown only as danger zones, without the exact spot: France (Code de la route R413-15). */
+    DangerZone,
+}
+
+/** One country's verified enforcement camera rule for Settings → Local rules → Camera rules by country. */
+data class CameraRuleSource(
+    val region: String,
+    val detail: String,
+    val source: String,
+    val checkedDate: String,
+)
+
+private const val CAMERA_RULES_CHECKED = "30 Dec 2026"
+
+/**
+ * Countries with verified enforcement camera rules listed on Settings → Local rules → Camera
+ * rules by country, with each entry's legal source and check date.
+ */
+val CAMERA_RULE_SOURCES: List<CameraRuleSource> =
+    listOf(
+        CameraRuleSource(
+            region = "Switzerland",
+            detail = "Showing speed cameras and public warnings is banned; no cameras are shown while this switch is on.",
+            source = "SVG Art. 98a (fedlex.admin.ch)",
+            checkedDate = CAMERA_RULES_CHECKED,
+        ),
+        CameraRuleSource(
+            region = "Liechtenstein",
+            detail = "Showing speed cameras and public warnings is banned; no cameras are shown while this switch is on.",
+            source = "SVG Art. 53a (gesetze.li)",
+            checkedDate = CAMERA_RULES_CHECKED,
+        ),
+        CameraRuleSource(
+            region = "France",
+            detail = "Exact camera locations are not shown; cameras within 4 km along the route are grouped as danger zones.",
+            source = "Code de la route Art. R413-15 (legifrance.gouv.fr)",
+            checkedDate = CAMERA_RULES_CHECKED,
+        ),
+        CameraRuleSource(
+            region = "Germany",
+            detail =
+                "Warnings while driving are banned; planned routes still count mapped cameras " +
+                    "(no live warnings are shown while guiding).",
+            source = "StVO § 23 Abs. 1c (gesetze-im-internet.de)",
+            checkedDate = CAMERA_RULES_CHECKED,
+        ),
+    )
+
+private val EMPTY_AXES = IntArray(0)
+
+private const val RULE_CODE_SHOW: Byte = 0
+private const val RULE_CODE_HIDE: Byte = 1
+private const val RULE_CODE_DANGER_ZONE: Byte = 2
+
 /**
  * The bundled fixed enforcement cameras (OpenStreetMap, built by `scripts/cameras/build-cameras.py`)
- * in a grid of [CELL_DEGREES] cells, so a route checks only the cells it passes.
+ * packed into primitive arrays and a flat sorted grid of [CELL_DEGREES] cells, so a route checks
+ * only the cells it passes with minimal heap overhead.
  */
 class FixedCameras internal constructor(
     internal val lat: DoubleArray,
     internal val lon: DoubleArray,
-    internal val kind: Array<CameraKind>,
+    private val kindCodes: ByteArray,
+    private val ruleCodes: ByteArray,
     /** Travel bearing of the enforced carriageway in degrees, or -1. */
-    internal val travel: IntArray,
-    /** Up to two compass bearings from the camera's `direction` tag, used as an axis (either way), or empty. */
+    private val travel: ShortArray,
+    /** Compass bearings from the camera's `direction` tag, used as an axis (either way), or [EMPTY_AXES]. */
     internal val axes: Array<IntArray>,
-    internal val endLat: DoubleArray,
-    internal val endLon: DoubleArray,
+    private val endCameraIndices: IntArray,
+    private val endLats: DoubleArray,
+    private val endLons: DoubleArray,
 ) {
     val size: Int get() = lat.size
 
-    private val cells: Map<Long, IntArray> =
-        HashMap<Long, MutableList<Int>>().let { grid ->
-            for (i in lat.indices) grid.getOrPut(cellKey(lat[i], lon[i])) { ArrayList(2) } += i
-            grid.mapValues { it.value.toIntArray() }
+    private val cellKeys: LongArray
+    private val cellOffsets: IntArray
+    private val cellCameraIndices: IntArray
+
+    init {
+        val n = lat.size
+        val keys = LongArray(n) { i -> cellKey(lat[i], lon[i]) }
+        val order = IntArray(n) { it }
+        if (n > 1) sortByCellKey(keys, order, 0, n - 1)
+
+        var unique = 0
+        var prevKey = 0L
+        for (idx in 0 until n) {
+            val k = keys[order[idx]]
+            if (idx == 0 || k != prevKey) {
+                unique++
+                prevKey = k
+            }
+        }
+        cellKeys = LongArray(unique)
+        cellOffsets = IntArray(unique + 1)
+        cellCameraIndices = order
+        var u = 0
+        for (idx in 0 until n) {
+            val k = keys[order[idx]]
+            if (idx == 0 || k != prevKey) {
+                cellKeys[u] = k
+                cellOffsets[u] = idx
+                u++
+                prevKey = k
+            }
+        }
+        cellOffsets[unique] = n
+    }
+
+    internal fun kindAt(i: Int): CameraKind = CameraKind.entries[kindCodes[i].toInt()]
+
+    internal fun ruleAt(i: Int): CameraCountryRule =
+        when (ruleCodes[i]) {
+            RULE_CODE_HIDE -> CameraCountryRule.Hide
+            RULE_CODE_DANGER_ZONE -> CameraCountryRule.DangerZone
+            else -> CameraCountryRule.Show
         }
 
-    internal fun inCell(
+    internal fun travelAt(i: Int): Int = travel[i].toInt()
+
+    internal fun endSlot(i: Int): Int = binarySearchIndex(endCameraIndices.size) { endCameraIndices[it].compareTo(i) }
+
+    internal fun endLatAtSlot(slot: Int): Double = endLats[slot]
+
+    internal fun endLonAtSlot(slot: Int): Double = endLons[slot]
+
+    internal fun endLatAt(i: Int): Double = endSlot(i).let { if (it >= 0) endLats[it] else Double.NaN }
+
+    internal fun endLonAt(i: Int): Double = endSlot(i).let { if (it >= 0) endLons[it] else Double.NaN }
+
+    internal inline fun forEachInCell(
         latCell: Int,
         lonCell: Int,
-    ): IntArray? = cells[cellKey(latCell, lonCell)]
+        action: (Int) -> Unit,
+    ) {
+        val target = cellKey(latCell, lonCell)
+        val pos = binarySearchIndex(cellKeys.size) { cellKeys[it].compareTo(target) }
+        if (pos < 0) return
+        val start = cellOffsets[pos]
+        val end = cellOffsets[pos + 1]
+        for (k in start until end) {
+            action(cellCameraIndices[k])
+        }
+    }
 
     internal companion object {
         const val CELL_DEGREES = 0.01
@@ -74,100 +200,269 @@ class FixedCameras internal constructor(
     }
 }
 
-/** Parses the TSV written by `scripts/cameras/build-cameras.py`; malformed lines are skipped. */
-internal fun parseFixedCameras(text: String): FixedCameras {
-    val lat = ArrayList<Double>(100_000)
-    val lon = ArrayList<Double>(100_000)
-    val kind = ArrayList<CameraKind>(100_000)
-    val travel = ArrayList<Int>(100_000)
-    val axes = ArrayList<IntArray>(100_000)
-    val endLat = ArrayList<Double>(100_000)
-    val endLon = ArrayList<Double>(100_000)
-    val kinds = CameraKind.entries.associateBy { it.key }
-    for (line in text.lineSequence()) {
-        if (!line.startsWith("C\t")) continue
-        val f = line.split('\t')
-        if (f.size < 7) continue
-        val la = f[2].toDoubleOrNull() ?: continue
-        val lo = f[3].toDoubleOrNull() ?: continue
-        if (la !in -90.0..90.0 || lo !in -180.0..180.0) continue
-        val k = kinds[f[4]] ?: continue
-        val dir = f[6]
-        lat += la
-        lon += lo
-        kind += k
-        travel += if (dir.startsWith("t:")) dir.substring(2).toIntOrNull()?.mod(360) ?: -1 else -1
-        axes +=
-            if (dir.startsWith("n:")) {
-                dir
-                    .substring(2)
-                    .split(',')
-                    .mapNotNull { it.toIntOrNull()?.mod(360) }
-                    .take(2)
-                    .toIntArray()
-            } else {
-                IntArray(0)
-            }
-        endLat += f.getOrNull(7)?.toDoubleOrNull() ?: Double.NaN
-        endLon += f.getOrNull(8)?.toDoubleOrNull() ?: Double.NaN
+private fun sortByCellKey(
+    keys: LongArray,
+    order: IntArray,
+    lo: Int,
+    hi: Int,
+) {
+    var i = lo
+    var j = hi
+    val midIdx = order[(lo + hi) ushr 1]
+    val pivotKey = keys[midIdx]
+    while (i <= j) {
+        while (keys[order[i]] < pivotKey || (keys[order[i]] == pivotKey && order[i] < midIdx)) i++
+        while (keys[order[j]] > pivotKey || (keys[order[j]] == pivotKey && order[j] > midIdx)) j--
+        if (i <= j) {
+            val tmp = order[i]
+            order[i] = order[j]
+            order[j] = tmp
+            i++
+            j--
+        }
     }
-    return FixedCameras(
-        lat = lat.toDoubleArray(),
-        lon = lon.toDoubleArray(),
-        kind = kind.toTypedArray(),
-        travel = travel.toIntArray(),
-        axes = axes.toTypedArray(),
-        endLat = endLat.toDoubleArray(),
-        endLon = endLon.toDoubleArray(),
-    )
+    if (lo < j) sortByCellKey(keys, order, lo, j)
+    if (i < hi) sortByCellKey(keys, order, i, hi)
 }
 
-/** Loads the bundled cameras once, off the main thread, as [EmissionZoneStore] does for its zones. */
+private class FixedCameraBuilder(
+    initialCapacity: Int = 1024,
+) {
+    private var capacity = initialCapacity.coerceAtLeast(16)
+    private var size = 0
+    private var lat = DoubleArray(capacity)
+    private var lon = DoubleArray(capacity)
+    private var kindCodes = ByteArray(capacity)
+    private var ruleCodes = ByteArray(capacity)
+    private var travel = ShortArray(capacity)
+    private var axes = Array(capacity) { EMPTY_AXES }
+
+    private var endCap = 64
+    private var endSize = 0
+    private var endCameraIndices = IntArray(endCap)
+    private var endLats = DoubleArray(endCap)
+    private var endLons = DoubleArray(endCap)
+    private var headerParsed = false
+
+    fun acceptLine(line: String) {
+        if (!headerParsed && line.startsWith("#\t")) {
+            headerParsed = true
+            val secondTab = line.indexOf('\t', 2)
+            if (secondTab > 2) {
+                val expected = line.substring(secondTab + 1).trim().toIntOrNull()
+                if (expected != null && expected in (size + 1)..250_000 && expected > capacity) {
+                    resizeMain(expected)
+                }
+            }
+            return
+        }
+        if (!line.startsWith("C\t")) return
+        val t1 = line.indexOf('\t', 2)
+        if (t1 < 0) return
+        val t2 = line.indexOf('\t', t1 + 1)
+        if (t2 < 0) return
+        val t3 = line.indexOf('\t', t2 + 1)
+        if (t3 < 0) return
+        val t4 = line.indexOf('\t', t3 + 1)
+        if (t4 < 0) return
+        val t5 = line.indexOf('\t', t4 + 1)
+        if (t5 < 0) return
+        val t6 = line.indexOf('\t', t5 + 1)
+        val dirEnd = if (t6 < 0) line.length else t6
+
+        val la = line.substring(t1 + 1, t2).toDoubleOrNull() ?: return
+        val lo = line.substring(t2 + 1, t3).toDoubleOrNull() ?: return
+        if (!la.isFinite() || !lo.isFinite() || la !in -90.0..90.0 || lo !in -180.0..180.0) return
+
+        val kindCode = parseKindCode(line, t3 + 1, t4)
+        if (kindCode < 0) return
+
+        var travelDeg: Short = -1
+        var rowAxes = EMPTY_AXES
+        val dirStart = t5 + 1
+        if (dirEnd > dirStart) {
+            if (line.regionMatches(dirStart, "t:", 0, 2)) {
+                val parsed = line.substring(dirStart + 2, dirEnd).toIntOrNull()
+                if (parsed != null) travelDeg = parsed.mod(360).toShort()
+            } else if (line.regionMatches(dirStart, "n:", 0, 2)) {
+                rowAxes = parseAxes(line, dirStart + 2, dirEnd)
+            }
+        }
+
+        var endLa = Double.NaN
+        var endLo = Double.NaN
+        var ruleCode = RULE_CODE_SHOW
+        if (t6 >= 0) {
+            val t7 = line.indexOf('\t', t6 + 1)
+            if (t7 >= 0) {
+                val t8 = line.indexOf('\t', t7 + 1)
+                val endLonEnd = if (t8 < 0) line.length else t8
+                if (t7 > t6 + 1 && endLonEnd > t7 + 1) {
+                    val parsedLat = line.substring(t6 + 1, t7).toDoubleOrNull()
+                    val parsedLon = line.substring(t7 + 1, endLonEnd).toDoubleOrNull()
+                    if (
+                        parsedLat != null &&
+                        parsedLon != null &&
+                        parsedLat.isFinite() &&
+                        parsedLon.isFinite() &&
+                        parsedLat in -90.0..90.0 &&
+                        parsedLon in -180.0..180.0
+                    ) {
+                        endLa = parsedLat
+                        endLo = parsedLon
+                    }
+                }
+                if (t8 >= 0) {
+                    ruleCode = parseRuleCode(line, t8 + 1, line.length)
+                }
+            }
+        }
+
+        if (size == capacity) resizeMain(capacity + (capacity ushr 1))
+        val idx = size++
+        lat[idx] = la
+        lon[idx] = lo
+        kindCodes[idx] = kindCode.toByte()
+        ruleCodes[idx] = ruleCode
+        travel[idx] = travelDeg
+        axes[idx] = rowAxes
+
+        if (!endLa.isNaN()) {
+            if (endSize == endCap) {
+                val nextEndCap = endCap shl 1
+                endCameraIndices = endCameraIndices.copyOf(nextEndCap)
+                endLats = endLats.copyOf(nextEndCap)
+                endLons = endLons.copyOf(nextEndCap)
+                endCap = nextEndCap
+            }
+            endCameraIndices[endSize] = idx
+            endLats[endSize] = endLa
+            endLons[endSize] = endLo
+            endSize++
+        }
+    }
+
+    private fun resizeMain(newCap: Int) {
+        lat = lat.copyOf(newCap)
+        lon = lon.copyOf(newCap)
+        kindCodes = kindCodes.copyOf(newCap)
+        ruleCodes = ruleCodes.copyOf(newCap)
+        travel = travel.copyOf(newCap)
+        axes = Array(newCap) { i -> if (i < size) axes[i] else EMPTY_AXES }
+        capacity = newCap
+    }
+
+    fun build(): FixedCameras =
+        FixedCameras(
+            lat = if (size == lat.size) lat else lat.copyOf(size),
+            lon = if (size == lon.size) lon else lon.copyOf(size),
+            kindCodes = if (size == kindCodes.size) kindCodes else kindCodes.copyOf(size),
+            ruleCodes = if (size == ruleCodes.size) ruleCodes else ruleCodes.copyOf(size),
+            travel = if (size == travel.size) travel else travel.copyOf(size),
+            axes = if (size == axes.size) axes else Array(size) { i -> axes[i] },
+            endCameraIndices = if (endSize == endCameraIndices.size) endCameraIndices else endCameraIndices.copyOf(endSize),
+            endLats = if (endSize == endLats.size) endLats else endLats.copyOf(endSize),
+            endLons = if (endSize == endLons.size) endLons else endLons.copyOf(endSize),
+        )
+}
+
+private fun parseKindCode(
+    line: String,
+    start: Int,
+    end: Int,
+): Int {
+    val len = end - start
+    return when {
+        len == 5 && line.regionMatches(start, "speed", 0, 5) -> CameraKind.Speed.ordinal
+        len == 9 && line.regionMatches(start, "red_light", 0, 9) -> CameraKind.RedLight.ordinal
+        len == 19 && line.regionMatches(start, "speed_and_red_light", 0, 19) -> CameraKind.SpeedAndRedLight.ordinal
+        len == 13 && line.regionMatches(start, "average_speed", 0, 13) -> CameraKind.AverageSpeed.ordinal
+        else -> -1
+    }
+}
+
+private fun parseRuleCode(
+    line: String,
+    start: Int,
+    end: Int,
+): Byte {
+    val len = end - start
+    return when {
+        len == 0 || (len == 1 && line[start] == 's') -> RULE_CODE_SHOW
+        len == 1 && line[start] == 'h' -> RULE_CODE_HIDE
+        len == 1 && line[start] == 'z' -> RULE_CODE_DANGER_ZONE
+        else -> RULE_CODE_HIDE
+    }
+}
+
+private fun parseAxes(
+    line: String,
+    start: Int,
+    end: Int,
+): IntArray {
+    if (start >= end) return EMPTY_AXES
+    var count = 0
+    var pos = start
+    while (pos < end) {
+        val comma = line.indexOf(',', pos).let { if (it < 0 || it > end) end else it }
+        if (line.substring(pos, comma).toIntOrNull() != null) count++
+        pos = comma + 1
+    }
+    if (count == 0) return EMPTY_AXES
+    val out = IntArray(count)
+    var outIdx = 0
+    pos = start
+    while (pos < end) {
+        val comma = line.indexOf(',', pos).let { if (it < 0 || it > end) end else it }
+        val parsed = line.substring(pos, comma).toIntOrNull()
+        if (parsed != null) out[outIdx++] = parsed.mod(360)
+        pos = comma + 1
+    }
+    return out
+}
+
+/** Parses the TSV written by `scripts/cameras/build-cameras.py`; malformed lines are skipped. */
+internal fun parseFixedCameras(text: String): FixedCameras {
+    val builder = FixedCameraBuilder(initialCapacity = 32)
+    text.lineSequence().forEach(builder::acceptLine)
+    return builder.build()
+}
+
+private fun loadFixedCamerasFromAsset(path: String): FixedCameras? {
+    val builder = FixedCameraBuilder(initialCapacity = 1024)
+    if (!readBundledAssetLines(path, builder::acceptLine)) return null
+    return builder.build()
+}
+
+/** Loads the bundled cameras once, off the main thread, remembering a missing or unreadable file. */
 object FixedCameraStore {
     private const val ASSET_PATH = "routing/cameras.tsv.gz"
 
     private val loadMutex = Mutex()
 
     @Volatile
+    private var loadAttempted = false
+
+    @Volatile
     private var loaded: FixedCameras? = null
 
     suspend fun load(io: CoroutineDispatcher = Dispatchers.IO): FixedCameras? {
-        loaded?.let { return it }
+        if (loadAttempted) return loaded
         return loadMutex.withLock {
-            loaded ?: withContext(io) { readBundledAssetText(ASSET_PATH)?.let(::parseFixedCameras) }?.also { loaded = it }
+            if (loadAttempted) return@withLock loaded
+            if (!hasBundledAssets()) return@withLock null
+            val parsed = withContext(io) { loadFixedCamerasFromAsset(ASSET_PATH) }
+            loaded = parsed
+            loadAttempted = true
+            parsed
         }
     }
-}
 
-/** How "Camera rules by country" treats the cameras in one country. */
-enum class CameraCountryRule {
-    /** Every camera is shown. */
-    Show,
-
-    /** None is shown: Switzerland (SVG Art. 98a bans showing where checks are). */
-    Hide,
-
-    /** Shown only as danger zones, without the exact spot: France (Code de la route R413-15). */
-    DangerZone,
-}
-
-private val HIDE_ZONES = setOf("Europe/Zurich")
-
-// Mainland France and its overseas departments, where the Code de la route applies.
-private val DANGER_ZONE_ZONES =
-    setOf("Europe/Paris", "America/Cayenne", "America/Guadeloupe", "America/Martinique", "Indian/Reunion", "Indian/Mayotte")
-
-/**
- * The rule for a camera in the time zone [zoneId] (each country with a rule has its own zone in the
- * bundled time zone boundaries, so the zone names the country without another file). Germany's
- * rule (StVO §23 1c) bans warnings while driving, not seeing cameras on a planned route.
- */
-fun cameraCountryRule(zoneId: String?): CameraCountryRule =
-    when (zoneId) {
-        in HIDE_ZONES -> CameraCountryRule.Hide
-        in DANGER_ZONE_ZONES -> CameraCountryRule.DangerZone
-        else -> CameraCountryRule.Show
+    internal fun clearForTest() {
+        loaded = null
+        loadAttempted = false
     }
+}
 
 /** One camera the route passes, [metersAlong] from its start. */
 data class RouteCamera(
@@ -184,11 +479,20 @@ data class RouteCameras(
     val isEmpty: Boolean get() = cameras.isEmpty() && dangerZones == 0
 }
 
-/** A camera this far from the route's line is on another road. */
+/** A roadside camera this far from the route's line is on another road. */
 internal const val CAMERA_ROUTE_METERS = 25.0
 
-/** A camera beyond a segment's end, as at a corner, this far from the end is still on the route. */
+/** A road-snapped camera (`t:` enforcement relation) this far from the route's line is on another road. */
+internal const val CAMERA_ROAD_METERS = 10.0
+
+/** A camera near a turn or beyond a segment's end, this far from the line/end is still on the route. */
 internal const val CAMERA_CORNER_METERS = 10.0
+
+/** A turn of at least this angle tightens the corridor on both sides of the corner. */
+internal const val CAMERA_TURN_DEGREES = 20.0
+
+/** Distance along the route on either side of a turn vertex where [CAMERA_CORNER_METERS] applies. */
+internal const val CAMERA_TURN_MARGIN_METERS = 25.0
 
 /** A camera whose direction is further off the route's than this checks other traffic. */
 internal const val CAMERA_BEARING_DEGREES = 45
@@ -196,24 +500,35 @@ internal const val CAMERA_BEARING_DEGREES = 45
 /** Cameras in France closer than this along the route make one danger zone. */
 internal const val DANGER_ZONE_METERS = 4_000.0
 
+private const val NEAREST_SEGMENT_TIE_METERS = 0.5
 private const val METERS_PER_DEGREE = 111_320.0
 
+private class CameraHit(
+    var bestDist: Double,
+    var matched: Boolean,
+    var bestAlong: Double,
+    val endSlot: Int,
+)
+
 /**
- * The cameras of [cameras] on [points] in the route's direction: within [CAMERA_ROUTE_METERS] of its
- * line and, when the camera names a direction, within [CAMERA_BEARING_DEGREES] of the route's
- * (a travel bearing one way, a `direction` tag either way, since OpenStreetMap uses it for both where
- * the camera looks and where the traffic goes). A camera with no direction counts both ways. An
- * average speed section with a mapped end counts when the route reaches that end after its start. [zoneAt] gives the time zone
- * of a camera for [cameraCountryRule]. A segment over the date line is skipped.
+ * The cameras of [cameras] on [points] in the route's direction: within [CAMERA_ROAD_METERS] for
+ * road-snapped enforcement relations (`t:`) or [CAMERA_ROUTE_METERS] for roadside nodes, tightened
+ * to [CAMERA_CORNER_METERS] beyond segment ends and on both sides of turns (`>= 20°`), with the
+ * nearest route segment deciding which road and bearing a camera belongs to. When [followCountryRules]
+ * is true, country rules baked into [cameras] apply (Switzerland and Liechtenstein hidden, France
+ * grouped into 4 km danger zones); when false, all matched cameras are shown.
  */
 fun routeCameras(
     points: List<GeoPoint>,
     cameras: FixedCameras,
-    zoneAt: (GeoPoint) -> String?,
+    followCountryRules: Boolean = true,
 ): RouteCameras {
-    val hits = HashMap<Int, Double>()
-    var along = 0.0
+    if (points.size < 2 || cameras.size == 0) return RouteCameras(emptyList(), 0)
+    val turnAlongs = collectTurnAlongs(points)
+    val hits = HashMap<Int, CameraHit>()
     val endsToCheck = ArrayList<Int>()
+    val endSeen = HashSet<Int>()
+    var along = 0.0
     for (s in 0 until points.size - 1) {
         val a = points[s]
         val b = points[s + 1]
@@ -228,15 +543,39 @@ fun routeCameras(
         val padLon = padLat / cosLat
         for (latCell in FixedCameras.cellOf(minOf(a.lat, b.lat) - padLat)..FixedCameras.cellOf(maxOf(a.lat, b.lat) + padLat)) {
             for (lonCell in FixedCameras.cellOf(minOf(a.lon, b.lon) - padLon)..FixedCameras.cellOf(maxOf(a.lon, b.lon) + padLon)) {
-                for (i in cameras.inCell(latCell, lonCell) ?: continue) {
-                    if (i in hits) continue
-                    val at = alongSegment(a, dx, dy, length, cosLat, cameras.lat[i], cameras.lon[i]) ?: continue
-                    // A section with a mapped end is checked by the route reaching that end after it; its
-                    // stored bearing is start to end, which a winding road leaves at its entry.
-                    val section = cameras.kind[i] == CameraKind.AverageSpeed && !cameras.endLat[i].isNaN()
-                    if (!section && !facesRoute(cameras, i, bearing)) continue
-                    hits[i] = along + at
-                    if (section) endsToCheck += i
+                cameras.forEachInCell(latCell, lonCell) { i ->
+                    val camLat = cameras.lat[i]
+                    val camLon = cameras.lon[i]
+                    if (!camLat.isFinite() || !camLon.isFinite()) return@forEachInCell
+                    val px = (camLon - a.lon) * METERS_PER_DEGREE * cosLat
+                    val py = (camLat - a.lat) * METERS_PER_DEGREE
+                    val raw = (px * dx + py * dy) / (length * length)
+                    val t = raw.coerceIn(0.0, 1.0)
+                    val ex = px - t * dx
+                    val ey = py - t * dy
+                    val distSq = ex * ex + ey * ey
+                    if (distSq > CAMERA_ROUTE_METERS * CAMERA_ROUTE_METERS) return@forEachInCell
+                    val dist = sqrt(distSq)
+                    val routeAlong = along + t * length
+                    val limit = segmentCorridorLimit(cameras, i, raw, t, routeAlong, turnAlongs)
+                    val endSlot = if (cameras.kindAt(i) == CameraKind.AverageSpeed) cameras.endSlot(i) else -1
+                    val section = endSlot >= 0
+                    val matchesSeg = dist <= limit && (section || facesRoute(cameras, i, bearing))
+                    val prev = hits[i]
+                    if (prev == null) {
+                        hits[i] = CameraHit(dist, matchesSeg, routeAlong, endSlot)
+                        if (section && endSeen.add(i)) endsToCheck += i
+                    } else if (dist < prev.bestDist - NEAREST_SEGMENT_TIE_METERS) {
+                        prev.bestDist = dist
+                        prev.matched = matchesSeg
+                        prev.bestAlong = routeAlong
+                    } else if (dist <= prev.bestDist + NEAREST_SEGMENT_TIE_METERS) {
+                        if (dist < prev.bestDist) prev.bestDist = dist
+                        if (!prev.matched && matchesSeg) {
+                            prev.matched = true
+                            prev.bestAlong = routeAlong
+                        }
+                    }
                 }
             }
         }
@@ -257,20 +596,39 @@ fun routeCameras(
             if (length < 0.01) continue
             for (i in endsToCheck) {
                 if (i in reached) continue
-                val at = alongSegment(a, dx, dy, length, cosLat, cameras.endLat[i], cameras.endLon[i]) ?: continue
-                if (along + at > hits.getValue(i)) reached += i
+                val hit = hits[i] ?: continue
+                if (!hit.matched) continue
+                val endSlot = hit.endSlot
+                val at =
+                    alongSegment(
+                        a = a,
+                        dx = dx,
+                        dy = dy,
+                        length = length,
+                        cosLat = cosLat,
+                        lat = cameras.endLatAtSlot(endSlot),
+                        lon = cameras.endLonAtSlot(endSlot),
+                        baseLimit = if (cameras.travelAt(i) >= 0) CAMERA_ROAD_METERS else CAMERA_ROUTE_METERS,
+                        alongStart = along,
+                        turnAlongs = turnAlongs,
+                    ) ?: continue
+                if (along + at > hit.bestAlong) reached += i
             }
             along += length
         }
-        for (i in endsToCheck) if (i !in reached) hits.remove(i)
+        for (i in endsToCheck) {
+            if (i !in reached) hits.remove(i)
+        }
     }
     val exact = ArrayList<RouteCamera>()
     val zoned = ArrayList<Double>()
-    for ((i, meters) in hits) {
+    for ((i, hit) in hits) {
+        if (!hit.matched) continue
         val point = GeoPoint(cameras.lat[i], cameras.lon[i])
-        when (cameraCountryRule(zoneAt(point))) {
-            CameraCountryRule.Show -> exact += RouteCamera(cameras.kind[i], point, meters)
-            CameraCountryRule.DangerZone -> zoned += meters
+        val rule = if (followCountryRules) cameras.ruleAt(i) else CameraCountryRule.Show
+        when (rule) {
+            CameraCountryRule.Show -> exact += RouteCamera(cameras.kindAt(i), point, hit.bestAlong)
+            CameraCountryRule.DangerZone -> zoned += hit.bestAlong
             CameraCountryRule.Hide -> Unit
         }
     }
@@ -287,11 +645,77 @@ fun routeCameras(
     return RouteCameras(exact, zones)
 }
 
-/**
- * Metres along the segment from [a] where the point is nearest, when within [CAMERA_ROUTE_METERS] of
- * it; beyond the segment's ends only within [CAMERA_CORNER_METERS], so a camera just past a turn on
- * the road straight on is not taken for one on the route.
- */
+private fun collectTurnAlongs(points: List<GeoPoint>): DoubleArray {
+    val turns = ArrayList<Double>()
+    var along = 0.0
+    var prevBearing = Double.NaN
+    for (s in 0 until points.size - 1) {
+        val a = points[s]
+        val b = points[s + 1]
+        if (abs(b.lon - a.lon) > 180.0) {
+            prevBearing = Double.NaN
+            continue
+        }
+        val cosLat = cos((a.lat + b.lat) / 2 * PI / 180).coerceAtLeast(0.01)
+        val dx = (b.lon - a.lon) * METERS_PER_DEGREE * cosLat
+        val dy = (b.lat - a.lat) * METERS_PER_DEGREE
+        val length = sqrt(dx * dx + dy * dy)
+        if (length < 0.01) continue
+        val bearing = (atan2(dx, dy) * 180 / PI).mod(360.0)
+        if (!prevBearing.isNaN() && angleBetween(prevBearing, bearing) >= CAMERA_TURN_DEGREES) {
+            turns += along
+        }
+        prevBearing = bearing
+        along += length
+    }
+    return turns.toDoubleArray()
+}
+
+private fun isNearTurn(
+    turnAlongs: DoubleArray,
+    routeAlong: Double,
+): Boolean {
+    if (turnAlongs.isEmpty()) return false
+    val rawIdx = binarySearchIndex(turnAlongs.size) { turnAlongs[it].compareTo(routeAlong) }
+    if (rawIdx >= 0) return true
+    val insertion = -rawIdx - 1
+    if (insertion < turnAlongs.size && abs(turnAlongs[insertion] - routeAlong) < CAMERA_TURN_MARGIN_METERS) return true
+    if (insertion > 0 && abs(routeAlong - turnAlongs[insertion - 1]) < CAMERA_TURN_MARGIN_METERS) return true
+    return false
+}
+
+internal inline fun binarySearchIndex(
+    size: Int,
+    compareAt: (Int) -> Int,
+): Int {
+    var lo = 0
+    var hi = size - 1
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        val cmp = compareAt(mid)
+        if (cmp < 0) {
+            lo = mid + 1
+        } else if (cmp > 0) {
+            hi = mid - 1
+        } else {
+            return mid
+        }
+    }
+    return -(lo + 1)
+}
+
+private fun segmentCorridorLimit(
+    cameras: FixedCameras,
+    i: Int,
+    raw: Double,
+    t: Double,
+    routeAlong: Double,
+    turnAlongs: DoubleArray,
+): Double {
+    val baseLimit = if (cameras.travelAt(i) >= 0) CAMERA_ROAD_METERS else CAMERA_ROUTE_METERS
+    return if (raw != t || isNearTurn(turnAlongs, routeAlong)) minOf(baseLimit, CAMERA_CORNER_METERS) else baseLimit
+}
+
 private fun alongSegment(
     a: GeoPoint,
     dx: Double,
@@ -300,16 +724,21 @@ private fun alongSegment(
     cosLat: Double,
     lat: Double,
     lon: Double,
+    baseLimit: Double,
+    alongStart: Double,
+    turnAlongs: DoubleArray,
 ): Double? {
+    if (!lat.isFinite() || !lon.isFinite()) return null
     val px = (lon - a.lon) * METERS_PER_DEGREE * cosLat
     val py = (lat - a.lat) * METERS_PER_DEGREE
     val raw = (px * dx + py * dy) / (length * length)
     val t = raw.coerceIn(0.0, 1.0)
     val ex = px - t * dx
     val ey = py - t * dy
-    val limit = if (raw == t) CAMERA_ROUTE_METERS else CAMERA_CORNER_METERS
+    val at = t * length
+    val limit = if (raw != t || isNearTurn(turnAlongs, alongStart + at)) minOf(baseLimit, CAMERA_CORNER_METERS) else baseLimit
     if (ex * ex + ey * ey > limit * limit) return null
-    return t * length
+    return at
 }
 
 private fun facesRoute(
@@ -317,7 +746,7 @@ private fun facesRoute(
     i: Int,
     bearing: Double,
 ): Boolean {
-    val travel = cameras.travel[i]
+    val travel = cameras.travelAt(i)
     if (travel >= 0) return angleBetween(travel.toDouble(), bearing) <= CAMERA_BEARING_DEGREES
     val axes = cameras.axes[i]
     if (axes.isEmpty()) return true

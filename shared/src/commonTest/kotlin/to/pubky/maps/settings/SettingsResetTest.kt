@@ -32,6 +32,7 @@ class SettingsResetTest {
             .withOpenIn(OpenInApp.Waze, false)
             .copy(
                 mushroomPickingBans = false,
+                cameraRulesByCountry = false,
                 voiceGuidance = false,
                 streetPhotosLayer = true,
                 theme = ThemeChoice.Dark,
@@ -97,6 +98,7 @@ class SettingsResetTest {
                 "Open in other apps",
                 "What is stored online: Bookmarks and Collections to Homeserver, private; Photo locations to Phone only",
                 "Mushroom picking bans",
+                "Camera rules by country",
                 "Voice guidance",
                 "2 server lists",
                 "Typed posts (experimental)",
@@ -114,6 +116,7 @@ class SettingsResetTest {
         assertEquals(listOf("My vehicle"), settingsToReset(AppSettings(vehicle = VehicleProfile(avoidFerries = true))))
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings(streetPhotosLayer = true)))
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings().withDetail(MapDetail.PubkyPlaces, false)))
+        assertEquals(listOf("Camera rules by country"), settingsToReset(AppSettings(cameraRulesByCountry = false)))
         // A choice equal to today's default changes nothing the user sees.
         assertEquals(emptyList(), settingsToReset(AppSettings().withStorage(DataKind.SavedPlaces, StorageChoice.HomeserverPrivate)))
         assertEquals(

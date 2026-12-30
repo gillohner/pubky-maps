@@ -30,7 +30,8 @@ The app uses only public sources that need no key. Each one is credited where it
   (ODbL), Netherlands [NDW Open Data](https://opendata.ndw.nu) (`emissiezones.xml.gz`, CC0 1.0), and
   [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL).
 - Fixed enforcement cameras (`routing/cameras.tsv.gz`, built by `scripts/cameras/build-cameras.py`): worldwide speed,
-  red-light and average-speed cameras built offline from
+  red-light and average-speed cameras and exact OpenStreetMap `admin_level=2` country boundaries
+  (`CH`, `LI`, `FR`) built offline from
   [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL 1.0) via University of Freiburg's
   [QLever OSM Planet](https://qlever.dev/api/osm-planet) SPARQL endpoint (`highway=speed_camera`
   and `type=enforcement` relations). The dataset header records its snapshot date (`YYYY-MM-DD`);

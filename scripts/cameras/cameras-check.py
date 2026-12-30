@@ -445,19 +445,19 @@ class BuildCamerasTests(unittest.TestCase):
         self.assertEqual("r:8002", deduped[0].camera_id)
 
     def test_validate_cameras_passes_on_valid_world_distribution_and_checks_emitted_relations(self) -> None:
-        # Build synthetic dataset meeting all anchor boxes and total >= 50,000
+        # Build synthetic dataset meeting all anchor boxes, country rules, border cities, and total >= 50,000
         records: list[build_cameras.CameraRecord] = []
         boxes = [
-            (47.0, 8.0, 12_000, True),    # Central Europe (relations)
-            (52.0, -1.0, 5_000, False),   # UK
-            (40.0, -75.0, 10_000, False), # North America
-            (-23.0, -46.0, 10_000, False),# South America
-            (35.0, 139.0, 10_000, False), # Asia
-            (-33.0, 151.0, 2_000, False), # Oceania
-            (0.0, 36.0, 2_000, False),    # Africa
+            (47.0, 8.0, 12_000, True, ""),       # Central Europe (relations)
+            (52.0, -1.0, 5_000, False, ""),      # UK
+            (40.0, -75.0, 10_000, False, ""),    # North America
+            (-23.0, -46.0, 10_000, False, ""),   # South America
+            (35.0, 139.0, 10_000, False, ""),    # Asia
+            (-33.0, 151.0, 2_000, False, ""),    # Oceania
+            (0.0, 36.0, 2_000, False, ""),       # Africa
         ]
         idx = 0
-        for lat, lon, count, is_rel in boxes:
+        for lat, lon, count, is_rel, rule in boxes:
             for _ in range(count):
                 prefix = "r" if is_rel else "n"
                 records.append(
@@ -468,10 +468,56 @@ class BuildCamerasTests(unittest.TestCase):
                         kind="speed",
                         maxspeed="50",
                         direction="t:0" if is_rel else "",
+                        rule=rule,
+                    )
+                )
+                idx += 1
+        border_seeds = [
+            (47.55, 7.59, "h", 700),    # Basel + CH quota
+            (47.59, 7.56, "z", 2),      # Basel FR Saint-Louis
+            (47.59, 7.62, "", 4),       # Basel DE Weil
+            (46.20, 6.14, "h", 50),     # Geneva CH
+            (46.19, 6.23, "z", 4),      # Geneva FR Annemasse
+            (45.84, 9.01, "h", 2),      # Chiasso CH
+            (45.81, 9.04, "", 2),       # Chiasso IT Como
+            (47.64, 9.18, "h", 4),      # Kreuzlingen CH
+            (47.67, 9.17, "", 10),      # Kreuzlingen DE Konstanz
+            (47.14, 9.52, "h", 6),      # Liechtenstein
+            (48.57, 7.75, "z", 4_000),  # Strasbourg + FR quota
+            (48.57, 7.81, "", 1),       # Strasbourg DE Kehl
+            (50.63, 3.06, "z", 15),     # Lille FR
+        ]
+        for lat, lon, rule, count in border_seeds:
+            for _ in range(count):
+                records.append(
+                    build_cameras.CameraRecord(
+                        camera_id=f"n:{idx}",
+                        lat=lat,
+                        lon=lon,
+                        kind="speed",
+                        maxspeed="50",
+                        direction="",
+                        rule=rule,
                     )
                 )
                 idx += 1
         build_cameras.validate_cameras(records)
+
+        # Dropping hidden CH/LI cameras fails loudly.
+        without_hide = [
+            build_cameras.CameraRecord(
+                camera_id=r.camera_id,
+                lat=r.lat,
+                lon=r.lon,
+                kind=r.kind,
+                maxspeed=r.maxspeed,
+                direction=r.direction,
+                rule="",
+            )
+            for r in records
+        ]
+        with self.assertRaises(RuntimeError):
+            build_cameras.validate_cameras(without_hide)
 
         # Dropping emitted relation count below 10,000 must fail even when total >= 50,000
         only_nodes = [
@@ -893,6 +939,76 @@ class BuildCamerasTests(unittest.TestCase):
     def test_bundled_cameras_dataset_if_present(self) -> None:
         if BUNDLED_CAMERAS_PATH.exists():
             check_bundled_cameras(BUNDLED_CAMERAS_PATH)
+
+    def test_boundaries_rules_holes_and_section_stricter_end(self) -> None:
+        # Synthetic CH square (46..48, 6..10) with an enclave hole (47.65..47.75, 8.65..8.75),
+        # LI square (47.0..47.3, 9.45..9.65), and FR multipolygon ((48..51, 2..8)) + island ((-21.5..-20.5, 55..56)).
+        boundaries_tsv = "\n".join(
+            [
+                "?r\t?iso\t?wkt",
+                '<https://www.openstreetmap.org/relation/51701>\t"CH"\t"POLYGON((6.0 46.0, 10.0 46.0, 10.0 48.0, 6.0 48.0, 6.0 46.0),(8.65 47.65, 8.75 47.65, 8.75 47.75, 8.65 47.75, 8.65 47.65))"^^<http://www.opengis.net/ont/geosparql#wktLiteral>',
+                '<https://www.openstreetmap.org/relation/1155955>\t"LI"\t"POLYGON((9.45 47.0, 9.65 47.0, 9.65 47.3, 9.45 47.3, 9.45 47.0))"',
+                '<https://www.openstreetmap.org/relation/2202162>\t"FR"\t"MULTIPOLYGON(((2.0 48.0, 8.0 48.0, 8.0 51.0, 2.0 51.0, 2.0 48.0)),((55.0 -21.5, 56.0 -21.5, 56.0 -20.5, 55.0 -20.5, 55.0 -21.5)))"',
+            ]
+        ) + "\n"
+        boundaries = build_cameras.parse_boundaries_tsv(boundaries_tsv)
+        build_cameras.validate_boundaries(boundaries)
+
+        self.assertEqual("h", build_cameras.rule_for_point(47.55, 7.59, boundaries))   # CH
+        self.assertEqual("", build_cameras.rule_for_point(47.70, 8.70, boundaries))    # Enclave hole inside CH
+        self.assertEqual("h", build_cameras.rule_for_point(47.14, 9.52, boundaries))   # LI
+        self.assertEqual("z", build_cameras.rule_for_point(48.57, 7.75, boundaries))   # FR mainland
+        self.assertEqual("z", build_cameras.rule_for_point(-20.88, 55.45, boundaries)) # FR overseas
+        self.assertEqual("", build_cameras.rule_for_point(52.52, 13.40, boundaries))   # DE
+
+        # Missing LI must fail validate_boundaries.
+        with self.assertRaises(RuntimeError):
+            build_cameras.validate_boundaries({"CH": boundaries["CH"], "FR": boundaries["FR"]})
+
+        # Cross-border average_speed section takes stricter rule of its two ends: Show -> Hide => Hide, Show -> DangerZone => DangerZone.
+        records = [
+            build_cameras.CameraRecord("n:1", 47.70, 8.70, "speed", "50", ""),
+            build_cameras.CameraRecord("r:2", 45.50, 7.50, "average_speed", "110", "t:0", end_lat=46.50, end_lon=7.50),
+            build_cameras.CameraRecord("r:3", 47.90, 5.50, "average_speed", "110", "t:0", end_lat=48.10, end_lon=5.50),
+            build_cameras.CameraRecord("r:4", 48.20, 5.90, "average_speed", "110", "t:90", end_lat=47.50, end_lon=6.50),
+        ]
+        ruled = build_cameras.apply_country_rules(records, boundaries)
+        self.assertEqual(["", "h", "z", "h"], [r.rule for r in ruled])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            nodes_path = tmp_dir / "n.tsv"
+            rels_path = tmp_dir / "r.tsv"
+            bounds_path = tmp_dir / "b.tsv"
+            out_path = tmp_dir / "out.tsv.gz"
+            nodes_path.write_text(
+                "?n\t?geom\t?maxspeed\t?dir\t?enf\n"
+                "<https://www.openstreetmap.org/node/1>\tPOINT(7.59000 47.55000)\t\"50\"\t\t\"maxspeed\"\n"
+                "<https://www.openstreetmap.org/node/2>\tPOINT(9.52000 47.14000)\t\"50\"\t\t\"maxspeed\"\n"
+                "<https://www.openstreetmap.org/node/3>\tPOINT(7.75000 48.57000)\t\"50\"\t\t\"maxspeed\"\n"
+                "<https://www.openstreetmap.org/node/4>\tPOINT(13.40000 52.52000)\t\"50\"\t\t\"maxspeed\"\n",
+                encoding="utf-8",
+            )
+            rels_path.write_text("?r\t?enf\t?maxspeed\t?rdir\t?role\t?m\t?mgeom\t?mdir\t?mpos\n", encoding="utf-8")
+            bounds_path.write_text(boundaries_tsv, encoding="utf-8")
+            rc = build_cameras.main(
+                [
+                    "--nodes-tsv",
+                    str(nodes_path),
+                    "--rels-tsv",
+                    str(rels_path),
+                    "--boundaries-tsv",
+                    str(bounds_path),
+                    "--date",
+                    "2026-12-30",
+                    "--skip-validate",
+                    "--out",
+                    str(out_path),
+                ]
+            )
+            self.assertEqual(0, rc)
+            rows = gzip.decompress(out_path.read_bytes()).decode("utf-8").splitlines()[1:]
+            self.assertEqual(["h", "h", "z", ""], [row.split("\t")[9] for row in rows])
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -85,9 +85,10 @@ class ListTapTargetsTest {
                 )
             }
         // Back; Account; Theme, Distance, Zoom buttons, My vehicle, Offline maps, Open in other apps, Map data;
-        // What is stored online, Clear search history; Mushroom picking bans; Server lists, Experimental;
-        // Check for updates, Check automatically, Licence, Source code, Open-source licences.
-        assertEquals(19, found)
+        // What is stored online, Clear search history; Mushroom picking bans, Camera rules by country;
+        // Server lists, Experimental; Check for updates, Check automatically, Licence, Source code,
+        // Open-source licences.
+        assertEquals(20, found)
     }
 
     private val areas =

@@ -195,17 +195,22 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   - **Speed and red light cameras:** a muted line counts the fixed cameras on the way
     (`3 speed cameras on the way`, `5 cameras on the way: 3 speed, 1 red light, 1 average speed`),
     checked on the phone against a bundled worldwide file (`routing/cameras.tsv.gz`, OpenStreetMap
-    `highway=speed_camera` and enforcement relations). A camera counts within 25 m of the route's
-    line and, when it names a direction, within 45° of the route's (an enforcement relation's travel
-    direction one way only, so the other carriageway's camera does not count; a camera's
-    `direction` tag either way); just past a turn, only within 10 m, so a camera checking the road
-    straight on does not count. An average speed section with a mapped end counts once, only when
-    the route reaches that end after its start; one without an end counts as one camera. Country
-    rules, from each camera's time zone: none in Switzerland (SVG Art. 98a),
-    France's as danger zones without the spot (cameras within 4 km along the route make one,
-    `2 danger zones on the way`; Code de la route R413-15), every other country's as they are,
-    Germany's included (StVO §23 1c bans warnings while driving, not seeing them on a planned route).
-    No line means none is mapped or shown there, not that the road has none.
+    `highway=speed_camera` and enforcement relations). A roadside camera counts within 25 m of
+    the route's line, a road-snapped enforcement relation (`t:`) within 10 m, and both within 10 m
+    beyond segment ends and on both sides of a turn (`>= 20°`), with the nearest segment deciding
+    which road and direction a camera belongs to (an enforcement relation's travel direction one way
+    only, so the other carriageway's camera does not count; a camera's `direction` tag either way).
+    An average speed section with a mapped end counts once, only when the route reaches that end
+    after its start (taking the stricter country rule of its two ends); one without an end counts
+    as one camera. Country rules are baked into the file from exact OpenStreetMap country borders
+    and apply while Settings → Local rules → **Camera rules by country** is on (the default): none
+    in Switzerland (SVG Art. 98a) or Liechtenstein (SVG Art. 53a), France's (including overseas
+    departments) as 4 km danger zones without the spot (`2 danger zones on the way`; Code de la route
+    Art. R413-15), and every other country's as they are, Germany's included (StVO § 23 Abs. 1c bans
+    warnings while driving, not seeing them on a planned route). Turning **Camera rules by country**
+    off shows all mapped cameras everywhere and updates an open planned route immediately. Nothing
+    is checked or shown while guiding. No line means none is mapped or shown there, not that the
+    road has none.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps
@@ -583,8 +588,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`,
   `search/AlongRouteSearch.kt`: along-route fuel prices and **Cheapest** / grade sorting.
 - `routing/DirectionsViews.kt`, `routing/RouteOptions.kt`, `routing/RouteTexts.kt`,
-  `routing/RouteTolls.kt`: the route panel, its Car options, the route sheet's header, toll and
-  vehicle-weight/height notices, steps, and their texts.
+  `routing/RouteTolls.kt`, `routing/RouteCameras.kt`: the route panel, its Car options, the route
+  sheet's header, toll, camera and vehicle-weight/height notices, steps, and their texts.
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.

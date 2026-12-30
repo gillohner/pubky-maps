@@ -45,6 +45,7 @@ internal fun settingsToReset(
         }
         storedOnlineToReset(settings)?.let(::add)
         if (!settings.mushroomPickingBans) add("Mushroom picking bans")
+        if (!settings.cameraRulesByCountry) add("Camera rules by country")
         if (!settings.voiceGuidance) add("Voice guidance")
         val lists = settings.serverOverrides.size
         if (lists > 0) add(if (lists == 1) "1 server list" else "$lists server lists")
