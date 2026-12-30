@@ -613,6 +613,236 @@ class WriteControllerTest {
         }
 
     @Test
+    fun aQueuedFlushReadForAnAccountAlreadySwitchingAwayDoesNotDeleteTheNextAccountsCovers() =
+        runTest {
+            val other = "o1aba5m5ry7dbsdcr7b3fpmwnsbo6c56yq3kf4kyfd5rbkzjbiay"
+            val otherCover = "pubky://$other/priv/pubky.maps/covers/C1.jpg"
+            var failLists = true
+            var reads = 0
+            val switching =
+                object : MemoryWriteStore() {
+                    override fun lists(): List<OwnList> {
+                        reads++
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            val writer = controller(writeStore = switching)
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(1, reads)
+
+            failLists = false
+            switching.putPendingCoverDelete(otherCover)
+            writer.flush()
+            account.value =
+                AccountState.SignedIn(
+                    AccountUser(other, "Bo"),
+                    CachedAccount(other, "Bo", 500, emptyList(), emptyList()),
+                    Connection.Online,
+                )
+            runCurrent()
+
+            assertEquals(2, reads, "flush for the outgoing account must not read again")
+            assertTrue("deleteFile($otherCover)" in writes.calls, "B's cover delete must remain for B to delete: ${writes.calls}")
+            assertEquals(emptySet(), switching.coverDeletes)
+        }
+
+    @Test
+    fun aQueuedFlushReadForAnAccountAlreadySigningOutDoesNotRun() =
+        runTest {
+            var failLists = true
+            var reads = 0
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun lists(): List<OwnList> {
+                        reads++
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            val writer = controller(writeStore = flaky)
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(1, reads)
+
+            failLists = false
+            writer.flush()
+            account.value = (account.value as AccountState.SignedIn).copy(signingOut = true)
+            runCurrent()
+
+            assertEquals(1, reads, "flush for an account that is signing out must not read again")
+        }
+
+    @Test
+    fun aQueuedCameOnlineReadForAnAccountAlreadySwitchingAwayDoesNotDeleteTheNextAccountsCovers() =
+        runTest {
+            val other = "o1aba5m5ry7dbsdcr7b3fpmwnsbo6c56yq3kf4kyfd5rbkzjbiay"
+            val otherCover = "pubky://$other/priv/pubky.maps/covers/C1.jpg"
+            val held = HoldingDispatcher(StandardTestDispatcher(testScheduler))
+            diskDispatcher = held
+            var failLists = true
+            var reads = 0
+            val switching =
+                object : MemoryWriteStore() {
+                    override fun lists(): List<OwnList> {
+                        reads++
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            val writer = controller(writeStore = switching)
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(1, reads)
+
+            held.holding = true
+            writer.tag(target, "hold")
+            runCurrent()
+            signedIn(Connection.Online)
+            runCurrent()
+
+            failLists = false
+            switching.putPendingCoverDelete(otherCover)
+            account.value =
+                AccountState.SignedIn(
+                    AccountUser(other, "Bo"),
+                    CachedAccount(other, "Bo", 500, emptyList(), emptyList()),
+                    Connection.Online,
+                )
+            held.release()
+            runCurrent()
+
+            assertEquals(2, reads, "cameOnline for the outgoing account must not read again")
+            assertTrue("deleteFile($otherCover)" in writes.calls, "B's cover delete must remain for B to delete: ${writes.calls}")
+            assertEquals(emptySet(), switching.coverDeletes)
+        }
+
+    @Test
+    fun aQueuedTimerReadForAnAccountAlreadySwitchingAwayDoesNotDeleteTheNextAccountsCovers() =
+        runTest {
+            val other = "o1aba5m5ry7dbsdcr7b3fpmwnsbo6c56yq3kf4kyfd5rbkzjbiay"
+            val otherCover = "pubky://$other/priv/pubky.maps/covers/C1.jpg"
+            val held = HoldingDispatcher(StandardTestDispatcher(testScheduler))
+            diskDispatcher = held
+            var failLists = true
+            var reads = 0
+            val switching =
+                object : MemoryWriteStore() {
+                    override fun lists(): List<OwnList> {
+                        reads++
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            val writer = controller(writeStore = switching)
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(1, reads)
+
+            held.holding = true
+            writer.tag(target, "hold")
+            runCurrent()
+            advanceTimeBy(15.seconds)
+            runCurrent()
+
+            failLists = false
+            switching.putPendingCoverDelete(otherCover)
+            account.value =
+                AccountState.SignedIn(
+                    AccountUser(other, "Bo"),
+                    CachedAccount(other, "Bo", 500, emptyList(), emptyList()),
+                    Connection.Online,
+                )
+            held.release()
+            runCurrent()
+
+            assertEquals(2, reads, "timer retry for the outgoing account must not read again")
+            assertTrue("deleteFile($otherCover)" in writes.calls, "B's cover delete must remain for B to delete: ${writes.calls}")
+            assertEquals(emptySet(), switching.coverDeletes)
+        }
+
+    @Test
+    fun aHalfReadOutboxOnFlushPublishesWaitingAndOwnQueue() =
+        runTest {
+            var failQueue = true
+            val failLists = true
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        check(!failQueue) { "disk I/O error" }
+                        return super.queue()
+                    }
+
+                    override fun lists(): List<OwnList> {
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn()
+            val writer = controller(writeStore = flaky)
+            assertNull(writer.waiting.value)
+
+            failQueue = false
+            writer.flush()
+            runCurrent()
+
+            assertEquals(true, writer.waiting.value, "waiting must become true once the outbox was read, even when lists() fails")
+            assertEquals(listOf(OwnTag(OSM, "cake", pending = true)), writer.own.value.tags)
+        }
+
+    @Test
+    fun aHalfReadOutboxOnRetryTimerPublishesWaitingAndEmptyOutboxAllowsSignInAgain() =
+        runTest {
+            var failQueue = true
+            var failLists = true
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        check(!failQueue) { "disk I/O error" }
+                        return super.queue()
+                    }
+
+                    override fun lists(): List<OwnList> {
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn()
+            val writer = controller(writeStore = flaky)
+            assertNull(writer.waiting.value)
+
+            failQueue = false
+            advanceTimeBy(15.seconds)
+            runCurrent()
+
+            assertEquals(true, writer.waiting.value, "waiting must become true on retry once the outbox was read")
+            assertEquals(listOf(OwnTag(OSM, "cake", pending = true)), writer.own.value.tags)
+
+            failLists = false
+            advanceTimeBy(30.seconds)
+            runCurrent()
+            assertEquals(listOf("tag($OSM, cake)"), sent)
+            assertEquals(false, writer.waiting.value)
+
+            // Empty outbox after an earlier queue failure: flush half-read sets waiting = false too.
+            failQueue = true
+            failLists = true
+            account.value = AccountState.SignedOut()
+            runCurrent()
+            signedIn()
+            runCurrent()
+            assertNull(writer.waiting.value)
+
+            failQueue = false
+            writer.flush()
+            runCurrent()
+            assertEquals(false, writer.waiting.value, "empty outbox read on half-failed retry must publish false")
+        }
+
+    @Test
     fun aQueuedWriteForOneAccountIsNotSentWhenTheLiveAccountSwitchesBeforeItsDataLoads() =
         runTest {
             val other = "o1aba5m5ry7dbsdcr7b3fpmwnsbo6c56yq3kf4kyfd5rbkzjbiay"

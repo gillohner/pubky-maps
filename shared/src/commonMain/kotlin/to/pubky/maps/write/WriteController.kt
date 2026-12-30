@@ -1811,12 +1811,10 @@ class WriteController(
             retryJob = null
             coverDeletesTriedThisPass = emptySet()
             // The app came to the front: an account whose data could not be read is read again now.
-            val user = viewer
-            if (user != null && !accountRead) {
-                accountReadJob?.cancel()
-                accountReadJob = null
-                accountReadAttempt++
-                if (readAccount(user)) accountLoaded() else return@enqueue
+            val user = unreadAccountToRead()
+            if (user != null) {
+                finishAccountRead(retryAccountReadNow(user))
+                return@enqueue
             }
             send()
         }
@@ -1972,13 +1970,10 @@ class WriteController(
         cameOnline: Boolean,
     ) {
         val previousViewer = viewer
-        if (user != null && user == previousViewer && cameOnline && !accountRead) {
+        if (user != null && user == previousViewer && cameOnline && unreadAccountToRead() == user) {
             // The homeserver is reached again while the account's data on the phone is still unread
             // (the disk failed): read it now, as the app coming to the front does, not at the next retry.
-            accountReadJob?.cancel()
-            accountReadJob = null
-            accountReadAttempt++
-            readAccount(user)
+            retryAccountReadNow(user)
         }
         if (user != previousViewer) {
             generation++
@@ -2118,6 +2113,27 @@ class WriteController(
         }
     }
 
+    /**
+     * Returns the current [viewer] when its phone data is still unread and the live account still
+     * matches it (not signing out or already switching away); null otherwise.
+     */
+    private fun unreadAccountToRead(): String? {
+        val user = viewer ?: return null
+        if (accountRead || signedIn?.user?.publicKey != user) return null
+        return user
+    }
+
+    private suspend fun retryAccountReadNow(user: String): Boolean {
+        accountReadJob?.cancel()
+        accountReadJob = null
+        accountReadAttempt++
+        return readAccount(user)
+    }
+
+    private suspend fun finishAccountRead(read: Boolean) {
+        if (read) accountLoaded() else publish()
+    }
+
     /** Reads [user]'s data again after a wait that grows with each failure, while they stay the account. */
     private fun readAccountLater(user: String) {
         val wait = retryDelays[minOf(accountReadRetries, retryDelays.lastIndex)]
@@ -2128,9 +2144,10 @@ class WriteController(
             scope.launch {
                 delay(wait)
                 enqueue {
-                    if (made != generation || attempt != accountReadAttempt || viewer != user || accountRead) return@enqueue
+                    if (made != generation || attempt != accountReadAttempt) return@enqueue
                     accountReadJob = null
-                    if (readAccount(user)) accountLoaded()
+                    if (unreadAccountToRead() != user) return@enqueue
+                    finishAccountRead(readAccount(user))
                 }
             }
     }
