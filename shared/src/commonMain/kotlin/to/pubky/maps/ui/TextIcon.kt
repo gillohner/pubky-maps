@@ -41,8 +41,9 @@ internal fun LabelIcon(
     icon: ImageVector,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
+    tint: Color = LocalContentColor.current,
 ) {
-    TextIcon(icon, contentDescription = contentDescription, size = LABEL_ICON_SIZE, modifier = modifier)
+    TextIcon(icon, contentDescription = contentDescription, size = LABEL_ICON_SIZE, modifier = modifier, tint = tint)
 }
 
 /** [LabelIcon]'s size: Material's 18 dp button icon (`ButtonDefaults.IconSize`), in sp. */

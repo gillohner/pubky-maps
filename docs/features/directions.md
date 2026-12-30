@@ -89,7 +89,7 @@ width on a wide screen). It slides down from the top and fades in while the bar 
   and destination, with a pinned row under it for **Add stop** (while under 8 stops) and **Best order**
   (from 3 stops, keeping the start and destination fixed via Valhalla `/optimized_route`, with an
   **Undo** snackbar when the order changes), and the swap button beside the list. End and stop rows wrap up to two lines so names stay readable at large fonts, and all
-  leading icons share the scaled badge width. Each stop on the map is marked with its numbered pin
+  leading icons (including **Add stop** and **Best order**, whose route icon scales with the font) share the scaled badge width. Each stop on the map is marked with its numbered pin
   (`1`–`8`), drawn above search, category, bookmark, and place pins so stop badges stay readable over
   results.
 - Each stop row has a drag handle to reorder (with **Move up** and **Move down** TalkBack actions),
