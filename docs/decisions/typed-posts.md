@@ -18,6 +18,7 @@ Format and how to add one: [README](README.md).
 - 2026-12-04 **Typed posts write `payment`, `condition`, `facts` and `found` as `maps` posts at `/pub/maps/v1/posts/{postId}/{editId}.json` and `rating` as `social` posts at `/pub/social/v1/posts/{postId}/{editId}.json`.** They share the same timestamp IDs, version paths and post rules while separating map-specific kinds into `pubky-maps-specs`.
 - 2026-12-04 **A typed post's `parent` is the place link the app's Tags and Posts use (the core's `normalize_place_uri`).** Readers and indexers then find a place's typed posts with the same link as its Tags and Posts.
 - 2026-12-04 **The Experimental Nexus server list comes with the typed-post reads that use it, not with the switch and the writes.** A server list that nothing reads would be a control that does not work.
+- 2026-12-30 **Saved routes show stored climb on planned rows as well as recorded tracks, `toPrivateRouteDraft` preserves zero ascent or descent alongside a non-zero counterpart, and Routes checks "Cut first and last 200 m" by default for every route with a trimmable line.** A GPX track without timestamps is stored as `recorded = false` under `pubky-maps-specs`, which previously hid its climb on You / Routes (or dropped an uphill-only climb when `0` became `null`) and left the 200 m privacy trim unchecked when sharing.
 
 ## Sign-in
 

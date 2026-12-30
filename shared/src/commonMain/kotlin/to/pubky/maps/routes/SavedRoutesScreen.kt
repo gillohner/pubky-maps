@@ -147,7 +147,7 @@ fun SavedRoutesScreen(
     if (sharingRoute != null && onShare != null) {
         val canTrim = sharingRoute.canTrimEnds ?: canTrimGpxEnds(sharingRoute.previewLines)
         ShareGpxDialog(
-            defaultTrimEnds = sharingRoute.kind == SavedRouteKind.Track,
+            defaultTrimEnds = canTrim,
             canTrimEnds = canTrim,
             onConfirm = { trimEnds ->
                 val id = sharingRoute.id

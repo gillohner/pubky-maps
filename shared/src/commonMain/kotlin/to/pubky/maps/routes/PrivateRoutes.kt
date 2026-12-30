@@ -402,8 +402,8 @@ fun toPrivateRouteDraft(
         waypoints = listOf(startWp) + middle + endWp,
         rawPoints = flat,
         distanceMeters = t.length.roundToLong().coerceAtLeast(0L),
-        ascentMeters = climb?.up?.roundToLong()?.takeIf { it > 0L },
-        descentMeters = climb?.down?.roundToLong()?.takeIf { it > 0L },
+        ascentMeters = climb?.up?.roundToLong()?.coerceAtLeast(0L),
+        descentMeters = climb?.down?.roundToLong()?.coerceAtLeast(0L),
         durationSeconds = t.duration?.inWholeSeconds?.takeIf { it > 0L },
         recorded = isRecorded,
     )

@@ -37,12 +37,18 @@ import to.pubky.maps.account.AccountState
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routes.HIDDEN_PRIVATE_ROUTES_LINE
 import to.pubky.maps.routes.MAX_SAVED_ROUTE_NAME
+import to.pubky.maps.routes.PrivateRouteRecord
 import to.pubky.maps.routes.SAVED_ROUTES_EMPTY_HINT
 import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.SavedRouteKind
 import to.pubky.maps.routes.SavedRouteMessage
 import to.pubky.maps.routes.SavedRoutesScreen
+import to.pubky.maps.routes.privateRouteToSavedRoute
+import to.pubky.maps.routes.toPrivateRouteDraft
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.tracks.Climb
+import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.Track
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.write.Kept
@@ -146,13 +152,13 @@ class SavedRoutesUiTest {
         row.performClick()
         assertEquals(listOf("r1"), opened)
 
-        // Share GPX asks first and offers to cut first and last 200 m.
+        // Share GPX asks first and checks Cut first and last 200 m by default for routes with a line.
         compose.onNodeWithContentDescription("More actions for To Kunsthaus by bike").performClick()
         compose.onNodeWithText("Share as GPX file").performClick()
         compose.onNodeWithText("Share as GPX file?").assertIsDisplayed()
         compose.onNodeWithText("Cut first and last 200 m").performClick()
         compose.onNodeWithText("Share").performClick()
-        assertEquals(listOf("r1" to true), shared)
+        assertEquals(listOf("r1" to false), shared)
 
         // Delete shows Undo and restores the row.
         compose.onNodeWithContentDescription("More actions for To Kunsthaus by bike").performClick()
@@ -353,7 +359,6 @@ class SavedRoutesUiTest {
         compose.onNodeWithContentDescription("More actions for Switchbacks").performClick()
         compose.onNodeWithText("Share as GPX file").performClick()
         compose.onNodeWithText("Hides where you started and finished.").assertIsDisplayed()
-        compose.onNodeWithText("Cut first and last 200 m").performClick()
         compose.onNodeWithText("Share").performClick()
         assertEquals(listOf("r_winding" to true), shared)
 
@@ -361,6 +366,52 @@ class SavedRoutesUiTest {
         compose.waitForIdle()
         compose.onNodeWithText(HIDDEN_PRIVATE_ROUTES_LINE).assertIsDisplayed()
         compose.onAllNodesWithText(SAVED_ROUTES_EMPTY_HINT).assertCountEquals(0)
+    }
+
+    @Test
+    fun noTimesPrivateTrackShowsClimbAndDefaultsTrimEndsOn() {
+        val openTrack =
+            OpenTrack(
+                track =
+                    Track(
+                        name = "Ridge walk",
+                        lines = listOf(listOf(zurich, uetliberg)),
+                        climb = Climb(up = 468.0, down = 7.0),
+                    ),
+                title = "Ridge walk",
+                openedAt = 10L,
+            )
+        val draft = toPrivateRouteDraft(openTrack)!!
+        val saved =
+            privateRouteToSavedRoute(
+                PrivateRouteRecord(
+                    uri = "pubky://author/priv/maps/v1/posts/001/002",
+                    path = "/priv/maps/v1/posts/001/002",
+                    id = "001",
+                    editId = "002",
+                    createdAtMs = 500L,
+                    draft = draft,
+                ),
+            )
+        val shared = mutableListOf<Pair<String, Boolean>>()
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedRoutesScreen(
+                    routes = listOf(saved),
+                    onBack = {},
+                    onOpen = {},
+                    onRename = { _, _ -> },
+                    onShare = { id, trim -> shared += id to trim },
+                    onDelete = {},
+                )
+            }
+        }
+        compose.onNodeWithText("↑\u00A0468\u00A0m ↓\u00A07\u00A0m", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("More actions for Ridge walk").performClick()
+        compose.onNodeWithText("Share as GPX file").performClick()
+        compose.onNodeWithText("Hides where you started and finished.").assertIsDisplayed()
+        compose.onNodeWithText("Share").performClick()
+        assertEquals(listOf(saved.id to true), shared)
     }
 
     @Test

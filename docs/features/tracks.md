@@ -28,8 +28,11 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   signed in at the tap; a tap on a track shown as kept removes it at once, a phone copy whatever
   Experimental says. A
   track kept privately on your homeserver stores its simplified line, up to 98 waypoint coordinates
-  and names, and totals (distance, duration, climb) without keeping segment breaks, per-point
-  heights or timestamps, waypoint descriptions or links, extensions, or extra waypoints past 98. A
+  and names, and totals (distance, duration, climb — keeping a zero side such as `↓ 0 m` when the
+  other side climbs) without keeping segment breaks, per-point
+  heights or timestamps, waypoint descriptions or links, extensions, or extra waypoints past 98.
+  GPX files without timestamps are stored with `recorded = false` while keeping their climb on
+  **You** / **Routes** and defaulting **Cut first and last 200 m** on when sharing from **Routes**. A
   file cut by 200 m carries the route's name as you see it, never the name, description or author
   inside the original file; its waypoints outside the cut keep their names, descriptions and links.
 - Tap the file icon beside **Directions to start** (TalkBack: "Share track as GPX file", "Share
