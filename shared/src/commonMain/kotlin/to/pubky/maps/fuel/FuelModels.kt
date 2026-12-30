@@ -24,6 +24,9 @@ import kotlin.time.Instant
 /** Supported keyless European countries whose fuel-price feeds are built into per-country files. */
 val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk", "lu", "be")
 
+/** Supported countries whose feed holds only the legal maximum price, no station's own price. */
+val COUNTRY_MAX_ONLY_FUEL_COUNTRIES: Set<String> = setOf("lu", "be")
+
 /** Minimum plausible fuel price in EUR/unit (drops 0.001 placeholders such as goriva.si). */
 internal const val MIN_PLAUSIBLE_FUEL_PRICE = 0.05
 

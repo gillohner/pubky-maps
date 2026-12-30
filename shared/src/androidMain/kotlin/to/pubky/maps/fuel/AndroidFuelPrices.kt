@@ -53,6 +53,7 @@ fun androidFuelPriceRepository(
     settings: StateFlow<AppSettings?>,
     offline: OfflinePlaceSearch? = null,
     overpassFallback: ServerFallback? = null,
+    hasNetwork: () -> Boolean = { true },
 ): FuelPriceRepository {
     val client = searchHttpClient(appVersion)
     val fuelCategory = SearchCategory(tags = listOf(OsmTag("amenity", "fuel")), kind = PlaceKind.Fuel, allowsUnnamed = true)
@@ -66,11 +67,12 @@ fun androidFuelPriceRepository(
             )
         }
     return FuelPriceRepository(
-        source = HttpFuelPriceSource(client),
+        source = HttpFuelPriceSource(client, ServerFallback(backOffOnFailure = true, hasNetwork = hasNetwork)),
         cache = FileFuelPriceDiskCache(FileSystem.SYSTEM, context.noBackupFilesDir.toOkioPath() / "fuel-prices"),
         servers = { (settings.value ?: AppSettings()).servers[Service.FuelPrices].map { it.url } },
         gunzip = ::inflateZlibOrGzip,
         nowMillis = { Clock.System.now().toEpochMilliseconds() },
+        hasNetwork = hasNetwork,
         nearbyOsmFuelStations = { point ->
             findNearbyOsmPlaces(point, fuelCategory, offline, overpassLookup).map {
                 OsmFuelCandidate(

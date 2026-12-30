@@ -2,11 +2,14 @@ package to.pubky.maps.map
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.fuel.FuelCountriesAnswer
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
@@ -504,5 +507,94 @@ class MapFuelPinsTest {
             assertEquals(FuelGrade.Petrol95, remembered.value)
             advanceUntilIdle()
             assertEquals(FuelGrade.Petrol95, savedGrade)
+        }
+
+    private class CountingLookup(
+        private val countries: List<String>,
+        private val answer: FuelCountriesAnswer = FuelCountriesAnswer(),
+    ) : FuelPriceLookup {
+        var areaAsks = 0
+        val loaded = ArrayList<List<String>>()
+
+        override suspend fun countriesForArea(area: SearchArea): List<String> {
+            areaAsks++
+            return countries
+        }
+
+        override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> = countries
+
+        override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer {
+            loaded += countries
+            return answer
+        }
+
+        override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? = null
+    }
+
+    private val milanView = GeoBox(west = 9.18, south = 45.46, east = 9.20, north = 45.47)
+
+    @Test
+    fun aHeldLayerAsksForNoCountryUntilTheMapIsMoved() =
+        runTest {
+            var loads = 0
+            var held = true
+            backgroundScope.launch {
+                collectMapFuelViews(
+                    isCameraMoving = { false },
+                    currentCamera = { MapFuelCamera(milanView, 16.0) },
+                    layerHeld = { held },
+                    inZoom = { true },
+                    load = { _, _ ->
+                        loads++
+                        null
+                    },
+                    publish = {},
+                )
+            }
+            advanceTimeBy(5_000)
+            assertEquals(0, loads)
+
+            held = false
+            backgroundScope.launch {
+                collectMapFuelViews(
+                    isCameraMoving = { false },
+                    currentCamera = { MapFuelCamera(milanView, 16.0) },
+                    layerHeld = { held },
+                    inZoom = { true },
+                    load = { _, _ ->
+                        loads++
+                        null
+                    },
+                    publish = {},
+                )
+            }
+            advanceTimeBy(5_000)
+            assertEquals(1, loads)
+        }
+
+    @Test
+    fun theMapAsksOnlyForCountriesThatCanDrawAPill() =
+        runTest {
+            val onlyMaximums = CountingLookup(listOf("lu", "be"))
+            assertNull(loadMapFuelView(onlyMaximums, milanView, 16.0, noPrices = false))
+            assertTrue(onlyMaximums.loaded.isEmpty())
+
+            val border = CountingLookup(listOf("fr", "lu"))
+            loadMapFuelView(border, milanView, 16.0, noPrices = false)
+            assertEquals(listOf(listOf("fr")), border.loaded)
+        }
+
+    @Test
+    fun anElectricVehicleWithoutAFuelAsksForNoPrices() =
+        runTest {
+            val ev = VehicleProfile(fuelOrPlug = "socket:type2")
+            assertTrue(mapFuelNeedsNoPrices(ev))
+            assertFalse(mapFuelNeedsNoPrices(VehicleProfile(fuelOrPlug = "fuel:diesel")))
+            assertFalse(mapFuelNeedsNoPrices(VehicleProfile()))
+
+            val lookup = CountingLookup(listOf("it"))
+            assertNull(loadMapFuelView(lookup, milanView, 16.0, noPrices = mapFuelNeedsNoPrices(ev)))
+            assertEquals(0, lookup.areaAsks)
+            assertTrue(lookup.loaded.isEmpty())
         }
 }

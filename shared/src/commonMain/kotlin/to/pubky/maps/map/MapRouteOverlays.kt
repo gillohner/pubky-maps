@@ -1434,6 +1434,7 @@ internal fun MapRouteOverlaysAndScreen(
         fuelPrices = places?.fuelPrices,
         servers = servers,
         offlineMode = regions.offlineMode,
+        layerHeld = map.layerHeld,
         suppressed = ui.alongRouteOpenState.value || map.collectionData != null || ui.pickingArea || searchPinsActive,
         suppressedUris = suppressedFuelUris,
         suppressedPoint = shown?.place?.point ?: activeOpenPage?.card?.point,

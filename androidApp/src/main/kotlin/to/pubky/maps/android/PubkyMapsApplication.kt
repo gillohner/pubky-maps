@@ -173,6 +173,7 @@ class PubkyMapsApplication : Application() {
             settings = settingsRepository.settings,
             offline = offlineSources,
             overpassFallback = overpassFallback,
+            hasNetwork = { PhoneConnection.connected(this).value },
         )
     }
 

@@ -5,11 +5,15 @@ import io.ktor.client.plugins.timeout
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.appendPathSegments
-import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,9 +36,11 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.ServerAttempt
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.geoPointOrNull
+import to.pubky.maps.search.throwIfNotSuccess
 import kotlin.concurrent.Volatile
 
 private const val MANIFEST_FILE = "fuel-manifest.json"
@@ -42,6 +48,9 @@ private const val LAST_GRADE_FILE = "last-fuel-grade.txt"
 private const val MANIFEST_TTL_MS = 30L * 60L * 1000L
 private const val MAX_COUNTRY_UNCOMPRESSED_BYTES = 16 * 1024 * 1024
 private const val FETCH_TIMEOUT_MS = 25_000L
+
+/** How long a country file that could not be fetched (or failed its checksum) is not asked for again. */
+internal const val FAILED_COUNTRY_FILE_RETRY_MS = 5L * 60L * 1000L
 
 /** Result of loading fuel price data for one or more countries. */
 data class FuelCountriesAnswer(
@@ -167,7 +176,8 @@ internal fun isValidFuelBundleFilename(
 /** [FuelPriceSource] over HTTP using [ServerFallback] across the user's `Service.FuelPrices` list. */
 class HttpFuelPriceSource(
     private val client: HttpClient,
-    private val fallback: ServerFallback = ServerFallback(),
+    // Backs off after an error (and honours a 429's Retry-After), so map moves do not ask a failing server again.
+    private val fallback: ServerFallback = ServerFallback(backOffOnFailure = true),
 ) : FuelPriceSource {
     override suspend fun manifest(servers: List<String>): SourceAnswer<FuelManifest> =
         fallback.first(servers) { server ->
@@ -179,7 +189,7 @@ class HttpFuelPriceSource(
                 client.getLimited(url, ResponseLimits.SMALL_JSON_BYTES, {
                     timeout { requestTimeoutMillis = FETCH_TIMEOUT_MS }
                 }) { response ->
-                    if (!response.status.isSuccess()) throw IOException("HTTP ${response.status.value}")
+                    response.throwIfNotSuccess()
                     response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
                 }
             parseFuelManifest(text)
@@ -212,16 +222,18 @@ class HttpFuelPriceSource(
                     client.getLimited(url, ResponseLimits.BULK_FEED_BYTES, {
                         timeout { requestTimeoutMillis = FETCH_TIMEOUT_MS }
                     }) { response ->
-                        if (response.status == HttpStatusCode.NotFound) {
-                            sawNotFound = true
-                            throw IOException("HTTP 404")
-                        }
-                        if (!response.status.isSuccess()) throw IOException("HTTP ${response.status.value}")
+                        // A missing file is an old manifest, not a failing server: no backoff for it.
+                        if (response.status == HttpStatusCode.NotFound) return@getLimited null
+                        response.throwIfNotSuccess()
                         response.readLimitedBytes(ResponseLimits.BULK_FEED_BYTES)
                     }
                 }
-            if (attempt is to.pubky.maps.search.ServerAttempt.Answered) {
+            if (attempt is ServerAttempt.Answered) {
                 val bytes = attempt.value
+                if (bytes == null) {
+                    sawNotFound = true
+                    continue
+                }
                 if (expectedSha256.isEmpty() ||
                     bytes
                         .toByteString()
@@ -350,9 +362,16 @@ class FuelPriceRepository(
     private val offlineMode: () -> Boolean = { OfflineMode.on },
     private val nearbyOsmFuelStations: suspend (GeoPoint) -> List<OsmFuelCandidate> = { emptyList() },
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val hasNetwork: () -> Boolean = { true },
 ) : FuelPriceLookup {
     private val mutex = Mutex()
     private val diskMutex = Mutex()
+    private val manifestFetchMutex = Mutex()
+
+    // Downloads run here, not in the caller: a map move that cancels its caller does not end a download.
+    private val downloads = CoroutineScope(SupervisorJob() + io)
+    private val countryJobs = HashMap<String, CountryJob>()
+    private val failedFileUntilMs = HashMap<String, Long>()
     private var cachedManifest: FuelManifest? = null
     private var previousDiskManifest: FuelManifest? = null
     private var manifestFetchedAtMs: Long = 0L
@@ -427,17 +446,56 @@ class FuelPriceRepository(
         ensureLastFuelGradeLoaded()
         val wanted = countries.map { it.lowercase() }.filter { it in SUPPORTED_FUEL_COUNTRIES }.distinct()
         if (wanted.isEmpty()) return FuelCountriesAnswer()
-        val offline = offlineMode()
-        val manifest = loadManifest(offline, forceRefresh = false)
+        // Without a connection nothing is asked: kept files answer.
+        val offline = offlineMode() || !hasNetwork()
         val out = LinkedHashMap<String, LoadedFuelCountry>()
-
+        // One country after the other: a manifest the one before re-read names the next one's file.
         for (cc in wanted) {
-            val currentManifest = mutex.withLock { cachedManifest } ?: manifest
-            val meta = currentManifest?.countries?.firstOrNull { it.country.equals(cc, ignoreCase = true) }
-            loadOneCountry(cc, meta, offline)?.let { out[cc] = it }
+            sharedCountryJob(cc, offline).await()?.let { out[cc] = it }
         }
         return FuelCountriesAnswer(out)
     }
+
+    private class CountryJob(
+        val offline: Boolean,
+        val load: Deferred<LoadedFuelCountry?>,
+    )
+
+    /**
+     * The one running load of [country], shared by every caller; a new one starts when none runs, or
+     * when the running one reads only the phone ([offline]) and this caller may ask the server.
+     */
+    private suspend fun sharedCountryJob(
+        country: String,
+        offline: Boolean,
+    ): Deferred<LoadedFuelCountry?> {
+        val job =
+            mutex.withLock {
+                // Not yet started (LAZY) counts as running too.
+                countryJobs[country]?.takeIf { !it.load.isCompleted && (offline || !it.offline) }?.load
+                    ?: downloads
+                        .async(start = CoroutineStart.LAZY) {
+                            val manifest = loadManifest(offline, forceRefresh = false)
+                            val currentManifest = mutex.withLock { cachedManifest } ?: manifest
+                            val meta = currentManifest?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
+                            loadOneCountry(country, meta, offline)
+                        }.also { countryJobs[country] = CountryJob(offline, it) }
+            }
+        // Started outside the lock, so a dispatcher that runs it at once does not wait for the lock.
+        job.start()
+        return job
+    }
+
+    private suspend fun fileFailing(file: String): Boolean =
+        mutex.withLock {
+            val until = failedFileUntilMs[file] ?: return@withLock false
+            if (nowMillis() < until) return@withLock true
+            failedFileUntilMs.remove(file)
+            false
+        }
+
+    private suspend fun rememberFailedFile(file: String) =
+        mutex.withLock { failedFileUntilMs[file] = nowMillis() + FAILED_COUNTRY_FILE_RETRY_MS }
 
     override suspend fun lookupForPlace(place: PlaceRef): FuelStationPrices? {
         val point = place.point ?: return null
@@ -543,7 +601,24 @@ class FuelPriceRepository(
         if (activeServers.isEmpty()) {
             return mutex.withLock { cachedManifest }
         }
-        return when (val ans = source.manifest(activeServers)) {
+        // One manifest request at a time: a caller that waited takes the answer the one before it got.
+        return manifestFetchMutex.withLock {
+            if (!forceRefresh) {
+                mutex
+                    .withLock {
+                        val current = cachedManifest
+                        if (current != null && manifestFetchedAtMs != 0L && nowMillis() - manifestFetchedAtMs in 0L until MANIFEST_TTL_MS) {
+                            return@withLock current
+                        }
+                        null
+                    }?.let { return@withLock it }
+            }
+            fetchManifest(activeServers)
+        }
+    }
+
+    private suspend fun fetchManifest(activeServers: List<String>): FuelManifest? =
+        when (val ans = source.manifest(activeServers)) {
             is SourceAnswer.Answered -> {
                 val manifest = ans.value
                 diskMutex.withLock {
@@ -563,7 +638,6 @@ class FuelPriceRepository(
                 mutex.withLock { cachedManifest }
             }
         }
-    }
 
     private suspend fun loadOneCountry(
         country: String,
@@ -596,10 +670,12 @@ class FuelPriceRepository(
         val activeServers = servers()
         if (activeServers.isEmpty()) return kept
         if (!isValidFuelBundleFilename(country, meta.file)) return kept
+        // A file that just failed is not asked for again (nor a new manifest forced) for a while.
+        if (fileFailing(meta.file)) return kept
 
         when (val firstFetch = source.fetchCountryFile(activeServers, meta.file, meta.sha256)) {
             is FuelFileFetch.Downloaded -> {
-                return saveAndDecodeCountry(country, meta, firstFetch.bytes) ?: kept
+                return saveAndDecodeCountry(country, meta, firstFetch.bytes) ?: kept.also { rememberFailedFile(meta.file) }
             }
 
             FuelFileFetch.ChecksumMismatch, FuelFileFetch.NotFound -> {
@@ -614,17 +690,21 @@ class FuelPriceRepository(
                             return it
                         }
                     }
-                    if (isValidFuelBundleFilename(country, newMeta.file)) {
+                    if (isValidFuelBundleFilename(country, newMeta.file) && !fileFailing(newMeta.file)) {
                         val retry = source.fetchCountryFile(activeServers, newMeta.file, newMeta.sha256)
                         if (retry is FuelFileFetch.Downloaded) {
-                            return saveAndDecodeCountry(country, newMeta, retry.bytes) ?: kept
+                            saveAndDecodeCountry(country, newMeta, retry.bytes)?.let { return it }
                         }
+                        rememberFailedFile(newMeta.file)
                     }
                 }
+                rememberFailedFile(meta.file)
                 return kept
             }
 
             FuelFileFetch.Unreachable -> {
+                // Offline mode or a lost connection is no fault of the file.
+                if (!offlineMode() && hasNetwork()) rememberFailedFile(meta.file)
                 return kept
             }
         }

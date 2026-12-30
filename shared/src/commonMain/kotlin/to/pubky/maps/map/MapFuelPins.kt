@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -50,6 +51,7 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.config.reaches
+import to.pubky.maps.fuel.COUNTRY_MAX_ONLY_FUEL_COUNTRIES
 import to.pubky.maps.fuel.FuelCountriesAnswer
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
@@ -272,6 +274,67 @@ internal fun mapFuelPinOfTap(
     pins: List<MapFuelPin>,
 ): MapFuelPin? = tappedItem(properties, pins) { it.uri }
 
+/** A resting camera as the fuel layer reads it: the view box (null across the antimeridian) and zoom. */
+internal data class MapFuelCamera(
+    val view: GeoBox?,
+    val zoom: Double,
+)
+
+/** True when no map pill could show for [vehicle]: it is electric (or hydrogen) and names no fuel. */
+internal fun mapFuelNeedsNoPrices(vehicle: VehicleProfile): Boolean = vehicle.fuelKey() == null && vehicle.isElectricOrHydrogen()
+
+/**
+ * Loads the stations in [view] from the covered countries that can draw a pill: countries with only
+ * a legal maximum ([COUNTRY_MAX_ONLY_FUEL_COUNTRIES]) are not asked for, and nothing is asked when
+ * [noPrices] (an electric **My vehicle**).
+ */
+internal suspend fun loadMapFuelView(
+    fuelPrices: FuelPriceLookup,
+    view: GeoBox,
+    zoom: Double,
+    noPrices: Boolean,
+): MapFuelViewData? {
+    if (noPrices) return null
+    val halfDiag = distanceMeters(view.center, GeoPoint(view.north, view.east))
+    val countries =
+        fuelPrices
+            .countriesForArea(SearchArea(centre = view.center, zoom = zoom, halfDiagonalMeters = halfDiag, view = view))
+            .filter { it !in COUNTRY_MAX_ONLY_FUEL_COUNTRIES }
+    if (countries.isEmpty()) return null
+    val stations = collectMapFuelStationsInView(fuelPrices.loadCountries(countries), view)
+    return if (stations.isEmpty()) null else MapFuelViewData(view, stations)
+}
+
+/**
+ * Loads the fuel stations of each resting camera from zoom [MAP_FUEL_MIN_ZOOM] into [publish]. While
+ * [layerHeld] (typed coordinates, a dropped pin, a `geo:` point not yet moved from) nothing is asked,
+ * as for the other layers. A new view only stops waiting for the last one: the download itself runs on
+ * in the repository.
+ */
+internal suspend fun collectMapFuelViews(
+    isCameraMoving: () -> Boolean,
+    currentCamera: () -> MapFuelCamera?,
+    layerHeld: () -> Boolean,
+    inZoom: () -> Boolean,
+    load: suspend (view: GeoBox, zoom: Double) -> MapFuelViewData?,
+    publish: (MapFuelViewData?) -> Unit,
+) = coroutineScope {
+    var fetchJob: Job? = null
+    collectRestingViews(isCameraMoving = isCameraMoving, currentView = currentCamera, layerHeld = layerHeld) { camera ->
+        fetchJob?.cancel()
+        val view = camera.view
+        if (!camera.zoom.reaches(MAP_FUEL_MIN_ZOOM) || view == null) {
+            publish(null)
+            return@collectRestingViews
+        }
+        fetchJob =
+            launch {
+                val data = load(view, camera.zoom)
+                publish(if (inZoom()) data else null)
+            }
+    }
+}
+
 /**
  * Tracks resting map viewports at zoom >= [MAP_FUEL_MIN_ZOOM] and computes the active ambient fuel
  * price pills and **Map data** credits into [overlayState].
@@ -282,6 +345,7 @@ internal fun MapFuelOverlayEffect(
     fuelPrices: FuelPriceLookup?,
     servers: ServerLists,
     offlineMode: Boolean,
+    layerHeld: State<Boolean>,
     suppressed: Boolean,
     suppressedUris: Set<String>,
     suppressedPoint: GeoPoint?,
@@ -301,49 +365,26 @@ internal fun MapFuelOverlayEffect(
             }
     }
 
-    LaunchedEffect(mapState, fuelPrices, offlineMode, fuelServers, suppressed) {
-        if (fuelPrices == null || suppressed) {
+    val noPrices = mapFuelNeedsNoPrices(vehicle)
+    LaunchedEffect(mapState, fuelPrices, offlineMode, fuelServers, suppressed, noPrices) {
+        if (fuelPrices == null || suppressed || noPrices) {
             viewDataState.value = null
             return@LaunchedEffect
         }
-        var fetchJob: Job? = null
-        collectRestingViews(
+        collectMapFuelViews(
             isCameraMoving = { mapState.isCameraMoving },
-            currentView = { mapState.viewport },
-            layerHeld = { false },
-        ) { viewport ->
-            fetchJob?.cancel()
-            if (!viewport.cameraPosition.zoom.reaches(MAP_FUEL_MIN_ZOOM)) {
-                viewDataState.value = null
-                return@collectRestingViews
-            }
-            val bounds = viewport.visibleBounds
-            val view = viewBox(bounds.west, bounds.south, bounds.east, bounds.north)
-            if (view == null) {
-                viewDataState.value = null
-                return@collectRestingViews
-            }
-            val zoom = viewport.cameraPosition.zoom
-            fetchJob =
-                launch {
-                    val halfDiag = distanceMeters(view.center, GeoPoint(view.north, view.east))
-                    val countries =
-                        fuelPrices.countriesForArea(
-                            SearchArea(centre = view.center, zoom = zoom, halfDiagonalMeters = halfDiag, view = view),
-                        )
-                    if (countries.isEmpty()) {
-                        viewDataState.value = null
-                        return@launch
-                    }
-                    val answer = fuelPrices.loadCountries(countries)
-                    if (!mapState.cameraPosition.zoom.reaches(MAP_FUEL_MIN_ZOOM)) {
-                        viewDataState.value = null
-                        return@launch
-                    }
-                    val stations = collectMapFuelStationsInView(answer, view)
-                    viewDataState.value = if (stations.isEmpty()) null else MapFuelViewData(view, stations)
+            currentCamera = {
+                mapState.viewport?.let { viewport ->
+                    val bounds = viewport.visibleBounds
+                    MapFuelCamera(viewBox(bounds.west, bounds.south, bounds.east, bounds.north), viewport.cameraPosition.zoom)
                 }
-        }
+            },
+            // Typed coordinates and a dropped pin never leave the phone (layerMayAsk), not even as a country.
+            layerHeld = { layerHeld.value },
+            inZoom = { mapState.cameraPosition.zoom.reaches(MAP_FUEL_MIN_ZOOM) },
+            load = { view, zoom -> loadMapFuelView(fuelPrices, view, zoom, noPrices) },
+            publish = { viewDataState.value = it },
+        )
     }
 
     val viewData = viewDataState.value

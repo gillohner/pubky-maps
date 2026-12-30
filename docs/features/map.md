@@ -91,6 +91,14 @@ stations holding a fresh price draw a pump-icon price pill (`€1.679` or `13.49
   in-view cheapest highlight accurate.
 - **Map data** credits each shown feed while pills are on the map; in Offline mode or without a
   connection, only cached country files on the phone are read.
+- Nothing is asked for while the map shows typed coordinates, a dropped pin or an opened `geo:`
+  point you have not moved from yet, as for the other layers; Luxembourg and Belgium (legal
+  maximums only) are never asked for by the map, nor anything when **My vehicle** is electric.
+- A country file that is loading keeps loading when you pan on, and every view shares it. After a
+  failed try (no answer, a server error, `429`, a missing file or a bad checksum) that file is not
+  asked for again for 5 minutes; after no answer, a server error or a `429` the server also backs
+  off (a `429`'s `Retry-After` is kept). Moving the map never sends a request per move. A fuel search or a station's page then shows the
+  station without prices, as when the feed cannot be reached.
 
 ## Pubky places on the map
 
