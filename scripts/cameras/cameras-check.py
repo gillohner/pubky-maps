@@ -2,12 +2,16 @@
 """Self-tests for scripts/cameras/build-cameras.py."""
 from __future__ import annotations
 
+import datetime as dt
 import gzip
 import importlib.util
+import io
 import pathlib
+import random
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("build_cameras", HERE / "build-cameras.py")
@@ -98,6 +102,9 @@ class BuildCamerasTests(unittest.TestCase):
         self.assertEqual("", build_cameras.parse_direction_tag("all"))
         self.assertEqual("", build_cameras.parse_direction_tag("NaN"))
         self.assertEqual("", build_cameras.parse_direction_tag("inf"))
+        self.assertEqual("", build_cameras.parse_direction_tag("90;backward"))
+        self.assertEqual("", build_cameras.parse_direction_tag("90;180-270"))
+        self.assertEqual("", build_cameras.parse_direction_tag("90;NaN"))
 
     def test_normalize_maxspeed(self) -> None:
         self.assertEqual("50", build_cameras.normalize_maxspeed('"50"'))
@@ -105,6 +112,7 @@ class BuildCamerasTests(unittest.TestCase):
         self.assertEqual("30 mph", build_cameras.normalize_maxspeed("30mph"))
         self.assertEqual("60", build_cameras.normalize_maxspeed("RU:urban"))
         self.assertEqual("50", build_cameras.normalize_maxspeed("DE:urban"))
+        self.assertEqual("", build_cameras.normalize_maxspeed("ES:urban"))
         self.assertEqual("50", build_cameras.normalize_maxspeed(";50;"))
         self.assertEqual("", build_cameras.normalize_maxspeed("50;none"))
         self.assertEqual("", build_cameras.normalize_maxspeed("50;70"))
@@ -182,7 +190,7 @@ class BuildCamerasTests(unittest.TestCase):
                     build_cameras.RelationMember("device", "7001", "node", "POINT(2.00000 48.00000)", "", pos=None),
                 ],
             ),
-            # Ordered average_speed with member_pos computes South->North bearing even without from/to
+            # Ordered average_speed with member_pos without from/to must NOT invent t:<deg>
             "6002": (
                 "average_speed",
                 "110",
@@ -190,6 +198,17 @@ class BuildCamerasTests(unittest.TestCase):
                 [
                     build_cameras.RelationMember("device", "7004", "node", "POINT(3.00000 48.02000)", "", pos=1),
                     build_cameras.RelationMember("device", "7003", "node", "POINT(3.00000 48.00000)", "", pos=0),
+                ],
+            ),
+            # average_speed with from but no to picks farthest device even if start device is last in member_pos
+            "6005": (
+                "average_speed",
+                "110",
+                "n:0",
+                [
+                    build_cameras.RelationMember("from", "7010", "node", "POINT(5.00000 48.00000)", "", pos=0),
+                    build_cameras.RelationMember("device", "7011", "node", "POINT(5.00000 48.03000)", "", pos=1),
+                    build_cameras.RelationMember("device", "7012", "node", "POINT(5.00000 48.00005)", "", pos=2),
                 ],
             ),
             # Short (< 50 m) average_speed omits end_lat/end_lon
@@ -216,8 +235,10 @@ class BuildCamerasTests(unittest.TestCase):
         by_id = {r.camera_id: r for r in records}
         self.assertEqual("", by_id["r:6001"].direction)
         self.assertIsNotNone(by_id["r:6001"].end_lat)
-        self.assertEqual("t:0", by_id["r:6002"].direction)
+        self.assertEqual("", by_id["r:6002"].direction)
         self.assertAlmostEqual(48.02000, by_id["r:6002"].end_lat, places=5)
+        self.assertEqual("n:0", by_id["r:6005"].direction)
+        self.assertAlmostEqual(48.03000, by_id["r:6005"].end_lat, places=5)
         self.assertIsNone(by_id["r:6003"].end_lat)
         self.assertIn("n:5001", by_id)
 
@@ -323,6 +344,153 @@ class BuildCamerasTests(unittest.TestCase):
             lines = text.splitlines()
             self.assertEqual("#\t2026-12-30\t7", lines[0])
             self.assertEqual(8, len(lines))
+
+    def test_covered_from_to_nodes_and_inherited_maxspeed(self) -> None:
+        nodes = {
+            "9001": build_cameras.CameraNode("9001", 48.10000, 2.10000, "110", "", "average_speed"),
+            "9002": build_cameras.CameraNode("9002", 48.12000, 2.10000, "", "", "average_speed"),
+            "9003": build_cameras.CameraNode("9003", 48.20000, 2.20000, "70", "n:90", "maxspeed"),
+        }
+        rels = {
+            "9100": (
+                "average_speed",
+                "",
+                "",
+                [
+                    build_cameras.RelationMember("from", "9001", "node", "POINT(2.10000 48.10000)", "", pos=0),
+                    build_cameras.RelationMember("to", "9002", "node", "POINT(2.10000 48.12000)", "", pos=1),
+                ],
+            ),
+            # Fallback to `from` without force/device covers 9003 and inherits maxspeed=70
+            "9101": (
+                "maxspeed",
+                "",
+                "",
+                [
+                    build_cameras.RelationMember("from", "9003", "node", "POINT(2.20000 48.20000)", "", pos=0),
+                    build_cameras.RelationMember("to", "9004", "node", "POINT(2.20100 48.20000)", "", pos=1),
+                ],
+            ),
+        }
+        records = build_cameras.merge_nodes_and_relations(nodes, rels)
+        by_id = {r.camera_id: r for r in records}
+        self.assertNotIn("n:9001", by_id)
+        self.assertNotIn("n:9002", by_id)
+        self.assertNotIn("n:9003", by_id)
+        self.assertEqual("110", by_id["r:9100"].maxspeed)
+        self.assertEqual("70", by_id["r:9101"].maxspeed)
+
+    def test_shared_start_gantry_sections_and_shuffled_row_determinism(self) -> None:
+        nodes_rows = [
+            '<https://www.openstreetmap.org/node/100>\tPOINT(1.00000 45.00000)\t"50"\t"90"\t"maxspeed"',
+            '<https://www.openstreetmap.org/node/101>\tPOINT(1.00000 45.00000)\t"70"\t"90"\t"maxspeed"',
+        ]
+        rels_rows = [
+            # Two average_speed sections sharing the same start gantry (1.1, 45.1) and direction (t:0) -> different end points kept
+            '<https://www.openstreetmap.org/relation/200>\t"average_speed"\t"110"\t\t"from"\t<https://www.openstreetmap.org/node/300>\tPOINT(1.10000 45.10000)\t\t0',
+            '<https://www.openstreetmap.org/relation/200>\t"average_speed"\t"110"\t\t"to"\t<https://www.openstreetmap.org/node/301>\tPOINT(1.10000 45.12000)\t\t1',
+            '<https://www.openstreetmap.org/relation/201>\t"average_speed"\t"110"\t\t"from"\t<https://www.openstreetmap.org/node/300>\tPOINT(1.10000 45.10000)\t\t0',
+            '<https://www.openstreetmap.org/relation/201>\t"average_speed"\t"110"\t\t"to"\t<https://www.openstreetmap.org/node/302>\tPOINT(1.10000 45.14000)\t\t1',
+            # Two equal-rank speed relations at exact same point/kind/direction -> deterministic tie-break
+            '<https://www.openstreetmap.org/relation/202>\t"maxspeed"\t"50"\t\t"device"\t<https://www.openstreetmap.org/node/303>\tPOINT(1.20000 45.20000)\t\t0',
+            '<https://www.openstreetmap.org/relation/203>\t"maxspeed"\t"80"\t\t"device"\t<https://www.openstreetmap.org/node/304>\tPOINT(1.20000 45.20000)\t\t0',
+        ]
+        ref_tsv = None
+        rng = random.Random(42)
+        for _ in range(5):
+            n_copy = list(nodes_rows)
+            r_copy = list(rels_rows)
+            rng.shuffle(n_copy)
+            rng.shuffle(r_copy)
+            n_tsv = "\n".join(["?n\t?geom\t?maxspeed\t?dir\t?enf"] + n_copy) + "\n"
+            r_tsv = "\n".join(["?r\t?enf\t?maxspeed\t?rdir\t?role\t?m\t?mgeom\t?mdir\t?mpos"] + r_copy) + "\n"
+            recs = build_cameras.merge_nodes_and_relations(
+                build_cameras.parse_nodes_tsv(n_tsv),
+                build_cameras.parse_relations_tsv(r_tsv),
+            )
+            by_id = {r.camera_id: r for r in recs}
+            self.assertIn("r:200", by_id)
+            self.assertIn("r:201", by_id)
+            tsv = build_cameras.serialize_cameras_tsv(recs, "2026-12-30")
+            if ref_tsv is None:
+                ref_tsv = tsv
+            else:
+                self.assertEqual(ref_tsv, tsv)
+
+    def test_fetch_and_parse_reject_truncated_and_invalid_responses(self) -> None:
+        with self.assertRaises(RuntimeError):
+            build_cameras.parse_nodes_tsv("?n\t?geom\t?maxspeed\t?dir\t?enf\n<https://www.openstreetmap.org/node/1>\tPOINT(1 2)\n")
+        with self.assertRaises(RuntimeError):
+            build_cameras.parse_relations_tsv("?r\t?enf\t?maxspeed\t?rdir\t?role\t?m\t?mgeom\t?mdir\t?mpos\n<https://www.openstreetmap.org/relation/1>\t\"maxspeed\"\n")
+
+        class FakeResponse:
+            def __init__(self, chunks: list[bytes], headers: dict[str, str], length: int | None) -> None:
+                self._chunks = list(chunks)
+                self.headers = headers
+                self.length = length
+
+            def read(self, amt: int = -1) -> bytes:
+                if not self._chunks:
+                    return b""
+                return self._chunks.pop(0)
+
+            def __enter__(self) -> "FakeResponse":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        good_body = b"?n\t?geom\t?maxspeed\t?dir\t?enf\n"
+        with mock.patch.object(
+            build_cameras.urllib.request,
+            "urlopen",
+            return_value=FakeResponse([good_body[:10], good_body[10:]], {"Content-Length": str(len(good_body))}, 0),
+        ):
+            self.assertEqual(good_body.decode("utf-8"), build_cameras.fetch_qlever_tsv("SELECT 1"))
+
+        # Short read vs Content-Length
+        with mock.patch.object(
+            build_cameras.urllib.request,
+            "urlopen",
+            return_value=FakeResponse([good_body[:10]], {"Content-Length": str(len(good_body))}, len(good_body) - 10),
+        ):
+            with self.assertRaises(RuntimeError):
+                build_cameras.fetch_qlever_tsv("SELECT 1")
+
+        # Missing trailing newline (chunked / no Content-Length)
+        with mock.patch.object(
+            build_cameras.urllib.request,
+            "urlopen",
+            return_value=FakeResponse([b"?n\t?geom\t?maxspeed\t?dir\t?enf\n<row>"], {}, None),
+        ):
+            with self.assertRaises(RuntimeError):
+                build_cameras.fetch_qlever_tsv("SELECT 1")
+
+        # Invalid UTF-8 rejected strictly
+        with mock.patch.object(
+            build_cameras.urllib.request,
+            "urlopen",
+            return_value=FakeResponse([b"?n\t\xff\n"], {}, 0),
+        ):
+            with self.assertRaises(UnicodeDecodeError):
+                build_cameras.fetch_qlever_tsv("SELECT 1")
+
+        # Default date is UTC
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = pathlib.Path(tmp) / "out.tsv.gz"
+            nodes_path = pathlib.Path(tmp) / "n.tsv"
+            rels_path = pathlib.Path(tmp) / "r.tsv"
+            nodes_path.write_text(SAMPLE_NODES_TSV, encoding="utf-8")
+            rels_path.write_text(SAMPLE_RELS_TSV, encoding="utf-8")
+            fake_utc = dt.datetime(2026, 12, 31, 0, 5, tzinfo=dt.timezone.utc)
+            with mock.patch.object(build_cameras.dt, "datetime") as mock_dt:
+                mock_dt.now.return_value = fake_utc
+                mock_dt.timezone = dt.timezone
+                build_cameras.main(
+                    ["--nodes-tsv", str(nodes_path), "--rels-tsv", str(rels_path), "--skip-validate", "--out", str(out_path)]
+                )
+            header = gzip.decompress(out_path.read_bytes()).decode("utf-8").splitlines()[0]
+            self.assertEqual("#\t2026-12-31\t7", header)
 
 
 if __name__ == "__main__":

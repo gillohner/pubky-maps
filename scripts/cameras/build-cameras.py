@@ -96,7 +96,6 @@ NATIONAL_MAXSPEEDS: dict[str, str] = {
     "at:urban": "50",
     "ch:urban": "50",
     "de:urban": "50",
-    "es:urban": "50",
     "fr:urban": "50",
     "it:urban": "50",
     "nl:urban": "50",
@@ -287,10 +286,8 @@ def parse_direction_tag(raw: str) -> str:
         return ""
     degs: list[int] = []
     for tok in tokens:
-        if tok in ("both", "all"):
+        if tok in ("both", "all", "forward", "backward", "clockwise", "anticlockwise", "none"):
             return ""
-        if tok in ("forward", "backward", "clockwise", "anticlockwise", "none"):
-            continue
         if tok in CARDINAL_DIRECTIONS:
             deg = CARDINAL_DIRECTIONS[tok]
             if deg not in degs:
@@ -299,11 +296,12 @@ def parse_direction_tag(raw: str) -> str:
         try:
             val = float(tok)
         except ValueError:
-            continue
-        if math.isfinite(val) and -360.0 <= val <= 360.0:
-            deg = round(val) % 360
-            if deg not in degs:
-                degs.append(deg)
+            return ""
+        if not (math.isfinite(val) and -360.0 <= val <= 360.0):
+            return ""
+        deg = round(val) % 360
+        if deg not in degs:
+            degs.append(deg)
     if not degs:
         return ""
     return "n:" + ",".join(str(d) for d in degs)
@@ -353,6 +351,14 @@ def _split_tsv_lines(tsv_text: str) -> list[str]:
     return [line.rstrip("\r") for line in tsv_text.split("\n")]
 
 
+def _pick_deterministic(a: str, b: str) -> str:
+    if not a:
+        return b
+    if not b:
+        return a
+    return min(a, b)
+
+
 def parse_nodes_tsv(tsv_text: str) -> dict[str, CameraNode]:
     nodes: dict[str, CameraNode] = {}
     lines = _split_tsv_lines(tsv_text)
@@ -363,7 +369,7 @@ def parse_nodes_tsv(tsv_text: str) -> dict[str, CameraNode]:
             continue
         cols = line.split("\t")
         if len(cols) < 5:
-            cols.extend([""] * (5 - len(cols)))
+            raise RuntimeError(f"Truncated QLever nodes TSV row (expected 5 columns, got {len(cols)})")
         ref = extract_osm_ref(cols[0])
         if ref is None or ref[0] != "node":
             continue
@@ -371,14 +377,28 @@ def parse_nodes_tsv(tsv_text: str) -> dict[str, CameraNode]:
         if pt is None:
             continue
         node_id = ref[1]
-        nodes[node_id] = CameraNode(
-            node_id=node_id,
-            lat=pt[0],
-            lon=pt[1],
-            maxspeed=normalize_maxspeed(cols[2]),
-            direction=parse_direction_tag(cols[3]),
-            enforcement=unquote_tsv_cell(cols[4]),
-        )
+        maxspeed = normalize_maxspeed(cols[2])
+        direction = parse_direction_tag(cols[3])
+        enforcement = unquote_tsv_cell(cols[4])
+        prev = nodes.get(node_id)
+        if prev is None:
+            nodes[node_id] = CameraNode(
+                node_id=node_id,
+                lat=pt[0],
+                lon=pt[1],
+                maxspeed=maxspeed,
+                direction=direction,
+                enforcement=enforcement,
+            )
+        else:
+            nodes[node_id] = CameraNode(
+                node_id=node_id,
+                lat=prev.lat,
+                lon=prev.lon,
+                maxspeed=_pick_deterministic(prev.maxspeed, maxspeed),
+                direction=_pick_deterministic(prev.direction, direction),
+                enforcement=_pick_deterministic(prev.enforcement, enforcement),
+            )
     return nodes
 
 
@@ -392,7 +412,7 @@ def parse_relations_tsv(tsv_text: str) -> dict[str, tuple[str, str, str, list[Re
             continue
         cols = line.split("\t")
         if len(cols) < 9:
-            cols.extend([""] * (9 - len(cols)))
+            raise RuntimeError(f"Truncated QLever relations TSV row (expected 9 columns, got {len(cols)})")
         r_ref = extract_osm_ref(cols[0])
         m_ref = extract_osm_ref(cols[5])
         if r_ref is None or r_ref[0] != "relation" or m_ref is None:
@@ -417,9 +437,9 @@ def parse_relations_tsv(tsv_text: str) -> dict[str, tuple[str, str, str, list[Re
             prev_enf, prev_ms, prev_rdir, members = rels[rel_id]
             members.append(member)
             rels[rel_id] = (
-                prev_enf or enf,
-                prev_ms or maxspeed,
-                prev_rdir or rdir,
+                _pick_deterministic(prev_enf, enf),
+                _pick_deterministic(prev_ms, maxspeed),
+                _pick_deterministic(prev_rdir, rdir),
                 members,
             )
     return rels
@@ -428,19 +448,28 @@ def parse_relations_tsv(tsv_text: str) -> dict[str, tuple[str, str, str, list[Re
 def _ordered_members(members: list[RelationMember]) -> tuple[list[RelationMember], bool]:
     has_positions = all(m.pos is not None for m in members)
     if has_positions:
-        return sorted(members, key=lambda m: (m.pos if m.pos is not None else 0, m.role, m.member_id)), True
-    return sorted(members, key=lambda m: (m.role, m.member_kind, m.member_id)), False
+        return (
+            sorted(
+                members,
+                key=lambda m: (m.pos if m.pos is not None else 0, m.role, m.member_kind, m.member_id, m.geom_wkt, m.direction),
+            ),
+            True,
+        )
+    return (
+        sorted(members, key=lambda m: (m.role, m.member_kind, m.member_id, m.geom_wkt, m.direction)),
+        False,
+    )
 
 
-def _first_anchor(
+def _first_anchor_member(
     members: list[RelationMember],
     role: str,
-) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]] | None:
+) -> tuple[RelationMember, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]] | None:
     for m in members:
         if m.role == role:
             parsed = parse_wkt_endpoints(m.geom_wkt)
             if parsed is not None:
-                return parsed
+                return m, parsed
     return None
 
 
@@ -457,11 +486,12 @@ def _all_anchors(
     return out
 
 
-def _record_rank(rec: CameraRecord) -> tuple[int, int, int]:
+def _record_rank(rec: CameraRecord) -> tuple[int, int, int, str]:
     return (
         1 if rec.camera_id.startswith("r:") else 0,
         1 if rec.maxspeed else 0,
         1 if rec.end_lat is not None else 0,
+        rec.camera_id,
     )
 
 
@@ -472,14 +502,17 @@ def merge_nodes_and_relations(
     records: list[CameraRecord] = []
     covered_node_ids: set[str] = set()
 
-    for rel_id, (enf, rel_maxspeed, rel_dir, raw_members) in rels.items():
+    for rel_id, (enf, rel_maxspeed, rel_dir, raw_members) in sorted(rels.items(), key=lambda kv: (int(kv[0]), kv[0])):
         kind = classify_enforcement(enf)
         if kind is None:
             continue
 
         members, has_member_order = _ordered_members(raw_members)
-        from_anc = _first_anchor(members, "from")
-        to_anc = _first_anchor(members, "to")
+        from_pair = _first_anchor_member(members, "from")
+        from_member = from_pair[0] if from_pair is not None else None
+        from_anc = from_pair[1] if from_pair is not None else None
+        to_pair = _first_anchor_member(members, "to")
+        to_anc = to_pair[1] if to_pair is not None else None
         force_ancs = _all_anchors(members, "force")
         device_ancs = _all_anchors(members, "device")
         section_ancs = _all_anchors(members, "section")
@@ -500,6 +533,7 @@ def merge_nodes_and_relations(
         start_pt: tuple[float, float] | None = None
         end_pt: tuple[float, float] | None = None
         travel_bearing: int | None = None
+        extra_covered_nodes: list[RelationMember] = []
 
         if kind == "average_speed":
             if from_anc is not None:
@@ -517,9 +551,17 @@ def merge_nodes_and_relations(
                 ordered_sections = sorted(section_ancs, key=lambda a: (a[0][0], a[0][1]))
                 start_pt = ordered_sections[0][0]
 
+            if start_pt is None:
+                continue
+
             end_candidate: tuple[float, float] | None = None
             if to_anc is not None:
                 end_candidate = to_anc[1]
+            elif from_anc is not None and device_ancs:
+                end_candidate = max(
+                    (a[1] for a in device_ancs),
+                    key=lambda pt: (haversine_meters(start_pt[0], start_pt[1], pt[0], pt[1]), pt[0], pt[1]),
+                )
             elif has_member_order and len(device_ancs) >= 2:
                 end_candidate = device_ancs[-1][1]
             elif not has_member_order and len(device_ancs) >= 2:
@@ -528,14 +570,18 @@ def merge_nodes_and_relations(
             elif has_member_order and section_ancs:
                 end_candidate = section_ancs[-1][2]
 
-            if start_pt is None:
-                continue
             if end_candidate is not None and haversine_meters(start_pt[0], start_pt[1], end_candidate[0], end_candidate[1]) >= 50.0:
                 end_pt = end_candidate
-                if (from_anc and to_anc) or has_member_order:
+                if from_anc and to_anc:
                     travel_bearing = bearing_deg(start_pt[0], start_pt[1], end_pt[0], end_pt[1])
             elif from_anc and to_anc and haversine_meters(from_anc[1][0], from_anc[1][1], to_anc[1][0], to_anc[1][1]) >= 3.0:
                 travel_bearing = bearing_deg(from_anc[1][0], from_anc[1][1], to_anc[1][0], to_anc[1][1])
+
+            extra_covered_nodes = [m for m in members if m.role in ("from", "to") and m.member_kind == "node"]
+            for m in extra_covered_nodes:
+                node = nodes.get(m.member_id)
+                if node is not None and not inherited_speed and node.maxspeed:
+                    inherited_speed = node.maxspeed
         else:
             start_pt = (
                 force_ancs[0][1]
@@ -544,6 +590,16 @@ def merge_nodes_and_relations(
             )
             if start_pt is None:
                 continue
+            if not force_ancs and not device_ancs and from_member is not None and from_member.member_kind == "node":
+                extra_covered_nodes = [from_member]
+                if not inherited_dir and from_member.direction:
+                    inherited_dir = from_member.direction
+                node = nodes.get(from_member.member_id)
+                if node is not None:
+                    if not inherited_speed and node.maxspeed:
+                        inherited_speed = node.maxspeed
+                    if not inherited_dir and node.direction:
+                        inherited_dir = node.direction
             if from_anc and to_anc and haversine_meters(from_anc[1][0], from_anc[1][1], to_anc[1][0], to_anc[1][1]) >= 3.0:
                 travel_bearing = bearing_deg(from_anc[1][0], from_anc[1][1], to_anc[1][0], to_anc[1][1])
             elif from_anc and haversine_meters(from_anc[1][0], from_anc[1][1], start_pt[0], start_pt[1]) >= 3.0:
@@ -552,6 +608,8 @@ def merge_nodes_and_relations(
                 travel_bearing = bearing_deg(start_pt[0], start_pt[1], to_anc[1][0], to_anc[1][1])
 
         for m in device_nodes:
+            covered_node_ids.add(m.member_id)
+        for m in extra_covered_nodes:
             covered_node_ids.add(m.member_id)
 
         direction = f"t:{travel_bearing}" if travel_bearing is not None else inherited_dir
@@ -568,7 +626,7 @@ def merge_nodes_and_relations(
             )
         )
 
-    for node_id, node in nodes.items():
+    for node_id, node in sorted(nodes.items(), key=lambda kv: (int(kv[0]), kv[0])):
         if node_id in covered_node_ids:
             continue
         kind = classify_enforcement(node.enforcement, fallback="speed")
@@ -585,16 +643,26 @@ def merge_nodes_and_relations(
             )
         )
 
-    deduped: dict[tuple[str, str, str, str], CameraRecord] = {}
+    deduped: dict[tuple[str, str, str, str, str, str], CameraRecord] = {}
     for rec in records:
-        key = (f"{rec.lat:.5f}", f"{rec.lon:.5f}", rec.kind, rec.direction)
+        end_lat_key = f"{rec.end_lat:.5f}" if rec.end_lat is not None else ""
+        end_lon_key = f"{rec.end_lon:.5f}" if rec.end_lon is not None else ""
+        key = (f"{rec.lat:.5f}", f"{rec.lon:.5f}", rec.kind, rec.direction, end_lat_key, end_lon_key)
         prev = deduped.get(key)
         if prev is None or _record_rank(rec) > _record_rank(prev):
             deduped[key] = rec
 
     return sorted(
         deduped.values(),
-        key=lambda r: (round(r.lat, 5), round(r.lon, 5), r.kind, r.camera_id),
+        key=lambda r: (
+            round(r.lat, 5),
+            round(r.lon, 5),
+            r.kind,
+            r.direction,
+            round(r.end_lat, 5) if r.end_lat is not None else -999.0,
+            round(r.end_lon, 5) if r.end_lon is not None else -999.0,
+            r.camera_id,
+        ),
     )
 
 
@@ -639,11 +707,40 @@ def fetch_qlever_tsv(sparql: str, timeout: int = 120) -> str:
             "User-Agent": USER_AGENT,
         },
     )
+    chunks: list[bytes] = []
+    total = 0
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read(MAX_PAYLOAD_BYTES + 1)
-    if len(raw) > MAX_PAYLOAD_BYTES:
-        raise RuntimeError(f"QLever payload exceeded {MAX_PAYLOAD_BYTES} bytes")
-    return raw.decode("utf-8", "replace")
+        content_length_hdr = resp.headers.get("Content-Length") if resp.headers else None
+        expected_length: int | None = None
+        if content_length_hdr is not None:
+            try:
+                expected_length = int(content_length_hdr.strip())
+            except ValueError as exc:
+                raise RuntimeError(f"Invalid QLever Content-Length: {content_length_hdr!r}") from exc
+            if expected_length < 0:
+                raise RuntimeError(f"Invalid QLever Content-Length: {expected_length}")
+            if expected_length > MAX_PAYLOAD_BYTES:
+                raise RuntimeError(f"QLever payload exceeded {MAX_PAYLOAD_BYTES} bytes")
+        while True:
+            remaining = (MAX_PAYLOAD_BYTES + 1) - total
+            if remaining <= 0:
+                break
+            chunk = resp.read(min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > MAX_PAYLOAD_BYTES:
+            raise RuntimeError(f"QLever payload exceeded {MAX_PAYLOAD_BYTES} bytes")
+        raw = b"".join(chunks)
+        if expected_length is not None and len(raw) != expected_length:
+            raise RuntimeError(f"Truncated QLever TSV response: got {len(raw)} of {expected_length} bytes")
+        remaining_len = getattr(resp, "length", None)
+        if remaining_len not in (None, 0):
+            raise RuntimeError(f"Truncated QLever TSV response: {remaining_len} unread bytes remaining")
+    if not raw.endswith(b"\n"):
+        raise RuntimeError("Truncated QLever TSV response: missing trailing newline")
+    return raw.decode("utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -653,7 +750,7 @@ def main(argv: list[str] | None = None) -> int:
         type=pathlib.Path,
         default=pathlib.Path("androidApp/src/main/assets/routing/cameras.tsv.gz"),
     )
-    parser.add_argument("--date", default=dt.date.today().isoformat())
+    parser.add_argument("--date", default=dt.datetime.now(dt.timezone.utc).date().isoformat())
     parser.add_argument("--nodes-tsv", type=pathlib.Path)
     parser.add_argument("--rels-tsv", type=pathlib.Path)
     parser.add_argument("--skip-validate", action="store_true")
