@@ -429,7 +429,7 @@ class ChargerStatusRepository(
                 prior.join()
                 continue
             }
-            // Null: the server that answered left the list during the load, so its answer was dropped; ask again.
+            // Null: the server that answered, or the copy's, left the list during the load, so the result was dropped; ask again.
             return deferred?.await() ?: continue
         }
     }
@@ -442,7 +442,7 @@ class ChargerStatusRepository(
         snapshot: List<String>,
     ): Boolean = serverUrl in snapshot && servers().none { it.url == serverUrl }
 
-    /** Loads under [snapshot]; null when the answer came from a server no longer in the list (nothing is stored). */
+    /** Loads under [snapshot]; null when the answer, or the copy it would fall back to, came from a server no longer in the list. */
     private suspend fun performLoad(snapshot: List<ServerEntry>): ChargerStatusLoadResult? {
         try {
             val now = now()
@@ -453,15 +453,13 @@ class ChargerStatusRepository(
                 if (diskMeta != null && diskMeta.fetchedAtMs >= 0L && isUsable(diskMeta, urls)) {
                     val diskBytes = withContext(io) { cache.readFeedBytes() }
                     val parsed = if (diskBytes != null) parseFeed(diskBytes, diskMeta) else null
-                    if (parsed != null) {
-                        cached = CachedChargerIndex(parsed, diskMeta)
-                        memoryCache = cached
-                    }
+                    if (parsed != null) cached = CachedChargerIndex(parsed, diskMeta)
                 }
             }
 
             // Reading the disk copy can take seconds: a copy whose server was removed meanwhile is not shown.
             if (cached != null && leftTheList(cached.meta.serverUrl, urls)) return null
+            if (cached != null) memoryCache = cached
             if (offlineMode()) {
                 return ChargerStatusLoadResult(index = cached?.index, failed = false)
             }
@@ -474,7 +472,9 @@ class ChargerStatusRepository(
 
             val condMeta = cached?.meta?.takeIf { it.hasValidators }
 
-            fun failed(): ChargerStatusLoadResult {
+            // A failed answer falls back to the copy, unless its server left the list meanwhile: null asks the new list.
+            fun failed(): ChargerStatusLoadResult? {
+                if (cached != null && leftTheList(cached.meta.serverUrl, urls)) return null
                 lastFailureAtMs = now
                 lastFailureServers = urls
                 return ChargerStatusLoadResult(index = cached?.index, failed = cached == null)
@@ -506,7 +506,7 @@ class ChargerStatusRepository(
 
             return when (val ans = source.fetchFeed(snapshot, condMeta)) {
                 SourceAnswer.Unreachable -> {
-                    if (cached != null && leftTheList(cached.meta.serverUrl, urls)) null else failed()
+                    failed()
                 }
 
                 is SourceAnswer.Answered -> {
