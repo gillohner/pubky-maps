@@ -418,7 +418,8 @@ planning fades out under them; when it ends they slide out again and route plann
 - When the map cannot follow you, the notice chip under the banner says why, and the turn stays readable
   over it: "The map can't follow you: only approximate location is allowed" or "… location access is
   off" (a tap on **Allow** opens the app's settings), "… location is off" (**Turn on** opens the phone's
-  location setting), and "Waiting for a GPS signal" after 15 seconds without a position, as in a tunnel.
+  location setting; **Allow** and **Turn on** drop underneath the message when it wraps, as on
+  [Map](map.md#notices)), and "Waiting for a GPS signal" after 15 seconds without a position, as in a tunnel.
   A trip by public transport and a route you have arrived on say none of it.
 - The screen stays on while the map is open, and when you turn the screen off or switch to another
   app, an Android location foreground service (`GuidanceService`) keeps GPS fixes, progress,

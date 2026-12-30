@@ -497,6 +497,32 @@ private fun ChipSurface(
             MapFailedContent(notice, actions.onRetryMap)
             return@Surface
         }
+        val actionLabel = noticeActionText(notice)
+        if (actionLabel != null) {
+            NoteWithAction(
+                note = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                    ) {
+                        NoticeIcon(notice)
+                        Text(notice.text(), style = MaterialTheme.typography.bodyMedium)
+                    }
+                },
+                action = {
+                    Text(
+                        actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = Space.sm),
+                    )
+                },
+                modifier = Modifier.heightIn(min = TouchTarget).padding(horizontal = Space.md, vertical = Space.sm),
+                hug = true,
+                verticalGap = Space.xs,
+            )
+            return@Surface
+        }
         Row(
             modifier = Modifier.heightIn(min = TouchTarget).padding(horizontal = Space.md, vertical = Space.sm),
             verticalAlignment = Alignment.CenterVertically,
@@ -516,7 +542,7 @@ private fun ChipSurface(
                 // Wraps beside the cue at the end, which keeps its place on the first line's side.
                 modifier = Modifier.weight(1f, fill = false),
             )
-            TapCue(notice)
+            if (opensNoticeSheet(notice)) LabelIcon(AppIcons.ChevronRight)
         }
     }
 }
@@ -533,38 +559,26 @@ private fun layerNoticeTap(
     }
 
 /**
- * What a tap on the chip does, shown at its end: the update chip names its action ("Install"); a chip
- * that opens something (the list of missing parts, Offline maps, zoom in, go to nearest) has a chevron.
- * "Download …" and "Search this area" say it in their words already.
+ * Action label shown at the end of a chip (or underneath via [NoteWithAction] when the message
+ * wraps) for notices whose tap performs a named action instead of opening a sheet.
  */
-@Composable
-private fun TapCue(notice: MapNotice) {
-    val opens =
-        notice is MapNotice.Missing ||
-            notice == MapNotice.NoMap ||
-            (notice is MapNotice.Region && notice.notice !is RegionNotice.Download && notice.notice !is RegionNotice.Ready) ||
-            (
-                notice is MapNotice.LayerStatus &&
-                    (notice.status is MapDetailStatus.TooFarOut || (notice.status as? MapDetailStatus.Empty)?.nearest != null)
-            )
-    when {
-        notice == MapNotice.UpdateReady -> {
-            Text("Install", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        }
-
-        notice is MapNotice.NoPosition -> {
-            notice.fix?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-        }
-
-        notice is MapNotice.LayerStatus && notice.status == MapDetailStatus.Unreachable -> {
-            Text("Try again", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        }
-
-        opens -> {
-            LabelIcon(AppIcons.ChevronRight)
-        }
+private fun noticeActionText(notice: MapNotice): String? =
+    when (notice) {
+        MapNotice.UpdateReady -> "Install"
+        is MapNotice.NoPosition -> notice.fix
+        is MapNotice.LayerStatus -> "Try again".takeIf { notice.status == MapDetailStatus.Unreachable }
+        else -> null
     }
-}
+
+/** Whether [notice] opens another sheet or moves the map, shown with a trailing chevron. */
+private fun opensNoticeSheet(notice: MapNotice): Boolean =
+    notice is MapNotice.Missing ||
+        notice == MapNotice.NoMap ||
+        (notice is MapNotice.Region && notice.notice !is RegionNotice.Download && notice.notice !is RegionNotice.Ready) ||
+        (
+            notice is MapNotice.LayerStatus &&
+                (notice.status is MapDetailStatus.TooFarOut || (notice.status as? MapDetailStatus.Empty)?.nearest != null)
+        )
 
 @Composable
 private fun NoticeIcon(notice: MapNotice) {

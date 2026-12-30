@@ -661,8 +661,10 @@ The map says one thing at a time, in one chip under the search bar: under the ro
 route planning, under the banner during guidance, and at the top centre of the map beside a wide
 screen's panel. A chip has an icon, a short text and at most one action. Its text fits one line at
 the normal font and wraps, never cut, at a larger one. A chip whose tap opens something (the list of
-missing parts, Offline maps) or moves the map (zoom in, go to nearest) ends with a chevron, and
-the update chip ends with **Install** and an unreachable layer chip with **Try again**.
+missing parts, Offline maps) or moves the map (zoom in, go to nearest) ends with a chevron; a chip
+with a named action (**Retry**, **Allow**, **Turn on**, **Try again**, **Install**) keeps that
+action beside its text while the message fits on one line, and places it underneath at the end when
+the message wraps.
 
 | Priority | When | Chip | A tap |
 | --- | --- | --- | --- |
