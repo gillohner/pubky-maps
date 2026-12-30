@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Guidance vibrates at a turn and on arrival (GuidanceCues). -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature
         android:name="android.hardware.location.gps"
@@ -63,6 +66,11 @@
             android:name=".android.RegionDownloadsJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- Keeps location updates, voice prompts, and an ongoing notification running during guidance. -->
+        <service
+            android:name=".android.GuidanceService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
         <!-- Lends the camera app a file to write a photo into, for a photo post. -->
         <provider
             android:name=".android.photos.PhotoFileProvider"

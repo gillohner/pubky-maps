@@ -171,6 +171,26 @@ class VoicePrompts {
 }
 
 /**
+ * Applies one [directions] snapshot to [prompts], speaking through [speaker] when [voice] is on
+ * and resetting [prompts] once guidance ends.
+ */
+fun processGuidancePrompt(
+    directions: Directions?,
+    prompts: VoicePrompts,
+    speaker: Speaker?,
+    voice: Boolean,
+    distanceUnit: DistanceUnit = DistanceUnit.Kilometres,
+) {
+    if (directions == null || !directions.guiding) {
+        prompts.forget()
+        return
+    }
+    if (speaker == null) return
+    val text = prompts.next(directions, distanceUnit) ?: return
+    if (voice) speaker.say(text)
+}
+
+/**
  * Says the prompts ([prompts]) of each state of [directions] through the speaker of the moment
  * ([speaker]; null while the speech engine starts, where the states wait for it so the start is not
  * lost, and where the phone cannot speak) while [voice] is on. With the voice off the prompts are
@@ -185,13 +205,7 @@ suspend fun speakGuidance(
     distanceUnit: () -> DistanceUnit = { DistanceUnit.Kilometres },
 ) {
     directions.collect { d ->
-        if (d == null || !d.guiding) {
-            prompts.forget()
-            return@collect
-        }
-        val now = speaker() ?: return@collect
-        val text = prompts.next(d, distanceUnit()) ?: return@collect
-        if (voice()) now.say(text)
+        processGuidancePrompt(d, prompts, speaker(), voice(), distanceUnit())
     }
 }
 

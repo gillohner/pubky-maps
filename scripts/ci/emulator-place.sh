@@ -124,12 +124,15 @@ gps=$!
 revoke_location() {
     adb shell pm revoke "$pkg" android.permission.ACCESS_FINE_LOCATION > /dev/null 2>&1 || true
     adb shell pm revoke "$pkg" android.permission.ACCESS_COARSE_LOCATION > /dev/null 2>&1 || true
+    adb shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1 || true
 }
 trap 'kill $server $gps 2> /dev/null || true; revoke_location' EXIT
 # Directions start from the user's position: the permission is granted up front (the dialog is the
 # my-location button's, tested in the smoke test) and the GPS is put at Zürich HB above.
+# Notifications are NOT granted at launch: the first Start asks for them.
 adb shell pm grant "$pkg" android.permission.ACCESS_FINE_LOCATION
 adb shell pm grant "$pkg" android.permission.ACCESS_COARSE_LOCATION
+adb shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1 || true
 started=$(adb shell am start -W -a android.intent.action.VIEW -d "'https://www.openstreetmap.org/node/270803095'" -p "$pkg" 2>&1) || true
 if grep -q "Error" <<< "$started"; then fail "the link did not reach the app: $started"; fi
 
@@ -509,9 +512,22 @@ check_alive "directions from the user's location again"
 # the guidance and route planning is back. place_routes.py checks where each was asked from.
 xy=$(wait_for "Start" 5) || fail "no Start on the route from the user's location"
 adb shell input tap $xy  # not tap_to: it starts the guidance, whose routes place_routes.py counts
+# First Start asks for notification permission (never at launch).
+if wait_for "Allow" 5 > "$out/allow_xy"; then
+    read -r allow_xy < "$out/allow_xy"
+    adb shell input tap $allow_xy  # not tap_to: optional first-Start permission dialog
+fi
 wait_for "Turn right onto Museumstrasse." 15 > /dev/null || fail "the guidance does not show the first turn"
 wait_for "End" 5 > /dev/null || fail "no End while the route guides the user"
 if wait_for "Swap start and destination" 1 > /dev/null; then fail "the route panel stayed while the route guides the user"; fi
+adb shell dumpsys activity services "$pkg" | grep -q "GuidanceService" || fail "GuidanceService did not start with guidance"
+notif_dump=$(adb shell dumpsys notification --noredact 2> /dev/null || true)
+if ! grep -q "Turn right onto Museumstrasse." <<< "$notif_dump"; then
+    fail "ongoing guidance notification did not show the next turn"
+fi
+if ! grep -q "Arrive at " <<< "$notif_dump"; then
+    fail "ongoing guidance notification did not show arrival time"
+fi
 sleep 3
 screenshot guidance-start
 check_alive "guidance"
@@ -549,8 +565,24 @@ wait_for "Turn left onto Rudolf-Brun-Brücke." 5 > /dev/null || fail "the guidan
 adb shell input tap 540 1400  # not tap_to: tapping the empty map closes the guided place card
 wait_gone "Add stop" 5 || fail "a tap on the empty map did not close the guided place card"
 check_alive "long-press while guiding"
+# Background the app (HOME) before going 150 m off route: GuidanceService keeps location updates
+# and rerouting running while another app is in front, and updates the ongoing notification.
+adb shell input keyevent KEYCODE_HOME
+sleep 1
 geo_loop 8.543611 47.377685
-wait_routes 7 || fail "150 m off the route no new route was asked for by itself ($(routes_asked) routes)"
+wait_routes 7 || fail "150 m off the route while backgrounded no new route was asked for by itself ($(routes_asked) routes)"
+bg_notif=""
+bg_notif_ok=""
+for _ in $(seq 1 10); do
+    bg_notif=$(adb shell dumpsys notification --noredact 2> /dev/null || true)
+    if grep -q "You're off the route" <<< "$bg_notif"; then
+        bg_notif_ok=1
+        break
+    fi
+    sleep 1
+done
+[ -n "$bg_notif_ok" ] || fail "ongoing guidance notification did not update while backgrounded"
+adb shell am start -W -a to.pubky.maps.android.guidance.OPEN -n "$pkg/.android.MainActivity" > /dev/null 2>&1 || true
 wait_for "You're off the route" 20 > /dev/null || fail "150 m from the route the guidance does not say the user is off it"
 screenshot guidance-off-route
 # Past the 10 s spacing, so only the 50 m the user has not moved holds the next one back (8 routes:
@@ -567,6 +599,10 @@ wait_for "Swap start and destination" 10 > /dev/null || fail "Back did not end t
 wait_for "5 min · 1.4 km" 10 > /dev/null || fail "Back from the guidance did not show the route again"
 if wait_for "End" 1 > /dev/null; then fail "the guidance bar stayed after Back"; fi
 kill $gps 2> /dev/null || true
+sleep 1
+if adb shell dumpsys activity services "$pkg" | grep -q "GuidanceService"; then
+    fail "GuidanceService stayed running after guidance ended"
+fi
 check_alive "guidance ended"
 # Back leaves route planning for the place's page; Back again closes the page.
 adb shell input keyevent KEYCODE_BACK

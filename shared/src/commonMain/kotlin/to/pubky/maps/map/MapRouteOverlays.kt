@@ -95,6 +95,7 @@ import to.pubky.maps.routing.AlternativeRouteOption
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.GuidanceBackground
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.LastRouteStore
@@ -927,6 +928,7 @@ internal class MapRouteOverlaysContext(
     val onPickRouteBookmark: ((RouteEndChoice) -> Unit)?,
     val voiceQueryInput: VoiceQueryInput?,
     val lastRoute: LastRouteStore? = null,
+    val guidanceBackground: GuidanceBackground? = null,
 )
 
 @Stable
@@ -1143,6 +1145,7 @@ internal fun MapRouteOverlaysAndScreen(
                 guidedTappedPlace = ui.guidedTappedPlaceState.value,
                 onClearGuidedTappedPlace = { ui.guidedTappedPlaceState.value = null },
                 snackbarHostState = map.snackbarHostState,
+                guidanceBackground = context.guidanceBackground,
             )
         }
     SideEffect { publishAlongRouteState(ui, guidance?.alongRouteSearch) }

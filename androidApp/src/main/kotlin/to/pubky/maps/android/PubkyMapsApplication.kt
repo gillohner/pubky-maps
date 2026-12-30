@@ -262,6 +262,17 @@ class PubkyMapsApplication : Application() {
         )
     }
 
+    /** Keeps guidance location updates, voice prompts, and ongoing notification alive off screen. */
+    val guidanceRuntime: AndroidGuidanceRuntime by lazy {
+        AndroidGuidanceRuntime(
+            application = this,
+            directions = checkNotNull(places.directions),
+            settings = settingsRepository,
+            mainScope = mainScope,
+            ioScope = scope,
+        ).also { it.start() }
+    }
+
     private fun signedInKey(): String? =
         if (::account.isInitialized) (account.controller.state.value as? AccountState.SignedIn)?.user?.publicKey else null
 

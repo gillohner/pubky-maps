@@ -348,6 +348,8 @@ planning fades out under them; when it ends they slide out again and route plann
   stop**.
 - On a wide screen the banner and the bar are as wide as the side panel, at the start, with the
   credits beside the bar and the buttons at the screen's end.
+- While guidance runs, one low-importance ongoing notification shows the next turn and distance,
+  the arrival time, and an **End** action; tapping it opens the map back onto guidance.
 - While all goes well the screen has four tap targets: the voice, **Search**, **End** and the
   credits (or three where the phone cannot speak or when eight stops already lie ahead).
 - A missing part of the app is named in the map's notice chip under the banner, but not routing:
@@ -371,7 +373,13 @@ planning fades out under them; when it ends they slide out again and route plann
   off" (a tap on **Allow** opens the app's settings), "… location is off" (**Turn on** opens the phone's
   location setting), and "Waiting for a GPS signal" after 15 seconds without a position, as in a tunnel.
   A trip by public transport and a route you have arrived on say none of it.
-- The screen stays on.
+- The screen stays on while the map is open, and when you turn the screen off or switch to another
+  app, an Android location foreground service (`GuidanceService`) keeps GPS fixes, progress,
+  reroutes, and voice instructions running. It starts only after you tap **Start** while the app
+  is open, so the app never requests background location access.
+- On the first **Start**, the app asks once for notification permission; if you decline, voice and
+  background guidance still run without the ongoing notification, and later **Start** taps do not
+  ask again.
 - While it guides, tapping a place on the map or long-pressing to drop a pin opens a compact card
   over the bar with **Add stop** (keeping guidance running); tapping the empty map dismisses it.
   Panning works.
@@ -471,11 +479,14 @@ accuracy when that is worse.
 ### Arriving and ending
 
 - Within 25 m of the end, the banner says you have arrived and names the place. The bar says the
-  minute you first came there ("Arrived at 14:31") instead of the time and the way left. A later
-  position past 25 m shows the next step and the time left again; back within 25 m, the bar names
-  the same first minute until the guidance ends.
-- **Back** or **End** ends the guidance: route planning is back and the map turns north. A new route
-  still asked for comes to the route sheet.
+  minute you first came there ("Arrived at 14:31") instead of the time and the way left, and once
+  the arrival sentence finishes speaking the background service stops and clears its notification.
+  A later position past 25 m shows the next step and the time left again (and restarts the
+  background service); back within 25 m, the bar names the same first minute until the guidance
+  ends.
+- **Back**, **End** (on the bar or on the ongoing notification), or swiping the app out of
+  Recents ends the guidance (stopping the foreground service and clearing the notification): route
+  planning is back and the map turns north. A new route still asked for comes to the route sheet.
 
 ### Voice
 
@@ -531,8 +542,10 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `routing/Valhalla.kt`, `routing/RouteAlternatives.kt`, `routing/Routing.kt`: the Valhalla client,
   alternative route filtering/callouts, and server list.
 - `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `routing/GuidanceSearchViews.kt`,
-  `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`, `map/GuidancePosition.kt`,
-  `map/GuidanceOverlay.kt`, `map/AlongRoutePins.kt`: guidance and along-route stop pins.
+  `routing/GuidanceNotification.kt`, `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`,
+  `map/GuidancePosition.kt`, `map/GuidanceOverlay.kt`, `map/AlongRoutePins.kt`,
+  `androidApp/src/main/kotlin/to/pubky/maps/android/GuidanceService.kt`: guidance, background
+  foreground service, notification state, and along-route stop pins.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
 - `routing/GuidanceCues.kt`, `androidMain/.../routing/GuidanceCues.android.kt`: vibration.
 - `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route (and its stops as `<wpt>`) as a GPX file;

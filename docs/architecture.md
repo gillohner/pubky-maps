@@ -99,6 +99,7 @@ in an Android backup.
 | `typed-posts.json` | The app index of [typed posts](features/typed-posts.md#where-they-come-from) (experimental): yours and those of the people you follow | Deleted |
 | `open-track.txt` | The GPX file of the track shown, under a line with its name, until the track is closed | Kept |
 | `saved-routes/` | Planned routes and GPX tracks kept on the phone: the list (`index.json`, up to 500) and each route's GPX file (`<id>.gpx`; see [You](features/you.md#what-you-shows)) | Kept |
+| `guidance-notifications-asked` | Marker written once in `no_backup/` so the `POST_NOTIFICATIONS` prompt appears only on the user's first **Start** | Kept |
 
 Other files:
 

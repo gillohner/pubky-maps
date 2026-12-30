@@ -39,6 +39,9 @@ class MainActivity : ComponentActivity() {
     /** GPX files other apps opened or shared (their uris), until the app's navigation takes them. */
     private val incomingTracks = Channel<String>(Channel.BUFFERED)
 
+    /** Notification tap while navigating returns to the map screen when another screen is open. */
+    private val openMapFromNotification = Channel<Unit>(Channel.BUFFERED)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Before anything else, so MapLibre's native library loads while the activity is set up.
         app.prepareMapRuntime()
@@ -59,6 +62,7 @@ class MainActivity : ComponentActivity() {
             )
         setContent {
             val voiceQueryInput = rememberAndroidVoiceQueryInput()
+            BindGuidanceNotificationPermission(app.guidanceRuntime)
             App(
                 appInfo = appInfo,
                 settingsRepository = app.settingsRepository,
@@ -79,6 +83,8 @@ class MainActivity : ComponentActivity() {
                 onMapRenderStats = benchmarkMapRenderStats(this),
                 voiceQueryInput = voiceQueryInput,
                 osmAccount = app.osmAccount,
+                guidanceBackground = app.guidanceRuntime,
+                openMapFromNotification = openMapFromNotification.receiveAsFlow(),
             )
         }
     }
@@ -113,6 +119,9 @@ class MainActivity : ComponentActivity() {
 
     /** Pubky Ring's return link, a map link another app sent (a link or shared text), or a GPX file. */
     private fun handleIntent(intent: Intent?) {
+        if (dispatchGuidanceNotificationIntent(intent) { openMapFromNotification.trySend(Unit) }) {
+            return
+        }
         when (val incoming = intent?.incoming()) {
             is IncomingIntent.RingReturn -> {
                 app.account.onRingCallback(incoming.url)
@@ -135,6 +144,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun readLicences(): String = withContext(Dispatchers.IO) { readLicenceList(resources) }
+}
+
+/** Routes notification taps targeting active guidance back to the map screen. */
+internal fun dispatchGuidanceNotificationIntent(
+    intent: Intent?,
+    openMap: () -> Unit,
+): Boolean {
+    if (intent?.action != GuidanceService.ACTION_OPEN_GUIDANCE) return false
+    openMap()
+    return true
 }
 
 /**

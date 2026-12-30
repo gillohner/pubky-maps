@@ -311,6 +311,8 @@ data class Directions(
     val avoidBaselineSeconds: Double? = null,
     /** Low emission and urban-toll zone notices evaluated locally for this Car route. */
     val emissionZones: List<RouteEmissionZoneWarning> = emptyList(),
+    /** Place name captured when guidance started, used by background notifications when no UI is open. */
+    val placeName: String? = null,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -856,9 +858,11 @@ class DirectionsController(
         position: GeoPoint?,
         accuracyMeters: Double? = null,
         measuredAt: Instant? = null,
+        placeName: String? = null,
     ) {
         val current = state.value ?: return
         if (current.guiding) return
+        val resolvedName = placeName?.takeIf { it.isNotBlank() } ?: current.placeName
         if (current.canFollowTransit) {
             val found = current.status as? RouteStatus.TransitFound ?: return
             val trip = found.selectedTrip ?: return
@@ -904,6 +908,7 @@ class DirectionsController(
                     arrivedAt = now.takeIf { tProg.kind == TransitStepKind.Arrived },
                     rerouting = false,
                     noNewRoute = null,
+                    placeName = resolvedName,
                 )
             return
         }
@@ -924,6 +929,7 @@ class DirectionsController(
                 progress = null,
                 transitProgress = null,
                 arrivedAt = null,
+                placeName = resolvedName,
             )
         state.value = started
         if (position != null) guide(position, accuracyMeters, measuredAt)

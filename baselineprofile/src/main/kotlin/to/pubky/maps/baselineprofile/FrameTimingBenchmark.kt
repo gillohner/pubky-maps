@@ -411,6 +411,9 @@ class FrameTimingBenchmark {
         for (permission in LOCATION_PERMISSIONS) {
             device.executeShellCommand("pm ${if (location) "grant" else "revoke"} $PACKAGE $permission")
         }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            device.executeShellCommand("pm ${if (location) "grant" else "revoke"} $PACKAGE android.permission.POST_NOTIFICATIONS")
+        }
     }
 
     /** The Conditorei Schober's page, from its openstreetmap.org link (the place fixtures' place). */
