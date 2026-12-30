@@ -273,4 +273,57 @@ class SignOutStorageTest {
             assertEquals(AccountState.SignedOut(), again.state.value)
             assertNull(core.current)
         }
+
+    @Test
+    fun signingInAgainStopsAtAnIncompleteSignOut() =
+        runTest {
+            val account = signedIn()
+            secrets.deleteFailure = Exception("storage refuses")
+            secrets.failOnly = setOf(SecretStore.SESSION)
+
+            val result = async { account.signInAgain { false } }
+            runCurrent()
+
+            assertEquals(SignInAgain.SignedOutOnly, result.await())
+            assertTrue(notice(account).contains("could not delete everything yet"), notice(account))
+            assertNull(core.current, "no new sign-in under what is left")
+        }
+
+    @Test
+    fun signingInAgainWithASessionNeverRestoredSaysRingStillListsIt() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            val account = controller()
+            account.start()
+            runCurrent()
+
+            val result = async { account.signInAgain { false } }
+            runCurrent()
+
+            assertEquals(SignInAgain.SignedOutOnly, result.await())
+            assertTrue(notice(account).contains("could not be revoked"), notice(account))
+        }
+
+    @Test
+    fun noRestoreStartsWhileSigningOut() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            val account = controller()
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(1, core.restored.size)
+            core.restore = { AccountSession(USER, "homeserver") }
+
+            // The network comes back as the sign-out starts.
+            account.signOut()
+            account.onNetworkAvailable()
+            runCurrent()
+
+            assertEquals(1, core.restored.size, "the session being signed out is not restored")
+            assertIs<AccountState.SignedOut>(account.state.value)
+            assertNull(secrets.values[SecretStore.SESSION])
+        }
 }

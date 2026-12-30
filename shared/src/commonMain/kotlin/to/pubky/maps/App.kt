@@ -1155,7 +1155,7 @@ fun AppNavigation(
                                 if (account.ring.isInstalled()) account.ring.open(result.link)
                             }
 
-                            SignInAgain.NotRevoked -> {
+                            SignInAgain.SignedOutOnly -> {
                                 navController.open(AccountDestination)
                             }
 

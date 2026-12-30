@@ -34,8 +34,11 @@ sealed interface SignInAgain {
     /** Nothing done: writes wait on the phone (or it is not known yet whether they do). */
     data object WritesWaiting : SignInAgain
 
-    /** Signed out, but the old sign-in could not be revoked; the Account page says so. */
-    data object NotRevoked : SignInAgain
+    /**
+     * Signed out, but no new sign-in started: the old sign-in could not be revoked, or this phone could
+     * not delete all of it; the Account page says which.
+     */
+    data object SignedOutOnly : SignInAgain
 
     /** Nobody was signed in, or the new sign-in could not start. */
     data object NotSignedIn : SignInAgain
@@ -402,8 +405,9 @@ class AccountController(
      * Signs out and starts a new sign-in at once, for a permission the current sign-in lacks (typed
      * posts). The account's data on the phone goes as at a sign-out, the outbox with it, so it is done
      * only when [writesWaiting] says no write waits (null: not known yet, which also refuses). When the
-     * old sign-in cannot be revoked (the homeserver cannot be reached), it stops signed out with the
-     * notice a sign-out gives, so the user learns that Pubky Ring still lists it, and signs in from there.
+     * old sign-in is not revoked (the homeserver cannot be reached, or the session was never restored in
+     * this run) or the phone could not delete all of it, it stops signed out with the notice a sign-out
+     * gives, so the user learns that Pubky Ring still lists it or what is left, and signs in from there.
      */
     suspend fun signInAgain(writesWaiting: () -> Boolean?): SignInAgain {
         val result = CompletableDeferred<SignInAgain>()
@@ -438,12 +442,13 @@ class AccountController(
                 enqueue {
                     try {
                         if (session == signingOut) {
-                            if (installed && !revoked) {
-                                signedOut(notice = NOT_REVOKED)
-                                result.complete(SignInAgain.NotRevoked)
-                            } else {
-                                signedOut(notice = null)
+                            // As [signOut]'s notice. A new sign-in would hide it, and under a session or
+                            // mark left on the phone it would refuse to start.
+                            val cleared = signedOut(notice = if (revoked) null else NOT_REVOKED)
+                            if (revoked && cleared) {
                                 result.complete(startSignIn()?.let { SignInAgain.Started(it) } ?: SignInAgain.NotSignedIn)
+                            } else {
+                                result.complete(SignInAgain.SignedOutOnly)
                             }
                         }
                     } finally {
@@ -901,8 +906,10 @@ class AccountController(
             }
     }
 
-    /** Restores the session, or (when it is restored) reads the data again. */
+    /** Restores the session, or (when it is restored) reads the data again; nothing while signing out. */
     private fun reconnect() {
+        // The network coming back as a sign-out starts must not restore the session it is ending.
+        if ((state.value as? AccountState.SignedIn)?.signingOut == true) return
         if (sessionInstalled) refreshData() else restore()
     }
 
@@ -1036,8 +1043,8 @@ class AccountController(
         mutableState.value = signedIn.copy(connection = Connection.Online, refreshing = refreshRuns())
     }
 
-    /** Signs out on this phone; when something is left, the Account page says what. */
-    private suspend fun signedOut(notice: String?) {
+    /** Signs out on this phone; when something is left, the Account page says what. False then. */
+    private suspend fun signedOut(notice: String?): Boolean {
         stopSessionJobs()
         session++
         retryAsked = false
@@ -1050,6 +1057,7 @@ class AccountController(
         val left = cleanUp()
         mutableState.value =
             AccountState.SignedOut(notice = listOfNotNull(notice, left?.let { incomplete(it, marked) }).joinToString(" ").ifEmpty { null })
+        return left == null
     }
 
     /** Writes the sign-out's mark (see [SecretStore.SIGNED_OUT]); false when the storage refused it. */

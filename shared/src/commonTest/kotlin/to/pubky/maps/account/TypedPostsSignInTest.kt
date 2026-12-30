@@ -133,7 +133,7 @@ class TypedPostsSignInTest {
             val result = async { account.signInAgain { false } }
             runCurrent()
 
-            assertEquals(SignInAgain.NotRevoked, result.await())
+            assertEquals(SignInAgain.SignedOutOnly, result.await())
             val state = assertIs<AccountState.SignedOut>(account.state.value)
             assertTrue(state.notice!!.contains("Pubky Ring still lists it"))
             assertEquals(listOf(false), core.signInsTypedPosts, "no new sign-in until the user asks")

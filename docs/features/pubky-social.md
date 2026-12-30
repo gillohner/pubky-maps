@@ -58,7 +58,8 @@ while the app is on the screen, as Ring's does.
   the app was closed during the sign-out, even before the homeserver answered the revoke) is deleted
   at the next start, and you stay signed out; the page then says that Pubky Ring may still list the
   sign-in. While the phone's storage keeps refusing, a new sign-in does not start; the page says so
-  and that restarting the app may help.
+  and that restarting the app may help. The network coming back during a sign-out does not sign you
+  in again.
 - A sign-in you cancel just as Ring approves it, or one Ring approved that the phone cannot store,
   is dropped on the phone only, so the next sign-in never takes it over; the page says that Pubky
   Ring may still list it, and you can revoke it there.
