@@ -191,6 +191,9 @@ kept on the phone.
 - 100 items each.
 - A title (1 to 100 characters) and, as on pubky.app, an optional description: up to 500
   characters, in the collection post's `description`. The Bookmarks screen shows it under the name.
+  At large fonts or on narrow screens, the `Title` and `Description (optional)` fields keep extra
+  vertical clearance above their floating labels so a wrapped label stays clear of the character
+  counter above it.
 - Both are sent without the whitespace around them, and counted as the spec counts them: an emoji is
   one character. A title of only whitespace cannot be created; a description of only whitespace is
   none.
