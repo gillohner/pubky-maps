@@ -363,9 +363,28 @@ data class Directions(
     val estimatingOutside: Boolean = false,
     /** Last real (non-estimated) position received; never holds a dead-reckoned estimate. */
     val realPosition: GeoPoint? = position,
+    /** Last real (non-estimated) [RouteProgress] computed from a real fix; never holds an estimate. */
+    val realProgress: RouteProgress? = progress,
     /** Elapsed time without a real GPS fix during road guidance. */
     val signalQuietFor: Duration = Duration.ZERO,
 ) {
+    /**
+     * Last real (non-estimated) position and its matching [RouteProgress] on the active road route,
+     * or null when no real position is known. Never returns an estimated position or progress.
+     */
+    internal fun realPositionAndProgress(): Pair<GeoPoint, RouteProgress?>? {
+        val pos = (if (positionEstimated) realPosition else position) ?: realPosition ?: return null
+        if (!guiding) return pos to null
+        val route = (status as? RouteStatus.Found)?.route
+        val prog =
+            if (!positionEstimated) {
+                progress ?: route?.takeIf { it.points.size >= 2 }?.let { routeProgress(it, pos) }
+            } else {
+                realProgress ?: route?.takeIf { it.points.size >= 2 }?.let { routeProgress(it, pos) }
+            }
+        return pos to prog
+    }
+
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
      * from their own position to the place, not one from a chosen start or back to them.
@@ -389,7 +408,9 @@ data class Directions(
         get() = mode != TravelMode.Transit && stops.size >= MIN_STOPS_TO_OPTIMIZE && origin != null && !guiding
 
     /** Whether another stop can be inserted while guiding ([stopsAhead] under [MAX_ROUTE_STOPS]). */
-    val canAddGuidedStop: Boolean get() = guiding && stopsAhead.size < MAX_ROUTE_STOPS && position != null && status is RouteStatus.Found
+    val canAddGuidedStop: Boolean get() =
+        guiding && stopsAhead.size < MAX_ROUTE_STOPS && realPositionAndProgress() != null &&
+            status is RouteStatus.Found
 
     /** The stops still ahead during guidance, or all planned stops while not guiding (always empty in [TravelMode.Transit]). */
     val stopsAhead: List<RouteStop>
@@ -1173,6 +1194,7 @@ class DirectionsController(
                 avoidBaselineSeconds = null,
                 emissionZones = emptyList(),
                 cameras = null,
+                routeTunnels = RouteTunnels(),
             )
         state.value = asked
         asking = asked
@@ -1340,6 +1362,7 @@ class DirectionsController(
                 shownStep = null,
                 routeFitted = true,
                 progress = null,
+                realProgress = null,
                 transitProgress = null,
                 arrivedAt = null,
                 placeName = resolvedName,
@@ -1383,7 +1406,8 @@ class DirectionsController(
             return
         }
         val route = (current.status as? RouteStatus.Found)?.route ?: return
-        if (measuredAt != null && measuredAt == measured && position == current.realPosition) return
+        val lastMeasured = measured
+        if (measuredAt != null && lastMeasured != null && measuredAt <= lastMeasured) return
         val nowMark = timeSource.markNow()
         val decision = tunnelEstimator.onRealFix(route, position, accuracyMeters, measuredAt, nowMark)
         if (decision is TunnelFixDecision.IgnoreInTunnel) return
@@ -1396,7 +1420,7 @@ class DirectionsController(
             }
         val (reachedStops, passedThrough) = advancePendingStopsForProgress(current, route, position, progress)
         if (decision is TunnelFixDecision.AcceptOnRoute) {
-            measured = measuredAt
+            measured = measuredAt ?: measured
             offFixes = 0
             if (current.rerouting && !rebuildingForStopChange) {
                 request?.cancel()
@@ -1409,6 +1433,7 @@ class DirectionsController(
             state.value =
                 current.copy(
                     progress = progress,
+                    realProgress = progress,
                     arrivedAt = current.arrivedAt(progress),
                     position = position,
                     realPosition = position,
@@ -1426,13 +1451,14 @@ class DirectionsController(
         }
         val offDecision = decision as TunnelFixDecision.AcceptOffRoute
         val sameFix = measuredAt != null && measuredAt == measured
-        measured = measuredAt
+        measured = measuredAt ?: measured
         if (offDecision.countForReroute) {
             offFixes = offDecision.currentAgreeing ?: if (!sameFix) offFixes + 1 else offFixes
         }
         val now =
             current.copy(
                 progress = progress,
+                realProgress = progress,
                 position = position,
                 realPosition = position,
                 positionEstimated = false,
@@ -1493,13 +1519,13 @@ class DirectionsController(
     /**
      * Advances tunnel or short-gap dead-reckoning along the active road route when real GPS fixes
      * stop arriving; safe to call at 1 Hz from UI or [GuidanceService] and idempotent per instant.
+     * Never advances [Directions.reachedStops] or [Directions.passedThrough] (real fixes own those).
      */
     fun tickGuidance() {
         val current = state.value ?: return
         if (!current.guiding || current.mode == TravelMode.Transit) return
         val route = (current.status as? RouteStatus.Found)?.route ?: return
         val tick = tunnelEstimator.tick(route, current.routeTunnels) ?: return
-        val (reachedStops, passedThrough) = advancePendingStopsForProgress(current, route, tick.point, tick.progress)
         state.value =
             current.copy(
                 progress = tick.progress,
@@ -1509,8 +1535,40 @@ class DirectionsController(
                 waitingAtTunnelEnd = tick.waitingAtTunnelEnd,
                 estimatingOutside = tick.estimatingOutside,
                 signalQuietFor = tick.signalQuietFor,
-                reachedStops = reachedStops,
-                passedThrough = passedThrough,
+            )
+    }
+
+    /**
+     * Stops active tunnel/outside-gap estimation immediately (e.g. when location is switched off
+     * or permission is revoked) and restores the last real position and progress.
+     */
+    fun stopEstimation() {
+        val current = state.value ?: return
+        if (!current.guiding || current.mode == TravelMode.Transit) return
+        tunnelEstimator.stopEstimation()
+        if (!current.positionEstimated &&
+            !current.tunnelEstimated &&
+            !current.waitingAtTunnelEnd &&
+            !current.estimatingOutside &&
+            current.signalQuietFor == Duration.ZERO
+        ) {
+            return
+        }
+        val realPos = current.realPosition ?: current.position
+        val route = (current.status as? RouteStatus.Found)?.route
+        val realProg =
+            current.realProgress
+                ?: route?.takeIf { it.points.size >= 2 }?.let { r -> realPos?.let { routeProgress(r, it, accuracyMeters = accuracy) } }
+        state.value =
+            current.copy(
+                position = realPos,
+                progress = realProg ?: current.progress,
+                realProgress = realProg ?: current.realProgress,
+                positionEstimated = false,
+                tunnelEstimated = false,
+                waitingAtTunnelEnd = false,
+                estimatingOutside = false,
+                signalQuietFor = Duration.ZERO,
             )
     }
 
@@ -1806,7 +1864,19 @@ class DirectionsController(
     fun routeAgainFrom(position: GeoPoint) {
         val current = state.value ?: return
         if (!current.guiding) return
-        reroute(current.copy(position = position))
+        tunnelEstimator.stopEstimation()
+        reroute(
+            current.copy(
+                position = position,
+                realPosition = position,
+                realProgress = null,
+                positionEstimated = false,
+                tunnelEstimated = false,
+                waitingAtTunnelEnd = false,
+                estimatingOutside = false,
+                signalQuietFor = Duration.ZERO,
+            ),
+        )
     }
 
     /**
@@ -1826,7 +1896,7 @@ class DirectionsController(
     ) {
         val current = state.value ?: return
         val baseStops = pendingStops ?: current.stopsAhead
-        if (!current.guiding || current.position == null || current.status !is RouteStatus.Found ||
+        if (!current.guiding || current.realPositionAndProgress() == null || current.status !is RouteStatus.Found ||
             baseStops.size >= MAX_ROUTE_STOPS
         ) {
             return
@@ -1915,7 +1985,7 @@ class DirectionsController(
         val current = state.value ?: return
         val baseStops = pendingStops ?: current.stopsAhead
         if (!current.guiding || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found ||
-            baseStops.isEmpty() || current.position == null
+            baseStops.isEmpty() || current.realPositionAndProgress() == null
         ) {
             return
         }
@@ -1954,7 +2024,7 @@ class DirectionsController(
         val current = state.value ?: return
         val baseStops = pendingStops ?: current.stopsAhead
         if (!current.guiding || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found ||
-            aheadIndex !in baseStops.indices || current.position == null
+            aheadIndex !in baseStops.indices || current.realPositionAndProgress() == null
         ) {
             return
         }
@@ -1994,9 +2064,10 @@ class DirectionsController(
     suspend fun detourSeconds(candidates: List<GeoPoint>): List<Double?> {
         val current = state.value ?: return List(candidates.size) { null }
         val route = (current.status as? RouteStatus.Found)?.route
+        val realOrigin = if (current.guiding) current.realPositionAndProgress() else null
         val origin =
             if (current.guiding) {
-                current.position ?: return List(candidates.size) { null }
+                realOrigin?.first ?: return List(candidates.size) { null }
             } else {
                 route?.points?.firstOrNull()
                     ?: (if (current.reversed) current.place else current.origin)
@@ -2011,7 +2082,7 @@ class DirectionsController(
                     null
                 } else {
                     val startAlong =
-                        if (current.guiding) (current.progress ?: routeProgress(it, origin)).along else 0.0
+                        if (current.guiding) (realOrigin?.second ?: routeProgress(it, origin)).along else 0.0
                     val currentLeg =
                         if (it.legs.isNotEmpty()) {
                             if (current.guiding) current.reachedStops else 0
@@ -2158,6 +2229,7 @@ class DirectionsController(
                 guiding = false,
                 position = if (current.positionEstimated) current.realPosition else current.position,
                 progress = null,
+                realProgress = null,
                 transitProgress = null,
                 transitDestination = null,
                 arrivedAt = null,
@@ -2176,6 +2248,7 @@ class DirectionsController(
                 nonVignetteTollSteps = if (current.rerouting) null else current.nonVignetteTollSteps,
                 avoidBaselineSeconds = cachedBaseline,
                 cameras = if (current.rerouting) null else current.cameras,
+                routeTunnels = if (current.rerouting) RouteTunnels() else current.routeTunnels,
             )
         if (endedFound != null && !current.rerouting && current.mode == TravelMode.Car) {
             launchCameraCheck(endedFound.route)
@@ -2641,7 +2714,18 @@ class DirectionsController(
             }
             val position = current.realPosition ?: current.position
             if (current.guiding && position != null) {
-                reroute(current.copy(position = position))
+                tunnelEstimator.stopEstimation()
+                reroute(
+                    current.copy(
+                        position = position,
+                        realPosition = position,
+                        positionEstimated = false,
+                        tunnelEstimated = false,
+                        waitingAtTunnelEnd = false,
+                        estimatingOutside = false,
+                        signalQuietFor = Duration.ZERO,
+                    ),
+                )
                 return true
             }
         }
@@ -3104,12 +3188,12 @@ class DirectionsController(
         tollJob?.cancel()
         tollJob =
             scope.launch {
-                val traced = computeRouteTraceAttributes(route, mode, server, includeTolls, traceClient, work)
+                val traced = computeRouteTraceAttributes(route, mode, server, includeTolls, traceClient, work, activeVehicle)
                 val tollGeo = traced?.tollGeo
                 if (includeTolls && tollGeo != null) {
                     cacheTollGeo(tollGeoKeyFor(requestId, route, server, activeVehicle), tollGeo)
                 }
-                if (traced != null) {
+                if (traced != null && traced.allSlicesSucceeded) {
                     cacheRouteTunnels(tunnelCacheKeyFor(mode, route, server), traced.tunnels)
                 }
                 state.update { current ->
@@ -3232,7 +3316,7 @@ class DirectionsController(
         bypassThrottle: Boolean = false,
         forStopChange: Boolean = false,
     ) {
-        val position = directions.position ?: return
+        val position = (if (directions.guiding) directions.realPositionAndProgress()?.first else directions.position) ?: return
         request?.cancel()
         if (!directions.guiding) {
             tollJob?.cancel()
@@ -3368,6 +3452,7 @@ class DirectionsController(
                                         position = if (now.guiding) realPos else now.position,
                                         realPosition = if (now.guiding) realPos else now.realPosition,
                                         progress = progress,
+                                        realProgress = progress,
                                         arrivedAt = now.arrivedAt(progress),
                                         rerouting = false,
                                         positionEstimated = false,

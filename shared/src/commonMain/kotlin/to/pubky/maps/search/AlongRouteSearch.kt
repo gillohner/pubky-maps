@@ -49,7 +49,6 @@ import to.pubky.maps.routing.cumulativeMeters
 import to.pubky.maps.routing.distanceToSegmentMeters
 import to.pubky.maps.routing.interpolateGeoPoint
 import to.pubky.maps.routing.metersBetween
-import to.pubky.maps.routing.routeProgress
 import to.pubky.maps.routing.shortestLonDelta
 import to.pubky.maps.routing.wrapLongitude
 import to.pubky.maps.ui.AppIcons
@@ -557,17 +556,7 @@ class AlongRouteController(
         if (!current.nearEvening) {
             if (current.eveningWindow == null) return
             val route = (directions.status as? RouteStatus.Found)?.route
-            val progress =
-                if (!directions.guiding) {
-                    null
-                } else {
-                    directions.progress
-                        ?: if (route != null && directions.position != null && route.points.size >= 2) {
-                            routeProgress(route, directions.position)
-                        } else {
-                            null
-                        }
-                }
+            val progress = if (!directions.guiding) null else directions.realPositionAndProgress()?.second
             val clockNow = sources.clock()
             val liveEvening = eveningWindowFor(route, progress, directions.guiding, clockNow)
             if (liveEvening == null) {
@@ -608,14 +597,9 @@ class AlongRouteController(
         // Before guidance's first fix there is no progress yet: work it out once from the position,
         // so the corridor starts where the driver is on the road and not at the route's first point.
         // While planning before Start, search from the route's start (progress = null).
-        val position = directions.position
-        val progress =
-            if (!directions.guiding) {
-                null
-            } else {
-                directions.progress
-                    ?: if (route != null && position != null && route.points.size >= 2) routeProgress(route, position) else null
-            }
+        val realOrigin = if (directions.guiding) directions.realPositionAndProgress() else null
+        val position = if (directions.guiding) realOrigin?.first else directions.position
+        val progress = if (!directions.guiding) null else realOrigin?.second
         val fallbackAhead =
             when {
                 route == null -> listOfNotNull(position, directions.place)

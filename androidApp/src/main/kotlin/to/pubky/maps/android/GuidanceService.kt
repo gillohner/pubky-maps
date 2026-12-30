@@ -496,7 +496,12 @@ class GuidanceService : Service() {
                     if (directions.mode == TravelMode.Transit) {
                         runtime.directions.tickTransit()
                     } else {
-                        runtime.directions.tickGuidance()
+                        val available = locationMonitor?.isLocationAvailable() ?: hasAnyLocationPermission(applicationContext)
+                        if (available) {
+                            runtime.directions.tickGuidance()
+                        } else {
+                            runtime.directions.stopEstimation()
+                        }
                     }
                     val current = runtime.directions.directions.value ?: continue
                     if (!current.guiding || current.hasArrived) continue
@@ -547,7 +552,19 @@ class GuidanceService : Service() {
     ) {
         if (locationMonitor != null) return
         val monitor =
-            GuidanceLocationMonitor(applicationContext) { pt, accuracy, measuredAt ->
+            GuidanceLocationMonitor(
+                context = applicationContext,
+                onAvailabilityChanged = { available ->
+                    if (!available) {
+                        runtime.directions.stopEstimation()
+                        val current = runtime.directions.directions.value
+                        if (current != null && current.guiding && !current.hasArrived) {
+                            val settings = runtime.settings.settings.value ?: AppSettings()
+                            updateNotificationIfChanged(contentFor(current, runtime, settings))
+                        }
+                    }
+                },
+            ) { pt, accuracy, measuredAt ->
                 runtime.directions.guide(pt, accuracy, measuredAt)
             }
         val registered = monitor.start()
@@ -776,6 +793,7 @@ internal class GuidanceLocationMonitor(
             @SuppressLint("MissingPermission")
             manager.requestLocationUpdates(provider, minTimeMs, minDistanceM, listener, Looper.getMainLooper())
         },
+    private val onAvailabilityChanged: (Boolean) -> Unit = {},
     private val onFix: (GeoPoint, Double?, Instant) -> Unit,
 ) {
     private val locationManager = context.getSystemService(LocationManager::class.java)
@@ -852,6 +870,25 @@ internal class GuidanceLocationMonitor(
         lastGpsFixElapsedMs = 0L
     }
 
+    fun isLocationAvailable(): Boolean {
+        val manager = locationManager ?: return false
+        val hasFine = hasFineLocationPermission(context)
+        val hasCoarse = hasCoarseLocationPermission(context)
+        if (!hasFine && !hasCoarse) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            !runCatching { manager.isLocationEnabled }.getOrDefault(false)
+        ) {
+            return false
+        }
+        val providers =
+            if (hasFine) {
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            } else {
+                listOf(LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER)
+            }
+        return providers.any { isProviderEnabled(manager, it) }
+    }
+
     private fun locationListener(onLocation: (Location) -> Unit): LocationListener =
         object : LocationListener {
             override fun onLocationChanged(location: Location) = onLocation(location)
@@ -864,9 +901,13 @@ internal class GuidanceLocationMonitor(
             ) = Unit
 
             // Abstract on Android 8-9 (API 26-28); keep explicit overrides alongside minSdk 26.
-            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderEnabled(provider: String) {
+                onAvailabilityChanged(isLocationAvailable())
+            }
 
-            override fun onProviderDisabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) {
+                onAvailabilityChanged(isLocationAvailable())
+            }
         }
 
     private fun isProviderEnabled(

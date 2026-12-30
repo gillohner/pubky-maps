@@ -1636,4 +1636,136 @@ class GuidanceServiceTest {
                 controller.destroy()
             }
         }
+
+    @Suppress("DEPRECATION") // Robolectric ShadowLocationManager exposes registered listeners via a deprecated property.
+    @Test
+    fun locationSwitchedOffOrPermissionRevokedInTunnelStopsEstimationAndRestoresRealPosition() =
+        runTest {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val lm = context.getSystemService(LocationManager::class.java)
+            val shadowLm = shadowOf(lm)
+            shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            val tunnelPoints = List(21) { i -> GeoPoint(47.0 + i * 0.0009, 8.5) }
+            val endPoint = tunnelPoints.last()
+            val tunnelRoute =
+                Route(
+                    seconds = 100.0,
+                    meters = 2000.0,
+                    points = tunnelPoints,
+                    steps =
+                        listOf(
+                            RouteStep("Drive north.", Turn.Depart, 2000.0, tunnelPoints.first(), shapeIndex = 0, seconds = 100.0),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, endPoint, shapeIndex = 20, seconds = 0.0),
+                        ),
+                )
+            val traceJson =
+                """{"units":"kilometers","edges":[{"tunnel":true,"toll":false,"length":2.0,"speed":72.0,"begin_shape_index":0,"end_shape_index":20}]}"""
+            val routing =
+                object : Routing, to.pubky.maps.routing.TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(tunnelRoute, "https://v.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJson
+                }
+
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = dispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = dispatcher, timeSource = testScheduler.timeSource)
+            directions.start("osm:node/1", endPoint, tunnelPoints.first(), mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(tunnelPoints.first(), 5.0, placeName = "Gotthard")
+            advanceTimeBy(10_000)
+            val lastRealPos = tunnelPoints[2]
+            directions.guide(lastRealPos, 5.0)
+            runCurrent()
+
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(AppSettings(voiceGuidance = true)),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
+            GuidanceService.testRuntime = runtime
+
+            val controller =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            controller.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+                repeat(10) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                val estimated = directions.directions.value!!
+                assertTrue("Expected tunnel estimation before location loss", estimated.tunnelEstimated)
+                assertTrue(estimated.positionEstimated)
+                assertTrue((estimated.progress?.along ?: 0.0) > 300.0)
+
+                // User turns off Location while driving in tunnel.
+                shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, false)
+                shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, false)
+                shadowLm.setProviderEnabled(LocationManager.FUSED_PROVIDER, false)
+                for (listener in shadowLm.locationUpdateListeners) {
+                    listener.onProviderDisabled(LocationManager.GPS_PROVIDER)
+                }
+                runCurrent()
+
+                val stopped = directions.directions.value!!
+                assertFalse("Estimation must stop when location is turned off", stopped.positionEstimated)
+                assertFalse(stopped.tunnelEstimated)
+                assertEquals(lastRealPos, stopped.position)
+
+                // Further ticker cycles with location off must not resume advancing.
+                repeat(5) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                assertFalse(directions.directions.value!!.positionEstimated)
+                assertEquals(lastRealPos, directions.directions.value!!.position)
+
+                // Re-enable provider, receive a real fix, re-enter estimation, then revoke location permission.
+                shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+                for (listener in shadowLm.locationUpdateListeners) {
+                    listener.onProviderEnabled(LocationManager.GPS_PROVIDER)
+                }
+                advanceTimeBy(5_000)
+                val secondRealPos = tunnelPoints[4]
+                directions.guide(secondRealPos, 5.0)
+                runCurrent()
+                repeat(5) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                assertTrue(directions.directions.value!!.tunnelEstimated)
+
+                shadowOf(context).denyPermissions(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                )
+                repeat(3) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                val afterRevoke = directions.directions.value!!
+                assertFalse("Estimation must stop when location permission is revoked", afterRevoke.positionEstimated)
+                assertFalse(afterRevoke.tunnelEstimated)
+                assertEquals(secondRealPos, afterRevoke.position)
+            } finally {
+                controller.destroy()
+            }
+        }
 }

@@ -578,6 +578,7 @@ data class ValhallaTraceEdge(
 /** Decoded edges from one Valhalla `/trace_attributes` response, with shape indices relative to its slice. */
 data class ValhallaTraceAttributes(
     val edges: List<ValhallaTraceEdge>,
+    val shapePointCount: Int? = null,
 )
 
 /**
@@ -608,6 +609,9 @@ fun valhallaTraceAttributesBody(
                 add("edge.speed")
                 add("edge.begin_shape_index")
                 add("edge.end_shape_index")
+                if (mode == TravelMode.Walk) {
+                    add("shape")
+                }
             }
         }
     }.toString()
@@ -637,7 +641,8 @@ fun parseValhallaTraceAttributes(json: String): ValhallaTraceAttributes {
                 speedKmh = speedKmh,
             )
         }
-    return ValhallaTraceAttributes(edges)
+    val shapePointCount = response.shape?.let { decodePolyline6(it).size }
+    return ValhallaTraceAttributes(edges, shapePointCount)
 }
 
 private val ValhallaJson = Json { ignoreUnknownKeys = true }
@@ -645,6 +650,7 @@ private val ValhallaJson = Json { ignoreUnknownKeys = true }
 @Serializable
 private data class ValhallaTraceResponse(
     val units: String? = null,
+    val shape: String? = null,
     val admins: List<ValhallaTraceAdmin> = emptyList(),
     val edges: List<ValhallaTraceEdgeDto>? = null,
 )

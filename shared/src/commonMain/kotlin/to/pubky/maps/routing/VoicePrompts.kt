@@ -19,6 +19,7 @@ import to.pubky.maps.config.spokenDistanceIn
 class VoicePrompts {
     private var route: Route? = null
     private val said = HashSet<Pair<Int, Prompt>>()
+    private val estimatedSaid = HashSet<Pair<Int, Prompt>>()
     private var lastNext: Int? = null
     private var started = false
     private var off = false
@@ -59,8 +60,28 @@ class VoicePrompts {
         }
         // Back on it only well inside the line's limit: a position wobbling around it is not said again and again.
         if (progress.offBy <= BACK_ON_ROUTE_METERS) off = false
+        if (!directions.positionEstimated && estimatedSaid.isNotEmpty()) {
+            val curN = progress.nextStep ?: steps.size
+            val curDist = progress.toNextStep
+            val (curWarnAt, curSayAt) =
+                steps.getOrNull(curN)?.let { promptDistances(directions.mode, steps.getOrNull(curN - 1)) } ?: (0.0 to 0.0)
+            val it = estimatedSaid.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                val (k, kind) = entry
+                val isAheadAgain =
+                    when {
+                        k > curN -> true
+                        k < curN -> false
+                        kind == Prompt.Warning -> curDist > curWarnAt
+                        else -> curDist > curSayAt
+                    }
+                if (isAheadAgain) said.remove(entry)
+                it.remove()
+            }
+        }
         if (progress.arrived) {
-            if (arrived) return null
+            if (directions.positionEstimated || arrived) return null
             arrived = true
             val arrive = steps.lastOrNull()?.takeIf { it.turn == Turn.Arrive }
             val saidBefore = (steps.size - 1 to Prompt.Before) in said
@@ -79,10 +100,16 @@ class VoicePrompts {
             val depart = steps.getOrNull(n - 1)?.takeIf { it.turn == Turn.Depart }
             if (distance > sayAt && depart != null) return depart.spoken?.before ?: depart.instruction
         }
+        val suppressArriveWhileEstimated = directions.positionEstimated && (step.turn == Turn.Arrive || intermediateStop != null)
         if (distance <= sayAt) {
+            if (suppressArriveWhileEstimated) return null
             if ((n to Prompt.Before) in said) return null
-            said += n to Prompt.Before
-            said += n to Prompt.Warning
+            if (said.add(n to Prompt.Before) && directions.positionEstimated) {
+                estimatedSaid += n to Prompt.Before
+            }
+            if (said.add(n to Prompt.Warning) && directions.positionEstimated) {
+                estimatedSaid += n to Prompt.Warning
+            }
             return intermediateStop?.let { stop ->
                 if (distance < ARRIVED_METERS) "You have arrived at ${stop.name}." else "Arrive at ${stop.name}."
             }
@@ -93,7 +120,10 @@ class VoicePrompts {
         if (passed != null && distance > warnAt) return steps[n - 1].spoken?.after
         // Not just before the step's own sentence, which would follow it at once.
         if (distance <= warnAt && distance > sayAt * WARNING_ROOM && (n to Prompt.Warning) !in said) {
-            said += n to Prompt.Warning
+            if (suppressArriveWhileEstimated) return null
+            if (said.add(n to Prompt.Warning) && directions.positionEstimated) {
+                estimatedSaid += n to Prompt.Warning
+            }
             val alert = intermediateStop?.let { "Arrive at ${it.name}." } ?: step.spoken?.alert ?: step.instruction
             return "In ${spokenDistance(distance, unit)}, ${alert.replaceFirstChar { it.lowercase() }}"
         }
@@ -161,6 +191,7 @@ class VoicePrompts {
     private fun reset(route: Route?) {
         this.route = route
         said.clear()
+        estimatedSaid.clear()
         lastNext = null
         started = false
         off = false

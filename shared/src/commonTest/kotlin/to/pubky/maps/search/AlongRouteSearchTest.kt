@@ -2904,4 +2904,97 @@ class AlongRouteSearchTest {
                     .map { it.result.place.title },
             )
         }
+
+    @Test
+    fun runSearchAndToggleNearEveningUseRealPositionAndProgressWhileEstimating() =
+        runTest {
+            val longPoints = List(21) { i -> GeoPoint(47.0 + i * 0.09, 8.5) } // ~200 km north (~10 km/step)
+            val longRoute = Route(points = longPoints, seconds = 18_000.0, meters = 200_000.0)
+            val realPos = longPoints[1] // ~10 km along
+            val estPos = longPoints[18] // ~180 km along (overshot estimate; only 20 km left -> no evening window!)
+            val realProgress = routeProgress(longRoute, realPos)
+            val estProgress = routeProgress(longRoute, estPos)
+            val estimatedDirections =
+                directions.copy(
+                    place = longPoints.last(),
+                    position = estPos,
+                    realPosition = realPos,
+                    realProgress = realProgress,
+                    positionEstimated = true,
+                    status = RouteStatus.Found(longRoute, "https://valhalla.test"),
+                    progress = estProgress,
+                )
+
+            val askedCorridors = mutableListOf<List<CorridorBand>>()
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        askedCorridors += bands
+                        return SourceAnswer.Answered(
+                            listOf(
+                                OfflinePlace(
+                                    name = "Stellplatz Real",
+                                    osm = OsmId(OsmType.Node, 777L),
+                                    key = "tourism",
+                                    value = "caravan_site",
+                                    category = null,
+                                    point = GeoPoint(realPos.lat + 0.02, realPos.lon),
+                                ),
+                            ),
+                            "overpass",
+                        )
+                    }
+                }
+            val nowAt1700 = LocalDateTime(2026, 12, 30, 17, 0).toInstant(TimeZone.of("Europe/Zurich"))
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            clock = { PlaceClock(nowAt1700, TimeZone.of("Europe/Zurich")) },
+                            ensureTimeZonesLoaded = {},
+                        ),
+                    detourSeconds = { pts -> pts.map { 60.0 } },
+                    scope = this,
+                    detourSecondsFrom = { pts, _ -> pts.map { 60.0 } },
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, estimatedDirections)
+            advanceUntilIdle()
+
+            // Corridor must start near realPos (lat ~47.09), not estPos (lat ~48.62).
+            val firstBandStart =
+                askedCorridors
+                    .first()
+                    .first()
+                    .points
+                    .first()
+            assertEquals(realPos.lat, firstBandStart.lat, 0.05)
+
+            // Evening window at 20:00 (3 h ahead) exists from realProgress (~4h45m left), whereas estProgress only has ~30 min left!
+            assertNotNull(controller.state.value.eveningWindow, "Evening window must use real progress, not estimated progress")
+            controller.toggleNearEvening(estimatedDirections)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.nearEvening)
+        }
 }

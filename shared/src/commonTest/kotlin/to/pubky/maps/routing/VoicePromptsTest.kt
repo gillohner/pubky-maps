@@ -406,4 +406,43 @@ class VoicePromptsTest {
         assertEquals("Drive north. Then, in 40 meters, Turn right onto Museumstrasse.", prompts.next(withNotice))
         assertNull(prompts.next(withNotice.copy(progress = withNotice.progress?.copy(toNextStep = 590.0))))
     }
+
+    @Test
+    fun estimatedTurnSpokenEarlyRepeatsOnceAtRealPositionAndArrivalDoesNotSpeakUntilRealFix() {
+        val prompts = VoicePrompts()
+        // Real fix starts the route before step 4 (at 700 m -> not yet within warnAt 500 m).
+        assertEquals("Turn right onto Museumstrasse. Then Bear right onto Bahnhofquai.", prompts.next(guiding(1, 35.0)))
+
+        // Estimate advances through step 4 (warning + before), then a real fix arrives back at 700 m before step 4.
+        assertEquals(
+            "In 400 meters, turn left onto Rudolf-Brun-Brücke.",
+            prompts.next(guiding(4, 400.0).copy(positionEstimated = true)),
+        )
+        assertEquals(
+            "Turn left onto Rudolf-Brun-Brücke.",
+            prompts.next(guiding(4, 100.0).copy(positionEstimated = true)),
+        )
+
+        // Real fix is behind the estimate at 700 m: nothing yet, then warning + before each repeat once.
+        assertNull(prompts.next(guiding(4, 700.0).copy(positionEstimated = false)))
+        assertEquals(
+            "In 400 meters, turn left onto Rudolf-Brun-Brücke.",
+            prompts.next(guiding(4, 400.0).copy(positionEstimated = false)),
+        )
+        assertNull(prompts.next(guiding(4, 300.0).copy(positionEstimated = false)))
+        assertEquals(
+            "Turn left onto Rudolf-Brun-Brücke.",
+            prompts.next(guiding(4, 100.0).copy(positionEstimated = false)),
+        )
+        assertNull(prompts.next(guiding(4, 90.0).copy(positionEstimated = false)))
+
+        // Estimate reaches 100 m before destination (Turn.Arrive): must NOT speak while estimated, speaks once on real fix.
+        assertNull(prompts.next(guiding(8, 100.0).copy(positionEstimated = true)))
+        assertNull(prompts.next(guiding(8, 20.0, arrived = true).copy(positionEstimated = true)))
+        assertEquals(
+            "Your destination is on the right.",
+            prompts.next(guiding(8, 100.0).copy(positionEstimated = false)),
+        )
+        assertNull(prompts.next(guiding(8, 20.0, arrived = true).copy(positionEstimated = false)))
+    }
 }

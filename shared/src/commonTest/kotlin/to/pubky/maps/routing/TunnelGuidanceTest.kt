@@ -74,6 +74,7 @@ class TunnelGuidanceTest {
             this,
             work = StandardTestDispatcher(testScheduler),
             timeSource = testScheduler.timeSource,
+            camerasOnRoute = { _, _ -> null },
         )
 
     private fun TestScope.tickSeconds(
@@ -899,5 +900,377 @@ class TunnelGuidanceTest {
             c.guide(GeoPoint(47.016, 8.502), accuracyMeters = 8.0)
             advanceUntilIdle()
             assertEquals(initialRequests + 1, rerouteCalls)
+        }
+
+    @Test
+    fun jamBeforeStopInsideTunnelDoesNotCommitStopOrSpeakArrivalUntilRealFixArrives() =
+        runTest {
+            val points = List(21) { i -> GeoPoint(47.0 + i * 0.0009, 8.5) }
+            val along = cumulativeMeters(points)
+            val stopPt = points[8]
+            val route =
+                Route(
+                    points = points,
+                    seconds = 100.0,
+                    meters = along.last(),
+                    steps =
+                        listOf(
+                            RouteStep("Drive north.", Turn.Depart, along[8], points.first(), shapeIndex = 0, seconds = 40.0),
+                            RouteStep("Arrive at Stop 1.", Turn.Arrive, 0.0, stopPt, shapeIndex = 8, seconds = 0.0),
+                            RouteStep("Continue north.", Turn.Depart, along.last() - along[8], stopPt, shapeIndex = 8, seconds = 60.0),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, points.last(), shapeIndex = 20, seconds = 0.0),
+                        ),
+                    legs =
+                        listOf(
+                            RouteLeg(seconds = 40.0, meters = along[8], stepRange = 0 until 2, endPointIndex = 8),
+                            RouteLeg(seconds = 60.0, meters = along.last() - along[8], stepRange = 2 until 4, endPointIndex = 20),
+                        ),
+                )
+            val traceJson =
+                traceJsonForEdges(
+                    listOf(
+                        ValhallaTraceEdge(
+                            toll = false,
+                            lengthKm = 2.0,
+                            beginShapeIndex = 0,
+                            endShapeIndex = 20,
+                            countryCode = "CH",
+                            tunnel = true,
+                            speedKmh = 72.0,
+                        ),
+                    ),
+                )
+            val routing =
+                object : Routing, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(route, "https://v.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJson
+                }
+            val stop = RouteStop("osm:node/10", stopPt, "Rest Area")
+            val c = controller(routing)
+            c.start("osm:node/1", points.last(), points.first(), stops = listOf(stop))
+            advanceUntilIdle()
+
+            c.startGuidance(points.first(), accuracyMeters = 5.0)
+            advanceTimeBy(15.seconds)
+            c.guide(pointAtAlong(route, 300.0), accuracyMeters = 5.0) // 20 m/s, stop is at ~800 m
+
+            val prompts = VoicePrompts()
+            val cues = GuidanceCues()
+            val spoken = mutableListOf<String>()
+            val vibrated = mutableListOf<GuidanceCue>()
+            prompts.next(c.directions.value!!)?.let(spoken::add)
+            cues.next(c.directions.value!!)?.let(vibrated::add)
+
+            // Driver hits a jam at 350 m while GPS drops; estimate overshoots past the 800 m stop to ~900 m.
+            repeat(30) {
+                advanceTimeBy(1.seconds)
+                c.tickGuidance()
+                val d = c.directions.value!!
+                prompts.next(d)?.let(spoken::add)
+                cues.next(d)?.let(vibrated::add)
+            }
+            val estimated = c.directions.value!!
+            assertTrue(estimated.tunnelEstimated)
+            assertTrue(estimated.progress!!.along > along[8])
+            assertEquals(0, estimated.reachedStops)
+            assertFalse(spoken.any { it.contains("arrived", ignoreCase = true) || it.contains("Arrive at Rest Area") })
+            assertFalse(GuidanceCue.Arrival in vibrated)
+
+            // Real fix arrives in the jam at 350 m (still before the 800 m stop).
+            c.guide(pointAtAlong(route, 350.0), accuracyMeters = 5.0)
+            val realBeforeStop = c.directions.value!!
+            assertFalse(realBeforeStop.positionEstimated)
+            assertEquals(0, realBeforeStop.reachedStops)
+            assertEquals(1, realBeforeStop.stopsAhead.size)
+
+            // Later real fix reaches the stop: now it commits, speaks, and vibrates once.
+            advanceTimeBy(25.seconds)
+            c.guide(stopPt, accuracyMeters = 5.0)
+            val atStop = c.directions.value!!
+            assertEquals(1, atStop.reachedStops)
+            assertEquals("You have arrived at Rest Area.", prompts.next(atStop))
+            assertEquals(GuidanceCue.Arrival, cues.next(atStop))
+        }
+
+    @Test
+    fun addingStopWhileEstimatingRequestsFromRealPositionAndContinuesEstimatingAfterwards() =
+        runTest {
+            val route = straightNorthRoute(numPoints = 41) // ~4000 m tunnel
+            val traceJson =
+                traceJsonForEdges(
+                    listOf(
+                        ValhallaTraceEdge(
+                            toll = false,
+                            lengthKm = 4.0,
+                            beginShapeIndex = 0,
+                            endShapeIndex = 40,
+                            countryCode = "CH",
+                            tunnel = true,
+                            speedKmh = 72.0,
+                        ),
+                    ),
+                )
+            val askedStarts = mutableListOf<GeoPoint>()
+            val detourOrigins = mutableListOf<GeoPoint>()
+            val routing =
+                object : Routing, WaypointRouting, MatrixRouting, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer {
+                        points.firstOrNull()?.let(askedStarts::add)
+                        return RouteAnswer.Found(route, "https://v.test")
+                    }
+
+                    override suspend fun routeWaypoints(
+                        waypoints: List<RouteWaypoint>,
+                        mode: TravelMode,
+                        vehicle: to.pubky.maps.config.VehicleProfile,
+                    ): RouteAnswer {
+                        waypoints.firstOrNull()?.point?.let(askedStarts::add)
+                        return RouteAnswer.Found(route, "https://v.test")
+                    }
+
+                    override suspend fun detourSeconds(
+                        origin: GeoPoint,
+                        nextTarget: GeoPoint,
+                        candidates: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): List<Double?> {
+                        detourOrigins += origin
+                        return candidates.map { 60.0 }
+                    }
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJson
+                }
+            val c = controller(routing)
+            c.start("osm:node/1", route.points.last(), route.points.first())
+            advanceUntilIdle()
+
+            c.startGuidance(route.points.first(), accuracyMeters = 5.0)
+            advanceTimeBy(10.seconds)
+            val lastRealPos = pointAtAlong(route, 200.0)
+            c.guide(lastRealPos, accuracyMeters = 5.0)
+            tickSeconds(c, 10)
+            val est = c.directions.value!!
+            assertTrue(est.tunnelEstimated)
+            assertTrue(est.progress!!.along > 350.0)
+
+            // Detour calculation while estimating must originate from the last real fix, not the estimate.
+            val candidate = GeoPoint(47.010, 8.501)
+            c.detourSeconds(listOf(candidate))
+            assertEquals(listOf(lastRealPos), detourOrigins)
+
+            // Adding a stop while estimating must request the new route from realPosition and continue estimating.
+            askedStarts.clear()
+            c.addNextStop(RouteStop("osm:node/99", candidate, "Fuel Stop"))
+            advanceUntilIdle()
+            assertEquals(listOf(lastRealPos), askedStarts)
+
+            tickSeconds(c, 2)
+            val afterStop = c.directions.value!!
+            assertTrue(afterStop.tunnelEstimated, "Estimation must continue in tunnel after stop reroute")
+            assertTrue(afterStop.progress!!.along > 400.0)
+        }
+
+    @Test
+    fun wrongExitWith50mAccuracyReroutesAfter20sRecoveryWindowWithin25s() =
+        runTest {
+            val route = straightNorthRoute(numPoints = 31)
+            val traceJson =
+                traceJsonForEdges(
+                    listOf(
+                        ValhallaTraceEdge(
+                            toll = false,
+                            lengthKm = 1.5,
+                            beginShapeIndex = 0,
+                            endShapeIndex = 15,
+                            countryCode = "CH",
+                            tunnel = true,
+                            speedKmh = 72.0,
+                        ),
+                        ValhallaTraceEdge(
+                            toll = false,
+                            lengthKm = 1.5,
+                            beginShapeIndex = 15,
+                            endShapeIndex = 30,
+                            countryCode = "CH",
+                            tunnel = false,
+                            speedKmh = 72.0,
+                        ),
+                    ),
+                )
+            var rerouteCalls = 0
+            val routing =
+                object : Routing, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer {
+                        rerouteCalls += 1
+                        return RouteAnswer.Found(route, "https://v.test")
+                    }
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJson
+                }
+            val c = controller(routing)
+            c.start("osm:node/1", route.points.last(), route.points.first())
+            advanceUntilIdle()
+            val initialRequests = rerouteCalls
+
+            c.startGuidance(route.points.first(), accuracyMeters = 5.0)
+            advanceTimeBy(10.seconds)
+            c.guide(pointAtAlong(route, 200.0), accuracyMeters = 5.0)
+            tickSeconds(c, 4)
+            assertTrue(c.directions.value!!.tunnelEstimated)
+
+            // Exit onto a wrong ramp with 50 m accuracy fixes (> 35 m post-tunnel threshold, > 50 m off route).
+            // During the 20 s recovery window, poor off-route fixes do not reroute; after 20 s, normal rules hold (~22-25 s).
+            repeat(19) { i ->
+                advanceTimeBy(1.seconds)
+                c.guide(GeoPoint(47.015 + i * 0.0001, 8.503), accuracyMeters = 50.0)
+                advanceUntilIdle()
+            }
+            assertEquals(initialRequests, rerouteCalls)
+
+            // Past 20 s, three 50 m off-route fixes trigger a normal reroute (at t=22 s, well within 25 s).
+            repeat(4) { i ->
+                advanceTimeBy(1.seconds)
+                c.guide(GeoPoint(47.017 + i * 0.0001, 8.503), accuracyMeters = 50.0)
+                advanceUntilIdle()
+            }
+            assertEquals(initialRequests + 1, rerouteCalls)
+        }
+
+    @Test
+    fun cachedOlderPositionDuringTunnelEstimationChangesNothing() =
+        runTest {
+            val route = straightNorthRoute(numPoints = 31)
+            val traceJson =
+                traceJsonForEdges(
+                    listOf(
+                        ValhallaTraceEdge(
+                            toll = false,
+                            lengthKm = 3.0,
+                            beginShapeIndex = 0,
+                            endShapeIndex = 30,
+                            countryCode = "CH",
+                            tunnel = true,
+                            speedKmh = 72.0,
+                        ),
+                    ),
+                )
+            val routing =
+                object : Routing, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(route, "https://v.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJson
+                }
+            val c = controller(routing)
+            c.start("osm:node/1", route.points.last(), route.points.first())
+            advanceUntilIdle()
+
+            val t0 = Instant.parse("2026-12-30T10:00:00Z")
+            c.startGuidance(route.points.first(), accuracyMeters = 5.0, measuredAt = t0)
+            advanceTimeBy(10.seconds)
+            val p200 = pointAtAlong(route, 200.0)
+            c.guide(p200, accuracyMeters = 5.0, measuredAt = t0 + 10.seconds)
+            tickSeconds(c, 5)
+            val est = c.directions.value!!
+            assertTrue(est.tunnelEstimated)
+            val alongBeforeCached = est.progress!!.along
+
+            // A fallback provider delivers a cached fix from before/at the last accepted fix.
+            c.guide(pointAtAlong(route, 100.0), accuracyMeters = 8.0, measuredAt = t0 + 5.seconds)
+            c.guide(pointAtAlong(route, 150.0), accuracyMeters = 8.0, measuredAt = t0 + 10.seconds)
+            val afterCached = c.directions.value!!
+            assertTrue(afterCached.tunnelEstimated)
+            assertTrue(afterCached.positionEstimated)
+            assertEquals(p200, afterCached.realPosition)
+            assertEquals(alongBeforeCached, afterCached.progress!!.along, 0.01)
+        }
+
+    @Test
+    fun tunnelEndingPastMaxNonArrivedAlongTransitionsToWaitingAtTunnelEnd() =
+        runTest {
+            // 1,000 m route where tunnel runs all the way to the destination (past maxNonArrivedAlong).
+            val route = straightNorthRoute(numPoints = 11)
+            val along = cumulativeMeters(route.points)
+            val estimator = TunnelGuidanceEstimator()
+            val tunnels =
+                RouteTunnels(
+                    tunnels = listOf(RouteTunnel(0.0, along.last())),
+                    speedSpans = listOf(RouteSpeedSpan(0.0, along.last(), 20.0)),
+                )
+            val fakeTime = testScheduler.timeSource
+            estimator.onRealFix(route, route.points.first(), 5.0, null, fakeTime.markNow())
+            advanceTimeBy(10.seconds)
+            estimator.onRealFix(route, pointAtAlong(route, 200.0), 5.0, null, fakeTime.markNow())
+
+            var lastTick: TunnelEstimateTick? = null
+            repeat(50) {
+                advanceTimeBy(1.seconds)
+                lastTick = estimator.tick(route, tunnels)
+            }
+            val settled = lastTick!!
+            assertFalse(settled.tunnelEstimated, "Stopping at maxNonArrivedAlong must not stay tunnelEstimated forever")
+            assertTrue(settled.waitingAtTunnelEnd, "Stopping at maxNonArrivedAlong must mark waitingAtTunnelEnd")
+        }
+
+    @Test
+    fun backwardJumpClearsCarriedSpeedAndResetClearsStaleRecovery() =
+        runTest {
+            val route = straightNorthRoute(numPoints = 31)
+            val tunnels =
+                RouteTunnels(
+                    tunnels = emptyList(),
+                    speedSpans = listOf(RouteSpeedSpan(0.0, route.meters, 20.0)),
+                )
+            val fakeTime = testScheduler.timeSource
+            val estimator = TunnelGuidanceEstimator()
+            estimator.onRealFix(route, route.points.first(), 5.0, null, fakeTime.markNow())
+            advanceTimeBy(10.seconds)
+            estimator.onRealFix(route, pointAtAlong(route, 200.0), 5.0, null, fakeTime.markNow()) // carriedSpeed = 20 m/s
+            advanceTimeBy(5.seconds)
+            // Driver braked/stopped and gets a > 5 m backward GPS bounce right before losing signal outside tunnels.
+            estimator.onRealFix(route, pointAtAlong(route, 190.0), 5.0, null, fakeTime.markNow())
+            advanceTimeBy(3.seconds)
+            assertNull(estimator.tick(route, tunnels))
+
+            // Post-tunnel recovery on route 1 must not survive reset(keepCarriedSpeed = true) onto route 2.
+            val tunnelOnly = RouteTunnels(tunnels = listOf(RouteTunnel(0.0, 500.0)))
+            estimator.onRealFix(route, pointAtAlong(route, 250.0), 5.0, null, fakeTime.markNow())
+            advanceTimeBy(3.seconds)
+            estimator.tick(route, tunnelOnly)
+            // Exit tunnel -> creates PostTunnelRecovery.
+            estimator.onRealFix(route, pointAtAlong(route, 600.0), 5.0, null, fakeTime.markNow())
+
+            val route2 = straightNorthRoute(numPoints = 31)
+            estimator.reset(keepCarriedSpeed = true)
+            estimator.reanchorOnRoute(route2, routeProgress(route2, route2.points.first()))
+            val offDecision =
+                estimator.onRealFix(route2, GeoPoint(47.01, 8.505), accuracyMeters = 50.0, measuredAt = null, nowMark = fakeTime.markNow())
+            assertIs<TunnelFixDecision.AcceptOffRoute>(offDecision)
+            assertTrue(offDecision.countForReroute)
+            assertEquals(REROUTE_AFTER_FIXES, offDecision.requiredFixes)
         }
 }
