@@ -9,6 +9,7 @@ import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.Gpx
+import to.pubky.maps.tracks.GpxCopyright
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.Waypoint
@@ -175,11 +176,16 @@ class SavedRoutesTest {
                         waypoints = listOf(Waypoint("View", bern)),
                         climb = Climb(up = 420.0, down = 15.0),
                         duration = 1.hours + 20.minutes,
+                        copyright = GpxCopyright(author = "Trail Club", license = "https://creativecommons.org/licenses/by/4.0/"),
                     ),
                 title = "Hike",
                 openedAt = 10L,
             )
         val gpx = fallbackGpxForTrack(open)
+        // The file's credit stays when the route is kept from what was read of it.
+        assertEquals(open.track.copyright, Gpx.read(gpx)?.copyright)
+        val waypointsOnly = open.copy(track = open.track.copy(lines = emptyList()))
+        assertEquals(open.track.copyright, Gpx.read(fallbackGpxForTrack(waypointsOnly))?.copyright)
         val saved = savedRouteFromTrack("id1", open, gpx, 999L)
         assertEquals(SavedRouteKind.Track, saved.kind)
         assertEquals(4800.0, saved.seconds)

@@ -995,6 +995,89 @@ class GpxTest {
     }
 
     @Test
+    fun readsTheFilesOwnCopyrightFromItsMetadataOnly() {
+        fun gpx(metadata: String) =
+            """<gpx version="1.1"><metadata>$metadata</metadata><trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/>
+            </trkseg></trk></gpx>"""
+
+        // Author, year and licence as GPX 1.1 sets them; entities and spaces read as text.
+        assertEquals(
+            GpxCopyright(author = "Komoot & friends", license = "https://creativecommons.org/licenses/by/4.0/", year = "2026"),
+            Gpx
+                .read(
+                    gpx(
+                        """<copyright author=" Komoot &amp; friends "><year> 2026 </year>
+                    <license>https://creativecommons.org/licenses/by/4.0/</license></copyright>""",
+                    ),
+                )?.copyright,
+        )
+        // Licence and year are optional; only the first copyright counts.
+        assertEquals(
+            GpxCopyright(author = "OpenStreetMap contributors", license = null),
+            Gpx
+                .read(
+                    gpx("""<copyright author="OpenStreetMap contributors"/><copyright author="Other"><license>x</license></copyright>"""),
+                )?.copyright,
+        )
+        // A part nested deeper than right in the copyright is not its own.
+        assertEquals(
+            GpxCopyright(author = "A", license = "odbl"),
+            Gpx
+                .read(
+                    gpx(
+                        """<copyright author="A"><extensions><license>other</license><year>1999</year></extensions><license>odbl</license></copyright>""",
+                    ),
+                )?.copyright,
+        )
+        // One without an author names nobody: the next that names one counts.
+        assertEquals(
+            GpxCopyright(author = "B", license = null),
+            Gpx.read(gpx("""<copyright><license>x</license></copyright><copyright author="B"/>"""))?.copyright,
+        )
+        // No author names nobody; a copyright outside the metadata is another thing's.
+        assertNull(Gpx.read(gpx("""<copyright><license>odbl</license></copyright>"""))?.copyright)
+        assertNull(Gpx.read(gpx("""<extensions><copyright author="X"/></extensions>"""))?.copyright)
+        assertNull(
+            Gpx
+                .read(
+                    """<gpx version="1.1"><trk><extensions><copyright author="X"/></extensions><trkseg>
+                  <trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk></gpx>""",
+                )?.copyright,
+        )
+        assertNull(Gpx.read(recorded)?.copyright)
+    }
+
+    @Test
+    fun cutShareKeepsTheFilesOwnCopyrightUnlessOneIsGiven() {
+        val credited =
+            """
+            <gpx version="1.1">
+              <metadata>
+                <name>Hike</name>
+                <copyright author="Trail Club"><year>2025</year><license>https://creativecommons.org/licenses/by/4.0/</license></copyright>
+              </metadata>
+              <trk><trkseg>
+                <trkpt lat="47.3700" lon="8.5400"/><trkpt lat="47.3745" lon="8.5400"/><trkpt lat="47.3790" lon="8.5400"/>
+              </trkseg></trk>
+            </gpx>
+            """.trimIndent()
+        val cut = assertNotNull(trimGpxForShare(credited, "Hike", trimEnds = true))
+        assertEquals(
+            GpxCopyright(author = "Trail Club", license = "https://creativecommons.org/licenses/by/4.0/", year = "2025"),
+            Gpx.read(cut)?.copyright,
+        )
+        assertTrue(
+            "<copyright author=\"Trail Club\">\n      <year>2025</year>\n" +
+                "      <license>https://creativecommons.org/licenses/by/4.0/</license>\n    </copyright>" in cut,
+        )
+        // A credit handed in wins over the file's.
+        val given = assertNotNull(trimGpxForShare(credited, "Hike", trimEnds = true, copyright = GpxWriter.OpenStreetMap))
+        assertEquals(GpxWriter.OpenStreetMap, Gpx.read(given)?.copyright)
+        assertEquals(1, Regex("<copyright").findAll(given).count())
+    }
+
+    @Test
     fun uncutShareWritesTitleOnlyWhenGpxHasNoNameAndPreservesEverythingElse() {
         val withMetaName =
             """

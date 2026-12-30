@@ -79,7 +79,7 @@ Sections appear in this order:
    **Not sent yet**, or **On this phone**); tapping opens the route on the map. **All routes** (or
    **See all `N` routes** past 3) opens **Routes** to open, rename, share as GPX (asking first,
    checking **Cut first and last 200 m** by default for every route with a trimmable line, and
-   keeping OpenStreetMap's copyright on planned routes while omitting it on cut tracks) or
+   keeping OpenStreetMap's copyright on planned routes, and on a track the copyright its own file has) or
    delete with **Undo**. When **Typed posts
    (experimental)** is switched on and your sign-in grants `/priv/maps/v1/posts/`, newly saved
    planned routes and tracks with a line save privately on your homeserver through the outbox and

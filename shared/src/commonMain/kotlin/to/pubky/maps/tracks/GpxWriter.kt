@@ -108,8 +108,10 @@ object GpxWriter {
         name?.let { append("    <name>").append(escaped(it)).append("</name>\n") }
         description?.takeIf { it.isNotBlank() }?.let { append("    <desc>").append(escaped(it)).append("</desc>\n") }
         if (copyright != null) {
+            // In the order GPX 1.1 sets: year, license.
             append("    <copyright author=\"").append(escaped(copyright.author)).append("\">\n")
-            append("      <license>").append(escaped(copyright.license)).append("</license>\n")
+            copyright.year?.let { append("      <year>").append(escaped(it)).append("</year>\n") }
+            copyright.license?.let { append("      <license>").append(escaped(it)).append("</license>\n") }
             append("    </copyright>\n")
         }
         append("  </metadata>\n")
@@ -166,10 +168,11 @@ data class GpxWaypoint(
     val link: String? = null,
 )
 
-/** The `copyright` of a GPX file: who holds the rights to its data ([author]) and the [license]'s address. */
+/** The `copyright` of a GPX file: who holds the rights to its data ([author]), the [license]'s address and the [year]. */
 data class GpxCopyright(
     val author: String,
-    val license: String,
+    val license: String?,
+    val year: String? = null,
 )
 
 /**

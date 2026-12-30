@@ -47,6 +47,7 @@ data class ElevationProfile(
  * (most planned routes) has none. [started] is the first time of its first line, known with [duration]
  * (the same check that its times are a recording's keeps out a wrong date). [waypointsInFile] is how
  * many waypoints the file has, more than [waypoints] when it has more than [Gpx.MAX_WAYPOINTS].
+ * [copyright] is the file's own (GPX 1.1 `metadata/copyright`), so a copy cut from it keeps the credit.
  */
 data class Track(
     val name: String?,
@@ -57,6 +58,7 @@ data class Track(
     val waypointsInFile: Int = waypoints.size,
     val duration: Duration? = null,
     val started: Instant? = null,
+    val copyright: GpxCopyright? = null,
 ) {
     /** The length of all its lines, in metres; the gaps between them do not count. */
     val length: Double by lazy { lines.sumOf { line -> line.zipWithNext { a, b -> distanceMeters(a, b) }.sum() } }
@@ -109,7 +111,8 @@ data class Track(
  * their tracks (`trk`/`trkseg`/`trkpt`) and routes (`rte`/`rtept`). The name is the file's own
  * (`metadata/name`, GPX 1.0's top `name`), else its first track's or route's; and its waypoints
  * (`wpt`), the first [MAX_WAYPOINTS] of them (and how many it has), with their names, descriptions (`desc`, else `cmt`)
- * and the OpenStreetMap place a link names (GPX 1.1's `link href`, GPX 1.0's `url`);
+ * and the OpenStreetMap place a link names (GPX 1.1's `link href`, GPX 1.0's `url`); its first `metadata/copyright`
+ * that names an author (with its `year` and `license`);
  * the lines' heights (`ele`) give the [Track.climb] and their times (`time`) the [Track.duration]. A small reader of its own, as no XML parser is common to the app's platforms;
  * it reads what GPX uses (elements, attributes, entities, comments, CDATA) and skips the rest.
  */
@@ -862,6 +865,17 @@ private class GpxReader : XmlHandler {
     private var nameText: StringBuilder? = null
     private var isGpx = false
 
+    /**
+     * The file's first `metadata/copyright` that names an author, once read ([copyright]); [copyrightAuthor]
+     * is the author of the one open, [copyrightPart] the `year` or `license` right in it being read.
+     */
+    private var copyrightOpen = false
+    private var copyrightAuthor: String? = null
+    private var copyrightYear: String? = null
+    private var copyrightLicense: String? = null
+    private var copyrightPart: StringBuilder? = null
+    private var copyright: GpxCopyright? = null
+
     fun track(): Track? {
         if (!isGpx || (lines.isEmpty() && waypoints.isEmpty())) return null
         return Track(
@@ -873,6 +887,7 @@ private class GpxReader : XmlHandler {
             waypointsInFile = waypointsInFile,
             duration = duration.takeIf { lines.isNotEmpty() },
             started = started.takeIf { duration != null },
+            copyright = copyright,
         ).also { it.canTrimEnds }
     }
 
@@ -972,6 +987,20 @@ private class GpxReader : XmlHandler {
             "name" -> {
                 if (nameWanted(parent)) nameText = StringBuilder()
             }
+
+            "copyright" -> {
+                // The file's own, right in its metadata; a copyright inside extensions is another thing's.
+                if (parent == "metadata" && path.size == 2 && copyright == null) {
+                    copyrightOpen = true
+                    copyrightAuthor = attributes["author"]?.trim()?.takeIf { it.isNotEmpty() }
+                    copyrightYear = null
+                    copyrightLicense = null
+                }
+            }
+
+            "year", "license" -> {
+                if (copyrightOpen && parent == "copyright" && path.size == 3) copyrightPart = StringBuilder()
+            }
         }
         // Some apps write a description's HTML as markup, not as text: it reads as the HTML it is.
         waypointText?.let { if (path.size > 2) appendHtmlTag(it, "<$name>") }
@@ -1030,6 +1059,7 @@ private class GpxReader : XmlHandler {
         timeText?.append(text)
         waypointText?.let { appendRead(it, text) }
         urlText?.append(text)
+        copyrightPart?.append(text)
     }
 
     /**
@@ -1132,6 +1162,26 @@ private class GpxReader : XmlHandler {
                 if (read != null) {
                     if (name == "desc" && waypointDesc == null) waypointDesc = read
                     if (name == "cmt" && waypointComment == null) waypointComment = read
+                }
+            }
+
+            "year", "license" -> {
+                // Only the part right in the copyright: one nested inside it is not its own.
+                if (parent == "copyright" && path.size == 3) {
+                    copyrightPart?.let { part ->
+                        val read = part.toString().trim().takeIf { it.isNotEmpty() }
+                        if (name == "year") copyrightYear = copyrightYear ?: read else copyrightLicense = copyrightLicense ?: read
+                    }
+                    copyrightPart = null
+                }
+            }
+
+            "copyright" -> {
+                if (copyrightOpen && parent == "metadata" && path.size == 2) {
+                    // GPX 1.1 requires the author; a copyright without one names nobody to credit.
+                    copyright = copyrightAuthor?.let { GpxCopyright(author = it, license = copyrightLicense, year = copyrightYear) }
+                    copyrightOpen = false
+                    copyrightPart = null
                 }
             }
 

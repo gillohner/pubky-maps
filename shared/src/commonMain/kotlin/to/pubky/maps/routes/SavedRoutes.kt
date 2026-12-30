@@ -122,7 +122,7 @@ fun savedRouteGpxForDirections(
     return SharedFile(name = gpxFileName(name), mimeType = GPX_MIME_TYPE, text = text)
 }
 
-/** Builds fallback GPX 1.1 text for an [OpenTrack] when the original file bytes are unavailable. */
+/** Builds fallback GPX 1.1 text for an [OpenTrack] when the original file bytes are unavailable, keeping its file's copyright. */
 fun fallbackGpxForTrack(track: OpenTrack): String {
     val t = track.track
     val waypoints =
@@ -130,9 +130,9 @@ fun fallbackGpxForTrack(track: OpenTrack): String {
             GpxWaypoint(name = it.name ?: "Waypoint", point = it.point, description = it.description, link = it.osm?.url)
         }
     return if (t.lines.isEmpty()) {
-        GpxWriter.waypoints(track.title, waypoints)
+        GpxWriter.waypoints(track.title, waypoints, t.copyright)
     } else {
-        GpxWriter.multiSegmentTrack(track.title, t.lines, waypoints = waypoints)
+        GpxWriter.multiSegmentTrack(track.title, t.lines, t.copyright, waypoints)
     }
 }
 

@@ -253,7 +253,8 @@ fun filterWaypointsOutsideTrimmedEnds(
  * timestamps, heights, extensions and waypoints), writing [title] into the file's `<name>` only
  * when the GPX has none. When [trimEnds] is true, trims the first and last 200 m of the line (and
  * excludes points returning within 200 m of either endpoint) and removes waypoints within 200 m of
- * the original endpoints, writing [copyright] when provided; returns null instead of falling back
+ * the original endpoints, writing [copyright] when provided, else the file's own (its data's credit
+ * travels with every copy cut from it); returns null instead of falling back
  * to untrimmed coordinates if the track is unreadable or too short.
  */
 fun trimGpxForShare(
@@ -278,7 +279,7 @@ fun trimGpxForShare(
     return GpxWriter.multiSegmentTrack(
         name = title.ifBlank { "Track" },
         lines = trimmedLines,
-        copyright = copyright,
+        copyright = copyright ?: parsed.copyright,
         waypoints = keptWaypoints,
     )
 }

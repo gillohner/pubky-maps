@@ -34,7 +34,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   GPX files without timestamps are stored with `recorded = false` while keeping their climb on
   **You** / **Routes** and defaulting **Cut first and last 200 m** on when sharing from **Routes**. A
   file cut by 200 m carries the route's name as you see it, never the name, description or author
-  inside the original file; its waypoints outside the cut keep their names, descriptions and links.
+  inside the original file (its copyright stays); its waypoints outside the cut keep their names, descriptions and links.
 - Tap the file icon beside **Directions to start** (TalkBack: "Share track as GPX file", "Share
   waypoints as GPX file"): **Share as GPX file?** asks first and offers **Cut first and last
   200 m** (checked by default for any track with a line when long enough, disabled when too short)
@@ -135,7 +135,9 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   disabled with "Too short to cut 200 m from both ends." otherwise). With trimming checked, both ends
   are cut until the line is both 200 m along and more than 200 m away from the original start and end
   as the crow flies, any later parts passing back inside those two 200 m circles are omitted as gaps
-  between segments, and waypoints within 200 m of the original endpoints are omitted; unchecked,
+  between segments, and waypoints within 200 m of the original endpoints are omitted, while the file's
+  own copyright (author, year and licence, such as OpenStreetMap's on a planned route opened from
+  **Routes**) stays in the cut file; unchecked,
   Share hands over the GPX file as it came, all of it (times, extensions, waypoints past the first
   1,000), writing the sheet's title into `<name>` only when the file has none. It is named after the
   sheet's title (`Uetliberg.gpx`; characters file systems refuse become "-") and goes through the
