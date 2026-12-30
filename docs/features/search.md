@@ -223,7 +223,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   loads or when Pinakes has no card. Inside the Netherlands, EV charging category searches,
   charging along-route searches, and opened charger pages also fetch the country's live availability
   feed (`Service.ChargerStatus`, NDW Open Data, cached in memory for 5 minutes on Wi-Fi or 15
-  minutes on metered networks, released under Android memory pressure, and skipped in Offline mode
+  minutes on metered networks, rechecked across server-list edits (and dropped if its server is
+  removed), revalidated with the `ETag` or `Last-Modified` of the server that sent it, released under Android memory pressure, and skipped in Offline mode
   except to read cached data — never loaded for plain name searches), show live counts (`"4 of 6
   available"`, with check time `HH:mm` past 5 minutes or `"Old"` past 30 minutes), fill in missing
   plug and operator summaries, credit `NDW Open Data` in Map data when shown, match OpenStreetMap stations

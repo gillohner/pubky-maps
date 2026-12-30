@@ -19,6 +19,8 @@ internal const val CHARGER_STATUS_ROW_TIME_MS: Long = 5L * 60L * 1000L
 
 private const val MIN_CHARGER_POWER_KW = 0.1
 private const val MAX_CHARGER_POWER_KW = 1000.0
+private const val MAX_CONNECTORS_PER_GROUP = 10_000
+private const val MAX_CHARGER_EPOCH_SEC = 253_402_300_799L
 private const val NO_UPDATED_EPOCH_SEC = Long.MIN_VALUE
 
 /** Availability counts for one connector group (plug kind and max kW) at an EV charging station. */
@@ -92,11 +94,12 @@ data class LiveChargerStatus(
         for (connector in connectors) {
             val existing = byKey[connector.plugKey]
             val nextTotal = (existing?.first ?: 0) + connector.total
+            val existingPower = existing?.second
             val nextPower =
                 when {
-                    existing?.second == null -> connector.powerKw
-                    connector.powerKw == null -> existing.second
-                    else -> maxOf(existing.second!!, connector.powerKw)
+                    existingPower == null -> connector.powerKw
+                    connector.powerKw == null -> existingPower
+                    else -> maxOf(existingPower, connector.powerKw)
                 }
             byKey[connector.plugKey] = nextTotal to nextPower
         }
@@ -421,7 +424,7 @@ private class ChargerIndexBuilder(
     }
 
     fun build(): CompactChargerStorage {
-        val finalIds = Array(size) { ids[it]!! }
+        val finalIds = Array(size) { checkNotNull(ids[it]) }
         val finalLats = lats.copyOf(size)
         val finalLons = lons.copyOf(size)
         val finalOpIds = operatorIds.copyOf(size)
@@ -685,7 +688,7 @@ private fun parseFeatureInto(
             reader.expectChar(':')
             when (key) {
                 "id" -> {
-                    id = reader.readNullableString()
+                    id = reader.readNullableScalarId()
                 }
 
                 "geometry" -> {
@@ -727,6 +730,7 @@ private fun parseFeatureInto(
                                             reader
                                                 .readNullableString()
                                                 ?.let { raw -> runCatching { Instant.parse(raw).epochSeconds }.getOrNull() }
+                                                ?.takeIf { it in 0L..MAX_CHARGER_EPOCH_SEC }
                                     }
 
                                     "availabilities" -> {
@@ -878,12 +882,39 @@ private fun parseAvailabilities(
                     val key = reader.readString()
                     reader.expectChar(':')
                     when (key) {
-                        "total" -> total = reader.readNullableNumber()?.toInt() ?: 0
-                        "available" -> available = reader.readNullableNumber()?.toInt() ?: 0
-                        "power_max" -> powerWatts = reader.readNullableNumber()
-                        "connector_type" -> connectorType = reader.readNullableString()
-                        "connector_format" -> connectorFormat = reader.readNullableString()
-                        else -> reader.skipValue()
+                        "total" -> {
+                            total =
+                                reader
+                                    .readNullableNumber()
+                                    ?.takeIf { it.isFinite() && it in 0.0..MAX_CONNECTORS_PER_GROUP.toDouble() }
+                                    ?.toInt()
+                                    ?: 0
+                        }
+
+                        "available" -> {
+                            available =
+                                reader
+                                    .readNullableNumber()
+                                    ?.takeIf { it.isFinite() && it in 0.0..MAX_CONNECTORS_PER_GROUP.toDouble() }
+                                    ?.toInt()
+                                    ?: 0
+                        }
+
+                        "power_max" -> {
+                            powerWatts = reader.readNullableNumber()
+                        }
+
+                        "connector_type" -> {
+                            connectorType = reader.readNullableString()
+                        }
+
+                        "connector_format" -> {
+                            connectorFormat = reader.readNullableString()
+                        }
+
+                        else -> {
+                            reader.skipValue()
+                        }
                     }
                     val sep = reader.readNextPunctuation()
                     if (sep == '}'.code) break
@@ -988,12 +1019,37 @@ private class StreamingJsonReader(
         }
     }
 
+    fun readNullableScalarId(): String? =
+        when (peekNonWhitespace()) {
+            'n'.code -> {
+                readNull()
+                null
+            }
+
+            '"'.code -> {
+                readString()
+            }
+
+            '-'.code, in '0'.code..'9'.code -> {
+                readNumberToken()
+            }
+
+            else -> {
+                skipValue()
+                null
+            }
+        }
+
     fun readNullableNumber(): Double? {
         val c = peekNonWhitespace()
         if (c == 'n'.code) {
             readNull()
             return null
         }
+        return readNumberToken().toDoubleOrNull()
+    }
+
+    private fun readNumberToken(): String {
         val sb = StringBuilder(16)
         while (!source.exhausted()) {
             val b = source.buffer[0].toInt() and 0xFF
@@ -1005,7 +1061,7 @@ private class StreamingJsonReader(
             }
         }
         if (sb.isEmpty()) throw IOException("Expected number")
-        return sb.toString().toDoubleOrNull()
+        return sb.toString()
     }
 
     fun readString(): String {
