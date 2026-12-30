@@ -18,12 +18,15 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.tracks.Gpx
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -460,5 +463,71 @@ class SavedRoutesControllerTest {
             )
             assertEquals("<gpx>prior</gpx>", store.readGpx("r-5000_1"))
             assertEquals("<gpx>prior2</gpx>", store.readGpx("r-5000_2"))
+        }
+
+    @Test
+    fun cutShareFromPhoneRoutesKeepsOpenStreetMapCreditForPlannedRouteAndOmitsItForTrack() =
+        runTest(StandardTestDispatcher()) {
+            val store = MemoryStore()
+            val ctrl = controller(store)
+            ctrl.load()
+            runCurrent()
+
+            ctrl.toggleSavePlannedRoute("Uetliberg", planned())
+            runCurrent()
+            val plannedId =
+                ctrl.state.value.routes
+                    .single { it.kind == SavedRouteKind.Planned }
+                    .id
+
+            val recordedGpx =
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <gpx version="1.1" creator="Recorder">
+                  <trk><name>Morning walk</name><trkseg>
+                    <trkpt lat="47.3769" lon="8.5417"><time>2026-12-27T08:00:00Z</time></trkpt>
+                    <trkpt lat="47.3497" lon="8.4914"><time>2026-12-27T09:00:00Z</time></trkpt>
+                  </trkseg></trk>
+                </gpx>
+                """.trimIndent()
+            val track =
+                OpenTrack(
+                    track = Track(name = "Morning walk", lines = listOf(listOf(zurich, uetliberg))),
+                    title = "Morning walk",
+                    openedAt = 1L,
+                    gpxHash = gpxSha256(recordedGpx),
+                )
+            ctrl.toggleSaveTrack(track) { recordedGpx }
+            runCurrent()
+            val trackId =
+                ctrl.state.value.routes
+                    .single { it.kind == SavedRouteKind.Track }
+                    .id
+
+            val shared = mutableListOf<SharedFile>()
+            ctrl.share(plannedId, trimEnds = true) { shared += it }
+            runCurrent()
+            assertEquals(1, shared.size)
+            val cutPlanned = shared.single().text
+            val fullMeters = distanceMeters(zurich, uetliberg)
+            val parsedPlanned = assertNotNull(Gpx.read(cutPlanned))
+            assertEquals(fullMeters - 400.0, parsedPlanned.length, 3.0)
+            assertTrue("<copyright author=\"OpenStreetMap contributors\">" in cutPlanned)
+            assertTrue("<license>https://opendatacommons.org/licenses/odbl/</license>" in cutPlanned)
+
+            advanceTimeBy(1_100L)
+            ctrl.share(trackId, trimEnds = true) { shared += it }
+            runCurrent()
+            assertEquals(2, shared.size)
+            val cutTrack = shared.last().text
+            val parsedTrack = assertNotNull(Gpx.read(cutTrack))
+            assertEquals(fullMeters - 400.0, parsedTrack.length, 3.0)
+            assertFalse("<copyright" in cutTrack)
+
+            advanceTimeBy(1_100L)
+            ctrl.share(plannedId, trimEnds = false) { shared += it }
+            runCurrent()
+            assertEquals(3, shared.size)
+            assertTrue("<copyright author=\"OpenStreetMap contributors\">" in shared.last().text)
         }
 }

@@ -33,6 +33,7 @@ import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.tracks.Gpx
 import to.pubky.maps.tracks.GpxWaypoint
+import to.pubky.maps.tracks.GpxWriter
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.Track
@@ -136,6 +137,13 @@ class PrivateRoutesTest {
         val parsedCut = assertNotNull(Gpx.read(cutGpx))
         assertEquals(listOf("Viewpoint"), parsedCut.waypoints.map { it.name })
         assertEquals(origLen - 400.0, parsedCut.length, 3.0)
+        assertFalse("<copyright" in cutGpx)
+
+        // Passing OpenStreetMap's copyright keeps the ODbL credit on cut planned routes.
+        val cutPlannedGpx =
+            assertNotNull(trimGpxForShare(rawGpx, "Commute", trimEnds = true, copyright = GpxWriter.OpenStreetMap))
+        assertTrue("<copyright author=\"OpenStreetMap contributors\">" in cutPlannedGpx)
+        assertTrue("<license>https://opendatacommons.org/licenses/odbl/</license>" in cutPlannedGpx)
 
         // Too-short track cannot trim 200 m from both ends and refuses to fall back to untrimmed coordinates.
         val shortA = GeoPoint(47.3700, 8.5400)
