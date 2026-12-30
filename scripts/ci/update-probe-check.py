@@ -5,10 +5,12 @@ the API 35 emulator dumps it). Another app's dialog is dismissed with "Wait" and
 again, so a check that something is not shown (no update offered over the map) sees the app, not
 the dialog; a failed read right after a dismissal is read again; at most 3 reads, 1 s apart; this
 app's own dialog fails the read, also inside a wait for a node, and is not taken for a wait that ran
-out. The checks that no update is offered on the map say when no read showed the map, and opening
-the installed update falls back to `am start` when Android's Open button is missing while letting our
-own ANR fail. A failed probe saves the whole log and prints the app's last lines from it into the
-job log (app_log.py), checked on main()'s AST.
+out. The checks that no update is offered on the map say when no read showed the map, tapping
+Install retries when the offer stays open, opening Install unknown apps polls window focus up to
+30 s and re-taps Open settings only while the button stays on screen, and opening the installed
+update falls back to `am start` when Android's Open button is missing while letting our own ANR fail.
+A failed probe saves the whole log and prints the app's last lines from it into the job log
+(app_log.py), checked on main()'s AST.
 CI: android.yml, build job.
 
 Usage: update-probe-check.py
@@ -448,8 +450,116 @@ expect(isinstance(err, RuntimeError) and not isinstance(err, probe.Missing) and 
        and not any(c[:3] == ("shell", "am", "start") for c in fake.adb_calls),
        f"our ANR while waiting for Open must not fall back to am start: err={err!r}, adb={fake.adb_calls}")
 
+
+# Installing from the offer dialog: re-taps Install if the offer stays open, and stops after 3 misses.
+OFFER_INSTALL = hierarchy(node("Update available", "to.pubky.maps", "[42,800][1038,900]"),
+                          node("Install", "to.pubky.maps", "[700,1200][1000,1300]"))
+DOWNLOADING = hierarchy(node("Downloading update", "to.pubky.maps", "[42,800][1038,900]"),
+                        node("Cancel", "to.pubky.maps", "[700,1200][1000,1300]"))
+
+
+def run_tap_install(screens, shot_name=None):
+    fake = Fake(screens)
+    clock = Clock()
+    real = probe.time, probe.sh, probe.adb, probe.log, probe.shot
+    probe.time, probe.sh, probe.adb, probe.log, probe.shot = clock, fake.sh, fake.adb, lambda msg: None, fake.shots.append
+    try:
+        probe.tap_install(shot_name)
+        return None, fake
+    except RuntimeError as e:
+        return e, fake
+    finally:
+        probe.time, probe.sh, probe.adb, probe.log, probe.shot = real
+
+
+err, fake = run_tap_install([OFFER_INSTALL, DOWNLOADING], shot_name="2-offer")
+expect(err is None and fake.taps == [("850", "1250")] and fake.shots == ["2-offer"],
+       f"tap_install normal: err={err!r}, taps={fake.taps}, shots={fake.shots}")
+
+err, fake = run_tap_install([OFFER_INSTALL, anr("Pixel Launcher"), OFFER_INSTALL, DOWNLOADING])
+expect(err is None and fake.taps == [("850", "1250"), WAIT_CENTRE, ("850", "1250")],
+       f"tap_install recovers past launcher ANR and missed tap: err={err!r}, taps={fake.taps}")
+
+err, fake = run_tap_install([OFFER_INSTALL, "", OFFER_INSTALL, DOWNLOADING])
+expect(err is None and fake.taps == [("850", "1250"), ("850", "1250")],
+       f"tap_install does not mistake an empty read for Install leaving: err={err!r}, taps={fake.taps}")
+
+err, fake = run_tap_install([OFFER_INSTALL, "", DOWNLOADING])
+expect(err is None and fake.taps == [("850", "1250")],
+       f"tap_install succeeds after transient empty read then Downloading: err={err!r}, taps={fake.taps}")
+
+err, fake = run_tap_install([OFFER_INSTALL])
+expect(isinstance(err, probe.Missing) and len(fake.taps) == 3 and fake.shots == ["missing-install-leave"],
+       f"tap_install stuck offer fails after 3 taps: err={err!r}, taps={fake.taps}, shots={fake.shots}")
+
+err, fake = run_tap_install([OFFER_INSTALL, anr("Pubky Maps")])
+expect(isinstance(err, RuntimeError) and not isinstance(err, probe.Missing) and "not responding" in str(err),
+       f"tap_install fails on our own ANR: err={err!r}")
+
+
+# Opening Install unknown apps settings: waits past 4 s for a slow Settings launch and re-taps if
+# "Open settings" stays on screen after a missed tap or an ANR dialog.
+OPEN_SETTINGS = hierarchy(node("Allow updates", "to.pubky.maps", "[42,800][1038,900]"),
+                          node("Open settings", "to.pubky.maps", "[700,1200][1000,1300]"))
+FOCUS_MAIN = "  mCurrentFocus=Window{123 u0 to.pubky.maps/to.pubky.maps.android.MainActivity}\n"
+FOCUS_SETTINGS = "  mCurrentFocus=Window{456 u0 com.android.settings/.applications.ManageAppExternalSourcesActivity}\n"
+
+
+def run_open_settings(screens, focuses, timeout=30):
+    fake = Fake(screens)
+    clock = Clock()
+    focus_reads = []
+    real = probe.time, probe.sh, probe.adb, probe.log, probe.shot
+
+    def settings_sh(*args, timeout=30):
+        if args[:2] == ("dumpsys", "window"):
+            idx = min(len(focus_reads), len(focuses) - 1)
+            focus_reads.append(idx)
+            return focuses[idx]
+        return fake.sh(*args, timeout=timeout)
+
+    probe.time, probe.sh, probe.adb, probe.log, probe.shot = clock, settings_sh, fake.adb, lambda msg: None, fake.shots.append
+    try:
+        return probe.open_install_settings(timeout=timeout), fake, len(focus_reads), clock.now
+    except RuntimeError as e:
+        return e, fake, len(focus_reads), clock.now
+    finally:
+        probe.time, probe.sh, probe.adb, probe.log, probe.shot = real
+
+
+res, fake, reads, took = run_open_settings([OPEN_SETTINGS], [FOCUS_SETTINGS])
+expect(res == (True, FOCUS_SETTINGS.strip()) and fake.taps == [("850", "1250")]
+       and fake.dumps == 1 and reads == 1 and fake.shots == ["3-allow-explained", "3-android-settings"],
+       f"open_install_settings fast: res={res!r}, taps={fake.taps}, dumps={fake.dumps}, reads={reads}, shots={fake.shots}")
+
+res, fake, reads, took = run_open_settings([OPEN_SETTINGS, QUIET_MAP], [FOCUS_MAIN, FOCUS_MAIN, FOCUS_MAIN, FOCUS_SETTINGS])
+expect(res == (True, FOCUS_SETTINGS.strip()) and fake.taps == [("850", "1250")] and reads == 4,
+       f"open_install_settings slow launch (8 s) without extra tap: res={res!r}, taps={fake.taps}, reads={reads}")
+
+res, fake, reads, took = run_open_settings(
+    [OPEN_SETTINGS, anr("Pixel Launcher"), OPEN_SETTINGS, QUIET_MAP],
+    [FOCUS_MAIN, FOCUS_MAIN, FOCUS_SETTINGS],
+)
+expect(res == (True, FOCUS_SETTINGS.strip())
+       and fake.taps == [("850", "1250"), WAIT_CENTRE, ("850", "1250")] and reads == 3,
+       f"open_install_settings missed tap + ANR re-taps and opens: res={res!r}, taps={fake.taps}, reads={reads}")
+
+res, fake, reads, took = run_open_settings([OPEN_SETTINGS, QUIET_MAP], [FOCUS_MAIN], timeout=10)
+expect(res == (False, FOCUS_MAIN.strip()) and took >= 10 and fake.taps == [("850", "1250")]
+       and fake.shots == ["3-allow-explained", "3-android-settings"],
+       f"open_install_settings timeout returns False: res={res!r}, took={took}, taps={fake.taps}, shots={fake.shots}")
+
+res, fake, reads, took = run_open_settings([OPEN_SETTINGS], [FOCUS_MAIN], timeout=18)
+expect(res == (False, FOCUS_MAIN.strip()) and took >= 18 and len(fake.taps) == 3,
+       f"open_install_settings caps re-taps at 3 total: res={res!r}, took={took}, taps={fake.taps}")
+
+res, fake, reads, took = run_open_settings([OPEN_SETTINGS, anr("Pubky Maps")], [FOCUS_MAIN])
+expect(isinstance(res, RuntimeError) and "not responding" in str(res),
+       f"open_install_settings fails on our own ANR: res={res!r}")
+
 def check_main_wiring(source):
-    """Checks via AST that main() wires no_offer_failure, open_installed_app, and reports the app log on failures before logging/exiting."""
+    """Checks via AST that main() wires no_offer_failure, tap_install, open_install_settings,
+    open_installed_app, and reports the app log on failures before logging/exiting."""
     tree = ast.parse(source)
     main_fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"), None)
     if main_fn is None:
@@ -476,6 +586,10 @@ def check_main_wiring(source):
         return "main() has no try/finally block"
     if len(calls(try_stmt, "no_offer_failure")) < 2:
         return "main() does not check both map offer reads with no_offer_failure()"
+    if len(calls(try_stmt, "tap_install")) < 2:
+        return "main() does not tap Install via tap_install() in both steps"
+    if not calls(try_stmt, "open_install_settings"):
+        return "main() does not open Install unknown apps settings via open_install_settings()"
     if not calls(try_stmt, "open_installed_app"):
         return "main() does not open the installed app via open_installed_app()"
 
@@ -533,6 +647,8 @@ for bad_src, what in [
                     "    for f in failures:\n        log(\"FAIL \" + f)\n    if failures:\n        sys.exit(1)\n        report_app_log()"),
      "sys.exit(1) before report_app_log() in same if"),
     (source.replace("no_offer_failure", "check_offer"), "missing no_offer_failure"),
+    (source.replace("tap_install", "tap_offer"), "missing tap_install"),
+    (source.replace("open_install_settings", "open_settings_now"), "missing open_install_settings"),
     (source.replace("open_installed_app", "open_directly"), "missing open_installed_app"),
 ]:
     expect(check_main_wiring(bad_src) is not None, f"check_main_wiring missed mutation: {what}")
@@ -542,5 +658,6 @@ for f in failures:
 if failures:
     sys.exit(1)
 print("ok: update-probe.py reads past another app's ANR dialog and fails on its own, taps rows that stand still"
-      " well inside the list, taps Check for updates again when no feed request came, settles on a booted"
-      " emulator, checks offers and Open fallback, and prints the app's last lines on a failure")
+      " well inside the list, taps Check for updates again when no feed request came, retries missed Install"
+      " taps, polls window focus for Install unknown apps settings, settles on a booted emulator, checks"
+      " offers and Open fallback, and prints the app's last lines on a failure")
