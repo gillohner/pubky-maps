@@ -3692,6 +3692,452 @@ class PrivateRoutesTest {
         override fun now(): Instant = Instant.fromEpochMilliseconds(millis)
     }
 
+    @Test
+    fun queuedDeleteCompletingWhileExperimentalOffClearsHiddenFlagWhenLastRouteGone() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val user = AccountUser(me, "Alice", null)
+            val cachedUser = CachedAccount(me, "Alice", null, emptyList(), emptyList())
+            val accountState =
+                MutableStateFlow<AccountState>(
+                    AccountState.SignedIn(
+                        user = user,
+                        cached = cachedUser,
+                        connection = Connection.Online,
+                        typedPostsGranted = true,
+                        privateRoutesGranted = true,
+                    ),
+                )
+            val writeStore = MemoryWriteStore()
+            val fakeWrites = FakePrivateRouteWrites(me)
+            var typedPostsOn = true
+            val fs = FakeFileSystem()
+            val cache = FilePrivateRouteCache(fs) { "/cache/private-routes.json".toPath() }
+
+            fun makeWrites() =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+
+            val writes1 = makeWrites()
+            runCurrent()
+            val draft =
+                PrivateRouteDraft(
+                    name = "Solo",
+                    activity = PrivateRouteActivity.Hiking,
+                    waypoints = listOf(PrivateRouteWaypoint("geo:47.37,8.54"), PrivateRouteWaypoint("geo:47.39,8.56")),
+                    line = Polyline5.encode(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.39, 8.56))),
+                )
+            writes1.savePrivateRoute(draft, me)
+            runCurrent()
+            val saved =
+                writes1.privateRoutes.value
+                    .single()
+                    .record
+
+            // Queue delete while offline, switch Experimental off, then come online while still off.
+            accountState.value =
+                AccountState.SignedIn(
+                    user = user,
+                    cached = cachedUser,
+                    connection = Connection.Offline,
+                    typedPostsGranted = true,
+                    privateRoutesGranted = true,
+                )
+            runCurrent()
+            writes1.deletePrivateRoute(saved.uri, saved.draft.name)
+            runCurrent()
+            typedPostsOn = false
+            writes1.setTypedPostsEnabled(false)
+            runCurrent()
+            assertTrue(writes1.privateRoutesHidden.value)
+
+            val callsBeforeOnline = fakeWrites.listCalls
+            accountState.value =
+                AccountState.SignedIn(
+                    user = user,
+                    cached = cachedUser,
+                    connection = Connection.Online,
+                    typedPostsGranted = true,
+                    privateRoutesGranted = true,
+                )
+            runCurrent()
+
+            assertTrue(fakeWrites.stored.isEmpty(), "queued delete must execute on homeserver")
+            assertEquals(callsBeforeOnline + 1, fakeWrites.listCalls, "reconcile must check /priv/maps/v1/posts/ once")
+            assertEquals(1, fakeWrites.lastLimit, "reconcile must use a 1-item check")
+            assertFalse(writeStore.hasPrivateRoutes(), "last route gone while Experimental is off clears persisted flag")
+            assertFalse(writes1.privateRoutesHidden.value, "hidden banner must clear once the last route is deleted")
+
+            // Restarting with Experimental still off sees no hidden-routes notice and scans nothing.
+            val callsAfterDelete = fakeWrites.listCalls
+            val writes2 = makeWrites()
+            runCurrent()
+            assertFalse(writes2.privateRoutesHidden.value)
+            assertEquals(callsAfterDelete, fakeWrites.listCalls)
+        }
+
+    @Test
+    fun queuedDeleteWhileExperimentalOffRespectsUndoAndRetriesFailedReconcileOrScan() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val user = AccountUser(me, "Alice", null)
+            val cachedUser = CachedAccount(me, "Alice", null, emptyList(), emptyList())
+            val accountState =
+                MutableStateFlow<AccountState>(
+                    AccountState.SignedIn(
+                        user = user,
+                        cached = cachedUser,
+                        connection = Connection.Online,
+                        typedPostsGranted = true,
+                        privateRoutesGranted = true,
+                    ),
+                )
+            val writeStore = MemoryWriteStore()
+            val fs = FakeFileSystem()
+            val cache = FilePrivateRouteCache(fs) { "/cache/private-routes.json".toPath() }
+            var reconcileGate: CompletableDeferred<Unit>? = null
+            var failScans = 0
+            val fakeWrites =
+                object : FakePrivateRouteWrites(me) {
+                    override suspend fun privateRoutes(
+                        limit: Int,
+                        knownEditIds: Map<String, String>,
+                    ): PrivateRouteScanResult {
+                        val gate = reconcileGate
+                        if (failScans > 0) {
+                            gate?.await()
+                            failScans--
+                            listCalls++
+                            throw CoreFailure.Network("transient")
+                        }
+                        // Capture the scan before suspending so tests can prove stale empty results
+                        // read before an Undo/toggle do not overwrite newer state.
+                        val result = super.privateRoutes(limit, knownEditIds)
+                        gate?.await()
+                        return result
+                    }
+                }
+            var typedPostsOn = true
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = cache,
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+            runCurrent()
+            val draft =
+                PrivateRouteDraft(
+                    name = "Solo",
+                    activity = PrivateRouteActivity.Hiking,
+                    waypoints = listOf(PrivateRouteWaypoint("geo:47.37,8.54"), PrivateRouteWaypoint("geo:47.39,8.56")),
+                    line = Polyline5.encode(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.39, 8.56))),
+                )
+            writes.savePrivateRoute(draft, me)
+            runCurrent()
+            val saved =
+                writes.privateRoutes.value
+                    .single()
+                    .record
+
+            // 1. Failed reconcile stays safe, then flush() retries while Experimental is still off.
+            accountState.value =
+                AccountState.SignedIn(user, cachedUser, Connection.Offline, typedPostsGranted = true, privateRoutesGranted = true)
+            runCurrent()
+            writes.deletePrivateRoute(saved.uri, saved.draft.name)
+            runCurrent()
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+
+            failScans = 1
+            accountState.value =
+                AccountState.SignedIn(user, cachedUser, Connection.Online, typedPostsGranted = true, privateRoutesGranted = true)
+            runCurrent()
+            assertTrue(writeStore.hasPrivateRoutes(), "failed reconcile must keep hidden flag")
+            assertTrue(writes.privateRoutesHidden.value)
+
+            writes.flush()
+            runCurrent()
+            assertFalse(writeStore.hasPrivateRoutes(), "flush retries pending reconcile while Experimental is off")
+            assertFalse(writes.privateRoutesHidden.value)
+
+            // 2. If Undo queues SavePrivateRoute while an empty reconcile is in flight, the stale empty scan must not clear the flag.
+            typedPostsOn = true
+            writes.setTypedPostsEnabled(true)
+            runCurrent()
+            writes.savePrivateRoute(draft, me)
+            runCurrent()
+            val saved2 =
+                writes.privateRoutes.value
+                    .single()
+                    .record
+            accountState.value =
+                AccountState.SignedIn(user, cachedUser, Connection.Offline, typedPostsGranted = true, privateRoutesGranted = true)
+            runCurrent()
+            writes.deletePrivateRoute(saved2.uri, saved2.draft.name)
+            runCurrent()
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+
+            val gate = CompletableDeferred<Unit>()
+            reconcileGate = gate
+            accountState.value =
+                AccountState.SignedIn(user, cachedUser, Connection.Online, typedPostsGranted = true, privateRoutesGranted = true)
+            runCurrent()
+            writes.savePrivateRoute(draft, me, undoDelete = true)
+            runCurrent()
+            gate.complete(Unit)
+            reconcileGate = null
+            runCurrent()
+            assertTrue(writeStore.hasPrivateRoutes(), "stale empty reconcile must not overwrite Undo")
+            assertTrue(writes.privateRoutesHidden.value)
+
+            // 3. Toggling Experimental on while a reconcile is in flight cancels the reconcile
+            // without dropping the pending-reconcile state if the full scan fails; toggling back
+            // off and flushing still reconciles and clears the hidden flag.
+            val saved3 = fakeWrites.stored.values.single()
+            typedPostsOn = true
+            writes.setTypedPostsEnabled(true)
+            runCurrent()
+            accountState.value =
+                AccountState.SignedIn(user, cachedUser, Connection.Offline, typedPostsGranted = true, privateRoutesGranted = true)
+            runCurrent()
+            writes.deletePrivateRoute(saved3.uri, saved3.draft.name)
+            runCurrent()
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+
+            val gate2 = CompletableDeferred<Unit>()
+            reconcileGate = gate2
+            accountState.value =
+                AccountState.SignedIn(user, cachedUser, Connection.Online, typedPostsGranted = true, privateRoutesGranted = true)
+            runCurrent()
+            assertTrue(fakeWrites.stored.isEmpty(), "queued delete must execute on homeserver")
+            failScans = 1
+            typedPostsOn = true
+            writes.setTypedPostsEnabled(true)
+            runCurrent()
+            gate2.complete(Unit)
+            reconcileGate = null
+            runCurrent()
+            assertTrue(writeStore.hasPrivateRoutes(), "failed Experimental-on scan leaves flag intact")
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            writes.flush()
+            runCurrent()
+            assertFalse(writeStore.hasPrivateRoutes(), "flush after Experimental-off still reconciles when prior toggle-on scan failed")
+            assertFalse(writes.privateRoutesHidden.value)
+
+            // 4. When Experimental turns back on and the initial homeserver scan fails, a later reconnect retries and reconciles.
+            typedPostsOn = true
+            writes.setTypedPostsEnabled(true)
+            runCurrent()
+            writes.savePrivateRoute(draft, me)
+            runCurrent()
+            val saved4 =
+                writes.privateRoutes.value
+                    .single()
+                    .record
+            accountState.value =
+                AccountState.SignedIn(user, cachedUser, Connection.Offline, typedPostsGranted = true, privateRoutesGranted = true)
+            runCurrent()
+            writes.deletePrivateRoute(saved4.uri, saved4.draft.name)
+            runCurrent()
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            failScans = 1
+            accountState.value =
+                AccountState.SignedIn(user, cachedUser, Connection.Online, typedPostsGranted = true, privateRoutesGranted = true)
+            runCurrent()
+            assertTrue(fakeWrites.stored.isEmpty(), "queued delete must execute on homeserver")
+            assertTrue(writeStore.hasPrivateRoutes(), "failed reconcile stays true until Experimental scan succeeds")
+
+            failScans = 1
+            typedPostsOn = true
+            writes.setTypedPostsEnabled(true)
+            runCurrent()
+            assertTrue(writeStore.hasPrivateRoutes(), "failed scan leaves flag intact")
+
+            accountState.value =
+                AccountState.SignedIn(
+                    user,
+                    cachedUser,
+                    Connection.Online,
+                    refreshing = true,
+                    typedPostsGranted = true,
+                    privateRoutesGranted = true,
+                )
+            runCurrent()
+            accountState.value =
+                AccountState.SignedIn(
+                    user,
+                    cachedUser,
+                    Connection.Online,
+                    refreshing = false,
+                    typedPostsGranted = true,
+                    privateRoutesGranted = true,
+                )
+            runCurrent()
+            assertFalse(writeStore.hasPrivateRoutes(), "reconnect after failed scan retries loadPrivateRoutes and clears flag")
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertFalse(writes.privateRoutesHidden.value)
+        }
+
+    @Test
+    fun unreadablePrivateRouteOnHomeserverKeepsHiddenFlagAcrossExperimentalToggle() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val user = AccountUser(me, "Alice", null)
+            val cachedUser = CachedAccount(me, "Alice", null, emptyList(), emptyList())
+            val accountState =
+                MutableStateFlow<AccountState>(
+                    AccountState.SignedIn(
+                        user = user,
+                        cached = cachedUser,
+                        connection = Connection.Online,
+                        typedPostsGranted = true,
+                        privateRoutesGranted = true,
+                    ),
+                )
+            val writeStore = MemoryWriteStore()
+            val fakeWrites =
+                object : FakePrivateRouteWrites(me) {
+                    override suspend fun privateRoutes(
+                        limit: Int,
+                        knownEditIds: Map<String, String>,
+                    ): PrivateRouteScanResult {
+                        listCalls++
+                        lastLimit = limit
+                        return PrivateRouteScanResult(routes = emptyList(), unreadable = 1)
+                    }
+                }
+            var typedPostsOn = true
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = FilePrivateRouteCache(FakeFileSystem()) { "/cache/private-routes.json".toPath() },
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+            runCurrent()
+
+            assertTrue(writeStore.hasPrivateRoutes(), "unreadable private route on homeserver must keep stored flag")
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertTrue(writes.privateRoutesHidden.value)
+
+            // Also when DeletePrivateRoute finishes while Experimental is off and an unreadable
+            // newer-version route still remains on the homeserver, reconcile keeps the flag.
+            val writeStore2 = MemoryWriteStore()
+            var returnUnreadable = false
+            val fakeWrites2 =
+                object : FakePrivateRouteWrites(me) {
+                    override suspend fun privateRoutes(
+                        limit: Int,
+                        knownEditIds: Map<String, String>,
+                    ): PrivateRouteScanResult =
+                        if (returnUnreadable) {
+                            listCalls++
+                            lastLimit = limit
+                            PrivateRouteScanResult(routes = emptyList(), unreadable = 1)
+                        } else {
+                            super.privateRoutes(limit, knownEditIds)
+                        }
+                }
+            var typedPosts2 = true
+            val account2 =
+                MutableStateFlow<AccountState>(
+                    AccountState.SignedIn(user, cachedUser, Connection.Online, typedPostsGranted = true, privateRoutesGranted = true),
+                )
+            val writes2 =
+                WriteController(
+                    writes = { fakeWrites2 },
+                    store = writeStore2,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = account2,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPosts2) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = FilePrivateRouteCache(FakeFileSystem()) { "/cache/private-routes-2.json".toPath() },
+                    privateRoutesEnabled = { typedPosts2 },
+                )
+            runCurrent()
+            val draft =
+                PrivateRouteDraft(
+                    name = "Readable",
+                    activity = PrivateRouteActivity.Hiking,
+                    waypoints = listOf(PrivateRouteWaypoint("geo:47.37,8.54"), PrivateRouteWaypoint("geo:47.39,8.56")),
+                    line = Polyline5.encode(listOf(GeoPoint(47.37, 8.54), GeoPoint(47.39, 8.56))),
+                )
+            writes2.savePrivateRoute(draft, me)
+            runCurrent()
+            val readable =
+                writes2.privateRoutes.value
+                    .single()
+                    .record
+            account2.value =
+                AccountState.SignedIn(user, cachedUser, Connection.Offline, typedPostsGranted = true, privateRoutesGranted = true)
+            runCurrent()
+            writes2.deletePrivateRoute(readable.uri, readable.draft.name)
+            runCurrent()
+            typedPosts2 = false
+            writes2.setTypedPostsEnabled(false)
+            runCurrent()
+            returnUnreadable = true
+            account2.value =
+                AccountState.SignedIn(user, cachedUser, Connection.Online, typedPostsGranted = true, privateRoutesGranted = true)
+            runCurrent()
+            assertTrue(writeStore2.hasPrivateRoutes(), "reconcile must keep stored flag when an unreadable route remains")
+            assertTrue(writes2.privateRoutesHidden.value)
+        }
+
     private class InMemoryRoutesStore : SavedRoutesStore {
         private val routes = mutableListOf<SavedRoute>()
         private val gpx = mutableMapOf<String, String>()
@@ -3729,6 +4175,7 @@ class PrivateRoutesTest {
         val stored = linkedMapOf<String, PrivateRouteRecord>()
         var failNextPut = false
         var listCalls = 0
+        var lastLimit: Int? = null
         var lastReturnedIds: List<String> = emptyList()
         var lastUnchangedIds: List<String> = emptyList()
         private var seq = 0
@@ -3805,6 +4252,7 @@ class PrivateRoutesTest {
             knownEditIds: Map<String, String>,
         ): PrivateRouteScanResult {
             listCalls++
+            lastLimit = limit
             val all =
                 stored.values
                     .toList()

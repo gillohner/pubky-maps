@@ -91,7 +91,9 @@ Sections appear in this order:
    which every account on the phone would see.
    Switching typed posts off hides homeserver routes, clears `private-routes.json` while keeping
    phone-only items, and shows `"Routes on your homeserver are hidden while Experimental is off."`
-   on **You** and **Routes** when the account has private routes.
+   on **You** and **Routes** when the account has private routes; if a queued delete completes while
+   typed posts are off, a 1-item check of `/priv/maps/v1/posts/` clears that notice once no
+   homeserver routes remain.
 6. **Tags (`N`):** your tags as a wrapping cloud, ordered by how many places carry each tag (with
    pending tags highlighted with a clock and higher-count tags emphasised); up to 12 tags show
    before **Show all `N` tags** expands inline. Tapping a tag opens a page of every place carrying

@@ -274,6 +274,9 @@ class WriteController(
     private var privateRoutesLoading = false
     private var privateRoutesSinceScan: Map<String, PrivateRouteRecord> = emptyMap()
     private var privateRouteDeletesSinceScan: Set<String> = emptySet()
+    private var privateRoutesReconcileJob: Job? = null
+    private var privateRoutesReconcileGen = 0L
+    private var privateRoutesFlagNeedsReconcile = false
     private var phoneData = PhoneData()
     private var labels: Map<String, String> = emptyMap()
     private var points: Map<String, GeoPoint> = emptyMap()
@@ -722,6 +725,7 @@ class WriteController(
                 val id = privateRouteIdFromPath(built.path)
                 val editId = privateRouteEditIdFromPath(built.path)
                 val record = PrivateRouteRecord(built.uri, built.path, id, editId, timestamp, draft, routeSignature, gpxHash)
+                cancelPrivateRoutesReconcile(clearPending = true)
                 if (!hasStoredPrivateRoutes) {
                     hasStoredPrivateRoutes = true
                     ioOrNull { store.setHasPrivateRoutes(true) }
@@ -751,7 +755,10 @@ class WriteController(
         name: String,
     ) = enqueue {
         if (!activePrivateOwner(privateRouteOwner(uri))) return@enqueue
-        if (add(WriteTarget("", null), WriteOp.DeletePrivateRoute(uri = uri, name = name))) send()
+        if (add(WriteTarget("", null), WriteOp.DeletePrivateRoute(uri = uri, name = name))) {
+            cancelPrivateRoutesReconcile()
+            send()
+        }
     }
 
     /** Reads the user's private `route` posts from `/priv/maps/v1/posts/` when Experimental is on. */
@@ -765,6 +772,7 @@ class WriteController(
                 ioOrNull { privateRouteCache?.clear() }
                 publish()
             } else if (viewer != null) {
+                cancelPrivateRoutesReconcile(clearPending = false)
                 loadCachedPrivateRoutes(viewer!!)
                 publish()
                 if (canSend() && !privateRoutesTried) loadPrivateRoutes()
@@ -1831,6 +1839,7 @@ class WriteController(
                 return@enqueue
             }
             send()
+            if (!privateRoutesEnabled() && privateRoutesFlagNeedsReconcile && canSend()) reconcilePrivateRoutesFlag()
         }
 
     /**
@@ -1970,6 +1979,7 @@ class WriteController(
             send()
             if (!listsTried) loadLists()
             if (privateRoutesEnabled() && !privateRoutesTried) loadPrivateRoutes()
+            if (!privateRoutesEnabled() && privateRoutesFlagNeedsReconcile) reconcilePrivateRoutesFlag()
             nameMissing()
             syncAccountCovers(prune = false)
         } else {
@@ -1997,7 +2007,7 @@ class WriteController(
             retryJob = null
             listsJob?.cancel()
             listsJob = null
-            clearPrivateRoutesState()
+            clearPrivateRoutesState(clearReconcilePending = true)
             hasStoredPrivateRoutes = false
             coverFetchJob?.cancel()
             coverFetchJob = null
@@ -2067,6 +2077,7 @@ class WriteController(
             ioOrNull { privateRouteCache?.clear() }
             cachedPrivateRoutes = emptyList()
             hasStoredPrivateRoutes = false
+            privateRoutesFlagNeedsReconcile = false
         }
     }
 
@@ -2618,6 +2629,7 @@ class WriteController(
             is WriteOp.SavePrivateRoute -> {
                 val record = result as? PrivateRouteRecord
                 if (record != null) {
+                    cancelPrivateRoutesReconcile(clearPending = true)
                     if (!hasStoredPrivateRoutes) {
                         hasStoredPrivateRoutes = true
                         ioOrNull { store.setHasPrivateRoutes(true) }
@@ -2650,15 +2662,23 @@ class WriteController(
                     privateRoutesSinceScan = privateRoutesSinceScan - op.uri
                     privateRouteDeletesSinceScan = privateRouteDeletesSinceScan + op.uri
                 }
-                if (
-                    privateRoutesEnabled() &&
-                    cachedPrivateRoutes.isEmpty() &&
-                    !privateRoutesLoading &&
-                    queue.none { it.seq != inFlight && it.op is WriteOp.SavePrivateRoute } &&
-                    hasStoredPrivateRoutes
+                if (privateRoutesEnabled()) {
+                    if (
+                        cachedPrivateRoutes.isEmpty() &&
+                        !privateRoutesLoading &&
+                        queue.none { it.seq != inFlight && it.op is WriteOp.SavePrivateRoute } &&
+                        hasStoredPrivateRoutes
+                    ) {
+                        hasStoredPrivateRoutes = false
+                        ioOrNull { store.setHasPrivateRoutes(false) }
+                        privateRoutesFlagNeedsReconcile = false
+                    }
+                } else if (
+                    hasStoredPrivateRoutes &&
+                    queue.none { it.seq != inFlight && (it.op is WriteOp.SavePrivateRoute || it.op is WriteOp.DeletePrivateRoute) }
                 ) {
-                    hasStoredPrivateRoutes = false
-                    ioOrNull { store.setHasPrivateRoutes(false) }
+                    privateRoutesFlagNeedsReconcile = true
+                    reconcilePrivateRoutesFlag()
                 }
             }
 
@@ -2871,7 +2891,9 @@ class WriteController(
             refreshed.forEach { byUri[it.uri] = it }
             written.forEach { byUri[it.uri] = it }
             val merged = byUri.values.sortedByDescending { it.createdAtMs }
-            val nowHasPrivate = merged.isNotEmpty() || queue.any { it.op is WriteOp.SavePrivateRoute }
+            val nowHasPrivate =
+                merged.isNotEmpty() || scan.unreadable > 0 || queue.any { it.op is WriteOp.SavePrivateRoute }
+            privateRoutesFlagNeedsReconcile = false
             if (hasStoredPrivateRoutes != nowHasPrivate) {
                 hasStoredPrivateRoutes = nowHasPrivate
                 ioOrNull { store.setHasPrivateRoutes(nowHasPrivate) }
@@ -2879,7 +2901,44 @@ class WriteController(
             ioOrNull { privateRouteCache?.replace(merged) }
             cachedPrivateRoutes = merged
             publish()
+        } else if (scan == null && privateRoutesEnabled()) {
+            privateRoutesTried = false
         }
+    }
+
+    /**
+     * Checks `/priv/maps/v1/posts/` with a 1-item scan after a queued [WriteOp.DeletePrivateRoute]
+     * succeeds while Settings → Experimental is off (when the phone cache was cleared), clearing
+     * [hasStoredPrivateRoutes] if no private routes remain on the homeserver.
+     */
+    private fun reconcilePrivateRoutesFlag() {
+        if (privateRoutesEnabled() || !hasStoredPrivateRoutes || !canSend() || privateRoutesReconcileJob?.isActive == true) return
+        if (signedIn?.privateRoutesGranted == false) return
+        if (queue.any { it.op is WriteOp.SavePrivateRoute || it.op is WriteOp.DeletePrivateRoute }) return
+        val made = generation
+        val reconcileGen = ++privateRoutesReconcileGen
+        privateRoutesReconcileJob =
+            scope.launch {
+                val scanned = attempt { coreWrites().privateRoutes(1, emptyMap()) }
+                enqueue {
+                    if (made != generation || reconcileGen != privateRoutesReconcileGen) return@enqueue
+                    privateRoutesReconcileJob = null
+                    val scan = scanned.getOrNull() ?: return@enqueue
+                    if (privateRoutesEnabled()) return@enqueue
+                    privateRoutesFlagNeedsReconcile = false
+                    if (
+                        hasStoredPrivateRoutes &&
+                        scan.routes.isEmpty() &&
+                        scan.unchangedIds.isEmpty() &&
+                        scan.unreadable == 0 &&
+                        queue.none { it.op is WriteOp.SavePrivateRoute || it.op is WriteOp.DeletePrivateRoute }
+                    ) {
+                        hasStoredPrivateRoutes = false
+                        ioOrNull { store.setHasPrivateRoutes(false) }
+                        publish()
+                    }
+                }
+            }
     }
 
     private fun isBeyondScan(
@@ -3204,7 +3263,7 @@ class WriteController(
     /** [place] spelled as the core stores places, to compare it with the user's own data ([OwnData.forPlace]). */
     fun normalize(place: String): String = core?.normalize(place) ?: place
 
-    private fun clearPrivateRoutesState() {
+    private fun clearPrivateRoutesState(clearReconcilePending: Boolean = false) {
         privateRoutesScanGen++
         privateRoutesJob?.cancel()
         privateRoutesJob = null
@@ -3213,6 +3272,14 @@ class WriteController(
         privateRoutesSinceScan = emptyMap()
         privateRouteDeletesSinceScan = emptySet()
         cachedPrivateRoutes = emptyList()
+        cancelPrivateRoutesReconcile(clearPending = clearReconcilePending)
+    }
+
+    private fun cancelPrivateRoutesReconcile(clearPending: Boolean = false) {
+        privateRoutesReconcileGen++
+        privateRoutesReconcileJob?.cancel()
+        privateRoutesReconcileJob = null
+        if (clearPending) privateRoutesFlagNeedsReconcile = false
     }
 
     private suspend fun loadCachedPrivateRoutes(owner: String) {
