@@ -1,5 +1,5 @@
 name: fuel-prices
-# Builds compact per-country European fuel-price files from the keyless official sources and
+# Builds compact per-country fuel-price files from keyless official sources and
 # publishes them to the `fuel-prices` release so the app fetches only the country file(s) needed
 # without sending the phone's position.
 on:
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build-and-publish:
-    name: Build and publish European fuel prices
+    name: Build and publish per-country fuel prices
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -67,8 +67,8 @@ jobs:
           else
             gh release create fuel-prices -R "$GITHUB_REPOSITORY" \
               --prerelease --latest=false \
-              --title "European fuel prices" \
-              --notes "Per-country fuel price files built from the official keyless feeds (FR, ES, IT, AT, PT, SI, HR, DK, LU, BE, IS)."
+              --title "Per-country fuel prices" \
+              --notes "Per-country fuel price files built from the keyless feeds (FR, ES, IT, AT, PT, SI, HR, DK, LU, BE, IS, AU/WA)."
           fi
           shopt -s nullglob
           country_files=(dist/*.json.gz)

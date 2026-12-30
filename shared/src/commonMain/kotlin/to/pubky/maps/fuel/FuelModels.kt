@@ -21,8 +21,8 @@ import kotlin.math.ceil
 import kotlin.math.roundToLong
 import kotlin.time.Instant
 
-/** Supported keyless European countries whose fuel-price feeds are built into per-country files. */
-val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk", "lu", "be", "is")
+/** Supported keyless countries whose fuel-price feeds are built into per-country files. */
+val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk", "lu", "be", "is", "au")
 
 /** Supported countries whose feed holds only the legal maximum price, no station's own price. */
 val COUNTRY_MAX_ONLY_FUEL_COUNTRIES: Set<String> = setOf("lu", "be")
@@ -36,6 +36,9 @@ internal const val MIN_PLAUSIBLE_DKK_FUEL_PRICE = 3.0
 /** Minimum plausible fuel price in ISK/unit. */
 internal const val MIN_PLAUSIBLE_ISK_FUEL_PRICE = 50.0
 
+/** Minimum plausible fuel price in AUD/unit. */
+internal const val MIN_PLAUSIBLE_AUD_FUEL_PRICE = 0.50
+
 /** Maximum plausible fuel price in EUR/unit. */
 internal const val MAX_PLAUSIBLE_FUEL_PRICE = 10.0
 
@@ -45,17 +48,24 @@ internal const val MAX_PLAUSIBLE_DKK_FUEL_PRICE = 100.0
 /** Maximum plausible fuel price in ISK/unit. */
 internal const val MAX_PLAUSIBLE_ISK_FUEL_PRICE = 1000.0
 
+/** Maximum plausible fuel price in AUD/unit. */
+internal const val MAX_PLAUSIBLE_AUD_FUEL_PRICE = 10.0
+
 /** Fixed DKK-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
 internal const val DKK_PER_EUR_FOR_SORT = 7.46
 
 /** Fixed ISK-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
 internal const val ISK_PER_EUR_FOR_SORT = 145.0
 
+/** Fixed AUD-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
+internal const val AUD_PER_EUR_FOR_SORT = 1.67
+
 /** Returns the default ISO 4217 currency code for a supported fuel-price [country]. */
 fun defaultCurrencyForCountry(country: String): String =
     when (country.lowercase()) {
         "dk" -> "DKK"
         "is" -> "ISK"
+        "au" -> "AUD"
         else -> "EUR"
     }
 
@@ -63,6 +73,7 @@ internal fun minPlausibleFuelPrice(currency: String): Double =
     when (currency.trim().uppercase()) {
         "DKK" -> MIN_PLAUSIBLE_DKK_FUEL_PRICE
         "ISK" -> MIN_PLAUSIBLE_ISK_FUEL_PRICE
+        "AUD" -> MIN_PLAUSIBLE_AUD_FUEL_PRICE
         else -> MIN_PLAUSIBLE_FUEL_PRICE
     }
 
@@ -70,6 +81,7 @@ internal fun maxPlausibleFuelPrice(currency: String): Double =
     when (currency.trim().uppercase()) {
         "DKK" -> MAX_PLAUSIBLE_DKK_FUEL_PRICE
         "ISK" -> MAX_PLAUSIBLE_ISK_FUEL_PRICE
+        "AUD" -> MAX_PLAUSIBLE_AUD_FUEL_PRICE
         else -> MAX_PLAUSIBLE_FUEL_PRICE
     }
 
@@ -79,6 +91,7 @@ internal fun FuelPriceEntry.euroPriceForSort(): Double =
         "EUR" -> price
         "DKK" -> price / DKK_PER_EUR_FOR_SORT
         "ISK" -> price / ISK_PER_EUR_FOR_SORT
+        "AUD" -> price / AUD_PER_EUR_FOR_SORT
         else -> Double.POSITIVE_INFINITY
     }
 
@@ -104,6 +117,7 @@ enum class FuelGrade(
     E10("e10", "E10", listOf("fuel:e10")),
     Petrol98("petrol98", "Petrol 98", listOf("fuel:octane_98")),
     Petrol100("petrol100", "Petrol 100", listOf("fuel:octane_100")),
+    Petrol91("petrol91", "Petrol 91", listOf("fuel:octane_91")),
     Lpg("lpg", "LPG", listOf("fuel:lpg")),
     Cng("cng", "CNG", listOf("fuel:cng"), defaultUnit = "kg"),
     CngM3("cng_m3", "CNG (m³)", listOf("fuel:cng"), defaultUnit = "m³"),
@@ -665,8 +679,8 @@ internal fun normalizeFuelUnit(
     }
 
 /**
- * Formats a fuel price in [currency] (`EUR` 3 decimals with `€`, `DKK` 2 decimals with `kr`,
- * `ISK` 1 decimal with `ISK`, others 2 decimals with ISO code).
+ * Formats a fuel price in [currency] (`EUR` 3 decimals with `€`, `AUD` 3 decimals with `A$`,
+ * `DKK` 2 decimals with `kr`, `ISK` 1 decimal with `ISK`, others 2 decimals with ISO code).
  */
 fun formatFuelPrice(
     price: Double,
@@ -677,11 +691,12 @@ fun formatFuelPrice(
     val safeUnit = normalizeFuelUnit(unit, defaultUnit = "L")
     val suffix = if (safeUnit == "L" && !includeLiterUnit) "" else "/$safeUnit"
     val code = currency.trim().uppercase().ifEmpty { "EUR" }
-    if (code == "EUR") {
+    if (code == "EUR" || code == "AUD") {
         val millis = (price * 1000.0).roundToLong().coerceAtLeast(0L)
         val whole = millis / 1000L
         val frac = (millis % 1000L).toString().padStart(3, '0')
-        return "€$whole.$frac$suffix"
+        val symbol = if (code == "AUD") "A$" else "€"
+        return "$symbol$whole.$frac$suffix"
     }
     if (code == "ISK") {
         val tenths = (price * 10.0).roundToLong().coerceAtLeast(0L)
@@ -744,8 +759,7 @@ fun fuelSummaryText(
     val shown = ArrayList<FuelPriceEntry>(2)
     val preferred = preferredGrade?.let { prices.bestPriceFor(it) }
     if (preferred != null) shown += preferred
-    val fallbackGrades = listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol98, FuelGrade.Lpg, FuelGrade.Cng)
-    for (grade in fallbackGrades) {
+    for (grade in FUEL_FALLBACK_GRADES) {
         if (shown.size >= 2) break
         if (shown.any { it.grade == grade }) continue
         prices.bestPriceFor(grade)?.let { shown += it }
@@ -779,6 +793,24 @@ fun availableFuelGrades(pricesList: List<FuelStationPrices>): List<FuelGrade> {
 }
 
 private val ICELANDIC_PETROL_QUERY_REGEX = Regex("""\bbens[ií]n\b""")
+
+/**
+ * Petrol 91 as its own fuel word ("ULP", "unleaded 91", "RON 91"), never a bare 91: a postcode, house
+ * or road number ("station 91000", "N91") must not pick a grade that most countries do not sell.
+ */
+private val PETROL_91_QUERY_REGEX = Regex("""\bulp\b|\b(?:petrol|unleaded|octane|ron)\s*91\b""")
+
+/** Grades shown, in this order, when a station has no price for the grade the user looks for. */
+internal val FUEL_FALLBACK_GRADES =
+    listOf(
+        FuelGrade.Diesel,
+        FuelGrade.Petrol95,
+        FuelGrade.E10,
+        FuelGrade.Petrol98,
+        FuelGrade.Petrol91,
+        FuelGrade.Lpg,
+        FuelGrade.Cng,
+    )
 
 /**
  * Picks the best default [FuelGrade] for a fuel query (`"lpg"`, `"petrol 95"`, etc.), consulting
@@ -861,6 +893,12 @@ fun preferredFuelGradeForQuery(
                 listOf(FuelGrade.E10, FuelGrade.Petrol95)
             }
 
+            // A Petrol 91 word where nobody sells it falls through: "petrol 91" to petrol, "ULP" to the defaults.
+            "fuel:octane_91" in requiredFactKeys ||
+                (PETROL_91_QUERY_REGEX.containsMatchIn(q) && FuelGrade.Petrol91 in available) -> {
+                listOf(FuelGrade.Petrol91)
+            }
+
             "fuel:octane_95" in requiredFactKeys ||
                 "fuel:e5" in requiredFactKeys ||
                 q.contains("95") ||
@@ -875,7 +913,7 @@ fun preferredFuelGradeForQuery(
                                 q.contains("gasolina")
                         )
                 ) -> {
-                listOf(FuelGrade.Petrol95, FuelGrade.E10)
+                listOf(FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol91)
             }
 
             else -> {
@@ -894,6 +932,5 @@ fun preferredFuelGradeForQuery(
         val vehicleCandidates = FuelGrade.entries.filter { normalizedPreferred in it.osmKeys }
         return vehicleCandidates.firstOrNull { it in available }
     }
-    val defaults = listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol98, FuelGrade.Lpg, FuelGrade.Cng)
-    return defaults.firstOrNull { it in available } ?: available.firstOrNull()
+    return FUEL_FALLBACK_GRADES.firstOrNull { it in available } ?: available.firstOrNull()
 }

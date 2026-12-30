@@ -299,6 +299,7 @@ object ServerDefaults {
                 "https://statbel.fgov.be/en/themes/energy/official-rate-petroleum-products",
             ),
             AttributionLink("Gasvaktin", "https://gasvaktin.is/"),
+            AttributionLink("FuelWatch", "https://www.fuelwatch.wa.gov.au/"),
         )
     val ndwChargers =
         AttributionLink("NDW Open Data (CC0 1.0)", "https://opendata.ndw.nu", chipLabel = "NDW Open Data")
@@ -1462,9 +1463,9 @@ object ServerDefaults {
                 // grid cell centroid (~11 km) for the past 14 days of rain and temperature, never the
                 // exact view or user point.
                 Service.OpenMeteo to listOf(ServerEntry("Open-Meteo", "https://api.open-meteo.com", listOf(openMeteo))),
-                // Official European fuel prices: compact per-country files built on a schedule from
-                // the keyless national feeds (FR, ES, IT, AT, PT, SI, HR, DK). The phone downloads
-                // only the country file(s) needed and never sends its position.
+                // Official fuel prices: compact per-country files built on a schedule from keyless
+                // public feeds (FR, ES, IT, AT, PT, SI, HR, DK, LU, BE, IS, AU/WA). The phone
+                // downloads only the country file(s) needed and never sends its position.
                 Service.FuelPrices to
                     listOf(
                         ServerEntry(

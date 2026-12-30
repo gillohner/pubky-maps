@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Fetches and compacts the keyless European fuel-price datasets into one gzipped JSON file
-per country plus fuel-manifest.json for the Pubky Maps scheduled fuel-prices release.
+"""Fetches and compacts keyless fuel-price datasets into one gzipped JSON file per country
+plus fuel-manifest.json for the Pubky Maps scheduled fuel-prices release.
 
 Usage:
   python3 -I scripts/fuel/build-fuel-prices.py --out dist/ [--previous-dir prev/]
@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import csv
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import gzip
 import hashlib
@@ -23,6 +23,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
 USER_AGENT = "PubkyMaps-FuelBuilder/1.0 (+https://github.com/gillohner/pubky-maps)"
@@ -33,12 +34,14 @@ MIN_PLAUSIBLE_PRICE_BY_CURRENCY = {
     "EUR": MIN_PLAUSIBLE_PRICE,
     "DKK": 3.0,
     "ISK": 50.0,
+    "AUD": 0.5,
 }
 MAX_PLAUSIBLE_PRICE = 10.0
 MAX_PLAUSIBLE_PRICE_BY_CURRENCY = {
     "EUR": MAX_PLAUSIBLE_PRICE,
     "DKK": 100.0,
     "ISK": 1000.0,
+    "AUD": 10.0,
 }
 Q8_RETRY_INTERVAL_SECONDS = 86400
 Q8_MAX_DETAIL_REQUESTS = 600
@@ -124,6 +127,14 @@ SOURCES = {
         "rhythmHours": 96,
         "priceRhythmHours": 168,
     },
+    "au": {
+        "sourceName": "FuelWatch",
+        "sourceUrl": "https://www.fuelwatch.wa.gov.au/",
+        "currency": "AUD",
+        # A FuelWatch day's prices hold from 06:00 to 06:00 Perth: one day, then they are old.
+        "rhythmHours": 24,
+        "priceRhythmHours": 24,
+    },
 }
 
 COUNTRY_BOUNDS = {
@@ -136,6 +147,7 @@ COUNTRY_BOUNDS = {
     "hr": (42.2, 46.7, 13.3, 19.6),
     "dk": (54.4, 57.9, 7.9, 15.3),
     "is": (63.0, 67.0, -25.0, -13.0),
+    "au": (-36.0, -13.0, 112.0, 129.5),
 }
 
 
@@ -2004,6 +2016,256 @@ def fetch_is(fetched_at: int) -> dict[str, object]:
     return parse_is_payload(json.loads(decode_text(raw)), fetched_at, source_updated_at=source_updated_at)
 
 
+AU_PRODUCTS: tuple[tuple[int, str], ...] = (
+    (1, "petrol91"),
+    (2, "petrol95"),
+    (4, "diesel"),
+    (5, "lpg"),
+    (6, "petrol98"),
+    (10, "e85"),
+    (11, "diesel_plus"),
+)
+AU_GRADE_ORDER = {grade: idx for idx, (_, grade) in enumerate(AU_PRODUCTS)}
+MAX_AU_CLOCK_SKEW_SECONDS = 900
+_PERTH_TZ = ZoneInfo("Australia/Perth")
+
+
+def _parse_au_rfc2822_dt(raw: str | None, fetched_at: int) -> int | None:
+    text = clean_text(raw)
+    if not text:
+        return None
+    try:
+        dt = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_PERTH_TZ)
+    at = int(dt.astimezone(timezone.utc).timestamp())
+    if at <= 0:
+        return None
+    if at > fetched_at:
+        if at - fetched_at <= MAX_AU_CLOCK_SKEW_SECONDS:
+            return fetched_at
+        return None
+    return at
+
+
+AU_DAY_START_HOUR = 6
+# Petrol 91 and Diesel are what most WA drivers fill up with: a run without them keeps the last file.
+AU_CORE_GRADES = ("petrol91", "diesel")
+
+
+def au_valid_day(at: int) -> date:
+    """The FuelWatch day whose prices hold at [at]: day D holds from D 06:00 to D+1 06:00 Perth."""
+    local = datetime.fromtimestamp(at, _PERTH_TZ)
+    if local.hour < AU_DAY_START_HOUR:
+        return local.date() - timedelta(days=1)
+    return local.date()
+
+
+def _au_day_start(day: date) -> int:
+    return int(datetime(day.year, day.month, day.day, AU_DAY_START_HOUR, 0, 0, tzinfo=_PERTH_TZ).timestamp())
+
+
+def _au_channel(xml_bytes: bytes) -> ET.Element:
+    """Parses one FuelWatch RSS answer, refusing anything but UTF-8 without DTDs or entities."""
+    try:
+        text = xml_bytes.decode("utf-8-sig", errors="strict")
+    except UnicodeDecodeError as err:
+        raise ValueError(f"Australia FuelWatch XML is not UTF-8: {err}") from err
+    # A NUL is never in a UTF-8 feed; UTF-16 without a BOM decodes as UTF-8 with NULs between letters.
+    if "\x00" in text:
+        raise ValueError("Australia FuelWatch XML contains NUL characters")
+    if re.search(r"<!(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
+        raise ValueError("Australia FuelWatch XML contains disallowed DOCTYPE/ENTITY")
+    root = ET.fromstring(text)
+    channel = root.find("channel")
+    if channel is None:
+        raise ValueError("Australia FuelWatch RSS missing <channel>")
+    return channel
+
+
+def _au_feed_days(xml_bytes: bytes) -> set[str]:
+    return {clean_text(item.findtext("date")) or "" for item in _au_channel(xml_bytes).findall("item")}
+
+
+def _format_au_suburb(raw: str | None) -> str | None:
+    text = clean_text(raw)
+    if not text:
+        return None
+    return text.title() if text.isupper() else text
+
+
+def _au_station_id(name: str, address: str | None, location: str | None) -> str:
+    key = "|".join((name.lower(), (address or "").lower(), (location or "").lower()))
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    return f"wa-{digest}"
+
+
+def parse_au_feeds(
+    feeds: list[tuple[str, bytes]],
+    fetched_at: int,
+    previous_grade_counts: dict[str, int] | None = None,
+) -> dict[str, object]:
+    """Merges FuelWatch's product feeds, keeping only the day whose prices hold at [fetched_at].
+
+    Every price is stamped with its day's 06:00 Perth, when it starts to hold. Raises when Petrol 91 or
+    Diesel has no price, or fewer than 70 % of [previous_grade_counts], so the previous file is kept.
+    """
+    valid_day = au_valid_day(fetched_at)
+    valid_day_text = valid_day.isoformat()
+    valid_from = _au_day_start(valid_day)
+    stations_by_id: dict[str, dict[str, object]] = {}
+    prices_by_station: dict[str, dict[str, dict[str, object]]] = {}
+    build_times: list[int] = []
+
+    for grade, xml_bytes in feeds:
+        if grade not in AU_GRADE_ORDER:
+            continue
+        channel = _au_channel(xml_bytes)
+        build_at = _parse_au_rfc2822_dt(channel.findtext("lastBuildDate"), fetched_at)
+        if build_at is None:
+            raise ValueError("Australia FuelWatch RSS missing valid <lastBuildDate>")
+        build_times.append(build_at)
+
+        for item in channel.findall("item"):
+            # Another day's prices do not hold now: neither yesterday's after 06:00 nor today's before.
+            if clean_text(item.findtext("date")) != valid_day_text:
+                continue
+            name = clean_text(item.findtext("trading-name"))
+            if not name:
+                continue
+            try:
+                lat = float(clean_text(item.findtext("latitude")) or "")
+                lon = float(clean_text(item.findtext("longitude")) or "")
+            except ValueError:
+                continue
+            coords = valid_coords("au", lat, lon)
+            if not coords:
+                continue
+            raw_price = clean_text(item.findtext("price"))
+            if not raw_price:
+                continue
+            try:
+                cents = float(raw_price.replace(",", "."))
+            except ValueError:
+                continue
+            if cents != cents:  # NaN
+                continue
+            price_aud = parse_decimal(cents / 100.0, currency="AUD")
+            if price_aud is None:
+                continue
+            item_at = valid_from
+
+            brand = clean_text(item.findtext("brand"))
+            street = clean_text(item.findtext("address"))
+            suburb = _format_au_suburb(item.findtext("location"))
+            address = ", ".join(p for p in (street, suburb) if p) or None
+            sid = _au_station_id(name, street, suburb)
+
+            if sid not in stations_by_id:
+                stations_by_id[sid] = {
+                    "id": sid,
+                    "lat": coords[0],
+                    "lon": coords[1],
+                    "brand": brand,
+                    "name": name,
+                    "address": address,
+                }
+                prices_by_station[sid] = {}
+            else:
+                existing = stations_by_id[sid]
+                if not existing.get("brand") and brand:
+                    existing["brand"] = brand
+                if not existing.get("address") and address:
+                    existing["address"] = address
+
+            _upsert_min_grade_price(prices_by_station[sid], grade, price_aud, item_at, "L")
+
+    if not build_times:
+        raise ValueError("Australia FuelWatch feeds missing valid <lastBuildDate>")
+    # Every price holds from the day's 06:00, also when a feed was built before it (Day=yesterday).
+    source_updated_at = valid_from
+
+    for grade in AU_CORE_GRADES:
+        count = sum(1 for grade_map in prices_by_station.values() if grade in grade_map)
+        if count == 0:
+            raise ValueError(f"Australia FuelWatch has no {grade} prices for {valid_day_text}")
+        prev = (previous_grade_counts or {}).get(grade, 0)
+        if prev > 0 and count < prev * MIN_STATION_KEEP_RATIO:
+            raise ValueError(f"Australia FuelWatch has {count} {grade} prices (< 70% of previous {prev})")
+
+    stations: list[dict[str, object]] = []
+    for sid in sorted(stations_by_id):
+        grade_map = prices_by_station[sid]
+        if not grade_map:
+            continue
+        ordered_prices = [grade_map[g] for g in sorted(grade_map, key=lambda k: AU_GRADE_ORDER[k])]
+        meta = stations_by_id[sid]
+        stations.append(
+            make_station(
+                sid,
+                float(meta["lat"]),  # type: ignore[arg-type]
+                float(meta["lon"]),  # type: ignore[arg-type]
+                meta["brand"],  # type: ignore[arg-type]
+                meta["name"],  # type: ignore[arg-type]
+                meta["address"],  # type: ignore[arg-type]
+                ordered_prices,
+            )
+        )
+
+    return {
+        "country": "au",
+        "currency": "AUD",
+        "fetchedAt": fetched_at,
+        "sourceUpdatedAt": source_updated_at,
+        "stations": stations,
+    }
+
+
+def _load_prev_au_grade_counts(previous_dir: Path | None, prev_entry: dict[str, object] | None) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    if previous_dir is None or not prev_entry:
+        return counts
+    path = previous_dir / _safe_country_filename("au", prev_entry.get("file"))
+    if not path.is_file():
+        return counts
+    try:
+        prev_json = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
+    except Exception as err:
+        print(f"warning: au: ignoring unreadable previous file: {err}", file=sys.stderr)
+        return counts
+    raw_stations = prev_json.get("stations") if isinstance(prev_json, dict) else None
+    for st in raw_stations if isinstance(raw_stations, list) else []:
+        prices = st.get("prices") if isinstance(st, dict) else None
+        grades = {p.get("grade") for p in prices if isinstance(p, dict)} if isinstance(prices, list) else set()
+        for grade in grades:
+            if isinstance(grade, str):
+                counts[grade] = counts.get(grade, 0) + 1
+    return counts
+
+
+def _au_feed_url(product_id: int, day: str) -> str:
+    return f"https://www.fuelwatch.wa.gov.au/fuelwatch/fuelWatchRSS?Product={product_id}&Day={day}"
+
+
+def fetch_au(
+    fetched_at: int,
+    previous_dir: Path | None = None,
+    prev_entry: dict[str, object] | None = None,
+) -> dict[str, object]:
+    # Day=today follows the calendar: before 06:00 Perth it already shows prices that hold only
+    # from 06:00, so the day that holds now is then Day=yesterday.
+    valid_day_text = au_valid_day(fetched_at).isoformat()
+    feeds: list[tuple[str, bytes]] = []
+    for product_id, grade in AU_PRODUCTS:
+        _, raw = http_get(_au_feed_url(product_id, "today"))
+        if valid_day_text not in _au_feed_days(raw):
+            _, raw = http_get(_au_feed_url(product_id, "yesterday"))
+        feeds.append((grade, raw))
+    return parse_au_feeds(feeds, fetched_at, _load_prev_au_grade_counts(previous_dir, prev_entry))
+
+
 FETCHERS = {
     "fr": fetch_fr,
     "es": fetch_es,
@@ -2016,6 +2278,7 @@ FETCHERS = {
     "lu": fetch_lu,
     "be": fetch_be,
     "is": fetch_is,
+    "au": fetch_au,
 }
 
 
@@ -2160,7 +2423,7 @@ def build(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build compact per-country European fuel-price files.")
+    parser = argparse.ArgumentParser(description="Build compact per-country fuel-price files.")
     parser.add_argument("--countries", nargs="+", default=list(SOURCES.keys()), choices=list(SOURCES.keys()))
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--previous-dir", type=Path, default=None)

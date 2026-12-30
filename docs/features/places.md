@@ -172,8 +172,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    (diesel, petrol grades, LPG, CNG, AdBlue, E85), live or cached fuel prices (`Fuel prices` with
    price per unit, fuel grade, update time, **`Old`** badge on stale grade rows and `Old · …` on the
    summary timestamp when the feed or latest timestamp itself is older than that source's own
-   rhythm, and a tappable `Source: …` link) in supported European countries (`fr`, `es`, `it`, `at`,
-   `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`) when the station matches a feed entry by 1-to-1 distance and brand (or an
+   rhythm, and a tappable `Source: …` link) in supported countries (`fr`, `es`, `it`, `at`,
+   `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, and Western Australia in `au`, where a FuelWatch day's prices
+   hold from 06:00 to 06:00 Perth time and are `Old` after it) when the station matches a feed entry by 1-to-1 distance and brand (or an
    unambiguous single unbranded feed station within 100 m with none within 200 m), falls back to the
    country's legal maximum price (`at most €…/L` and `Legal maximum · Updated …`, filtered by the
    station's known `fuel:*` tags when present, respecting `addr:country` first and withholding
