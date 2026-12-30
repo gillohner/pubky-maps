@@ -75,6 +75,7 @@ class WriteScreenshotTest {
     ) {
         Phone(412, 915),
         SmallPhone(360, 780),
+        SplitPhone(280, 780),
         Tablet(1280, 800),
 
         /** A phone as tall as the whole page, to see every section at once. */
@@ -553,6 +554,18 @@ class WriteScreenshotTest {
     @Test
     fun listPageNewTabletDark() = capture("write-lists-new", Device.Tablet, dark = true) { ListPageShot(newOpen = true) }
 
+    @Test
+    fun listPageNewLargeFontPhoneLight() =
+        capture("write-lists-new", Device.Phone, dark = false, largeFont = true) { ListPageShot(newOpen = true) }
+
+    @Test
+    fun listPageNewLargeFontSmallPhoneLight() =
+        capture("write-lists-new", Device.SmallPhone, dark = false, largeFont = true) { ListPageShot(newOpen = true) }
+
+    @Test
+    fun listPageNewLargeFontSplitPhoneLight() =
+        capture("write-lists-new", Device.SplitPhone, dark = false, largeFont = true) { ListPageShot(newOpen = true) }
+
     @Composable
     private fun SavedScreenShot() {
         SavedScreen(
@@ -607,6 +620,10 @@ class WriteScreenshotTest {
 
     @Test
     fun savedScreenLargeFontPhoneDark() = capture("write-saved", Device.Phone, dark = true, largeFont = true) { SavedScreenShot() }
+
+    @Test
+    fun savedScreenLargeFontSmallPhoneLight() =
+        capture("write-saved", Device.SmallPhone, dark = false, largeFont = true) { SavedScreenShot() }
 
     @Composable
     private fun SavedScreenEmptyShot() {

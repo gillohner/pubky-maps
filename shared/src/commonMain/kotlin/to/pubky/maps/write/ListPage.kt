@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
@@ -33,6 +32,7 @@ import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.SystemBack
 
 /** The spec's limit for a list's name. */
@@ -272,10 +272,16 @@ private fun NewCollectionForm(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            WriteSectionTitle("New collection", Modifier.weight(1f))
-            if (state.newFormClosable) TextButton(onClick = onCancel) { Text("Cancel") }
-        }
+        NoteWithAction(
+            note = { WriteSectionTitle("New collection") },
+            action =
+                if (state.newFormClosable) {
+                    { TextButton(onClick = onCancel) { Text("Cancel") } }
+                } else {
+                    null
+                },
+            modifier = Modifier.fillMaxWidth(),
+        )
         CollectionFormFields(
             name = state.newName,
             description = state.newDescription,

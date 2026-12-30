@@ -215,6 +215,9 @@ form for a new one: title, description and where it goes.
   line's place, so the form does not move.
 - Starting on the form (tapping into a field, typing, picking where it goes) opens it. It then stays
   until Cancel, back or Create, also when the read finds collections.
+- When **New collection** fits beside **Cancel** on one line they share that line; on narrower or
+  large-font screens **New collection** takes the full width and **Cancel** sits underneath at the
+  end.
 - A full collection cannot be ticked, only unticked when it holds the place. When it does not hold
   the place, its row says what fills it: "Full: 100 of 100 places", or "Full: 1 place and 99 other
   links" when other apps' objects share it.
@@ -223,9 +226,9 @@ form for a new one: title, description and where it goes.
 
 The **Bookmarks** screen opens from the search page (or from **You**).
 
-- It has one **Bookmarked places** row (how many, how many not sent yet) above the collections, as
-  pubky.app's collections page has its Bookmarks card first. So a long run of Bookmarks never pushes
-  the collections away.
+- It has one **Bookmarked places** row (how many, how many not sent yet; wrapping up to two lines
+  when narrow or at large font) above the collections, as pubky.app's collections page has its
+  Bookmarks card first. So a long run of Bookmarks never pushes the collections away.
 - **New collection** under **Your collections** creates a collection directly (Title, optional
   Description, and `On this phone`, or `Private` / `Public` when signed in, with its plain
   sentence).

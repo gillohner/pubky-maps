@@ -6,7 +6,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -43,6 +46,9 @@ import to.pubky.maps.routes.savedRouteFactsText
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.Kept
+import to.pubky.maps.write.ListChoice
+import to.pubky.maps.write.ListPage
+import to.pubky.maps.write.ListPageState
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPost
@@ -223,6 +229,102 @@ class PlaceRowsLargeFontTest {
     fun theBookmarksPageShowsACollectionsLongNameWhole() {
         show { Bookmarks() }
         assertWholeOnMoreLines(LONG_COLLECTION)
+    }
+
+    @Test
+    fun theBookmarksPageShowsBookmarkedPlacesWholeWhenNarrow() {
+        show {
+            Box(Modifier.width(360.dp)) {
+                Bookmarks()
+            }
+        }
+        assertWholeOnMoreLines("Bookmarked places")
+    }
+
+    @Test
+    fun theNewCollectionHeaderStacksCancelBelowWhenNarrowAtLargeFont() {
+        val state =
+            ListPageState(
+                placeName = "Conditorei Schober",
+                lists = listOf(ListChoice(collection, holds = true)),
+                newOpen = true,
+            )
+        show {
+            Box(Modifier.width(280.dp)) {
+                ListPage(state, {}, {}, {}, {}, {}, {}, {})
+            }
+        }
+        val titleLayout = layoutsOf("New collection").single()
+        assertFalse(
+            "New collection is cut",
+            titleLayout.didOverflowHeight || (0 until titleLayout.lineCount).any(titleLayout::isLineEllipsized),
+        )
+        assertEquals("New collection should get full width on 280 dp at 200 %", 1, titleLayout.lineCount)
+        val titleBounds = compose.onNodeWithText("New collection").fetchSemanticsNode().boundsInRoot
+        val cancelBounds = compose.onNode(hasText("Cancel") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue("Cancel ($cancelBounds) should sit below New collection ($titleBounds)", cancelBounds.top >= titleBounds.bottom)
+        assertTrue("Cancel ($cancelBounds) should stay inside root ($rootBounds)", cancelBounds.right <= rootBounds.right + 0.5f)
+    }
+
+    @Test
+    fun theNewCollectionHeaderStacksCancelAtEndInNarrowRtlAtLargeFont() {
+        val state =
+            ListPageState(
+                placeName = "Conditorei Schober",
+                lists = listOf(ListChoice(collection, holds = true)),
+                newOpen = true,
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, 2f),
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+            ) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(220.dp)) {
+                        ListPage(state, {}, {}, {}, {}, {}, {}, {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val titleLayout = layoutsOf("New collection").single()
+        assertFalse(
+            "New collection is cut in RTL",
+            titleLayout.didOverflowHeight || (0 until titleLayout.lineCount).any(titleLayout::isLineEllipsized),
+        )
+        val titleBounds = compose.onNodeWithText("New collection").fetchSemanticsNode().boundsInRoot
+        val cancelBounds = compose.onNode(hasText("Cancel") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue("Cancel ($cancelBounds) should sit below New collection ($titleBounds) in RTL", cancelBounds.top >= titleBounds.bottom)
+        assertTrue("Cancel ($cancelBounds) should stay inside root ($rootBounds) in RTL", cancelBounds.left >= rootBounds.left - 0.5f)
+        assertTrue(
+            "Cancel ($cancelBounds) should align to the visual end (left) in RTL ($rootBounds)",
+            cancelBounds.left - rootBounds.left < rootBounds.right - cancelBounds.right && cancelBounds.right < titleBounds.right - 0.5f,
+        )
+    }
+
+    @Test
+    fun theNewCollectionHeaderKeepsCancelBesideAtNormalFont() {
+        val state =
+            ListPageState(
+                placeName = "Conditorei Schober",
+                lists = listOf(ListChoice(collection, holds = true)),
+                newOpen = true,
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                ListPage(state, {}, {}, {}, {}, {}, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        val titleLayout = layoutsOf("New collection").single()
+        assertEquals(1, titleLayout.lineCount)
+        val titleBounds = compose.onNodeWithText("New collection").fetchSemanticsNode().boundsInRoot
+        val cancelBounds = compose.onNode(hasText("Cancel") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue("Cancel ($cancelBounds) should sit beside New collection ($titleBounds)", cancelBounds.top < titleBounds.bottom)
+        assertTrue("New collection ($titleBounds) should end before Cancel ($cancelBounds)", titleBounds.right <= cancelBounds.left + 0.5f)
     }
 
     @Test

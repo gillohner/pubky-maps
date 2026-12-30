@@ -775,7 +775,7 @@ private fun BookmarksOverview(
                 icon = AppIcons.Bookmark,
                 onClick = if (empty) null else onOpenBookmarks,
                 onClickLabel = "Open bookmarks",
-                titleMaxLines = 1,
+                titleMaxLines = ROW_LINES,
             )
         }
         item(key = "lists-title") { SectionHeader("Your collections") }
