@@ -966,7 +966,7 @@ class DirectionsController(
         ) {
             cancelJobs()
             asking = null
-            val restored = prev.copy(request = ++requests, routeFitted = true)
+            val restored = prev.copy(request = ++requests, routeFitted = true, cameras = null)
             state.value = restored
             if (restored.status != RouteStatus.Unreachable) health?.recovered(ServicePart.Routing)
             val found = restored.status as? RouteStatus.Found
@@ -1155,6 +1155,7 @@ class DirectionsController(
                 nonVignetteTollSteps = null,
                 avoidBaselineSeconds = null,
                 emissionZones = emptyList(),
+                cameras = null,
             )
         state.value = asked
         asking = asked
@@ -1203,7 +1204,7 @@ class DirectionsController(
                     )
                     onResult(RouteDragEditOutcome.Applied(snapshot))
                 } else {
-                    val restored = snapshot.previousDirections.copy(routeFitted = true)
+                    val restored = snapshot.previousDirections.copy(routeFitted = true, cameras = null)
                     state.value = restored
                     if (restored.status != RouteStatus.Unreachable) health?.recovered(ServicePart.Routing)
                     val restoredFound = restored.status as? RouteStatus.Found

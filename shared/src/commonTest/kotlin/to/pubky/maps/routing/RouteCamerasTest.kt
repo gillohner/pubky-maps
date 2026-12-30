@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.config.readBundledAssetText
 import to.pubky.maps.config.registerBundledAssets
 import to.pubky.maps.links.GeoPoint
@@ -15,6 +16,7 @@ import to.pubky.maps.search.registerTestSearchAssets
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -422,6 +424,155 @@ class RouteCamerasTest {
             pending.complete(null)
             advanceUntilIdle()
             assertNull(controller.directions.value?.cameras)
+        }
+
+    @Test
+    fun dragRequestAndFailureRestoreClearPreviousCamerasWhenRuleChanges() =
+        runTest {
+            val baseRoute = Route(eastbound, seconds = 120.0, meters = 1_500.0)
+            val sample = cameras("C\tn:1\t47.00000\t8.00500\tspeed\t\t\t\t\th")
+            var followRules = false
+            var routeGate: CompletableDeferred<RouteAnswer>? = null
+            var cameraGate: CompletableDeferred<RouteCameras?>? = null
+            val routing =
+                object : Routing, WaypointRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(baseRoute, "https://v.test")
+
+                    override suspend fun routeWaypoints(
+                        waypoints: List<RouteWaypoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer = routeGate?.await() ?: RouteAnswer.Found(baseRoute, "https://v.test")
+                }
+            val controller =
+                DirectionsController(
+                    routing = routing,
+                    scope = this,
+                    work = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+                    emissionZonesProvider = { emptyList() },
+                    cameraRulesByCountry = { followRules },
+                    camerasOnRoute = { r, rules ->
+                        val activeGate = cameraGate
+                        if (activeGate != null) activeGate.await() else routeCameras(r.points, sample, rules)
+                    },
+                )
+            controller.start("osm:node/1", eastbound.last(), eastbound.first())
+            advanceUntilIdle()
+            assertEquals("1 speed camera on the way", routeCameraLine(controller.directions.value?.cameras))
+
+            // Start a route drag: cameras must be cleared immediately in asked (RouteStatus.Finding).
+            val pendingDrag = CompletableDeferred<RouteAnswer>()
+            routeGate = pendingDrag
+            lateinit var outcome: RouteDragEditOutcome
+            controller.addThroughPoint(GeoPoint(47.001, 8.01)) { outcome = it }
+            assertNull(controller.directions.value?.cameras)
+
+            // Switch the country rule on while the drag request is still in flight.
+            followRules = true
+            controller.onCameraRulesChanged(true)
+
+            // Drag fails and restores the previous route while camera re-evaluation is pending, then returns null.
+            val pendingCameras = CompletableDeferred<RouteCameras?>()
+            cameraGate = pendingCameras
+            pendingDrag.complete(RouteAnswer.Unreachable)
+            runCurrent()
+            assertIs<RouteDragEditOutcome.KeptPrevious>(outcome)
+            assertNull(controller.directions.value?.cameras)
+
+            pendingCameras.complete(null)
+            advanceUntilIdle()
+            assertNull(controller.directions.value?.cameras)
+
+            // Another failed drag with camerasOnRoute returning filtered empty keeps old Swiss cameras hidden.
+            cameraGate = null
+            val secondDrag = CompletableDeferred<RouteAnswer>()
+            routeGate = secondDrag
+            controller.addThroughPoint(GeoPoint(47.001, 8.01)) {}
+            assertNull(controller.directions.value?.cameras)
+            secondDrag.complete(RouteAnswer.NoRoute(NoRouteReason.NoRoadNear))
+            advanceUntilIdle()
+            assertTrue(
+                controller.directions.value
+                    ?.cameras
+                    ?.isEmpty == true,
+            )
+            assertNull(routeCameraLine(controller.directions.value?.cameras))
+        }
+
+    @Test
+    fun undoThroughEditClearsPreviousCamerasWhenRuleChangedOrCamerasOnRouteReturnsNull() =
+        runTest {
+            val baseRoute = Route(eastbound, seconds = 120.0, meters = 1_500.0)
+            val sample = cameras("C\tn:1\t47.00000\t8.00500\tspeed\t\t\t\t\th")
+            var followRules = false
+            var cameraGate: CompletableDeferred<RouteCameras?>? = null
+            val routing =
+                object : Routing, WaypointRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(baseRoute, "https://v.test")
+
+                    override suspend fun routeWaypoints(
+                        waypoints: List<RouteWaypoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer = RouteAnswer.Found(baseRoute, "https://v.test")
+                }
+            val controller =
+                DirectionsController(
+                    routing = routing,
+                    scope = this,
+                    work = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+                    emissionZonesProvider = { emptyList() },
+                    cameraRulesByCountry = { followRules },
+                    camerasOnRoute = { r, rules ->
+                        val activeGate = cameraGate
+                        if (activeGate != null) activeGate.await() else routeCameras(r.points, sample, rules)
+                    },
+                )
+            controller.start("osm:node/1", eastbound.last(), eastbound.first())
+            advanceUntilIdle()
+            assertEquals("1 speed camera on the way", routeCameraLine(controller.directions.value?.cameras))
+
+            // Drag returns an equal Route; snapshot captures old unfiltered cameras.
+            lateinit var outcome: RouteDragEditOutcome
+            controller.addThroughPoint(GeoPoint(47.001, 8.01)) { outcome = it }
+            advanceUntilIdle()
+            val applied = assertIs<RouteDragEditOutcome.Applied>(outcome)
+
+            // Switch the country rule on before Undo (so camerasFor == route && camerasForRule == true).
+            followRules = true
+            controller.onCameraRulesChanged(true)
+            advanceUntilIdle()
+            assertTrue(
+                controller.directions.value
+                    ?.cameras
+                    ?.isEmpty == true,
+            )
+
+            // Undo must clear old snapshot cameras before re-checking (even when route == camerasFor) and stay null if camerasOnRoute gives null.
+            val pendingCameras = CompletableDeferred<RouteCameras?>()
+            cameraGate = pendingCameras
+            controller.restoreThroughEdit(applied.snapshot)
+            assertNull(controller.directions.value?.cameras)
+            pendingCameras.complete(null)
+            advanceUntilIdle()
+            assertNull(controller.directions.value?.cameras)
+
+            // And when camerasOnRoute returns filtered cameras, Undo must not keep the old snapshot's unfiltered cameras.
+            cameraGate = null
+            controller.restoreThroughEdit(applied.snapshot)
+            advanceUntilIdle()
+            assertTrue(
+                controller.directions.value
+                    ?.cameras
+                    ?.isEmpty == true,
+            )
+            assertNull(routeCameraLine(controller.directions.value?.cameras))
         }
 
     @Test
