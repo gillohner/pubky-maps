@@ -93,8 +93,9 @@ works without an OpenStreetMap account.
 - The OAuth `state` and PKCE `code_verifier` are kept encrypted in `SecretStore` while the browser
   tab is open, checked on callback, and cleared only on a matching exchange or cancellation
   (stray or mismatched callbacks are ignored). When the phone cannot delete them, the restore, the
-  callback, the cancel and the sign-out go on all the same, and a sign-in left on the phone can
-  show again after a restart.
+  callback, the cancel and the sign-out go on all the same. A sign-in that ended (cancelled,
+  signed out, refused or failed) is not finished by a link that comes back later in the same
+  run; one left on the phone can show again after a restart.
 - The OAuth access token is kept encrypted in `SecretStore` (outside Android backups) and never
   logged or exposed to the UI state.
 - A token is sent only to the exact server URL it was issued for. If the server rejects a request
