@@ -5,16 +5,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -34,15 +30,19 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -62,6 +62,7 @@ import to.pubky.maps.routing.distanceToSegmentMeters
 import to.pubky.maps.routing.wrapLongitude
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Space
@@ -434,50 +435,101 @@ fun RouteThroughRemovePill(
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val density = LocalDensity.current
-        val pad = Space.md
-        val minX = (safeBounds?.left ?: 0.dp) + pad
-        val maxX = (safeBounds?.right ?: maxWidth) - pad
-        val minY = (safeBounds?.top ?: 0.dp) + pad
-        val maxY = (safeBounds?.bottom ?: maxHeight) - pad
-        val estWidth = 128.dp * density.fontScale.coerceIn(1f, 2f)
-        val pillHeight = TouchTarget * (1f + (density.fontScale - 1f).coerceIn(0f, 1f) * 0.45f)
-        val targetX = (anchorDp.x - estWidth / 2).coerceIn(minX, (maxX - estWidth).coerceAtLeast(minX))
-        val aboveY = anchorDp.y - pillHeight - Space.md
-        val belowY = anchorDp.y + Space.lg
-        val targetY =
-            if (aboveY >= minY) {
-                aboveY.coerceAtMost((maxY - pillHeight).coerceAtLeast(minY))
-            } else {
-                belowY.coerceIn(minY, (maxY - pillHeight).coerceAtLeast(minY))
-            }
-        val offsetPx = with(density) { IntOffset(targetX.roundToPx(), targetY.roundToPx()) }
-        Surface(
-            modifier =
-                Modifier
-                    .offset { offsetPx }
-                    .defaultMinSize(minHeight = TouchTarget)
-                    .clickable(role = Role.Button, onClick = onRemove)
-                    .semantics { contentDescription = "Remove route point" },
-            shape = pillShape(TouchTarget),
-            color = MapSurfaces.control,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = MapSurfaces.edge,
-            shadowElevation = Elevation.raised,
-        ) {
-            Row(
-                Modifier.padding(horizontal = Space.md, vertical = Space.sm),
-                verticalAlignment = Alignment.CenterVertically,
+    val density = LocalDensity.current
+    val padPx = with(density) { Space.md.roundToPx() }
+    val belowGapPx = with(density) { Space.lg.roundToPx() }
+    val touchTargetPx = with(density) { TouchTarget.roundToPx() }
+    val anchorXPx = with(density) { anchorDp.x.roundToPx() }
+    val anchorYPx = with(density) { anchorDp.y.roundToPx() }
+    val safeLeftPx = safeBounds?.let { with(density) { it.left.roundToPx() } }
+    val safeTopPx = safeBounds?.let { with(density) { it.top.roundToPx() } }
+    val safeRightPx = safeBounds?.let { with(density) { it.right.roundToPx() } }
+    val safeBottomPx = safeBounds?.let { with(density) { it.bottom.roundToPx() } }
+
+    Layout(
+        modifier = modifier.fillMaxSize(),
+        content = {
+            Surface(
+                modifier =
+                    Modifier
+                        .defaultMinSize(minHeight = TouchTarget)
+                        .clickable(role = Role.Button, onClick = onRemove)
+                        .semantics { contentDescription = "Remove route point" },
+                shape = pillShape(TouchTarget),
+                color = MapSurfaces.control,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = MapSurfaces.edge,
+                shadowElevation = Elevation.raised,
             ) {
-                Icon(AppIcons.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(Space.xs))
-                Text(
-                    "Remove",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                )
+                Row(
+                    Modifier.padding(horizontal = Space.md, vertical = Space.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LabelIcon(AppIcons.Close)
+                    Spacer(Modifier.width(Space.xs))
+                    Text(
+                        "Remove",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+        },
+    ) { measurables, constraints ->
+        val boundMaxX = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val boundMaxY = if (constraints.hasBoundedHeight) constraints.maxHeight else Int.MAX_VALUE
+        val clampedLeft = (safeLeftPx ?: 0).coerceIn(0, boundMaxX)
+        val clampedTop = (safeTopPx ?: 0).coerceIn(0, boundMaxY)
+        val clampedRight =
+            when {
+                safeRightPx != null && constraints.hasBoundedWidth -> safeRightPx.coerceIn(clampedLeft, constraints.maxWidth)
+                safeRightPx != null -> safeRightPx.coerceAtLeast(clampedLeft)
+                constraints.hasBoundedWidth -> constraints.maxWidth
+                else -> null
+            }
+        val clampedBottom =
+            when {
+                safeBottomPx != null && constraints.hasBoundedHeight -> safeBottomPx.coerceIn(clampedTop, constraints.maxHeight)
+                safeBottomPx != null -> safeBottomPx.coerceAtLeast(clampedTop)
+                constraints.hasBoundedHeight -> constraints.maxHeight
+                else -> null
+            }
+        val minX = clampedLeft + padPx
+        val maxX = clampedRight?.let { (it - padPx).coerceAtLeast(minX) }
+        val minY = clampedTop + padPx
+        val maxY = clampedBottom?.let { (it - padPx).coerceAtLeast(minY) }
+        val availW = maxX?.let { (it - minX).coerceAtLeast(1) } ?: Constraints.Infinity
+        val availH = maxY?.let { (it - minY).coerceAtLeast(touchTargetPx) } ?: Constraints.Infinity
+        val placeable =
+            measurables.single().measure(
+                Constraints(minWidth = 0, maxWidth = availW, minHeight = 0, maxHeight = availH),
+            )
+        val pillW = placeable.width
+        val pillH = placeable.height
+        val targetX =
+            if (maxX != null) {
+                (anchorXPx - pillW / 2).coerceIn(minX, (maxX - pillW).coerceAtLeast(minX))
+            } else {
+                (anchorXPx - pillW / 2).coerceAtLeast(minX)
+            }
+        val aboveY = anchorYPx - pillH - padPx
+        val belowY = anchorYPx + belowGapPx
+        val targetY =
+            if (maxY != null) {
+                if (aboveY >= minY) {
+                    aboveY.coerceAtMost((maxY - pillH).coerceAtLeast(minY))
+                } else {
+                    belowY.coerceIn(minY, (maxY - pillH).coerceAtLeast(minY))
+                }
+            } else {
+                if (aboveY >= minY) aboveY else belowY.coerceAtLeast(minY)
+            }
+        val containerW = constraints.constrainWidth(clampedRight ?: (targetX + pillW + padPx))
+        val containerH = constraints.constrainHeight(clampedBottom ?: (targetY + pillH + padPx))
+        layout(containerW, containerH) {
+            // anchorDp and safeBounds are physical root coordinates, so place() avoids RTL double-mirroring.
+            placeable.place(targetX, targetY)
         }
     }
 }

@@ -293,7 +293,8 @@ missing.
   sheet covers it and with one finger) and release to shape the route through that road point
   (`type: "through"`, asked once on release, up to 5 points apart from named stops) with **Undo** in
   the snackbar. Small dots mark placed points on the line: drag a dot again or tap it to show
-  **Remove** (with **Undo**). From another place's page during road route planning, **More** → **Add
+  **Remove** (centred over the dot within the uncovered map, scaling its icon and size with the
+  font, with **Undo**). From another place's page during road route planning, **More** → **Add
   a point the route goes through** shapes the route there with TalkBack or Switch Access. **Swap**,
   **Keep route**, GPX track export, restart restoration, and guidance reroutes keep unpassed
   shaping points (already passed ones are never revisited), while moving the map, two-finger
