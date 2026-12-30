@@ -3,6 +3,7 @@ package to.pubky.maps.routing
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -13,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -51,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,7 +76,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -85,6 +90,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -108,6 +114,7 @@ import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.DragHandleBox
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.LABEL_ICON_SIZE
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapColors
@@ -680,6 +687,123 @@ private fun RouteEnd(
 private val TabIndicatorHeight = 3.dp
 private val TabIndicatorMinWidth = 24.dp
 
+/** Planned horizontal placement of one [ModeTab] inside its row of [ModeTabs]. */
+internal data class ModeTabSlot(
+    val modeIndex: Int,
+    val startPx: Int,
+    val widthPx: Int,
+    val contentWidthPx: Int,
+)
+
+/** Layout decision for [ModeTabs]: inline vs stacked icon+label, and one row vs two wrapped rows. */
+internal data class ModeTabsPlan(
+    val stacked: Boolean,
+    val rows: List<List<ModeTabSlot>>,
+)
+
+/**
+ * Chooses how [ModeTabs] fits into [availableWidthPx]:
+ * - Inline single row (when ![preferStacked] and every tab fits alongside [minSlotWidthPx]), keeping
+ *   equal slots when every tab fits in `availableWidthPx / count` and otherwise giving wider labels
+ *   the spare room.
+ * - Stacked single row (at large fonts, or when inline overflows) when all stacked widths fit in one row.
+ * - Two stacked rows when even stacked tabs exceed [availableWidthPx] (such as a 280 dp split screen at 200 % font).
+ */
+internal fun planModeTabs(
+    availableWidthPx: Int,
+    inlineContentWidthsPx: List<Int>,
+    stackedContentWidthsPx: List<Int>,
+    preferStacked: Boolean,
+    minSlotWidthPx: Int = 0,
+): ModeTabsPlan {
+    val count = inlineContentWidthsPx.size
+    if (count == 0) return ModeTabsPlan(stacked = preferStacked, rows = emptyList())
+    if (availableWidthPx <= 0) {
+        val slots =
+            (0 until count).map { index ->
+                val content = if (preferStacked) stackedContentWidthsPx[index] else inlineContentWidthsPx[index]
+                ModeTabSlot(modeIndex = index, startPx = 0, widthPx = 0, contentWidthPx = content)
+            }
+        return ModeTabsPlan(stacked = preferStacked, rows = listOf(slots))
+    }
+    val minRowWidth = minSlotWidthPx.coerceAtLeast(0)
+
+    fun fitsSingleRow(widths: List<Int>): Boolean = widths.sumOf { maxOf(it, minRowWidth) } <= availableWidthPx
+    if (!preferStacked && fitsSingleRow(inlineContentWidthsPx)) {
+        return ModeTabsPlan(
+            stacked = false,
+            rows =
+                listOf(
+                    buildModeTabRowSlots(inlineContentWidthsPx.indices.toList(), inlineContentWidthsPx, availableWidthPx, minRowWidth),
+                ),
+        )
+    }
+    if (fitsSingleRow(stackedContentWidthsPx)) {
+        return ModeTabsPlan(
+            stacked = true,
+            rows =
+                listOf(
+                    buildModeTabRowSlots(stackedContentWidthsPx.indices.toList(), stackedContentWidthsPx, availableWidthPx, minRowWidth),
+                ),
+        )
+    }
+    val perRow = (count + 1) / 2
+    val rows =
+        stackedContentWidthsPx.indices.toList().chunked(perRow).map { indices ->
+            buildModeTabRowSlots(indices, stackedContentWidthsPx, availableWidthPx, minRowWidth)
+        }
+    return ModeTabsPlan(stacked = true, rows = rows)
+}
+
+private fun buildModeTabRowSlots(
+    indices: List<Int>,
+    contentWidths: List<Int>,
+    rowWidthPx: Int,
+    minSlotWidthPx: Int,
+): List<ModeTabSlot> {
+    val n = indices.size
+    val eq = rowWidthPx / n
+    val eqRem = rowWidthPx % n
+    val required = indices.map { maxOf(contentWidths[it], minSlotWidthPx) }
+    val requiredSum = required.sum()
+    val contentSum = indices.sumOf { contentWidths[it] }
+    val widths =
+        when {
+            indices.all { contentWidths[it] <= eq } && (eq >= minSlotWidthPx || n * minSlotWidthPx > rowWidthPx) -> {
+                List(n) { pos -> eq + if (pos < eqRem) 1 else 0 }
+            }
+
+            requiredSum <= rowWidthPx -> {
+                val extra = rowWidthPx - requiredSum
+                val perTab = extra / n
+                val rem = extra % n
+                List(n) { pos -> required[pos] + perTab + if (pos < rem) 1 else 0 }
+            }
+
+            contentSum <= rowWidthPx -> {
+                val extra = rowWidthPx - contentSum
+                val perTab = extra / n
+                val rem = extra % n
+                List(n) { pos -> contentWidths[indices[pos]] + perTab + if (pos < rem) 1 else 0 }
+            }
+
+            else -> {
+                val weights = indices.map { contentWidths[it].coerceAtLeast(1) }
+                val totalWeight = weights.sum()
+                val raw = weights.map { it * rowWidthPx / totalWeight }
+                var leftover = rowWidthPx - raw.sum()
+                List(n) { pos -> raw[pos] + if (leftover-- > 0) 1 else 0 }
+            }
+        }
+    var start = 0
+    return indices.mapIndexed { pos, modeIndex ->
+        val width = widths[pos]
+        ModeTabSlot(modeIndex = modeIndex, startPx = start, widthPx = width, contentWidthPx = contentWidths[modeIndex]).also {
+            start += width
+        }
+    }
+}
+
 /**
  * Where the line under the tabs is drawn, in pixels from the first tab's side: its start and its width. [position] is the index
  * of the tab picked, a fraction on the way from one tab to the next; [contentWidths] is each tab's
@@ -692,26 +816,70 @@ internal fun tabLine(
     contentWidths: List<Float>,
     tabWidth: Float,
     minWidth: Float,
+): Pair<Float, Float> =
+    tabLineAt(
+        position = position,
+        slotStarts = List(contentWidths.size) { it * tabWidth },
+        slotWidths = List(contentWidths.size) { tabWidth },
+        contentWidths = contentWidths,
+        minWidth = minWidth,
+    )
+
+/**
+ * Slot-aware [tabLine] for a single row of [slots] whose widths may vary by label length.
+ */
+internal fun tabLine(
+    position: Float,
+    slots: List<ModeTabSlot>,
+    contentWidths: List<Float>,
+    minWidth: Float,
+): Pair<Float, Float> =
+    tabLineAt(
+        position = position,
+        slotStarts = slots.map { it.startPx.toFloat() },
+        slotWidths = slots.map { it.widthPx.toFloat() },
+        contentWidths = slots.map { slot -> contentWidths.getOrElse(slot.modeIndex) { slot.contentWidthPx.toFloat() } },
+        minWidth = minWidth,
+    )
+
+private fun tabLineAt(
+    position: Float,
+    slotStarts: List<Float>,
+    slotWidths: List<Float>,
+    contentWidths: List<Float>,
+    minWidth: Float,
 ): Pair<Float, Float> {
-    val last = contentWidths.lastIndex
+    if (slotStarts.isEmpty()) return 0f to 0f
+    val last = slotStarts.lastIndex
     val at = position.coerceIn(0f, last.toFloat())
     val from = at.toInt().coerceAtMost(last)
     val to = (from + 1).coerceAtMost(last)
     val fraction = at - from
 
-    fun width(index: Int) = contentWidths[index].coerceIn(minWidth.coerceAtMost(tabWidth), tabWidth)
+    fun width(index: Int): Float {
+        val slotW = slotWidths[index]
+        return contentWidths[index].coerceIn(minWidth.coerceAtMost(slotW), slotW)
+    }
+
+    fun center(index: Int): Float = slotStarts[index] + slotWidths[index] / 2f
+
     val width = width(from) + (width(to) - width(from)) * fraction
     // The centre follows the spring as it is, past the end tab too, as the old line's slide did.
-    val centre = tabWidth * (position + 0.5f)
-    return (centre - width / 2) to width
+    val centre =
+        when {
+            position < 0f -> center(0) + position * slotWidths[0]
+            position > last.toFloat() -> center(last) + (position - last) * slotWidths[last]
+            else -> center(from) + (center(to) - center(from)) * fraction
+        }
+    return (centre - width / 2f) to width
 }
 
 /**
- * Car, Bike and Walk as tabs: the mode picked in the app's colour over a line that slides to it and
- * takes the picked tab's width, so a larger font's wider word is underlined in full. TalkBack reads
- * each as a tab, selected or not. The line is drawn from the tabs' measured widths and the slide's
- * value in the draw phase, so a change of mode composes nothing again on each frame and the first
- * frame already draws the line at its width.
+ * Car, Bike, Walk and Transit as tabs: the mode picked in the app's colour over a line that slides
+ * to it and takes the picked tab's width, so a larger font's wider word is underlined in full.
+ * TalkBack reads each as a tab, selected or not. Fits all four labels without ellipsis across
+ * narrow split screens and 200 % fonts by distributing spare row space, stacking icons above words,
+ * or wrapping into two rows when a single row cannot hold every label.
  */
 @Composable
 private fun ModeTabs(
@@ -719,33 +887,137 @@ private fun ModeTabs(
     onMode: (TravelMode) -> Unit,
 ) {
     val modes = TravelMode.entries
-    val contentWidths = remember { mutableStateListOf(*Array(modes.size) { 0f }) }
-    val position = animateFloatAsState(modes.indexOf(selected).toFloat(), Motion.spatialFast(), label = "indicator")
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val titleSmall = MaterialTheme.typography.titleSmall
     val color = MaterialTheme.colorScheme.primary
-    Box(Modifier.fillMaxWidth().padding(horizontal = Space.sm)) {
-        Row(Modifier.fillMaxWidth().selectableGroup()) {
-            modes.forEachIndexed { index, mode ->
-                ModeTab(
-                    mode,
-                    selected = mode == selected,
-                    onMode = onMode,
-                    onContentWidth = { contentWidths[index] = it.toFloat() },
-                    modifier = Modifier.weight(1f),
+    val layoutDirection = LocalLayoutDirection.current
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    val preferStacked = density.fontScale >= LARGE_FONT_SCALE
+    val iconPx = with(density) { LABEL_ICON_SIZE.roundToPx() }
+    val gapPx = with(density) { Space.xs.roundToPx() }
+    val minSlotWidthPx = with(density) { TouchTarget.roundToPx() }
+    val labelWidths =
+        remember(modes, titleSmall, density, layoutDirection, fontFamilyResolver) {
+            modes.map { textMeasurer.measure(it.label, style = titleSmall, maxLines = 1).size.width }
+        }
+    val inlineWidths = remember(labelWidths, iconPx, gapPx) { labelWidths.map { iconPx + gapPx + it } }
+    val stackedWidths = remember(labelWidths, iconPx) { labelWidths.map { maxOf(iconPx, it) } }
+
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Space.sm)) {
+        val availableWidthPx =
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                val widths = if (preferStacked) stackedWidths else inlineWidths
+                widths.sumOf { maxOf(it, minSlotWidthPx) }
+            }
+        val plan =
+            remember(availableWidthPx, inlineWidths, stackedWidths, preferStacked, minSlotWidthPx) {
+                planModeTabs(availableWidthPx, inlineWidths, stackedWidths, preferStacked, minSlotWidthPx)
+            }
+        val contentWidths =
+            remember(plan.stacked, inlineWidths, stackedWidths, modes.size) {
+                mutableStateListOf(
+                    *Array(modes.size) { index ->
+                        (if (plan.stacked) stackedWidths[index] else inlineWidths[index]).toFloat()
+                    },
                 )
             }
+        val selectedIndex = modes.indexOf(selected)
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            plan.rows.forEachIndexed { rowIndex, rowSlots ->
+                key(plan.rows.size, rowIndex) {
+                    ModeTabRow(
+                        modes = modes,
+                        rowSlots = rowSlots,
+                        stacked = plan.stacked,
+                        selectedIndex = selectedIndex,
+                        contentWidths = contentWidths,
+                        indicatorColor = color,
+                        onMode = onMode,
+                        onContentWidth = { modeIndex, width -> contentWidths[modeIndex] = width.toFloat() },
+                    )
+                }
+            }
         }
-        Box(
+    }
+}
+
+@Composable
+private fun ModeTabRow(
+    modes: List<TravelMode>,
+    rowSlots: List<ModeTabSlot>,
+    stacked: Boolean,
+    selectedIndex: Int,
+    contentWidths: List<Float>,
+    indicatorColor: Color,
+    onMode: (TravelMode) -> Unit,
+    onContentWidth: (modeIndex: Int, width: Int) -> Unit,
+) {
+    val localSelected = rowSlots.indexOfFirst { it.modeIndex == selectedIndex }
+    val inRow = localSelected >= 0
+    val alpha by animateFloatAsState(if (inRow) 1f else 0f, Motion.effects(), label = "indicator alpha")
+    val position = remember { Animatable(localSelected.coerceAtLeast(0).toFloat()) }
+    var wasInRow by remember { mutableStateOf(inRow) }
+    LaunchedEffect(localSelected, rowSlots.size) {
+        if (inRow) {
+            if (wasInRow) {
+                position.animateTo(localSelected.toFloat(), Motion.spatialFast())
+            } else {
+                position.snapTo(localSelected.toFloat())
+            }
+        }
+        wasInRow = inRow
+    }
+    Layout(
+        content = {
+            rowSlots.forEach { slot ->
+                val mode = modes[slot.modeIndex]
+                ModeTab(
+                    mode = mode,
+                    selected = slot.modeIndex == selectedIndex,
+                    stacked = stacked,
+                    onMode = onMode,
+                    onContentWidth = { onContentWidth(slot.modeIndex, it) },
+                )
+            }
+        },
+        modifier =
             Modifier
-                .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .height(TabIndicatorHeight)
                 .drawBehind {
-                    val (start, width) = tabLine(position.value, contentWidths, size.width / modes.size, TabIndicatorMinWidth.toPx())
-                    // Drawing does not mirror as the Row does: right to left, Car is the right-hand tab.
+                    if (alpha <= 0f) return@drawBehind
+                    val indicatorHeight = TabIndicatorHeight.toPx()
+                    val (start, width) = tabLine(position.value, rowSlots, contentWidths, TabIndicatorMinWidth.toPx())
+                    // Drawing does not mirror as Layout.placeRelative does: right to left, the first tab sits on the right.
                     val left = if (layoutDirection == LayoutDirection.Rtl) size.width - start - width else start
-                    drawRoundRect(color, Offset(left, 0f), Size(width, size.height), CornerRadius(size.height / 2))
+                    drawRoundRect(
+                        indicatorColor.copy(alpha = indicatorColor.alpha * alpha),
+                        Offset(left, size.height - indicatorHeight),
+                        Size(width, indicatorHeight),
+                        CornerRadius(indicatorHeight / 2),
+                    )
                 },
-        )
+    ) { measurables, constraints ->
+        val placeables =
+            measurables.mapIndexed { pos, measurable ->
+                val slotWidth = rowSlots[pos].widthPx.coerceAtLeast(0)
+                measurable.measure(
+                    constraints.copy(
+                        minWidth = slotWidth,
+                        maxWidth = slotWidth,
+                        minHeight = 0,
+                    ),
+                )
+            }
+        val rowHeight = placeables.maxOfOrNull { it.height } ?: 0
+        val rowWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else rowSlots.sumOf { it.widthPx }
+        layout(rowWidth, rowHeight) {
+            placeables.forEachIndexed { pos, placeable ->
+                placeable.placeRelative(rowSlots[pos].startPx, 0)
+            }
+        }
     }
 }
 
@@ -754,6 +1026,7 @@ private fun ModeTabs(
 private fun ModeTab(
     mode: TravelMode,
     selected: Boolean,
+    stacked: Boolean,
     onMode: (TravelMode) -> Unit,
     onContentWidth: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -764,7 +1037,6 @@ private fun ModeTab(
             Motion.effects(),
             label = "tab",
         )
-    val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
     Row(
         modifier
             .heightIn(min = TouchTarget)
@@ -776,9 +1048,8 @@ private fun ModeTab(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // The icon and the word as one, so the line under the tab can take their width. At large font
-        // sizes, stack icon above label so all 4 tabs stay legible without clipping.
-        if (largeFont) {
+        // The icon and the word as one, so the line under the tab can take their width.
+        if (stacked) {
             Column(
                 Modifier.onSizeChanged { onContentWidth(it.width) }.padding(vertical = Space.xs),
                 horizontalAlignment = Alignment.CenterHorizontally,

@@ -78,7 +78,7 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | The start and the destination ("Your location → Kunsthaus") | A tap on an end opens the search for that end ([Another start or destination](#another-start-or-destination)) |
 | **Add stop** | Opens route search to add an intermediate stop between the start and the destination (up to 8 stops; not offered in **Transit**; offers **Overnight near 20:00** when a found road route reaches 20:00 more than 15 km ahead) |
 | Swap | Routes the other way, reversing start, destination, and all stops ([Swap](#swap)) |
-| **Car**, **Bike**, **Walk**, **Transit** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked (at large font sizes, icons stack above labels so all four fit) |
+| **Car**, **Bike**, **Walk**, **Transit** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked (at large font sizes, icons stack above labels; on narrow screens, extra space goes to wider labels or the tabs wrap onto two rows so none is cut) |
 | **Route options** | For **Car**, opens **Avoid motorways**, **Avoid tolls** and **Avoid ferries** switches and **My vehicle**; once avoids are on, the button names them instead |
 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a
