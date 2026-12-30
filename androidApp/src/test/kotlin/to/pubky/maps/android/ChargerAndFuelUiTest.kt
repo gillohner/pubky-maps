@@ -3,8 +3,13 @@ package to.pubky.maps.android
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,8 +17,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
@@ -21,10 +29,16 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -56,11 +70,14 @@ import to.pubky.maps.place.MapPlacesPage
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceData
+import to.pubky.maps.place.PlacePageActions
+import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageController
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.ResourceView
 import to.pubky.maps.routing.Directions
@@ -92,6 +109,7 @@ import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.Space
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -2242,5 +2260,149 @@ class ChargerAndFuelUiTest {
         compose.onNodeWithText("Repsol Madrid").assertIsDisplayed()
         compose.onNodeWithText("Fuel prices for Spain are not available now").assertDoesNotExist()
         compose.onNodeWithText("Fuel prices are not answering").assertDoesNotExist()
+    }
+
+    private fun setLiveAvailabilityContent(
+        initialFontScale: Float,
+        connectors: List<ChargerConnectorAvailability>,
+    ): Pair<androidx.compose.runtime.MutableState<Float>, () -> Dp> {
+        val fixedNow = 1_797_000_000_000L
+        val amsterdam = GeoPoint(52.3702, 4.9002)
+        val status =
+            LiveChargerStatus(
+                stationId = "NL-ALL-001",
+                point = amsterdam,
+                operator = "Allego",
+                address = "Damrak 1",
+                connectors = connectors,
+                fetchedAtMs = fixedNow - 4 * 60_000L,
+            )
+        val page =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/9001",
+                        name = "Allego Damrak",
+                        point = amsterdam,
+                        osm = OsmId(OsmType.Node, 9001L),
+                        source = PlaceSource.Map,
+                        address = "Damrak 1, Amsterdam",
+                        category = "Charging station",
+                    ),
+                loading = emptySet(),
+                chargerStatus = status,
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-12-16"), LocalTime(15, 40)),
+                nowMillis = fixedNow,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = "450 m",
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+            )
+        val fontScaleState = mutableStateOf(initialFontScale)
+        var expectedBoltDp = 0.dp
+        compose.setContent {
+            val base = LocalDensity.current
+            val scaled = Density(base.density, fontScale = fontScaleState.value)
+            val measuredBolt = with(scaled) { 20.sp.toDp() }
+            SideEffect { expectedBoltDp = measuredBolt }
+            CompositionLocalProvider(LocalDensity provides scaled) {
+                PubkyMapsTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        PlaceSections(page, context, actions)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        return fontScaleState to { expectedBoltDp }
+    }
+
+    private fun textLineCount(text: String): Int {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        val results = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        return results.single().lineCount
+    }
+
+    @Test
+    fun liveAvailabilityScalesBoltIconAndStacksAvailabilityUnderFullWidthPlugAtLargeFont() {
+        val (fontScaleState, expectedBolt) =
+            setLiveAvailabilityContent(
+                initialFontScale = 1f,
+                connectors =
+                    listOf(
+                        ChargerConnectorAvailability("type2_combo", "CCS", total = 2, available = 1, powerKw = 180.0),
+                        ChargerConnectorAvailability("type2", "Type 2", total = 4, available = 2, powerKw = 22.1),
+                    ),
+            )
+        val normalExpectedBolt = expectedBolt()
+        val normalPlug = compose.onNodeWithText("CCS 180 kW", useUnmergedTree = true)
+        val normalAvail = compose.onNodeWithText("1 of 2 available", useUnmergedTree = true)
+        val normalRowBounds = compose.onNode(hasText("CCS 180 kW")).getUnclippedBoundsInRoot()
+        val normalPlugBounds = normalPlug.getUnclippedBoundsInRoot()
+        val normalAvailBounds = normalAvail.getUnclippedBoundsInRoot()
+        val normalBoltWidth = normalPlugBounds.left - normalRowBounds.left - Space.md
+        assertEquals(20.dp.value, normalExpectedBolt.value, 0.5f)
+        assertEquals(20.dp.value, normalBoltWidth.value, 0.5f)
+        assertEquals(1, textLineCount("CCS 180 kW"))
+        assertTrue(normalPlugBounds.right <= normalAvailBounds.left)
+        assertTrue(normalPlugBounds.top < normalAvailBounds.bottom && normalAvailBounds.top < normalPlugBounds.bottom)
+
+        fontScaleState.value = 2f
+        compose.waitForIdle()
+        val largeExpectedBolt = expectedBolt()
+        assertTrue("Expected scaled 20.sp bolt >= 28 dp, got $largeExpectedBolt", largeExpectedBolt >= 28.dp)
+        for ((plug, avail) in listOf("CCS 180 kW" to "1 of 2 available", "Type 2 22.1 kW" to "2 of 4 available")) {
+            val rowBounds = compose.onNode(hasText(plug)).getUnclippedBoundsInRoot()
+            val plugBounds = compose.onNodeWithText(plug, useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val availBounds = compose.onNodeWithText(avail, useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val boltWidth = plugBounds.left - rowBounds.left - Space.md
+            assertEquals(largeExpectedBolt.value, boltWidth.value, 0.5f)
+            assertEquals("Expected '$plug' on 1 full-width line", 1, textLineCount(plug))
+            assertEquals("Expected '$avail' on 1 line", 1, textLineCount(avail))
+            assertTrue("Expected '$avail' below '$plug'", availBounds.top >= plugBounds.bottom - 1.dp)
+            assertEquals(rowBounds.right.value, availBounds.right.value, 1f)
+        }
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h780dp")
+    fun liveAvailabilityOnNarrowPhoneAtLargeFontDoesNotSqueezeLongPlugOrAvailability() {
+        val (_, expectedBolt) =
+            setLiveAvailabilityContent(
+                initialFontScale = 2f,
+                connectors =
+                    listOf(
+                        ChargerConnectorAvailability("type2", "Type 2", total = 12, available = 10, powerKw = 22.1),
+                        ChargerConnectorAvailability("chademo", "CCS, CHAdeMO", total = 4, available = 2, powerKw = 150.0),
+                    ),
+            )
+        val type2Row = compose.onNode(hasText("Type 2 22.1 kW")).getUnclippedBoundsInRoot()
+        val type2Plug = compose.onNodeWithText("Type 2 22.1 kW", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val type2Avail = compose.onNodeWithText("10 of 12 available", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(expectedBolt().value, (type2Plug.left - type2Row.left - Space.md).value, 0.5f)
+        assertEquals(1, textLineCount("Type 2 22.1 kW"))
+        assertEquals(1, textLineCount("10 of 12 available"))
+        assertTrue(type2Avail.top >= type2Plug.bottom - 1.dp)
+
+        val multiRow = compose.onNode(hasText("CCS, CHAdeMO 150 kW")).getUnclippedBoundsInRoot()
+        val multiPlug = compose.onNodeWithText("CCS, CHAdeMO 150 kW", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val multiAvail = compose.onNodeWithText("2 of 4 available", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Expected wrapped multi-plug label <= 2 lines", textLineCount("CCS, CHAdeMO 150 kW") <= 2)
+        assertTrue("Expected wide wrapped plug label >= 200 dp", multiPlug.right - multiPlug.left >= 200.dp)
+        assertEquals(1, textLineCount("2 of 4 available"))
+        assertTrue(multiAvail.top >= multiPlug.bottom - 1.dp)
+        assertEquals(multiRow.right.value, multiAvail.right.value, 1f)
     }
 }

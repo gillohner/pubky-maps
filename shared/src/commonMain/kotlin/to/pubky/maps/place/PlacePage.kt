@@ -1616,22 +1616,29 @@ private fun LiveAvailabilitySection(
                 horizontalArrangement = Arrangement.spacedBy(Space.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
+                TextIcon(
                     AppIcons.Bolt,
                     contentDescription = null,
+                    size = LIVE_AVAILABILITY_ICON_SIZE,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
                 )
-                Text(
-                    connector.plugText(),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                NoteWithAction(
                     modifier = Modifier.weight(1f),
-                )
-                Text(
-                    connector.availabilityText(),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = countColor,
+                    note = {
+                        Text(
+                            connector.plugText(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(end = Space.md),
+                        )
+                    },
+                    action = {
+                        Text(
+                            connector.availabilityText(),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = countColor,
+                        )
+                    },
                 )
             }
         }
@@ -1660,6 +1667,8 @@ private fun LiveAvailabilitySection(
         )
     }
 }
+
+private val LIVE_AVAILABILITY_ICON_SIZE = 20.sp
 
 @Composable
 private fun OrganizerRow(
