@@ -1049,6 +1049,151 @@ class GpxTest {
     }
 
     @Test
+    fun copyrightIgnoresTextOfElementsNestedInsideYearOrLicense() {
+        fun gpx(metadata: String) =
+            """<gpx version="1.1"><metadata>$metadata</metadata><trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/>
+            </trkseg></trk></gpx>"""
+
+        // Nested elements inside <license> or <year> must not leak text into the outer element.
+        assertEquals(
+            GpxCopyright(author = "A", license = "odbl", year = null),
+            Gpx
+                .read(
+                    gpx("""<copyright author="A"><license><extensions><year>1999</year></extensions>odbl</license></copyright>"""),
+                )?.copyright,
+        )
+        assertEquals(
+            GpxCopyright(author = "A", license = "odbl", year = "2025"),
+            Gpx
+                .read(
+                    gpx(
+                        """<copyright author="A"><year><extensions><x>19</x></extensions>2025</year><license><extensions><license>other</license></extensions>odbl</license></copyright>""",
+                    ),
+                )?.copyright,
+        )
+        assertEquals(
+            GpxCopyright(author = "A", license = null, year = null),
+            Gpx
+                .read(
+                    gpx("""<copyright author="A"><license><extensions>nested-only</license></copyright>"""),
+                )?.copyright,
+        )
+    }
+
+    @Test
+    fun copyrightValidatesAuthorYearAndLicenseOnReadAndWrite() {
+        fun gpx(metadata: String) =
+            """<gpx version="1.1"><metadata>$metadata</metadata><trk><trkseg>
+              <trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/>
+            </trkseg></trk></gpx>"""
+
+        // Invalid GPX 1.1 year/license values and control-only authors are dropped on read.
+        assertEquals(
+            GpxCopyright(author = "A", license = null, year = null),
+            Gpx.read(gpx("""<copyright author="A"><year>abc</year><license>not a uri</license></copyright>"""))?.copyright,
+        )
+        assertEquals(
+            GpxCopyright(author = "A", license = null, year = null),
+            Gpx.read(gpx("""<copyright author="A"><year>0000</year><license>javascript:alert(1)</license></copyright>"""))?.copyright,
+        )
+        assertEquals(
+            GpxCopyright(author = "A", license = null, year = null),
+            Gpx
+                .read(
+                    gpx(
+                        """<copyright author="A"><year>2025-01</year>""" +
+                            """<license>https://example.org/%ZZ</license></copyright>""",
+                    ),
+                )?.copyright,
+        )
+        assertEquals(
+            GpxCopyright(author = "A", license = null, year = null),
+            Gpx.read(gpx("""<copyright author="A"><year>-0000</year><license>https:///odbl</license></copyright>"""))?.copyright,
+        )
+        assertEquals(
+            GpxCopyright(author = "A", license = "https://example.org/lic?a=1&b=2", year = "2025+02:00"),
+            Gpx
+                .read(
+                    gpx(
+                        """<copyright author="A"><year>2025+02:00</year>""" +
+                            """<license>https://example.org/lic?a=1&amp;b=2</license></copyright>""",
+                    ),
+                )?.copyright,
+        )
+        assertEquals(
+            GpxCopyright(author = "A", license = "https://[::1]/odbl", year = "-0044"),
+            Gpx.read(gpx("""<copyright author="A"><year>-0044</year><license>https://[::1]/odbl</license></copyright>"""))?.copyright,
+        )
+        assertEquals(
+            GpxCopyright(author = "B", license = null, year = "2025"),
+            Gpx.read(gpx("""<copyright author="&#7;"/><copyright author="B"><year>2025</year></copyright>"""))?.copyright,
+        )
+
+        // GpxWriter and cut shares never write invalid or blank GPX 1.1 copyright fields back.
+        val writtenBad =
+            GpxWriter.track(
+                "Hike",
+                listOf(GeoPoint(47.1, 8.1), GeoPoint(47.2, 8.2)),
+                copyright = GpxCopyright(author = "A", license = "not a uri", year = "abc"),
+            )
+        assertTrue("<copyright author=\"A\">" in writtenBad)
+        assertTrue("<year>" !in writtenBad)
+        assertTrue("<license>" !in writtenBad)
+
+        val writtenBlankAuthor =
+            GpxWriter.track(
+                "Hike",
+                listOf(GeoPoint(47.1, 8.1), GeoPoint(47.2, 8.2)),
+                copyright = GpxCopyright(author = "\u0007 ", license = "odbl", year = "2025"),
+            )
+        assertTrue("<copyright" !in writtenBlankAuthor)
+
+        val craftedShare =
+            """
+            <gpx version="1.1">
+              <metadata><copyright author="A"><year>abc</year><license>all rights reserved</license></copyright></metadata>
+              <trk><trkseg><trkpt lat="47.3700" lon="8.5400"/><trkpt lat="47.3745" lon="8.5400"/><trkpt lat="47.3790" lon="8.5400"/></trkseg></trk>
+            </gpx>
+            """.trimIndent()
+        val cutCrafted = assertNotNull(trimGpxForShare(craftedShare, "Hike", trimEnds = true))
+        assertTrue("<year>" !in cutCrafted)
+        assertTrue("<license>" !in cutCrafted)
+        assertEquals(GpxCopyright(author = "A", license = null, year = null), Gpx.read(cutCrafted)?.copyright)
+    }
+
+    @Test
+    fun elementsAfterRootCloseDoNotSupplyFileMetadataOrNonGpxTracks() {
+        val trailingForeign =
+            """
+            <gpx version="1.1"><trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk></gpx>
+            <x><metadata><name>Evil</name><copyright author="Evil"/></metadata><trk><trkseg><trkpt lat="1" lon="1"/><trkpt lat="2" lon="2"/></trkseg></trk></x>
+            """.trimIndent()
+        val parsedForeign = assertNotNull(Gpx.read(trailingForeign))
+        assertNull(parsedForeign.name)
+        assertNull(parsedForeign.copyright)
+        assertEquals(1, parsedForeign.lines.size)
+
+        val trailingSecondGpxMeta =
+            """
+            <gpx version="1.1"><trk><trkseg><trkpt lat="47.1" lon="8.1"/><trkpt lat="47.2" lon="8.2"/></trkseg></trk></gpx>
+            <gpx version="1.1"><metadata><name>Second</name><copyright author="Second"/></metadata><wpt lat="47.5" lon="8.5"><name>Late</name></wpt><trk><trkseg><trkpt lat="3" lon="3"/><trkpt lat="4" lon="4"/></trkseg></trk></gpx>
+            """.trimIndent()
+        val parsedSecondGpx = assertNotNull(Gpx.read(trailingSecondGpxMeta))
+        assertNull(parsedSecondGpx.name)
+        assertNull(parsedSecondGpx.copyright)
+        assertTrue(parsedSecondGpx.waypoints.isEmpty())
+        assertEquals(2, parsedSecondGpx.lines.size)
+        val titledSecondGpx = assertNotNull(trimGpxForShare(trailingSecondGpxMeta, "First Root", trimEnds = false))
+        assertEquals("First Root", Gpx.read(titledSecondGpx)?.name)
+
+        // A self-closing root <gpx/> stops file metadata and waypoints immediately.
+        assertNull(
+            Gpx.read("""<gpx version="1.1"/><x><metadata><copyright author="Evil"/></metadata><wpt lat="47.1" lon="8.1"/></x>"""),
+        )
+    }
+
+    @Test
     fun cutShareKeepsTheFilesOwnCopyrightUnlessOneIsGiven() {
         val credited =
             """
