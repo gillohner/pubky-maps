@@ -1898,6 +1898,36 @@ class WriteController(
 
     private suspend fun accountChanged(state: AccountState) {
         val user = (state as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.user?.publicKey
+        val noAccount =
+            state is AccountState.SignedOut ||
+                state is AccountState.SigningIn ||
+                state is AccountState.Unavailable
+        try {
+            loadAccount(user, noAccount)
+        } finally {
+            // Published even when the disk failed above: the routes and Keep taps follow the account
+            // the writes now go to, never the one before it (nor wait for one that never comes).
+            mutablePrivateRoutesAccount.value = viewer
+            mutableAccountSignedOut.value = noAccount
+            accountKnown = state != AccountState.Loading
+        }
+        publish()
+        if (canSend()) {
+            send()
+            if (!listsTried) loadLists()
+            if (privateRoutesEnabled() && !privateRoutesTried) loadPrivateRoutes()
+            nameMissing()
+            syncAccountCovers(prune = false)
+        } else {
+            coverDeletesTriedThisPass = emptySet()
+        }
+    }
+
+    /** Switches the controller to [user]'s data on the phone; a disk failure leaves none of the earlier account's. */
+    private suspend fun loadAccount(
+        user: String?,
+        noAccount: Boolean,
+    ) {
         val previousViewer = viewer
         if (user != previousViewer) {
             generation++
@@ -1942,6 +1972,15 @@ class WriteController(
             offline = false
             toldOffline = false
             viewer = user
+            // The earlier account's data goes before the disk is read, so a read that fails sends,
+            // shows and edits nothing of it under the new account.
+            queue = emptyList()
+            lists = emptyList()
+            cachedPosts = emptyList()
+            ratings = emptyList()
+            labels = emptyMap()
+            points = emptyMap()
+            summaries = emptyMap()
             if (user != null) {
                 if (previousViewer != null) {
                     ioOrNull { privateRouteCache?.clear() }
@@ -1979,21 +2018,9 @@ class WriteController(
                 pendingCoverDeletes = validDeletes
                 syncAccountCovers(prune = false)
             } else {
-                queue = emptyList()
-                lists = emptyList()
-                cachedPosts = emptyList()
-                ratings = emptyList()
-                cachedPrivateRoutes = emptyList()
-                labels = emptyMap()
-                points = emptyMap()
-                summaries = emptyMap()
                 extraTypedPlaces = emptyList()
             }
         }
-        val noAccount =
-            state is AccountState.SignedOut ||
-                state is AccountState.SigningIn ||
-                state is AccountState.Unavailable
         // Signed out (even if conflated straight into SigningIn or Unavailable), the account's cache
         // and the outbox in it are gone; the outbox's photos and the cached private routes go too.
         if (noAccount) {
@@ -2002,19 +2029,6 @@ class WriteController(
             ioOrNull { privateRouteCache?.clear() }
             cachedPrivateRoutes = emptyList()
             hasStoredPrivateRoutes = false
-        }
-        mutablePrivateRoutesAccount.value = viewer
-        mutableAccountSignedOut.value = noAccount
-        accountKnown = state != AccountState.Loading
-        publish()
-        if (canSend()) {
-            send()
-            if (!listsTried) loadLists()
-            if (privateRoutesEnabled() && !privateRoutesTried) loadPrivateRoutes()
-            nameMissing()
-            syncAccountCovers(prune = false)
-        } else {
-            coverDeletesTriedThisPass = emptySet()
         }
     }
 

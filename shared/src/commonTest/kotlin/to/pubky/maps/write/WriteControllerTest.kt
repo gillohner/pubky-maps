@@ -312,6 +312,55 @@ class WriteControllerTest {
         }
 
     @Test
+    fun anOutboxThatCannotBeReadStillPublishesTheSignedInAccount() =
+        runTest {
+            val unreadable =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> = throw IllegalStateException("disk I/O error")
+                }
+            val writer = controller(writeStore = unreadable)
+            signedIn()
+            runCurrent()
+
+            assertEquals(listOf("Pubky Maps could not store your change on this phone (IllegalStateException)."), messages)
+            assertEquals(ME, writer.privateRoutesAccount.value, "a Keep tap waits for this account, not for one that never comes")
+            assertFalse(writer.accountSignedOut.value)
+            assertEquals(false, writer.waiting.value, "the account is known, with nothing read to send")
+        }
+
+    @Test
+    fun aSwitchWhoseOutboxCannotBeReadSendsNothingOfTheEarlierAccount() =
+        runTest {
+            val other = "o1aba5m5ry7dbsdcr7b3fpmwnsbo6c56yq3kf4kyfd5rbkzjbiay"
+            var failQueue = false
+            val switching =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        check(!failQueue) { "disk I/O error" }
+                        return super.queue()
+                    }
+                }
+            switching.enqueue(WriteOp.Tag(OSM, "cake"))
+            val writer = controller(writeStore = switching)
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(true, writer.waiting.value, "the first account's tag waits for a connection")
+
+            failQueue = true
+
+            fun otherAccount(connection: Connection) =
+                AccountState.SignedIn(AccountUser(other, "Bo"), CachedAccount(other, "Bo", 500, emptyList(), emptyList()), connection)
+            account.value = otherAccount(Connection.Offline)
+            runCurrent()
+            assertEquals(other, writer.privateRoutesAccount.value, "private routes follow the new account")
+            assertEquals(false, writer.waiting.value, "the earlier account's outbox is not shown as the new one's")
+
+            account.value = otherAccount(Connection.Online)
+            runCurrent()
+            assertEquals(emptyList(), sent, "the earlier account's tag never goes out under the new pubky")
+        }
+
+    @Test
     fun waitingFollowsTheOutboxAndEndsWithASignOut() =
         runTest {
             signedIn()
