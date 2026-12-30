@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,6 +43,7 @@ import to.pubky.maps.osm.OsmNearbyPlace
 import to.pubky.maps.osm.OsmPaymentKind
 import to.pubky.maps.osm.OsmPlaceFormState
 import to.pubky.maps.osm.OsmUser
+import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.osmPlaceCategories
 import to.pubky.maps.ui.PubkyMapsTheme
 
@@ -560,5 +562,266 @@ class OsmFormLargeFontTest {
         compose.onAllNodesWithText("Yes")[3 + OsmPaymentKind.Onchain.ordinal].performScrollTo()
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/osm-edit-payment-large-font-small-phone-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h780dp-notnight-mdpi")
+    fun editDetailsFieldsClearSupportingTextAndHeadingAtLargeFontSplitPhone() {
+        val target = OsmEditTarget(OsmId(OsmType.Node, 270803095), "Conditorei Schober", pin)
+        val form =
+            OsmPlaceFormState(
+                openingHours = "Mo-Fr 08:00-18:30",
+                phone = "not-a-phone",
+                website = "https://schober.example",
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    OsmEditPage(
+                        target = target,
+                        form = form,
+                        onFormChange = {},
+                        baseTags = emptyMap(),
+                        fetching = false,
+                        fetchError = null,
+                        reviewing = false,
+                        onReview = {},
+                        onBackToForm = {},
+                        comment = "",
+                        onCommentChange = {},
+                        send = null,
+                        onSend = {},
+                        onAcceptRemote = {},
+                        onClose = {},
+                        osmUser = user,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Details").performScrollTo()
+        compose.onNodeWithText("Website").performScrollTo()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/osm-edit-details-large-font-split-phone-light.png")
+
+        val detailsBounds = compose.onNodeWithText("Details", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val hoursLabelNode = compose.onNodeWithText("Opening hours", useUnmergedTree = true)
+        val hoursLabelBounds = hoursLabelNode.getUnclippedBoundsInRoot()
+        val hoursHintBounds =
+            compose.onNodeWithText("e.g. Mo-Fr 09:00-18:00; Sa 09:00-14:00", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val phoneLabelNode = compose.onNodeWithText("Phone", useUnmergedTree = true)
+        val phoneLabelBounds = phoneLabelNode.getUnclippedBoundsInRoot()
+        val phoneErrorBounds =
+            compose
+                .onNodeWithText("Enter a phone number with digits", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        val websiteLabelNode = compose.onNodeWithText("Website", useUnmergedTree = true)
+        val websiteLabelBounds = websiteLabelNode.getUnclippedBoundsInRoot()
+
+        assertFalse("Opening hours should not overflow", textLayout(hoursLabelNode).didOverflowHeight)
+        assertFalse("Phone should not overflow", textLayout(phoneLabelNode).didOverflowHeight)
+        assertFalse("Website should not overflow", textLayout(websiteLabelNode).didOverflowHeight)
+
+        val gapDetailsHours = hoursLabelBounds.top - detailsBounds.bottom
+        val gapHoursPhone = phoneLabelBounds.top - hoursHintBounds.bottom
+        val gapPhoneWebsite = websiteLabelBounds.top - phoneErrorBounds.bottom
+        assertTrue("Details -> Opening hours gap ($gapDetailsHours) >= 12.dp", gapDetailsHours >= 12.dp)
+        assertTrue("Opening hours hint -> Phone gap ($gapHoursPhone) >= 12.dp", gapHoursPhone >= 12.dp)
+        assertTrue("Phone error -> Website gap ($gapPhoneWebsite) >= 12.dp", gapPhoneWebsite >= 12.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h780dp-notnight-mdpi")
+    fun editReviewChangeSummaryClearsCardAtLargeFontSplitPhone() {
+        val target = OsmEditTarget(OsmId(OsmType.Node, 270803095), "Conditorei Schober", pin)
+        val form = OsmPlaceFormState(openingHours = "Mo-Fr 08:00-18:30")
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    OsmEditPage(
+                        target = target,
+                        form = form,
+                        onFormChange = {},
+                        baseTags = emptyMap(),
+                        fetching = false,
+                        fetchError = null,
+                        reviewing = true,
+                        onReview = {},
+                        onBackToForm = {},
+                        comment = "Update opening hours",
+                        onCommentChange = {},
+                        send = null,
+                        onSend = {},
+                        onAcceptRemote = {},
+                        onClose = {},
+                        osmUser = user,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Change summary").performScrollTo()
+        compose.waitForIdle()
+
+        val cardBottom =
+            compose.onNodeWithText("Mo-Fr 08:00-18:30", substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot().bottom
+        val summaryNode = compose.onNodeWithText("Change summary", useUnmergedTree = true)
+        val summaryBounds = summaryNode.getUnclippedBoundsInRoot()
+        assertFalse("Change summary should not overflow", textLayout(summaryNode).didOverflowHeight)
+        val gap = summaryBounds.top - cardBottom
+        assertTrue("Review card -> Change summary gap ($gap) >= 24.dp", gap >= 24.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h780dp-notnight-mdpi")
+    fun addPlaceFieldsClearSectionHeadingsAtLargeFontSplitPhone() {
+        val toilet = osmPlaceCategories().first { it.tag == OsmTag("amenity", "toilets") }
+        val form = OsmAddPlaceFormState(category = toilet, name = "Public toilets")
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    OsmAddPlacePage(
+                        point = pin,
+                        form = form,
+                        onFormChange = {},
+                        categoryQuery = "toilet",
+                        onCategoryQueryChange = {},
+                        categories = osmPlaceCategories(),
+                        nearbyPlaces = emptyList(),
+                        fetchingNearby = false,
+                        nearbyError = null,
+                        reviewing = false,
+                        onReview = {},
+                        onBackToForm = {},
+                        comment = "",
+                        onCommentChange = {},
+                        send = null,
+                        onSend = {},
+                        onConfirmNearbyAndSend = {},
+                        onSwitchToEdit = {},
+                        onClose = {},
+                        osmUser = user,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Name (optional)", useUnmergedTree = true).performScrollTo()
+        compose.waitForIdle()
+
+        val placeTypeHeading = compose.onNodeWithText("Place type", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val searchTypeNode = compose.onNodeWithText("Search place type", useUnmergedTree = true)
+        val searchTypeLabel = searchTypeNode.getUnclippedBoundsInRoot()
+        val nameHeading = compose.onNodeWithText("Name", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val nameOptionalNode = compose.onNodeWithText("Name (optional)", useUnmergedTree = true)
+        val nameOptionalLabel = nameOptionalNode.getUnclippedBoundsInRoot()
+
+        assertFalse("Search place type should not overflow", textLayout(searchTypeNode).didOverflowHeight)
+        assertFalse("Name (optional) should not overflow", textLayout(nameOptionalNode).didOverflowHeight)
+
+        val gapPlaceType = searchTypeLabel.top - placeTypeHeading.bottom
+        val gapName = nameOptionalLabel.top - nameHeading.bottom
+        assertTrue("Place type -> Search place type gap ($gapPlaceType) >= 12.dp", gapPlaceType >= 12.dp)
+        assertTrue("Name -> Name (optional) gap ($gapName) >= 12.dp", gapName >= 12.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h780dp-notnight-mdpi")
+    fun detailsFieldsClearSupportingTextInRtlAtLargeFontSplitPhone() {
+        val target = OsmEditTarget(OsmId(OsmType.Node, 270803095), "Conditorei Schober", pin)
+        val form =
+            OsmPlaceFormState(
+                openingHours = "Mo-Fr 08:00-18:30",
+                phone = "not-a-phone",
+                website = "https://schober.example",
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = 2f),
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+            ) {
+                PubkyMapsTheme {
+                    OsmEditPage(
+                        target = target,
+                        form = form,
+                        onFormChange = {},
+                        baseTags = emptyMap(),
+                        fetching = false,
+                        fetchError = null,
+                        reviewing = false,
+                        onReview = {},
+                        onBackToForm = {},
+                        comment = "",
+                        onCommentChange = {},
+                        send = null,
+                        onSend = {},
+                        onAcceptRemote = {},
+                        onClose = {},
+                        osmUser = user,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Website").performScrollTo()
+        compose.waitForIdle()
+
+        val detailsBounds = compose.onNodeWithText("Details", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val hoursLabelBounds = compose.onNodeWithText("Opening hours", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val hoursHintBounds =
+            compose.onNodeWithText("e.g. Mo-Fr 09:00-18:00; Sa 09:00-14:00", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val phoneLabelBounds = compose.onNodeWithText("Phone", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val phoneErrorBounds =
+            compose.onNodeWithText("Enter a phone number with digits", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val websiteLabelBounds = compose.onNodeWithText("Website", useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+        assertTrue("RTL Details -> Opening hours >= 12.dp", hoursLabelBounds.top - detailsBounds.bottom >= 12.dp)
+        assertTrue("RTL Opening hours -> Phone >= 12.dp", phoneLabelBounds.top - hoursHintBounds.bottom >= 12.dp)
+        assertTrue("RTL Phone -> Website >= 12.dp", websiteLabelBounds.top - phoneErrorBounds.bottom >= 12.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun osmFormFieldsKeepNormalFontSpacingUnchanged() {
+        val target = OsmEditTarget(OsmId(OsmType.Node, 270803095), "Conditorei Schober", pin)
+        val form =
+            OsmPlaceFormState(
+                openingHours = "Mo-Fr 08:00-18:30",
+                phone = "+41 44 123 45 67",
+                website = "https://schober.example",
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditPage(
+                    target = target,
+                    form = form,
+                    onFormChange = {},
+                    baseTags = emptyMap(),
+                    fetching = false,
+                    fetchError = null,
+                    reviewing = false,
+                    onReview = {},
+                    onBackToForm = {},
+                    comment = "",
+                    onCommentChange = {},
+                    send = null,
+                    onSend = {},
+                    onAcceptRemote = {},
+                    onClose = {},
+                    osmUser = user,
+                )
+            }
+        }
+        compose.onNodeWithText("Website").performScrollTo()
+        compose.waitForIdle()
+
+        val detailsBounds = compose.onNodeWithText("Details", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val hoursLabelBounds = compose.onNodeWithText("Opening hours", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val hoursHintBounds =
+            compose.onNodeWithText("e.g. Mo-Fr 09:00-18:00; Sa 09:00-14:00", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val phoneLabelBounds = compose.onNodeWithText("Phone", useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+        assertEquals(8.dp, hoursLabelBounds.top - detailsBounds.bottom)
+        assertEquals(8.dp, phoneLabelBounds.top - hoursHintBounds.bottom)
     }
 }

@@ -410,6 +410,82 @@ class SettingsInteractionTest {
         assertTrue("side by side at normal font: add=$addButton anyway=$anywayButton", anywayButton.left > addButton.right)
     }
 
+    @Test
+    @Config(qualifiers = "$SPLIT_PHONE-notnight-mdpi")
+    fun addOsmServerFieldsClearSupportingTextAtLargeFontSplitPhone() {
+        show(fontScale = 2f) { onUpdate ->
+            AddServerScreen(Service.OsmApi, settings, onUpdate, onDone = {})
+        }
+        compose.onNode(hasSetTextAction() and hasText("Name (optional)")).performScrollTo()
+        compose.onNode(hasSetTextAction() and hasText("Name (optional)")).performTextReplacement("My OSM")
+        compose.onNode(hasSetTextAction() and hasText("OAuth client ID (optional)")).performScrollTo()
+        compose.onNode(hasSetTextAction() and hasText("OAuth client ID (optional)")).performClick()
+        compose.waitForIdle()
+
+        val addressHint =
+            compose
+                .onNodeWithText("https:// only. http:// works for localhost and 127.0.0.1.", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        val nameLabelBounds =
+            compose.onNodeWithText("Name (optional)", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val nameLayout = textLayout("Name (optional)")
+        assertFalse("Name (optional) should not overflow", nameLayout.didOverflowHeight)
+        val nameGap = nameLabelBounds.top - addressHint.bottom
+        assertTrue("Address hint -> Name (optional) gap ($nameGap) >= 12.dp", nameGap >= 12.dp)
+
+        val nameHint =
+            compose
+                .onNodeWithText("Shown in the list. Without one, the server's host is shown.", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        val clientIdBounds =
+            compose.onNodeWithText("OAuth client ID (optional)", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val clientIdLayout = textLayout("OAuth client ID (optional)")
+        assertEquals(2, clientIdLayout.lineCount)
+        assertFalse("OAuth client ID (optional) should not overflow", clientIdLayout.didOverflowHeight)
+        val clientIdGap = clientIdBounds.top - nameHint.bottom
+        assertTrue("Name hint -> OAuth client ID gap ($clientIdGap) >= 12.dp", clientIdGap >= 12.dp)
+        capture("add-server-osm-large-font-split-phone-light", textCursor = true)
+    }
+
+    @Test
+    @Config(qualifiers = "$SPLIT_PHONE-notnight-mdpi")
+    fun addOsmServerFieldsClearSupportingTextInRtlAtLargeFontSplitPhone() {
+        show(fontScale = 2f, direction = LayoutDirection.Rtl) { onUpdate ->
+            AddServerScreen(Service.OsmApi, settings, onUpdate, onDone = {})
+        }
+        compose.onNode(hasSetTextAction() and hasText("OAuth client ID (optional)")).performScrollTo()
+        compose.onNode(hasSetTextAction() and hasText("OAuth client ID (optional)")).performClick()
+        compose.waitForIdle()
+
+        val nameHint =
+            compose
+                .onNodeWithText("Shown in the list. Without one, the server's host is shown.", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        val clientIdBounds =
+            compose.onNodeWithText("OAuth client ID (optional)", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val gap = clientIdBounds.top - nameHint.bottom
+        assertTrue("RTL Name hint -> OAuth client ID gap ($gap) >= 12.dp", gap >= 12.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun addOsmServerFieldsKeepNormalFontSpacingUnchanged() {
+        show(fontScale = 1f) { onUpdate ->
+            AddServerScreen(Service.OsmApi, settings, onUpdate, onDone = {})
+        }
+        compose.onNode(hasSetTextAction() and hasText("OAuth client ID (optional)")).performScrollTo()
+        compose.onNode(hasSetTextAction() and hasText("OAuth client ID (optional)")).performClick()
+        compose.waitForIdle()
+
+        val nameHint =
+            compose
+                .onNodeWithText("Shown in the list. Without one, the server's host is shown.", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        val clientIdBounds =
+            compose.onNodeWithText("OAuth client ID (optional)", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(16.dp, clientIdBounds.top - nameHint.bottom)
+    }
+
     // Reorder a server list: drag a row by its handle or after a long press; TalkBack moves it by actions.
 
     private val light = Service.MapStyleLight

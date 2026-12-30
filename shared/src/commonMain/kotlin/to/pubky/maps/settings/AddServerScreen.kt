@@ -38,6 +38,7 @@ import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.floatingLabelClearance
 
 /**
  * Adds a server at the end of [service]'s list: its address and an optional name. An address that
@@ -146,7 +147,7 @@ fun AddServerScreen(
                 supportingText = { Text(error ?: "https:// only. http:// works for localhost and 127.0.0.1.") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).floatingLabelClearance("Address"),
             )
         }
         item {
@@ -158,7 +159,11 @@ fun AddServerScreen(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = if (service == Service.OsmApi) ImeAction.Next else ImeAction.Done),
                 keyboardActions = if (service == Service.OsmApi) KeyboardActions.Default else KeyboardActions(onDone = { submit() }),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .floatingLabelClearance("Name (optional)"),
             )
         }
         if (service == Service.OsmApi) {
@@ -171,7 +176,11 @@ fun AddServerScreen(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .floatingLabelClearance("OAuth client ID (optional)"),
                 )
             }
         }

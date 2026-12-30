@@ -47,6 +47,7 @@ import to.pubky.maps.search.osmPlaceCategories
 import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.floatingLabelClearance
 import to.pubky.maps.write.WritePage
 import to.pubky.maps.write.WriteSection
 import kotlin.math.roundToInt
@@ -308,7 +309,7 @@ fun OsmAddPlacePage(
                         label = { Text("Search place type") },
                         placeholder = { Text("e.g. café, bakery, toilets") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().floatingLabelClearance("Search place type"),
                     )
                     val shownCategories =
                         remember(form.category, categories) {
@@ -363,6 +364,7 @@ fun OsmAddPlacePage(
                             selectedCategory != null -> "Required for $categoryLabel"
                             else -> "Enter the name shown on the sign"
                         }
+                    val nameLabel = if (allowsUnnamed) "Name (optional)" else "Name"
                     OutlinedTextField(
                         value = form.name,
                         onValueChange = {
@@ -375,12 +377,12 @@ fun OsmAddPlacePage(
                             )
                         },
                         enabled = !fetchingNearby,
-                        label = { Text(if (allowsUnnamed) "Name (optional)" else "Name") },
+                        label = { Text(nameLabel) },
                         supportingText = { Text(nameHint) },
                         isError = showNameError,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().floatingLabelClearance(nameLabel),
                     )
                 }
 
