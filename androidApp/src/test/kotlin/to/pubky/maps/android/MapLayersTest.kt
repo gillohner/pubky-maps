@@ -34,6 +34,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -137,8 +138,11 @@ class MapLayersTest {
     /** How far a finger moved the map, in px. */
     private var mapDragged = 0f
 
-    private fun show(layers: Boolean = true) {
-        compose.setContent {
+    private fun show(
+        layers: Boolean = true,
+        restoration: StateRestorationTester? = null,
+    ) {
+        val content: @androidx.compose.runtime.Composable () -> Unit = {
             CompositionLocalProvider(
                 LocalRouteOptions provides
                     RouteOptions(
@@ -187,6 +191,7 @@ class MapLayersTest {
                 }
             }
         }
+        if (restoration != null) restoration.setContent(content) else compose.setContent(content)
     }
 
     private fun openLayers() {
@@ -652,6 +657,111 @@ class MapLayersTest {
         compose.waitForIdle()
         openLayers()
         panel().assertIsDisplayed()
+        // Tapping the search field again while results are open closes Layers instead of leaving it beside typing.
+        searchState = SearchState(mode = SearchMode.Editing, query = "Cafe", resultsQuery = "Cafe")
+        compose.waitForIdle()
+        compose.onNodeWithText("Map layers").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRaisedLayersPanelStaysRaisedAcrossScreenRecreationAndResetsWhenClosed() {
+        val restoration = StateRestorationTester(compose)
+        show(restoration = restoration)
+        openLayers()
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE)
+        handle.assert(stateIs("Collapsed"))
+        val lowTop = panel().getUnclippedBoundsInRoot().top.value
+        expandPanel()
+        handle.assert(stateIs("Open"))
+        val highTop = panel().getUnclippedBoundsInRoot().top.value
+        assertTrue("the panel rose from $lowTop to $highTop", highTop < lowTop - 100f)
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        panel().assertIsDisplayed()
+        compose.onNodeWithContentDescription(SHEET_HANDLE).assert(stateIs("Open"))
+        assertEquals(highTop, panel().getUnclippedBoundsInRoot().top.value, 1f)
+
+        closeByTheHandle()
+        openLayers()
+        compose.onNodeWithContentDescription(SHEET_HANDLE).assert(stateIs("Collapsed"))
+        assertEquals(lowTop, panel().getUnclippedBoundsInRoot().top.value, 1f)
+
+        // Closing externally via Back also resets the raised stop before reopening.
+        expandPanel()
+        compose.onNodeWithContentDescription(SHEET_HANDLE).assert(stateIs("Open"))
+        back()
+        panel().assertDoesNotExist()
+        openLayers()
+        compose.onNodeWithContentDescription(SHEET_HANDLE).assert(stateIs("Collapsed"))
+        assertEquals(lowTop, panel().getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h1700dp-notnight-mdpi")
+    fun aRaisedLayersPanelReturnsToFullWhenContentShrinksBelowHalfAndGrowsAgain() {
+        usable = false
+        foragingInSeason = true
+        hasEmissionClass = true
+        details = details + MapDetail.Bitcoin + MapDetail.Foraging + MapDetail.EmissionZones
+        bitcoinNeedsList = true
+        unreachable = listOf("street-level photos", "the hiking layer")
+        show()
+        openLayers()
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE)
+        handle.assert(stateIs("Collapsed"))
+        val lowTop = panel().getUnclippedBoundsInRoot().top.value
+        expandPanel()
+        handle.assert(stateIs("Open"))
+        val highTop = panel().getUnclippedBoundsInRoot().top.value
+        assertTrue("the panel rose from $lowTop to $highTop", highTop < lowTop - 100f)
+
+        // Content shrinks below half: only one stop remains while short.
+        usable = true
+        foragingInSeason = false
+        hasEmissionClass = false
+        details = MapLayerChoice.DEFAULT_DETAILS
+        bitcoinNeedsList = false
+        unreachable = emptyList()
+        compose.waitForIdle()
+        assertFalse(handleActions().contains("Expand"))
+        assertFalse(handleActions().contains("Collapse"))
+
+        // Content grows past half again: the panel returns to Full instead of dropping back to half.
+        usable = false
+        foragingInSeason = true
+        hasEmissionClass = true
+        details = details + MapDetail.Bitcoin + MapDetail.Foraging + MapDetail.EmissionZones
+        bitcoinNeedsList = true
+        unreachable = listOf("street-level photos", "the hiking layer")
+        compose.waitForIdle()
+        handle.assert(stateIs("Open"))
+        assertEquals(highTop, panel().getUnclippedBoundsInRoot().top.value, 1f)
+
+        // Lowered back to half, the same shrink and grow returns to half.
+        val collapse = handle.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Collapse" }
+        compose.runOnIdle { collapse.action() }
+        compose.waitForIdle()
+        handle.assert(stateIs("Collapsed"))
+        assertEquals(lowTop, panel().getUnclippedBoundsInRoot().top.value, 1f)
+
+        usable = true
+        foragingInSeason = false
+        hasEmissionClass = false
+        details = MapLayerChoice.DEFAULT_DETAILS
+        bitcoinNeedsList = false
+        unreachable = emptyList()
+        compose.waitForIdle()
+
+        usable = false
+        foragingInSeason = true
+        hasEmissionClass = true
+        details = details + MapDetail.Bitcoin + MapDetail.Foraging + MapDetail.EmissionZones
+        bitcoinNeedsList = true
+        unreachable = listOf("street-level photos", "the hiking layer")
+        compose.waitForIdle()
+        handle.assert(stateIs("Collapsed"))
+        assertEquals(lowTop, panel().getUnclippedBoundsInRoot().top.value, 1f)
     }
 
     @Test

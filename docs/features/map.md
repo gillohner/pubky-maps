@@ -265,12 +265,14 @@ phone and beside a wide screen's panel; it leaves only under a full-height sheet
 page, guidance or the area picker. It opens **Map layers**, a
 sheet over the bottom half of the map with no shade (a panel at most 640 wide on a wide screen): the
 map above shows at once what a switch does and moves under your finger while the panel is open. Drag
-it up or scroll for the rest. In a short window (split screen, a large font) it never stops lower
+it up or scroll for the rest; while open, it keeps that raised height across screen rotation and
+content changes, and reopens at half after closing. In a short window (split screen, a large font)
+it never stops lower
 than its handle and title. Whatever opens while it is up closes it, so two sheets never stack: a
 place, another place, Directions or a departure's run opened or closed (a pin, a line or a button
 tapped above it), a link's place once it is read,
-the search, the offline sheet, Map data, the list of missing parts, a foraging forecast or a place's
-post composer:
+the search (including tapping the search field over open results on a wide screen), the offline sheet,
+Map data, the list of missing parts, a foraging forecast or a place's post composer:
 
 1. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
    **Terrain** shades the hills over the base map's fills, buildings, roads and bridges, under
