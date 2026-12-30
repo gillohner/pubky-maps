@@ -1144,11 +1144,19 @@ private fun ListRow(
     }
 }
 
-/** A line under a row's name: its facts or its address. */
+private const val LARGE_FONT_SCALE = 1.3f
+private const val ADDRESS_MAX_LINES = 2
+private const val LARGE_FONT_ADDRESS_MAX_LINES = 4
+
+@Composable
+private fun rowAddressMaxLines(): Int =
+    if (LocalDensity.current.fontScale >= LARGE_FONT_SCALE) LARGE_FONT_ADDRESS_MAX_LINES else ADDRESS_MAX_LINES
+
+/** A line under a row's name: its facts, details, or its address. */
 @Composable
 private fun RowLine(
     text: String,
-    maxLines: Int = 2,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     Text(
         text,
@@ -1185,8 +1193,10 @@ private val PubkyMarkCentre = 6.dp
  * Open · Closes 18:00": its kind, how far it is, and whether it is open now when an offline area
  * keeps its opening hours, in the theme's green or red as on the place page), its address, and the
  * Pubky mark when people referenced it; an event's row says when it is in place of its kind
- * ("Tomorrow, 19:00–22:00 · 790 m") and the service it is listed on in place of an address. The name and the address take up to 2 lines, so at Android's
- * largest font a row still names the place and its town. Where it [grows], its bounds are shared
+ * ("Tomorrow, 19:00–22:00 · 790 m") and the service it is listed on in place of an address. Facts,
+ * fuel prices, and EV/motorhome details wrap in full; the name takes up to 2 lines and the address
+ * takes up to 2 lines (4 from 130 % font) so at Android's largest font a row still shows its details
+ * and town whole. Where it [grows], its bounds are shared
  * with its place page's header ([sharedBoundsOf]): picked, it grows into it.
  */
 @Composable
@@ -1263,7 +1273,7 @@ private fun ResultRow(
         }
         fuelSummary?.let { RowLine(it) }
         detailSummary?.let { RowLine(it) }
-        resultAddress(result)?.let { RowLine(it) }
+        resultAddress(result)?.let { RowLine(it, maxLines = rowAddressMaxLines()) }
     }
 }
 
@@ -1542,7 +1552,7 @@ private fun RecentRow(
                     .joinToString(" · ")
                     .takeIf { it.isNotEmpty() }
                     ?.let { RowLine(it) }
-                (place.address ?: place.locality)?.let { RowLine(it) }
+                (place.address ?: place.locality)?.let { RowLine(it, maxLines = rowAddressMaxLines()) }
             }
         }
         if (onRemove != null) {

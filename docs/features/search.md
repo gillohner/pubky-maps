@@ -88,8 +88,9 @@ With an empty field the page shows, in this order:
   fuel facts ("2× CCS 300 kW · Fastned · Paid · Contactless", **"Plug not known"**, or "Diesel,
   Petrol 95, LPG, AdBlue"),
   and its address (repeating price, power, fresh water or dump labels is omitted when shown above). A place people referenced on Pubky has a small teal mark at the row's end, the
-  badge such a place has on the map; TalkBack says "On Pubky". A name and an address take up to two
-  lines each, so at Android's largest font a row still names the place and its town.
+  badge such a place has on the map; TalkBack says "On Pubky". Fuel prices, EV/motorhome details,
+  and facts wrap in full; a name takes up to two lines, and an address takes up to two lines (four
+  from 130 % font), so at Android's largest font a row still shows its details and its town whole.
 - The facts line says whether a place is open, and when that changes, when its OpenStreetMap element
   has opening hours kept by an [offline area](offline.md#place-details-without-a-connection):
   "Open · Closes 18:00" in green, "Closed · Opens Thu 10:00" in red.
@@ -458,9 +459,10 @@ The route panel's search for an end of the route
 searches, and a place picked there is one of them.
 
 A recent search's row has a result row's shape with the history icon: a place's kind and distance,
-then its address; a text alone has one line. Its name and address take up to two lines each, so at
-Android's largest font a usual address keeps its town. A long press opens a menu with **Remove from
-recent searches**; only TalkBack's action removes it at once.
+then its address; a text alone has one line. Its name takes up to two lines, its category and
+distance wrap in full, and its address takes up to two lines (four from 130 % font), so at
+Android's largest font a usual address keeps its town. A long press opens a menu with **Remove
+from recent searches**; only TalkBack's action removes it at once.
 
 ## Ranking
 
