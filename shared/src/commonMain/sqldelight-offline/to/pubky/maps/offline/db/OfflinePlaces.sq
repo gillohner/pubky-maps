@@ -107,7 +107,7 @@ SELECT COUNT(*) FROM word WHERE word = :word;
 withWordFrom:
 SELECT DISTINCT place.* FROM word JOIN place ON place.id = word.place
 WHERE word.word >= :from AND word.word < :until
-ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
+ORDER BY (place.lat - :lat) * (place.lat - :lat) + MIN((place.lon - :lon) * (place.lon - :lon), (360.0 - ABS(place.lon - :lon)) * (360.0 - ABS(place.lon - :lon)))
 LIMIT :limit;
 
 -- The places with the word itself, town and district labels first (the stops named after a town
@@ -115,7 +115,7 @@ LIMIT :limit;
 withWord:
 SELECT DISTINCT place.* FROM word JOIN place ON place.id = word.place
 WHERE word.word = :word
-ORDER BY place.tag_key = 'place' DESC, (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
+ORDER BY place.tag_key = 'place' DESC, (place.lat - :lat) * (place.lat - :lat) + MIN((place.lon - :lon) * (place.lon - :lon), (360.0 - ABS(place.lon - :lon)) * (360.0 - ABS(place.lon - :lon)))
 LIMIT :limit;
 
 -- withWordFrom and withWord within a box around the point, through the index of the points: for a
@@ -125,7 +125,7 @@ withWordFromIn:
 SELECT place.* FROM place
 WHERE place.lat BETWEEN :south AND :north AND place.lon BETWEEN :west AND :east
 AND EXISTS (SELECT 1 FROM word WHERE word.place = place.id AND word.word >= :from AND word.word < :until)
-ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
+ORDER BY (place.lat - :lat) * (place.lat - :lat) + MIN((place.lon - :lon) * (place.lon - :lon), (360.0 - ABS(place.lon - :lon)) * (360.0 - ABS(place.lon - :lon)))
 LIMIT :limit;
 
 -- withWordFrom within a box (the map in view), through the word's index: for a word in no more
@@ -135,14 +135,14 @@ withWordFromWithin:
 SELECT DISTINCT place.* FROM word CROSS JOIN place ON place.id = word.place
 WHERE word.word >= :from AND word.word < :until
 AND place.lat BETWEEN :south AND :north AND place.lon BETWEEN :west AND :east
-ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
+ORDER BY (place.lat - :lat) * (place.lat - :lat) + MIN((place.lon - :lon) * (place.lon - :lon), (360.0 - ABS(place.lon - :lon)) * (360.0 - ABS(place.lon - :lon)))
 LIMIT :limit;
 
 withWordIn:
 SELECT place.* FROM place
 WHERE place.tag_key != 'place' AND place.lat BETWEEN :south AND :north AND place.lon BETWEEN :west AND :east
 AND EXISTS (SELECT 1 FROM word WHERE word.place = place.id AND word.word = :word)
-ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
+ORDER BY (place.lat - :lat) * (place.lat - :lat) + MIN((place.lon - :lon) * (place.lon - :lon), (360.0 - ABS(place.lon - :lon)) * (360.0 - ABS(place.lon - :lon)))
 LIMIT :limit;
 
 -- The town and district labels with the word, nearest to the point first.
@@ -150,7 +150,7 @@ labelsWithWord:
 SELECT place.* FROM place
 WHERE place.tag_key = 'place'
 AND EXISTS (SELECT 1 FROM word WHERE word.place = place.id AND word.word = :word)
-ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
+ORDER BY (place.lat - :lat) * (place.lat - :lat) + MIN((place.lon - :lon) * (place.lon - :lon), (360.0 - ABS(place.lon - :lon)) * (360.0 - ABS(place.lon - :lon)))
 LIMIT :limit;
 
 -- How many places lie in the box (read from the index of the points alone).
@@ -230,14 +230,14 @@ ORDER BY COALESCE(a.fetched_at, 0) DESC;
 placesByTag:
 SELECT * FROM place
 WHERE tag_key = :key AND tag_value = :value
-ORDER BY (lat - :lat) * (lat - :lat) + (lon - :lon) * (lon - :lon)
+ORDER BY (lat - :lat) * (lat - :lat) + MIN((lon - :lon) * (lon - :lon), (360.0 - ABS(lon - :lon)) * (360.0 - ABS(lon - :lon)))
 LIMIT :limit;
 
 placesByTagIn:
 SELECT * FROM place
 WHERE tag_key = :key AND tag_value = :value
 AND lat BETWEEN :south AND :north AND lon BETWEEN :west AND :east
-ORDER BY (lat - :lat) * (lat - :lat) + (lon - :lon) * (lon - :lon)
+ORDER BY (lat - :lat) * (lat - :lat) + MIN((lon - :lon) * (lon - :lon), (360.0 - ABS(lon - :lon)) * (360.0 - ABS(lon - :lon)))
 LIMIT :limit;
 
 placesByTagWithDetails:
@@ -246,7 +246,7 @@ JOIN details d ON d.osm_id = place.osm_id AND d.osm_type = place.osm_type
 WHERE place.tag_key = :key AND place.tag_value = :value
 AND d.facts LIKE :factPattern
 AND d.facts NOT LIKE :excludedPattern
-ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
+ORDER BY (place.lat - :lat) * (place.lat - :lat) + MIN((place.lon - :lon) * (place.lon - :lon), (360.0 - ABS(place.lon - :lon)) * (360.0 - ABS(place.lon - :lon)))
 LIMIT :limit;
 
 placesByTagInWithDetails:
@@ -256,5 +256,5 @@ WHERE place.tag_key = :key AND place.tag_value = :value
 AND place.lat >= :south AND place.lat <= :north AND place.lon >= :west AND place.lon <= :east
 AND d.facts LIKE :factPattern
 AND d.facts NOT LIKE :excludedPattern
-ORDER BY (place.lat - :lat) * (place.lat - :lat) + (place.lon - :lon) * (place.lon - :lon)
+ORDER BY (place.lat - :lat) * (place.lat - :lat) + MIN((place.lon - :lon) * (place.lon - :lon), (360.0 - ABS(place.lon - :lon)) * (360.0 - ABS(place.lon - :lon)))
 LIMIT :limit;

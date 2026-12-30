@@ -8,11 +8,13 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.PlaceWords
 import to.pubky.maps.offline.until
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.splitViewBoxes
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToLong
 
@@ -67,9 +69,21 @@ internal class RegionOvertureFile private constructor(
     /** Whether the file's places reach [point] (their box, widened by ~1 km). */
     fun covers(point: GeoPoint): Boolean {
         val lat = e7(point.lat)
+        if (lat !in south - EDGE..north + EDGE) return false
         val lon = e7(point.lon)
-        return lat in south - EDGE..north + EDGE && lon in west - EDGE..east + EDGE
+        return lonIntervals().any { (w, e) ->
+            val minLon = w - EDGE
+            val maxLon = e + EDGE
+            lon in minLon..maxLon || lon + FULL_CIRCLE_E7 in minLon..maxLon || lon - FULL_CIRCLE_E7 in minLon..maxLon
+        }
     }
+
+    private fun lonIntervals(): List<Pair<Long, Long>> =
+        if (west <= east) {
+            listOf(west to east)
+        } else {
+            listOf(west to DATE_LINE, -DATE_LINE to east)
+        }
 
     private fun termsFrom(word: String): LongRange? =
         ranges
@@ -160,7 +174,10 @@ internal class RegionOvertureFile private constructor(
         limit: Long,
     ): List<OfflinePlace> = inBox(box, term(word)?.let { it..it }, kindsFor(word, whole = true), at, limit)
 
-    override fun countIn(box: GeoBox): Long = Cells.of(box, this)?.let(::held)?.first ?: 0
+    override fun countIn(box: GeoBox): Long =
+        splitNormalized(box).sumOf { part ->
+            Cells.allOf(part, this).sumOf { held(it).first }
+        }
 
     private fun held(cells: Cells): Pair<Long, Long> =
         db
@@ -176,24 +193,27 @@ internal class RegionOvertureFile private constructor(
         limit: Long,
     ): List<OfflinePlace> {
         val near = Near(at)
+        val views = if (view == null) listOf<GeoBox?>(null) else splitNormalized(view)
         val found = ArrayList<Row>()
-        if (terms != null) {
-            found +=
-                db.query(
-                    "SELECT DISTINCT $COLUMNS FROM word w CROSS JOIN place p ON p.id = w.place " +
-                        "WHERE w.term BETWEEN ? AND ?${inView(view)} ORDER BY $NEAR LIMIT ?",
-                    listOf(terms.first, terms.last) + viewArgs(view) + near.args + limit,
-                    ::row,
-                )
-        }
-        if (ofKinds.isNotEmpty()) {
-            found +=
-                db.query(
-                    "SELECT $COLUMNS FROM place p WHERE p.kind IN (${ofKinds.joinToString(",")})${inView(view)} " +
-                        "ORDER BY $NEAR LIMIT ?",
-                    viewArgs(view) + near.args + limit,
-                    ::row,
-                )
+        for (box in views) {
+            if (terms != null) {
+                found +=
+                    db.query(
+                        "SELECT DISTINCT $COLUMNS FROM word w CROSS JOIN place p ON p.id = w.place " +
+                            "WHERE w.term BETWEEN ? AND ?${inView(box)} ORDER BY $NEAR LIMIT ?",
+                        listOf(terms.first, terms.last) + viewArgs(box) + near.args + limit,
+                        ::row,
+                    )
+            }
+            if (ofKinds.isNotEmpty()) {
+                found +=
+                    db.query(
+                        "SELECT $COLUMNS FROM place p WHERE p.kind IN (${ofKinds.joinToString(",")})${inView(box)} " +
+                            "ORDER BY $NEAR LIMIT ?",
+                        viewArgs(box) + near.args + limit,
+                        ::row,
+                    )
+            }
         }
         return places(found.distinctBy { it.id }.sortedBy(near::of).take(limit.toInt()))
     }
@@ -210,33 +230,46 @@ internal class RegionOvertureFile private constructor(
         limit: Long,
     ): List<OfflinePlace> {
         if (terms == null && ofKinds.isEmpty()) return emptyList()
-        val cells = Cells.of(box, this) ?: return emptyList()
         val near = Near(at)
         val where = "WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ? ORDER BY $NEAR LIMIT ?"
-        val args = cells.args + viewArgs(box) + near.args + limit
         val found = ArrayList<Row>()
-        if (terms != null) {
-            found +=
-                db.query(
-                    "$BAND SELECT DISTINCT $COLUMNS FROM $BAND_CELLS " +
-                        "CROSS JOIN place_word x ON x.place BETWEEN c.first AND c.first + c.places - 1 " +
-                        "AND x.term BETWEEN ${terms.first} AND ${terms.last} CROSS JOIN place p ON p.id = x.place $where",
-                    args,
-                    ::row,
-                )
-        }
-        if (ofKinds.isNotEmpty()) {
-            val (places, withPlaces) = held(cells)
-            val kind = if (ofKinds.size * withPlaces <= places) "p.kind" else "+p.kind"
-            found +=
-                db.query(
-                    "$BAND SELECT $COLUMNS FROM $BAND_CELLS CROSS JOIN place p ON $kind IN (${ofKinds.joinToString(",")}) " +
-                        "AND p.id BETWEEN c.first AND c.first + c.places - 1 $where",
-                    args,
-                    ::row,
-                )
+        for (part in splitNormalized(box)) {
+            for (cells in Cells.allOf(part, this)) {
+                val args = cells.args + viewArgs(part) + near.args + limit
+                if (terms != null) {
+                    found +=
+                        db.query(
+                            "$BAND SELECT DISTINCT $COLUMNS FROM $BAND_CELLS " +
+                                "CROSS JOIN place_word x ON x.place BETWEEN c.first AND c.first + c.places - 1 " +
+                                "AND x.term BETWEEN ${terms.first} AND ${terms.last} CROSS JOIN place p ON p.id = x.place $where",
+                            args,
+                            ::row,
+                        )
+                }
+                if (ofKinds.isNotEmpty()) {
+                    val (places, withPlaces) = held(cells)
+                    val kind = if (ofKinds.size * withPlaces <= places) "p.kind" else "+p.kind"
+                    found +=
+                        db.query(
+                            "$BAND SELECT $COLUMNS FROM $BAND_CELLS CROSS JOIN place p ON $kind IN (${ofKinds.joinToString(",")}) " +
+                                "AND p.id BETWEEN c.first AND c.first + c.places - 1 $where",
+                            args,
+                            ::row,
+                        )
+                }
+            }
         }
         return places(found.distinctBy { it.id }.sortedBy(near::of).take(limit.toInt()))
+    }
+
+    private fun splitNormalized(box: GeoBox): List<GeoBox> {
+        val s = box.south.coerceIn(-90.0, 90.0)
+        val n = box.north.coerceIn(s, 90.0)
+        return if (box.west in -180.0..180.0 && box.east in -180.0..180.0 && box.west <= box.east) {
+            listOf(GeoBox(box.west, s, box.east, n))
+        } else {
+            splitViewBoxes(box.west, s, box.east, n)
+        }
     }
 
     private fun places(rows: List<Row>): List<OfflinePlace> =
@@ -273,16 +306,19 @@ internal class RegionOvertureFile private constructor(
             if (point != null) {
                 val lat = NEAR_METERS / METERS_PER_DEGREE
                 val lon = lat / cos(point.lat * PI / 180).coerceAtLeast(0.01)
-                val box = GeoBox(west = point.lon - lon, south = point.lat - lat, east = point.lon + lon, north = point.lat + lat)
-                val cells = Cells.of(box, this) ?: return null
-                db
-                    .query(
-                        "$BAND SELECT d.facts FROM $BAND_CELLS " +
-                            "CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
-                            "JOIN details d ON d.place = p.id WHERE p.ov_id = ? LIMIT 1",
-                        cells.args + ovId,
-                    ) { it.text(0) }
-                    .firstOrNull()
+                splitViewBoxes(point.lon - lon, point.lat - lat, point.lon + lon, point.lat + lat)
+                    .firstNotNullOfOrNull { box ->
+                        Cells.allOf(box, this).firstNotNullOfOrNull { cells ->
+                            db
+                                .query(
+                                    "$BAND SELECT d.facts FROM $BAND_CELLS " +
+                                        "CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
+                                        "JOIN details d ON d.place = p.id WHERE p.ov_id = ? LIMIT 1",
+                                    cells.args + ovId,
+                                ) { it.text(0) }
+                                .firstOrNull()
+                        }
+                    }
                     ?: return null
             } else {
                 db
@@ -305,21 +341,29 @@ internal class RegionOvertureFile private constructor(
         val args: List<Long> get() = listOf(southRow, northRow, westColumn, eastColumn)
 
         companion object {
-            fun of(
+            fun allOf(
                 box: GeoBox,
                 file: RegionOvertureFile,
-            ): Cells? {
+            ): List<Cells> {
                 val south = maxOf(e7(box.south), file.south)
                 val north = minOf(e7(box.north), file.north)
-                val west = maxOf(e7(box.west), file.west)
-                val east = minOf(e7(box.east), file.east)
-                if (south > north || west > east) return null
-                return Cells(
-                    southRow = (south + SOUTH_POLE) / CELL,
-                    northRow = (north + SOUTH_POLE) / CELL,
-                    westColumn = (west + DATE_LINE) / CELL,
-                    eastColumn = (east + DATE_LINE) / CELL,
-                )
+                if (south > north) return emptyList()
+                val boxWest = e7(box.west)
+                val boxEast = e7(box.east)
+                return file.lonIntervals().mapNotNull { (fileWest, fileEast) ->
+                    val west = maxOf(boxWest, fileWest)
+                    val east = minOf(boxEast, fileEast)
+                    if (west > east) {
+                        null
+                    } else {
+                        Cells(
+                            southRow = (south + SOUTH_POLE) / CELL,
+                            northRow = (north + SOUTH_POLE) / CELL,
+                            westColumn = (west + DATE_LINE) / CELL,
+                            eastColumn = (east + DATE_LINE) / CELL,
+                        )
+                    }
+                }
             }
         }
     }
@@ -354,9 +398,14 @@ internal class RegionOvertureFile private constructor(
     ) {
         private val lat = e7(at.lat)
         private val lon = e7(at.lon)
-        val args: List<Long> = listOf(lat, lat, lon, lon)
+        val args: List<Long> = listOf(lat, lat, lon, lon, lon, lon)
 
-        fun of(row: Row): Double = (row.lat - lat).toDouble() * (row.lat - lat) + (row.lon - lon).toDouble() * (row.lon - lon)
+        fun of(row: Row): Double {
+            val dLat = (row.lat - lat).toDouble()
+            val rawLon = abs(row.lon - lon)
+            val dLon = minOf(rawLon, FULL_CIRCLE_E7 - rawLon).toDouble()
+            return dLat * dLat + dLon * dLon
+        }
     }
 
     companion object {
@@ -367,10 +416,14 @@ internal class RegionOvertureFile private constructor(
         const val FORMAT = 1L
 
         private const val COLUMNS = "p.id, p.ov_id, p.name, p.kind, p.lat, p.lon, p.locality, p.address, p.uri"
-        private const val NEAR = "(p.lat - ?) * (p.lat - ?) + (p.lon - ?) * (p.lon - ?)"
         private const val E7 = 10_000_000.0
         private const val SOUTH_POLE = 900_000_000L
         private const val DATE_LINE = 1_800_000_000L
+        private const val FULL_CIRCLE_E7 = 3_600_000_000L
+        private const val NEAR =
+            "(p.lat - ?) * (p.lat - ?) + MIN(" +
+                "CAST(p.lon - ? AS REAL) * (p.lon - ?), " +
+                "($FULL_CIRCLE_E7.0 - ABS(p.lon - ?)) * ($FULL_CIRCLE_E7.0 - ABS(p.lon - ?)))"
         private const val CELL = 100_000L
         private const val CELL_COLUMNS = 65_536L
         private const val BAND = "WITH RECURSIVE band(y) AS (SELECT ? UNION ALL SELECT y + 1 FROM band WHERE y < ?)"

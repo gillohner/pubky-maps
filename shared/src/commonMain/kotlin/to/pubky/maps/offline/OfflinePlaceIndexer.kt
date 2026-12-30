@@ -115,11 +115,21 @@ class OfflinePlaceIndexer(
         val done =
             try {
                 tiles.open { places ->
-                    wanted.keys.filter { area ->
-                        val found = places.places(area) ?: return@filter false
-                        store.replace(area, wanted.getValue(area), found)
-                        true
+                    val succeeded = mutableListOf<String>()
+                    for (area in wanted.keys) {
+                        try {
+                            val found = places.places(area) ?: continue
+                            store.replace(area, wanted.getValue(area), found)
+                            succeeded += area
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: MapLibreTiles.UnknownLayout) {
+                            throw e
+                        } catch (_: Exception) {
+                            // One failing area must not stop remaining areas or lose ones already stored.
+                        }
                     }
+                    succeeded
                 }
             } catch (e: CancellationException) {
                 throw e

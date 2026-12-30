@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.Space
 
@@ -84,7 +83,7 @@ internal fun LicenceLine(
     }
 }
 
-/** One photo: the thumbnail, then its author and month in two short lines; one TalkBack stop. */
+/** One photo: the thumbnail, then its author (wrapping when needed) and month; one TalkBack stop. */
 @Composable
 private fun StreetPhotoTile(
     photo: StreetPhoto,
@@ -121,7 +120,7 @@ private fun StreetPhotoTile(
             )
         }
         Spacer(Modifier.size(Space.xs))
-        photo.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        photo.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         photo.taken?.let { SmallText(it) }
     }
 }

@@ -1,11 +1,15 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -14,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,12 +29,15 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.account.SecretStore
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
@@ -46,12 +55,14 @@ import to.pubky.maps.osm.OsmEditBatchItem
 import to.pubky.maps.osm.OsmEditController
 import to.pubky.maps.osm.OsmEditFetchResult
 import to.pubky.maps.osm.OsmEditOutbox
+import to.pubky.maps.osm.OsmEditPage
 import to.pubky.maps.osm.OsmEditPatch
 import to.pubky.maps.osm.OsmEditRoute
 import to.pubky.maps.osm.OsmEditTarget
 import to.pubky.maps.osm.OsmEdits
 import to.pubky.maps.osm.OsmEditsWaiting
 import to.pubky.maps.osm.OsmElementSnapshot
+import to.pubky.maps.osm.OsmPlaceFormState
 import to.pubky.maps.osm.OsmTagConflict
 import to.pubky.maps.osm.OsmTokenResult
 import to.pubky.maps.osm.OsmUser
@@ -762,5 +773,88 @@ class OsmEditPageTest {
             signedOutReached.complete(Unit)
             assertTrue(ui.controller.state.value is OsmAccountState.SignedOut)
         }
+    }
+}
+
+/**
+ * Deleted-place actions on [OsmEditPage] wrap cleanly onto separate rows at 200 % font on narrow
+ * phones without squeezing button labels.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w320dp-h780dp-notnight-mdpi")
+class OsmEditLargeFontTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun showDeleted(fontScale: Float): Pair<() -> Int, () -> Int> {
+        val target = OsmEditTarget(OsmId(OsmType.Node, 270803095), "Conditorei Schober", GeoPoint(47.3722, 8.5446))
+        val user = OsmUser(id = 42, displayName = "mapper42")
+        var deleted = 0
+        var closed = 0
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = fontScale)) {
+                PubkyMapsTheme {
+                    OsmEditPage(
+                        target = target,
+                        form = OsmPlaceFormState(),
+                        onFormChange = {},
+                        baseTags = null,
+                        fetching = false,
+                        fetchError = OsmEditFetchResult.Deleted,
+                        reviewing = false,
+                        onReview = {},
+                        onBackToForm = {},
+                        comment = "",
+                        onCommentChange = {},
+                        send = null,
+                        onSend = {},
+                        onAcceptRemote = {},
+                        onClose = { closed++ },
+                        osmUser = user,
+                        onDeleteWaiting = { deleted++ },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        for (label in listOf("Delete edit", "Done")) {
+            val results = mutableListOf<TextLayoutResult>()
+            compose
+                .onNodeWithText(
+                    label,
+                    useUnmergedTree = true,
+                ).fetchSemanticsNode()
+                .config[SemanticsActions.GetTextLayoutResult]
+                .action
+                ?.invoke(results)
+            val layout = results.single()
+            assertEquals("$label should stay on one line instead of squeezing", 1, layout.lineCount)
+            assertFalse("$label should not overflow or ellipsize", layout.didOverflowHeight || layout.isLineEllipsized(0))
+        }
+        return ({ deleted }) to ({ closed })
+    }
+
+    @Test
+    fun deletedPlaceActionsWrapCleanlyAtLargeFontOnNarrowPhone() {
+        val (deleted, closed) = showDeleted(fontScale = 2f)
+        val deleteBounds = compose.onNodeWithText("Delete edit").getUnclippedBoundsInRoot()
+        val doneBounds = compose.onNodeWithText("Done").getUnclippedBoundsInRoot()
+        assertTrue("Done ($doneBounds) should wrap below Delete edit ($deleteBounds)", doneBounds.top >= deleteBounds.bottom)
+        compose.onNodeWithText("Delete edit").performClick()
+        compose.onNodeWithText("Done").performClick()
+        assertEquals(1, deleted())
+        assertEquals(1, closed())
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun deletedPlaceActionsStayOnOneRowAtNormalFont() {
+        showDeleted(fontScale = 1f)
+        val deleteBounds = compose.onNodeWithText("Delete edit").getUnclippedBoundsInRoot()
+        val doneBounds = compose.onNodeWithText("Done").getUnclippedBoundsInRoot()
+        assertEquals("Done ($doneBounds) should share the row with Delete edit ($deleteBounds)", deleteBounds.top, doneBounds.top)
+        assertTrue("Done ($doneBounds) should sit beside Delete edit ($deleteBounds)", doneBounds.left >= deleteBounds.right)
     }
 }

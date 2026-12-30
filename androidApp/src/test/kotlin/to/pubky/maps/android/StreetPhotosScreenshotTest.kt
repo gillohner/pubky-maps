@@ -3,8 +3,13 @@ package to.pubky.maps.android
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -13,6 +18,10 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
 import com.github.takahirom.roborazzi.uiMode
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,8 +29,10 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.PlacePageActions
+import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.RemoteImageContent
 import to.pubky.maps.place.StreetPhoto
@@ -127,6 +138,46 @@ class StreetPhotosScreenshotTest {
     fun largeFontPhoneLight() =
         capture("place-street-photos-large-font-phone", 412, 915, dark = false, largeFont = true) {
             pages.Page(cafe, SheetStop.Full, actions)
+        }
+
+    @Test
+    fun largeFontSectionPhoneLight() =
+        capture("place-street-photos-section-large-font-phone", 412, 915, dark = false, largeFont = true) {
+            val sparsePage =
+                PlacePageState(
+                    place =
+                        PlaceRef(
+                            "https://www.openstreetmap.org/node/4",
+                            "Café Kaserne",
+                            GeoPoint(47.3752, 8.5302),
+                            null,
+                            PlaceSource.Map,
+                        ),
+                    loading = emptySet(),
+                )
+            val context =
+                PlacePageContext(
+                    now = LocalDateTime(LocalDate(2026, 11, 25), LocalTime(12, 0)),
+                    nowMillis = 1_795_608_000_000,
+                    timeZone = TimeZone.UTC,
+                    language = "en",
+                    distance = null,
+                )
+            val sectionActions =
+                PlacePageActions(
+                    onClose = {},
+                    onShare = null,
+                    openIn = emptyList(),
+                    onOpenIn = {},
+                    onOpenLink = {},
+                    onLoadMorePosts = {},
+                    streetPhotos = listOf(photo(0, "Marie-Claire Dupont", "Apr 2024", "CC-BY-SA-4.0")) + photos,
+                )
+            Surface {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlaceSections(sparsePage, context, sectionActions)
+                }
+            }
         }
 }
 

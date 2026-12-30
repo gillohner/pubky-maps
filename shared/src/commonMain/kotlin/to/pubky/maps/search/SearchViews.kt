@@ -873,7 +873,13 @@ internal fun statusLine(
             } else if (state.hiddenTooShortCount > 0) {
                 tooShortMessage(state.hiddenTooShortCount)
             } else if (state.categoryOnMap != null) {
-                "Nothing to list for “$text”: the map marks any in view"
+                // Further out than the zoom where the base map's tiles hold every point of interest, the
+                // map has (almost) no badges to mark: say how to see them rather than point at an empty map.
+                if (state.mapTooFarForMarks) {
+                    "Nothing to list for “$text”: zoom in to see any on the map"
+                } else {
+                    "Nothing to list for “$text”: the map marks any in view"
+                }
             } else if (state.listedScope == SearchScope.ThisArea && state.resultsViewKnown) {
                 "Nothing in this area matches “$text”"
             } else {

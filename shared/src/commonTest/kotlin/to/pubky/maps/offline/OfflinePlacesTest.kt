@@ -200,4 +200,18 @@ class OfflinePlacesTest {
         assertEquals(a.sameness, b.sameness)
         assertTrue(a.sameness != c.sameness)
     }
+
+    @Test
+    fun outOfRangeTileCoordinatesReturnNoPlaces() {
+        val layers =
+            decodeVectorTile(
+                vectorTile(mapOf("poi" to listOf(TestFeature(11L, poiProperties.getValue("Café Rosa"), listOf(100 to 100))))),
+            )
+        assertEquals(emptyList(), placesOfTile(-1, 0, 0, layers))
+        assertEquals(emptyList(), placesOfTile(25, 0, 0, layers))
+        assertEquals(emptyList(), placesOfTile(14, -1, 5737, layers))
+        assertEquals(emptyList(), placesOfTile(14, 1 shl 14, 5737, layers))
+        assertEquals(emptyList(), placesOfTile(14, 8580, -1, layers))
+        assertEquals(emptyList(), placesOfTile(14, 8580, 1 shl 14, layers))
+    }
 }

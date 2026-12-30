@@ -1018,4 +1018,28 @@ class OfflinePlaceIndexDatabaseTest {
         )
         assertEquals("Zürich", index.localityOf(null, GeoPoint(47.3769, 8.5417), null))
     }
+
+    @Test
+    fun localityAndWordOrderWorkAcrossTheAntimeridian() {
+        val index = index()
+        // City on one side of ±180°, street and pin just across on the other side; plus 450 distant
+        // cafés on the same hemisphere as the search centre so LIMIT 400 drops -179.99° if lon is unwrapped.
+        val distractors =
+            (0 until 450).map { i ->
+                place("Café Fiji $i", -16.79, 178.5 + i * 0.001, osm = 100L + i)
+            }
+        val datelineCafe = place("Café Dateline", -16.7900, -179.9980, osm = 900L)
+        val street = place("Coastal Road", -16.7900, 179.9990, key = "highway", value = "minor", category = "Street")
+        val town = place("Somosomo", -16.7900, 179.9850, osm = 901L, key = "place", value = "town", category = null)
+        index.replace("fiji", 1, (distractors + datelineCafe + street + town).asSequence())
+
+        assertEquals("Somosomo", index.localityOf(null, GeoPoint(-16.7900, -179.9985), null))
+        val area = SearchArea(GeoPoint(-16.7900, 179.9950), zoom = 14.0, halfDiagonalMeters = 3_000.0)
+        val hits = runBlocking { index.search("dateline", area) }.orEmpty()
+        assertEquals(listOf("Café Dateline"), hits.map { it.name })
+        val nearestCafes = runBlocking { index.search("cafe", area) }.orEmpty()
+        assertEquals("Café Dateline", nearestCafes.firstOrNull()?.name)
+        val categoryHits = runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), area) }.orEmpty()
+        assertEquals("Café Dateline", categoryHits.firstOrNull()?.name)
+    }
 }

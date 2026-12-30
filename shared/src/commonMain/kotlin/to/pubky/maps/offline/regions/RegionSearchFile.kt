@@ -27,6 +27,9 @@ import to.pubky.maps.place.isPoiDetailsKind
 import to.pubky.maps.place.isWheelchairPlaceKind
 import to.pubky.maps.place.motorhomePlaceFromFacts
 import to.pubky.maps.place.osmBitcoinPlace
+import to.pubky.maps.place.splitBoxesAround
+import to.pubky.maps.place.splitViewBoxes
+import to.pubky.maps.place.squaredDegreeDistance
 import to.pubky.maps.place.veganFromFacts
 import to.pubky.maps.place.wheelchairFromFacts
 import to.pubky.maps.search.OsmTag
@@ -38,8 +41,7 @@ import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.matchesRequiredFacts
 import to.pubky.maps.search.normalizeForMatch
 import kotlin.concurrent.Volatile
-import kotlin.math.PI
-import kotlin.math.cos
+import kotlin.math.abs
 import kotlin.math.roundToLong
 
 /**
@@ -151,7 +153,10 @@ internal class RegionSearchFile private constructor(
     fun covers(point: GeoPoint): Boolean {
         val lat = e7(point.lat)
         val lon = e7(point.lon)
-        return lat in south - EDGE..north + EDGE && lon in west - EDGE..east + EDGE
+        val minLon = west - EDGE
+        val maxLon = east + EDGE
+        return lat in south - EDGE..north + EDGE &&
+            (lon in minLon..maxLon || lon + FULL_CIRCLE_E7 in minLon..maxLon || lon - FULL_CIRCLE_E7 in minLon..maxLon)
     }
 
     // Words
@@ -270,15 +275,14 @@ internal class RegionSearchFile private constructor(
             } else {
                 var found: List<OfflinePlace> = emptyList()
                 for (half in listOf(0.05, 0.2, 1.0)) {
-                    val box =
-                        GeoBox(
-                            west = (at.lon - half).coerceAtLeast(-180.0),
-                            south = (at.lat - half).coerceAtLeast(-90.0),
-                            east = (at.lon + half).coerceAtMost(180.0),
-                            north = (at.lat + half).coerceAtMost(90.0),
-                        )
-                    if (countIn(box) >= count) break
-                    found = inBox(box, terms = null, ofKinds = ofKinds, at = at, limit = limit, labels = true)
+                    val boxes = splitViewBoxes(at.lon - half, at.lat - half, at.lon + half, at.lat + half)
+                    if (boxes.sumOf(::countIn) >= count) break
+                    found =
+                        boxes
+                            .flatMap { inBox(it, terms = null, ofKinds = ofKinds, at = at, limit = limit, labels = true) }
+                            .distinctBy { it.osm ?: it }
+                            .sortedBy { squaredDegreeDistance(it.point, at) }
+                            .take(limit.toInt())
                     if (found.size >= WordSearch.RESULTS) break
                 }
                 if (found.size >= WordSearch.RESULTS) {
@@ -588,9 +592,19 @@ internal class RegionSearchFile private constructor(
     ) {
         private val lat = e7(at.lat)
         private val lon = e7(at.lon)
-        val args: List<Long> = listOf(lat, lat, lon, lon)
+        val args: List<Long> = listOf(lat, lat, lon, lon, lon, lon)
 
-        fun of(row: Row): Double = (row.lat - lat).toDouble() * (row.lat - lat) + (row.lon - lon).toDouble() * (row.lon - lon)
+        fun of(row: Row): Double = distance(row.lat, row.lon)
+
+        fun distance(
+            pointLat: Long,
+            pointLon: Long,
+        ): Double {
+            val dLat = (pointLat - lat).toDouble()
+            val rawLon = abs(pointLon - lon)
+            val dLon = minOf(rawLon, FULL_CIRCLE_E7 - rawLon).toDouble()
+            return dLat * dLat + dLon * dLon
+        }
     }
 
     private fun places(rows: List<Row>): List<OfflinePlace> {
@@ -664,8 +678,7 @@ internal class RegionSearchFile private constructor(
     ): List<OfflinePlace> {
         val numbers = numbersIn(words)
         if (numbers.isEmpty()) return emptyList()
-        val lat = e7(at.lat)
-        val lon = e7(at.lon)
+        val near = Near(at)
 
         class Asked(
             val street: Street,
@@ -678,7 +691,7 @@ internal class RegionSearchFile private constructor(
             val asked: Asked,
             val house: House,
         ) {
-            val distance = (house.lat - lat).toDouble() * (house.lat - lat) + (house.lon - lon).toDouble() * (house.lon - lon)
+            val distance = near.distance(house.lat, house.lon)
         }
         val streets = Streets(numbers.map { joined(it.first) }.toSet())
         val asked = ArrayList<Asked>()
@@ -738,33 +751,24 @@ internal class RegionSearchFile private constructor(
         return listed.map { it.second } + (beside + listOfNotNull(street)).distinctBy { it.osm ?: it }
     }
 
-    /** The box that reaches [meters] north, south, east and west of [house]. */
-    private fun around(
-        house: House,
-        meters: Double,
-    ): GeoBox {
-        val lat = meters / METERS_PER_DEGREE
-        val lon = lat / cos(house.lat / E7 * PI / 180).coerceAtLeast(0.01)
-        return GeoBox(west = house.lon / E7 - lon, south = house.lat / E7 - lat, east = house.lon / E7 + lon, north = house.lat / E7 + lat)
-    }
-
     /** The named places whose own address is the address street [street] and the number [number] ([joined]), around [house]. */
     private fun placesAt(
         street: Long,
         number: String,
         house: House,
     ): List<OfflinePlace> {
-        val box = around(house, AT_ADDRESS_METERS)
-        val cells = Cells.of(box, this) ?: return emptyList()
         val rows =
-            db.query(
-                "$BAND SELECT $COLUMNS FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
-                    // "+" keeps SQLite from an index of streets it would build over every place for this one question.
-                    "WHERE +p.street = ? AND p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?",
-                cells.args + street + viewArgs(box),
-                ::row,
-            )
-        return places(rows.filter { row -> row.number?.let { joined(normalizeForMatch(it)) } == number })
+            splitBoxesAround(house.lat / E7, house.lon / E7, AT_ADDRESS_METERS).flatMap { box ->
+                val cells = Cells.of(box, this) ?: return@flatMap emptyList()
+                db.query(
+                    "$BAND SELECT $COLUMNS FROM $BAND_CELLS CROSS JOIN place p ON p.id BETWEEN c.first AND c.first + c.places - 1 " +
+                        // "+" keeps SQLite from an index of streets it would build over every place for this one question.
+                        "WHERE +p.street = ? AND p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?",
+                    cells.args + street + viewArgs(box),
+                    ::row,
+                )
+            }
+        return places(rows.filter { row -> row.number?.let { joined(normalizeForMatch(it)) } == number }).distinctBy { it.osm ?: it }
     }
 
     /** The row of the street an address is on: the street of that name nearest [house], within [STREET_METERS]. */
@@ -775,7 +779,9 @@ internal class RegionSearchFile private constructor(
         val housePoint = pointOrNull(house.lat, house.lon) ?: return null
         val word = street.words.maxByOrNull { it.length } ?: return null
         val named = term(word) ?: return null
-        return inBox(around(house, STREET_METERS), named..named, emptyList(), housePoint, STREETS_NEAR, labels = false)
+        return splitBoxesAround(house.lat / E7, house.lon / E7, STREET_METERS)
+            .flatMap { box -> inBox(box, named..named, emptyList(), housePoint, STREETS_NEAR, labels = false) }
+            .sortedBy { squaredDegreeDistance(it.point, housePoint) }
             .firstOrNull { it.key == "highway" && it.name == street.name }
     }
 
@@ -1110,9 +1116,7 @@ internal class RegionSearchFile private constructor(
         name: String?,
     ): Located? {
         if (!covers(point)) return null
-        val lat = NEAR_METERS / METERS_PER_DEGREE
-        val lon = lat / cos(point.lat * PI / 180).coerceAtLeast(0.01)
-        if (!anyIn(GeoBox(west = point.lon - lon, south = point.lat - lat, east = point.lon + lon, north = point.lat + lat))) return null
+        if (splitBoxesAround(point.lat, point.lon, NEAR_METERS).none(::anyIn)) return null
         return Located(localities.named(name, point.lat, point.lon))
     }
 
@@ -1137,11 +1141,13 @@ internal class RegionSearchFile private constructor(
 
         private const val COLUMNS =
             "p.id, p.name, p.alt, p.osm_type, p.osm_id, p.kind, p.lat, p.lon, p.locality, p.street, p.number, p.area"
-        private const val NEAR = "(p.lat - ?) * (p.lat - ?) + (p.lon - ?) * (p.lon - ?)"
+        private const val NEAR =
+            "(p.lat - ?) * (p.lat - ?) + MIN(CAST(p.lon - ? AS REAL) * (p.lon - ?), (3600000000.0 - ABS(p.lon - ?)) * (3600000000.0 - ABS(p.lon - ?)))"
 
         private const val E7 = 10_000_000.0
         private const val SOUTH_POLE = 900_000_000L
         private const val DATE_LINE = 1_800_000_000L
+        private const val FULL_CIRCLE_E7 = 3_600_000_000L
 
         /** Side of a cell of the place grid, in 1e-7 degrees, and how many columns a row is numbered with. */
         private const val CELL = 100_000L
@@ -1164,7 +1170,6 @@ internal class RegionSearchFile private constructor(
 
         /** As for the offline areas: a point farther than this from every place lies outside the map data. */
         private const val NEAR_METERS = 500.0
-        private const val METERS_PER_DEGREE = 111_320.0
 
         /**
          * Streets whose houses are read for one address search, streets looked up for one of its

@@ -202,7 +202,10 @@ fun OsmEditPage(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 if (onDeleteWaiting != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        verticalArrangement = Arrangement.spacedBy(Space.sm),
+                    ) {
                         Button(onClick = onDeleteWaiting) { Text("Delete edit") }
                         OutlinedButton(onClick = onClose) { Text("Done") }
                     }

@@ -10,6 +10,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,17 +42,22 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.map.BUSY_TRYING_SHORTLY
 import to.pubky.maps.map.MapControlsUi
+import to.pubky.maps.map.MapDetailStatus
 import to.pubky.maps.map.MapLayersUi
+import to.pubky.maps.map.MapNotice
 import to.pubky.maps.map.MapRegionsUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.NOTICE_CHIP_TAG
+import to.pubky.maps.map.PositionTrouble
 import to.pubky.maps.map.STILL_NO_ANSWER
 import to.pubky.maps.map.UpdateNotice
+import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.status.ServicePart
@@ -79,6 +86,8 @@ class NoticeChipTest {
     private var offered by mutableStateOf(false)
     private var retrying by mutableStateOf(emptySet<ServicePart>())
     private var busyServices by mutableStateOf(emptySet<ServicePart>())
+    private var layerNotice by mutableStateOf<MapNotice.LayerStatus?>(null)
+    private var guidance by mutableStateOf<GuidanceUi?>(null)
 
     /** What Try again does: by default only counts; a test can have it mark the parts it asks. */
     private var onTryAgain: () -> Unit = { tries++ }
@@ -86,11 +95,18 @@ class NoticeChipTest {
     private var tries = 0
     private var installs = 0
     private var offlineMapsOpened = 0
+    private var layerTaps = 0
 
-    private fun show(fontScale: Float = 1f) {
+    private fun show(
+        fontScale: Float = 1f,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+    ) {
         compose.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = fontScale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = fontScale),
+                LocalLayoutDirection provides layoutDirection,
+            ) {
                 PubkyMapsTheme {
                     MapScreen(
                         attribution =
@@ -112,6 +128,9 @@ class NoticeChipTest {
                         layers = MapLayersUi(MapLayerChoice.atStart()),
                         controls = MapControlsUi(connected = connected),
                         regions = regions,
+                        guidance = guidance,
+                        layerNotice = layerNotice,
+                        onTapLayerNotice = { layerTaps++ },
                     ) { Box(Modifier.fillMaxSize()) }
                 }
             }
@@ -409,6 +428,108 @@ class NoticeChipTest {
         change { mapUnavailable = true }
         assertWhole(FAILED)
         compose.onNodeWithText("Retry").assertIsDisplayed()
+    }
+
+    @Test
+    fun actionWordNoticesStackActionUnderFullWidthTextWhenWrappedAtNormalFont() {
+        val approxText = "The map can't follow you: only approximate location is allowed"
+        val veganUnreachable = ServicePart.Vegan.missingText
+
+        // Normal font on 412 dp phone: short notices keep their action beside them; wrapped ones put it underneath.
+        offered = true
+        show(fontScale = 1f)
+        val updateNote1x = compose.onNodeWithText(UPDATE, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val install1x = compose.onNodeWithText("Install", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Install stays beside Update ready at 1x", install1x.left >= updateNote1x.right)
+
+        change {
+            offered = false
+            layerNotice = MapNotice.LayerStatus(MapDetail.Vegan, MapDetailStatus.Unreachable)
+        }
+        val veganNote1x = compose.onNodeWithText(veganUnreachable, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val tryVegan1x = compose.onNodeWithText("Try again", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Try again stays beside short layer error at 1x", tryVegan1x.left >= veganNote1x.right)
+
+        change {
+            layerNotice = null
+            guidance = GuidanceFixtures.ui().copy(positionTrouble = PositionTrouble.Approximate, onFixPosition = {})
+        }
+        val approxNote1x = compose.onNodeWithText(approxText, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val allow1x = compose.onNodeWithText("Allow", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Allow drops under wrapped approximate notice at 1x", allow1x.top >= approxNote1x.bottom)
+        assertWhole(approxText)
+    }
+
+    @Test
+    fun actionWordNoticesStackActionUnderFullWidthTextWhenWrappedAtLargeFont() {
+        val approxText = "The map can't follow you: only approximate location is allowed"
+        val locOffText = "The map can't follow you: location is off"
+        val wheelchairUnreachable = ServicePart.Wheelchair.missingText
+
+        // Largest font (200 %) on 412 dp phone: wrapped layer & guidance notices drop the action word underneath.
+        offered = true
+        show(fontScale = 2f)
+        val updateNote2x = compose.onNodeWithText(UPDATE, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val install2x = compose.onNodeWithText("Install", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Install stays beside Update ready at 2x on 412 dp", install2x.left >= updateNote2x.right)
+        assertEquals(1, layout("Install").lineCount)
+
+        change {
+            offered = false
+            layerNotice = MapNotice.LayerStatus(MapDetail.Wheelchair, MapDetailStatus.Unreachable)
+        }
+        assertWhole(wheelchairUnreachable)
+        assertEquals(1, layout("Try again").lineCount)
+        val wheelNote2x = compose.onNodeWithText(wheelchairUnreachable, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val tryWheel2x = compose.onNodeWithText("Try again", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Try again drops under wrapped layer error at 2x", tryWheel2x.top >= wheelNote2x.bottom)
+        assertTrue("text uses full width past Try again", wheelNote2x.right > tryWheel2x.left)
+        compose.onNodeWithText("Try again", useUnmergedTree = true).performClick()
+        assertEquals(1, layerTaps)
+
+        change {
+            layerNotice = null
+            guidance = GuidanceFixtures.ui().copy(positionTrouble = PositionTrouble.Approximate, onFixPosition = {})
+        }
+        assertWhole(approxText)
+        assertEquals(1, layout("Allow").lineCount)
+        assertTrue("full-width text fits in at most 3 lines at 2x", layout(approxText).lineCount <= 3)
+        val approxNote2x = compose.onNodeWithText(approxText, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val allow2x = compose.onNodeWithText("Allow", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Allow drops under wrapped approximate notice at 2x", allow2x.top >= approxNote2x.bottom)
+
+        change {
+            guidance = GuidanceFixtures.ui().copy(positionTrouble = PositionTrouble.LocationOff, onFixPosition = {})
+        }
+        assertWhole(locOffText)
+        assertEquals(1, layout("Turn on").lineCount)
+        val locOffNote2x = compose.onNodeWithText(locOffText, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val turnOn2x = compose.onNodeWithText("Turn on", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Turn on drops under wrapped location-off notice at 2x", turnOn2x.top >= locOffNote2x.bottom)
+    }
+
+    @Test
+    fun actionWordNoticeStacksAtEndInRtlAtLargeFont() {
+        val approxText = "The map can't follow you: only approximate location is allowed"
+        guidance = GuidanceFixtures.ui().copy(positionTrouble = PositionTrouble.Approximate, onFixPosition = {})
+        show(fontScale = 2f, layoutDirection = LayoutDirection.Rtl)
+        assertWhole(approxText)
+        val note = compose.onNodeWithText(approxText, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val allow = compose.onNodeWithText("Allow", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Allow drops under the note in RTL", allow.top >= note.bottom)
+        assertTrue("Allow aligns to the chip end (left) in RTL", allow.left.value <= note.left.value + 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h780dp-notnight-mdpi")
+    fun updateReadyStacksInstallOnNarrowPhoneAtLargeFont() {
+        offered = true
+        show(fontScale = 2f)
+        assertWhole(UPDATE)
+        assertEquals(1, layout("Install").lineCount)
+        val note = compose.onNodeWithText(UPDATE, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val install = compose.onNodeWithText("Install", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Install drops under Update ready on 320 dp at 2x", install.top >= note.bottom)
     }
 }
 

@@ -283,9 +283,11 @@ adb shell input keyevent KEYCODE_ENTER
 # The marks the map draws are the list's rows, once it has drawn them.
 wait_for "Café" 30 > /dev/null || fail "the category search lists none of the cafés the map marks"
 dump=$(dump_ui "category-list") || exit 1
-if centre_of "$dump" "Nothing to list for “cafe”: the map marks any in view" > /dev/null; then
-    fail "the category search lists the cafés the map marks and still says it has nothing to list (category-list.xml)"
-fi
+for line in "Nothing to list for “cafe”: the map marks any in view" "Nothing to list for “cafe”: zoom in to see any on the map"; do
+    if centre_of "$dump" "$line" > /dev/null; then
+        fail "the category search lists the cafés the map marks and still says it has nothing to list (category-list.xml)"
+    fi
+done
 # The marks' layer comes with the answer and is drawn with the next frames of the software renderer:
 # taken again every 2 s, up to 12 s, until they are there.
 for take in 1 2 3 4 5 6; do

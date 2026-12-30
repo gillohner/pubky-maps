@@ -277,4 +277,92 @@ class OfflinePlaceIndexerTest {
             runCurrent()
             assertEquals(setOf("a"), store.stored.keys)
         }
+
+    @Test
+    fun oneFailingAreaDoesNotStopRemainingAreasOrMiscountAlreadyStoredOnes() =
+        runTest {
+            val flakeyTiles =
+                object : AreaTiles {
+                    var failB = true
+                    val readAreas = mutableListOf<String>()
+
+                    override suspend fun <T> open(read: (TilePlaces) -> T): T? =
+                        read(
+                            object : TilePlaces {
+                                override fun places(area: String): Sequence<OfflinePlace>? {
+                                    readAreas += area
+                                    if (area == "b" && failB) throw IllegalStateException("corrupt row in b")
+                                    return sequenceOf(
+                                        OfflinePlace("Place $area", null, "amenity", "cafe", "Café", GeoPoint(47.0, 8.0)),
+                                    )
+                                }
+                            },
+                        )
+                }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            OfflinePlaceIndexer(maps, fetching, store, flakeyTiles, backgroundScope, io = dispatcher).start()
+            runCurrent()
+
+            maps.value =
+                OfflineMapsState.Ready(
+                    listOf(
+                        map("a", OfflineMapStatus.Ready),
+                        map("b", OfflineMapStatus.Ready),
+                        map("c", OfflineMapStatus.Ready),
+                    ),
+                )
+            runCurrent()
+            assertEquals(mapOf("a" to listOf("Place a"), "c" to listOf("Place c")), store.stored)
+            assertEquals(listOf("a", "c"), store.replaced)
+
+            flakeyTiles.failB = false
+            advanceTimeBy(1.minutes)
+            runCurrent()
+            assertEquals(
+                mapOf("a" to listOf("Place a"), "b" to listOf("Place b"), "c" to listOf("Place c")),
+                store.stored,
+            )
+            assertEquals(listOf("a", "c", "b"), store.replaced)
+            assertEquals(listOf("a", "b", "c", "b"), flakeyTiles.readAreas)
+        }
+
+    @Test
+    fun unknownLayoutInOneAreaFailsTheWholeOpenAndRetriesAllAreas() =
+        runTest {
+            var opens = 0
+            val readAreas = mutableListOf<String>()
+            val layoutTiles =
+                object : AreaTiles {
+                    override suspend fun <T> open(read: (TilePlaces) -> T): T? {
+                        opens++
+                        return read(
+                            object : TilePlaces {
+                                override fun places(area: String): Sequence<OfflinePlace>? {
+                                    readAreas += area
+                                    if (area == "a") throw MapLibreTiles.UnknownLayout("MapLibre's offline database has version 7")
+                                    return sequenceOf(
+                                        OfflinePlace("Place $area", null, "amenity", "cafe", "Café", GeoPoint(47.0, 8.0)),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            OfflinePlaceIndexer(maps, fetching, store, layoutTiles, backgroundScope, io = dispatcher).start()
+            runCurrent()
+
+            maps.value =
+                OfflineMapsState.Ready(
+                    listOf(map("a", OfflineMapStatus.Ready), map("b", OfflineMapStatus.Ready)),
+                )
+            runCurrent()
+            assertEquals(1, opens)
+            assertEquals(emptyMap(), store.stored)
+            assertEquals(listOf("a"), readAreas)
+            advanceTimeBy(10.minutes)
+            runCurrent()
+            assertEquals(OfflinePlaceIndexer.MAX_TRIES, opens)
+            assertEquals(emptyMap(), store.stored)
+        }
 }

@@ -576,6 +576,13 @@ val SearchState.categoryOnMap: SearchCategory?
             resolvedCategory()?.withoutFactRules()
         }
 
+/**
+ * The map zoom from which the base map's tiles hold every point of interest (OpenMapTiles' `poi`,
+ * Shortbread's `pois`), so a search for a kind of place marks all of them in view ([categoryOnMap]).
+ * Further out the tiles hold few or none.
+ */
+const val CATEGORY_MARKS_MIN_ZOOM = 14.0
+
 /** One selectable OpenStreetMap place kind for adding a missing place. */
 data class OsmPlaceCategory(
     val tag: OsmTag,

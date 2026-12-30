@@ -84,6 +84,12 @@ data class SearchState(
     /** The last pick the map has moved for ([SearchController.mapMoved]). */
     val mapMovedFor: Int = 0,
     /**
+     * The map in view is further out than [CATEGORY_MARKS_MIN_ZOOM], where the base map's tiles hold
+     * few or no places of a kind to mark ([SearchController.mapZoomed]). It is the map's, not a
+     * search's, so it stays across searches and [SearchController.close].
+     */
+    val mapTooFarForMarks: Boolean = false,
+    /**
      * The text whose results the map has been fitted to ([SearchController.resultsFitted]), or must
      * not be fitted to (the map stays where it is: [SearchController.searchThisArea], a chip tapped
      * over its results on the map, [SearchController.setScope]), trimmed; kept while search is open
@@ -743,6 +749,13 @@ class SearchController(
             it.copy(fittedQuery = query.trim(), fittedElsewhere = it.fittedElsewhere || elsewhere)
         }
 
+    /** The map's zoom changed to [zoom], by the user or by search: see [SearchState.mapTooFarForMarks]. */
+    fun mapZoomed(zoom: Double) =
+        _state.update {
+            val tooFar = zoom < CATEGORY_MARKS_MIN_ZOOM
+            if (it.mapTooFarForMarks == tooFar) it else it.copy(mapTooFarForMarks = tooFar)
+        }
+
     /**
      * The user moved the map (a gesture: the map's own moves to a pick or to fit the results do not
      * count). Called by the map; while search is open, the map in view is then no longer the area
@@ -1262,6 +1275,7 @@ class SearchController(
                 textSetBySearch = it.textSetBySearch + 1,
                 picks = it.picks,
                 mapMovedFor = it.mapMovedFor,
+                mapTooFarForMarks = it.mapTooFarForMarks,
                 fittedQuery = it.fittedQuery,
                 scope = it.scope,
             )
@@ -1304,6 +1318,7 @@ class SearchController(
                 textSetBySearch = it.textSetBySearch + 1,
                 picks = it.picks,
                 mapMovedFor = it.mapMovedFor,
+                mapTooFarForMarks = it.mapTooFarForMarks,
                 fittedQuery = it.fittedQuery,
                 scope = it.scope,
             )
@@ -1316,7 +1331,14 @@ class SearchController(
         plugFilterTouched = false
         shown = null
         health?.recovered(ServicePart.Search)
-        _state.update { SearchState(textSetBySearch = it.textSetBySearch + 1, picks = it.picks, mapMovedFor = it.mapMovedFor) }
+        _state.update {
+            SearchState(
+                textSetBySearch = it.textSetBySearch + 1,
+                picks = it.picks,
+                mapMovedFor = it.mapMovedFor,
+                mapTooFarForMarks = it.mapTooFarForMarks,
+            )
+        }
     }
 
     /**
@@ -1364,7 +1386,12 @@ class SearchController(
                         else -> s.mode
                     }
                 if (nextMode == SearchMode.Idle) {
-                    SearchState(textSetBySearch = s.textSetBySearch + 1, picks = s.picks, mapMovedFor = s.mapMovedFor)
+                    SearchState(
+                        textSetBySearch = s.textSetBySearch + 1,
+                        picks = s.picks,
+                        mapMovedFor = s.mapMovedFor,
+                        mapTooFarForMarks = s.mapTooFarForMarks,
+                    )
                 } else {
                     s.copy(results = remaining, selected = clearedSelection, mode = nextMode)
                 }

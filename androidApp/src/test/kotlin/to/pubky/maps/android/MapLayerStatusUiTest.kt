@@ -370,4 +370,14 @@ class MapLayerStatusUiTest {
         compose.onNodeWithText("Zoom in to see wheelchair access").assertIsDisplayed()
         captureScreenRoboImage("screenshots/map-notice-layer-zoom-tablet-dark.png")
     }
+
+    @Test
+    fun mapNoticeUnreachableLargeFontPhoneLight() {
+        layerNotice = MapNotice.LayerStatus(MapDetail.Wheelchair, MapDetailStatus.Unreachable)
+        show(fontScale = 2f)
+        val note = compose.onNodeWithText("Can't reach wheelchair access", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val action = compose.onNodeWithText("Try again", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Try again drops under the wrapped layer notice at 2x", action.top >= note.bottom)
+        captureScreenRoboImage("screenshots/map-notice-layer-unreachable-large-font-phone-light.png")
+    }
 }
