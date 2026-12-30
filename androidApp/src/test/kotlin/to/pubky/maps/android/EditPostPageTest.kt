@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
@@ -28,10 +29,12 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -49,6 +52,7 @@ import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.RemoteImageContent
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.write.EditPostAttachment
 import to.pubky.maps.write.OwnData
@@ -421,5 +425,76 @@ class EditPostPageTest {
         compose.onNodeWithContentDescription("Restored alt").assertIsDisplayed()
         compose.onNodeWithText("Save").assertIsEnabled().performClick()
         assertEquals(listOf(EditPostAttachment(file2, "Restored alt")), saved?.keptAttachments)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun publicIconAndAltCheckScaleWithFontSizeInEditPost() {
+        var fontScale by mutableStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = fontScale),
+                LocalRemoteImage provides fakeImages,
+            ) {
+                PubkyMapsTheme {
+                    EditPostPage(
+                        item = photoItem(caption = "Original", attachments = listOf(file1), alts = listOf("Counter")),
+                        nexusServers = emptyList(),
+                        onSave = {},
+                        onClose = {},
+                    )
+                }
+            }
+        }
+
+        val normalPublic = compose.onNodeWithContentDescription("Posts are public").getUnclippedBoundsInRoot()
+        assertEquals(18f, (normalPublic.right - normalPublic.left).value, 0.5f)
+        val normalAltText = compose.onNodeWithText("Alt", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val normalAltBox = compose.onNodeWithText("Alt", useUnmergedTree = true).onParent().getUnclippedBoundsInRoot()
+        val normalAltCheckWidth = normalAltBox.right - normalAltText.right - Space.sm - Space.xs
+        assertEquals(12f, normalAltCheckWidth.value, 0.8f)
+
+        compose.runOnUiThread { fontScale = 2f }
+        compose.waitForIdle()
+        val largePublic = compose.onNodeWithContentDescription("Posts are public").getUnclippedBoundsInRoot()
+        assertEquals(30f, (largePublic.right - largePublic.left).value, 1f)
+        assertEquals(30f, (largePublic.bottom - largePublic.top).value, 1f)
+        val titleBounds = compose.onNodeWithText("Edit post").getBoundsInRoot()
+        val saveBounds = compose.onNodeWithText("Save").getBoundsInRoot()
+        assertTrue("expected title ($titleBounds) left of public icon ($largePublic)", titleBounds.right <= largePublic.left + 0.5.dp)
+        assertTrue("expected public icon ($largePublic) left of Save ($saveBounds)", largePublic.right <= saveBounds.left + 0.5.dp)
+
+        val largeAltText = compose.onNodeWithText("Alt", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val largeAltBox = compose.onNodeWithText("Alt", useUnmergedTree = true).onParent().getUnclippedBoundsInRoot()
+        val largeAltCheckWidth = largeAltBox.right - largeAltText.right - Space.sm - Space.xs
+        assertTrue("expected Alt check icon to scale at 200% font, was $largeAltCheckWidth", largeAltCheckWidth >= 18.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-notnight-mdpi")
+    fun editPostTopBarPublicIconAndSaveKeepClearanceOnNarrowPhoneAt200PercentFont() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = 2f),
+                LocalRemoteImage provides fakeImages,
+            ) {
+                PubkyMapsTheme {
+                    EditPostPage(
+                        item = noteItem("Original review"),
+                        nexusServers = emptyList(),
+                        onSave = {},
+                        onClose = {},
+                    )
+                }
+            }
+        }
+        val titleBounds = compose.onNodeWithText("Edit post").getBoundsInRoot()
+        val largePublic = compose.onNodeWithContentDescription("Posts are public").getBoundsInRoot()
+        val saveBounds = compose.onNodeWithText("Save").getBoundsInRoot()
+        assertEquals(30f, (largePublic.right - largePublic.left).value, 1f)
+        assertTrue("expected title ($titleBounds) left of public icon ($largePublic)", titleBounds.right <= largePublic.left + 0.5.dp)
+        assertTrue("expected public icon ($largePublic) left of Save ($saveBounds)", largePublic.right <= saveBounds.left + 0.5.dp)
     }
 }

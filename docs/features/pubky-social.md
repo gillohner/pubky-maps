@@ -161,11 +161,12 @@ re-attached after an activity restart.
   and phone details and, unless Photo locations is Public, its GPS spot (when a camera photo keeps
   its location, the composer says so).
 - Each attached photo shows as a thumbnail with an **×** button to remove it and a small **Alt**
-  pill that opens an optional description field (up to 1000 characters, counter from 800 on) for
-  people who cannot see the photo.
-- **Post** (with a small globe icon beside it showing posts are public) queues the rating (when set)
-  and **one** `image` post attaching every photo (uploading every file before writing the post) or one
-  `note` post when no photo is attached, atomically so a failure leaves nothing queued. While it
+  pill (with a check mark when filled, scaling with the font size) that opens an optional
+  description field (up to 1000 characters, counter from 800 on) for people who cannot see the
+  photo.
+- **Post** (with a public globe icon beside it that scales with the font size showing posts are
+  public) queues the rating (when set) and **one** `image` post attaching every photo (uploading
+  every file before writing the post) or one `note` post when no photo is attached, atomically so a failure leaves nothing queued. While it
   is being saved to the outbox, **Post** stays off and the draft cannot be edited; the draft is
   cleared only once it is in the outbox (if building or saving to the phone fails, the composer
   reopens with the draft kept).

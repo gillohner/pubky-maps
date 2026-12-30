@@ -2,9 +2,13 @@ package to.pubky.maps.android
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -23,6 +27,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -295,6 +300,41 @@ class WritePageActionTest {
                 builtDrafts,
             )
         }
+
+    @Test
+    fun publicIconKeeps18DpAtNormalFontAndScalesWithFontSizeAt200Percent() {
+        var fontScale by mutableStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = fontScale)) {
+                PubkyMapsTheme { typedPost() }
+            }
+        }
+        val normalBounds = compose.onNodeWithContentDescription("Posts are public").getUnclippedBoundsInRoot()
+        assertEquals(18f, (normalBounds.right - normalBounds.left).value, 0.5f)
+        assertEquals(18f, (normalBounds.bottom - normalBounds.top).value, 0.5f)
+
+        compose.runOnUiThread { fontScale = 2f }
+        compose.waitForIdle()
+        val largeBounds = compose.onNodeWithContentDescription("Posts are public").getUnclippedBoundsInRoot()
+        assertEquals(30f, (largeBounds.right - largeBounds.left).value, 1f)
+        assertEquals(30f, (largeBounds.bottom - largeBounds.top).value, 1f)
+        val postBounds = compose.onNodeWithText("Post").getBoundsInRoot()
+        assertTrue("expected public icon left of Post ($largeBounds vs $postBounds)", largeBounds.right <= postBounds.left + 0.5.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp")
+    fun typedPostPublicIconAndPostKeepMarginOnNarrowPhoneAt200PercentFont() {
+        show(fontScale = 2f, page = typedPost)
+        assertEndGap16("Post")
+        val largeBounds = compose.onNodeWithContentDescription("Posts are public").getUnclippedBoundsInRoot()
+        assertEquals(30f, (largeBounds.right - largeBounds.left).value, 1f)
+        val titleBounds = compose.onNodeWithText("Add a typed post").getBoundsInRoot()
+        val postBounds = compose.onNodeWithText("Post").getBoundsInRoot()
+        assertTrue("expected title ($titleBounds) left of public icon ($largeBounds)", titleBounds.right <= largeBounds.left + 0.5.dp)
+        assertTrue("expected public icon ($largeBounds) left of Post ($postBounds)", largeBounds.right <= postBounds.left + 0.5.dp)
+    }
 
     private fun routeController(
         buildRefused: Boolean,

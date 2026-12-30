@@ -52,10 +52,11 @@ Sections appear in this order:
    `typed-posts.json` and this session also appear); place ratings stay listed even when typed
    posts are switched off, each with **Delete** to remove every version after confirmation. Sent
    public place posts and photo posts carry **Post options** (`⋮`) with **Edit** (opening **Edit
-   post** to revise text or captions, edit/add/remove photos and their alt text up to the
-   homeserver limit while keeping the last photo of an image post, and ask before discarding
-   unsaved changes; when saving photos fails on the phone, the editor stays open with your draft and
-   shows why). When another app edited the same post since your last scan, your saved text or
+   post**, with **Save** and a font-scaled public globe icon in the top bar, to revise text or
+   captions, edit/add/remove photos and their alt text—with a font-scaled check mark on each filled
+   **Alt** pill—up to the homeserver limit while keeping the last photo of an image post, and ask
+   before discarding unsaved changes; when saving photos fails on the phone, the editor stays open
+   with your draft and shows why). When another app edited the same post since your last scan, your saved text or
    caption and kept or removed photos win for those fields, while `parent`, `embed`, `lock`, unknown
    fields, kept attachment metadata, and photos added concurrently by the other app are preserved
    from the newest version on the homeserver. **Delete** asks `"Delete this post?"` (noting for
