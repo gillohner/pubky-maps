@@ -473,6 +473,49 @@ class WriteControllerTest {
         }
 
     @Test
+    fun theHomeserverComingBackReadsAnUnreadOutboxAtOnce() =
+        runTest {
+            var failReads = true
+            var reads = 0
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        reads++
+                        check(!failReads) { "disk I/O error" }
+                        return super.queue()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn(Connection.Offline)
+            val writer = controller(writeStore = flaky)
+            runCurrent()
+            assertEquals(1, reads)
+            assertEquals(listOf(UNREAD_OUTBOX), messages)
+
+            account.value = (account.value as AccountState.SignedIn).copy(refreshing = true)
+            runCurrent()
+            assertEquals(1, reads, "a state that is still offline reads nothing at once")
+
+            signedIn(Connection.Online)
+            runCurrent()
+            assertEquals(2, reads, "the homeserver reached again reads the outbox at once, not at the 15 s retry")
+            account.value = (account.value as AccountState.SignedIn).copy(refreshing = true)
+            runCurrent()
+            assertEquals(2, reads, "a state that stays online does not read the failing disk again")
+            assertEquals(emptyList(), sent)
+            assertEquals(listOf(UNREAD_OUTBOX), messages, "a failed read again is not told again")
+
+            failReads = false
+            signedIn(Connection.Offline)
+            runCurrent()
+            signedIn(Connection.Online)
+            runCurrent()
+            assertEquals(3, reads)
+            assertEquals(listOf("tag($OSM, cake)"), sent)
+            assertEquals(false, writer.waiting.value)
+        }
+
+    @Test
     fun aSwitchWhoseOutboxCannotBeReadSendsNothingOfTheEarlierAccount() =
         runTest {
             val other = "o1aba5m5ry7dbsdcr7b3fpmwnsbo6c56yq3kf4kyfd5rbkzjbiay"

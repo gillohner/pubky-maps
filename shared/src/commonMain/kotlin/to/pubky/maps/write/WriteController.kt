@@ -240,6 +240,9 @@ class WriteController(
     /** Counts scheduled reads: only the latest one runs, so a read that was due as [flush] read at once is dropped. */
     private var accountReadAttempt = 0
 
+    /** Whether the last account state seen said the homeserver is reached: coming back reads unread data at once. */
+    private var accountOnline = false
+
     private val actions = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     @Volatile
@@ -1926,9 +1929,12 @@ class WriteController(
             state is AccountState.SignedOut ||
                 state is AccountState.SigningIn ||
                 state is AccountState.Unavailable
+        val online = user != null && (state as? AccountState.SignedIn)?.connection == Connection.Online
+        val cameOnline = online && !accountOnline
+        accountOnline = online
         var cancelled = false
         try {
-            loadAccount(user, noAccount)
+            loadAccount(user, noAccount, cameOnline)
         } catch (e: CancellationException) {
             cancelled = true
             throw e
@@ -1962,8 +1968,17 @@ class WriteController(
     private suspend fun loadAccount(
         user: String?,
         noAccount: Boolean,
+        cameOnline: Boolean,
     ) {
         val previousViewer = viewer
+        if (user != null && user == previousViewer && cameOnline && !accountRead) {
+            // The homeserver is reached again while the account's data on the phone is still unread
+            // (the disk failed): read it now, as the app coming to the front does, not at the next retry.
+            accountReadJob?.cancel()
+            accountReadJob = null
+            accountReadAttempt++
+            readAccount(user)
+        }
         if (user != previousViewer) {
             generation++
             sendJob?.cancel()

@@ -428,7 +428,8 @@ A write shows at once and goes into an outbox on the phone, sent in order.
 - When the phone cannot read the account's data on it at sign-in (the outbox, collections, posts,
   names), a message says so ("Pubky Maps could not read your changes on this phone ... It tries
   again soon; until then nothing is sent"). The app reads it again after 15 s, then 30 s, 1, 2 and
-  every 5 minutes, and at once when it comes back to the front or the phone is online again. Until
+  every 5 minutes, and at once when it comes back to the front, the phone is online again or the
+  homeserver can be reached again. Until
   it is read, no Pubky write is sent, not even one made meanwhile, so older writes still go out
   first; a write of the account signed in before never goes out under the pubky signed in now, and
   signing in again is held back so an unread outbox is not deleted.
