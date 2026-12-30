@@ -374,21 +374,14 @@ internal fun rememberGuidance(
         KeepScreenOn()
         SystemBack { directions.endGuidance() }
     }
-    val locationAvailable =
-        locationState.permission !is LocationPermission.NotGranted &&
-            locationState.status !is LocationTrackingStatus.Unavailable
-    LaunchedEffect(directions, guiding, isTransit, locationAvailable) {
-        if (guiding && !isTransit && !locationAvailable) {
-            directions.stopEstimation()
-        }
-    }
-    LaunchedEffect(directions, guiding, bgLocationActive, locationAvailable) {
-        if (!guiding || bgLocationActive || !locationAvailable) return@LaunchedEffect
-        snapshotFlow { locationState.lastLocation }
-            .mapNotNull { loc -> loc?.point?.let { it to loc } }
-            .collect { (pt, loc) -> directions.guide(pt, loc.accuracyMeters, loc.measuredAt) }
-    }
-    GuidanceEstimationTickEffect(directions, active = guiding && !isTransit && !arrived && !bgLocationActive && locationAvailable)
+    GuidanceLocationCollectionEffect(
+        directions = directions,
+        locationState = locationState,
+        guiding = guiding,
+        isTransit = isTransit,
+        arrived = arrived,
+        bgLocationActive = bgLocationActive,
+    )
     LaunchedEffect(directions, followingState.followsNow) {
         if (!followingState.followsNow) return@LaunchedEffect
         directions.directions
@@ -1196,6 +1189,50 @@ fun GuidanceSpeechEffect(
         speakGuidance(directions.directions, directions.voicePrompts, { currentSpeaker }, { currentVoice }, { currentUnit })
     }
     LaunchedEffect(speaker, voice) { if (!voice) speaker?.stop() }
+}
+
+/**
+ * Keeps [locationState] recovering from [LocationTrackingStatus.Unavailable] during guidance, stops
+ * foreground estimation on location loss when [GuidanceService] is not active, and feeds real
+ * fixes plus 1 Hz ticks to [directions] when on-screen guidance owns location.
+ */
+@Composable
+fun GuidanceLocationCollectionEffect(
+    directions: DirectionsController,
+    locationState: LocationState,
+    guiding: Boolean,
+    isTransit: Boolean,
+    arrived: Boolean,
+    bgLocationActive: Boolean,
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(locationState, guiding, lifecycle) {
+        if (!guiding) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(1.seconds)
+                // Unavailable stays until retried, also once location services are switched back on.
+                if (locationState.status is LocationTrackingStatus.Unavailable) {
+                    locationState.retry()
+                }
+            }
+        }
+    }
+    val locationAvailable =
+        locationState.permission !is LocationPermission.NotGranted &&
+            locationState.status !is LocationTrackingStatus.Unavailable
+    LaunchedEffect(directions, guiding, isTransit, bgLocationActive, locationAvailable) {
+        if (guiding && !isTransit && !bgLocationActive && !locationAvailable) {
+            directions.stopEstimation()
+        }
+    }
+    LaunchedEffect(directions, guiding, bgLocationActive, locationAvailable) {
+        if (!guiding || bgLocationActive || !locationAvailable) return@LaunchedEffect
+        snapshotFlow { locationState.lastLocation?.let { it to locationState.lastLocationMeasurementMark } }
+            .mapNotNull { pair -> pair?.let { (loc, mark) -> loc.point?.let { Triple(it, loc, mark) } } }
+            .collect { (pt, loc, mark) -> directions.guide(pt, loc.accuracyMeters, loc.measuredAt, fixMark = mark) }
+    }
+    GuidanceEstimationTickEffect(directions, active = guiding && !isTransit && !arrived && !bgLocationActive && locationAvailable)
 }
 
 /** Ticks tunnel/gap dead-reckoning once a second while guiding on screen without [GuidanceService]. */

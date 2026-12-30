@@ -4229,11 +4229,13 @@ private fun rememberMapDirections(
                 onStart = {
                     val startNow = {
                         val fix = locationState.lastLocation
+                        val fixMark = locationState.lastLocationMeasurementMark
                         directions.startGuidance(
                             fix?.position?.let { GeoPoint(it.latitude, it.longitude) },
                             fix?.horizontalAccuracy?.inMeters,
                             fix?.measuredAt,
                             placeName = guidancePlaceName,
+                            fixMark = fixMark,
                         )
                     }
                     if (guidanceBackground != null) {
