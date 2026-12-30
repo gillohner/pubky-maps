@@ -1924,12 +1924,13 @@ class WriteController(
     // --- The account ------------------------------------------------------------------------
 
     private suspend fun accountChanged(state: AccountState) {
-        val user = (state as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.user?.publicKey
+        val live = (state as? AccountState.SignedIn)?.takeUnless { it.signingOut }
+        val user = live?.user?.publicKey
         val noAccount =
             state is AccountState.SignedOut ||
                 state is AccountState.SigningIn ||
                 state is AccountState.Unavailable
-        val online = user != null && (state as? AccountState.SignedIn)?.connection == Connection.Online
+        val online = live?.connection == Connection.Online
         val cameOnline = online && !accountOnline
         accountOnline = online
         var cancelled = false
