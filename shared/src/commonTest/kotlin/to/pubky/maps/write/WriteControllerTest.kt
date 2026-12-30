@@ -1073,6 +1073,57 @@ class WriteControllerTest {
         }
 
     @Test
+    fun aFailingPhotoCleanupKeepsTheQueuedPhotoAndSendsIt() =
+        runTest {
+            val stuckFiles =
+                object : OutboxFiles {
+                    val disk = MemoryOutboxFiles()
+                    val kept = mutableListOf<Set<String>>()
+
+                    override fun write(bytes: ByteArray): String = disk.write(bytes)
+
+                    override fun read(path: String): ByteArray? = disk.read(path)
+
+                    override fun delete(path: String) = disk.delete(path)
+
+                    // Deletes what it was not told to keep, then fails.
+                    override fun deleteAllBut(keep: Set<String>) {
+                        kept += keep
+                        disk.deleteAllBut(keep)
+                        error("photo folder unreadable")
+                    }
+                }
+            val photo = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
+            val queued = stuckFiles.write(photo)
+            val leftOver = stuckFiles.write(byteArrayOf(2))
+            store.enqueue(
+                WriteOp.Photo(
+                    place = OSM,
+                    file = queued,
+                    caption = "Queued photo",
+                    at = 50L,
+                    filePath = "/pub/social/v1/files/QUEUED.jpg",
+                    path = "/pub/social/v1/posts/QUEUED/QUEUED.json",
+                    uri = "pubky://$ME/pub/social/v1/posts/QUEUED",
+                    json = "{}",
+                ),
+            )
+            signedIn()
+            controller(outboxFiles = stuckFiles)
+
+            assertEquals(listOf(setOf(queued)), stuckFiles.kept, "the sign-in cleanup keeps the queued photo")
+            assertNull(stuckFiles.read(leftOver), "the cleanup deleted the unqueued photo before it failed")
+            assertEquals(
+                listOf("putFile(/pub/social/v1/files/QUEUED.jpg)", "put(/pub/social/v1/posts/QUEUED/QUEUED.json)"),
+                sent,
+                "the queued photo goes out after the failed cleanup",
+            )
+            assertContentEquals(photo, writes.photos.single(), "with its own bytes")
+            assertEquals(emptyList(), store.outbox)
+            assertEquals(emptyList(), messages, "no change of the user's was lost")
+        }
+
+    @Test
     fun theOutboxIsSentAfterTheAppStartsAgain() =
         runTest {
             store.enqueue(WriteOp.Tag(OSM, "cake"))
