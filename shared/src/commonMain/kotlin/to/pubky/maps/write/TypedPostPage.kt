@@ -32,10 +32,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.datetime.TimeZone
@@ -567,6 +571,10 @@ private fun FoundFields(
  * Interactive 5-star row supporting half stars (`1..10` half-stars):
  * tapping star `s` selects `s * 2` (full `s` stars); tapping it again drops to `s * 2 - 1` (half
  * star); tapping a third time clears to `0`.
+ *
+ * Keeps [Space.xs] between stars whenever all five fit (`>= 256 dp`), compresses inter-star spacing
+ * down to `0 dp` on narrow split screens (`240..255 dp`) so the fifth star is not clipped, and
+ * wraps onto another row only if the container is narrower than all five touch targets combined.
  */
 @Composable
 internal fun HalfStarPickerRow(
@@ -574,41 +582,104 @@ internal fun HalfStarPickerRow(
     enabled: Boolean,
     onRatingChange: (Int) -> Unit,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
-        for (star in 1..5) {
-            val fullValue = star * 2
-            val halfValue = fullValue - 1
-            val icon =
-                when {
-                    rating >= fullValue -> AppIcons.Star
-                    rating == halfValue -> AppIcons.StarHalf
-                    else -> AppIcons.StarBorder
+    Layout(
+        content = {
+            for (star in 1..5) {
+                val fullValue = star * 2
+                val halfValue = fullValue - 1
+                val icon =
+                    when {
+                        rating >= fullValue -> AppIcons.Star
+                        rating == halfValue -> AppIcons.StarHalf
+                        else -> AppIcons.StarBorder
+                    }
+                val tinted = rating >= halfValue
+                val nextValue =
+                    when (rating) {
+                        fullValue -> halfValue
+                        halfValue -> 0
+                        else -> fullValue
+                    }
+                IconButton(
+                    onClick = { if (enabled) onRatingChange(nextValue) },
+                    enabled = enabled,
+                    modifier =
+                        Modifier.size(TouchTarget).semantics {
+                            stateDescription =
+                                when (rating) {
+                                    fullValue -> "Selected ${ratingStarsText(fullValue)}"
+                                    halfValue -> "Selected ${ratingStarsText(halfValue)}"
+                                    else -> "Not selected"
+                                }
+                        },
+                ) {
+                    Icon(
+                        icon,
+                        contentDescription = if (star == 1) "1 star" else "$star stars",
+                        tint = if (tinted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-            val tinted = rating >= halfValue
-            val nextValue =
-                when (rating) {
-                    fullValue -> halfValue
-                    halfValue -> 0
-                    else -> fullValue
+            }
+        },
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = measurables.map { it.measure(loose) }
+        val desiredGap = Space.xs.roundToPx()
+        val totalChildWidth = placeables.sumOf { it.width }
+        val singleRow = !constraints.hasBoundedWidth || constraints.maxWidth >= totalChildWidth
+        if (singleRow) {
+            val gap =
+                if (!constraints.hasBoundedWidth || placeables.size <= 1) {
+                    desiredGap
+                } else {
+                    minOf(desiredGap, ((constraints.maxWidth - totalChildWidth) / (placeables.size - 1)).coerceAtLeast(0))
                 }
-            IconButton(
-                onClick = { if (enabled) onRatingChange(nextValue) },
-                enabled = enabled,
-                modifier =
-                    Modifier.size(TouchTarget).semantics {
-                        stateDescription =
-                            when (rating) {
-                                fullValue -> "Selected ${ratingStarsText(fullValue)}"
-                                halfValue -> "Selected ${ratingStarsText(halfValue)}"
-                                else -> "Not selected"
-                            }
-                    },
-            ) {
-                Icon(
-                    icon,
-                    contentDescription = if (star == 1) "1 star" else "$star stars",
-                    tint = if (tinted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            val rowWidth = constraints.constrainWidth(totalChildWidth + gap * (placeables.size - 1).coerceAtLeast(0))
+            val rowHeight = constraints.constrainHeight(placeables.maxOfOrNull { it.height } ?: 0)
+            layout(rowWidth, rowHeight) {
+                var x = 0
+                for (placeable in placeables) {
+                    placeable.placeRelative(x, (rowHeight - placeable.height) / 2)
+                    x += placeable.width + gap
+                }
+            }
+        } else {
+            val maxRowWidth = constraints.maxWidth
+            val rows = mutableListOf<List<Placeable>>()
+            var currentRow = mutableListOf<Placeable>()
+            var currentWidth = 0
+            for (placeable in placeables) {
+                val needed = if (currentRow.isEmpty()) placeable.width else currentWidth + desiredGap + placeable.width
+                if (currentRow.isNotEmpty() && needed > maxRowWidth) {
+                    rows += currentRow
+                    currentRow = mutableListOf(placeable)
+                    currentWidth = placeable.width
+                } else {
+                    currentRow += placeable
+                    currentWidth = needed
+                }
+            }
+            if (currentRow.isNotEmpty()) rows += currentRow
+            val rowHeights = rows.map { row -> row.maxOf { it.height } }
+            val totalHeight = rowHeights.sum() + desiredGap * (rows.size - 1).coerceAtLeast(0)
+            val width =
+                constraints.constrainWidth(
+                    rows.maxOfOrNull { row ->
+                        row.sumOf { it.width } + desiredGap * (row.size - 1).coerceAtLeast(0)
+                    } ?: 0,
                 )
+            val height = constraints.constrainHeight(totalHeight)
+            layout(width, height) {
+                var y = 0
+                for ((rowIndex, row) in rows.withIndex()) {
+                    val rowH = rowHeights[rowIndex]
+                    var x = 0
+                    for (placeable in row) {
+                        placeable.placeRelative(x, y + (rowH - placeable.height) / 2)
+                        x += placeable.width + desiredGap
+                    }
+                    y += rowH + desiredGap
+                }
             }
         }
     }

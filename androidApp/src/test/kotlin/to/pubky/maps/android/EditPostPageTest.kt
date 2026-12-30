@@ -497,4 +497,41 @@ class EditPostPageTest {
         assertTrue("expected title ($titleBounds) left of public icon ($largePublic)", titleBounds.right <= largePublic.left + 0.5.dp)
         assertTrue("expected public icon ($largePublic) left of Save ($saveBounds)", largePublic.right <= saveBounds.left + 0.5.dp)
     }
+
+    @Test
+    @Config(qualifiers = "w280dp-h780dp-notnight-mdpi")
+    fun captionAndAltLabelsKeepClearanceOnSplitPhoneAt200PercentFont() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = 2f),
+                LocalRemoteImage provides fakeImages,
+            ) {
+                PubkyMapsTheme {
+                    EditPostPage(
+                        item = photoItem(caption = "Original", attachments = listOf(file1), alts = listOf(null)),
+                        nexusServers = emptyList(),
+                        onSave = {},
+                        onClose = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val placeBottom = compose.onNodeWithText("Conditorei Schober").getBoundsInRoot().bottom
+        val captionLabelTop = compose.onNodeWithText("Caption (optional)", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        assertTrue(
+            "expected Caption (optional) label ($captionLabelTop) below place title ($placeBottom)",
+            captionLabelTop >= placeBottom + Space.xs,
+        )
+
+        compose.onNodeWithText("Alt").performClick()
+        compose.waitForIdle()
+        val thumbBottom = compose.onNodeWithContentDescription("Photo 1").getBoundsInRoot().bottom
+        val altLabelTop = compose.onNodeWithText("Alt text for photo 1 (optional)", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        assertTrue(
+            "expected Alt label ($altLabelTop) below thumbnail ($thumbBottom)",
+            altLabelTop >= thumbBottom + Space.xs,
+        )
+    }
 }

@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -40,6 +41,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -79,6 +81,7 @@ import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.Space
 import to.pubky.maps.write.ALT_MAX
+import to.pubky.maps.write.FoundChoices
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.POST_COUNT_FROM
 import to.pubky.maps.write.POST_MAX
@@ -89,11 +92,15 @@ import to.pubky.maps.write.PlaceComposerDraft
 import to.pubky.maps.write.PlaceComposerSheet
 import to.pubky.maps.write.PlaceComposerState
 import to.pubky.maps.write.PreparedPhoto
+import to.pubky.maps.write.TypedForm
+import to.pubky.maps.write.TypedKind
+import to.pubky.maps.write.TypedPostPage
 import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.rememberPlaceComposerState
 
 private const val COMPOSER_PHONE = "w412dp-h915dp"
 private const val COMPOSER_SMALL_PHONE = "w360dp-h640dp"
+private const val COMPOSER_SPLIT_PHONE = "w280dp-h780dp"
 private const val COMPOSER_TABLET = "w1280dp-h800dp"
 
 /**
@@ -921,5 +928,247 @@ class PlaceComposerTest {
         val post = compose.onNode(postButton).getBoundsInRoot()
         assertTrue("expected title ($title) left of public icon ($publicIcon)", title.right <= publicIcon.left + 0.5.dp)
         assertTrue("expected public icon ($publicIcon) left of Post ($post)", publicIcon.right <= post.left + 0.5.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_SPLIT_PHONE-notnight-mdpi")
+    fun placeComposerHeaderStacksBelowActionsOnNarrowSplitPhoneAt200PercentFont() {
+        showComposer(fontScale = 2f)
+        val titleNode = compose.onNodeWithText("Conditorei Schober")
+        val title = titleNode.getBoundsInRoot()
+        val post = compose.onNode(postButton).getBoundsInRoot()
+        assertTrue("expected stacked header title ($title) below Post ($post)", title.top >= post.bottom - 0.5.dp)
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        titleNode
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(layouts)
+        val layout = layouts.single()
+        assertTrue(
+            "expected first word Conditorei unbroken on line 0 (lineEnd=${layout.getLineEnd(0)})",
+            layout.getLineEnd(0) >= "Conditorei".length,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_SMALL_PHONE-notnight-mdpi")
+    fun starsRowWrapsLabelCleanlyOnSmallPhoneAt200PercentFont() {
+        showComposer(initialDraft = PlaceComposerDraft(rating = 9), typedPosts = true, fontScale = 2f)
+        val star5 = compose.onNodeWithContentDescription("5 stars").getBoundsInRoot()
+        val labelNode = compose.onNodeWithText("4.5 stars")
+        val labelBounds = labelNode.getBoundsInRoot()
+        assertTrue("expected 4.5 stars ($labelBounds) below 5th star ($star5)", labelBounds.top >= star5.bottom - 0.5.dp)
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        labelNode
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(layouts)
+        assertEquals("expected 4.5 stars on a single line", 1, layouts.single().lineCount)
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_SPLIT_PHONE-notnight-mdpi")
+    fun starsRowAndFiveStarsFitWithoutClippingOnSplitPhoneAt200PercentFont() {
+        showComposer(initialDraft = PlaceComposerDraft(rating = 9), typedPosts = true, fontScale = 2f)
+        val rootRight = compose.onRoot().getBoundsInRoot().right
+        val stars =
+            (1..5).map { i ->
+                compose
+                    .onNodeWithContentDescription(
+                        if (i ==
+                            1
+                        ) {
+                            "1 star"
+                        } else {
+                            "$i stars"
+                        },
+                    ).getUnclippedBoundsInRoot()
+            }
+        for (i in 0 until 4) {
+            assertTrue(
+                "expected star ${i + 1} (${stars[i]}) left of star ${i + 2} (${stars[i + 1]})",
+                stars[i].right <= stars[i + 1].left + 0.5.dp,
+            )
+        }
+        assertTrue(
+            "expected 5th star (${stars.last()}) inside padded margin ($rootRight)",
+            stars.last().right <= rootRight - Space.lg + 0.5.dp,
+        )
+        val labelNode = compose.onNodeWithText("4.5 stars")
+        val labelBounds = labelNode.getBoundsInRoot()
+        assertTrue("expected 4.5 stars ($labelBounds) below 5th star (${stars.last()})", labelBounds.top >= stars.last().bottom - 0.5.dp)
+        val layouts = mutableListOf<TextLayoutResult>()
+        labelNode
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(layouts)
+        assertEquals("expected 4.5 stars on a single line", 1, layouts.single().lineCount)
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_SPLIT_PHONE-notnight-mdpi")
+    fun postAltFieldLabelClearsThumbnailsAt200PercentFont() {
+        showComposer(initialDraft = PlaceComposerDraft(text = "Nice").withPhotos(listOf(samplePhoto)), fontScale = 2f)
+        compose.onNodeWithText("Alt").performClick()
+        compose.waitForIdle()
+        val thumb = compose.onNodeWithContentDescription("Photo 1").getBoundsInRoot()
+        val altLabel = compose.onNodeWithText("Alt text for photo 1 (optional)", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("expected alt label ($altLabel) below photo thumbnail ($thumb)", altLabel.top >= thumb.bottom + Space.xs)
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
+    fun normalFontKeepsSingleRowHeaderAndStars() {
+        showComposer(initialDraft = PlaceComposerDraft(rating = 9), typedPosts = true, fontScale = 1f)
+        val title = compose.onNodeWithText("Conditorei Schober").getBoundsInRoot()
+        val post = compose.onNode(postButton).getBoundsInRoot()
+        val star5 = compose.onNodeWithContentDescription("5 stars").getBoundsInRoot()
+        val label = compose.onNodeWithText("4.5 stars").getBoundsInRoot()
+        assertTrue("expected single-row title ($title) beside Post ($post) at 1x font", title.right <= post.left + 0.5.dp)
+        assertTrue(
+            "expected 4.5 stars ($label) beside 5th star ($star5) at 1x font",
+            label.left >= star5.right - 0.5.dp && label.top < star5.bottom,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_SPLIT_PHONE-notnight-mdpi")
+    fun rtlMirrorsHeaderAndHalfStarPickerAt200PercentFont() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = 2f),
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+            ) {
+                PubkyMapsTheme {
+                    PlaceComposerSheet(
+                        visible = true,
+                        placeName = "Conditorei Schober",
+                        draft = PlaceComposerDraft(rating = 9),
+                        onTextChange = {},
+                        onRatingChange = {},
+                        onChoosePhotos = {},
+                        onTakePhoto = {},
+                        onRemovePhoto = {},
+                        onAltChange = { _, _ -> },
+                        onPost = {},
+                        onClose = {},
+                        typedPosts = true,
+                        focusOnOpen = false,
+                        publicExplained = true,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val title = compose.onNodeWithText("Conditorei Schober").getBoundsInRoot()
+        val post = compose.onNode(postButton).getBoundsInRoot()
+        assertTrue("expected RTL stacked title ($title) below Post ($post)", title.top >= post.bottom - 0.5.dp)
+        assertTrue("expected RTL Post ($post) on the start/left half", post.left <= Space.lg + 0.5.dp)
+        val star1Rtl = compose.onNodeWithContentDescription("1 star").getBoundsInRoot()
+        val star5Rtl = compose.onNodeWithContentDescription("5 stars").getBoundsInRoot()
+        assertTrue("expected RTL star 1 ($star1Rtl) to the right of star 5 ($star5Rtl)", star1Rtl.left >= star5Rtl.right - 0.5.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_SPLIT_PHONE-notnight-mdpi")
+    fun postAltFieldAddsZeroClearanceAtNormalFontAndClearsThumbnailsInRtl() {
+        var fontScale by mutableStateOf(1f)
+        var layoutDirection by mutableStateOf(LayoutDirection.Ltr)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = fontScale),
+                LocalLayoutDirection provides layoutDirection,
+            ) {
+                PubkyMapsTheme {
+                    PlaceComposerSheet(
+                        visible = true,
+                        placeName = "Conditorei Schober",
+                        draft = PlaceComposerDraft(text = "Nice").withPhotos(listOf(samplePhoto)),
+                        onTextChange = {},
+                        onRatingChange = {},
+                        onChoosePhotos = {},
+                        onTakePhoto = {},
+                        onRemovePhoto = {},
+                        onAltChange = { _, _ -> },
+                        onPost = {},
+                        onClose = {},
+                        typedPosts = false,
+                        focusOnOpen = false,
+                        publicExplained = true,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Alt").performClick()
+        compose.waitForIdle()
+        val normalThumb = compose.onNodeWithContentDescription("Photo 1").getBoundsInRoot()
+        val normalAltField = compose.onAllNodes(hasSetTextAction())[1].getUnclippedBoundsInRoot()
+        assertEquals(
+            "expected zero extra top clearance below thumbnails at 1x font",
+            Space.md.value,
+            (normalAltField.top - normalThumb.bottom).value,
+            0.5f,
+        )
+
+        fontScale = 2f
+        layoutDirection = LayoutDirection.Rtl
+        compose.waitForIdle()
+        val rtlThumb = compose.onNodeWithContentDescription("Photo 1").getBoundsInRoot()
+        val rtlAltLabel = compose.onNodeWithText("Alt text for photo 1 (optional)", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("expected RTL alt label ($rtlAltLabel) below thumbnail ($rtlThumb)", rtlAltLabel.top >= rtlThumb.bottom + Space.xs)
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_SPLIT_PHONE-notnight-mdpi")
+    fun typedPostPageRatingStarsFitWithoutClippingOnSplitPhoneAt200PercentFont() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    TypedPostPage(
+                        placeName = "Conditorei Schober",
+                        form = TypedForm(kind = TypedKind.Rating, rating = 9),
+                        onFormChange = {},
+                        choices = FoundChoices.of(osm, GeoPoint(47.3722, 8.5446)),
+                        grant = TypedPostsGrant.Allowed,
+                        onPost = {},
+                        onSignInAgain = {},
+                        onClose = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val rootRight = compose.onRoot().getBoundsInRoot().right
+        val stars =
+            (1..5).map { i ->
+                compose
+                    .onNodeWithContentDescription(
+                        if (i ==
+                            1
+                        ) {
+                            "1 star"
+                        } else {
+                            "$i stars"
+                        },
+                    ).getUnclippedBoundsInRoot()
+            }
+        for (i in 0 until 4) {
+            assertTrue(
+                "expected star ${i + 1} (${stars[i]}) left of star ${i + 2} (${stars[i + 1]})",
+                stars[i].right <= stars[i + 1].left + 0.5.dp,
+            )
+        }
+        assertTrue(
+            "expected 5th star (${stars.last()}) inside padded margin ($rootRight)",
+            stars.last().right <= rootRight - Space.lg + 0.5.dp,
+        )
     }
 }

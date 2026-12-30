@@ -54,7 +54,8 @@ Sections appear in this order:
    public place posts and photo posts carry **Post options** (`⋮`) with **Edit** (opening **Edit
    post**, with **Save** and a font-scaled public globe icon in the top bar, to revise text or
    captions, edit/add/remove photos and their alt text—with a font-scaled check mark on each filled
-   **Alt** pill—up to the homeserver limit while keeping the last photo of an image post, and ask
+   **Alt** pill and extra top clearance under the place heading and thumbnails when floating field
+   labels grow at large fonts—up to the homeserver limit while keeping the last photo of an image post, and ask
    before discarding unsaved changes; when saving photos fails on the phone, the editor stays open
    with your draft and shows why). When another app edited the same post since your last scan, your saved text or
    caption and kept or removed photos win for those fields, while `parent`, `embed`, `lock`, unknown

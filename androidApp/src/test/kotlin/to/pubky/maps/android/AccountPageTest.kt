@@ -1,26 +1,35 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.account.AccountScreen
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.account.Connection
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.Space
 
 /**
  * The account page shows profile, connection status and sign out without duplicating the You page's
@@ -29,6 +38,7 @@ import to.pubky.maps.ui.PubkyMapsTheme
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AccountPageTest {
     @get:Rule
     val compose = createComposeRule()
@@ -155,5 +165,42 @@ class AccountPageTest {
         text: String,
     ) {
         assertEquals(text, start, compose.onNodeWithText(text).getUnclippedBoundsInRoot().left)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h780dp-notnight-mdpi")
+    fun getRingButtonsKeepVerticalSpacingWhenWrappedAt200PercentFont() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    AccountScreen(
+                        state = AccountState.SigningIn("pubkyauth://signin_grant?relay=https://relay.example/inbox&secret=NOT-A-SECRET"),
+                        ringOnThisPhone = false,
+                        onSignIn = {},
+                        onOpenRing = {},
+                        onCancelSignIn = {},
+                        onRefresh = {},
+                        onSignOut = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val playNode = compose.onNode(hasText("Google Play") and hasClickAction()).performScrollTo()
+        val appStoreNode = compose.onNode(hasText("App Store") and hasClickAction()).performScrollTo()
+        val githubNode = compose.onNode(hasText("GitHub") and hasClickAction()).performScrollTo()
+        val play = playNode.getUnclippedBoundsInRoot()
+        val appStore = appStoreNode.getUnclippedBoundsInRoot()
+        val github = githubNode.getUnclippedBoundsInRoot()
+        assertTrue(
+            "expected vertical gap between Google Play ($play) and App Store ($appStore)",
+            appStore.top - play.bottom >= Space.sm - 0.5.dp,
+        )
+        assertTrue(
+            "expected vertical gap between App Store ($appStore) and GitHub ($github)",
+            github.top - appStore.bottom >= Space.sm - 0.5.dp,
+        )
     }
 }

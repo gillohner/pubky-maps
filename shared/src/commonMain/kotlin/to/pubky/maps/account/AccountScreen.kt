@@ -316,7 +316,10 @@ private fun GetRing() {
     val openLink = rememberSafeLinkOpener()
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Text("Get Pubky Ring", style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            verticalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
             OutlinedButton(onClick = { openLink(RING_PLAY_URL) }) { Text("Google Play") }
             OutlinedButton(onClick = { openLink(RING_APP_STORE_URL) }) { Text("App Store") }
             OutlinedButton(onClick = { openLink(RING_GITHUB_URL) }) { Text("GitHub") }
