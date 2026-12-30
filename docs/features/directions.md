@@ -192,6 +192,20 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     on the map; when no returned alternative
     clears the zone (including destinations inside a zone or metro-spanning zones), the app warns
     only. The app never says a route is allowed or clear of zones.
+  - **Speed and red light cameras:** a muted line counts the fixed cameras on the way
+    (`3 speed cameras on the way`, `5 cameras on the way: 3 speed, 1 red light, 1 average speed`),
+    checked on the phone against a bundled worldwide file (`routing/cameras.tsv.gz`, OpenStreetMap
+    `highway=speed_camera` and enforcement relations). A camera counts within 25 m of the route's
+    line and, when it names a direction, within 45° of the route's (an enforcement relation's travel
+    direction one way only, so the other carriageway's camera does not count; a camera's
+    `direction` tag either way); just past a turn, only within 10 m, so a camera checking the road
+    straight on does not count. An average speed section with a mapped end counts once, only when
+    the route reaches that end after its start; one without an end counts as one camera. Country
+    rules, from each camera's time zone: none in Switzerland (SVG Art. 98a),
+    France's as danger zones without the spot (cameras within 4 km along the route make one,
+    `2 danger zones on the way`; Code de la route R413-15), every other country's as they are,
+    Germany's included (StVO §23 1c bans warnings while driving, not seeing them on a planned route).
+    No line means none is mapped or shown there, not that the road has none.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps

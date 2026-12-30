@@ -349,6 +349,8 @@ data class Directions(
     val emissionZones: List<RouteEmissionZoneWarning> = emptyList(),
     /** Place name captured when guidance started, used by background notifications when no UI is open. */
     val placeName: String? = null,
+    /** Fixed enforcement cameras on this Car route after the country rules; null until checked, or for other modes. */
+    val cameras: RouteCameras? = null,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -522,6 +524,10 @@ class DirectionsController(
     private val nowAtPoint: (GeoPoint) -> LocalDateTime = { pt ->
         PlaceClock(clock.now(), TimeZone.currentSystemDefault()).at(pt)
     },
+    private val camerasOnRoute: suspend (Route) -> RouteCameras? = { route ->
+        PlaceTimeZones.ensureLoaded(work)
+        FixedCameraStore.load(work)?.let { all -> routeCameras(route.points, all) { PlaceTimeZones.timeZoneAt(it)?.id } }
+    },
 ) {
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
@@ -554,6 +560,10 @@ class DirectionsController(
     private var baselineJob: Job? = null
     private var altOptionsJob: Job? = null
     private var lezJob: Job? = null
+    private var cameraJob: Job? = null
+
+    /** The route [Directions.cameras] was checked for, so a state for the same route keeps them. */
+    private var camerasFor: Route? = null
     private val avoidBaselineCache = LinkedHashMap<BaselineKey, Double>()
     private val tollGeoCache = LinkedHashMap<TollGeoKey, RouteTollGeo>()
     private var pagingRequest: Job? = null
@@ -1013,6 +1023,7 @@ class DirectionsController(
                 nonVignetteTollSteps = null,
                 avoidBaselineSeconds = null,
                 emissionZones = emptyList(),
+                cameras = null,
             )
         state.value = asked
         asking = asked
@@ -2481,6 +2492,8 @@ class DirectionsController(
         altOptionsJob = null
         lezJob?.cancel()
         lezJob = null
+        cameraJob?.cancel()
+        cameraJob = null
         pagingRequest?.cancel()
         pagingRequest = null
         tripRunRequest?.cancel()
@@ -2588,6 +2601,7 @@ class DirectionsController(
                 nonVignetteTollSteps = null,
                 avoidBaselineSeconds = null,
                 emissionZones = emptyList(),
+                cameras = null,
             )
         state.value = asked
         asking = asked
@@ -2781,6 +2795,7 @@ class DirectionsController(
                 nonVignetteTollSteps = null,
                 avoidBaselineSeconds = null,
                 emissionZones = emptyList(),
+                cameras = null,
             )
         }
         val needsTrace = shouldTraceTolls(TravelMode.Car, activeVehicle, route) && routing is TollTraceRouting
@@ -2811,6 +2826,7 @@ class DirectionsController(
             nonVignetteTollSteps = cachedTollGeo?.nonVignetteTollSteps,
             avoidBaselineSeconds = cachedBaseline,
             emissionZones = precomputedEmissionZones ?: emptyList(),
+            cameras = base.cameras.takeIf { (base.status as? RouteStatus.Found)?.route == route && camerasFor == route },
         )
     }
 
@@ -2830,8 +2846,11 @@ class DirectionsController(
             baselineJob = null
             lezJob?.cancel()
             lezJob = null
+            cameraJob?.cancel()
+            cameraJob = null
             return
         }
+        launchCameraCheck(route)
         if (!skipEmissionZoneLaunch) {
             launchEmissionZoneCheck(route, vehicle().sanitized())
         } else {
@@ -2877,6 +2896,20 @@ class DirectionsController(
                         current.copy(emissionZones = warnings)
                     }
                 }
+            }
+    }
+
+    private fun launchCameraCheck(route: Route) {
+        if (camerasFor == route && state.value?.cameras != null) return
+        cameraJob?.cancel()
+        cameraJob =
+            scope.launch {
+                val cameras = withContext(work) { camerasOnRoute(route) } ?: return@launch
+                val current = state.value ?: return@launch
+                if (current.mode != TravelMode.Car) return@launch
+                if ((current.status as? RouteStatus.Found)?.route != route) return@launch
+                camerasFor = route
+                state.value = current.copy(cameras = cameras)
             }
     }
 

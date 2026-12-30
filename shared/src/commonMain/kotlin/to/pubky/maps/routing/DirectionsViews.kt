@@ -923,8 +923,8 @@ fun RouteHeader(
 
 /**
  * A found route's time and length over its arrival time, paired with Start, Keep route and More
- * (under them when they do not fit beside it on one line), with any Car toll, avoid-cost or vehicle
- * lines spanning the full width below.
+ * (under them when they do not fit beside it on one line), with any Car toll, emission zone, camera,
+ * avoid-cost or vehicle lines spanning the full width below.
  */
 @Composable
 private fun RouteSummary(
@@ -945,6 +945,7 @@ private fun RouteSummary(
     val hasAvoidsButton = isCar && routeOptions?.vehicle?.let { it.hasAvoids && it.sameAvoidsAs(directions.vehicle) } == true
     val tollLine = if (isCar) routeTollLine(directions, route) else null
     val emissionZones = if (isCar) directions.emissionZones else emptyList()
+    val cameraLine = if (isCar) routeCameraLine(directions.cameras) else null
     val avoidCostLine = if (isCar) routeAvoidCostLine(directions, route) else null
     val vehicleSummary =
         if (isCar) {
@@ -958,7 +959,12 @@ private fun RouteSummary(
         }
     val limitsNote = VEHICLE_LIMITS_NOTE.takeIf { isCar && directions.vehicle?.hasDimensions == true }
     val hasSecondaryLines =
-        tollLine != null || emissionZones.isNotEmpty() || avoidCostLine != null || vehicleSummary != null || limitsNote != null
+        tollLine != null ||
+            emissionZones.isNotEmpty() ||
+            cameraLine != null ||
+            avoidCostLine != null ||
+            vehicleSummary != null ||
+            limitsNote != null
     Column(Modifier.fillMaxWidth()) {
         NoteWithAction(
             note = {
@@ -1042,6 +1048,9 @@ private fun RouteSummary(
                                 .clickable(role = Role.Button, onClickLabel = "Details") { openedZoneWarning = warning }
                                 .padding(vertical = Space.sm),
                     )
+                }
+                cameraLine?.let { line ->
+                    Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 avoidCostLine?.let { cost ->
                     Text(
