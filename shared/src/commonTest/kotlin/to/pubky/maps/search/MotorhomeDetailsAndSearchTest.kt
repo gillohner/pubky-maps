@@ -1439,6 +1439,25 @@ class MotorhomeDetailsAndSearchTest {
         assertEquals(SeasonState.Unknown, seasonStateAt("summer", LocalDate(2026, 7, 15), null))
         assertEquals(SeasonState.Unknown, seasonStateAt("winter", LocalDate(2026, 1, 15), Double.NaN))
         assertEquals(SeasonState.InSeason, seasonStateAt("Apr-Oct", LocalDate(2026, 7, 15), null))
+
+        // Unreadable seasonal exclusions containing off/closed must never fall through to InSeason.
+        assertEquals(SeasonState.Unknown, seasonStateAt("summer; Aug off", LocalDate(2026, 7, 15), 48.4))
+        assertEquals(SeasonState.Unknown, seasonStateAt("summer; Aug off", LocalDate(2026, 8, 15), 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Apr-Oct, Aug off", LocalDate(2026, 8, 15), 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Apr-Oct, Aug off", LocalDate(2026, 7, 15), 48.4))
+        assertEquals(SeasonState.Unknown, seasonStateAt("no; Aug off", LocalDate(2026, 7, 15), 48.4))
+        assertEquals(SeasonState.Unknown, seasonStateAt("Apr-Oct; 2026 Aug off", LocalDate(2026, 8, 15), 48.4))
+        assertFalse(isOvernightOpenOrInSeason(null, "summer; Aug off", berlin, julyAfternoon))
+        assertFalse(
+            isOvernightOpenOrInSeason(
+                null,
+                "Apr-Oct, Aug off",
+                berlin,
+                LocalDateTime(2026, 8, 15, 12, 0).let {
+                    PlaceClock(it.toInstant(TimeZone.UTC), TimeZone.UTC)
+                },
+            ),
+        )
     }
 
     @Test

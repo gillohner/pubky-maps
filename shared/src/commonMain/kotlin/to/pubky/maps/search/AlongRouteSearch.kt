@@ -475,9 +475,6 @@ class AlongRouteController(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        if (_state.value.searchId == activeSearchId) {
-                            attemptedDetourUris += needs.map { it.result.place.uri }
-                        }
                         return@launch
                     }
                 if (_state.value.searchId == activeSearchId) {
@@ -804,16 +801,20 @@ class AlongRouteController(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        List(candidatePoints.size) { null }
+                        null
                     }
-                if (_state.value.searchId == searchId) {
+                if (extraSeconds != null && _state.value.searchId == searchId) {
                     attemptedDetourUris += needsDetours.map { it.result.place.uri }
                 }
                 val detourByUri =
-                    needsDetours
-                        .mapIndexedNotNull { index, place ->
-                            extraSeconds.getOrNull(index)?.let { place.result.place.uri to it }
-                        }.toMap()
+                    if (extraSeconds == null) {
+                        emptyMap()
+                    } else {
+                        needsDetours
+                            .mapIndexedNotNull { index, place ->
+                                extraSeconds.getOrNull(index)?.let { place.result.place.uri to it }
+                            }.toMap()
+                    }
                 allUnfilteredHits =
                     allUnfilteredHits.map { place ->
                         val sec = detourByUri[place.result.place.uri]

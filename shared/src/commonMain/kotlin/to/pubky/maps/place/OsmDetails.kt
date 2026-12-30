@@ -1459,15 +1459,15 @@ internal fun seasonStateAt(
     latitude: Double? = null,
 ): SeasonState {
     val raw = seasonal?.trim()?.ifEmpty { null } ?: return SeasonState.Unknown
-    if (';' in raw && SEASON_OFF_REGEX.containsMatchIn(raw)) {
+    if (SEASON_OFF_REGEX.containsMatchIn(raw)) {
         val scheduleStatus =
             OpeningSchedule
                 .parse(raw)
                 ?.status(LocalDateTime(date, LocalTime(12, 0)))
-        when (scheduleStatus) {
-            is OpeningStatus.Open -> return SeasonState.InSeason
-            is OpeningStatus.Closed -> return SeasonState.OutOfSeason
-            OpeningStatus.Unknown, null -> Unit
+        return when (scheduleStatus) {
+            is OpeningStatus.Open -> SeasonState.InSeason
+            is OpeningStatus.Closed -> SeasonState.OutOfSeason
+            OpeningStatus.Unknown, null -> SeasonState.Unknown
         }
     }
     val southern = latitude?.takeIf { it.isFinite() }?.let { it < 0.0 }
