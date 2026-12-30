@@ -115,6 +115,12 @@ internal suspend fun runRegionDownloads(
 }
 
 /**
+ * Whether Android should run the job again after stopping it: true while what the phone kept is
+ * still being read (so an early stop does not drop waiting downloads) or while downloads wait.
+ */
+internal fun rescheduleRegionDownloadsOnStop(state: RegionsState): Boolean = !state.loaded || networkFor(state) != null
+
+/**
  * Runs when the phone has the network the waiting region downloads need. Starting the process
  * starts the downloads ([PubkyMapsApplication.onCreate]); the run lasts while one of them runs.
  */
@@ -124,6 +130,7 @@ class RegionDownloadsJobService : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         val downloads = (application as PubkyMapsApplication).regions.downloads
+        run?.cancel()
         run = scope.launch { jobFinished(params, runRegionDownloads(downloads.state)) }
         return true
     }
@@ -131,10 +138,10 @@ class RegionDownloadsJobService : JobService() {
     /** Android stopped the run (the network went, or its time was up): again later when downloads still wait. */
     override fun onStopJob(params: JobParameters): Boolean {
         run?.cancel()
-        return networkFor(
+        return rescheduleRegionDownloadsOnStop(
             (application as PubkyMapsApplication)
                 .regions.downloads.state.value,
-        ) != null
+        )
     }
 
     override fun onDestroy() {
