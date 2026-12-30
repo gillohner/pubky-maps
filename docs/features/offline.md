@@ -268,7 +268,8 @@ Limits for one download (OpenFreeMap's terms for offline downloads, applied to e
 | Parallel requests | at most 4 at a time |
 | User-Agent | the app's |
 
-The picker refuses a larger area, and a download that grows past the limit stops.
+The picker refuses a larger area, and a download that grows past the limit stops. **Cancel** and
+**Download** sit side by side and wrap cleanly onto two rows on narrow screens at large fonts.
 
 For an area that fits, the picker's card also says how much space the phone has free, for example
 "12.3 GB free on this phone." The line stays while the map moves. Under 100 MB (the tiles of two

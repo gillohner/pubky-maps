@@ -107,7 +107,8 @@ button says "Checking…":
   page, another service, a page that is not Pinakes' info) or as a Pinakes in another card shape
   ("This Pinakes (version 0.1.0) sends places in a form Pubky Maps cannot read (card shape 1, not 2).");
 - when it does not answer (no connection, a timeout, a server error, "too many requests"), the page
-  says so and offers **Add anyway** beside Add, as the phone may be offline or the server down for a
+  says so and offers **Add anyway** beside Add (wrapping underneath on narrow screens at large
+  fonts), as the phone may be offline or the server down for a
   while. Add asks again, and a refusal then hides Add anyway. Changing the address or leaving the
   page stops a running check: its answer adds nothing.
 

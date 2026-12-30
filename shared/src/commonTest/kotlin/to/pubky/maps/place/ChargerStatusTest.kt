@@ -1,7 +1,9 @@
 package to.pubky.maps.place
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -45,6 +47,7 @@ import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.firstRowKey
 import to.pubky.maps.search.registerTestSearchAssets
 import to.pubky.maps.search.rowDetailsSummary
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -72,6 +75,7 @@ class ChargerStatusTest {
         var meta: ChargerStatusCacheMeta? = null
         var bytes: ByteArray? = null
         var readMetaCalls: Int = 0
+        val writtenServers = mutableListOf<String>()
 
         override fun readMeta(): ChargerStatusCacheMeta? {
             readMetaCalls++
@@ -86,10 +90,12 @@ class ChargerStatusTest {
         ) {
             this.bytes = bytes
             this.meta = meta
+            writtenServers += meta.serverUrl
         }
 
         override fun writeMeta(meta: ChargerStatusCacheMeta) {
             this.meta = meta
+            writtenServers += meta.serverUrl
         }
     }
 
@@ -318,12 +324,11 @@ class ChargerStatusTest {
                         object : ChargerStatusSource {
                             override suspend fun fetchFeed(
                                 servers: List<ServerEntry>,
-                                etag: String?,
-                                lastModified: String?,
+                                cached: ChargerStatusCacheMeta?,
                             ): SourceAnswer<ChargerFeedResponse> {
                                 fetches++
-                                seenEtags += etag
-                                return nextResponse(etag)
+                                seenEtags += cached?.etag
+                                return nextResponse(cached?.etag)
                             }
                         },
                     cache = cache,
@@ -648,10 +653,9 @@ class ChargerStatusTest {
                         object : ChargerStatusSource {
                             override suspend fun fetchFeed(
                                 servers: List<ServerEntry>,
-                                etag: String?,
-                                lastModified: String?,
+                                cached: ChargerStatusCacheMeta?,
                             ): SourceAnswer<ChargerFeedResponse> {
-                                seenEtags += etag
+                                seenEtags += cached?.etag
                                 return SourceAnswer.Answered(
                                     ChargerFeedResponse.Body(
                                         bytes = sampleGeoJson.encodeToByteArray(),
@@ -910,8 +914,7 @@ class ChargerStatusTest {
                         object : ChargerStatusSource {
                             override suspend fun fetchFeed(
                                 servers: List<ServerEntry>,
-                                etag: String?,
-                                lastModified: String?,
+                                cached: ChargerStatusCacheMeta?,
                             ): SourceAnswer<ChargerFeedResponse> =
                                 SourceAnswer.Answered(ChargerFeedResponse.Body(gzBytes, defaultServer), defaultServer.url)
                         },
@@ -1120,8 +1123,7 @@ class ChargerStatusTest {
                         object : ChargerStatusSource {
                             override suspend fun fetchFeed(
                                 servers: List<ServerEntry>,
-                                etag: String?,
-                                lastModified: String?,
+                                cached: ChargerStatusCacheMeta?,
                             ): SourceAnswer<ChargerFeedResponse> {
                                 fetches++
                                 return if (fetches == 1) {
@@ -1337,8 +1339,7 @@ class ChargerStatusTest {
                         object : ChargerStatusSource {
                             override suspend fun fetchFeed(
                                 servers: List<ServerEntry>,
-                                etag: String?,
-                                lastModified: String?,
+                                cached: ChargerStatusCacheMeta?,
                             ): SourceAnswer<ChargerFeedResponse> {
                                 fetches++
                                 started.complete(Unit)
@@ -1451,5 +1452,641 @@ class ChargerStatusTest {
                 recentsShown = false,
             )
         assertEquals("status", outageKey)
+    }
+
+    @Test
+    fun touchesSupportedCountryIgnoresOutOfBoundsViewCorners() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo =
+                ChargerStatusRepository(
+                    source =
+                        object : ChargerStatusSource {
+                            override suspend fun fetchFeed(
+                                servers: List<ServerEntry>,
+                                cached: ChargerStatusCacheMeta?,
+                            ): SourceAnswer<ChargerFeedResponse> = SourceAnswer.Unreachable
+                        },
+                    cache = null,
+                    servers = { ServerDefaults.lists[Service.ChargerStatus] },
+                    openFeedSource = { bytes -> Buffer().write(bytes) },
+                    clock = FakeClock(1_000_000L),
+                    io = dispatcher,
+                    work = dispatcher,
+                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                    countryOf = ::countryLookup,
+                )
+
+            assertTrue(
+                repo.touchesSupportedCountry(
+                    SearchArea(
+                        centre = amsterdamPoint(),
+                        zoom = 14.0,
+                        halfDiagonalMeters = 1000.0,
+                        view = GeoBox(west = -185.0, south = -95.0, east = 185.0, north = 95.0),
+                    ),
+                ),
+            )
+            assertFalse(
+                repo.touchesSupportedCountry(
+                    SearchArea(
+                        centre = GeoPoint(47.37, 8.54),
+                        zoom = 14.0,
+                        halfDiagonalMeters = 1000.0,
+                        view = GeoBox(west = 8.5, south = -92.0, east = 8.6, north = 47.4),
+                    ),
+                ),
+            )
+            // A non-NL centre still matches when a valid NL corner accompanies an out-of-bounds corner.
+            assertTrue(
+                repo.touchesSupportedCountry(
+                    SearchArea(
+                        centre = GeoPoint(47.37, 8.54),
+                        zoom = 14.0,
+                        halfDiagonalMeters = 1000.0,
+                        view = GeoBox(west = 4.90, south = 52.37, east = 185.0, north = 95.0),
+                    ),
+                ),
+            )
+        }
+
+    @Test
+    fun serverListChangesBypassTtlClearCooldownAndNeverReuseOtherServerEtagOrData() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = FakeClock(1_000_000L)
+            val cache = MemoryDiskCache()
+            var offline = false
+            val serverA = ServerEntry("Server A", "https://a.example/chargers.geojson.gz")
+            val serverB = ServerEntry("Server B", "https://b.example/chargers.geojson.gz")
+            val serverC = ServerEntry("Server C", "https://c.example/chargers.geojson.gz")
+            var configuredServers = listOf(serverA)
+            val calls = mutableListOf<Triple<List<String>, String?, String?>>()
+            var responder: (List<ServerEntry>, String?) -> SourceAnswer<ChargerFeedResponse> = { servers, _ ->
+                SourceAnswer.Answered(
+                    ChargerFeedResponse.Body(
+                        bytes = sampleGeoJson.encodeToByteArray(),
+                        server = servers.first(),
+                        etag = "\"a-v1\"",
+                        lastModified = "Mon, 28 Dec 2026 00:00:00 GMT",
+                    ),
+                    server = servers.first().url,
+                )
+            }
+            val source =
+                object : ChargerStatusSource {
+                    override suspend fun fetchFeed(
+                        servers: List<ServerEntry>,
+                        cached: ChargerStatusCacheMeta?,
+                    ): SourceAnswer<ChargerFeedResponse> {
+                        calls += Triple(servers.map { it.url }, cached?.etag, cached?.lastModified)
+                        return responder(servers, cached?.etag)
+                    }
+                }
+
+            fun newRepo(): ChargerStatusRepository =
+                ChargerStatusRepository(
+                    source = source,
+                    cache = cache,
+                    servers = { configuredServers },
+                    openFeedSource = { bytes -> Buffer().write(bytes) },
+                    offlineMode = { offline },
+                    clock = clock,
+                    io = dispatcher,
+                    work = dispatcher,
+                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                    countryOf = ::countryLookup,
+                )
+
+            val repo = newRepo()
+            val first = repo.loadIndexForArea(amsterdamArea())
+            assertEquals("Server A", first.index?.sourceName)
+            assertEquals(1, calls.size)
+
+            // Switching primary server within TTL immediately queries B without sending A's ETag/Last-Modified.
+            clock.nowMs += 10_000L
+            configuredServers = listOf(serverB)
+            val serverBGeoJson = sampleGeoJson.replace("Allego", "Fastned-B")
+            responder = { _, _ ->
+                SourceAnswer.Answered(
+                    ChargerFeedResponse.Body(
+                        bytes = serverBGeoJson.encodeToByteArray(),
+                        server = serverB,
+                        etag = "\"b-v1\"",
+                    ),
+                    server = serverB.url,
+                )
+            }
+            val second = repo.loadIndexForArea(amsterdamArea())
+            assertEquals(2, calls.size)
+            assertEquals(listOf(serverB.url), calls[1].first)
+            assertNull(calls[1].second)
+            assertNull(calls[1].third)
+            assertEquals("Server B", second.index?.sourceName)
+            assertEquals(
+                "Fastned-B",
+                second.index
+                    ?.stations
+                    ?.first()
+                    ?.operator,
+            )
+
+            // On a fresh repo / cold start with disk cache from B, switching to C ignores B's disk TTL and ETag.
+            clock.nowMs += 10_000L
+            configuredServers = listOf(serverC)
+            val serverCGeoJson = sampleGeoJson.replace("Allego", "Shell-C")
+            responder = { _, _ ->
+                SourceAnswer.Answered(
+                    ChargerFeedResponse.Body(
+                        bytes = serverCGeoJson.encodeToByteArray(),
+                        server = serverC,
+                        etag = "\"c-v1\"",
+                    ),
+                    server = serverC.url,
+                )
+            }
+            val restarted = newRepo()
+            val third = restarted.loadIndexForArea(amsterdamArea())
+            assertEquals(3, calls.size)
+            assertNull(calls[2].second)
+            assertEquals("Server C", third.index?.sourceName)
+            assertEquals(
+                "Shell-C",
+                third.index
+                    ?.stations
+                    ?.first()
+                    ?.operator,
+            )
+
+            // Enter cooldown on C, then switch back to B: cooldown clears and B fails without reusing removed C's cache.
+            clock.nowMs += 6 * 60_000L
+            responder = { _, _ -> SourceAnswer.Unreachable }
+            val failedC = restarted.loadIndexForArea(amsterdamArea())
+            assertEquals(4, calls.size)
+            assertFalse(failedC.failed)
+            assertEquals("Server C", failedC.index?.sourceName)
+
+            clock.nowMs += 10_000L
+            configuredServers = listOf(serverB)
+            val failedB = restarted.loadIndexForArea(amsterdamArea())
+            assertEquals(5, calls.size)
+            assertTrue(failedB.failed)
+            assertNull(failedB.index)
+
+            // Emptying the server list returns no cached index and makes no fetch.
+            configuredServers = listOf(serverA)
+            responder = { _, _ ->
+                SourceAnswer.Answered(
+                    ChargerFeedResponse.Body(sampleGeoJson.encodeToByteArray(), serverA, etag = "\"a-v2\""),
+                    server = serverA.url,
+                )
+            }
+            assertNotNull(restarted.loadIndexForArea(amsterdamArea()).index)
+            configuredServers = emptyList()
+            val emptyRes = restarted.loadIndexForArea(amsterdamArea())
+            assertNull(emptyRes.index)
+            assertFalse(emptyRes.failed)
+
+            // Reject a NotModified answer whose serverUrl does not match the cached entry's serverUrl.
+            configuredServers = listOf(serverA)
+            assertNotNull(restarted.loadIndexForArea(amsterdamArea()).index)
+            clock.nowMs += 6 * 60_000L
+            responder = { _, _ ->
+                SourceAnswer.Answered(
+                    ChargerFeedResponse.NotModified(server = serverB, etag = "\"spoof\""),
+                    server = serverB.url,
+                )
+            }
+            val mismatchedNotMod = restarted.loadIndexForArea(amsterdamArea())
+            assertEquals("Server A", mismatchedNotMod.index?.sourceName)
+
+            // Offline mode: reordering [A, B] -> [B, A] keeps cached A; removing A ([B]) withholds it (in memory & after trimMemory).
+            offline = true
+            configuredServers = listOf(serverB, serverA)
+            assertEquals("Server A", restarted.loadIndexForArea(amsterdamArea()).index?.sourceName)
+            configuredServers = listOf(serverB)
+            assertNull(restarted.loadIndexForArea(amsterdamArea()).index)
+            restarted.trimMemory()
+            assertNull(restarted.loadIndexForArea(amsterdamArea()).index)
+            configuredServers = listOf(serverB, serverA)
+            assertEquals("Server A", restarted.loadIndexForArea(amsterdamArea()).index?.sourceName)
+        }
+
+    @Test
+    fun concurrentActiveLoadWaiterRefetchesWhenServerListChangesMidFlight() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = FakeClock(1_000_000L)
+            val serverA = ServerEntry("Server A", "https://a.example/chargers.geojson.gz")
+            val serverB = ServerEntry("Server B", "https://b.example/chargers.geojson.gz")
+            var configuredServers = listOf(serverA)
+            val aStarted = CompletableDeferred<Unit>()
+            val aRelease = CompletableDeferred<Unit>()
+            val requested = mutableListOf<List<String>>()
+            val repo =
+                ChargerStatusRepository(
+                    source =
+                        object : ChargerStatusSource {
+                            override suspend fun fetchFeed(
+                                servers: List<ServerEntry>,
+                                cached: ChargerStatusCacheMeta?,
+                            ): SourceAnswer<ChargerFeedResponse> {
+                                requested += servers.map { it.url }
+                                val firstUrl = servers.first().url
+                                if (firstUrl == serverA.url) {
+                                    aStarted.complete(Unit)
+                                    aRelease.await()
+                                }
+                                return SourceAnswer.Answered(
+                                    ChargerFeedResponse.Body(sampleGeoJson.encodeToByteArray(), servers.first()),
+                                    server = firstUrl,
+                                )
+                            }
+                        },
+                    cache = null,
+                    servers = { configuredServers },
+                    openFeedSource = { bytes -> Buffer().write(bytes) },
+                    clock = clock,
+                    io = dispatcher,
+                    work = dispatcher,
+                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                    countryOf = ::countryLookup,
+                )
+
+            var firstRes: ChargerStatusLoadResult? = null
+            var secondRes: ChargerStatusLoadResult? = null
+            val job1 = launch { firstRes = repo.loadIndexForArea(amsterdamArea()) }
+            aStarted.await()
+            configuredServers = listOf(serverB)
+            val job2 = launch { secondRes = repo.loadIndexForArea(amsterdamArea()) }
+            testScheduler.runCurrent()
+            aRelease.complete(Unit)
+            job1.join()
+            job2.join()
+
+            assertEquals(listOf(listOf(serverA.url), listOf(serverB.url)), requested)
+            // A left the list while it answered: its answer is dropped and the first caller gets B's too.
+            assertEquals("Server B", firstRes?.index?.sourceName)
+            assertEquals("Server B", secondRes?.index?.sourceName)
+        }
+
+    /** One recorded request of [RecordingSource]: the list asked, and the cached copy's server and validators. */
+    private data class FeedCall(
+        val servers: List<String>,
+        val cachedServer: String?,
+        val etag: String?,
+        val lastModified: String?,
+    )
+
+    private class RecordingSource(
+        var respond: suspend (List<ServerEntry>) -> SourceAnswer<ChargerFeedResponse>,
+    ) : ChargerStatusSource {
+        val calls = mutableListOf<FeedCall>()
+
+        override suspend fun fetchFeed(
+            servers: List<ServerEntry>,
+            cached: ChargerStatusCacheMeta?,
+        ): SourceAnswer<ChargerFeedResponse> {
+            calls += FeedCall(servers.map { it.url }, cached?.serverUrl, cached?.etag, cached?.lastModified)
+            return respond(servers)
+        }
+    }
+
+    /** Runs the first dispatch through [onFirstDispatch]: the moment a load is handed to the download scope. */
+    private class FirstDispatchHook(
+        private val inner: CoroutineDispatcher,
+        private val onFirstDispatch: () -> Unit,
+    ) : CoroutineDispatcher() {
+        private var fired = false
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            if (!fired) {
+                fired = true
+                onFirstDispatch()
+            }
+            inner.dispatch(context, block)
+        }
+    }
+
+    private val feedServerA = ServerEntry("Server A", "https://a.example/chargers.geojson.gz")
+    private val feedServerB = ServerEntry("Server B", "https://b.example/chargers.geojson.gz")
+
+    private fun feedBody(
+        server: ServerEntry,
+        etag: String? = null,
+        lastModified: String? = null,
+    ): SourceAnswer<ChargerFeedResponse> =
+        SourceAnswer.Answered(ChargerFeedResponse.Body(sampleGeoJson.encodeToByteArray(), server, etag, lastModified), server.url)
+
+    @Test
+    fun twoServersColdStartFromDiskKeepsTheTtlForTheNextCall() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = FakeClock(1_000_000L)
+            val cache = MemoryDiskCache()
+            val source = RecordingSource { feedBody(feedServerA, etag = "\"a-v1\"") }
+
+            fun repo() =
+                ChargerStatusRepository(
+                    source = source,
+                    cache = cache,
+                    servers = { listOf(feedServerA, feedServerB) },
+                    openFeedSource = { bytes -> Buffer().write(bytes) },
+                    offlineMode = { false },
+                    clock = clock,
+                    io = dispatcher,
+                    work = dispatcher,
+                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                    countryOf = ::countryLookup,
+                )
+            assertNotNull(repo().loadIndexForArea(amsterdamArea()).index)
+            assertEquals(1, source.calls.size)
+
+            // A cold start within the 5 minutes reads the copy from disk, and the call after it reads it from memory:
+            // the same rule for both, so neither asks the server again.
+            val restarted = repo()
+            clock.nowMs += 10_000L
+            assertNotNull(restarted.loadIndexForArea(amsterdamArea()).index)
+            clock.nowMs += 10_000L
+            assertNotNull(restarted.loadIndexForArea(amsterdamArea()).index)
+            assertEquals(1, source.calls.size)
+        }
+
+    @Test
+    fun failoverCopyRevalidatesWithItsOwnEtagAndA304WithoutValidatorsNeverRefreshes() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = FakeClock(1_000_000L)
+            // A is down: B answers, with an ETag.
+            val source = RecordingSource { feedBody(feedServerB, etag = "\"b-v1\"") }
+            val repo =
+                ChargerStatusRepository(
+                    source = source,
+                    cache = MemoryDiskCache(),
+                    servers = { listOf(feedServerA, feedServerB) },
+                    openFeedSource = { bytes -> Buffer().write(bytes) },
+                    offlineMode = { false },
+                    clock = clock,
+                    io = dispatcher,
+                    work = dispatcher,
+                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                    countryOf = ::countryLookup,
+                )
+            assertEquals("Server B", repo.loadIndexForArea(amsterdamArea()).index?.sourceName)
+
+            // Past the TTL the request carries B's ETag for B, and B's 304 refreshes the copy without a download.
+            clock.nowMs += 6 * 60_000L
+            source.respond = { SourceAnswer.Answered(ChargerFeedResponse.NotModified(feedServerB, etag = "\"b-v1\""), feedServerB.url) }
+            val revalidated = repo.loadIndexForArea(amsterdamArea()).index
+            assertEquals(FeedCall(listOf(feedServerA.url, feedServerB.url), feedServerB.url, "\"b-v1\"", null), source.calls[1])
+            assertEquals(clock.nowMs, revalidated?.fetchedAtMs)
+
+            // A copy whose server sent neither ETag nor Last-Modified: a 304 answers no question, so it is a fault.
+            clock.nowMs += 6 * 60_000L
+            source.respond = { feedBody(feedServerA) }
+            val plain = repo.loadIndexForArea(amsterdamArea()).index
+            assertEquals("Server A", plain?.sourceName)
+            val plainFetchedAt = clock.nowMs
+            clock.nowMs += 6 * 60_000L
+            source.respond = { SourceAnswer.Answered(ChargerFeedResponse.NotModified(feedServerA), feedServerA.url) }
+            val after304 = repo.loadIndexForArea(amsterdamArea())
+            assertEquals(4, source.calls.size)
+            assertNull(source.calls[3].etag)
+            assertNull(source.calls[3].lastModified)
+            assertEquals(plainFetchedAt, after304.index?.fetchedAtMs)
+        }
+
+    @Test
+    fun serverListChangedBetweenLockAndLoadFetchesTheLockedListThenTheNewOne() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val cache = MemoryDiskCache()
+            var configured = listOf(feedServerA)
+            val source = RecordingSource { servers -> feedBody(servers.first()) }
+            val repo =
+                ChargerStatusRepository(
+                    source = source,
+                    cache = cache,
+                    servers = { configured },
+                    openFeedSource = { bytes -> Buffer().write(bytes) },
+                    offlineMode = { false },
+                    clock = FakeClock(1_000_000L),
+                    io = dispatcher,
+                    work = dispatcher,
+                    // The list changes right after the load took its snapshot and before the load runs.
+                    downloadScope = CoroutineScope(SupervisorJob() + FirstDispatchHook(dispatcher) { configured = listOf(feedServerB) }),
+                    countryOf = ::countryLookup,
+                )
+            val res = repo.loadIndexForArea(amsterdamArea())
+
+            // The load asks the list it was started for; A's answer is no longer wanted and B is asked next.
+            assertEquals(listOf(listOf(feedServerA.url), listOf(feedServerB.url)), source.calls.map { it.servers })
+            assertEquals("Server B", res.index?.sourceName)
+            assertEquals(listOf(feedServerB.url), cache.writtenServers)
+        }
+
+    @Test
+    fun answerFromAServerRemovedDuringTheLoadIsNeitherStoredNorShown() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val cache = MemoryDiskCache()
+            var configured = listOf(feedServerA)
+            val source =
+                RecordingSource { servers ->
+                    // The user removes A while A is still sending the feed.
+                    if (servers.first() == feedServerA) configured = listOf(feedServerB)
+                    feedBody(servers.first())
+                }
+            val repo =
+                ChargerStatusRepository(
+                    source = source,
+                    cache = cache,
+                    servers = { configured },
+                    openFeedSource = { bytes -> Buffer().write(bytes) },
+                    offlineMode = { false },
+                    clock = FakeClock(1_000_000L),
+                    io = dispatcher,
+                    work = dispatcher,
+                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                    countryOf = ::countryLookup,
+                )
+            val res = repo.loadIndexForArea(amsterdamArea())
+
+            assertEquals(listOf(listOf(feedServerA.url), listOf(feedServerB.url)), source.calls.map { it.servers })
+            assertEquals("Server B", res.index?.sourceName)
+            assertEquals(listOf(feedServerB.url), cache.writtenServers)
+        }
+
+    @Test
+    fun serverRemovedWhileItsFeedIsParsedIsNeitherStoredNorShown() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val cache = MemoryDiskCache()
+            var configured = listOf(feedServerA, feedServerB)
+            val source = RecordingSource { servers -> feedBody(servers.first()) }
+            val repo =
+                ChargerStatusRepository(
+                    source = source,
+                    cache = cache,
+                    servers = { configured },
+                    openFeedSource = { bytes ->
+                        // The user removes A while A's feed is being read.
+                        if (configured.first() == feedServerA) configured = listOf(feedServerB)
+                        Buffer().write(bytes)
+                    },
+                    offlineMode = { false },
+                    clock = FakeClock(1_000_000L),
+                    io = dispatcher,
+                    work = dispatcher,
+                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                    countryOf = ::countryLookup,
+                )
+            val res = repo.loadIndexForArea(amsterdamArea())
+
+            assertEquals(listOf(listOf(feedServerA.url, feedServerB.url), listOf(feedServerB.url)), source.calls.map { it.servers })
+            assertEquals("Server B", res.index?.sourceName)
+            assertEquals(listOf(feedServerB.url), cache.writtenServers)
+
+            // A fresh copy on disk from A, read at a cold start while the user removes A: not shown either.
+            configured = listOf(feedServerA, feedServerB)
+            source.respond = { servers -> feedBody(servers.first()) }
+            val restartedWithA =
+                ChargerStatusRepository(
+                    source = source,
+                    cache = cache,
+                    servers = { configured },
+                    openFeedSource = { bytes -> Buffer().write(bytes) },
+                    offlineMode = { false },
+                    clock = FakeClock(1_000_000L),
+                    io = dispatcher,
+                    work = dispatcher,
+                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                    countryOf = ::countryLookup,
+                )
+            assertEquals("Server A", restartedWithA.loadIndexForArea(amsterdamArea()).index?.sourceName)
+            val coldStart =
+                ChargerStatusRepository(
+                    source = source,
+                    cache = cache,
+                    servers = { configured },
+                    openFeedSource = { bytes ->
+                        configured = listOf(feedServerB)
+                        Buffer().write(bytes)
+                    },
+                    offlineMode = { false },
+                    clock = FakeClock(1_000_000L),
+                    io = dispatcher,
+                    work = dispatcher,
+                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                    countryOf = ::countryLookup,
+                )
+            val callsBefore = source.calls.size
+            assertEquals("Server B", coldStart.loadIndexForArea(amsterdamArea()).index?.sourceName)
+            assertEquals(listOf(listOf(feedServerB.url)), source.calls.drop(callsBefore).map { it.servers })
+        }
+
+    @Test
+    fun noAnswerAfterTheCopysServerWasRemovedAsksTheNewList() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = FakeClock(1_000_000L)
+            var configured = listOf(feedServerA, feedServerB)
+            val source = RecordingSource { feedBody(feedServerA, etag = "\"a-v1\"") }
+            val repo =
+                ChargerStatusRepository(
+                    source = source,
+                    cache = MemoryDiskCache(),
+                    servers = { configured },
+                    openFeedSource = { bytes -> Buffer().write(bytes) },
+                    offlineMode = { false },
+                    clock = clock,
+                    io = dispatcher,
+                    work = dispatcher,
+                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                    countryOf = ::countryLookup,
+                )
+            assertEquals("Server A", repo.loadIndexForArea(amsterdamArea()).index?.sourceName)
+
+            // Past the TTL no server answers, and the user removes A meanwhile: A's copy is not handed back as the
+            // answer, the new list is asked.
+            clock.nowMs += 6 * 60_000L
+            source.respond = { servers ->
+                if (servers.first() == feedServerA) {
+                    configured = listOf(feedServerB)
+                    SourceAnswer.Unreachable
+                } else {
+                    feedBody(feedServerB)
+                }
+            }
+            val res = repo.loadIndexForArea(amsterdamArea())
+            assertEquals(listOf(feedServerB.url), source.calls.last().servers)
+            assertEquals(3, source.calls.size)
+            assertEquals("Server B", res.index?.sourceName)
+        }
+
+    @Test
+    fun streamingParserAcceptsNumericFeatureIdsAndRejectsNonFiniteConnectorCountsAndBadEpochs() {
+        val nowMs = 1_798_330_200_000L
+        val mixedJson =
+            """
+            {
+              "type": "FeatureCollection",
+              "features": [
+                {
+                  "id": 42019,
+                  "type": "Feature",
+                  "geometry": { "type": "Point", "coordinates": [4.9000, 52.3700] },
+                  "properties": {
+                    "operator_name": "NumericIdBay",
+                    "last_updated": "1960-01-01T00:00:00Z",
+                    "availabilities": [
+                      { "total": 2, "available": 1, "power_max": 50000.0, "connector_type": "IEC_62196_T2_COMBO" }
+                    ]
+                  }
+                },
+                {
+                  "id": "NL-AVAIL-INF",
+                  "type": "Feature",
+                  "geometry": { "type": "Point", "coordinates": [4.9005, 52.3705] },
+                  "properties": {
+                    "operator_name": "AvailInfBay",
+                    "last_updated": "+10000-01-01T00:00:00Z",
+                    "availabilities": [
+                      { "total": 4, "available": 1e500, "power_max": 22000.0, "connector_type": "IEC_62196_T2" },
+                      { "total": 10001, "available": 1, "power_max": 22000.0, "connector_type": "IEC_62196_T2" },
+                      { "total": -1, "available": 0, "power_max": 22000.0, "connector_type": "IEC_62196_T2" }
+                    ]
+                  }
+                },
+                {
+                  "id": "NL-INF-1",
+                  "type": "Feature",
+                  "geometry": { "type": "Point", "coordinates": [4.9010, 52.3710] },
+                  "properties": {
+                    "operator_name": "OverflowBay",
+                    "availabilities": [
+                      { "total": 1e500, "available": 1e500, "power_max": 22000.0, "connector_type": "IEC_62196_T2" }
+                    ]
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        val index = parseNdwChargerGeoJsonStream(Buffer().writeUtf8(mixedJson), fetchedAtMs = nowMs)
+        assertEquals(2, index.stations.size)
+        val first = index.stations[0]
+        assertEquals("42019", first.stationId)
+        assertNull(first.lastUpdatedEpochSec)
+        assertEquals(2, first.totalCount)
+        assertEquals(1, first.availableCount)
+
+        val second = index.stations[1]
+        assertEquals("NL-AVAIL-INF", second.stationId)
+        assertNull(second.lastUpdatedEpochSec)
+        assertEquals(4, second.totalCount)
+        assertEquals(0, second.availableCount)
     }
 }

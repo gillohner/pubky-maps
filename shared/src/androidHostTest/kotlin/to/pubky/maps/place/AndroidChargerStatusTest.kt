@@ -11,6 +11,7 @@ import okio.FileSystem
 import okio.IOException
 import okio.Path.Companion.toOkioPath
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.net.ResponseSizeLimit
 import to.pubky.maps.search.SourceAnswer
@@ -22,6 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AndroidChargerStatusTest {
@@ -134,7 +136,7 @@ class AndroidChargerStatusTest {
             assertEquals("\"v1\"", body.etag)
             assertTrue(body.bytes.contentEquals(gz))
 
-            val second = source.fetchFeed(servers, etag = body.etag)
+            val second = source.fetchFeed(servers, cachedMeta(servers.first().url, etag = body.etag))
             val notMod = assertIs<ChargerFeedResponse.NotModified>(assertIs<SourceAnswer.Answered<ChargerFeedResponse>>(second).value)
             assertEquals("\"v2\"", notMod.etag)
             assertEquals(listOf(null, "\"v1\""), seenIfNoneMatch)
@@ -154,4 +156,104 @@ class AndroidChargerStatusTest {
             openChargerFeedSource(gzip("not json")).use { parseNdwChargerGeoJsonStream(it, fetchedAtMs = 1L) }
         }
     }
+
+    @Test
+    fun httpChargerStatusSourceSendsConditionalHeadersOnlyToMatchingServerOnFailover() =
+        runTest {
+            val gz = gzip(sampleGeoJson)
+            val requests = mutableListOf<Triple<String, String?, String?>>()
+            var secondServerReturns304 = false
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        val url = request.url.toString()
+                        requests +=
+                            Triple(
+                                url,
+                                request.headers[HttpHeaders.IfNoneMatch],
+                                request.headers[HttpHeaders.IfModifiedSince],
+                            )
+                        if (url.startsWith("https://a.example/")) {
+                            respond(content = "Error", status = HttpStatusCode.InternalServerError)
+                        } else if (secondServerReturns304) {
+                            respond(content = ByteArray(0), status = HttpStatusCode.NotModified)
+                        } else {
+                            respond(content = gz, status = HttpStatusCode.OK)
+                        }
+                    },
+                ) {
+                    install(ResponseSizeLimit)
+                }
+            val source = HttpChargerStatusSource(client)
+            val serverA = ServerEntry("A", "https://a.example/")
+            val serverB = ServerEntry("B", "https://b.example/")
+
+            val res =
+                source.fetchFeed(
+                    servers = listOf(serverA, serverB),
+                    cached = cachedMeta(serverA.url, etag = "\"a-v1\"", lastModified = "Wed, 21 Oct 2015 07:28:00 GMT"),
+                )
+            val body = assertIs<ChargerFeedResponse.Body>(assertIs<SourceAnswer.Answered<ChargerFeedResponse>>(res).value)
+            assertEquals("B", body.server.name)
+            assertNull(body.etag)
+            assertNull(body.lastModified)
+            assertEquals(2, requests.size)
+            assertEquals("\"a-v1\"", requests[0].second)
+            assertEquals("Wed, 21 Oct 2015 07:28:00 GMT", requests[0].third)
+            assertEquals(null, requests[1].second)
+            assertEquals(null, requests[1].third)
+
+            // Unexpected 304 from a non-conditional server must not be accepted as NotModified.
+            secondServerReturns304 = true
+            val source2 = HttpChargerStatusSource(client)
+            val unexpected =
+                source2.fetchFeed(
+                    servers = listOf(serverA, serverB),
+                    cached = cachedMeta(serverA.url, etag = "\"a-v1\""),
+                )
+            assertEquals(SourceAnswer.Unreachable, unexpected)
+        }
+
+    @Test
+    fun httpChargerStatusSourceTreatsA304WithoutValidatorsAsAFaultAndAsksTheNextServer() =
+        runTest {
+            val gz = gzip(sampleGeoJson)
+            val asked = mutableListOf<String>()
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        val url = request.url.toString()
+                        asked += url
+                        if (url.startsWith("https://a.example/")) {
+                            respond(content = ByteArray(0), status = HttpStatusCode.NotModified)
+                        } else {
+                            respond(content = gz, status = HttpStatusCode.OK)
+                        }
+                    },
+                ) {
+                    install(ResponseSizeLimit)
+                }
+            val serverA = ServerEntry("A", "https://a.example/")
+            val serverB = ServerEntry("B", "https://b.example/")
+
+            // The cached copy came from A but carries neither ETag nor Last-Modified: no conditional request is
+            // made, so A's 304 is a fault and B's full answer is taken.
+            val res = HttpChargerStatusSource(client).fetchFeed(listOf(serverA, serverB), cachedMeta(serverA.url))
+            val body = assertIs<ChargerFeedResponse.Body>(assertIs<SourceAnswer.Answered<ChargerFeedResponse>>(res).value)
+            assertEquals("B", body.server.name)
+            assertEquals(2, asked.size)
+        }
+
+    private fun cachedMeta(
+        serverUrl: String,
+        etag: String? = null,
+        lastModified: String? = null,
+    ) = ChargerStatusCacheMeta(
+        fetchedAtMs = 1L,
+        serverUrl = serverUrl,
+        sourceName = "NDW",
+        sourceUrl = "https://example.org/",
+        etag = etag,
+        lastModified = lastModified,
+    )
 }

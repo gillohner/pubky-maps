@@ -283,4 +283,101 @@ class StreetPhotosLargeFontTest {
             licenceBounds.top >= longTileBounds.bottom,
         )
     }
+
+    @Test
+    fun veryLongPhotographerNameCapsAtFourLinesWithoutGrowingTileAtLargeFont() = assertVeryLongAuthorCappedAtFourLines(fontScale = 2f)
+
+    @Test
+    fun veryLongPhotographerNameCapsAtFourLinesAtNormalFont() = assertVeryLongAuthorCappedAtFourLines(fontScale = 1f)
+
+    private fun assertVeryLongAuthorCappedAtFourLines(fontScale: Float) {
+        val veryLongAuthor =
+            "Association de cartographie libre du Grand Est (France) — Section Nord-Est et Alsace-Moselle"
+        val fourLineAuthor = "One\nTwo\nThree\nFour"
+        val shortAuthor = "Koreller"
+        val basePhoto =
+            StreetPhoto(
+                id = "00000000-0000-4000-8000-000000000101",
+                thumbnailUrl = "https://panoramax.openstreetmap.fr/derivates/01/01/thumb.jpg",
+                viewerUrl = "https://panoramax.openstreetmap.fr/#focus=pic&pic=101",
+                author = veryLongAuthor,
+                taken = "Apr 2024",
+                licence = "CC-BY-SA-4.0",
+                licenceUrl = "https://creativecommons.org/licenses/by-sa/4.0/",
+            )
+        val fourLinePhoto = basePhoto.copy(id = "00000000-0000-4000-8000-000000000102", author = fourLineAuthor)
+        val shortPhoto = basePhoto.copy(id = "00000000-0000-4000-8000-000000000103", author = shortAuthor)
+        val page =
+            PlacePageState(
+                place = PlaceRef("https://www.openstreetmap.org/node/1", "Kunsthaus", GeoPoint(47.3701, 8.5481), null, PlaceSource.Map),
+                loading = emptySet(),
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                nowMillis = 1_795_608_000_000,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                streetPhotos = listOf(basePhoto, fourLinePhoto, shortPhoto),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = fontScale),
+                LocalRemoteImage provides { _, _, modifier, _, _, _ -> Box(modifier) },
+            ) {
+                PubkyMapsTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        PlaceSections(page, context, actions)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        // TalkBack keeps the complete photographer name even when visually capped.
+        compose.onAllNodesWithText(veryLongAuthor).assertCountEquals(0)
+        val veryLongBounds =
+            compose
+                .onNodeWithContentDescription("Street-level photo by $veryLongAuthor taken Apr 2024")
+                .performScrollTo()
+                .getUnclippedBoundsInRoot()
+        val fourLineBounds =
+            compose
+                .onNodeWithContentDescription("Street-level photo by $fourLineAuthor taken Apr 2024")
+                .performScrollTo()
+                .getUnclippedBoundsInRoot()
+        val shortBounds =
+            compose
+                .onNodeWithContentDescription("Street-level photo by $shortAuthor taken Apr 2024")
+                .performScrollTo()
+                .getUnclippedBoundsInRoot()
+        val veryLongHeight = veryLongBounds.bottom - veryLongBounds.top
+        val fourLineHeight = fourLineBounds.bottom - fourLineBounds.top
+        val shortHeight = shortBounds.bottom - shortBounds.top
+        assertTrue("Four-line tile ($fourLineHeight) should be taller than single-line tile ($shortHeight)", fourLineHeight > shortHeight)
+        assertEquals(
+            "Very long author tile ($veryLongHeight) should be capped at 4 lines ($fourLineHeight) at fontScale=$fontScale",
+            fourLineHeight,
+            veryLongHeight,
+        )
+        val licenceBounds =
+            compose
+                .onNodeWithText("Photos: Panoramax, CC BY-SA 4.0")
+                .performScrollTo()
+                .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Licence line ($licenceBounds) should sit below capped tile ($veryLongBounds)",
+            licenceBounds.top >= veryLongBounds.bottom,
+        )
+    }
 }

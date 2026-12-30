@@ -36,9 +36,11 @@ class OfflineMapsScreenshotTest {
     private enum class Device(
         val widthDp: Int,
         val heightDp: Int,
+        val slug: String,
     ) {
-        Phone(412, 915),
-        Tablet(1280, 800),
+        Phone(412, 915, "phone"),
+        SmallPhone(320, 780, "split-phone"),
+        Tablet(1280, 800, "tablet"),
     }
 
     private fun capture(
@@ -51,7 +53,7 @@ class OfflineMapsScreenshotTest {
         val theme = if (dark) "dark" else "light"
         val variant = if (largeFont) "-large-font" else ""
         captureRoboImage(
-            filePath = "screenshots/$name$variant-${device.name.lowercase()}-$theme.png",
+            filePath = "screenshots/$name$variant-${device.slug}-$theme.png",
             roborazziComposeOptions =
                 RoborazziComposeOptions {
                     size(widthDp = device.widthDp, heightDp = device.heightDp)
@@ -172,4 +174,8 @@ class OfflineMapsScreenshotTest {
 
     @Test
     fun areaPickerLargeFontPhoneLight() = capture("area-picker", Device.Phone, dark = false, largeFont = true) { Picker(fits = true) }
+
+    @Test
+    fun areaPickerLargeFontSplitPhoneLight() =
+        capture("area-picker", Device.SmallPhone, dark = false, largeFont = true) { Picker(fits = true) }
 }

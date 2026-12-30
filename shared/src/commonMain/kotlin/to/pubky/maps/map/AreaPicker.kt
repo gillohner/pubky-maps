@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -224,9 +225,11 @@ private fun AreaPickerControls(
                         modifier = Modifier.padding(top = Space.xs),
                     )
                 }
-                Row(
+                FlowRow(
                     Modifier.fillMaxWidth().padding(top = Space.sm),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(Space.sm),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = picker.onCancel) { Text("Cancel") }
                     Button(onClick = picker.onDownload, enabled = picker.fits == true) { Text("Download") }

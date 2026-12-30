@@ -272,6 +272,13 @@ class WriteController(
     private var privateRoutesScanGen = 0L
     private var privateRoutesTried = false
     private var privateRoutesLoading = false
+
+    /**
+     * True while [cachedPrivateRoutes] holds every private route on the homeserver: the last scan
+     * succeeded, read each route and stayed under its limit. Only then may deleting the last cached
+     * route clear [hasStoredPrivateRoutes].
+     */
+    private var privateRoutesScanWhole = false
     private var privateRoutesSinceScan: Map<String, PrivateRouteRecord> = emptyMap()
     private var privateRouteDeletesSinceScan: Set<String> = emptySet()
     private var privateRoutesReconcileJob: Job? = null
@@ -771,9 +778,13 @@ class WriteController(
                 clearPrivateRoutesState()
                 ioOrNull { privateRouteCache?.clear() }
                 publish()
+                // A delete left the flag for a scan that failed or was just cancelled: the 1-item check decides.
+                if (privateRoutesFlagNeedsReconcile) reconcilePrivateRoutesFlag()
             } else if (viewer != null) {
                 cancelPrivateRoutesReconcile(clearPending = false)
-                loadCachedPrivateRoutes(viewer!!)
+                // Already on (App and the Application both report it at start): the cache and the last
+                // scan stand; reading the cache again would forget that the scan was whole.
+                if (!privateRoutesTried && !privateRoutesLoading) loadCachedPrivateRoutes(viewer!!)
                 publish()
                 if (canSend() && !privateRoutesTried) loadPrivateRoutes()
             }
@@ -2665,13 +2676,26 @@ class WriteController(
                 if (privateRoutesEnabled()) {
                     if (
                         cachedPrivateRoutes.isEmpty() &&
-                        !privateRoutesLoading &&
                         queue.none { it.seq != inFlight && it.op is WriteOp.SavePrivateRoute } &&
                         hasStoredPrivateRoutes
                     ) {
-                        hasStoredPrivateRoutes = false
-                        ioOrNull { store.setHasPrivateRoutes(false) }
-                        privateRoutesFlagNeedsReconcile = false
+                        if (!privateRoutesLoading && privateRoutesScanWhole) {
+                            hasStoredPrivateRoutes = false
+                            ioOrNull { store.setHasPrivateRoutes(false) }
+                            privateRoutesFlagNeedsReconcile = false
+                        } else {
+                            // No scan read every route since the cache was last read (one failed, met a
+                            // route it could not read or stopped at its limit), or one is running: a scan
+                            // says whether any is left; until then the flag stays. Should that scan fail or
+                            // be cancelled by Experimental going off, the 1-item check asks instead; a scan
+                            // that succeeds clears this.
+                            privateRoutesFlagNeedsReconcile = true
+                            if (!privateRoutesLoading) {
+                                // Offline now: the scan goes out when the account is back online.
+                                privateRoutesTried = false
+                                loadPrivateRoutes()
+                            }
+                        }
                     }
                 } else if (
                     hasStoredPrivateRoutes &&
@@ -2835,6 +2859,7 @@ class WriteController(
         val knownEditIds = if (useKnownEditIds) cachedPrivateRoutes.associate { it.id to it.editId } else emptyMap()
         privateRoutesTried = true
         privateRoutesLoading = true
+        privateRoutesScanWhole = false
         privateRoutesSinceScan = emptyMap()
         privateRouteDeletesSinceScan = emptySet()
         privateRoutesJob =
@@ -2894,6 +2919,7 @@ class WriteController(
             val nowHasPrivate =
                 merged.isNotEmpty() || scan.unreadable > 0 || queue.any { it.op is WriteOp.SavePrivateRoute }
             privateRoutesFlagNeedsReconcile = false
+            privateRoutesScanWhole = scan.unreadable == 0 && scan.routes.size + scan.unchangedIds.size < MAX_SAVED_ROUTES
             if (hasStoredPrivateRoutes != nowHasPrivate) {
                 hasStoredPrivateRoutes = nowHasPrivate
                 ioOrNull { store.setHasPrivateRoutes(nowHasPrivate) }
@@ -3269,6 +3295,7 @@ class WriteController(
         privateRoutesJob = null
         privateRoutesLoading = false
         privateRoutesTried = false
+        privateRoutesScanWhole = false
         privateRoutesSinceScan = emptyMap()
         privateRouteDeletesSinceScan = emptySet()
         cachedPrivateRoutes = emptyList()
@@ -3283,6 +3310,7 @@ class WriteController(
     }
 
     private suspend fun loadCachedPrivateRoutes(owner: String) {
+        privateRoutesScanWhole = false
         cachedPrivateRoutes = ioOrNull { privateRouteCache?.read() }.orEmpty().filter { privateRouteOwner(it.uri) == owner }
         if (cachedPrivateRoutes.isNotEmpty() && !hasStoredPrivateRoutes) {
             hasStoredPrivateRoutes = true

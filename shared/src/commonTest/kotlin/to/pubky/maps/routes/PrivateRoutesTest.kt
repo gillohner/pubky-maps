@@ -2,6 +2,7 @@ package to.pubky.maps.routes
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
@@ -4169,6 +4170,342 @@ class PrivateRoutesTest {
         }
     }
 
+    /** A controller whose first `/priv` scan fails, with [onHomeserver] stored and only [cached] in the phone's cache. */
+    private class FailedScanSetup(
+        me: String,
+        scope: CoroutineScope,
+        io: CoroutineDispatcher,
+        onHomeserver: List<String>,
+        cached: List<String>,
+    ) {
+        var failScans = 1
+        var unreadableScans = 0
+        var typedPostsOn = true
+
+        /** When set, the next scan waits for it, so a test can act while that scan runs. */
+        var scanGate: CompletableDeferred<Unit>? = null
+        var onDelete: () -> Unit = {}
+        val account =
+            MutableStateFlow<AccountState>(
+                AccountState.SignedIn(
+                    AccountUser(me, "Alice", null),
+                    CachedAccount(me, "Alice", null, emptyList(), emptyList()),
+                    Connection.Online,
+                    typedPostsGranted = true,
+                    privateRoutesGranted = true,
+                ),
+            )
+        val fakeWrites: FakePrivateRouteWrites =
+            object : FakePrivateRouteWrites(me) {
+                override suspend fun privateRoutes(
+                    limit: Int,
+                    knownEditIds: Map<String, String>,
+                ): PrivateRouteScanResult {
+                    scanGate?.let {
+                        scanGate = null
+                        it.await()
+                    }
+                    if (failScans > 0) {
+                        failScans--
+                        listCalls++
+                        throw CoreFailure.Network("offline")
+                    }
+                    val scan = super.privateRoutes(limit, knownEditIds)
+                    if (unreadableScans > 0) {
+                        unreadableScans--
+                        return scan.copy(unreadable = 1)
+                    }
+                    return scan
+                }
+
+                override suspend fun deletePrivateRoute(uri: String) {
+                    super.deletePrivateRoute(uri)
+                    onDelete()
+                }
+            }
+        val uris: Map<String, String> =
+            onHomeserver.associateWith { name ->
+                val built =
+                    fakeWrites.buildPrivateRoute(
+                        me,
+                        PrivateRouteDraft(
+                            name = name,
+                            activity = PrivateRouteActivity.Hiking,
+                            waypoints = listOf(PrivateRouteWaypoint("geo:-33.86,151.21"), PrivateRouteWaypoint("geo:-33.87,151.22")),
+                            line = Polyline5.encode(listOf(GeoPoint(-33.86, 151.21), GeoPoint(-33.87, 151.22))),
+                        ),
+                    )
+                fakeWrites.storeNow(built.path, built.json)
+                built.uri
+            }
+        val writeStore = MemoryWriteStore().also { it.setHasPrivateRoutes(true) }
+        val cache =
+            FilePrivateRouteCache(FakeFileSystem()) { "/cache/private-routes.json".toPath() }.also { cache ->
+                cached.forEach { cache.put(fakeWrites.stored.getValue(uris.getValue(it))) }
+            }
+        val writes =
+            WriteController(
+                writes = { fakeWrites },
+                store = writeStore,
+                phone = MemoryPhoneStore(),
+                files = MemoryOutboxFiles(),
+                account = account,
+                updateAccount = {},
+                refreshAccount = {},
+                settings = { AppSettings(typedPosts = typedPostsOn) },
+                scope = scope,
+                io = io,
+                now = { 1_795_608_000_000L },
+                webPages = NoWebPages,
+                privateRouteCache = cache,
+                privateRoutesEnabled = { typedPostsOn },
+            )
+
+        fun names() = writes.privateRoutes.value.map { it.record.draft.name }
+    }
+
+    @Test
+    fun deletingTheLastCachedRouteAfterAFailedScanKeepsTheStoredFlagAndScansAgain() =
+        runTest {
+            // Two routes on the homeserver; the phone's cache knows only the older one (the newer one was
+            // saved from another phone), and the account's flag says routes are stored.
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge", "Harbour"), listOf("Ridge"))
+            val writes = setup.writes
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls, "the first scan failed")
+            assertEquals(listOf("Ridge"), setup.names())
+
+            writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertFalse(setup.uris.getValue("Ridge") in setup.fakeWrites.stored)
+            assertEquals(2, setup.fakeWrites.listCalls, "the phone did not know every route: it scans again")
+            assertEquals(listOf("Harbour"), setup.names(), "the new scan lists the route left")
+            assertTrue(setup.writeStore.hasPrivateRoutes(), "the newer route is still stored: the flag stays")
+            setup.typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertTrue(writes.privateRoutesHidden.value, "the note about hidden routes stays")
+
+            setup.typedPostsOn = true
+            writes.setTypedPostsEnabled(true)
+            runCurrent()
+            assertEquals(listOf("Harbour"), setup.names())
+            val calls = setup.fakeWrites.listCalls
+            writes.deletePrivateRoute(setup.uris.getValue("Harbour"), "Harbour")
+            runCurrent()
+            assertEquals(calls, setup.fakeWrites.listCalls, "after a whole scan the last delete needs no other")
+            assertFalse(setup.writeStore.hasPrivateRoutes(), "the scan read every route: deleting the last one clears the flag")
+        }
+
+    @Test
+    fun deletingTheLastCachedRouteAfterAFailedScanFailingAgainKeepsTheStoredFlag() =
+        runTest {
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge", "Harbour"), listOf("Ridge"))
+            setup.failScans = 2
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertEquals(2, setup.fakeWrites.listCalls)
+            assertTrue(setup.names().isEmpty())
+            assertTrue(setup.writeStore.hasPrivateRoutes(), "no scan read every route: the flag stays")
+        }
+
+    @Test
+    fun deletingTheOnlyRouteAfterAFailedScanClearsTheStoredFlagOnceAScanFindsNone() =
+        runTest {
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertTrue(setup.fakeWrites.stored.isEmpty())
+            assertEquals(2, setup.fakeWrites.listCalls, "the delete scans again")
+            assertFalse(setup.writeStore.hasPrivateRoutes(), "the new scan found no route: the flag clears")
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertFalse(setup.writes.privateRoutesHidden.value)
+        }
+
+    @Test
+    fun aFailedFollowUpScanLeavesTheOneItemCheckForWhenExperimentalIsOff() =
+        runTest {
+            // The only route on the homeserver is the one cached; the first scan and the scan after
+            // the delete both fail, so the phone cannot tell whether any route is left.
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 2
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertEquals(2, setup.fakeWrites.listCalls)
+            assertTrue(setup.writeStore.hasPrivateRoutes(), "no scan read every route: the flag stays")
+
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "Experimental off: the 1-item check asks the homeserver")
+            assertEquals(1, setup.fakeWrites.lastLimit)
+            assertFalse(setup.writeStore.hasPrivateRoutes(), "the check found no route: the flag clears")
+            assertFalse(setup.writes.privateRoutesHidden.value, "the note about hidden routes goes")
+        }
+
+    @Test
+    fun aFollowUpScanCancelledByExperimentalOffLeavesTheOneItemCheck() =
+        runTest {
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            runCurrent()
+            val gate = CompletableDeferred<Unit>()
+            setup.scanGate = gate
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertTrue(setup.writeStore.hasPrivateRoutes(), "the follow-up scan is still running")
+
+            // Experimental goes off while that scan runs: it is cancelled and cannot decide.
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(2, setup.fakeWrites.listCalls, "the 1-item check ran instead of the cancelled scan")
+            assertEquals(1, setup.fakeWrites.lastLimit)
+            assertFalse(setup.writeStore.hasPrivateRoutes())
+            assertFalse(setup.writes.privateRoutesHidden.value)
+        }
+
+    @Test
+    fun deletingTheLastCachedRouteDuringARefreshThatExperimentalOffCancelsLeavesTheOneItemCheck() =
+        runTest {
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 0
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls, "a whole scan")
+            // A refresh is still running when the delete of the last cached route is confirmed: that scan decides.
+            setup.scanGate = CompletableDeferred()
+            setup.writes.refreshPrivateRoutes()
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertTrue(setup.fakeWrites.stored.isEmpty())
+            assertTrue(setup.writeStore.hasPrivateRoutes(), "the running scan decides, not the delete")
+
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(2, setup.fakeWrites.listCalls, "the refresh was cancelled: the 1-item check ran")
+            assertEquals(1, setup.fakeWrites.lastLimit)
+            assertFalse(setup.writeStore.hasPrivateRoutes())
+            assertFalse(setup.writes.privateRoutesHidden.value)
+        }
+
+    @Test
+    fun deletingTheLastCachedRouteAsTheConnectionDropsScansOnReturn() =
+        runTest {
+            // The last scan was not whole (it met a route it could not read), then that route went away
+            // and the phone's cache holds Ridge only.
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 0
+            setup.unreadableScans = 1
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls)
+            assertEquals(listOf("Ridge"), setup.names())
+
+            // The delete is confirmed just as the connection drops: no scan can go out then.
+            setup.onDelete = {
+                setup.account.value = (setup.account.value as AccountState.SignedIn).copy(connection = Connection.Offline)
+            }
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertTrue(setup.fakeWrites.stored.isEmpty())
+            assertEquals(1, setup.fakeWrites.listCalls, "offline: nothing was asked")
+            assertTrue(setup.writeStore.hasPrivateRoutes())
+
+            setup.account.value = (setup.account.value as AccountState.SignedIn).copy(connection = Connection.Online)
+            runCurrent()
+            assertEquals(2, setup.fakeWrites.listCalls, "back online: the scan the delete needed goes out")
+            assertFalse(setup.writeStore.hasPrivateRoutes(), "that scan found no route: the flag clears")
+        }
+
+    @Test
+    fun turningExperimentalOnAgainKeepsAWholeScan() =
+        runTest {
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 0
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls, "a whole scan")
+            // App and Application both report Experimental on at start.
+            setup.writes.setTypedPostsEnabled(true)
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls, "the whole scan still counts: no new scan")
+            assertFalse(setup.writeStore.hasPrivateRoutes())
+        }
+
+    @Test
+    fun deletingTheLastReadableRouteKeepsTheStoredFlagWhileAnUnreadableOneRemains() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val user = AccountUser(me, "Alice", null)
+            val cachedUser = CachedAccount(me, "Alice", null, emptyList(), emptyList())
+            val accountState =
+                MutableStateFlow<AccountState>(
+                    AccountState.SignedIn(user, cachedUser, Connection.Online, typedPostsGranted = true, privateRoutesGranted = true),
+                )
+            val fakeWrites =
+                object : FakePrivateRouteWrites(me) {
+                    override suspend fun privateRoutes(
+                        limit: Int,
+                        knownEditIds: Map<String, String>,
+                    ): PrivateRouteScanResult = super.privateRoutes(limit, knownEditIds).copy(unreadable = 1)
+                }
+            val draft =
+                PrivateRouteDraft(
+                    name = "Canal",
+                    activity = PrivateRouteActivity.Bicycle,
+                    waypoints = listOf(PrivateRouteWaypoint("geo:52.52,13.40"), PrivateRouteWaypoint("geo:52.53,13.41")),
+                    line = Polyline5.encode(listOf(GeoPoint(52.52, 13.40), GeoPoint(52.53, 13.41))),
+                )
+            val built = fakeWrites.buildPrivateRoute(me, draft)
+            fakeWrites.putPrivateRoute(built.path, built.json)
+            val writeStore = MemoryWriteStore()
+            var typedPostsOn = true
+            val writes =
+                WriteController(
+                    writes = { fakeWrites },
+                    store = writeStore,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = accountState,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = typedPostsOn) },
+                    scope = backgroundScope,
+                    io = dispatcher,
+                    now = { 1_795_608_000_000L },
+                    webPages = NoWebPages,
+                    privateRouteCache = FilePrivateRouteCache(FakeFileSystem()) { "/cache/private-routes.json".toPath() },
+                    privateRoutesEnabled = { typedPostsOn },
+                )
+            runCurrent()
+            assertEquals(listOf("Canal"), writes.privateRoutes.value.map { it.record.draft.name })
+            assertTrue(writeStore.hasPrivateRoutes())
+
+            writes.deletePrivateRoute(built.uri, "Canal")
+            runCurrent()
+            assertTrue(fakeWrites.stored.isEmpty())
+            assertTrue(writes.privateRoutes.value.isEmpty())
+            assertTrue(writeStore.hasPrivateRoutes(), "a route this version cannot read is still stored: the flag stays")
+            typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertTrue(writes.privateRoutesHidden.value, "the note about hidden routes stays")
+        }
+
     private open class FakePrivateRouteWrites(
         private val author: String,
     ) : PubkyWrites {
@@ -4202,6 +4539,14 @@ class PrivateRoutesTest {
                 failNextPut = false
                 throw CoreFailure.Network("offline")
             }
+            storeNow(path, json)
+        }
+
+        /** Stores the route at once, as a finished [putPrivateRoute] does. */
+        fun storeNow(
+            path: String,
+            json: String,
+        ) {
             val id = path.trimEnd('/').split('/').let { it[it.lastIndex - 1] }
             val editId = path.substringAfterLast('/').removeSuffix(".json")
             val uri = "pubky://$author/priv/maps/v1/posts/$id"
