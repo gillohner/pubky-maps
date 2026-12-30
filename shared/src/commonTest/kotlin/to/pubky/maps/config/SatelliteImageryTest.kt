@@ -778,6 +778,21 @@ class SatelliteImageryTest {
         assertTrue(seeded.includeRegional)
         assertEquals(1, seeded.boxes.size)
 
+        // Bounds with a NaN edge are no view: the first window is the one around the centre, as before
+        // bounds are known, and a later one keeps its boxes.
+        val nanBounds = SatelliteViewBounds(Double.NaN, 47.04, 8.32, 47.06)
+        val seededFromNan =
+            nextSatelliteLayerWindow(current = null, moving = false, zoom = 14.0, bounds = nanBounds, center = lucerne)
+        assertEquals(listOf(fallbackSatelliteViewBox(lucerne)), seededFromNan.boxes)
+        assertEquals(
+            listOf(ServerDefaults.SENTINEL2_URL, ServerDefaults.SWISSTOPO_URL),
+            satelliteLayersToDraw(defaultList, sentinel2, seededFromNan.boxes, includeRegional = true).map { it.url },
+        )
+        assertEquals(
+            seeded,
+            nextSatelliteLayerWindow(current = seeded, moving = false, zoom = 14.0, bounds = nanBounds, center = lucerne),
+        )
+
         // Panning within the buffered box keeps the exact same window (no layer churn).
         val pannedInside =
             nextSatelliteLayerWindow(
