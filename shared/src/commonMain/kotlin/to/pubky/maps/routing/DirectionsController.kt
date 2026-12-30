@@ -790,7 +790,13 @@ class DirectionsController(
             }
         val target = current.stops.toMutableList().apply { add(insertIndex, stop) }
         val nextReached = if (!insertAfterEarlierStops) current.reachedStops else minOf(current.reachedStops, insertIndex)
-        updateStops(current, target, nextReached, throughPointsOnStopInserted(current.throughPoints, insertIndex))
+        updateStops(
+            current = current,
+            stops = target,
+            reachedStops = nextReached,
+            throughPoints = throughPointsOnStopInserted(current.throughPoints, insertIndex),
+            passedThrough = current.passedThrough,
+        )
     }
 
     /** Replaces the stop at [index] with [stop] and asks again if an origin is known. */
@@ -800,7 +806,12 @@ class DirectionsController(
     ) {
         val current = state.value ?: return
         if (current.guiding || current.mode == TravelMode.Transit || index !in current.stops.indices) return
-        updateStops(current, current.stops.toMutableList().apply { set(index, stop) }, minOf(current.reachedStops, index))
+        updateStops(
+            current = current,
+            stops = current.stops.toMutableList().apply { set(index, stop) },
+            reachedStops = minOf(current.reachedStops, index),
+            passedThrough = current.passedThrough,
+        )
     }
 
     /** Removes the stop at [index] and asks again if an origin is known. */
@@ -809,7 +820,13 @@ class DirectionsController(
         if (current.guiding || current.mode == TravelMode.Transit || index !in current.stops.indices) return
         val nextReached = if (index < current.reachedStops) (current.reachedStops - 1).coerceAtLeast(0) else current.reachedStops
         val next = current.stops.toMutableList().apply { removeAt(index) }
-        updateStops(current, next, nextReached, throughPointsOnStopRemoved(current.throughPoints, index))
+        updateStops(
+            current = current,
+            stops = next,
+            reachedStops = nextReached,
+            throughPoints = throughPointsOnStopRemoved(current.throughPoints, index),
+            passedThrough = current.passedThrough,
+        )
     }
 
     /**
@@ -827,7 +844,13 @@ class DirectionsController(
         val at = index.coerceIn(0, current.stops.size)
         val next = current.stops.toMutableList().apply { add(at, stop) }
         val through = throughPoints ?: throughPointsOnStopInserted(current.throughPoints, at)
-        updateStops(current, next, minOf(current.reachedStops, at), through)
+        updateStops(
+            current = current,
+            stops = next,
+            reachedStops = minOf(current.reachedStops, at),
+            throughPoints = through,
+            passedThrough = if (throughPoints == null) current.passedThrough else 0,
+        )
     }
 
     /** Moves the stop at [fromIndex] to [toIndex] and asks again if an origin is known. */
@@ -1074,9 +1097,11 @@ class DirectionsController(
         stops: List<RouteStop>,
         reachedStops: Int,
         throughPoints: List<RouteThroughPoint> = current.throughPoints,
+        passedThrough: Int = 0,
     ) {
         val cleanThrough = throughPoints.map { it.copy(legIndex = it.legIndex.coerceIn(0, stops.size)) }
-        val changed = current.copy(stops = stops, reachedStops = reachedStops, throughPoints = cleanThrough, passedThrough = 0)
+        val cleanPassed = passedThrough.coerceIn(0, cleanThrough.size)
+        val changed = current.copy(stops = stops, reachedStops = reachedStops, throughPoints = cleanThrough, passedThrough = cleanPassed)
         if (changed.origin != null) ask(changed) else set(changed)
     }
 
@@ -1285,7 +1310,6 @@ class DirectionsController(
                 transitProgress = null,
                 arrivedAt = null,
                 placeName = resolvedName,
-                passedThrough = 0,
             )
         state.value = started
         if (position != null) guide(position, accuracyMeters, measuredAt)
@@ -3202,6 +3226,7 @@ class DirectionsController(
     ): List<RouteThroughPoint> =
         directions.throughPoints
             .drop(directions.passedThrough)
+            .filter { it.legIndex >= directions.reachedStops }
             .map { tp -> tp.copy(legIndex = (tp.legIndex - directions.reachedStops).coerceIn(0, remainingStopsCount)) }
 
     private fun buildRouteWaypoints(
