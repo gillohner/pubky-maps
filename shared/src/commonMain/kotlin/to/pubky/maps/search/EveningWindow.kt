@@ -4,7 +4,9 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.routing.Route
+import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.cumulativeMeters
 import kotlin.time.Instant
 
@@ -158,6 +160,33 @@ internal fun eveningWindow(
         l0 = l1
     }
     return null
+}
+
+/**
+ * Where on [route] a planned trip starting now reaches [hour]:00, or null when the route ends
+ * before then or [hour]:00 lies within [EVENING_WINDOW_HALF_METERS] of the start.
+ */
+internal fun plannedEveningWindow(
+    route: Route?,
+    clock: PlaceClock,
+    hour: Int = OVERNIGHT_EVENING_HOUR,
+): EveningWindow? = route?.let { eveningWindow(it, 0.0, it.seconds, clock.now, clock::zoneAt, hour) }
+
+/**
+ * Resolves the [hour]:00 window for [route]: from [progress] while [guiding], or from the route
+ * start (`0.0`, full `route.seconds`) while planning before Start.
+ */
+internal fun eveningWindowFor(
+    route: Route?,
+    progress: RouteProgress?,
+    guiding: Boolean,
+    clock: PlaceClock,
+    hour: Int = OVERNIGHT_EVENING_HOUR,
+): EveningWindow? {
+    if (route == null) return null
+    if (!guiding) return plannedEveningWindow(route, clock, hour)
+    if (progress == null || progress.arrived) return null
+    return eveningWindow(route, progress.along, progress.secondsLeft, clock.now, clock::zoneAt, hour)
 }
 
 /** The points of [route] from [window]'s start to its end, the line its corridor is searched around. */

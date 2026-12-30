@@ -21,7 +21,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -36,6 +36,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -898,100 +902,105 @@ class RouteStopsTest {
                     mode: to.pubky.maps.links.TravelMode,
                 ): String? = null
             }
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         var dir: DirectionsController? = null
         var linked: LinkedPlaces? = null
         var tappedPlace: PlaceRef? = hostPlace
         var selectFromCollection: ((CollectionMapPlace) -> Unit)? = null
         var collectionShown by mutableStateOf(true)
 
-        restoration.setContent {
-            val scope = rememberCoroutineScope()
-            val controller =
-                dir ?: DirectionsController(
-                    Routing { _, _ ->
-                        RouteAnswer.Found(
-                            Route(listOf(GeoPoint(47.3740, 8.5440), GeoPoint(47.3748, 8.5435)), 60.0, 200.0),
-                            "s",
-                        )
+        try {
+            restoration.setContent {
+                val scope = appScope
+                val controller =
+                    dir ?: DirectionsController(
+                        Routing { _, _ ->
+                            RouteAnswer.Found(
+                                Route(listOf(GeoPoint(47.3740, 8.5440), GeoPoint(47.3748, 8.5435)), 60.0, 200.0),
+                                "s",
+                            )
+                        },
+                        scope,
+                    ).also { dir = it }
+                val linkedPlaces = linked ?: LinkedPlaces(links, scope).also { linked = it }
+                val linkedState = linkedPlaces.state.collectAsState().value
+                val linkedGenState = rememberSaveable { mutableStateOf<Int?>(null) }
+                val linkOpening = isLinkedPlaceOpening(linkedState, hasDirections = true)
+                HandleLinkedPlaceEffect(
+                    linkedPlace = linkedState,
+                    linkOpening = linkOpening,
+                    fromCollection =
+                        linkedGenState.value != null &&
+                            linkedState.generation == linkedGenState.value &&
+                            linkedState.route == null,
+                    directions = controller,
+                    onClearTapped = { tappedPlace = null },
+                )
+                rememberCollectionMapSlot(
+                    config =
+                        if (collectionShown) {
+                            CollectionMapConfig(
+                                shownUri = collection.list.uri,
+                                requestId = 1L,
+                                onClose = { collectionShown = false },
+                            )
+                        } else {
+                            null
+                        },
+                    own = OwnData(lists = listOf(collection.list), listsKnown = true),
+                    shown = if (collectionShown) collection else null,
+                    findOverturePlace = { uri -> if (uri == ovUri) ovRef else null },
+                    searchOpen = false,
+                    linkedPlaceOpening = linkOpening || (linkedState.place != null && !linkedState.place!!.viewOnly),
+                    linkedPlaceGeneration = linkedState.generation,
+                    latestLinkedPlaceGeneration = { linkedPlaces.state.value.generation },
+                    trackOpenedAt = null,
+                    mapTaken = false,
+                    hasPlacePage = true,
+                    onPrepareFit = {},
+                    openTapped = {
+                        linkedPlaces.close()
+                        tappedPlace = it
                     },
-                    scope,
-                ).also { dir = it }
-            val linkedPlaces = linked ?: LinkedPlaces(links, scope).also { linked = it }
-            val linkedState = linkedPlaces.state.collectAsState().value
-            val linkedGenState = rememberSaveable { mutableStateOf<Int?>(null) }
-            val linkOpening = isLinkedPlaceOpening(linkedState, hasDirections = true)
-            HandleLinkedPlaceEffect(
-                linkedPlace = linkedState,
-                linkOpening = linkOpening,
-                fromCollection =
-                    linkedGenState.value != null &&
-                        linkedState.generation == linkedGenState.value &&
-                        linkedState.route == null,
-                directions = controller,
-                onClearTapped = { tappedPlace = null },
+                    openLinkedPlace = { uri -> linkedPlaces.open(uri, listOf("https://pinakes.example")) },
+                    onPinSelect = { selectFromCollection = it },
+                    awaitViewportSize = { DpSize(412.dp, 915.dp) },
+                    fitCollection = { _, _ -> },
+                    showLinkedPlace = { ref -> linkedPlaces.show(ref) },
+                    linkedGenerationState = linkedGenState,
+                )
+            }
+            compose.waitForIdle()
+            val controller = dir!!
+            controller.start(hostUri, hostPoint, hostPoint, placeOsm = null)
+            compose.waitForIdle()
+            assertNotNull(controller.directions.value)
+
+            // Tap a coordinate-less item in the collection while route planning is open.
+            selectFromCollection!!(collection.places[1])
+            compose.waitUntil(3_000) { linked!!.state.value.place == ovRef }
+            compose.waitForIdle()
+
+            assertNull("linked place from collection replaces tapped host place", tappedPlace)
+            assertTrue(collectionShown)
+            assertNotNull(
+                "opening a coordinate-less collection place while planning must keep directions open for Add stop",
+                controller.directions.value,
             )
-            rememberCollectionMapSlot(
-                config =
-                    if (collectionShown) {
-                        CollectionMapConfig(
-                            shownUri = collection.list.uri,
-                            requestId = 1L,
-                            onClose = { collectionShown = false },
-                        )
-                    } else {
-                        null
-                    },
-                own = OwnData(lists = listOf(collection.list), listsKnown = true),
-                shown = if (collectionShown) collection else null,
-                findOverturePlace = { uri -> if (uri == ovUri) ovRef else null },
-                searchOpen = false,
-                linkedPlaceOpening = linkOpening || (linkedState.place != null && !linkedState.place!!.viewOnly),
-                linkedPlaceGeneration = linkedState.generation,
-                latestLinkedPlaceGeneration = { linkedPlaces.state.value.generation },
-                trackOpenedAt = null,
-                mapTaken = false,
-                hasPlacePage = true,
-                onPrepareFit = {},
-                openTapped = {
-                    linkedPlaces.close()
-                    tappedPlace = it
-                },
-                openLinkedPlace = { uri -> linkedPlaces.open(uri, listOf("https://pinakes.example")) },
-                onPinSelect = { selectFromCollection = it },
-                awaitViewportSize = { DpSize(412.dp, 915.dp) },
-                fitCollection = { _, _ -> },
-                showLinkedPlace = { ref -> linkedPlaces.show(ref) },
-                linkedGenerationState = linkedGenState,
-            )
+
+            // Activity recreation while viewing the collection place must also keep directions open.
+            restoration.emulateSavedInstanceStateRestore()
+            compose.waitForIdle()
+            assertNotNull(controller.directions.value)
+
+            // Opening an external map link closes planning directions and the collection.
+            linked!!.open(externalUri, listOf("https://pinakes.example"))
+            compose.waitForIdle()
+            assertNull(controller.directions.value)
+            assertFalse(collectionShown)
+        } finally {
+            appScope.cancel()
         }
-        compose.waitForIdle()
-        val controller = dir!!
-        controller.start(hostUri, hostPoint, hostPoint, placeOsm = null)
-        compose.waitForIdle()
-        assertNotNull(controller.directions.value)
-
-        // Tap a coordinate-less item in the collection while route planning is open.
-        selectFromCollection!!(collection.places[1])
-        compose.waitUntil(3_000) { linked!!.state.value.place == ovRef }
-        compose.waitForIdle()
-
-        assertNull("linked place from collection replaces tapped host place", tappedPlace)
-        assertTrue(collectionShown)
-        assertNotNull(
-            "opening a coordinate-less collection place while planning must keep directions open for Add stop",
-            controller.directions.value,
-        )
-
-        // Activity recreation while viewing the collection place must also keep directions open.
-        restoration.emulateSavedInstanceStateRestore()
-        compose.waitForIdle()
-        assertNotNull(controller.directions.value)
-
-        // Opening an external map link closes planning directions and the collection.
-        linked!!.open(externalUri, listOf("https://pinakes.example"))
-        compose.waitForIdle()
-        assertNull(controller.directions.value)
-        assertFalse(collectionShown)
     }
 
     @Test

@@ -107,11 +107,21 @@ object GpxWriter {
         // In the order GPX 1.1 sets: name, desc, author, copyright.
         name?.let { append("    <name>").append(escaped(it)).append("</name>\n") }
         description?.takeIf { it.isNotBlank() }?.let { append("    <desc>").append(escaped(it)).append("</desc>\n") }
-        if (copyright != null) {
+        val cleanAuthor =
+            copyright
+                ?.let { Gpx.validCopyrightAuthor(it.author) }
+                ?.let(::escaped)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        if (cleanAuthor != null) {
             // In the order GPX 1.1 sets: year, license.
-            append("    <copyright author=\"").append(escaped(copyright.author)).append("\">\n")
-            copyright.year?.let { append("      <year>").append(escaped(it)).append("</year>\n") }
-            copyright.license?.let { append("      <license>").append(escaped(it)).append("</license>\n") }
+            append("    <copyright author=\"").append(cleanAuthor).append("\">\n")
+            Gpx.validCopyrightYear(copyright.year)?.let {
+                append("      <year>").append(escaped(it)).append("</year>\n")
+            }
+            Gpx.validCopyrightLicense(copyright.license)?.let {
+                append("      <license>").append(escaped(it)).append("</license>\n")
+            }
             append("    </copyright>\n")
         }
         append("  </metadata>\n")

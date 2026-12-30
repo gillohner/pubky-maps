@@ -425,9 +425,16 @@ A write shows at once and goes into an outbox on the phone, sent in order.
   homeserver cannot be reached. Through a short guard job, it also runs again when the app's process
   dies during a run.
 - A write the homeserver refuses is taken back with a message.
-- When the phone cannot read the stored outbox at sign-in, none of it shows or goes out until the
-  app starts again, a write of the account signed in before never goes out under the pubky
-  signed in now, and signing in again is held back so an unread outbox is not deleted.
+- When the phone cannot read the account's data on it at sign-in (the outbox, collections, posts,
+  names), a message says so ("Pubky Maps could not read your changes on this phone ... It tries
+  again soon; until then nothing is sent"). The app reads it again after 15 s, then 30 s, 1, 2 and
+  every 5 minutes, and at once when it comes back to the front, the phone is online again or the
+  homeserver can be reached again; within 5 s of a failed read it waits for the next retry instead,
+  so the start and the app coming to the front, or the phone coming online and the homeserver
+  answering, read it once. Until it is read, no Pubky write is sent, not even one made
+  meanwhile, so older writes still go out first; a write of the account signed in before never goes
+  out under the pubky signed in now, and signing in again is held back so an unread outbox is not
+  deleted.
 
 The same job sends waiting [map notes](map-notes.md#waiting-notes).
 

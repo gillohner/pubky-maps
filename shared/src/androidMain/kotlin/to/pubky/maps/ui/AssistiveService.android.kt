@@ -3,6 +3,7 @@ package to.pubky.maps.ui
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.os.Build
 import android.view.accessibility.AccessibilityManager
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -30,11 +31,9 @@ actual fun rememberAssistiveService(): Boolean {
         val state = AccessibilityManager.AccessibilityStateChangeListener { on = manager.assistiveServiceOn() }
         manager.addTouchExplorationStateChangeListener(touch)
         manager.addAccessibilityStateChangeListener(state)
-        val services =
+        val unregisterServices =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                AccessibilityManager
-                    .AccessibilityServicesStateChangeListener { on = it.assistiveServiceOn() }
-                    .also(manager::addAccessibilityServicesStateChangeListener)
+                Api33AccessibilityServices.register(manager) { on = it.assistiveServiceOn() }
             } else {
                 null
             }
@@ -42,13 +41,23 @@ actual fun rememberAssistiveService(): Boolean {
         onDispose {
             manager.removeTouchExplorationStateChangeListener(touch)
             manager.removeAccessibilityStateChangeListener(state)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && services != null) {
-                manager.removeAccessibilityServicesStateChangeListener(services)
-            }
+            unregisterServices?.invoke()
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { on = manager.assistiveServiceOn() }
     return on
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object Api33AccessibilityServices {
+    fun register(
+        manager: AccessibilityManager,
+        onChange: (AccessibilityManager) -> Unit,
+    ): () -> Unit {
+        val listener = AccessibilityManager.AccessibilityServicesStateChangeListener { onChange(it) }
+        manager.addAccessibilityServicesStateChangeListener(listener)
+        return { manager.removeAccessibilityServicesStateChangeListener(listener) }
+    }
 }
 
 /** Whether touch exploration is on or an enabled service can perform gestures for the user. */

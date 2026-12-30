@@ -1,24 +1,46 @@
 package to.pubky.maps.android
 
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -26,12 +48,14 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
@@ -57,6 +81,7 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.GuidedPlaceCard
 import to.pubky.maps.routing.GuidedPlaceCardUi
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteAnswer
@@ -510,26 +535,44 @@ class GuidanceViewsTest {
 
     @Test
     fun guidanceStopsBarSkipStopRemoveAndTappedPlaceCardWork() {
+        var cardOpen by mutableStateOf(true)
         val base =
             GuidanceFixtures.ui(
                 tapped = tapped,
                 onSkipNextStop = { tapped += "skip" },
                 onRemoveStop = { idx -> tapped += "remove:$idx" },
-                guidedPlace =
-                    GuidedPlaceCardUi(
-                        name = "Migros Central",
-                        detail = "Supermarket · 180 m",
-                        canAddStop = true,
-                        onAddStop = { tapped += "add-tapped" },
-                        onClose = { tapped += "close-tapped" },
-                    ),
             )
-        guiding(
-            base.copy(
-                directions = base.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2), reachedStops = 1),
-            ),
-        )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                PlaceholderMap(
+                    guidance =
+                        base.copy(
+                            directions = base.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2), reachedStops = 1),
+                            guidedPlace =
+                                if (cardOpen) {
+                                    GuidedPlaceCardUi(
+                                        name = "Migros Central",
+                                        detail = "Supermarket · 180 m",
+                                        canAddStop = true,
+                                        onAddStop = {
+                                            tapped += "add-tapped"
+                                            cardOpen = false
+                                        },
+                                        onClose = {
+                                            tapped += "close-tapped"
+                                            cardOpen = false
+                                        },
+                                    )
+                                } else {
+                                    null
+                                },
+                        ),
+                )
+            }
+        }
         compose.onNodeWithText("Migros Central").assertIsDisplayed()
+        // Stop rows stay hidden while the tapped-place card is open so card + bar never cover the turn banner.
+        compose.onNodeWithText("Next: Conditorei Schober").assertDoesNotExist()
         compose.onNodeWithText("Add stop").assertIsDisplayed().performClick()
         // First stop was already passed (reachedStops = 1), so the remaining stop stays badge #2 and Next says Conditorei Schober.
         compose.onNodeWithText("Next: Conditorei Schober").assertIsDisplayed()
@@ -1311,5 +1354,590 @@ class GuidanceWithoutAnimationsTest {
         compose.onNodeWithText("End").assertDoesNotExist()
         compose.onNodeWithText("Turn right onto Seilergraben.").assertDoesNotExist()
         compose.onNodeWithContentDescription("Show my location").assertIsDisplayed()
+    }
+}
+
+/**
+ * At Android's largest font size (200 %), the tapped-place card and guidance stop rows show long
+ * stop and place names whole instead of cutting them on one line.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+class GuidanceCardsLargeFontTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun assertShownWhole(vararg texts: String) {
+        texts.forEach { text ->
+            val nodes = compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes()
+            assertTrue("'$text' is not displayed", nodes.isNotEmpty())
+            nodes.forEach { node ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+                val layout = layouts.single()
+                assertFalse(
+                    "'$text' is cut off",
+                    layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun tappedPlaceCardShowsWholeTitleAndDetailWithCloseAtTopAndAddStopBelowAtLargeFont() {
+        val tapped = mutableListOf<String>()
+        val ui =
+            GuidanceFixtures.ui(
+                tapped = tapped,
+                guidedPlace =
+                    GuidedPlaceCardUi(
+                        name = "Conditorei Schober & Café",
+                        detail = "Café · Napfgasse 4, 8001 Zürich · 180 m",
+                        canAddStop = true,
+                        onAddStop = { tapped += "add" },
+                        onClose = { tapped += "close" },
+                    ),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    MapScreen(
+                        attribution =
+                            ServerDefaults.lists
+                                .mapStyles(darkTheme = false)
+                                .first()
+                                .attribution,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenYou = {},
+                        guidance = ui,
+                    ) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertShownWhole("Conditorei Schober & Café", "Café · Napfgasse 4, 8001 Zürich · 180 m")
+        val titleBounds = compose.onNodeWithText("Conditorei Schober & Café").getUnclippedBoundsInRoot()
+        val addBounds = compose.onNodeWithText("Add stop").getUnclippedBoundsInRoot()
+        val closeBounds = compose.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot()
+        assertTrue("Close button should stay beside the title at top-end: $closeBounds vs $titleBounds", closeBounds.top < addBounds.top)
+        assertTrue("Add stop should drop below the wrapped text: $addBounds vs $titleBounds", addBounds.top >= titleBounds.bottom)
+        compose.onNodeWithText("Add stop").performClick()
+        assertEquals(listOf("add"), tapped)
+    }
+
+    @Test
+    fun tappedPlaceCardWithoutAddStopShowsWholeTitleAndDetailBesideCloseAtLargeFont() {
+        val ui =
+            GuidanceFixtures.ui(
+                guidedPlace =
+                    GuidedPlaceCardUi(
+                        name = "Conditorei Schober & Café",
+                        detail = "Café · Napfgasse 4, 8001 Zürich · 180 m",
+                        canAddStop = false,
+                        onAddStop = {},
+                        onClose = {},
+                    ),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    MapScreen(
+                        attribution =
+                            ServerDefaults.lists
+                                .mapStyles(darkTheme = false)
+                                .first()
+                                .attribution,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenYou = {},
+                        guidance = ui,
+                    ) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertShownWhole("Conditorei Schober & Café", "Café · Napfgasse 4, 8001 Zürich · 180 m")
+        compose.onNodeWithText("Add stop").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Close").assertIsDisplayed()
+    }
+
+    @Test
+    fun guidanceBarStopsShowWholeNamesCollapsedAndExpandedAtLargeFont() {
+        val longStop = RouteStop("osm:node/2", GeoPoint(47.372, 8.545), "Conditorei Schober & Café", OsmId(OsmType.Node, 2))
+        val base = GuidanceFixtures.ui(onSkipNextStop = {}, onRemoveStop = {})
+        val ui =
+            base.copy(
+                placeName = "Kunsthaus Zürich Kunsthalle",
+                directions = base.directions.copy(stops = listOf(longStop, RouteFixtures.stop1)),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    MapScreen(
+                        attribution =
+                            ServerDefaults.lists
+                                .mapStyles(darkTheme = false)
+                                .first()
+                                .attribution,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenYou = {},
+                        guidance = ui,
+                    ) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertShownWhole("Next: Conditorei Schober & Café (+1)")
+        compose.onNodeWithContentDescription("Stops").performClick()
+        compose.waitForIdle()
+        assertShownWhole("Conditorei Schober & Café", "Kunsthaus Zürich Kunsthalle")
+    }
+
+    private fun setLargeFontMap(ui: GuidanceUi) {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    PlaceholderMap(guidance = ui)
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun DpRect.overlaps(other: DpRect): Boolean =
+        left < other.right && right > other.left && top < other.bottom && bottom > other.top
+
+    private fun assertControlsVisibleAndClearOfBanner(
+        screenHeight: androidx.compose.ui.unit.Dp,
+        vararg labels: String,
+    ) {
+        val bannerBounds = compose.onNodeWithTag("guidance-banner", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val barBounds = compose.onNodeWithTag("guidance-bar", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertFalse("GuidanceBar ($barBounds) overlaps GuidanceBanner ($bannerBounds)", barBounds.overlaps(bannerBounds))
+        val creditsNodes =
+            compose
+                .onAllNodes(
+                    hasContentDescription("Map data", substring = true),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+        val creditsBounds =
+            if (creditsNodes.isNotEmpty()) {
+                compose.onNode(hasContentDescription("Map data", substring = true), useUnmergedTree = true).getUnclippedBoundsInRoot()
+            } else {
+                null
+            }
+        val buttonBounds =
+            listOf("Voice guidance", "Search along route", "Re-centre").mapNotNull { desc ->
+                val nodes = compose.onAllNodes(hasContentDescription(desc), useUnmergedTree = true).fetchSemanticsNodes()
+                if (nodes.isNotEmpty()) {
+                    desc to compose.onNodeWithContentDescription(desc).getUnclippedBoundsInRoot()
+                } else {
+                    null
+                }
+            }
+        val cardNodes = compose.onAllNodesWithTag("guided-place-card", useUnmergedTree = true).fetchSemanticsNodes()
+        if (cardNodes.isNotEmpty()) {
+            val cardBounds = compose.onNodeWithTag("guided-place-card", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertFalse("GuidedPlaceCard ($cardBounds) overlaps GuidanceBanner ($bannerBounds)", cardBounds.overlaps(bannerBounds))
+            assertFalse("GuidedPlaceCard ($cardBounds) overlaps GuidanceBar ($barBounds)", cardBounds.overlaps(barBounds))
+            if (creditsBounds != null) {
+                assertFalse("GuidedPlaceCard ($cardBounds) overlaps Map data ($creditsBounds)", cardBounds.overlaps(creditsBounds))
+            }
+            buttonBounds.forEach { (desc, btnBounds) ->
+                assertFalse("GuidedPlaceCard ($cardBounds) overlaps $desc ($btnBounds)", cardBounds.overlaps(btnBounds))
+            }
+        }
+        val stopsCardNodes = compose.onAllNodesWithTag("guidance-stops-card", useUnmergedTree = true).fetchSemanticsNodes()
+        if (stopsCardNodes.isNotEmpty()) {
+            val stopsBounds = compose.onNodeWithTag("guidance-stops-card", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertFalse("GuidanceStopsCard ($stopsBounds) overlaps GuidanceBanner ($bannerBounds)", stopsBounds.overlaps(bannerBounds))
+            assertFalse("GuidanceStopsCard ($stopsBounds) overlaps GuidanceBar ($barBounds)", stopsBounds.overlaps(barBounds))
+            if (creditsBounds != null) {
+                assertFalse("GuidanceStopsCard ($stopsBounds) overlaps Map data ($creditsBounds)", stopsBounds.overlaps(creditsBounds))
+            }
+            buttonBounds.forEach { (desc, btnBounds) ->
+                assertFalse("GuidanceStopsCard ($stopsBounds) overlaps $desc ($btnBounds)", stopsBounds.overlaps(btnBounds))
+            }
+        }
+        labels.forEach { label ->
+            val node = compose.onNodeWithText(label)
+            node.assertIsDisplayed()
+            val bounds = node.getUnclippedBoundsInRoot()
+            val clippedPx = node.fetchSemanticsNode().boundsInRoot
+            val clippedHeight = with(compose.density) { clippedPx.height.toDp() }
+            val height = bounds.bottom - bounds.top
+            assertTrue("'$label' height $height < 48.dp: $bounds", height >= 48.dp)
+            assertTrue("'$label' clipped height $clippedHeight < 48.dp: $clippedPx", clippedHeight >= 48.dp)
+            assertTrue("'$label' clipped above screen: $bounds", bounds.top >= 0.dp)
+            assertTrue("'$label' clipped below screen $screenHeight: $bounds", bounds.bottom <= screenHeight)
+            assertFalse("'$label' ($bounds) overlaps banner ($bannerBounds)", bounds.overlaps(bannerBounds))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-land-notnight-mdpi")
+    fun landscapePhoneLargeFontWithStopsOpenKeepsEndAndAddStopVisibleBelowBanner() {
+        val base = GuidanceFixtures.ui(onSkipNextStop = {}, onRemoveStop = {}).copy(onSearchAlongRoute = {})
+        val ui = base.copy(directions = base.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)))
+        setLargeFontMap(ui)
+        compose.onNodeWithContentDescription("Stops").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Central").assertIsDisplayed()
+        compose.onNodeWithText("Skip stop").assertIsDisplayed()
+        assertControlsVisibleAndClearOfBanner(screenHeight = 412.dp, "End", "Add stop")
+        compose.onRoot().captureRoboImage("screenshots/guidance-stops-open-large-font-landscape-phone-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-land-notnight-mdpi")
+    fun landscapePhoneLargeFontWithLongDurationAndStopsOpenKeepsWrappedEndAndStopsVisible() {
+        val base =
+            GuidanceFixtures
+                .ui(
+                    progress = GuidanceFixtures.onTheWay.copy(secondsLeft = 6_120.0, metersLeft = 125_000.0),
+                    onSkipNextStop = {},
+                    onRemoveStop = {},
+                ).copy(onSearchAlongRoute = {})
+        val ui = base.copy(directions = base.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)))
+        setLargeFontMap(ui)
+        compose.onNodeWithContentDescription("Stops").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Central").assertIsDisplayed()
+        assertControlsVisibleAndClearOfBanner(screenHeight = 412.dp, "End", "Add stop")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-notnight-mdpi")
+    fun narrowPhoneLargeFontWithStopsOpenKeepsEndAndAddStopVisibleBelowBanner() {
+        val base = GuidanceFixtures.ui(onSkipNextStop = {}, onRemoveStop = {}).copy(onSearchAlongRoute = {})
+        val ui = base.copy(directions = base.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)))
+        setLargeFontMap(ui)
+        compose.onNodeWithContentDescription("Stops").performClick()
+        compose.waitForIdle()
+        assertControlsVisibleAndClearOfBanner(screenHeight = 780.dp, "End", "Add stop")
+        compose.onRoot().captureRoboImage("screenshots/guidance-stops-open-large-font-small-phone-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-notnight-mdpi")
+    fun narrowPhoneLargeFontWithSevenStopsOpenKeepsEndAndAddStopVisibleBelowBanner() {
+        val manyStops =
+            (1..7).map { idx ->
+                RouteStop("osm:node/${100 + idx}", GeoPoint(47.37 + idx * 0.001, 8.54), "Stop $idx", OsmId(OsmType.Node, 100L + idx))
+            }
+        val base = GuidanceFixtures.ui(onSkipNextStop = {}, onRemoveStop = {}).copy(onSearchAlongRoute = {})
+        val ui = base.copy(directions = base.directions.copy(stops = manyStops))
+        setLargeFontMap(ui)
+        compose.onNodeWithContentDescription("Stops").performClick()
+        compose.waitForIdle()
+        assertControlsVisibleAndClearOfBanner(screenHeight = 780.dp, "End", "Add stop")
+    }
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-land-notnight-mdpi")
+    fun landscapePhoneLargeFontWithTappedPlaceCardHidesStopsAndClearsBanner() {
+        val base = GuidanceFixtures.ui(following = false, onSkipNextStop = {}, onRemoveStop = {}).copy(onSearchAlongRoute = {})
+        val ui =
+            base.copy(
+                directions = base.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)),
+                guidedPlace =
+                    GuidedPlaceCardUi(
+                        name = "Conditorei Schober & Café Paradeplatz",
+                        detail = "Café · Napfgasse 4, 8001 Zürich · 180 m ahead",
+                        canAddStop = true,
+                        onAddStop = {},
+                        onClose = {},
+                    ),
+            )
+        setLargeFontMap(ui)
+        compose.onNodeWithText("Next:", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Stops").assertDoesNotExist()
+        assertControlsVisibleAndClearOfBanner(screenHeight = 412.dp, "End", "Add stop")
+        compose.onRoot().captureRoboImage("screenshots/guidance-tapped-place-large-font-landscape-phone-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-notnight-mdpi")
+    fun narrowPhoneLargeFontWithTappedPlaceCardHidesStopsAndClearsBanner() {
+        val base = GuidanceFixtures.ui(onSkipNextStop = {}, onRemoveStop = {})
+        val ui =
+            base.copy(
+                directions = base.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)),
+                guidedPlace =
+                    GuidedPlaceCardUi(
+                        name = "Migros Central",
+                        detail = "Supermarket · 180 m",
+                        canAddStop = true,
+                        onAddStop = {},
+                        onClose = {},
+                    ),
+            )
+        setLargeFontMap(ui)
+        compose.onNodeWithText("Next:", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Stops").assertDoesNotExist()
+        assertControlsVisibleAndClearOfBanner(screenHeight = 780.dp, "End", "Add stop")
+        compose.onRoot().captureRoboImage("screenshots/guidance-tapped-place-large-font-small-phone-light.png")
+    }
+
+    @Test
+    fun tappedPlaceCardBesideRowCentresCloseWithAddStop() {
+        val ui =
+            GuidanceFixtures.ui(
+                guidedPlace =
+                    GuidedPlaceCardUi(
+                        name = "Bar",
+                        detail = "Café",
+                        canAddStop = true,
+                        onAddStop = {},
+                        onClose = {},
+                    ),
+            )
+        setLargeFontMap(ui)
+        val addBounds = compose.onNodeWithText("Add stop").getUnclippedBoundsInRoot()
+        val closeBounds = compose.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot()
+        val addCenterY = (addBounds.top + addBounds.bottom).value / 2f
+        val closeCenterY = (closeBounds.top + closeBounds.bottom).value / 2f
+        assertTrue(
+            "Close ($closeBounds) should be vertically centred with Add stop ($addBounds)",
+            kotlin.math.abs(addCenterY - closeCenterY) <= 1f,
+        )
+    }
+
+    @Test
+    fun stopsExpandedResetsForNextGuidanceSession() {
+        val base = GuidanceFixtures.ui(onSkipNextStop = {}, onRemoveStop = {})
+        val ui = base.copy(directions = base.directions.copy(stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2)))
+        var shown by mutableStateOf<GuidanceUi?>(ui)
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                PlaceholderMap(guidance = shown)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Stops").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Stops ahead").assertIsDisplayed()
+
+        shown = null
+        compose.waitForIdle()
+        shown = ui
+        compose.waitForIdle()
+        compose.onNodeWithText("Stops ahead").assertDoesNotExist()
+        compose.onNodeWithText("Next: Central (+1)").assertIsDisplayed()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w915dp-h412dp-land-notnight-mdpi")
+class GuidanceOverlaySystemBarsTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private fun DpRect.overlaps(other: DpRect): Boolean =
+        left < other.right && right > other.left && top < other.bottom && bottom > other.top
+
+    private fun showWithSystemBars(
+        ui: GuidanceUi,
+        topBarDp: Int = 24,
+        bottomBarDp: Int = 24,
+        leftBarDp: Int = 32,
+        rightBarDp: Int = 0,
+    ) {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    PlaceholderMap(guidance = ui)
+                }
+            }
+        }
+        val density = compose.activity.resources.displayMetrics.density
+        val insets =
+            WindowInsetsCompat
+                .Builder()
+                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, (topBarDp * density).toInt(), 0, 0))
+                .setInsets(
+                    WindowInsetsCompat.Type.navigationBars(),
+                    Insets.of(0, 0, (rightBarDp * density).toInt(), (bottomBarDp * density).toInt()),
+                ).setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of((leftBarDp * density).toInt(), 0, 0, 0))
+                .build()
+        ViewCompat.dispatchApplyWindowInsets(
+            compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0),
+            insets,
+        )
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun landscapePhoneLargeFontWithSystemBarsAndAllThreeButtonsKeepsAddStopCloseAndButtonsUnclipped() {
+        val ui =
+            GuidanceFixtures
+                .ui(
+                    following = false,
+                    voice = true,
+                    guidedPlace =
+                        GuidedPlaceCardUi(
+                            name = "Conditorei Schober & Café Paradeplatz",
+                            detail = "Café · Napfgasse 4, 8001 Zürich · 180 m ahead",
+                            canAddStop = true,
+                            onAddStop = {},
+                            onClose = {},
+                        ),
+                ).copy(onSearchAlongRoute = {})
+        showWithSystemBars(ui)
+        val bannerBounds = compose.onNodeWithTag("guidance-banner", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val barBounds = compose.onNodeWithTag("guidance-bar", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val cardBounds = compose.onNodeWithTag("guided-place-card", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val creditsBounds =
+            compose.onNode(hasContentDescription("Map data", substring = true), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertFalse("GuidedPlaceCard ($cardBounds) overlaps GuidanceBanner ($bannerBounds)", cardBounds.overlaps(bannerBounds))
+        assertFalse("GuidedPlaceCard ($cardBounds) overlaps GuidanceBar ($barBounds)", cardBounds.overlaps(barBounds))
+        assertFalse("GuidedPlaceCard ($cardBounds) overlaps Map data ($creditsBounds)", cardBounds.overlaps(creditsBounds))
+        listOf("Voice guidance", "Search along route", "Re-centre").forEach { desc ->
+            val btnNode = compose.onNodeWithContentDescription(desc)
+            btnNode.assertIsDisplayed()
+            val btnBounds = btnNode.getUnclippedBoundsInRoot()
+            assertFalse("GuidedPlaceCard ($cardBounds) overlaps $desc ($btnBounds)", cardBounds.overlaps(btnBounds))
+            val btnClippedPx = btnNode.fetchSemanticsNode().boundsInRoot
+            val btnHeight = with(compose.density) { btnClippedPx.height.toDp() }
+            assertTrue("$desc height $btnHeight < 48.dp", btnHeight >= 48.dp)
+            assertTrue("$desc right ${btnBounds.right} > 915.dp", btnBounds.right <= 915.dp)
+        }
+        val addNode = compose.onNodeWithText("Add stop")
+        addNode.assertIsDisplayed()
+        val addClippedPx = addNode.fetchSemanticsNode().boundsInRoot
+        val addHeight = with(compose.density) { addClippedPx.height.toDp() }
+        val addBounds = addNode.getUnclippedBoundsInRoot()
+        assertTrue("Add stop clipped height $addHeight < 48.dp ($addClippedPx)", addHeight >= 48.dp)
+        assertTrue("Add stop below screen: $addBounds", addBounds.bottom <= 412.dp)
+
+        val closeNode = compose.onNodeWithContentDescription("Close")
+        closeNode.assertIsDisplayed()
+        val closeClippedPx = closeNode.fetchSemanticsNode().boundsInRoot
+        val closeHeight = with(compose.density) { closeClippedPx.height.toDp() }
+        val closeBounds = closeNode.getUnclippedBoundsInRoot()
+        assertTrue("Close clipped height $closeHeight < 48.dp ($closeClippedPx)", closeHeight >= 48.dp)
+        assertTrue("Close outside screen: $closeBounds", closeBounds.top >= 0.dp && closeBounds.bottom <= 412.dp)
+    }
+
+    @Test
+    fun landscapePhoneLargeFontWithNoButtonsClearsMapDataWhenStopsOpen() {
+        val base = GuidanceFixtures.ui(following = true, voice = null, onSkipNextStop = {}, onRemoveStop = {})
+        val manyStops =
+            (1..4).map { idx ->
+                RouteStop("osm:node/${100 + idx}", GeoPoint(47.37 + idx * 0.001, 8.54), "Stop $idx", OsmId(OsmType.Node, 100L + idx))
+            }
+        val ui = base.copy(directions = base.directions.copy(stops = manyStops))
+        showWithSystemBars(ui)
+        compose.onNodeWithContentDescription("Stops").performClick()
+        compose.waitForIdle()
+        val stopsBounds = compose.onNodeWithTag("guidance-stops-card", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val creditsBounds =
+            compose.onNode(hasContentDescription("Map data", substring = true), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertFalse("GuidanceStopsCard ($stopsBounds) overlaps Map data ($creditsBounds)", stopsBounds.overlaps(creditsBounds))
+    }
+
+    @Test
+    fun landscapePhoneLargeFontWithThreeButtonNavAndCutoutClearsAllButtonsAndMapData() {
+        val ui =
+            GuidanceFixtures
+                .ui(
+                    following = false,
+                    voice = true,
+                    guidedPlace =
+                        GuidedPlaceCardUi(
+                            name = "Conditorei Schober & Café Paradeplatz",
+                            detail = "Café · Napfgasse 4, 8001 Zürich · 180 m ahead",
+                            canAddStop = true,
+                            onAddStop = {},
+                            onClose = {},
+                        ),
+                ).copy(onSearchAlongRoute = {})
+        showWithSystemBars(ui, topBarDp = 24, bottomBarDp = 0, leftBarDp = 48, rightBarDp = 48)
+        val bannerBounds = compose.onNodeWithTag("guidance-banner", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val cardBounds = compose.onNodeWithTag("guided-place-card", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val creditsBounds =
+            compose.onNode(hasContentDescription("Map data", substring = true), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertFalse("GuidedPlaceCard ($cardBounds) overlaps GuidanceBanner ($bannerBounds)", cardBounds.overlaps(bannerBounds))
+        assertFalse("GuidedPlaceCard ($cardBounds) overlaps Map data ($creditsBounds)", cardBounds.overlaps(creditsBounds))
+        listOf("Voice guidance", "Search along route", "Re-centre").forEach { desc ->
+            val btnNode = compose.onNodeWithContentDescription(desc)
+            btnNode.assertIsDisplayed()
+            val btnBounds = btnNode.getUnclippedBoundsInRoot()
+            assertFalse("GuidedPlaceCard ($cardBounds) overlaps $desc ($btnBounds)", cardBounds.overlaps(btnBounds))
+            assertTrue("$desc clipped on right: $btnBounds", btnBounds.right <= 915.dp - 48.dp)
+        }
+        val addHeight =
+            with(compose.density) {
+                compose
+                    .onNodeWithText("Add stop")
+                    .fetchSemanticsNode()
+                    .boundsInRoot.height
+                    .toDp()
+            }
+        val closeHeight =
+            with(compose.density) {
+                compose
+                    .onNodeWithContentDescription("Close")
+                    .fetchSemanticsNode()
+                    .boundsInRoot.height
+                    .toDp()
+            }
+        assertTrue("Add stop clipped height $addHeight < 48.dp", addHeight >= 48.dp)
+        assertTrue("Close clipped height $closeHeight < 48.dp", closeHeight >= 48.dp)
+    }
+
+    @Test
+    fun shortHeightWrappedPlaceCardKeepsCloseAndAddStopUnclippedWhileTextScrolls() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    Box(Modifier.width(320.dp).heightIn(max = 150.dp)) {
+                        GuidedPlaceCard(
+                            GuidedPlaceCardUi(
+                                name = "Conditorei Schober & Café Paradeplatz",
+                                detail = "Café · Napfgasse 4, 8001 Zürich · 180 m ahead",
+                                canAddStop = true,
+                                onAddStop = {},
+                                onClose = {},
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val cardBounds = compose.onNodeWithTag("guided-place-card", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("card height ${cardBounds.bottom - cardBounds.top} > 150.dp", cardBounds.bottom - cardBounds.top <= 150.dp)
+        val addHeight =
+            with(compose.density) {
+                compose
+                    .onNodeWithText("Add stop")
+                    .fetchSemanticsNode()
+                    .boundsInRoot.height
+                    .toDp()
+            }
+        val closeHeight =
+            with(compose.density) {
+                compose
+                    .onNodeWithContentDescription("Close")
+                    .fetchSemanticsNode()
+                    .boundsInRoot.height
+                    .toDp()
+            }
+        assertTrue("Add stop clipped height $addHeight < 48.dp", addHeight >= 48.dp)
+        assertTrue("Close clipped height $closeHeight < 48.dp", closeHeight >= 48.dp)
     }
 }

@@ -212,6 +212,7 @@ data class StartSearch(
     val hint: String,
     val onYourLocation: (() -> Unit)? = null,
     val onChooseOnMap: (() -> Unit)? = null,
+    val onOvernightNearEvening: (() -> Unit)? = null,
 )
 
 /** Top prompt shown over the map while picking a route end or stop on the map. */
@@ -264,6 +265,8 @@ fun MapScreen(
     onCardCover: (Dp?) -> Unit = {},
     /** A route guiding the user: the map shows only its banner and bar, no search or place page. */
     guidance: GuidanceUi? = null,
+    /** Planned-route along-route overnight search shown before Start; null while closed. */
+    plannedAlongSearch: to.pubky.maps.routing.GuidanceSearchUi? = null,
     /** The layers the map can draw; null shows no Layers button. */
     layers: MapLayersUi? = null,
     /** The search for one end of the open directions, over route planning; null while closed. */
@@ -340,7 +343,8 @@ fun MapScreen(
                 search != null && search.state.mode != SearchMode.Idle && search.state.pinakes == SourceState.Unreachable,
         )
     val pickingMode = areaPicker != null || foragingPicker != null
-    val mapTaken = guidance != null || pickingMode
+    val plannedAlongShown = plannedAlongSearch != null && guidance == null && !pickingMode
+    val mapTaken = guidance != null || pickingMode || plannedAlongShown
     LaunchedEffect(mapTaken) {
         if (mapTaken) {
             layersOpen = false
@@ -373,8 +377,9 @@ fun MapScreen(
         val panelWidth = sidePanelWidth(maxWidth)
         val mode = search?.state?.mode ?: SearchMode.Idle
         // A place's page, else a tapped transit line's, else a collection's, else an open track's: one sheet or panel at a time.
-        val page = if (routePickPrompt != null) null else (placePage ?: transitRoute ?: collection ?: track)
-        val sheetShown = routePickPrompt == null && search != null && !wide && mode == SearchMode.Results && page == null
+        val page = if (routePickPrompt != null || plannedAlongShown) null else (placePage ?: transitRoute ?: collection ?: track)
+        val sheetShown =
+            routePickPrompt == null && !plannedAlongShown && search != null && !wide && mode == SearchMode.Results && page == null
         val pageSheet = page != null && !wide
         val pagePanel = page != null && wide
         val screenHeight = maxHeight
@@ -389,7 +394,7 @@ fun MapScreen(
         // (Not taken away for guidance: what the map shows outside it fades out as it is.)
         val routeBar: (@Composable (modifier: Modifier) -> Unit)? =
             when {
-                pickingMode -> {
+                pickingMode || plannedAlongShown -> {
                     null
                 }
 
@@ -531,6 +536,7 @@ fun MapScreen(
                 missingOpen -> SnackbarOwner.MissingServices
                 pickingMode -> SnackbarOwner.Picker
                 guidance != null -> SnackbarOwner.Guidance
+                plannedAlongShown -> SnackbarOwner.PlannedAlong
                 startSearch != null && !wide -> SnackbarOwner.StartSearch
                 searchPage -> SnackbarOwner.SearchPage
                 composerShown -> SnackbarOwner.Composer
@@ -571,7 +577,7 @@ fun MapScreen(
                 // fades out when a route starts guiding and back in when it ends, as the banner and the
                 // bar slide in and out over it.
                 AnimatedVisibility(
-                    visible = guidance == null,
+                    visible = guidance == null && !plannedAlongShown,
                     enter = fadeIn(Motion.effects()),
                     exit = fadeOut(Motion.effectsFast()),
                 ) {
@@ -858,7 +864,7 @@ fun MapScreen(
                                 }
                                 // Bottom up: the place card, then the credits and the round buttons above it, then
                                 // snackbars. With the results sheet they ride on its top edge instead.
-                                if (!sheetShown && !pageSheet) {
+                                if (!sheetShown && !pageSheet && !plannedAlongShown) {
                                     Column(
                                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1055,8 +1061,8 @@ fun MapScreen(
                         }
                     }
                 }
-                // The room a page left in view is not the guidance screen's.
-                if (guidance != null) SideEffect { report(null) }
+                // The room a page left in view is not the guidance or planned along-route screen's.
+                if (guidance != null || plannedAlongShown) SideEffect { report(null) }
             }
             // Over the map alone: the banner and the bar slide in when a route starts guiding, and out when it ends.
             if (!pickingMode) {
@@ -1072,6 +1078,19 @@ fun MapScreen(
                 ) {
                     NoticePlace(guidanceNotice, noticeActions, gapAbove = Space.sm)
                 }
+                PlannedAlongRouteOverlay(
+                    searchUi = if (guidance == null) plannedAlongSearch else null,
+                    attribution = attribution,
+                    snackbarHostState = snackbarHostState,
+                    onOpenMapData = openMapData,
+                    buttons = {
+                        MapButtonStack(
+                            buttons = buttons.copy(layers = null),
+                            riding = true,
+                        )
+                    },
+                    snackbars = snackbarOwner == SnackbarOwner.PlannedAlong,
+                )
             }
         }
         if (missingOpen) SystemBack { missingOpen = false }
@@ -1145,6 +1164,7 @@ private enum class SnackbarOwner {
     MissingServices,
     Picker,
     Guidance,
+    PlannedAlong,
     StartSearch,
     SearchPage,
     Composer,
@@ -1285,7 +1305,7 @@ private fun panelUncoveredMap(
 }
 
 /** The round buttons as the screen shows them now: whether the map is [turned], with the live map's [controls]. */
-internal class MapButtons(
+private data class MapButtons(
     val turned: Boolean,
     val controls: MapControlsUi,
     val zoomShown: Boolean,
@@ -1343,37 +1363,45 @@ private fun BottomControls(
                 CreditsChip(credits, onClick = onOpenMapData, enabled = riding)
             }
             Spacer(Modifier.width(MapButtonGap))
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(MapButtonGap)) {
-                AnimatedVisibility(buttons.turned, enter = fadeIn(Motion.effects()), exit = fadeOut(Motion.effects())) {
-                    Compass(buttons.controls.bearing, buttons.controls.onNorthUp, enabled = riding)
-                }
-                if (buttons.zoomShown) {
-                    ZoomButtons(buttons.controls.onZoomIn, buttons.controls.onZoomOut, enabled = riding)
-                }
-                buttons.layers?.let { layers ->
-                    // Tinted while the map is not as it starts (another map type, a layer that is off by
-                    // default switched on), as the voice switch is while it speaks; TalkBack names them.
-                    val changed = layers.choice.changedFromDefault
-                    MapButton(
-                        icon = AppIcons.Layers,
-                        contentDescription = "Map layers",
-                        onClick = buttons.onOpenLayers,
-                        tinted = changed != null,
-                        stateDescription = changed,
-                        enabled = riding,
-                    )
-                }
-                val following = buttons.controls.following
-                MapButton(
-                    icon = if (following) AppIcons.MyLocationFollowing else AppIcons.MyLocation,
-                    contentDescription = "Show my location",
-                    onClick = buttons.onMyLocation,
-                    tinted = true,
-                    stateDescription = if (following) "Following" else null,
-                    enabled = riding,
-                )
-            }
+            MapButtonStack(buttons = buttons, riding = riding)
         }
+    }
+}
+
+@Composable
+private fun MapButtonStack(
+    buttons: MapButtons,
+    riding: Boolean,
+) {
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(MapButtonGap)) {
+        AnimatedVisibility(buttons.turned, enter = fadeIn(Motion.effects()), exit = fadeOut(Motion.effects())) {
+            Compass(buttons.controls.bearing, buttons.controls.onNorthUp, enabled = riding)
+        }
+        if (buttons.zoomShown) {
+            ZoomButtons(buttons.controls.onZoomIn, buttons.controls.onZoomOut, enabled = riding)
+        }
+        buttons.layers?.let { layers ->
+            // Tinted while the map is not as it starts (another map type, a layer that is off by
+            // default switched on), as the voice switch is while it speaks; TalkBack names them.
+            val changed = layers.choice.changedFromDefault
+            MapButton(
+                icon = AppIcons.Layers,
+                contentDescription = "Map layers",
+                onClick = buttons.onOpenLayers,
+                tinted = changed != null,
+                stateDescription = changed,
+                enabled = riding,
+            )
+        }
+        val following = buttons.controls.following
+        MapButton(
+            icon = if (following) AppIcons.MyLocationFollowing else AppIcons.MyLocation,
+            contentDescription = "Show my location",
+            onClick = buttons.onMyLocation,
+            tinted = true,
+            stateDescription = if (following) "Following" else null,
+            enabled = riding,
+        )
     }
 }
 

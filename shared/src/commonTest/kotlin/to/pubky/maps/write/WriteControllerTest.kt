@@ -63,6 +63,8 @@ import kotlin.time.Duration.Companion.seconds
 
 private const val ME = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
 private const val OSM = "https://www.openstreetmap.org/node/270803095"
+private const val UNREAD_OUTBOX =
+    "Pubky Maps could not read your changes on this phone (IllegalStateException). It tries again soon; until then nothing is sent."
 private const val GOOGLE = "https://maps.app.goo.gl/x1"
 private val SCHOBER = GeoPoint(47.37159, 8.54531)
 private const val SCHOBER_SUMMARY = "Café · Napfgasse 4, 8001 Zürich"
@@ -340,10 +342,244 @@ class WriteControllerTest {
             signedIn()
             runCurrent()
 
-            assertEquals(listOf("Pubky Maps could not store your change on this phone (IllegalStateException)."), messages)
+            assertEquals(listOf(UNREAD_OUTBOX), messages, "a read that failed is not a change that was lost")
             assertEquals(ME, writer.privateRoutesAccount.value, "a Keep tap waits for this account, not for one that never comes")
             assertFalse(writer.accountSignedOut.value)
             assertNull(writer.waiting.value, "the account is known, while its unread outbox stays unknown")
+        }
+
+    @Test
+    fun anOutboxThatCouldNotBeReadIsReadAgainAndSentBeforeWritesMadeMeanwhile() =
+        runTest {
+            var reads = 0
+            var failReads = 2
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        reads++
+                        if (failReads > 0) {
+                            failReads--
+                            error("disk I/O error")
+                        }
+                        return super.queue()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn()
+            val writer = controller(writeStore = flaky)
+            assertEquals(1, reads)
+            assertEquals(listOf(UNREAD_OUTBOX), messages)
+
+            writer.tag(target, "coffee")
+            runCurrent()
+            assertEquals(emptyList(), sent, "nothing goes out before the older writes on disk")
+            assertEquals(true, writer.waiting.value, "the new tag waits")
+
+            advanceTimeBy(15.seconds)
+            runCurrent()
+            assertEquals(2, reads, "read again after a wait")
+            assertEquals(emptyList(), sent)
+
+            advanceTimeBy(29.seconds)
+            runCurrent()
+            assertEquals(2, reads, "the next wait is longer")
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            assertEquals(3, reads)
+            assertEquals(listOf("tag($OSM, cake)", "tag($OSM, coffee)"), sent, "in the order they were made")
+            assertEquals(emptyList(), flaky.outbox)
+            assertEquals(false, writer.waiting.value)
+            assertEquals(1, messages.count { it == UNREAD_OUTBOX }, "told once: $messages")
+
+            advanceTimeBy(10.minutes)
+            runCurrent()
+            assertEquals(3, reads, "no read after one that worked")
+        }
+
+    @Test
+    fun collectionsThatCouldNotBeReadHoldBackTheOutboxUntilTheyAre() =
+        runTest {
+            var failLists = true
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun lists(): List<OwnList> {
+                        if (failLists) {
+                            failLists = false
+                            error("disk I/O error")
+                        }
+                        return super.lists()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn()
+            val writer = controller(writeStore = flaky)
+            writer.tag(target, "coffee")
+            runCurrent()
+            assertEquals(emptyList(), sent, "the outbox was read, the rest of the account not yet")
+            assertEquals(listOf(UNREAD_OUTBOX), messages.take(1))
+
+            advanceTimeBy(15.seconds)
+            runCurrent()
+            assertEquals(listOf("tag($OSM, cake)", "tag($OSM, coffee)"), sent)
+        }
+
+    @Test
+    fun aReadDueForAnAccountThatSignedOutIsDropped() =
+        runTest {
+            var reads = 0
+            val unreadable =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        reads++
+                        error("disk I/O error")
+                    }
+                }
+            signedIn()
+            val writer = controller(writeStore = unreadable)
+            assertEquals(1, reads)
+
+            account.value = AccountState.SignedOut()
+            runCurrent()
+            advanceTimeBy(10.minutes)
+            runCurrent()
+            assertEquals(1, reads, "nothing of the signed-out account is read again")
+            assertEquals(false, writer.waiting.value)
+        }
+
+    @Test
+    fun theAppComingToTheFrontReadsAnUnreadOutboxAtOnce() =
+        runTest {
+            var failReads = true
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        check(!failReads) { "disk I/O error" }
+                        return super.queue()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn()
+            val writer = controller(writeStore = flaky)
+            writer.flush()
+            runCurrent()
+            assertEquals(emptyList(), sent)
+            assertEquals(listOf(UNREAD_OUTBOX), messages, "a failed read again is not told again")
+
+            failReads = false
+            clock += 5_000L // a later return to the front, not the same moment
+            writer.flush()
+            runCurrent()
+            assertEquals(listOf("tag($OSM, cake)"), sent)
+            assertEquals(false, writer.waiting.value)
+        }
+
+    @Test
+    fun theHomeserverComingBackReadsAnUnreadOutboxAtOnce() =
+        runTest {
+            var failReads = true
+            var reads = 0
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        reads++
+                        check(!failReads) { "disk I/O error" }
+                        return super.queue()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn(Connection.Offline)
+            val writer = controller(writeStore = flaky)
+            runCurrent()
+            assertEquals(1, reads)
+            assertEquals(listOf(UNREAD_OUTBOX), messages)
+
+            account.value = (account.value as AccountState.SignedIn).copy(refreshing = true)
+            runCurrent()
+            assertEquals(1, reads, "a state that is still offline reads nothing at once")
+
+            clock += 5_000L // the homeserver is reached a while after the start, not with it
+            signedIn(Connection.Online)
+            runCurrent()
+            assertEquals(2, reads, "the homeserver reached again reads the outbox at once, not at the 15 s retry")
+            account.value = (account.value as AccountState.SignedIn).copy(refreshing = true)
+            runCurrent()
+            assertEquals(2, reads, "a state that stays online does not read the failing disk again")
+            assertEquals(emptyList(), sent)
+            assertEquals(listOf(UNREAD_OUTBOX), messages, "a failed read again is not told again")
+
+            failReads = false
+            clock += 5_000L // the homeserver lost and reached again later, not the same moment
+            signedIn(Connection.Offline)
+            runCurrent()
+            signedIn(Connection.Online)
+            runCurrent()
+            assertEquals(3, reads)
+            assertEquals(listOf("tag($OSM, cake)"), sent)
+            assertEquals(false, writer.waiting.value)
+        }
+
+    @Test
+    fun aFailingDiskIsReadOnceForTwoTriggersThatComeTogether() =
+        runTest {
+            var failReads = true
+            var reads = 0
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        reads++
+                        check(!failReads) { "disk I/O error" }
+                        return super.queue()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn(Connection.Offline)
+            val writer = controller(writeStore = flaky)
+            runCurrent()
+            assertEquals(1, reads, "the read at start fails; the next retry is due in 15 s")
+            clock += 300L
+            writer.flush()
+            runCurrent()
+            assertEquals(1, reads, "the app coming to the front right after the start does not read the failing disk again")
+
+            // The phone comes online: flush reads at once, then the account turns Online once the homeserver answered.
+            clock += 10_000L
+            advanceTimeBy(10.seconds)
+            writer.flush()
+            runCurrent()
+            assertEquals(2, reads, "flush reads at once, and fails again: the next retry is due in 30 s")
+            clock += 4_000L
+            advanceTimeBy(4.seconds)
+            signedIn(Connection.Online)
+            runCurrent()
+            assertEquals(2, reads, "turning Online 4 s after flush does not read the failing disk again")
+            advanceTimeBy(25.seconds)
+            runCurrent()
+            assertEquals(2, reads)
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            assertEquals(3, reads, "the retry stays one step on (30 s after flush), not two (1 min)")
+
+            // The other order: Online first, flush right after it.
+            clock += 60_000L
+            signedIn(Connection.Offline)
+            runCurrent()
+            signedIn(Connection.Online)
+            runCurrent()
+            assertEquals(4, reads, "turning Online reads at once")
+            clock += 400L
+            writer.flush()
+            runCurrent()
+            assertEquals(4, reads, "flush right after turning Online does not read the failing disk again")
+
+            // Later the disk works: the next flush reads and sends.
+            failReads = false
+            clock += 5_000L
+            writer.flush()
+            runCurrent()
+            assertEquals(5, reads)
+            assertEquals(listOf("tag($OSM, cake)"), sent)
+            assertEquals(listOf(UNREAD_OUTBOX), messages, "the failing disk is told once")
+            assertEquals(false, writer.waiting.value)
         }
 
     @Test
@@ -441,6 +677,238 @@ class WriteControllerTest {
             assertNotNull(cache.stored, "account cache kept")
             assertEquals(1, unreadStore.outbox.size, "unread outbox write kept")
             assertEquals(listOf(false), core.signInsTypedPosts, "no new sign-in started")
+        }
+
+    @Test
+    fun aQueuedFlushReadForAnAccountAlreadySwitchingAwayDoesNotDeleteTheNextAccountsCovers() =
+        runTest {
+            val other = "o1aba5m5ry7dbsdcr7b3fpmwnsbo6c56yq3kf4kyfd5rbkzjbiay"
+            val otherCover = "pubky://$other/priv/pubky.maps/covers/C1.jpg"
+            var failLists = true
+            var reads = 0
+            val switching =
+                object : MemoryWriteStore() {
+                    override fun lists(): List<OwnList> {
+                        reads++
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            val writer = controller(writeStore = switching)
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(1, reads)
+
+            failLists = false
+            switching.putPendingCoverDelete(otherCover)
+            writer.flush()
+            account.value =
+                AccountState.SignedIn(
+                    AccountUser(other, "Bo"),
+                    CachedAccount(other, "Bo", 500, emptyList(), emptyList()),
+                    Connection.Online,
+                )
+            runCurrent()
+
+            assertEquals(2, reads, "flush for the outgoing account must not read again")
+            assertTrue("deleteFile($otherCover)" in writes.calls, "B's cover delete must remain for B to delete: ${writes.calls}")
+            assertEquals(emptySet(), switching.coverDeletes)
+        }
+
+    @Test
+    fun aQueuedFlushReadForAnAccountAlreadySigningOutDoesNotRun() =
+        runTest {
+            var failLists = true
+            var reads = 0
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun lists(): List<OwnList> {
+                        reads++
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            val writer = controller(writeStore = flaky)
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(1, reads)
+
+            failLists = false
+            writer.flush()
+            account.value = (account.value as AccountState.SignedIn).copy(signingOut = true)
+            runCurrent()
+
+            assertEquals(1, reads, "flush for an account that is signing out must not read again")
+        }
+
+    @Test
+    fun aQueuedCameOnlineReadForAnAccountAlreadySwitchingAwayDoesNotDeleteTheNextAccountsCovers() =
+        runTest {
+            val other = "o1aba5m5ry7dbsdcr7b3fpmwnsbo6c56yq3kf4kyfd5rbkzjbiay"
+            val otherCover = "pubky://$other/priv/pubky.maps/covers/C1.jpg"
+            val held = HoldingDispatcher(StandardTestDispatcher(testScheduler))
+            diskDispatcher = held
+            var failLists = true
+            var reads = 0
+            val switching =
+                object : MemoryWriteStore() {
+                    override fun lists(): List<OwnList> {
+                        reads++
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            val writer = controller(writeStore = switching)
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(1, reads)
+
+            held.holding = true
+            writer.tag(target, "hold")
+            runCurrent()
+            signedIn(Connection.Online)
+            runCurrent()
+
+            failLists = false
+            switching.putPendingCoverDelete(otherCover)
+            account.value =
+                AccountState.SignedIn(
+                    AccountUser(other, "Bo"),
+                    CachedAccount(other, "Bo", 500, emptyList(), emptyList()),
+                    Connection.Online,
+                )
+            held.release()
+            runCurrent()
+
+            assertEquals(2, reads, "cameOnline for the outgoing account must not read again")
+            assertTrue("deleteFile($otherCover)" in writes.calls, "B's cover delete must remain for B to delete: ${writes.calls}")
+            assertEquals(emptySet(), switching.coverDeletes)
+        }
+
+    @Test
+    fun aQueuedTimerReadForAnAccountAlreadySwitchingAwayDoesNotDeleteTheNextAccountsCovers() =
+        runTest {
+            val other = "o1aba5m5ry7dbsdcr7b3fpmwnsbo6c56yq3kf4kyfd5rbkzjbiay"
+            val otherCover = "pubky://$other/priv/pubky.maps/covers/C1.jpg"
+            val held = HoldingDispatcher(StandardTestDispatcher(testScheduler))
+            diskDispatcher = held
+            var failLists = true
+            var reads = 0
+            val switching =
+                object : MemoryWriteStore() {
+                    override fun lists(): List<OwnList> {
+                        reads++
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            val writer = controller(writeStore = switching)
+            signedIn(Connection.Offline)
+            runCurrent()
+            assertEquals(1, reads)
+
+            held.holding = true
+            writer.tag(target, "hold")
+            runCurrent()
+            advanceTimeBy(15.seconds)
+            runCurrent()
+
+            failLists = false
+            switching.putPendingCoverDelete(otherCover)
+            account.value =
+                AccountState.SignedIn(
+                    AccountUser(other, "Bo"),
+                    CachedAccount(other, "Bo", 500, emptyList(), emptyList()),
+                    Connection.Online,
+                )
+            held.release()
+            runCurrent()
+
+            assertEquals(2, reads, "timer retry for the outgoing account must not read again")
+            assertTrue("deleteFile($otherCover)" in writes.calls, "B's cover delete must remain for B to delete: ${writes.calls}")
+            assertEquals(emptySet(), switching.coverDeletes)
+        }
+
+    @Test
+    fun aHalfReadOutboxOnFlushPublishesWaitingAndOwnQueue() =
+        runTest {
+            var failQueue = true
+            val failLists = true
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        check(!failQueue) { "disk I/O error" }
+                        return super.queue()
+                    }
+
+                    override fun lists(): List<OwnList> {
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn()
+            val writer = controller(writeStore = flaky)
+            assertNull(writer.waiting.value)
+
+            failQueue = false
+            clock += 5_000L // the app comes to the front later, not with the start
+            writer.flush()
+            runCurrent()
+
+            assertEquals(true, writer.waiting.value, "waiting must become true once the outbox was read, even when lists() fails")
+            assertEquals(listOf(OwnTag(OSM, "cake", pending = true)), writer.own.value.tags)
+        }
+
+    @Test
+    fun aHalfReadOutboxOnRetryTimerPublishesWaitingAndEmptyOutboxAllowsSignInAgain() =
+        runTest {
+            var failQueue = true
+            var failLists = true
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        check(!failQueue) { "disk I/O error" }
+                        return super.queue()
+                    }
+
+                    override fun lists(): List<OwnList> {
+                        check(!failLists) { "disk I/O error" }
+                        return super.lists()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn()
+            val writer = controller(writeStore = flaky)
+            assertNull(writer.waiting.value)
+
+            failQueue = false
+            advanceTimeBy(15.seconds)
+            runCurrent()
+
+            assertEquals(true, writer.waiting.value, "waiting must become true on retry once the outbox was read")
+            assertEquals(listOf(OwnTag(OSM, "cake", pending = true)), writer.own.value.tags)
+
+            failLists = false
+            advanceTimeBy(30.seconds)
+            runCurrent()
+            assertEquals(listOf("tag($OSM, cake)"), sent)
+            assertEquals(false, writer.waiting.value)
+
+            // Empty outbox after an earlier queue failure: flush half-read sets waiting = false too.
+            failQueue = true
+            failLists = true
+            account.value = AccountState.SignedOut()
+            runCurrent()
+            signedIn()
+            runCurrent()
+            assertNull(writer.waiting.value)
+
+            failQueue = false
+            clock += 5_000L // the app comes to the front later, not with the start
+            writer.flush()
+            runCurrent()
+            assertEquals(false, writer.waiting.value, "empty outbox read on half-failed retry must publish false")
         }
 
     @Test
@@ -601,6 +1069,57 @@ class WriteControllerTest {
             assertTrue(covers.accountCovers.isEmpty(), "the signed-out account's covers leave the phone")
             assertEquals(1, routeCache.clears, "the signed-out account's private routes leave the phone")
             assertTrue(writer.accountSignedOut.value)
+            assertEquals(emptyList(), messages, "no change of the user's was lost")
+        }
+
+    @Test
+    fun aFailingPhotoCleanupKeepsTheQueuedPhotoAndSendsIt() =
+        runTest {
+            val stuckFiles =
+                object : OutboxFiles {
+                    val disk = MemoryOutboxFiles()
+                    val kept = mutableListOf<Set<String>>()
+
+                    override fun write(bytes: ByteArray): String = disk.write(bytes)
+
+                    override fun read(path: String): ByteArray? = disk.read(path)
+
+                    override fun delete(path: String) = disk.delete(path)
+
+                    // Deletes what it was not told to keep, then fails.
+                    override fun deleteAllBut(keep: Set<String>) {
+                        kept += keep
+                        disk.deleteAllBut(keep)
+                        error("photo folder unreadable")
+                    }
+                }
+            val photo = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
+            val queued = stuckFiles.write(photo)
+            val leftOver = stuckFiles.write(byteArrayOf(2))
+            store.enqueue(
+                WriteOp.Photo(
+                    place = OSM,
+                    file = queued,
+                    caption = "Queued photo",
+                    at = 50L,
+                    filePath = "/pub/social/v1/files/QUEUED.jpg",
+                    path = "/pub/social/v1/posts/QUEUED/QUEUED.json",
+                    uri = "pubky://$ME/pub/social/v1/posts/QUEUED",
+                    json = "{}",
+                ),
+            )
+            signedIn()
+            controller(outboxFiles = stuckFiles)
+
+            assertEquals(listOf(setOf(queued)), stuckFiles.kept, "the sign-in cleanup keeps the queued photo")
+            assertNull(stuckFiles.read(leftOver), "the cleanup deleted the unqueued photo before it failed")
+            assertEquals(
+                listOf("putFile(/pub/social/v1/files/QUEUED.jpg)", "put(/pub/social/v1/posts/QUEUED/QUEUED.json)"),
+                sent,
+                "the queued photo goes out after the failed cleanup",
+            )
+            assertContentEquals(photo, writes.photos.single(), "with its own bytes")
+            assertEquals(emptyList(), store.outbox)
             assertEquals(emptyList(), messages, "no change of the user's was lost")
         }
 

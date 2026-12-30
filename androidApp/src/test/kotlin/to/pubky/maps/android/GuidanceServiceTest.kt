@@ -268,7 +268,9 @@ class GuidanceServiceTest {
             shadowOf(context).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
             var startCount = 0
             val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
-            val directions = DirectionsController(routing, backgroundScope)
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = testDispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = testDispatcher)
             directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
             runCurrent()
             directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
@@ -451,7 +453,9 @@ class GuidanceServiceTest {
                         RouteAnswer.Found(reroute, "s")
                     }
                 }
-            val directions = DirectionsController(routing, backgroundScope)
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = testDispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = testDispatcher)
             directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
             runCurrent()
             directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
@@ -586,7 +590,9 @@ class GuidanceServiceTest {
             val lm = context.getSystemService(LocationManager::class.java)
             shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
             val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
-            val directions = DirectionsController(routing, backgroundScope)
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = testDispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = testDispatcher)
             val runtime =
                 AndroidGuidanceRuntime(
                     context,
@@ -744,7 +750,9 @@ class GuidanceServiceTest {
 
             var startCount = 0
             val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
-            val directions = DirectionsController(routing, backgroundScope)
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = testDispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = testDispatcher)
             val runtime =
                 AndroidGuidanceRuntime(
                     application = context,
@@ -782,7 +790,9 @@ class GuidanceServiceTest {
                 Manifest.permission.POST_NOTIFICATIONS,
             )
             val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
-            val directions = DirectionsController(routing, backgroundScope)
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = testDispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = testDispatcher)
             directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
             runCurrent()
             directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
@@ -868,7 +878,9 @@ class GuidanceServiceTest {
             var startCount = 0
             val foreground = MutableStateFlow(false)
             val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
-            val directions = DirectionsController(routing, backgroundScope)
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = testDispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = testDispatcher)
             directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
             runCurrent()
             directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
@@ -908,13 +920,13 @@ class GuidanceServiceTest {
             val lm = context.getSystemService(LocationManager::class.java)
             shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
             val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
-            val directions = DirectionsController(routing, backgroundScope)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = dispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = UnconfinedTestDispatcher(testScheduler))
             directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
             runCurrent()
             directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
 
-            val dispatcher = StandardTestDispatcher(testScheduler)
-            GuidanceService.serviceDispatcher = dispatcher
             val runtime =
                 AndroidGuidanceRuntime(
                     context,
@@ -1164,8 +1176,8 @@ class GuidanceServiceTest {
             val lm = context.getSystemService(LocationManager::class.java)
             shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
             val routing = Routing { _, _ -> RouteAnswer.Found(sampleRoute(), "s") }
-            val directions = DirectionsController(routing, backgroundScope)
             GuidanceService.serviceDispatcher = StandardTestDispatcher(testScheduler)
+            val directions = DirectionsController(routing, backgroundScope, work = UnconfinedTestDispatcher(testScheduler))
 
             var serviceController: org.robolectric.android.controller.ServiceController<GuidanceService>? = null
             val runtime =

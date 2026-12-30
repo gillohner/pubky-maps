@@ -196,6 +196,8 @@ data class AlongRouteState(
     val nearEvening: Boolean = false,
     /** Route on which [results] were searched, so stop placement knows if a new route came since. */
     val searchedRoute: Route? = null,
+    /** Whether this search was started on a planned route before Start (`!directions.guiding`). */
+    val forPlannedRoute: Boolean = false,
 ) {
     /** True when the user has picked a category tile or submitted a query (results sheet active). */
     val showingResults: Boolean
@@ -534,8 +536,15 @@ class AlongRouteController(
         tile: AlongRouteTile,
         directions: Directions,
         preserveFuelFilter: Boolean = false,
+        nearEvening: Boolean? = null,
     ) {
-        runSearch(query = tile.label, tile = tile, directions = directions, preserveFuelFilter = preserveFuelFilter)
+        runSearch(
+            query = tile.label,
+            tile = tile,
+            directions = directions,
+            preserveFuelFilter = preserveFuelFilter,
+            nearEvening = nearEvening,
+        )
     }
 
     /**
@@ -549,19 +558,18 @@ class AlongRouteController(
             if (current.eveningWindow == null) return
             val route = (directions.status as? RouteStatus.Found)?.route
             val progress =
-                directions.progress
-                    ?: if (route != null && directions.position != null && route.points.size >= 2) {
-                        routeProgress(route, directions.position)
-                    } else {
-                        null
-                    }
-            val clockNow = sources.clock()
-            val liveEvening =
-                if (route != null && progress != null && !progress.arrived) {
-                    eveningWindow(route, progress.along, progress.secondsLeft, clockNow.now, clockNow::zoneAt)
-                } else {
+                if (!directions.guiding) {
                     null
+                } else {
+                    directions.progress
+                        ?: if (route != null && directions.position != null && route.points.size >= 2) {
+                            routeProgress(route, directions.position)
+                        } else {
+                            null
+                        }
                 }
+            val clockNow = sources.clock()
+            val liveEvening = eveningWindowFor(route, progress, directions.guiding, clockNow)
             if (liveEvening == null) {
                 _state.value = current.copy(eveningWindow = null, nearEvening = false)
                 return
@@ -599,12 +607,21 @@ class AlongRouteController(
         val route = (directions.status as? RouteStatus.Found)?.route
         // Before guidance's first fix there is no progress yet: work it out once from the position,
         // so the corridor starts where the driver is on the road and not at the route's first point.
+        // While planning before Start, search from the route's start (progress = null).
         val position = directions.position
         val progress =
-            directions.progress
-                ?: if (route != null && position != null && route.points.size >= 2) routeProgress(route, position) else null
+            if (!directions.guiding) {
+                null
+            } else {
+                directions.progress
+                    ?: if (route != null && position != null && route.points.size >= 2) routeProgress(route, position) else null
+            }
         val fallbackAhead =
-            if (route != null) routePointsAhead(route, progress, position) else listOfNotNull(position, directions.place)
+            when {
+                route == null -> listOfNotNull(position, directions.place)
+                !directions.guiding -> routePointsAhead(route, progress = null, position = null)
+                else -> routePointsAhead(route, progress, position)
+            }
         if (fallbackAhead.isEmpty()) return
         val priorState = _state.value
         val sameSearch = priorState.open && priorState.activeTile == tile && priorState.query == query
@@ -638,6 +655,7 @@ class AlongRouteController(
                 overnightFilters = preservedOvernight,
                 eveningWindow = priorState.eveningWindow.takeIf { sameSearch },
                 nearEvening = wantsEvening,
+                forPlannedRoute = !directions.guiding,
             )
         job =
             scope.launch {
@@ -660,12 +678,7 @@ class AlongRouteController(
                     sources.ensureTimeZonesLoaded()
                 }
                 val clockNow = sources.clock()
-                val evening =
-                    if (route != null && progress != null && !progress.arrived) {
-                        eveningWindow(route, progress.along, progress.secondsLeft, clockNow.now, clockNow::zoneAt)
-                    } else {
-                        null
-                    }
+                val evening = eveningWindowFor(route, progress, directions.guiding, clockNow)
                 if (nearEvening == true && evening == null && priorState.showingResults && !priorState.nearEvening) {
                     _state.value = priorState.copy(eveningWindow = null, nearEvening = false, computingDetours = false)
                     return@launch
@@ -675,8 +688,9 @@ class AlongRouteController(
                 val useEvening = eveningPoints.size >= 2
                 val ahead = if (useEvening) eveningPoints else fallbackAhead
                 val startHeading = if (useEvening) polylineStartHeading(ahead) else routeStartHeading(route, progress)
-                // Rows of the evening's stretch show how far they are from the driver, not from the stretch's start.
-                val alongOffset = if (useEvening && evening != null && progress != null) evening.startAlong - progress.along else 0.0
+                // Rows of the evening's stretch show how far they are from the driver (or planned start), not from the stretch's start.
+                val driverAlong = if (directions.guiding) (progress?.along ?: 0.0) else 0.0
+                val alongOffset = if (useEvening && evening != null) evening.startAlong - driverAlong else 0.0
                 val searchStartAlong =
                     when {
                         route == null || route.points.size < 2 -> {
@@ -910,6 +924,7 @@ class AlongRouteController(
                         eveningWindow = evening,
                         nearEvening = useEvening,
                         searchedRoute = route,
+                        forPlannedRoute = !directions.guiding,
                     )
                 if (needsDetours.isEmpty()) return@launch
                 val candidatePoints = needsDetours.mapNotNull { it.result.place.point }

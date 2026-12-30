@@ -1159,14 +1159,11 @@ internal fun EmissionZoneDetailDialog(
                 )
             }
         },
-        confirmButton = {
-            Row {
-                if (onOpenMyVehicle != null) {
-                    TextButton(onClick = onOpenMyVehicle) { Text("My vehicle") }
-                }
-                TextButton(onClick = onDismiss) { Text("Close") }
-            }
-        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton =
+            onOpenMyVehicle?.let { open ->
+                { TextButton(onClick = open) { Text("My vehicle") } }
+            },
     )
 }
 

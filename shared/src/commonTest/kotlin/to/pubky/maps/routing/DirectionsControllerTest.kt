@@ -3628,4 +3628,185 @@ class DirectionsControllerTest {
             val restartedSpoken = c.voicePrompts.next(c.directions.value!!)
             assertEquals("Drive south.", restartedSpoken)
         }
+
+    @Test
+    fun emissionZoneCheckFinishingAfterStartGuidanceKeepsGuidanceActive() =
+        runTest {
+            val pts = listOf(GeoPoint(47.3769, 8.5417), GeoPoint(47.3755, 8.5425), GeoPoint(47.3702, 8.5450))
+            val route =
+                Route(
+                    seconds = 120.0,
+                    meters = 1000.0,
+                    points = pts,
+                    steps =
+                        listOf(
+                            RouteStep("Drive south.", Turn.Depart, 200.0, pts[0], shapeIndex = 0, seconds = 30.0),
+                            RouteStep("Turn right.", Turn.Right, 800.0, pts[1], shapeIndex = 1, seconds = 90.0),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, pts[2], shapeIndex = 2, seconds = 0.0),
+                        ),
+                )
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val c =
+                DirectionsController(
+                    routing = Routing { _, _ -> RouteAnswer.Found(route, "s") },
+                    scope = backgroundScope,
+                    work = StandardTestDispatcher(testScheduler),
+                    emissionZonesProvider = {
+                        gate.await()
+                        emptyList()
+                    },
+                )
+            c.start("osm:node/1", pts.last(), pts.first(), mode = TravelMode.Car)
+            runCurrent()
+
+            c.startGuidance(pts.first())
+            assertTrue(c.directions.value?.guiding == true)
+
+            gate.complete(Unit)
+            runCurrent()
+
+            assertTrue(c.directions.value?.guiding == true)
+            assertEquals("Drive south.", c.voicePrompts.next(c.directions.value!!))
+        }
+
+    @Test
+    fun addStopWithInsertAfterEarlierStopsPlacesPlannedStopInRouteOrder() =
+        runTest {
+            val p0 = GeoPoint(46.0, 8.0)
+            val pEarly = GeoPoint(47.0, 8.0) // ~111 km
+            val pCamp = GeoPoint(48.8, 8.0) // ~311 km
+            val pLate = GeoPoint(49.5, 8.0) // ~389 km
+            val pDest = GeoPoint(50.0, 8.0) // ~444.8 km
+            val baseLine = listOf(p0, pEarly, pCamp, pLate, pDest)
+            val along = cumulativeMeters(baseLine)
+            val routeWithTwoStops =
+                Route(
+                    baseLine,
+                    seconds = 14_400.0,
+                    meters = along.last(),
+                    legs =
+                        listOf(
+                            RouteLeg(3_600.0, along[1], endPointIndex = 1),
+                            RouteLeg(9_000.0, along[3] - along[1], endPointIndex = 3),
+                            RouteLeg(1_800.0, along[4] - along[3], endPointIndex = 4),
+                        ),
+                )
+            val earlyStop = RouteStop("osm:node/10", pEarly, "Early Stop")
+            val lateStop = RouteStop("osm:node/40", pLate, "Late Stop")
+            val camp = RouteStop("osm:node/20", pCamp, "Camp 20:00")
+            val extra = RouteStop("osm:node/50", GeoPoint(49.7, 8.0), "End Stop")
+            val c = controller(FakeRouting { RouteAnswer.Found(routeWithTwoStops, "https://v.test") })
+            c.start("osm:node/1", pDest, p0, stops = listOf(earlyStop, lateStop))
+            advanceUntilIdle()
+
+            c.addStop(
+                camp,
+                insertAfterEarlierStops = true,
+                routeAlongMeters = along[2],
+                searchedRoute = routeWithTwoStops,
+            )
+            advanceUntilIdle()
+            assertEquals(listOf(earlyStop, camp, lateStop), c.directions.value?.stops)
+
+            // Default addStop without insertAfterEarlierStops still appends at the end.
+            c.addStop(extra)
+            advanceUntilIdle()
+            assertEquals(listOf(earlyStop, camp, lateStop, extra), c.directions.value?.stops)
+        }
+
+    @Test
+    fun addStopWithInsertAfterEarlierStopsAfterEndGuidanceUsesZeroLegOffsetAndClampsReachedStops() =
+        runTest {
+            val p0 = GeoPoint(46.0, 8.0)
+            val pStop1 = GeoPoint(47.0, 8.0)
+            val pStop2 = GeoPoint(49.5, 8.0)
+            val pDest = GeoPoint(50.0, 8.0)
+            val line = listOf(p0, pStop1, pStop2, pDest)
+            val along = cumulativeMeters(line)
+            val found =
+                Route(
+                    line,
+                    seconds = 14_400.0,
+                    meters = along.last(),
+                    legs =
+                        listOf(
+                            RouteLeg(3_600.0, along[1], endPointIndex = 1),
+                            RouteLeg(9_000.0, along[2] - along[1], endPointIndex = 2),
+                            RouteLeg(1_800.0, along[3] - along[2], endPointIndex = 3),
+                        ),
+                )
+            val stop1 = RouteStop("osm:node/10", pStop1, "Stop 1")
+            val stop2 = RouteStop("osm:node/20", pStop2, "Stop 2")
+            val earlierStop = RouteStop("osm:node/5", GeoPoint(46.5, 8.0), "Before Stop 1")
+            val routing = FakeRouting { RouteAnswer.Found(found, "https://v.test") }
+            val c = controller(routing)
+            c.start("osm:node/1", pDest, p0, stops = listOf(stop1, stop2))
+            advanceUntilIdle()
+
+            // Pass stop 1 during guidance (reachedStops -> 1), then tap End before planning again.
+            c.startGuidance(p0)
+            c.guide(GeoPoint(47.1, 8.0))
+            assertEquals(1, c.directions.value?.reachedStops)
+            c.endGuidance()
+            assertEquals(1, c.directions.value?.reachedStops)
+
+            val earlierAlong = projectOnLine(line, earlierStop.point).alongMeters
+            c.addStop(
+                earlierStop,
+                insertAfterEarlierStops = true,
+                routeAlongMeters = earlierAlong,
+                searchedRoute = found,
+            )
+            advanceUntilIdle()
+
+            val updated = assertNotNull(c.directions.value)
+            assertEquals(listOf(earlierStop, stop1, stop2), updated.stops)
+            assertEquals(0, updated.reachedStops)
+            assertEquals(
+                listOf(GeoPoint(47.1, 8.0), earlierStop.point, pStop1, pStop2, pDest),
+                routing.askedPoints.last().first,
+            )
+        }
+
+    @Test
+    fun detourSecondsWhenNotGuidingUsesPlannedStartAndReversedEndWithoutPosition() =
+        runTest {
+            val chosenStart = GeoPoint(46.0, 8.0)
+            val stalePosition = GeoPoint(47.37, 8.54)
+            val destination = GeoPoint(50.0, 8.0)
+            val forwardLine = (0..10).map { GeoPoint(46.0 + it * 0.4, 8.0) }
+            val forwardRouting =
+                FakeMatrixRouting(
+                    Route(
+                        forwardLine,
+                        seconds = 14_400.0,
+                        meters = cumulativeMeters(forwardLine).last(),
+                    ),
+                )
+            val cForward = controller(forwardRouting)
+            cForward.start("osm:node/99", destination, position = null)
+            cForward.routeFrom(RouteStart("osm:node/1", chosenStart, "Starttown"))
+            advanceUntilIdle()
+            assertNull(cForward.directions.value?.position)
+
+            val candidate = GeoPoint(46.1, 8.01)
+            assertEquals(listOf<Double?>(60.0), cForward.detourSeconds(listOf(candidate)))
+            assertEquals(chosenStart, forwardRouting.origins.single())
+
+            val reverseLine = forwardLine.reversed()
+            val reverseRouting =
+                FakeMatrixRouting(
+                    Route(
+                        reverseLine,
+                        seconds = 14_400.0,
+                        meters = cumulativeMeters(reverseLine).last(),
+                    ),
+                )
+            val cReverse = controller(reverseRouting)
+            cReverse.start("osm:node/99", destination, stalePosition, reversed = true)
+            advanceUntilIdle()
+            val reverseCandidate = GeoPoint(49.9, 8.01)
+            assertEquals(listOf<Double?>(60.0), cReverse.detourSeconds(listOf(reverseCandidate)))
+            assertEquals(destination, reverseRouting.origins.single())
+        }
 }

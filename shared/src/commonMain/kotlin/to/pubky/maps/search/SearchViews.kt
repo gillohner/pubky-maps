@@ -929,6 +929,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.overnightFilterChips
     includeNoCampsites: Boolean,
     onToggle: (OvernightFilter) -> Unit,
     keyPrefix: String = "overnight",
+    enabled: Boolean = true,
 ) {
     for (filter in OvernightFilter.entries) {
         if (filter == OvernightFilter.NoCampsites && !includeNoCampsites) continue
@@ -937,6 +938,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.overnightFilterChips
             FilterChip(
                 selected = picked,
                 onClick = { onToggle(filter) },
+                enabled = enabled,
                 label = { Text(filter.label) },
                 leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
             )

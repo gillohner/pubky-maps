@@ -576,6 +576,33 @@ class GuidanceScreenshotTest {
     fun guidanceAlongRouteOvernightEveningTabletDark() =
         capture("guidance-along-route-overnight-evening", Device.Tablet, dark = true) { Guiding(overnightEveningUi) }
 
+    private val plannedOvernightEveningUi =
+        overnightEveningUi.alongRouteSearch!!.copy(hasTileSheet = false)
+
+    @Test
+    fun plannedAlongRouteOvernightEveningPhoneLight() =
+        capture("route-planned-overnight-evening", Device.Phone, dark = false) {
+            RouteScreen(RouteFixtures.ui(), plannedAlongSearch = plannedOvernightEveningUi)
+        }
+
+    @Test
+    fun plannedAlongRouteOvernightEveningPhoneDark() =
+        capture("route-planned-overnight-evening", Device.Phone, dark = true) {
+            RouteScreen(RouteFixtures.ui(), plannedAlongSearch = plannedOvernightEveningUi)
+        }
+
+    @Test
+    fun plannedAlongRouteOvernightEveningTabletLight() =
+        capture("route-planned-overnight-evening", Device.Tablet, dark = false) {
+            RouteScreen(RouteFixtures.ui(), plannedAlongSearch = plannedOvernightEveningUi)
+        }
+
+    @Test
+    fun plannedAlongRouteOvernightEveningTabletDark() =
+        capture("route-planned-overnight-evening", Device.Tablet, dark = true) {
+            RouteScreen(RouteFixtures.ui(), plannedAlongSearch = plannedOvernightEveningUi)
+        }
+
     @Test
     fun guidanceSearchTilesLandscapePhoneLight() =
         capture("guidance-search-tiles", Device.PhoneLandscape, dark = false) {
@@ -620,6 +647,14 @@ class GuidanceScreenshotTest {
 
     @Test
     fun guidanceTappedPlaceTabletDark() = capture("guidance-tapped-place", Device.Tablet, dark = true) { Guiding(tappedPlaceUi) }
+
+    @Test
+    fun guidanceTappedPlaceLargeFontPhoneLight() =
+        capture("guidance-tapped-place", Device.Phone, dark = false, largeFont = true) { Guiding(tappedPlaceUi) }
+
+    @Test
+    fun guidanceTappedPlaceLargeFontPhoneDark() =
+        capture("guidance-tapped-place", Device.Phone, dark = true, largeFont = true) { Guiding(tappedPlaceUi) }
 
     private val searchFuelUi =
         guidance(onTheWay).copy(

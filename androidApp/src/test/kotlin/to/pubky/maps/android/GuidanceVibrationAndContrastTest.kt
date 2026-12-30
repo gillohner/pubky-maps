@@ -10,8 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -132,7 +132,19 @@ class GuidanceVibrationAndContrastTest {
 
     @Test
     fun unmountingPhoneHighContrastDisposesListenersCleanly() {
-        val shadowUiMode: ShadowUIModeManager = shadowOf(context.getSystemService(UiModeManager::class.java))
+        val uiModeManager = context.getSystemService(UiModeManager::class.java)
+        val shadowUiMode: ShadowUIModeManager = shadowOf(uiModeManager)
+        val globals =
+            UiModeManager::class.java
+                .getDeclaredField("sGlobals")
+                .apply { isAccessible = true }
+                .get(uiModeManager)
+        val listeners =
+            globals.javaClass
+                .getDeclaredField("mContrastChangeListeners")
+                .apply { isAccessible = true }
+                .get(globals) as Map<*, *>
+        val beforeCount = listeners.size
         shadowUiMode.setContrast(0f)
         var mounted by mutableStateOf(true)
         var high: Boolean? = null
@@ -143,9 +155,11 @@ class GuidanceVibrationAndContrastTest {
         }
         compose.waitForIdle()
         assertEquals(false, high)
+        assertEquals(beforeCount + 1, listeners.size)
 
         mounted = false
         compose.waitForIdle()
+        assertEquals(beforeCount, listeners.size)
         shadowUiMode.setContrast(1f)
         compose.waitForIdle()
         assertEquals(false, high)

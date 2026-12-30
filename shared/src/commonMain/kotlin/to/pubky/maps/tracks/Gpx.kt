@@ -567,6 +567,95 @@ object Gpx {
             "agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml " +
             "eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
 
+    /**
+     * Cleans [raw] for a GPX 1.1 `metadata/copyright/@author`: drops XML-disallowed control
+     * characters and returns null when blank.
+     */
+    internal fun validCopyrightAuthor(raw: String?): String? {
+        if (raw == null) return null
+        val cleaned =
+            buildString(raw.length) {
+                for (c in raw) {
+                    if (c == '\t' || c == '\n' || c == '\r' || c >= ' ') append(c)
+                }
+            }.trim()
+        return cleaned.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * [raw] trimmed when it is a valid GPX 1.1 `xsd:gYear` (four or more digits, optional leading
+     * `-`, optional `Z` or `±HH:MM` zone, never year `0000`), else null.
+     */
+    internal fun validCopyrightYear(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!GPX_YEAR.matches(trimmed)) return null
+        val digits =
+            trimmed
+                .trimStart('-')
+                .substringBefore('Z')
+                .substringBefore('+')
+                .substringBefore('-')
+        if (digits.all { it == '0' }) return null
+        return trimmed
+    }
+
+    /**
+     * [raw] trimmed when it is a valid GPX 1.1 `xsd:anyURI` (no whitespace, control characters,
+     * disallowed URI punctuation, broken `%` escapes, or unsafe schemes, and a non-empty host on
+     * `http`/`https`), else null.
+     */
+    internal fun validCopyrightLicense(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        var i = 0
+        while (i < trimmed.length) {
+            val c = trimmed[i]
+            if (c <= ' ' || c.isWhitespace() || c == '\u007F' || c in '\u0080'..'\u009F' || c in INVALID_URI_CHARS) {
+                return null
+            }
+            if (c == '%') {
+                if (i + 2 >= trimmed.length || !isHexDigit(trimmed[i + 1]) || !isHexDigit(trimmed[i + 2])) {
+                    return null
+                }
+                i += 3
+                continue
+            }
+            i++
+        }
+        val sep = trimmed.indexOfAny(charArrayOf(':', '/', '?', '#'))
+        if (sep >= 0 && trimmed[sep] == ':') {
+            val scheme = trimmed.substring(0, sep)
+            if (!URI_SCHEME.matches(scheme)) return null
+            val lowerScheme = scheme.lowercase()
+            if (lowerScheme in DISALLOWED_LICENSE_SCHEMES) return null
+            if (lowerScheme == "http" || lowerScheme == "https") {
+                val rest = trimmed.substring(sep + 1)
+                if (!rest.startsWith("//")) return null
+                val authority =
+                    rest
+                        .substring(2)
+                        .substringBefore('/')
+                        .substringBefore('?')
+                        .substringBefore('#')
+                val afterUser = authority.substringAfter('@')
+                val hostValid =
+                    if (afterUser.startsWith('[')) {
+                        afterUser.indexOf(']') > 1
+                    } else {
+                        afterUser.substringBefore(':').isNotEmpty()
+                    }
+                if (!hostValid) return null
+            }
+        }
+        return trimmed
+    }
+
+    private fun isHexDigit(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
+
+    private val GPX_YEAR = Regex("""-?(?:[1-9][0-9]{3,}|0[0-9]{3})(?:Z|[+-](?:0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00)?""")
+    private const val INVALID_URI_CHARS = "<>\"{}|\\^`"
+    private val URI_SCHEME = Regex("""[A-Za-z][A-Za-z0-9+.-]*""")
+    private val DISALLOWED_LICENSE_SCHEMES = setOf("javascript", "vbscript", "data", "file")
+
     private val SPACES = Regex("[ \t\u00A0]+")
 
     /**
@@ -864,6 +953,7 @@ private class GpxReader : XmlHandler {
     private var firstLineName: String? = null
     private var nameText: StringBuilder? = null
     private var isGpx = false
+    private var finishedRoot = false
 
     /**
      * The file's first `metadata/copyright` that names an author, once read ([copyright]); [copyrightAuthor]
@@ -918,7 +1008,8 @@ private class GpxReader : XmlHandler {
         name: String,
         attributes: Map<String, String>,
     ): Boolean {
-        // Only the first element decides; what follows the root (a second `gpx`, a stray tag) is read on.
+        // Only the first element decides; once the root `</gpx>` closes, file-level metadata and
+        // waypoints stop so trailing markup cannot spoof them, while trailing `<gpx>` tracks still read.
         if (!isGpx) {
             if (name != "gpx") return false
             isGpx = true
@@ -926,12 +1017,14 @@ private class GpxReader : XmlHandler {
         val parent = path.lastOrNull()
         when (name) {
             "trkseg", "rte" -> {
-                line = ArrayList()
-                heights = ArrayList()
-                heightPoints = ArrayList()
-                firstTime = null
-                lastTime = null
-                times = 0
+                if (path.firstOrNull() == "gpx") {
+                    line = ArrayList()
+                    heights = ArrayList()
+                    heightPoints = ArrayList()
+                    firstTime = null
+                    lastTime = null
+                    times = 0
+                }
             }
 
             "trkpt", "rtept" -> {
@@ -956,7 +1049,7 @@ private class GpxReader : XmlHandler {
             }
 
             "wpt" -> {
-                if (parent == "gpx" && path.size == 1) {
+                if (!finishedRoot && parent == "gpx" && path.size == 1) {
                     waypoint = pointOf(attributes)
                     waypointName = null
                     waypointDesc = null
@@ -989,17 +1082,19 @@ private class GpxReader : XmlHandler {
             }
 
             "copyright" -> {
-                // The file's own, right in its metadata; a copyright inside extensions is another thing's.
-                if (parent == "metadata" && path.size == 2 && copyright == null) {
+                // The file's own, right in the first `<gpx>`'s metadata; trailing or nested ones are ignored.
+                if (!finishedRoot && parent == "metadata" && path.size == 2 && path.firstOrNull() == "gpx" && copyright == null) {
                     copyrightOpen = true
-                    copyrightAuthor = attributes["author"]?.trim()?.takeIf { it.isNotEmpty() }
+                    copyrightAuthor = Gpx.validCopyrightAuthor(attributes["author"])
                     copyrightYear = null
                     copyrightLicense = null
                 }
             }
 
             "year", "license" -> {
-                if (copyrightOpen && parent == "copyright" && path.size == 3) copyrightPart = StringBuilder()
+                if (copyrightOpen && parent == "copyright" && path.size == 3 && path.firstOrNull() == "gpx") {
+                    copyrightPart = StringBuilder()
+                }
             }
         }
         // Some apps write a description's HTML as markup, not as text: it reads as the HTML it is.
@@ -1059,7 +1154,8 @@ private class GpxReader : XmlHandler {
         timeText?.append(text)
         waypointText?.let { appendRead(it, text) }
         urlText?.append(text)
-        copyrightPart?.append(text)
+        // Read copyright `year` and `license` text only directly inside those elements, never from nested tags.
+        if (path.size == 4) copyrightPart?.append(text)
     }
 
     /**
@@ -1074,6 +1170,7 @@ private class GpxReader : XmlHandler {
                 endLast(closedName, parent)
             }
         if (!closed) waypointText?.let { appendHtmlTag(it, "</$name>") }
+        if (isGpx && stack.path.isEmpty()) finishedRoot = true
     }
 
     private fun endLast(
@@ -1167,17 +1264,21 @@ private class GpxReader : XmlHandler {
 
             "year", "license" -> {
                 // Only the part right in the copyright: one nested inside it is not its own.
-                if (parent == "copyright" && path.size == 3) {
+                if (parent == "copyright" && path.size == 3 && path.firstOrNull() == "gpx") {
                     copyrightPart?.let { part ->
-                        val read = part.toString().trim().takeIf { it.isNotEmpty() }
-                        if (name == "year") copyrightYear = copyrightYear ?: read else copyrightLicense = copyrightLicense ?: read
+                        val raw = part.toString()
+                        if (name == "year") {
+                            copyrightYear = copyrightYear ?: Gpx.validCopyrightYear(raw)
+                        } else {
+                            copyrightLicense = copyrightLicense ?: Gpx.validCopyrightLicense(raw)
+                        }
                     }
                     copyrightPart = null
                 }
             }
 
             "copyright" -> {
-                if (copyrightOpen && parent == "metadata" && path.size == 2) {
+                if (copyrightOpen && parent == "metadata" && path.size == 2 && path.firstOrNull() == "gpx") {
                     // GPX 1.1 requires the author; a copyright without one names nobody to credit.
                     copyright = copyrightAuthor?.let { GpxCopyright(author = it, license = copyrightLicense, year = copyrightYear) }
                     copyrightOpen = false
@@ -1214,10 +1315,10 @@ private class GpxReader : XmlHandler {
      */
     private fun nameWanted(parent: String?): Boolean =
         when (parent) {
-            "metadata" -> path.size == 2
-            "gpx" -> path.size == 1
-            "trk", "rte" -> true
-            "wpt" -> waypoint != null && path.size == 2
+            "metadata" -> !finishedRoot && path.size == 2 && path.firstOrNull() == "gpx"
+            "gpx" -> !finishedRoot && path.size == 1
+            "trk", "rte" -> !finishedRoot && path.size == 2 && path.firstOrNull() == "gpx"
+            "wpt" -> !finishedRoot && waypoint != null && path.size == 2 && path.firstOrNull() == "gpx"
             else -> false
         }
 

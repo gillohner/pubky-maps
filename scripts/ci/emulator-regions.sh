@@ -20,9 +20,10 @@
 #    into an emptied bar, each of which must find a place, and then the same 15 once more: the app
 #    logs how long each search of the regions took (debug builds, never the text), and the median
 #    and the 90th percentile of the first and of the second time go into timings.txt. The median of
-#    the first time must stay under $search_median_ms. Then one search is typed over Berlin, far
-#    outside both regions, where a common word reads all its places: its time goes into
-#    timings.txt too, and is held to nothing.
+#    the first time must stay under $search_median_ms scaled by the runner's speed in this job
+#    (region_search_timing.py). Then one search is typed over Berlin, far outside both regions,
+#    where a common word reads all its places: its time goes into timings.txt too, and is held to
+#    nothing.
 # The screenshots are <out dir>/regions-z<zoom>.png, region-search.png, region-place.png and
 # chip.png; timings in timings.txt.
 # Usage: emulator-regions.sh <apk> <out dir>
@@ -45,10 +46,9 @@ adb reverse tcp:$port tcp:$port > /dev/null
 
 vaduz_lat=47.1410
 vaduz_lon=9.5209
-# The most the median of the searches typed for the first time in Switzerland's file may take on the
-# emulator, in ms. Three runs measured 159, 181 and 280 ms (debug build, 15 searches; the last two
-# the same code on two runners): twice the slowest of them, so a search that misses its index
-# fails here, and a slow runner does not.
+# Base limit for the median of the searches typed for the first time in Switzerland's file, in ms.
+# region_search_timing.py scales it up to 1.5x when both the offline map draw and the repeated
+# searches in this job ran slower than the CI medians (275 ms repeated, 8300 ms offline map).
 search_median_ms=600
 : > "$out/timings.txt"
 
@@ -358,27 +358,7 @@ for _ in $(seq 1 10); do
     seen=$now
 done
 read_logcat -s PubkyMapsRegionSearch:D >> "$out/search-times.txt" 2> /dev/null || fail "could not read outside-region search times"
-python3 -I - "$out/search-times.txt" "$searches" "$search_median_ms" "$first_time" "$inside" <<'PY' | tee -a "$out/timings.txt"
-import re, sys
-logged = [int(ms) for ms in re.findall(r"searched the regions in (\d+) ms", open(sys.argv[1]).read())]
-typed, limit, first_time, inside = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
-if len(logged) <= typed or not 0 < first_time < inside < len(logged):
-    sys.exit(f"only {len(logged)} searches of the regions were logged for {typed + 1} typed; see search-times.txt")
-
-
-def said(times):
-    times = sorted(times)
-    return (f"{len(times)} searches, median {times[len(times) // 2]} ms, "
-            f"90th percentile {times[min(len(times) - 1, int(len(times) * 0.9))]} ms, slowest {times[-1]} ms")
-
-
-print(f"offline search in Switzerland's search file, each search for the first time: {said(logged[:first_time])}")
-print(f"offline search in Switzerland's search file, each search once more: {said(logged[first_time:inside])}")
-print(f"offline search from Berlin, outside the regions, for a word in thousands of places: {logged[-1]} ms")
-median = sorted(logged[:first_time])[first_time // 2]
-if median > limit:
-    sys.exit(f"the median of the searches typed for the first time took {median} ms, over {limit} ms")
-PY
+python3 -I "$here/region_search_timing.py" "$out/search-times.txt" "$out/timings.txt" "$searches" "$search_median_ms" "$first_time" "$inside" | tee -a "$out/timings.txt"
 check_alive "search times"
 check_strict_mode "searches in Switzerland's search file"
 echo "emulator-regions: ok"

@@ -17,11 +17,14 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
@@ -36,10 +39,20 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowTextToSpeech
 import org.w3c.dom.Element
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.map.GuidanceSpeechEffect
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.routing.AndroidSpeaker
+import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.Route
+import to.pubky.maps.routing.RouteAnswer
+import to.pubky.maps.routing.RouteStep
+import to.pubky.maps.routing.Routing
 import to.pubky.maps.routing.Speaker
+import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.Turn
 import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.ui.PubkyMapsTheme
 import java.io.File
@@ -212,4 +225,60 @@ class GuidanceVoiceTest {
         compose.onNodeWithContentDescription("Voice guidance").assertDoesNotExist()
         compose.onNodeWithText("End").assertExists()
     }
+
+    @Test
+    fun uiSpeakerSpeaksFirstPromptOnceReadyWithoutWaitingForNextFix() =
+        runTest(UnconfinedTestDispatcher()) {
+            val origin = GeoPoint(47.3769, 8.5417)
+            val mid = GeoPoint(47.3755, 8.5425)
+            val dest = GeoPoint(47.3702, 8.5450)
+            val route =
+                Route(
+                    seconds = 300.0,
+                    meters = 1400.0,
+                    points = listOf(origin, mid, dest),
+                    steps =
+                        listOf(
+                            RouteStep("Drive south.", Turn.Depart, 200.0, origin, 0, seconds = 30.0),
+                            RouteStep("Turn right onto Museumstrasse.", Turn.Right, 1000.0, mid, 1, seconds = 220.0),
+                            RouteStep("Arrive at Kunsthaus Zurich.", Turn.Arrive, 0.0, dest, 2, seconds = 0.0),
+                        ),
+                )
+            val directions =
+                DirectionsController(
+                    Routing { _, _ -> RouteAnswer.Found(route, "s") },
+                    backgroundScope,
+                    work = UnconfinedTestDispatcher(testScheduler),
+                )
+            directions.start("osm:node/1", dest, origin, mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(origin, 5.0, placeName = "Kunsthaus Zurich")
+
+            val said = mutableListOf<String>()
+            val readySpeaker =
+                object : Speaker {
+                    override fun say(text: String) {
+                        said += text
+                    }
+
+                    override fun stop() = Unit
+                }
+            var speaker by mutableStateOf<Speaker?>(null)
+            compose.setContent {
+                GuidanceSpeechEffect(
+                    directions = directions,
+                    useInUiSpeaker = true,
+                    speaker = speaker,
+                    voice = true,
+                    distanceUnit = DistanceUnit.Kilometres,
+                )
+            }
+            compose.waitForIdle()
+            assertEquals(emptyList<String>(), said)
+
+            // TTS finishes initializing after Start without another GPS fix arriving.
+            compose.runOnUiThread { speaker = readySpeaker }
+            compose.waitForIdle()
+            assertEquals(listOf("Drive south."), said)
+        }
 }

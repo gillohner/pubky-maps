@@ -76,6 +76,12 @@ interface OutboxFiles {
     fun deleteAllBut(keep: Set<String>)
 }
 
+/**
+ * A read at once this soon after a failed one is skipped: long enough for the homeserver's answer that turns
+ * the account Online after the phone came online, short against the first retry's 15 s.
+ */
+private const val ACCOUNT_RETRY_GAP_MS = 5_000L
+
 internal const val OFFLINE_MESSAGE = "You're offline. Your changes will be sent when you're back online."
 internal const val BUSY_MESSAGE = "Your homeserver is busy. Your changes will be sent a little later."
 
@@ -144,7 +150,7 @@ class WriteController(
      * answers the earlier list gave are asked again ([pinakesChanged]).
      */
     private val pinakesServers: Flow<List<String>> = emptyFlow(),
-    /** Waits between attempts while offline; the last one repeats. */
+    /** Waits between attempts while offline, and between reads of an account's data the disk failed; the last one repeats. */
     private val retryDelays: List<Duration> = listOf(15.seconds, 30.seconds, 60.seconds, 120.seconds, 300.seconds),
     /** Keeps phone-only collection covers and cached homeserver collection covers on this phone. */
     private val covers: CollectionCoverStore = NoCollectionCoverStore,
@@ -226,6 +232,30 @@ class WriteController(
 
     /** Whether the signed-in [viewer]'s outbox was read from [store] without error. */
     private var outboxRead = false
+
+    /**
+     * Whether all of the signed-in [viewer]'s data on the phone (outbox, lists, posts, names) was read:
+     * until then nothing is sent, so a write made meanwhile never goes out before older ones still on disk.
+     */
+    private var accountRead = false
+
+    /** Reads the account's data again after the disk failed ([readAccount]); [accountReadRetries] spaces the attempts. */
+    private var accountReadJob: Job? = null
+    private var accountReadRetries = 0
+
+    /** Counts scheduled reads: only the latest one runs, so a read that was due as [flush] read at once is dropped. */
+    private var accountReadAttempt = 0
+
+    /** Whether the last account state seen said the homeserver is reached: coming back reads unread data at once. */
+    private var accountOnline = false
+
+    /**
+     * When the last read of the account's data failed ([readAccount]). Triggers come in pairs (the account
+     * state at start and the app coming to the front; [flush] as the phone comes online and the account
+     * turning Online after the homeserver answered): the second does not read the failing disk again, which
+     * would only push the next retry a step further away ([readAccountLater]).
+     */
+    private var accountReadFailedAt: Long? = null
 
     private val actions = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -1794,6 +1824,12 @@ class WriteController(
             retryJob?.cancel()
             retryJob = null
             coverDeletesTriedThisPass = emptySet()
+            // The app came to the front: an account whose data could not be read is read again now.
+            val user = unreadAccountToRead()
+            if (user != null) {
+                retryAccountReadNow(user)?.let { finishAccountRead(it) }
+                return@enqueue
+            }
             send()
         }
 
@@ -1900,14 +1936,18 @@ class WriteController(
     // --- The account ------------------------------------------------------------------------
 
     private suspend fun accountChanged(state: AccountState) {
-        val user = (state as? AccountState.SignedIn)?.takeUnless { it.signingOut }?.user?.publicKey
+        val live = (state as? AccountState.SignedIn)?.takeUnless { it.signingOut }
+        val user = live?.user?.publicKey
         val noAccount =
             state is AccountState.SignedOut ||
                 state is AccountState.SigningIn ||
                 state is AccountState.Unavailable
+        val online = live?.connection == Connection.Online
+        val cameOnline = online && !accountOnline
+        accountOnline = online
         var cancelled = false
         try {
-            loadAccount(user, noAccount)
+            loadAccount(user, noAccount, cameOnline)
         } catch (e: CancellationException) {
             cancelled = true
             throw e
@@ -1920,6 +1960,11 @@ class WriteController(
                 accountKnown = state != AccountState.Loading
             }
         }
+        accountLoaded()
+    }
+
+    /** Once the account's data is read and it is online: what waits goes out and its data is fetched. */
+    private suspend fun accountLoaded() {
         publish()
         if (canSend()) {
             send()
@@ -1936,8 +1981,14 @@ class WriteController(
     private suspend fun loadAccount(
         user: String?,
         noAccount: Boolean,
+        cameOnline: Boolean,
     ) {
         val previousViewer = viewer
+        if (user != null && user == previousViewer && cameOnline && unreadAccountToRead() == user) {
+            // The homeserver is reached again while the account's data on the phone is still unread
+            // (the disk failed): read it now, as the app coming to the front does, not at the next retry.
+            retryAccountReadNow(user)
+        }
         if (user != previousViewer) {
             generation++
             sendJob?.cancel()
@@ -1982,6 +2033,12 @@ class WriteController(
             toldOffline = false
             viewer = user
             outboxRead = false
+            accountRead = false
+            accountReadJob?.cancel()
+            accountReadJob = null
+            accountReadRetries = 0
+            accountReadAttempt++
+            accountReadFailedAt = null
             // The earlier account's data goes before the disk is read, so a read that fails sends,
             // shows and edits nothing of it under the new account.
             queue = emptyList()
@@ -1996,39 +2053,7 @@ class WriteController(
                     ioOrNull { privateRouteCache?.clear() }
                     ioOrNull { store.setHasPrivateRoutes(false) }
                 }
-                val loaded = io { store.queue() }
-                val retired = loaded.filter { it.op is WriteOp.RetiredTypedPost }
-                if (retired.isNotEmpty()) {
-                    retired.forEach { io { store.remove(it.seq) } }
-                    retired.forEach { item ->
-                        val op = item.op as WriteOp.RetiredTypedPost
-                        tell(op.reason)
-                    }
-                }
-                queue = loaded.filterNot { it.op is WriteOp.RetiredTypedPost }
-                outboxRead = true
-                lists = io { store.lists() }
-                cachedPosts = io { store.posts() }
-                ratings = io { store.ratings() }
-                hasStoredPrivateRoutes = ioOrNull { store.hasPrivateRoutes() } == true
-                if (privateRoutesEnabled()) loadCachedPrivateRoutes(user) else cachedPrivateRoutes = emptyList()
-                labels = io { store.labels() }
-                points = io { store.points() }
-                summaries = io { store.summaries() }
-                val time = now()
-                cardsAsked =
-                    ioOrNull { store.namelessPlaces(since = time - NAMELESS_KEPT_FOR.inWholeMilliseconds, until = time) }.orEmpty()
-                // The answers Pinakes gave in this process apply at once; the next scan asks about the rest.
-                checkListPages(ask = false)
-                // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
-                // A cleanup that fails loses no change and is tried again at the next sign-in or start.
-                val keepFiles = queuedPhotoFiles(queue)
-                ioOrNull { files.deleteAllBut(keepFiles) }
-                val persistedDeletes = ioOrNull { store.pendingCoverDeletes() }.orEmpty()
-                val validDeletes = persistedDeletes.filter { isOwnCoverFileUri(it, user) }.toSet()
-                (persistedDeletes - validDeletes).forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
-                pendingCoverDeletes = validDeletes
-                syncAccountCovers(prune = false)
+                readAccount(user)
             } else {
                 extraTypedPlaces = emptyList()
             }
@@ -2045,9 +2070,117 @@ class WriteController(
         }
     }
 
+    /**
+     * Reads [user]'s data on the phone: their outbox, lists, posts and names. True when all of it was read;
+     * when the disk fails, false, told once, and read again later ([readAccountLater]), the writes waiting
+     * on disk until then.
+     */
+    private suspend fun readAccount(user: String): Boolean {
+        try {
+            val loaded = io { store.queue() }
+            val retired = loaded.filter { it.op is WriteOp.RetiredTypedPost }
+            // Each told as it leaves the outbox, so a read that fails halfway and is tried again tells each once.
+            retired.forEach { item ->
+                io { store.remove(item.seq) }
+                tell((item.op as WriteOp.RetiredTypedPost).reason)
+            }
+            queue = loaded.filterNot { it.op is WriteOp.RetiredTypedPost }
+            outboxRead = true
+            lists = io { store.lists() }
+            cachedPosts = io { store.posts() }
+            ratings = io { store.ratings() }
+            hasStoredPrivateRoutes = ioOrNull { store.hasPrivateRoutes() } == true
+            if (privateRoutesEnabled()) loadCachedPrivateRoutes(user) else cachedPrivateRoutes = emptyList()
+            labels = io { store.labels() }
+            points = io { store.points() }
+            summaries = io { store.summaries() }
+            val time = now()
+            cardsAsked =
+                ioOrNull { store.namelessPlaces(since = time - NAMELESS_KEPT_FOR.inWholeMilliseconds, until = time) }.orEmpty()
+            // The answers Pinakes gave in this process apply at once; the next scan asks about the rest.
+            checkListPages(ask = false)
+            // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
+            // A cleanup that fails loses no change and is tried again at the next sign-in or start.
+            val keepFiles = queuedPhotoFiles(queue)
+            ioOrNull { files.deleteAllBut(keepFiles) }
+            val persistedDeletes = ioOrNull { store.pendingCoverDeletes() }.orEmpty()
+            val validDeletes = persistedDeletes.filter { isOwnCoverFileUri(it, user) }.toSet()
+            (persistedDeletes - validDeletes).forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
+            pendingCoverDeletes = validDeletes
+            syncAccountCovers(prune = false)
+            accountRead = true
+            accountReadRetries = 0
+            accountReadFailedAt = null
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (
+            // Any disk failure (SQLiteException, IOException...): nothing of the account was lost, only not read yet.
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+            if (accountReadRetries == 0) {
+                tell(
+                    "Pubky Maps could not read your changes on this phone (${e::class.simpleName}). " +
+                        "It tries again soon; until then nothing is sent.",
+                )
+            }
+            accountReadFailedAt = now()
+            readAccountLater(user)
+            return false
+        }
+    }
+
+    /**
+     * Returns the current [viewer] when its phone data is still unread and the live account still
+     * matches it (not signing out or already switching away); null otherwise.
+     */
+    private fun unreadAccountToRead(): String? {
+        val user = viewer ?: return null
+        if (accountRead || signedIn?.user?.publicKey != user) return null
+        return user
+    }
+
+    /**
+     * Reads [user]'s data at once, in place of the retry that is due; null, reading nothing, when a read
+     * failed less than [ACCOUNT_RETRY_GAP_MS] ago and its retry is still due (it then stays as it is).
+     */
+    private suspend fun retryAccountReadNow(user: String): Boolean? {
+        val failedAt = accountReadFailedAt
+        // A clock set back counts as a new moment, so a skipped read never waits for the clock to catch up.
+        if (failedAt != null && now() - failedAt in 0 until ACCOUNT_RETRY_GAP_MS && accountReadJob?.isActive == true) {
+            return null
+        }
+        accountReadJob?.cancel()
+        accountReadJob = null
+        accountReadAttempt++
+        return readAccount(user)
+    }
+
+    private suspend fun finishAccountRead(read: Boolean) {
+        if (read) accountLoaded() else publish()
+    }
+
+    /** Reads [user]'s data again after a wait that grows with each failure, while they stay the account. */
+    private fun readAccountLater(user: String) {
+        val wait = retryDelays[minOf(accountReadRetries, retryDelays.lastIndex)]
+        accountReadRetries++
+        val made = generation
+        val attempt = ++accountReadAttempt
+        accountReadJob =
+            scope.launch {
+                delay(wait)
+                enqueue {
+                    if (made != generation || attempt != accountReadAttempt) return@enqueue
+                    accountReadJob = null
+                    if (unreadAccountToRead() != user) return@enqueue
+                    finishAccountRead(readAccount(user))
+                }
+            }
+    }
+
     private fun canSend(): Boolean {
         val live = signedIn ?: return false
-        return live.connection == Connection.Online && viewer != null && live.user.publicKey == viewer
+        return live.connection == Connection.Online && viewer != null && accountRead && live.user.publicKey == viewer
     }
 
     // --- Sending ----------------------------------------------------------------------------

@@ -12,14 +12,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -32,7 +32,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.routing.TrackSegment
@@ -194,7 +193,7 @@ fun TransitVectorRouteHeader(
                 Icon(AppIcons.ArrowBack, contentDescription = "Back")
             }
         } else {
-            Spacer(Modifier.padding(start = Space.md))
+            Spacer(Modifier.width(Space.md))
         }
         Row(
             Modifier.weight(1f).padding(vertical = Space.xs),
@@ -210,8 +209,6 @@ fun TransitVectorRouteHeader(
                 title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -219,6 +216,8 @@ fun TransitVectorRouteHeader(
             IconButton(onClick = onClose) {
                 Icon(AppIcons.Close, contentDescription = "Close")
             }
+        } else {
+            Spacer(Modifier.width(Space.md))
         }
     }
 }
@@ -267,6 +266,7 @@ fun TransitVectorRouteBody(
                     Box(
                         Modifier
                             .heightIn(min = TouchTarget)
+                            .widthIn(min = TouchTarget)
                             .clip(MaterialTheme.shapes.small)
                             .alpha(if (isSelected) 1f else 0.72f)
                             .semantics { selected = isSelected }
@@ -311,11 +311,23 @@ fun TransitVectorRouteBody(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (onRetryStops != null) {
-                        TextButton(
-                            onClick = onRetryStops,
-                            modifier = Modifier.offset(x = (-12).dp),
+                        Box(
+                            Modifier
+                                .heightIn(min = TouchTarget)
+                                .widthIn(min = TouchTarget)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Try again",
+                                    onClick = onRetryStops,
+                                ).padding(vertical = Space.xs),
+                            contentAlignment = Alignment.CenterStart,
                         ) {
-                            Text("Try again")
+                            Text(
+                                "Try again",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }
@@ -374,8 +386,6 @@ fun TransitVectorRouteBody(
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isMajor || focused) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -385,21 +395,24 @@ fun TransitVectorRouteBody(
             }
         }
         Spacer(Modifier.height(Space.xs))
-        Text(
-            "Open route on OpenStreetMap",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            textDecoration = TextDecoration.Underline,
-            modifier =
-                Modifier
-                    .heightIn(min = TouchTarget)
-                    .clip(MaterialTheme.shapes.small)
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "Open route on OpenStreetMap",
-                        onClick = { onOpenOsmRelation(route.relId) },
-                    ).padding(vertical = Space.xs),
-        )
+        Box(
+            Modifier
+                .heightIn(min = TouchTarget)
+                .clip(MaterialTheme.shapes.small)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Open route on OpenStreetMap",
+                    onClick = { onOpenOsmRelation(route.relId) },
+                ).padding(vertical = Space.xs),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(
+                "Open route on OpenStreetMap",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                textDecoration = TextDecoration.Underline,
+            )
+        }
         Spacer(Modifier.height(Space.md))
     }
 }

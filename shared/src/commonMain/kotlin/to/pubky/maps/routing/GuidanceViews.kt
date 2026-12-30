@@ -8,9 +8,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,7 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -49,8 +51,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.fuel.FuelGrade
@@ -73,6 +78,10 @@ import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import kotlin.time.Clock
 import kotlin.time.Instant
+
+internal const val GUIDANCE_BANNER_TAG = "guidance-banner"
+internal const val GUIDANCE_BAR_TAG = "guidance-bar"
+internal const val GUIDED_PLACE_CARD_TAG = "guided-place-card"
 
 /** Quick card shown over the guidance bar when the user taps a place on the map while navigating. */
 data class GuidedPlaceCardUi(
@@ -98,6 +107,7 @@ data class GuidanceSearchUi(
     val onToggleOvernightFilter: (OvernightFilter) -> Unit = {},
     val onToggleNearEvening: () -> Unit = {},
     val now: PlaceClock? = null,
+    val hasTileSheet: Boolean = true,
 )
 
 /** A route guiding the user ([Directions.guiding]), and what they can do while it does. */
@@ -525,7 +535,7 @@ fun GuidanceBanner(
     val text = guidanceText(ui.directions, ui.placeName, ui.now ?: Clock.System.now(), currentDistanceUnit)
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().testTag(GUIDANCE_BANNER_TAG),
         shape = MaterialTheme.shapes.large,
         color = if (text.alert) colors.errorContainer else colors.primary,
         contentColor = if (text.alert) colors.onErrorContainer else colors.onPrimary,
@@ -589,113 +599,51 @@ fun GuidanceBanner(
 
 /**
  * The bar under the map while a route guides the user: the time and the way left, when they get
- * there ([guidanceBarText]; once they arrived, when they did), and **End**. The place's name is in
- * the banner when they arrive; the routing server's credits and Report a map error are in the map's
- * Map data panel. At a large font End goes under the two lines when it does not fit beside them.
+ * there ([guidanceBarText]; once they arrived, when they did), **End**, and, when intermediate
+ * stops lie ahead, the next-stop row expanding into the **Stops ahead** list (scrolling within
+ * the bar's bounded height so **Add stop** and **End** stay visible). The place's name is
+ * in the banner when they arrive; the routing server's credits and Report a map error are in the
+ * map's Map data panel. At a large font **End** and **Skip stop** / remove actions drop below their
+ * lines when they do not fit beside them, and stop and destination names wrap up to two lines.
  */
 @Composable
 fun GuidanceBar(
     ui: GuidanceUi,
     modifier: Modifier = Modifier,
     showStops: Boolean = true,
+    stopsExpanded: Boolean? = null,
+    onStopsExpandedChange: ((Boolean) -> Unit)? = null,
+    renderStops: Boolean = true,
 ) {
     val stopsAhead = if (ui.directions.mode == TravelMode.Transit) emptyList() else ui.directions.stopsAhead
     val firstStopNumber = ui.directions.reachedStops + 1
-    var stopsExpanded by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(stopsAhead.isEmpty(), showStops) {
-        if (stopsAhead.isEmpty() || !showStops) stopsExpanded = false
+    var localStopsExpanded by rememberSaveable { mutableStateOf(false) }
+    val expanded = stopsExpanded ?: localStopsExpanded
+    val setExpanded: (Boolean) -> Unit = { value ->
+        if (onStopsExpandedChange != null) onStopsExpandedChange(value) else localStopsExpanded = value
     }
-    if (showStops && stopsExpanded && stopsAhead.isNotEmpty()) {
-        SystemBack { stopsExpanded = false }
+    LaunchedEffect(stopsAhead.isEmpty(), showStops) {
+        if (stopsAhead.isEmpty() || !showStops) setExpanded(false)
+    }
+    if (showStops && expanded && stopsAhead.isNotEmpty()) {
+        SystemBack { setExpanded(false) }
     }
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().testTag(GUIDANCE_BAR_TAG),
         shape = MaterialTheme.shapes.large,
         color = MapSurfaces.control,
         border = MapSurfaces.edge,
         shadowElevation = Elevation.raised,
     ) {
         Column(Modifier.fillMaxWidth()) {
-            if (showStops && stopsExpanded && stopsAhead.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, top = Space.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Stops ahead",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f).semantics { heading() },
-                    )
-                    IconButton(onClick = { stopsExpanded = false }) {
-                        Icon(AppIcons.ExpandMore, contentDescription = "Hide stops")
-                    }
-                }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = Space.lg),
-                ) {
-                    stopsAhead.forEachIndexed { index, stop ->
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = TouchTarget),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            StopNumberBadge(firstStopNumber + index)
-                            Spacer(Modifier.width(Space.sm))
-                            Text(
-                                stop.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (index == 0) {
-                                ui.onSkipNextStop?.let { skip ->
-                                    TextButton(onClick = skip, enabled = !ui.directions.rerouting) { Text("Skip stop") }
-                                }
-                            }
-                            ui.onRemoveStop?.let { remove ->
-                                IconButton(onClick = { remove(index) }, enabled = !ui.directions.rerouting) {
-                                    Icon(AppIcons.Close, contentDescription = "Remove ${stop.name}")
-                                }
-                            }
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = TouchTarget),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            AppIcons.Place,
-                            contentDescription = null,
-                            tint = MapColors.Pin,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(Modifier.width(Space.sm))
-                        Text(
-                            ui.placeName,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (ui.directions.canAddGuidedStop && ui.onSearchAlongRoute != null) {
-                    TextButton(
-                        onClick = {
-                            stopsExpanded = false
-                            ui.onSearchAlongRoute.invoke()
-                        },
-                        modifier = Modifier.padding(horizontal = Space.md),
-                    ) {
-                        Icon(AppIcons.Add, contentDescription = null)
-                        Spacer(Modifier.width(Space.xs))
-                        Text("Add stop")
-                    }
-                }
-                HorizontalDivider()
+            if (renderStops && showStops && expanded && stopsAhead.isNotEmpty()) {
+                GuidanceStopsContent(
+                    ui = ui,
+                    stopsAhead = stopsAhead,
+                    firstStopNumber = firstStopNumber,
+                    onClose = { setExpanded(false) },
+                    includeBottomDivider = true,
+                )
             }
             NoteWithAction(
                 note = {
@@ -715,36 +663,214 @@ fun GuidanceBar(
                 action = { FilledTonalButton(onClick = ui.onEnd) { Text("End") } },
                 modifier = Modifier.padding(start = Space.lg, end = Space.md, top = Space.md, bottom = Space.md),
             )
-            if (showStops && !stopsExpanded && stopsAhead.isNotEmpty()) {
+            if (renderStops && showStops && !expanded && stopsAhead.isNotEmpty()) {
                 HorizontalDivider()
-                val more = if (stopsAhead.size > 1) " (+${stopsAhead.size - 1})" else ""
-                NoteWithAction(
-                    note = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StopNumberBadge(firstStopNumber)
-                            Spacer(Modifier.width(Space.sm))
-                            Text(
-                                "Next: ${stopsAhead.first().name}$more",
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    action = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ui.onSkipNextStop?.let { skip ->
-                                TextButton(onClick = skip, enabled = !ui.directions.rerouting) { Text("Skip stop") }
-                            }
-                            IconButton(onClick = { stopsExpanded = true }) {
-                                Icon(AppIcons.ExpandLess, contentDescription = "Stops")
-                            }
-                        }
-                    },
-                    modifier = Modifier.padding(start = Space.lg, end = Space.xs, top = Space.xs, bottom = Space.xs),
+                GuidanceNextStopRow(
+                    ui = ui,
+                    stopsAhead = stopsAhead,
+                    firstStopNumber = firstStopNumber,
+                    onExpand = { setExpanded(true) },
                 )
             }
         }
+    }
+}
+
+/**
+ * Standalone stops card used beside the turn banner on short wide screens so the next-stop row,
+ * expanded **Stops ahead** list, **Add stop**, and **End** all stay visible without clipping or
+ * covering the banner.
+ */
+@Composable
+internal fun GuidanceStopsCard(
+    ui: GuidanceUi,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val stopsAhead = if (ui.directions.mode == TravelMode.Transit) emptyList() else ui.directions.stopsAhead
+    if (stopsAhead.isEmpty()) return
+    val firstStopNumber = ui.directions.reachedStops + 1
+    Surface(
+        modifier = modifier.fillMaxWidth().testTag("guidance-stops-card"),
+        shape = MaterialTheme.shapes.large,
+        color = MapSurfaces.control,
+        border = MapSurfaces.edge,
+        shadowElevation = Elevation.raised,
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            if (expanded) {
+                GuidanceStopsContent(
+                    ui = ui,
+                    stopsAhead = stopsAhead,
+                    firstStopNumber = firstStopNumber,
+                    onClose = { onExpandedChange(false) },
+                    includeBottomDivider = false,
+                    expandsDownward = true,
+                )
+            } else {
+                GuidanceNextStopRow(
+                    ui = ui,
+                    stopsAhead = stopsAhead,
+                    firstStopNumber = firstStopNumber,
+                    onExpand = { onExpandedChange(true) },
+                    expandsDownward = true,
+                )
+            }
+        }
+    }
+}
+
+internal fun guidanceStopsChevron(
+    expandsDownward: Boolean,
+    expanded: Boolean,
+): ImageVector = if (expandsDownward == expanded) AppIcons.ExpandLess else AppIcons.ExpandMore
+
+@Composable
+private fun GuidanceNextStopRow(
+    ui: GuidanceUi,
+    stopsAhead: List<RouteStop>,
+    firstStopNumber: Int,
+    onExpand: () -> Unit,
+    expandsDownward: Boolean = false,
+) {
+    val more = if (stopsAhead.size > 1) " (+${stopsAhead.size - 1})" else ""
+    NoteWithAction(
+        note = {
+            Row(Modifier.padding(end = Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                StopNumberBadge(firstStopNumber)
+                Spacer(Modifier.width(Space.sm))
+                Text(
+                    "Next: ${stopsAhead.first().name}$more",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        action = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ui.onSkipNextStop?.let { skip ->
+                    TextButton(onClick = skip, enabled = !ui.directions.rerouting) { Text("Skip stop") }
+                }
+                IconButton(onClick = onExpand) {
+                    Icon(guidanceStopsChevron(expandsDownward, expanded = false), contentDescription = "Stops")
+                }
+            }
+        },
+        modifier = Modifier.padding(start = Space.lg, end = Space.xs, top = Space.xs, bottom = Space.xs),
+    )
+}
+
+@Composable
+private fun ColumnScope.GuidanceStopsContent(
+    ui: GuidanceUi,
+    stopsAhead: List<RouteStop>,
+    firstStopNumber: Int,
+    onClose: () -> Unit,
+    includeBottomDivider: Boolean,
+    expandsDownward: Boolean = false,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, top = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Stops ahead",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        IconButton(onClick = onClose) {
+            Icon(guidanceStopsChevron(expandsDownward, expanded = true), contentDescription = "Hide stops")
+        }
+    }
+    val stopsMaxHeight = 220.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
+    Column(
+        Modifier
+            .weight(1f, fill = false)
+            .fillMaxWidth()
+            .heightIn(max = stopsMaxHeight)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = Space.lg),
+    ) {
+        stopsAhead.forEachIndexed { index, stop ->
+            val hasSkip = index == 0 && ui.onSkipNextStop != null
+            val hasRemove = ui.onRemoveStop != null
+            NoteWithAction(
+                note = {
+                    Row(
+                        Modifier.padding(end = if (hasSkip || hasRemove) Space.sm else 0.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StopNumberBadge(firstStopNumber + index)
+                        Spacer(Modifier.width(Space.sm))
+                        Text(
+                            stop.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                action =
+                    if (hasSkip || hasRemove) {
+                        {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (index == 0) {
+                                    ui.onSkipNextStop?.let { skip ->
+                                        TextButton(onClick = skip, enabled = !ui.directions.rerouting) {
+                                            Text("Skip stop")
+                                        }
+                                    }
+                                }
+                                ui.onRemoveStop?.let { remove ->
+                                    IconButton(onClick = { remove(index) }, enabled = !ui.directions.rerouting) {
+                                        Icon(AppIcons.Close, contentDescription = "Remove ${stop.name}")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget).padding(vertical = Space.xs),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = TouchTarget).padding(vertical = Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                AppIcons.Place,
+                contentDescription = null,
+                tint = MapColors.Pin,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(Space.sm))
+            Text(
+                ui.placeName,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+    if (ui.directions.canAddGuidedStop && ui.onSearchAlongRoute != null) {
+        TextButton(
+            onClick = {
+                onClose()
+                ui.onSearchAlongRoute.invoke()
+            },
+            modifier = Modifier.padding(horizontal = Space.md),
+        ) {
+            Icon(AppIcons.Add, contentDescription = null)
+            Spacer(Modifier.width(Space.xs))
+            Text("Add stop")
+        }
+    }
+    if (includeBottomDivider) {
+        HorizontalDivider()
     }
 }
 
@@ -755,39 +881,121 @@ fun GuidedPlaceCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().testTag(GUIDED_PLACE_CARD_TAG),
         shape = MaterialTheme.shapes.large,
         color = MapSurfaces.control,
         border = MapSurfaces.edge,
         shadowElevation = Elevation.raised,
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, top = Space.sm, bottom = Space.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    place.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!place.detail.isNullOrBlank()) {
+        GuidedPlaceCardLayout(
+            note = {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(end = Space.sm)) {
                     Text(
-                        place.detail,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        place.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (!place.detail.isNullOrBlank()) {
+                        Text(
+                            place.detail,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
+            },
+            action =
+                if (place.canAddStop) {
+                    { FilledTonalButton(onClick = place.onAddStop) { Text("Add stop") } }
+                } else {
+                    null
+                },
+            close = {
+                IconButton(onClick = place.onClose, modifier = Modifier.size(TouchTarget)) {
+                    Icon(AppIcons.Close, contentDescription = "Close")
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, top = Space.sm, bottom = Space.sm),
+        )
+    }
+}
+
+/**
+ * Places [note], optional [action] (**Add stop**) and [close] centred on one row when the unwrapped
+ * text fits beside them, else keeps [close] at top-end beside the full-width [note] and moves
+ * [action] below at the end, bounding [note] to the remaining height so [close] and [action] never
+ * clip.
+ */
+@Composable
+private fun GuidedPlaceCardLayout(
+    note: @Composable () -> Unit,
+    action: (@Composable () -> Unit)?,
+    close: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        contents = listOf(note, action ?: {}, close),
+        modifier = modifier,
+    ) { (noteParts, actionParts, closeParts), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val closePlaceable = closeParts.single().measure(loose)
+        val actionPlaceable = actionParts.firstOrNull()?.measure(loose)
+        val actionWidth = actionPlaceable?.width ?: 0
+        val actionGap = if (actionPlaceable != null) Space.sm.roundToPx() else 0
+        val notePart = noteParts.single()
+        val oneLine = notePart.maxIntrinsicWidth(Constraints.Infinity) + actionWidth + actionGap + closePlaceable.width
+        val room = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.constrainWidth(oneLine)
+        val beside = actionPlaceable == null || oneLine <= room
+        if (beside) {
+            val noteMaxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else Constraints.Infinity
+            val notePlaceable =
+                notePart.measure(
+                    Constraints(
+                        maxWidth = (room - actionWidth - actionGap - closePlaceable.width).coerceAtLeast(0),
+                        maxHeight = noteMaxHeight,
+                    ),
+                )
+            val height = constraints.constrainHeight(maxOf(notePlaceable.height, actionPlaceable?.height ?: 0, closePlaceable.height))
+            val closeY =
+                if (actionPlaceable != null || notePlaceable.height <= closePlaceable.height) {
+                    (height - closePlaceable.height) / 2
+                } else {
+                    0
+                }
+            layout(room, height) {
+                notePlaceable.placeRelative(0, (height - notePlaceable.height) / 2)
+                actionPlaceable?.placeRelative(
+                    (room - closePlaceable.width - actionGap - actionWidth).coerceAtLeast(0),
+                    (height - actionPlaceable.height) / 2,
+                )
+                closePlaceable.placeRelative((room - closePlaceable.width).coerceAtLeast(0), closeY)
             }
-            if (place.canAddStop) {
-                FilledTonalButton(onClick = place.onAddStop) { Text("Add stop") }
-            }
-            IconButton(onClick = place.onClose) {
-                Icon(AppIcons.Close, contentDescription = "Close")
+        } else {
+            val actionTopGap = Space.xs.roundToPx()
+            val actionEndPad = Space.sm.roundToPx()
+            val wrappedAction = checkNotNull(actionPlaceable)
+            val noteMaxHeight =
+                if (constraints.hasBoundedHeight) {
+                    (constraints.maxHeight - wrappedAction.height - actionTopGap).coerceAtLeast(0)
+                } else {
+                    Constraints.Infinity
+                }
+            val notePlaceable =
+                notePart.measure(
+                    Constraints(
+                        maxWidth = (room - closePlaceable.width).coerceAtLeast(0),
+                        maxHeight = noteMaxHeight,
+                    ),
+                )
+            val topHeight = maxOf(notePlaceable.height, closePlaceable.height).coerceAtMost(noteMaxHeight)
+            val height = constraints.constrainHeight(topHeight + actionTopGap + wrappedAction.height)
+            layout(room, height) {
+                notePlaceable.placeRelative(0, ((topHeight - notePlaceable.height) / 2).coerceAtLeast(0))
+                closePlaceable.placeRelative((room - closePlaceable.width).coerceAtLeast(0), 0)
+                wrappedAction.placeRelative((room - actionEndPad - wrappedAction.width).coerceAtLeast(0), topHeight + actionTopGap)
             }
         }
     }

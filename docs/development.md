@@ -105,6 +105,10 @@ the build, including the generated SQLDelight code and core bindings. Warnings i
 (`build.gradle.kts`). On Linux this covers the Android code; the iOS compiles have the same rule but
 run only on macOS.
 
+Test code opts in to kotlinx-coroutines' experimental API in every file (`build.gradle.kts`): the
+test clock (`runCurrent`, `advanceUntilIdle`, `StandardTestDispatcher`) is marked experimental, so a
+test needs no `@OptIn(ExperimentalCoroutinesApi::class)` of its own.
+
 The iOS targets compile only on macOS; on Linux Gradle skips them.
 
 ## Run
@@ -235,7 +239,10 @@ check them against a fake adb).
   800 px fling's finger has lifted (requiring >0.012° south read immediately on write, beyond an
   800 px drag's ~0.0092° max), and Back right after a pan still store the new view. For both theme
   switches, the view must be first written within 1 s of MainActivity's destroy, so it was stored on
-  leaving and not by the new map's 1 s rest.
+  leaving and not by the new map's 1 s rest. On non-debug (release) APKs where `run-as` cannot
+  inspect `no_backup/map-view.json`, `check_release_activity_recreation` still switches the system
+  theme to dark and back and presses Back after opening a `geo:` intent so `MainActivity` recreation
+  and destruction are exercised on the minified build too.
 - Start time: the app calls `reportFullyDrawn` once the map has drawn its first whole view (MapLibre
   idle with a style from the list). The test reads Android's "Displayed" and "Fully drawn" times of
   the first start and of a restart (`scripts/ci/start_time.py`), and fails when the map took longer
@@ -400,9 +407,12 @@ Runs in the `region-pack` job after the region pack, on the same emulator:
    search must be logged and find a place. The same 15 are then typed once more: the first time a
    search also runs code the debug build has not run yet. The median and the 90th percentile of
    the first and of the second time go into `timings.txt`. The median of the first time must stay
-   under 600 ms: three runs measured 159, 181 and 280 ms, the last two for the same code on two
-   runners, so the bound is twice the slowest of them. A search that misses its index fails the
-   test; a slow runner does not.
+   under a base limit of 600 ms scaled up to 1.5x by the runner's speed in the same job
+   (`scripts/ci/region_search_timing.py`, checked by `scripts/ci/region-search-timing-check.py` in
+   the build job): the minimum of the repeated searches' median over 275 ms and the zoom-14 offline
+   map draw over 8300 ms, clamped to 1.0–1.5x (or 1.0x when the draw time is missing). So a
+   search that slows down on a normal runner or misses its index on any runner fails, while a slow
+   runner does not.
 8. The map is opened on Berlin, far outside both regions, and "str" is typed: there a common
    word's places are all read, because no box around the map holds any. Its time goes into
    `timings.txt` and is held to nothing.

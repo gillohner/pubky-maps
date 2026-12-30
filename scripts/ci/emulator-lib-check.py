@@ -123,8 +123,13 @@ def run(screens, script, logcat="", no_device=False):
             (state / "no_device").write_text("1")
         (tmp / "out").mkdir()
         env = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "FAKE_ADB_STATE": str(state)}
+        # Advance bash's SECONDS on integer sleeps so deadline loops finish immediately without waiting real wall-clock seconds.
+        bash_sleep = (
+            'sleep() { echo "$1" >> "$FAKE_ADB_STATE/sleeps"; '
+            'case "$1" in ""|*[!0-9]*) ;; *) SECONDS=$((SECONDS + $1)) ;; esac; }; '
+        )
         done = subprocess.run(
-            ["bash", "-c", f'set -euo pipefail; out="$1"; pkg=to.pubky.maps; source "$2"; {script}', "check", str(tmp / "out"), str(LIB)],
+            ["bash", "-c", f'set -euo pipefail; {bash_sleep}out="$1"; pkg=to.pubky.maps; source "$2"; {script}', "check", str(tmp / "out"), str(LIB)],
             capture_output=True, text=True, env=env, timeout=10 if no_device else 60)
         dumps = len((state / "dumps").read_text().split()) if (state / "dumps").exists() else 0
         taps = (state / "taps").read_text().splitlines() if (state / "taps").exists() else []
@@ -213,18 +218,33 @@ for low in (panel(277, ("Transit", 1249)), panel(277, ("Transit", 1249), ("Vegan
     expect((status, stdout, taps, len(swipes())) == (0, "went on", [LAYERS_BUTTON, HANDLE, VEGAN], 1),
            f"layer_switch on a row below the raised panel's edge: {(status, stdout, taps, swipes())}; {stderr}")
 
-# No such row, a panel that stays at half, a switch that does not turn and a panel that Back leaves open all
-# fail, and nothing but the row is tapped after the handle.
+# A row found on the 4th look (after 3 swipes) is still reached and tapped.
 NO_VEGAN = panel(277, ("Transit", 1249))
-for screens, error, tapped in (
-    ([MAP_WITH_LAYERS, HALF, HALF, NO_VEGAN], "the layers panel has no Vegan", [LAYERS_BUTTON, HANDLE]),
-    ([MAP_WITH_LAYERS, HALF], "the layers panel did not rise from half the screen (Vegan)", [LAYERS_BUTTON, HANDLE]),
-    ([MAP_WITH_LAYERS, HALF, HALF, RAISED], "the switch did not turn Vegan to true (it is false)", [LAYERS_BUTTON, HANDLE, VEGAN]),
-    ([MAP_WITH_LAYERS, HALF, HALF, RAISED, RAISED, VEGAN_ON], "Back did not close the layers panel (Vegan)", [LAYERS_BUTTON, HANDLE, VEGAN]),
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [MAP_WITH_LAYERS, HALF, HALF, RAISED, NO_VEGAN, NO_VEGAN, NO_VEGAN, RAISED, VEGAN_ON, MAP_WITH_LAYERS], SWITCH)
+expect((status, stdout, taps, len(swipes())) == (0, "went on", [LAYERS_BUTTON, HANDLE, VEGAN], 3),
+       f"layer_switch on the 4th layer_row look: {(status, stdout, taps, swipes())}; {stderr}")
+
+# No such row, a panel that stays at half, a switch that does not turn and a panel that Back leaves open all
+# fail, nothing but the row is tapped after the handle, a missing row stops after 3 swipes without swiping
+# past the last look, and the 15 s Back timeout ticks via fake sleep without waiting real wall-clock seconds.
+for screens, error, tapped, expected_swipes, sleeps_ok in (
+    ([MAP_WITH_LAYERS, HALF, HALF, NO_VEGAN], "the layers panel has no Vegan", [LAYERS_BUTTON, HANDLE], 3, lambda s: s == ["1"] * 4),
+    ([MAP_WITH_LAYERS, HALF], "the layers panel did not rise from half the screen (Vegan)", [LAYERS_BUTTON, HANDLE], 0, lambda s: s == ["1"] * 3),
+    ([MAP_WITH_LAYERS, HALF, HALF, RAISED], "the switch did not turn Vegan to true (it is false)", [LAYERS_BUTTON, HANDLE, VEGAN], 0, lambda s: s == ["1"] * 2),
+    ([MAP_WITH_LAYERS, HALF, HALF, RAISED, RAISED, VEGAN_ON], "Back did not close the layers panel (Vegan)", [LAYERS_BUTTON, HANDLE, VEGAN], 0,
+     lambda s: s[:2] == ["1", "1"] and 1 <= len(s[2:]) <= 8 and all(x == "2" for x in s[2:])),
 ):
     status, stdout, stderr, dumps, taps, sleeps = run(screens, SWITCH)
-    expect(status == 1 and f"::error::{error}" in stdout and "went on" not in stdout and taps == tapped,
-           f"layer_switch, expected {error!r}: {(status, stdout[:300], taps)}; {stderr}")
+    expect(status == 1 and f"::error::{error}" in stdout and "went on" not in stdout and taps == tapped
+           and len(swipes()) == expected_swipes and sleeps_ok(sleeps),
+           f"layer_switch, expected {error!r}: {(status, stdout[:300], taps, len(swipes()), sleeps)}; {stderr}")
+
+# back_until_gone sends Back again when another app's ANR dialog took the first press.
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [anr("Pixel Launcher"), RAISED, MAP_WITH_LAYERS], 'back_until_gone "Drag handle" 15 && echo closed')
+expect((status, stdout, taps, [c for c in calls if "KEYCODE_BACK" in c]) == (0, "closed", [WAIT_CENTRE], ["shell input keyevent KEYCODE_BACK"] * 2),
+       f"back_until_gone through a dialog: {(status, stdout, taps, calls)}; {stderr}")
 
 # tap_to: Server lists with its Map style, light row, and the list it opens.
 SERVERS = hierarchy(node("", "android.view.View", "to.pubky.maps", "[0,0][1080,2400]", children=(

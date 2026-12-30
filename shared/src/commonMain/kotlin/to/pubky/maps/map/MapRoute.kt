@@ -133,6 +133,7 @@ import to.pubky.maps.osm.OsmEditTarget
 import to.pubky.maps.place.BitcoinLayerState
 import to.pubky.maps.place.BitcoinPlace
 import to.pubky.maps.place.CellRegionLookup
+import to.pubky.maps.place.DepartureRunUi
 import to.pubky.maps.place.DepartureTapKey
 import to.pubky.maps.place.DeparturesState
 import to.pubky.maps.place.ForagingCell
@@ -747,9 +748,9 @@ fun MapRoute(
     }
 
     fun openTapped(place: PlaceRef) {
-        if (pickingArea) return
+        if (pickingArea || ui.alongRouteOpenState.value) return
         if (guiding) {
-            if (!transitGuiding && place.point != null && !ui.alongRouteOpenState.value) {
+            if (!transitGuiding && place.point != null) {
                 guidedTappedPlace = place
             }
             return
@@ -859,6 +860,7 @@ fun MapRoute(
             guiding = guiding,
             transitGuiding = transitGuiding,
             pickingArea = pickingArea,
+            alongRouteOpen = ui.alongRouteOpenState.value,
             locationState = locationState,
             foraging = foraging,
             emissionZoneMapData = emissionZoneMapData,
@@ -879,7 +881,7 @@ fun MapRoute(
                     routeKey = routeKey,
                     alternativeRoutes = if (guiding) emptyList() else routeAlternatives,
                     onSelectAlternative =
-                        if (guiding || pickingArea || onMapRoutePick != null) {
+                        if (guiding || pickingArea || onMapRoutePick != null || ui.alongRouteOpenState.value) {
                             null
                         } else {
                             { index -> directions?.selectAlternative(index) }
@@ -2299,14 +2301,7 @@ fun rememberPlacePage(
         inlineTagTrigger = inlineTagTrigger,
         bar = route?.let { ui -> { modifier -> RoutePanel(ui, page.title, modifier) } },
         composerOpen = canWrite && composer.open && route == null,
-        shows =
-            PlaceShows(
-                uri = page.place.uri,
-                directions = route != null,
-                run = activeDepartureRunUi?.run?.key?.takeIf { route == null },
-                tripPage = transitFound?.tripPageOpen == true,
-                tripRun = transitFound?.tripRun != null,
-            ),
+        shows = placeShows(page.place.uri, route, activeDepartureRunUi),
         composer =
             writes?.takeIf { canWrite }?.let { controller ->
                 { snackbars ->
@@ -2365,13 +2360,33 @@ fun rememberPlacePage(
  * What a place's slot shows ([PlacePageSlot.shows]): the place, and whether its directions, a
  * departure's run, a transit trip's page or its run are open over it.
  */
-private data class PlaceShows(
+internal data class PlaceShows(
     val uri: String,
     val directions: Boolean,
     val run: DepartureTapKey?,
     val tripPage: Boolean,
     val tripRun: Boolean,
 )
+
+/**
+ * Computes [PlaceShows] for [rememberPlacePage]: captures [uri], whether [route] directions are
+ * open, the open [runUi]'s [DepartureTapKey] (while [route] is closed), and whether a transit
+ * trip page or full trip run is open in [route].
+ */
+internal fun placeShows(
+    uri: String,
+    route: DirectionsUi?,
+    runUi: DepartureRunUi?,
+): PlaceShows {
+    val transitFound = route?.directions?.status as? RouteStatus.TransitFound
+    return PlaceShows(
+        uri = uri,
+        directions = route != null,
+        run = runUi?.run?.key?.takeIf { route == null },
+        tripPage = transitFound?.tripPageOpen == true,
+        tripRun = transitFound?.tripRun != null,
+    )
+}
 
 /**
  * The place page's slot in the map screen: the sheet on a phone, the panel on a wide screen. One for a

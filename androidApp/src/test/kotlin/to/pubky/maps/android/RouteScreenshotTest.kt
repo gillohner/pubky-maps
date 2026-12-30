@@ -277,6 +277,35 @@ class RouteScreenshotTest {
     fun startSearchLargeFontPhoneLight() =
         capture("route-start-search", Device.Phone, dark = false, largeFont = true) { RouteScreen(fromStart, startSearch = startSearch) }
 
+    private val addStopOvernightSearch =
+        startSearch.copy(
+            hint = "Add stop",
+            onYourLocation = null,
+            onOvernightNearEvening = {},
+        )
+
+    @Test
+    fun addStopOvernightPhoneLight() =
+        capture("route-add-stop-overnight", Device.Phone, dark = false) { RouteScreen(found, startSearch = addStopOvernightSearch) }
+
+    @Test
+    fun addStopOvernightPhoneDark() =
+        capture("route-add-stop-overnight", Device.Phone, dark = true) { RouteScreen(found, startSearch = addStopOvernightSearch) }
+
+    @Test
+    fun addStopOvernightTabletLight() =
+        capture("route-add-stop-overnight", Device.Tablet, dark = false) { RouteScreen(found, startSearch = addStopOvernightSearch) }
+
+    @Test
+    fun addStopOvernightTabletDark() =
+        capture("route-add-stop-overnight", Device.Tablet, dark = true) { RouteScreen(found, startSearch = addStopOvernightSearch) }
+
+    @Test
+    fun addStopOvernightLargeFontPhoneLight() =
+        capture("route-add-stop-overnight", Device.Phone, dark = false, largeFont = true) {
+            RouteScreen(found, startSearch = addStopOvernightSearch)
+        }
+
     private val withStops =
         RouteFixtures.ui(
             RouteFixtures.directions(

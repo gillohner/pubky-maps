@@ -714,16 +714,20 @@ if run_match:
         main_unreused == {"update": "true", "app": "true", "regions": "false", "frames": "true", "main": ""},
         f"main push (not reused) changed behaviour: {main_unreused}",
     )
-    main_regions = run_pick(
-        tested="false",
-        event="push",
-        ref="refs/heads/main",
-        main_changed_files=["shared/src/commonMain/kotlin/to/pubky/maps/offline/regions/RegionPack.kt"],
-    )
-    expect(
-        main_regions == {"update": "true", "app": "true", "regions": "true", "frames": "true", "main": ""},
-        f"main push touching region_paths should run region-pack: {main_regions}",
-    )
+    for region_file in (
+        "shared/src/commonMain/kotlin/to/pubky/maps/offline/regions/RegionPack.kt",
+        "scripts/ci/region_search_timing.py",
+    ):
+        main_regions = run_pick(
+            tested="false",
+            event="push",
+            ref="refs/heads/main",
+            main_changed_files=[region_file],
+        )
+        expect(
+            main_regions == {"update": "true", "app": "true", "regions": "true", "frames": "true", "main": ""},
+            f"main push touching region_paths ({region_file}) should run region-pack: {main_regions}",
+        )
     pr_res = run_pick(
         tested="false",
         event="pull_request",

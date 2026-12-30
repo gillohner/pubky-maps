@@ -36,4 +36,12 @@ class StepIconsTest {
             assertSame(AppIcons.TurnLeft, directions(reversed).stepIcon(Turn.Left))
         }
     }
+
+    @Test
+    fun topStopsCardChevronsPointDownToExpandAndUpToHide() {
+        assertSame(AppIcons.ExpandMore, guidanceStopsChevron(expandsDownward = true, expanded = false))
+        assertSame(AppIcons.ExpandLess, guidanceStopsChevron(expandsDownward = true, expanded = true))
+        assertSame(AppIcons.ExpandLess, guidanceStopsChevron(expandsDownward = false, expanded = false))
+        assertSame(AppIcons.ExpandMore, guidanceStopsChevron(expandsDownward = false, expanded = true))
+    }
 }

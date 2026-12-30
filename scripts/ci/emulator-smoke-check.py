@@ -925,6 +925,69 @@ reopened_fn = extract_smoke_fn("check_reopened_view")
 expect("switch_theme_during_move switch switched" in reopened_fn and "switch_theme_during_move fling fling" in reopened_fn,
        f"check_reopened_view missing switch/fling calls: {reopened_fn}")
 
+# 7) Non-debug (release) APKs without run-as still test theme recreation and Back destruction.
+expect("check_release_activity_recreation" in smoke_text.split("if adb shell run-as", 1)[1],
+       "emulator-smoke.sh else branch must call check_release_activity_recreation")
+release_fn = extract_smoke_fn("check_release_activity_recreation")
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    (tmp / "bin").mkdir()
+    calls_file = tmp / "calls"
+    calls_file.write_text("")
+    fake_rel_adb = tmp / "bin" / "adb"
+    fake_rel_adb.write_text(
+        "#!/usr/bin/env bash\n"
+        f"echo \"$*\" >> {str(calls_file)!r}\n"
+        "if [ \"${FAIL_AT:-}\" = \"$*\" ]; then exit 1; fi\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    fake_rel_adb.chmod(0o755)
+    rel_script = tmp / "test_release_smoke.sh"
+    rel_script.write_text(
+        f"""#!/usr/bin/env bash
+set -euo pipefail
+pkg=to.pubky.maps
+fail() {{ echo "FAIL_MSG: $1" >&2; exit 1; }}
+wait_for() {{ return 0; }}
+wait_gone() {{ return 0; }}
+check_alive() {{ if [ -n "${{CRASH_ON:-}}" ] && [ "$1" = "$CRASH_ON" ]; then fail "crashed: $1"; fi; }}
+check_no_crash() {{ if [ -n "${{CRASH_ON:-}}" ] && [ "$1" = "$CRASH_ON" ]; then fail "crashed: $1"; fi; }}
+sleep() {{ return 0; }}
+{release_fn}
+check_release_activity_recreation
+""",
+        encoding="utf-8",
+    )
+    rel_env = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"}
+    ok_res = subprocess.run(["bash", str(rel_script)], capture_output=True, text=True, env=rel_env, timeout=10)
+    rel_calls = calls_file.read_text().splitlines()
+    expect(
+        ok_res.returncode == 0
+        and "shell cmd uimode night yes" in rel_calls
+        and "shell cmd uimode night no" in rel_calls
+        and rel_calls.count("shell input keyevent KEYCODE_BACK") == 2,
+        f"release recreation helper failed: rc={ok_res.returncode} calls={rel_calls} err={ok_res.stderr!r}",
+    )
+    crash_theme = subprocess.run(
+        ["bash", str(rel_script)],
+        capture_output=True,
+        text=True,
+        env={**rel_env, "CRASH_ON": "theme switch (yes)"},
+        timeout=10,
+    )
+    expect(crash_theme.returncode != 0 and "theme switch (yes)" in crash_theme.stderr,
+           f"release helper missed theme-switch crash: rc={crash_theme.returncode} err={crash_theme.stderr!r}")
+    crash_back = subprocess.run(
+        ["bash", str(rel_script)],
+        capture_output=True,
+        text=True,
+        env={**rel_env, "CRASH_ON": "back on the release app"},
+        timeout=10,
+    )
+    expect(crash_back.returncode != 0 and "back on the release app" in crash_back.stderr,
+           f"release helper missed back crash: rc={crash_back.returncode} err={crash_back.stderr!r}")
+
 if failures:
     for f in failures:
         print(f"FAIL: {f}")

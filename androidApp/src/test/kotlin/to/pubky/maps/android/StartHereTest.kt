@@ -9,7 +9,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -177,5 +177,37 @@ class StartHereTest {
         compose.onNodeWithText("Try again").assertIsDisplayed()
         compose.onNodeWithContentDescription("Start: Your location").performClick()
         assertEquals(listOf("choose other"), tapped)
+    }
+
+    @Test
+    fun addStopSearchShowsOvernightNearEveningOptionAndInvokesAction() {
+        var opened = 0
+        var offerEvening by mutableStateOf<(() -> Unit)?>({ opened += 1 })
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                RouteScreen(
+                    RouteFixtures.ui(RouteFixtures.directions(), tapped = mutableListOf()),
+                    startSearch =
+                        StartSearch(
+                            MapSearch(
+                                SearchState(mode = SearchMode.Editing),
+                                recents = emptyList(),
+                                userLocation = null,
+                                actions = SearchActions(),
+                            ),
+                            hint = "Add stop",
+                            onChooseOnMap = {},
+                            onOvernightNearEvening = offerEvening,
+                        ),
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Overnight near 20:00").assertIsDisplayed().performClick()
+        assertEquals(1, opened)
+
+        compose.runOnIdle { offerEvening = null }
+        compose.waitForIdle()
+        compose.onNodeWithText("Overnight near 20:00").assertDoesNotExist()
     }
 }
