@@ -2316,6 +2316,168 @@ class TransitDirectionsTest {
         assertIconSize("transit-stops-toggle-icon", 16f)
     }
 
+    @Test
+    fun largeFontTransitRunHeaderWrapsLongHeadsign() {
+        val baseLeg =
+            samplePlan()
+                .itineraries
+                .first()
+                .transitLegs
+                .first()
+        val longHeadsign = "Zürich Flughafen, Bahnhof"
+        val leg = baseLeg.copy(headsign = longHeadsign, routeLongName = "Train 2640")
+        val fullRun =
+            TransitTripRun(
+                tripId = "trip-ir70",
+                itinerary =
+                    TransitItinerary(
+                        id = "run-ir70",
+                        startTime = Instant.parse("2026-12-25T20:09:00Z"),
+                        endTime = Instant.parse("2026-12-25T21:45:00Z"),
+                        durationSeconds = 5760,
+                        transfers = 0,
+                        legs = listOf(leg),
+                    ),
+                server = "https://api.transitous.org",
+            )
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(
+                            status =
+                                RouteStatus.TransitFound(
+                                    plan = samplePlan(),
+                                    tripPageOpen = true,
+                                    tripRun = TransitRunState.Found(leg, "trip-ir70", fullRun),
+                                ),
+                            onOpenMapData = {},
+                        ),
+                        stop = SheetStop.Full,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val badgeBounds = compose.onNodeWithText("IR70", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val titleBounds = compose.onNodeWithText("Train 2640", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        assertNoTextEllipsis("Train 2640")
+        assertNoTextEllipsis("→ $longHeadsign")
+        assertTrue(
+            "On 412 dp phone, title (${titleBounds.left}) stays beside badge (${badgeBounds.right})",
+            titleBounds.left >= badgeBounds.right,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h640dp-notnight-mdpi")
+    fun narrowLargeFontTransitRunHeaderStacksBadgeAboveTitleAndHeadsign() {
+        val baseLeg =
+            samplePlan()
+                .itineraries
+                .first()
+                .transitLegs
+                .first()
+        val longHeadsign = "Zürich Flughafen, Bahnhof"
+        val leg = baseLeg.copy(routeShortName = "IR 70", routeLongName = "InterRegio 70", headsign = longHeadsign)
+        val fullRun =
+            TransitTripRun(
+                tripId = "trip-ir70",
+                itinerary =
+                    TransitItinerary(
+                        id = "run-ir70",
+                        startTime = Instant.parse("2026-12-25T20:09:00Z"),
+                        endTime = Instant.parse("2026-12-25T21:45:00Z"),
+                        durationSeconds = 5760,
+                        transfers = 0,
+                        legs = listOf(leg),
+                    ),
+                server = "https://api.transitous.org",
+            )
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(
+                            status =
+                                RouteStatus.TransitFound(
+                                    plan = samplePlan(),
+                                    tripPageOpen = true,
+                                    tripRun = TransitRunState.Found(leg, "trip-ir70", fullRun),
+                                ),
+                            onOpenMapData = {},
+                        ),
+                        stop = SheetStop.Full,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val badgeBounds = compose.onNodeWithText("IR 70", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val titleBounds = compose.onNodeWithText("InterRegio 70", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val subBounds = compose.onNodeWithText("→ $longHeadsign", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        assertNoTextEllipsis("InterRegio 70")
+        assertNoTextEllipsis("→ $longHeadsign")
+        assertTrue(
+            "Narrow 280 dp header should stack title (${titleBounds.top}) below badge (${badgeBounds.bottom})",
+            titleBounds.top >= badgeBounds.bottom,
+        )
+        assertTrue(
+            "Headsign (${subBounds.right}) must fit within 280 dp screen",
+            subBounds.right <= 280.dp,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h640dp-notnight-mdpi")
+    fun narrowNormalFontTripCardStacksSummaryInsteadOfTruncating() {
+        val baseLeg =
+            samplePlan()
+                .itineraries
+                .first()
+                .transitLegs
+                .first()
+        val arrInstant = Instant.parse("2026-12-25T21:34:00Z")
+        val delayedLeg =
+            baseLeg.copy(
+                from = baseLeg.from.copy(delayMinutes = 12),
+                to = baseLeg.to.copy(time = arrInstant, scheduledTime = arrInstant, delayMinutes = 15),
+            )
+        val longTrip =
+            TransitItinerary(
+                id = "trip-long",
+                startTime = Instant.parse("2026-12-25T20:09:00Z"),
+                endTime = arrInstant,
+                durationSeconds = 5100,
+                transfers = 2,
+                legs = listOf(delayedLeg),
+            )
+        val plan = TransitPlan(listOf(longTrip), server = "https://api.transitous.org")
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    transitUi(status = RouteStatus.TransitFound(plan)),
+                    stop = SheetStop.Full,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        val depBounds = compose.onNodeWithText("21:09\u00A0+12", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val arrBounds = compose.onNodeWithText("22:34\u00A0+15", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val summaryBounds = compose.onNodeWithText("1 h 25 min · 2 changes", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        assertNoTextEllipsis("1 h 25 min · 2 changes")
+        assertTrue("Arrival (${arrBounds.left}) stays right of departure (${depBounds.right})", arrBounds.left >= depBounds.right)
+        assertTrue(
+            "Summary (${summaryBounds.top}) should stack below departure (${depBounds.bottom}) when narrow",
+            summaryBounds.top >= depBounds.bottom,
+        )
+    }
+
     private fun assertAlignedToRtlRightStart(text: String) {
         val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val layouts = mutableListOf<TextLayoutResult>()

@@ -561,6 +561,58 @@ class TransitVectorRouteSheetTest {
         assertEquals(1, closed)
     }
 
+    @Test
+    fun narrowLargeFontVectorRouteHeaderStacksBadgeAboveLongTitle() {
+        val narrowTitle = "Zürich HB → Ziegelbrücke"
+        val narrowRoute =
+            s2.copy(
+                ref = "IR 36",
+                from = "Zürich HB",
+                to = "Ziegelbrücke",
+                corridorRoutes = emptyList(),
+            )
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    Column(Modifier.width(280.dp)) {
+                        TransitVectorRouteHeader(
+                            route = narrowRoute,
+                            onBack = {},
+                            onClose = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        val badgeBounds =
+            compose
+                .onNodeWithText("IR 36")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val titleBounds =
+            compose
+                .onNodeWithText(narrowTitle)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertNotEllipsized(narrowTitle)
+        assertTrue(
+            "Narrow 280 dp vector header should stack title (${titleBounds.top}) below badge (${badgeBounds.bottom})",
+            titleBounds.top >= badgeBounds.bottom,
+        )
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose
+            .onNodeWithText(narrowTitle)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(layouts)
+        assertTrue("Expected <= 2 lines for stacked '$narrowTitle', got ${layouts.first().lineCount}", layouts.first().lineCount <= 2)
+    }
+
     private fun assertNotEllipsized(
         text: String,
         minLines: Int = 1,

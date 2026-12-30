@@ -26,7 +26,9 @@ a chosen start to any place.
   later, matching the trip header across midnight with `"Sun 00:15"`), real-time delay in red,
   duration and number of changes, coloured line badges, walking time to the stop, boarding platform
   (`Stop C` for bus/tram/ferry, `Pl. 11` for trains) and a small people icon when 1st or 2nd class
-  occupancy is medium or high (read aloud in full by TalkBack); inline icons across the trip list
+  occupancy is medium or high (read aloud in full by TalkBack); when times and delays leave too
+  little room on one line (narrow split-screen windows or large fonts), duration and changes move
+  cleanly onto a line below the times instead of truncating. Inline icons across the trip list
   and trip page (mode badges, walk badges, leg chevrons, occupancy, tight-change warning, timeline
   walk/transfer icons and stop-list chevron) scale with the font size. Fields that a feed does not
   provide
@@ -67,7 +69,9 @@ a chosen start to any place.
 - Tapping a leg's line badge row opens the full vehicle run from `/api/v5/trip` (cached in
   memory for two minutes), draws its full route on the map (or `"Stops only"` with no invented line
   when `/api/v5/trip` omits geometry), and shows the operator name and every stop with **Board**
-  and **Get off** around the segment you ride. The same `/api/v5/trip` reader and full-run
+  and **Get off** around the segment you ride; on narrow screens or large fonts, the line title and
+  destination (`→ headsign`) wrap onto multiple lines and stack below the line badge when needed so
+  long headsigns stay readable without mid-word breaks. The same `/api/v5/trip` reader and full-run
   timeline also serve vehicle runs opened from a stop's
   [Departures](departures.md#viewing-a-departures-route-and-stops). Tapping a stop's name opens
   that stop's place page; tapping a stop's time/dot focuses the stop on the map; tapping a ride

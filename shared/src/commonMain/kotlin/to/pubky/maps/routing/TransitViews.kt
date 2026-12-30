@@ -71,7 +71,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +78,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -626,51 +627,15 @@ private fun TransitTripCardContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (largeFont) {
-            Column(
-                Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(Space.xs),
-            ) {
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                    verticalArrangement = Arrangement.spacedBy(Space.xs),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ClockWithDelay(depText, depDelay, errorColor)
-                    Text(
-                        "→",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    ClockWithDelay(arrText, arrDelay, errorColor)
-                }
-                Text(
-                    summaryText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ClockWithDelay(depText, depDelay, errorColor)
-                Spacer(Modifier.width(Space.sm))
-                Text(
-                    summaryText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(Space.sm))
-                ClockWithDelay(arrText, arrDelay, errorColor)
-            }
-        }
+        TransitTripTimesAndSummary(
+            depText = depText,
+            depDelay = depDelay,
+            arrText = arrText,
+            arrDelay = arrDelay,
+            summaryText = summaryText,
+            errorColor = errorColor,
+            largeFont = largeFont,
+        )
 
         // Bar of line badges in line colours (with walk legs when meaningful).
         FlowRow(
@@ -812,6 +777,117 @@ private fun shouldShowWalkBadge(
         leg.durationSeconds >= 60 || (leg.distanceMeters ?: 0.0) >= 50.0
     } else {
         leg.durationSeconds >= 120 || (leg.distanceMeters ?: 0.0) >= 120.0
+    }
+}
+
+/**
+ * Lays out departure time, arrival time, and [summaryText] on one row when normal font and width
+ * allow the summary to sit unclipped between the two clocks; otherwise stacks `dep → arr` above
+ * the full-width summary so narrow 280 dp windows and 200 % fonts never truncate it.
+ */
+@Composable
+private fun TransitTripTimesAndSummary(
+    depText: String,
+    depDelay: Int?,
+    arrText: String,
+    arrDelay: Int?,
+    summaryText: String,
+    errorColor: Color,
+    largeFont: Boolean,
+) {
+    Layout(
+        contents =
+            listOf(
+                { ClockWithDelay(depText, depDelay, errorColor) },
+                {
+                    Text(
+                        "→",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                },
+                { ClockWithDelay(arrText, arrDelay, errorColor) },
+                {
+                    Text(
+                        summaryText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            ),
+        modifier = Modifier.fillMaxWidth(),
+    ) { (depParts, arrowParts, arrParts, summaryParts), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val depPlaceable = depParts.single().measure(loose)
+        val arrowPlaceable = arrowParts.single().measure(loose)
+        val arrPlaceable = arrParts.single().measure(loose)
+        val summaryPart = summaryParts.single()
+        val gap = Space.sm.roundToPx()
+        val vGap = Space.xs.roundToPx()
+        val summaryIntrinsic = summaryPart.maxIntrinsicWidth(Constraints.Infinity)
+        val oneRowWanted = depPlaceable.width + gap + summaryIntrinsic + gap + arrPlaceable.width
+        val stackedWanted = maxOf(depPlaceable.width + gap + arrowPlaceable.width + gap + arrPlaceable.width, summaryIntrinsic)
+        val wantedWidth = if (largeFont) stackedWanted else oneRowWanted
+        val room = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.constrainWidth(wantedWidth)
+        val singleRow = !largeFont && oneRowWanted <= room
+        if (singleRow) {
+            val middleRoom = (room - depPlaceable.width - arrPlaceable.width - gap * 2).coerceAtLeast(0)
+            val summaryPlaceable = summaryPart.measure(Constraints(maxWidth = middleRoom))
+            val rowHeight = maxOf(depPlaceable.height, arrPlaceable.height, summaryPlaceable.height)
+            val height = constraints.constrainHeight(rowHeight)
+            layout(room, height) {
+                depPlaceable.placeRelative(0, Alignment.CenterVertically.align(depPlaceable.height, rowHeight))
+                val summaryX =
+                    depPlaceable.width + gap + Alignment.CenterHorizontally.align(summaryPlaceable.width, middleRoom, layoutDirection)
+                summaryPlaceable.placeRelative(summaryX, Alignment.CenterVertically.align(summaryPlaceable.height, rowHeight))
+                arrPlaceable.placeRelative(room - arrPlaceable.width, Alignment.CenterVertically.align(arrPlaceable.height, rowHeight))
+            }
+        } else {
+            val flowItems = listOf(depPlaceable, arrowPlaceable, arrPlaceable)
+            val rows = mutableListOf<List<androidx.compose.ui.layout.Placeable>>()
+            var currentRow = mutableListOf<androidx.compose.ui.layout.Placeable>()
+            var currentWidth = 0
+            for (item in flowItems) {
+                val needed = if (currentRow.isEmpty()) item.width else currentWidth + gap + item.width
+                if (currentRow.isNotEmpty() && needed > room) {
+                    rows += currentRow
+                    currentRow = mutableListOf(item)
+                    currentWidth = item.width
+                } else {
+                    currentRow += item
+                    currentWidth = needed
+                }
+            }
+            if (currentRow.isNotEmpty()) rows += currentRow
+            val timesHeight =
+                rows.sumOf { row -> row.maxOf { it.height } } +
+                    (rows.size - 1).coerceAtLeast(0) * vGap
+            val summaryMaxHeight =
+                if (constraints.hasBoundedHeight) {
+                    (constraints.maxHeight - timesHeight - vGap).coerceAtLeast(0)
+                } else {
+                    constraints.maxHeight
+                }
+            val summaryPlaceable =
+                summaryPart.measure(
+                    Constraints(minWidth = 0, maxWidth = room, minHeight = 0, maxHeight = summaryMaxHeight),
+                )
+            val height = constraints.constrainHeight(timesHeight + vGap + summaryPlaceable.height)
+            layout(room, height) {
+                var y = 0
+                for (row in rows) {
+                    val rowH = row.maxOf { it.height }
+                    var x = 0
+                    for (item in row) {
+                        item.placeRelative(x, y + (rowH - item.height) / 2)
+                        x += item.width + gap
+                    }
+                    y += rowH + vGap
+                }
+                summaryPlaceable.placeRelative(0, timesHeight + vGap)
+            }
+        }
     }
 }
 
@@ -1107,44 +1183,163 @@ internal fun TransitRunHeader(
     modifier: Modifier = Modifier,
 ) {
     val leg = (run as? TransitRunState.Found)?.run?.leg ?: run.leg
+    val hasMore = ui.onOpenMapData != null || ui.onReportMapError != null
+    TransitLegRunHeader(
+        leg = leg,
+        title = leg.lineDetailName ?: leg.headsign?.let { "→ $it" } ?: "Full run",
+        headsignStyleTitle = leg.lineDetailName == null && leg.headsign != null,
+        subtitle = if (leg.lineDetailName != null) leg.headsign else null,
+        backDescription = "Back to trip",
+        onBack = ui.onCloseTransitRun,
+        modifier = modifier,
+        trailing =
+            if (hasMore) {
+                { TransitMoreMenu(ui) }
+            } else {
+                null
+            },
+    )
+}
+
+/**
+ * Places [badge] beside [title] (and optional [subtitle]) when every word of the text fits in
+ * the remaining width without mid-word breaks; otherwise stacks the text full-width below [badge]
+ * so narrow 280 dp windows and 200 % fonts keep line titles and headsigns readable.
+ */
+@Composable
+internal fun TransitBadgeTitleRow(
+    badge: @Composable () -> Unit,
+    title: @Composable () -> Unit,
+    subtitle: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        contents = listOf(badge, title, subtitle ?: {}),
+        modifier = modifier,
+    ) { (badgeParts, titleParts, subParts), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val badgePlaceable = badgeParts.single().measure(loose)
+        val titlePart = titleParts.single()
+        val subPart = subParts.firstOrNull()
+        val hGap = Space.sm.roundToPx()
+        val vGap = Space.xs.roundToPx()
+        val titleMaxIntrinsic = titlePart.maxIntrinsicWidth(Constraints.Infinity)
+        val subMaxIntrinsic = subPart?.maxIntrinsicWidth(Constraints.Infinity) ?: 0
+        val wantedBeside = badgePlaceable.width + hGap + maxOf(titleMaxIntrinsic, subMaxIntrinsic)
+        val rowWidth =
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                constraints.constrainWidth(wantedBeside)
+            }
+        val besideWidth = (rowWidth - badgePlaceable.width - hGap).coerceAtLeast(0)
+        val longestWord =
+            maxOf(
+                titlePart.minIntrinsicWidth(Constraints.Infinity),
+                subPart?.minIntrinsicWidth(Constraints.Infinity) ?: 0,
+            )
+        val beside = longestWord <= besideWidth
+        val textMaxWidth = if (beside) besideWidth else rowWidth
+        val maxTextHeight =
+            if (!beside && constraints.hasBoundedHeight) {
+                (constraints.maxHeight - badgePlaceable.height - vGap).coerceAtLeast(0)
+            } else {
+                constraints.maxHeight
+            }
+        val titlePlaceable =
+            titlePart.measure(
+                Constraints(minWidth = 0, maxWidth = textMaxWidth, minHeight = 0, maxHeight = maxTextHeight),
+            )
+        val subMaxHeight =
+            if (constraints.hasBoundedHeight) {
+                (maxTextHeight - titlePlaceable.height).coerceAtLeast(0)
+            } else {
+                constraints.maxHeight
+            }
+        val subPlaceable =
+            subPart?.measure(
+                Constraints(minWidth = 0, maxWidth = textMaxWidth, minHeight = 0, maxHeight = subMaxHeight),
+            )
+        val textHeight = titlePlaceable.height + (subPlaceable?.height ?: 0)
+        val contentHeight =
+            if (beside) {
+                maxOf(badgePlaceable.height, textHeight)
+            } else {
+                badgePlaceable.height + vGap + textHeight
+            }
+        val height = constraints.constrainHeight(contentHeight)
+        layout(rowWidth, height) {
+            if (beside) {
+                badgePlaceable.placeRelative(0, Alignment.CenterVertically.align(badgePlaceable.height, height))
+                val textX = badgePlaceable.width + hGap
+                val textY = Alignment.CenterVertically.align(textHeight, height)
+                titlePlaceable.placeRelative(textX, textY)
+                subPlaceable?.placeRelative(textX, textY + titlePlaceable.height)
+            } else {
+                badgePlaceable.placeRelative(0, 0)
+                val textY = badgePlaceable.height + vGap
+                titlePlaceable.placeRelative(0, textY)
+                subPlaceable?.placeRelative(0, textY + titlePlaceable.height)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransitLegRunHeader(
+    leg: TransitLeg,
+    title: String,
+    headsignStyleTitle: Boolean,
+    subtitle: String?,
+    backDescription: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    val titleMaxLines = if (largeFont) 3 else 2
     Row(
         modifier.fillMaxWidth().padding(start = Space.xs, end = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = ui.onCloseTransitRun) {
-            Icon(AppIcons.ArrowBack, contentDescription = "Back to trip")
+        IconButton(onClick = onBack) {
+            Icon(AppIcons.ArrowBack, contentDescription = backDescription)
         }
-        Row(
-            Modifier.weight(1f).padding(vertical = Space.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        ) {
-            TransitLineBadge(leg)
-            Column(Modifier.weight(1f)) {
+        TransitBadgeTitleRow(
+            badge = { TransitLineBadge(leg) },
+            title = {
                 Text(
-                    leg.lineDetailName ?: leg.headsign?.let { "→ $it" } ?: "Full run",
+                    title,
                     style =
-                        if (leg.lineDetailName == null && leg.headsign != null) {
+                        if (headsignStyleTitle) {
                             headsignStyle(MaterialTheme.typography.titleSmall)
                         } else {
                             MaterialTheme.typography.titleSmall
                         },
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
+                    maxLines = titleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (leg.lineDetailName != null && leg.headsign != null) {
-                    Text(
-                        "→ ${leg.headsign}",
-                        style = headsignStyle(MaterialTheme.typography.bodySmall),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            },
+            subtitle =
+                subtitle?.let { sub ->
+                    {
+                        Text(
+                            "→ $sub",
+                            style = headsignStyle(MaterialTheme.typography.bodySmall),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = titleMaxLines,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+            modifier = Modifier.weight(1f).padding(vertical = Space.xs),
+        )
+        if (trailing != null) {
+            trailing()
+        } else {
+            Spacer(Modifier.width(Space.md))
         }
-        TransitMoreMenu(ui)
     }
 }
 
@@ -2223,49 +2418,23 @@ internal fun DepartureRunHeader(
     val direction = leg.headsign?.takeIf { it.isNotBlank() } ?: run.departure.to.takeIf { it.isNotBlank() }
     val title = leg.lineDetailName?.takeIf { it.isNotBlank() } ?: direction?.let { "→ $it" } ?: run.departure.line
     val sub = if (!leg.lineDetailName.isNullOrBlank()) direction else null
-    Row(
-        modifier.fillMaxWidth().padding(start = Space.xs, end = Space.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onBack) {
-            Icon(AppIcons.ArrowBack, contentDescription = "Back to stop")
-        }
-        Row(
-            Modifier.weight(1f).padding(vertical = Space.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        ) {
-            TransitLineBadge(leg)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style =
-                        if (leg.lineDetailName.isNullOrBlank() && direction != null) {
-                            headsignStyle(MaterialTheme.typography.titleSmall)
-                        } else {
-                            MaterialTheme.typography.titleSmall
-                        },
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!sub.isNullOrBlank()) {
-                    Text(
-                        "→ $sub",
-                        style = headsignStyle(MaterialTheme.typography.bodySmall),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+    TransitLegRunHeader(
+        leg = leg,
+        title = title,
+        headsignStyleTitle = leg.lineDetailName.isNullOrBlank() && direction != null,
+        subtitle = sub?.takeIf { it.isNotBlank() },
+        backDescription = "Back to stop",
+        onBack = onBack,
+        modifier = modifier,
+        trailing =
+            onClose?.let { close ->
+                {
+                    IconButton(onClick = close) {
+                        Icon(AppIcons.Close, contentDescription = "Close")
+                    }
                 }
-            }
-        }
-        if (onClose != null) {
-            IconButton(onClick = onClose) {
-                Icon(AppIcons.Close, contentDescription = "Close")
-            }
-        }
-    }
+            },
+    )
 }
 
 /**

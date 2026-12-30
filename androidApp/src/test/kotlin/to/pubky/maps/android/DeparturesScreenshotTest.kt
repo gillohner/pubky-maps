@@ -355,6 +355,12 @@ class DeparturesScreenshotTest {
         }
 
     @Test
+    fun departureRunLargeFontSplitPhoneLight() =
+        capture("place-departure-run-large-font-splitphone", 280, 640, dark = false, largeFont = true) {
+            pages.Page(damPlace, SheetStop.Full, departureRunActions())
+        }
+
+    @Test
     fun departureRunCancelledPhoneLight() =
         capture("place-departure-run-cancelled-phone", 412, 915, dark = false) {
             pages.Page(damPlace, SheetStop.Half, departureRunActions(cancelled = true))
