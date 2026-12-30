@@ -123,6 +123,13 @@ data class VehicleProfile(
     val hasRoutingOptions: Boolean
         get() = hasDimensions || hasAvoids
 
+    /** Whether this profile enables the exact same avoid toggles as [other]. */
+    fun sameAvoidsAs(other: VehicleProfile?): Boolean =
+        other != null &&
+            avoidTolls == other.avoidTolls &&
+            avoidFerries == other.avoidFerries &&
+            avoidMotorways == other.avoidMotorways
+
     val isDefault: Boolean
         get() = this == Default
 

@@ -149,7 +149,7 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   - When **Settings → My vehicle** sets dimensions, weight or avoid switches (stored on this phone
     only and sent to Valhalla in `costing_options.auto`), full-width muted lines below the header
     name what was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
-    avoid switches are omitted when **Route options** in the top panel or an avoid cost line already
+    avoid switches are omitted when **Route options** in the top panel names the same avoids or an avoid cost line already
     names them), and whenever
     sizes or weight are set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing
     My vehicle or an avoid switch re-routes an open car route at once, and if Valhalla refuses or fails
