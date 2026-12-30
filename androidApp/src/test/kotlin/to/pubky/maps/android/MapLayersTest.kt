@@ -578,7 +578,7 @@ class MapLayersTest {
         val highTop = panel().getUnclippedBoundsInRoot().top.value
         assertTrue("the panel rose from $lowTop to $highTop", highTop < lowTop - 100f)
         handle.assert(stateIs("Open"))
-        detail(MapDetail.entries.last { it != MapDetail.Foraging }.title).assertIsDisplayed()
+        detail(MapDetail.entries.last { it != MapDetail.Foraging && it != MapDetail.EmissionZones }.title).assertIsDisplayed()
         val collapse = handle.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Collapse" }
         compose.runOnIdle { collapse.action() }
         compose.waitForIdle()
