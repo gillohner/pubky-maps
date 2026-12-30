@@ -37,8 +37,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import to.pubky.maps.routing.YOUR_LOCATION
+import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.SearchBar
 import to.pubky.maps.search.SearchBarHeight
 import to.pubky.maps.search.SearchList
@@ -140,6 +142,13 @@ private fun StartSearchContent(
                 onClick = pickOnMap,
             )
         }
+        startSearch.onOvernightNearEvening?.let { openOvernight ->
+            StartSearchOptionRow(
+                icon = AlongRouteTile.Overnight.icon(),
+                label = "Overnight near 20:00",
+                onClick = openOvernight,
+            )
+        }
         SearchList(
             search.state,
             search.recents,
@@ -173,6 +182,12 @@ private fun StartSearchOptionRow(
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
         Spacer(Modifier.width(Space.sm))
-        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(vertical = Space.xs),
+        )
     }
 }

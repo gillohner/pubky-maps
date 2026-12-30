@@ -675,11 +675,29 @@ class DirectionsController(
         if (changed.origin != null) ask(changed) else set(changed)
     }
 
-    /** Appends [stop] before the destination (up to [MAX_ROUTE_STOPS] stops) and asks again if an origin is known. */
-    fun addStop(stop: RouteStop) {
+    /**
+     * Adds [stop] to a planned route (up to [MAX_ROUTE_STOPS] stops) and asks again if an origin is
+     * known. When [insertAfterEarlierStops] is true, places [stop] after any stops already earlier
+     * along the route (comparing against [routeAlongMeters] on [searchedRoute] or projecting onto
+     * the current route) rather than appending it at the end.
+     */
+    fun addStop(
+        stop: RouteStop,
+        insertAfterEarlierStops: Boolean = false,
+        routeAlongMeters: Double? = null,
+        searchedRoute: Route? = null,
+    ) {
         val current = state.value ?: return
         if (current.guiding || !current.canAddStop) return
-        updateStops(current, current.stops + stop, current.reachedStops)
+        val insertIndex =
+            if (!insertAfterEarlierStops) {
+                current.stops.size
+            } else {
+                stopInsertIndexAlong(current, current.stops, stop, routeAlongMeters, searchedRoute)
+            }
+        val target = current.stops.toMutableList().apply { add(insertIndex, stop) }
+        val nextReached = if (!insertAfterEarlierStops) current.reachedStops else minOf(current.reachedStops, insertIndex)
+        updateStops(current, target, nextReached)
     }
 
     /** Replaces the stop at [index] with [stop] and asks again if an origin is known. */
@@ -1360,11 +1378,12 @@ class DirectionsController(
                 distanceToPolylineMeters(stop.point, route.points).second
             }
         val legsMatch = pendingStops == null && route.legs.size == current.stops.size + 1
+        val legOffset = if (current.guiding) current.reachedStops else 0
         var index = 0
         for (i in baseStops.indices) {
             val stopAlong =
                 if (legsMatch) {
-                    val endIdx = route.legs.getOrNull(current.reachedStops + i)?.endPointIndex
+                    val endIdx = route.legs.getOrNull(legOffset + i)?.endPointIndex
                     if (endIdx != null && endIdx in along.indices) {
                         along[endIdx]
                     } else {
@@ -1439,8 +1458,15 @@ class DirectionsController(
      */
     suspend fun detourSeconds(candidates: List<GeoPoint>): List<Double?> {
         val current = state.value ?: return List(candidates.size) { null }
-        val origin = current.position ?: return List(candidates.size) { null }
         val route = (current.status as? RouteStatus.Found)?.route
+        val origin =
+            if (current.guiding) {
+                current.position ?: return List(candidates.size) { null }
+            } else {
+                route?.points?.firstOrNull()
+                    ?: (if (current.reversed) current.place else current.origin)
+                    ?: return List(candidates.size) { null }
+            }
         val rejoin =
             route?.takeIf { it.points.size >= 2 }?.let {
                 val legsMatchStops =
@@ -1449,7 +1475,8 @@ class DirectionsController(
                 if (!legsMatchStops) {
                     null
                 } else {
-                    val startAlong = (current.progress ?: routeProgress(it, origin)).along
+                    val startAlong =
+                        if (current.guiding) (current.progress ?: routeProgress(it, origin)).along else 0.0
                     val currentLeg =
                         if (it.legs.isNotEmpty()) {
                             if (current.guiding) current.reachedStops else 0
@@ -1459,7 +1486,8 @@ class DirectionsController(
                     detourRejoinPoint(it, startAlong, candidates, currentLeg)
                 }
             }
-        val nextTarget = rejoin ?: current.stopsAhead.firstOrNull()?.point ?: current.place
+        val fallbackEnd = if (!current.guiding && current.reversed) (current.origin ?: current.place) else current.place
+        val nextTarget = rejoin ?: current.stopsAhead.firstOrNull()?.point ?: fallbackEnd
         return routing.computeDetourSeconds(origin, nextTarget, candidates, current.mode)
     }
 

@@ -210,6 +210,7 @@ internal fun RouteScreen(
     missing: Set<ServicePart> = emptySet(),
     page: PlacePageState = RouteFixtures.page,
     guidance: GuidanceUi? = null,
+    plannedAlongSearch: to.pubky.maps.routing.GuidanceSearchUi? = null,
     onUncoveredMap: (DpRect?) -> Unit = {},
     onAddStopToRoute: (() -> Unit)? = null,
 ) {
@@ -227,6 +228,7 @@ internal fun RouteScreen(
         layers = MapLayersUi(MapLayerChoice.atStart()),
         startSearch = startSearch,
         guidance = guidance,
+        plannedAlongSearch = plannedAlongSearch,
         mapData = MapDataUi(credits, routing = routeCredits(ServerDefaults.lists, RouteFixtures.found.server)),
         placePage =
             PlacePageSlot(

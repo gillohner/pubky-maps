@@ -200,7 +200,14 @@ internal fun AlongRouteResultsSheet(
 ) {
     val state = ui.state
     val picked = state.selectedPlace
-    val backAction: () -> Unit = { if (picked != null) ui.onSelectPlace(null) else ui.onBackToTiles() }
+    val backAction: () -> Unit =
+        {
+            when {
+                picked != null -> ui.onSelectPlace(null)
+                ui.hasTileSheet -> ui.onBackToTiles()
+                else -> ui.onClose()
+            }
+        }
     if (active) SystemBack(onBack = backAction)
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -214,8 +221,12 @@ internal fun AlongRouteResultsSheet(
                 Modifier.fillMaxWidth().heightIn(min = TouchTarget),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = backAction) {
-                    Icon(AppIcons.ArrowBack, contentDescription = "Back")
+                if (ui.hasTileSheet || picked != null) {
+                    IconButton(onClick = backAction) {
+                        Icon(AppIcons.ArrowBack, contentDescription = "Back")
+                    }
+                } else {
+                    Spacer(Modifier.width(Space.xs))
                 }
                 val singleFuelGrade = state.availableFuelGrades.singleOrNull()
                 val headerText =

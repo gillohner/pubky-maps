@@ -13,14 +13,19 @@ import kotlinx.datetime.toInstant
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.RouteEndChoice
+import to.pubky.maps.map.plannedAlongSearchStaysOpen
+import to.pubky.maps.map.shouldOfferOvernightNearEvening
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.MAX_ROUTE_STOPS
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStep
+import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
 import to.pubky.maps.routing.cumulativeMeters
@@ -164,7 +169,16 @@ class EveningWindowTest {
                         centre: GeoPoint,
                     ): SourceAnswer<List<OfflinePlace>> {
                         askedBands += bands.flatMap { it.points }
-                        return SourceAnswer.Answered(listOf(nearby, evening), "overpass")
+                        return SourceAnswer.Answered(
+                            listOf(nearby, evening).filter { place ->
+                                bands.any { band ->
+                                    band.points.any { pt ->
+                                        abs(pt.lat - place.point.lat) < 0.3 && abs(pt.lon - place.point.lon) < 0.3
+                                    }
+                                }
+                            },
+                            "overpass",
+                        )
                     }
                 }
             val fromDriver = mutableListOf<Int>()
@@ -708,4 +722,228 @@ class EveningWindowTest {
             assertNull(afterExpired.eveningWindow)
             assertFalse(afterExpired.computingDetours)
         }
+
+    @Test
+    fun plannedRouteOvernightNearEveningSearchesFromStartAndMeasuresDetoursFromStretchStart() =
+        runTest {
+            val nearby =
+                OfflinePlace(
+                    name = "Stellplatz Süd",
+                    osm = OsmId(OsmType.Node, 101),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = null,
+                    point = GeoPoint(46.05, 8.001),
+                )
+            val evening =
+                OfflinePlace(
+                    name = "Aire du Nord",
+                    osm = OsmId(OsmType.Node, 102),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = null,
+                    point = GeoPoint(49.0, 8.002),
+                )
+            val askedBands = mutableListOf<List<GeoPoint>>()
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        askedBands += bands.flatMap { it.points }
+                        return SourceAnswer.Answered(
+                            listOf(nearby, evening).filter { place ->
+                                bands.any { band ->
+                                    band.points.any { pt ->
+                                        abs(pt.lat - place.point.lat) < 0.3 && abs(pt.lon - place.point.lon) < 0.3
+                                    }
+                                }
+                            },
+                            "overpass",
+                        )
+                    }
+                }
+            val fromStart = mutableListOf<Int>()
+            val fromRoute = mutableListOf<Double>()
+            // Planned route from a chosen start (guiding = false, no GPS progress; stale position elsewhere).
+            val plannedDirections =
+                Directions(
+                    placeUri = "osm:node/9",
+                    place = north,
+                    from =
+                        to.pubky.maps.routing
+                            .RouteStart("osm:node/1", south, "Luzern"),
+                    mode = TravelMode.Car,
+                    position = GeoPoint(46.5, 8.5),
+                    status = RouteStatus.Found(route, "https://valhalla.test"),
+                    guiding = false,
+                )
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            clock = { PlaceClock(zurichAt(17), zurich) },
+                        ),
+                    detourSeconds = { points ->
+                        fromStart += points.size
+                        points.map { 120.0 }
+                    },
+                    scope = this,
+                    detourSecondsFrom = { points, from ->
+                        fromRoute += from
+                        points.map { 240.0 }
+                    },
+                )
+
+            val expectedWindow = assertNotNull(plannedEveningWindow(route, PlaceClock(zurichAt(17), zurich)))
+            assertNull(plannedEveningWindow(null, PlaceClock(zurichAt(17), zurich)))
+            assertNull(plannedEveningWindow(route.copy(seconds = 3_600.0), PlaceClock(zurichAt(17), zurich)))
+
+            controller.pickTile(AlongRouteTile.Overnight, plannedDirections, nearEvening = true)
+            advanceUntilIdle()
+            val tonight = controller.state.value
+            assertTrue(tonight.nearEvening)
+            assertTrue(tonight.forPlannedRoute)
+            assertTrue(askedBands.last().all { it.lat > 48.0 }, "planned evening search covers the 20:00 stretch")
+            assertEquals(listOf("Aire du Nord"), tonight.results.map { it.result.place.title })
+            near(cumulativeMeters(listOf(south, GeoPoint(49.0, 8.0))).last(), tonight.results.single().alongMeters, 200.0)
+            assertEquals(listOf(expectedWindow.startAlong), fromRoute)
+            assertEquals(240.0, tonight.results.single().detourSeconds)
+            assertTrue(fromStart.isEmpty())
+
+            // Toggling Near 20:00 off while planning searches the planned route start, and toggling back restores 20:00.
+            controller.toggleNearEvening(plannedDirections)
+            advanceUntilIdle()
+            val startCorridor = controller.state.value
+            assertFalse(startCorridor.nearEvening)
+            assertTrue(askedBands.last().all { it.lat < 46.4 }, "un-toggling searches from the planned route start")
+            assertEquals(listOf("Stellplatz Süd"), startCorridor.results.map { it.result.place.title })
+            assertEquals(listOf(1), fromStart)
+
+            controller.toggleNearEvening(plannedDirections)
+            advanceUntilIdle()
+            assertTrue(controller.state.value.nearEvening)
+            assertEquals(
+                listOf("Aire du Nord"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+        }
+
+    @Test
+    fun addStopAndPlannedAlongSearchGuardsFollowModeAndEveningWindow() {
+        val clock = PlaceClock(zurichAt(17), zurich)
+        val shortRoute = Route(listOf(south, GeoPoint(46.5, 8.0)), seconds = 3_600.0, meters = 55_600.0)
+        val longDirections =
+            Directions(
+                placeUri = "osm:node/9",
+                place = north,
+                mode = TravelMode.Car,
+                position = south,
+                status = RouteStatus.Found(route, "https://valhalla.test"),
+            )
+
+        assertTrue(shouldOfferOvernightNearEvening(RouteEndChoice.AddStop, longDirections, clock))
+        assertFalse(shouldOfferOvernightNearEvening(RouteEndChoice.Other, longDirections, clock))
+        assertFalse(shouldOfferOvernightNearEvening(RouteEndChoice.Place, longDirections, clock))
+        assertFalse(shouldOfferOvernightNearEvening(RouteEndChoice.ReplaceStop(0), longDirections, clock))
+        assertFalse(
+            shouldOfferOvernightNearEvening(
+                RouteEndChoice.AddStop,
+                longDirections.copy(mode = TravelMode.Transit),
+                clock,
+            ),
+        )
+        assertFalse(
+            shouldOfferOvernightNearEvening(
+                RouteEndChoice.AddStop,
+                longDirections.copy(guiding = true),
+                clock,
+            ),
+        )
+        assertFalse(
+            shouldOfferOvernightNearEvening(
+                RouteEndChoice.AddStop,
+                longDirections.copy(stops = List(MAX_ROUTE_STOPS) { RouteStop("osm:node/$it", middle, "S$it") }),
+                clock,
+            ),
+        )
+        assertFalse(
+            shouldOfferOvernightNearEvening(
+                RouteEndChoice.AddStop,
+                longDirections.copy(status = RouteStatus.Found(shortRoute, "https://valhalla.test")),
+                clock,
+            ),
+        )
+
+        assertTrue(plannedAlongSearchStaysOpen(longDirections, "osm:node/9", choosingEnd = null, pickingMapEnd = null))
+        assertFalse(plannedAlongSearchStaysOpen(null, "osm:node/9", choosingEnd = null, pickingMapEnd = null))
+        assertFalse(
+            plannedAlongSearchStaysOpen(
+                longDirections,
+                "osm:node/other",
+                choosingEnd = null,
+                pickingMapEnd = null,
+            ),
+        )
+        assertFalse(
+            plannedAlongSearchStaysOpen(
+                longDirections,
+                "osm:node/9",
+                choosingEnd = RouteEndChoice.AddStop,
+                pickingMapEnd = null,
+            ),
+        )
+        assertFalse(
+            plannedAlongSearchStaysOpen(
+                longDirections,
+                "osm:node/9",
+                choosingEnd = null,
+                pickingMapEnd = RouteEndChoice.Other,
+            ),
+        )
+        assertFalse(
+            plannedAlongSearchStaysOpen(
+                longDirections.copy(guiding = true),
+                "osm:node/9",
+                choosingEnd = null,
+                pickingMapEnd = null,
+            ),
+        )
+        assertFalse(
+            plannedAlongSearchStaysOpen(
+                longDirections.copy(mode = TravelMode.Transit),
+                "osm:node/9",
+                choosingEnd = null,
+                pickingMapEnd = null,
+            ),
+        )
+        assertFalse(
+            plannedAlongSearchStaysOpen(
+                longDirections.copy(stops = List(MAX_ROUTE_STOPS) { RouteStop("osm:node/$it", middle, "S$it") }),
+                "osm:node/9",
+                choosingEnd = null,
+                pickingMapEnd = null,
+            ),
+        )
+    }
 }

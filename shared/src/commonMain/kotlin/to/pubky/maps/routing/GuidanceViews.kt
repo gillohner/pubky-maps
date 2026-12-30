@@ -107,6 +107,7 @@ data class GuidanceSearchUi(
     val onToggleOvernightFilter: (OvernightFilter) -> Unit = {},
     val onToggleNearEvening: () -> Unit = {},
     val now: PlaceClock? = null,
+    val hasTileSheet: Boolean = true,
 )
 
 /** A route guiding the user ([Directions.guiding]), and what they can do while it does. */

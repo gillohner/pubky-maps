@@ -287,6 +287,7 @@ internal class MapStyleLayersInput(
     val guiding: Boolean,
     val transitGuiding: Boolean,
     val pickingArea: Boolean,
+    val alongRouteOpen: Boolean = false,
     val locationState: LocationState,
     val foraging: ForagingMapState,
     val emissionZoneMapData: EmissionZoneMapData = EmptyEmissionZoneMapData,
@@ -492,13 +493,19 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             }
             val foraging = input.foraging
             foraging.cellsState.value?.let { shown ->
-                ForagingPins(shown, under = poiBase?.streetNames, onSelect = foraging.openCell)
+                ForagingPins(shown, under = poiBase?.streetNames) { cell ->
+                    if (!input.alongRouteOpen) foraging.openCell(cell)
+                }
             }
             foraging.forestsState.value?.let { shown ->
-                ForagingForestPins(shown, under = poiBase?.streetNames, onSelect = foraging.openForest)
+                ForagingForestPins(shown, under = poiBase?.streetNames) { forest ->
+                    if (!input.alongRouteOpen) foraging.openForest(forest)
+                }
             }
             foraging.findsState.value?.let { shown ->
-                ForagingFindPins(shown, under = poiBase?.streetNames, onSelect = foraging.openFind)
+                ForagingFindPins(shown, under = poiBase?.streetNames) { find ->
+                    if (!input.alongRouteOpen) foraging.openFind(find)
+                }
             }
             foraging.pickedCellState.value?.let { picked ->
                 ForagingFindPickerPin(picked, under = poiBase?.streetNames)
@@ -992,6 +999,7 @@ internal class MapRouteSessionState(
 private class MapRouteScreenSlots(
     val placePage: PlacePageSlot?,
     val guidance: GuidanceUi?,
+    val plannedAlongSearch: GuidanceSearchUi?,
     val startSearch: StartSearch?,
     val areaPicker: AreaPickerUi?,
     val pickedForagingCell: ForagingFindCell?,
@@ -1128,6 +1136,8 @@ internal fun MapRouteOverlaysAndScreen(
         } else {
             pageTitle ?: shown?.place?.title ?: "the place"
         }
+    val alongController =
+        directions?.let { rememberAlongRouteController(search?.alongRoute, it) }
     val guidance =
         directions?.let {
             rememberGuidance(
@@ -1141,6 +1151,7 @@ internal fun MapRouteOverlaysAndScreen(
                 onVoiceChange = context.onVoiceGuidanceChange,
                 offlineMode = regions.offlineMode,
                 alongRouteSearch = search?.alongRoute,
+                sharedAlongController = alongController,
                 voiceInput = context.voiceQueryInput,
                 guidedTappedPlace = ui.guidedTappedPlaceState.value,
                 onClearGuidedTappedPlace = { ui.guidedTappedPlaceState.value = null },
@@ -1148,7 +1159,19 @@ internal fun MapRouteOverlaysAndScreen(
                 guidanceBackground = context.guidanceBackground,
             )
         }
-    SideEffect { publishAlongRouteState(ui, guidance?.alongRouteSearch) }
+    val plannedAlongSearch =
+        directions?.let {
+            rememberPlannedAlongRouteSearch(
+                directions = it,
+                open = directionsState,
+                shownUri = shown?.place?.uri,
+                choosingEnd = ui.choosingEndState.value,
+                pickingMapEnd = ui.pickingMapEndState.value,
+                alongController = alongController,
+                mapState = map.mapState,
+            )
+        }
+    SideEffect { publishAlongRouteState(ui, guidance?.alongRouteSearch ?: plannedAlongSearch) }
     // After the place page and the map's search: its Back (close the start search) is composed last.
     val startController = session.startController
     val startSearch =
@@ -1184,6 +1207,16 @@ internal fun MapRouteOverlaysAndScreen(
                 },
                 onOpenBookmarks = context.onPickRouteBookmark,
                 onChooseOnMap = { choice -> ui.pickingMapEndState.value = choice },
+                onOvernightNearEvening =
+                    alongController?.let { controller ->
+                        { open ->
+                            controller.pickTile(
+                                to.pubky.maps.search.AlongRouteTile.Overnight,
+                                open,
+                                nearEvening = true,
+                            )
+                        }
+                    },
             )
         } else {
             null
@@ -1261,8 +1294,8 @@ internal fun MapRouteOverlaysAndScreen(
             onInstall = context.updates.onInstall,
             onDismiss = { updateDismissed = it },
         )
-    // Guidance follows the user and a picker has the map: neither leaves the map to a track.
-    val mapTaken = guidance != null || areaPicker != null || foraging.pickingFind
+    // Guidance follows the user and a picker or planned along-route search has the map: neither leaves the map to a track.
+    val mapTaken = guidance != null || areaPicker != null || foraging.pickingFind || plannedAlongSearch != null
     TrackFitEffect(
         track = context.tracks.track,
         mapTaken = mapTaken,
@@ -1488,6 +1521,7 @@ internal fun MapRouteOverlaysAndScreen(
         MapRouteScreenSlots(
             placePage = placePage,
             guidance = guidance,
+            plannedAlongSearch = plannedAlongSearch,
             startSearch = startSearch,
             areaPicker = areaPicker,
             pickedForagingCell = pickedForagingCell,
@@ -1645,6 +1679,7 @@ private fun MapRouteScreen(
         onSheetAtTop = { ui.sheetAtTopState.value = it },
         onCardCover = { ui.cardCoverState.value = it },
         guidance = slots.guidance,
+        plannedAlongSearch = slots.plannedAlongSearch,
         startSearch = slots.startSearch,
         routePickPrompt =
             ui.pickingMapEndState.value?.let { choice ->
@@ -1663,8 +1698,7 @@ private fun MapRouteScreen(
             MapDataUi(
                 map = slots.mapCredits,
                 search =
-                    slots.guidance
-                        ?.alongRouteSearch
+                    (slots.guidance?.alongRouteSearch ?: slots.plannedAlongSearch)
                         ?.takeIf { it.state.showingResults }
                         ?.state
                         ?.let { alongRouteCredits(servers, it) }
@@ -1697,7 +1731,9 @@ private fun MapRouteScreen(
                                 onUnhandled { event ->
                                     val liveMap = currentMap
                                     val liveSession = currentSession
-                                    if (places != null && !mapTapBlocked(liveSession.transitGuiding, ui.pickingArea)) {
+                                    if (places != null && !mapTapBlocked(liveSession.transitGuiding, ui.pickingArea) &&
+                                        !ui.alongRouteOpenState.value
+                                    ) {
                                         // Only highlights whose base style source is drawn count on a tap.
                                         val highlighted = liveMap.poiTiles.drawnHighlights(liveMap.pubkyPlaces)
                                         val coverage =

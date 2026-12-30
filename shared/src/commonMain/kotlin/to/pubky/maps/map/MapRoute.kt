@@ -748,9 +748,9 @@ fun MapRoute(
     }
 
     fun openTapped(place: PlaceRef) {
-        if (pickingArea) return
+        if (pickingArea || ui.alongRouteOpenState.value) return
         if (guiding) {
-            if (!transitGuiding && place.point != null && !ui.alongRouteOpenState.value) {
+            if (!transitGuiding && place.point != null) {
                 guidedTappedPlace = place
             }
             return
@@ -860,6 +860,7 @@ fun MapRoute(
             guiding = guiding,
             transitGuiding = transitGuiding,
             pickingArea = pickingArea,
+            alongRouteOpen = ui.alongRouteOpenState.value,
             locationState = locationState,
             foraging = foraging,
             emissionZoneMapData = emissionZoneMapData,
@@ -880,7 +881,7 @@ fun MapRoute(
                     routeKey = routeKey,
                     alternativeRoutes = if (guiding) emptyList() else routeAlternatives,
                     onSelectAlternative =
-                        if (guiding || pickingArea || onMapRoutePick != null) {
+                        if (guiding || pickingArea || onMapRoutePick != null || ui.alongRouteOpenState.value) {
                             null
                         } else {
                             { index -> directions?.selectAlternative(index) }

@@ -178,4 +178,31 @@ class StartHereTest {
         compose.onNodeWithContentDescription("Start: Your location").performClick()
         assertEquals(listOf("choose other"), tapped)
     }
+
+    @Test
+    fun addStopSearchShowsOvernightNearEveningOptionAndInvokesAction() {
+        var opened = 0
+        val searchWithEvening =
+            StartSearch(
+                MapSearch(SearchState(mode = SearchMode.Editing), recents = emptyList(), userLocation = null, actions = SearchActions()),
+                hint = "Add stop",
+                onChooseOnMap = {},
+                onOvernightNearEvening = { opened += 1 },
+            )
+        planning(RouteFixtures.directions(), mutableListOf(), searchWithEvening)
+        compose.onNodeWithText("Overnight near 20:00").assertIsDisplayed().performClick()
+        assertEquals(1, opened)
+
+        planning(
+            RouteFixtures.directions(),
+            mutableListOf(),
+            StartSearch(
+                MapSearch(SearchState(mode = SearchMode.Editing), recents = emptyList(), userLocation = null, actions = SearchActions()),
+                hint = "Add stop",
+                onChooseOnMap = {},
+                onOvernightNearEvening = null,
+            ),
+        )
+        compose.onNodeWithText("Overnight near 20:00").assertDoesNotExist()
+    }
 }

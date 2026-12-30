@@ -16,7 +16,9 @@ import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.RouteStart
+import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.chooseEndText
 import to.pubky.maps.search.RecentSearchStore
 import to.pubky.maps.search.SearchActions
@@ -24,6 +26,7 @@ import to.pubky.maps.search.SearchController
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.plannedEveningWindow
 import to.pubky.maps.search.rowsTellTime
 import to.pubky.maps.ui.SystemBack
 import kotlin.time.Clock
@@ -179,6 +182,19 @@ internal fun endSearchHint(
         is RouteEndChoice.ReplaceStop -> "Choose stop"
     }
 
+/** Whether **Add stop** search offers **Overnight near 20:00** for [open] at [clock]. */
+internal fun shouldOfferOvernightNearEvening(
+    choosing: RouteEndChoice?,
+    open: Directions?,
+    clock: PlaceClock,
+): Boolean {
+    if (choosing != RouteEndChoice.AddStop || open == null || open.guiding || open.mode == TravelMode.Transit || !open.canAddStop) {
+        return false
+    }
+    val route = (open.status as? RouteStatus.Found)?.route ?: return false
+    return plannedEveningWindow(route, clock) != null
+}
+
 /**
  * The route panel's search for one of the route's ends or stops ([choosing]; null while closed)
  * while the directions it is for ([open]) are shown and not guiding: its own [controller], asked for
@@ -200,6 +216,7 @@ internal fun rememberStartSearch(
     onYourLocation: () -> Unit,
     onOpenBookmarks: ((RouteEndChoice) -> Unit)? = null,
     onChooseOnMap: ((RouteEndChoice) -> Unit)? = null,
+    onOvernightNearEvening: ((Directions) -> Unit)? = null,
 ): StartSearch? {
     val state by controller.state.collectAsStateWithLifecycle()
     val entries by recents.entries.collectAsStateWithLifecycle()
@@ -245,14 +262,36 @@ internal fun rememberStartSearch(
                 onOpenSaved = onOpenBookmarks?.let { openBookmarks -> { openBookmarks(choosing) } },
             )
         }
-    // The clock ticks only while a row tells the time: open or closed by its hours, or when an event is.
-    val now =
-        if (rowsTellTime(state.listed)) {
-            val instant by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
-            val tzVersion by PlaceTimeZones.version.collectAsStateWithLifecycle()
-            PlaceClock(instant, TimeZone.currentSystemDefault(), tzVersion)
+    // The clock ticks while a row tells the time, or when planning Add stop to check whether 20:00 falls on the route.
+    val plannedRoute =
+        if (choosing == RouteEndChoice.AddStop &&
+            !open.guiding &&
+            open.mode != TravelMode.Transit &&
+            open.canAddStop &&
+            onOvernightNearEvening != null
+        ) {
+            (open.status as? RouteStatus.Found)?.route
         } else {
             null
+        }
+    val needClock = rowsTellTime(state.listed) || plannedRoute != null
+    val instant =
+        if (needClock) {
+            remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now()).value
+        } else {
+            null
+        }
+    val tzVersion =
+        if (needClock) {
+            rememberRouteTimeZoneVersion(active = true)
+        } else {
+            0
+        }
+    val clockNow = instant?.let { PlaceClock(it, TimeZone.currentSystemDefault(), tzVersion) }
+    val now = if (rowsTellTime(state.listed)) clockNow else null
+    val offerEvening =
+        remember(choosing, open, clockNow, onOvernightNearEvening) {
+            onOvernightNearEvening != null && clockNow != null && shouldOfferOvernightNearEvening(choosing, open, clockNow)
         }
     return StartSearch(
         MapSearch(state = state, recents = entries, userLocation = userLocation, actions = actions, credits = creditsFor(state), now = now),
@@ -275,6 +314,16 @@ internal fun rememberStartSearch(
                     done()
                     pickOnMap(choosing)
                 }
+            },
+        onOvernightNearEvening =
+            if (offerEvening && onOvernightNearEvening != null) {
+                {
+                    controller.close()
+                    done()
+                    onOvernightNearEvening(open)
+                }
+            } else {
+                null
             },
     )
 }

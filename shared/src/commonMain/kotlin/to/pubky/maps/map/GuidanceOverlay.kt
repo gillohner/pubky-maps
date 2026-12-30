@@ -39,6 +39,7 @@ import to.pubky.maps.routing.AlongRouteResultsSheet
 import to.pubky.maps.routing.AlongRouteTilesSheet
 import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
+import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceStopsCard
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.GuidedPlaceCard
@@ -164,66 +165,40 @@ fun GuidanceOverlay(
                     }
                 }
                 val credits: @Composable () -> Unit = { CreditsChip(attribution, onClick = onOpenMapData) }
-                if (wide) {
-                    // The bar (or along-route results sheet) at the start, credits beside it on the bottom line, buttons at the end.
-                    Column(Modifier.fillMaxWidth()) {
+                AlongRouteResultsBottomLayout(
+                    wide = wide,
+                    aboveCard = {
                         if (!searchOpen && !sideOverlayAtTopEnd) {
                             ui.guidedPlace?.let { place ->
-                                GuidedPlaceCard(place, width.padding(bottom = MapButtonGap))
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            if (activeResultsUi != null) {
-                                AlongRouteResultsSheet(
-                                    ui = activeResultsUi,
-                                    maxListHeight = resultsListMaxHeight,
-                                    active = guiding && searchShowingResults,
-                                    modifier = width.heightIn(max = resultsSheetMaxHeight),
-                                )
-                            } else {
-                                GuidanceBar(
-                                    ui = ui,
-                                    modifier = width.heightIn(max = resultsSheetMaxHeight),
-                                    showStops = !searchOpen && ui.guidedPlace == null,
-                                    stopsExpanded = stopsExpanded,
-                                    onStopsExpandedChange = { stopsExpanded = it },
-                                    renderStops = !sideOverlayAtTopEnd,
+                                GuidedPlaceCard(
+                                    place,
+                                    (if (wide) width else Modifier).padding(bottom = MapButtonGap),
                                 )
                             }
-                            Spacer(Modifier.width(MapControlMargin))
-                            Box(Modifier.weight(1f)) { credits() }
-                            Spacer(Modifier.width(MapButtonGap))
-                            buttons()
                         }
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth().padding(bottom = MapButtonGap), verticalAlignment = Alignment.Bottom) {
-                        Box(Modifier.weight(1f)) { credits() }
-                        Spacer(Modifier.width(MapButtonGap))
-                        buttons()
-                    }
-                    if (!searchOpen) {
-                        ui.guidedPlace?.let { place ->
-                            GuidedPlaceCard(place, Modifier.padding(bottom = MapButtonGap))
+                    },
+                    primaryBottom = {
+                        if (activeResultsUi != null) {
+                            AlongRouteResultsSheet(
+                                ui = activeResultsUi,
+                                maxListHeight = resultsListMaxHeight,
+                                active = guiding && searchShowingResults,
+                                modifier = (if (wide) width else Modifier).heightIn(max = resultsSheetMaxHeight),
+                            )
+                        } else {
+                            GuidanceBar(
+                                ui = ui,
+                                modifier = (if (wide) width else Modifier).heightIn(max = resultsSheetMaxHeight),
+                                showStops = !searchOpen && ui.guidedPlace == null,
+                                stopsExpanded = stopsExpanded,
+                                onStopsExpandedChange = { stopsExpanded = it },
+                                renderStops = !sideOverlayAtTopEnd,
+                            )
                         }
-                    }
-                    if (activeResultsUi != null) {
-                        AlongRouteResultsSheet(
-                            ui = activeResultsUi,
-                            maxListHeight = resultsListMaxHeight,
-                            active = guiding && searchShowingResults,
-                            modifier = Modifier.heightIn(max = resultsSheetMaxHeight),
-                        )
-                    } else {
-                        GuidanceBar(
-                            ui = ui,
-                            modifier = Modifier.heightIn(max = resultsSheetMaxHeight),
-                            showStops = !searchOpen && ui.guidedPlace == null,
-                            stopsExpanded = stopsExpanded,
-                            onStopsExpandedChange = { stopsExpanded = it },
-                        )
-                    }
-                }
+                    },
+                    credits = credits,
+                    buttons = buttons,
+                )
             }
         }
         if (sideOverlayAtTopEnd) {
@@ -284,5 +259,111 @@ fun GuidanceOverlay(
                 AlongRouteTilesSheet(searchUi, active = tilesVisible)
             }
         }
+    }
+}
+
+/**
+ * Planned-route **Overnight near 20:00** bottom sheet overlay shown while not guiding: shares
+ * [AlongRouteResultsBottomLayout] with [GuidanceOverlay] so phone and tablet show the results
+ * sheet, credits chip, and map controls cleanly without covering the 20:00 pins.
+ */
+@Composable
+fun PlannedAlongRouteOverlay(
+    searchUi: GuidanceSearchUi?,
+    attribution: List<AttributionLink>,
+    snackbarHostState: SnackbarHostState,
+    onOpenMapData: () -> Unit,
+    buttons: @Composable () -> Unit,
+    snackbars: Boolean = true,
+) {
+    var kept by remember { mutableStateOf(searchUi) }
+    if (searchUi != null) kept = searchUi
+    val shown = searchUi ?: kept ?: return
+    val visible = searchUi != null
+    if (visible) StatusBarScrim()
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(MapControlMargin),
+    ) {
+        val density = LocalDensity.current
+        val largeFont = density.fontScale >= 1.5f
+        val wide = maxWidth >= SidePanelMinWidth
+        val panelWidth = sidePanelWidth(maxWidth)
+        val width = if (wide) Modifier.width(panelWidth) else Modifier.fillMaxWidth()
+        val topReserve =
+            if (wide) {
+                48.dp
+            } else if (largeFont) {
+                156.dp
+            } else {
+                120.dp
+            }
+        val resultsSheetMaxHeight = (maxHeight - topReserve).coerceAtLeast(156.dp)
+        val resultsListMaxHeight =
+            minOf(
+                ALONG_ROUTE_RESULTS_MAX_HEIGHT * density.fontScale.coerceIn(1f, 1.45f),
+                (resultsSheetMaxHeight - if (wide) 112.dp else 156.dp).coerceAtLeast(56.dp),
+            )
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(),
+            enter = slideInVertically(Motion.spatial()) { it } + fadeIn(Motion.effects()),
+            exit = slideOutVertically(Motion.spatial()) { it } + fadeOut(Motion.effectsFast()),
+        ) {
+            Column {
+                if (visible && snackbars) {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = MapButtonGap),
+                    )
+                }
+                AlongRouteResultsBottomLayout(
+                    wide = wide,
+                    aboveCard = {},
+                    primaryBottom = {
+                        AlongRouteResultsSheet(
+                            ui = shown,
+                            maxListHeight = resultsListMaxHeight,
+                            active = visible,
+                            modifier = (if (wide) width else Modifier).heightIn(max = resultsSheetMaxHeight),
+                        )
+                    },
+                    credits = { CreditsChip(attribution, onClick = onOpenMapData) },
+                    buttons = buttons,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlongRouteResultsBottomLayout(
+    wide: Boolean,
+    aboveCard: @Composable () -> Unit,
+    primaryBottom: @Composable () -> Unit,
+    credits: @Composable () -> Unit,
+    buttons: @Composable () -> Unit,
+) {
+    if (wide) {
+        Column(Modifier.fillMaxWidth()) {
+            aboveCard()
+            Row(verticalAlignment = Alignment.Bottom) {
+                primaryBottom()
+                Spacer(Modifier.width(MapControlMargin))
+                Box(Modifier.weight(1f)) { credits() }
+                Spacer(Modifier.width(MapButtonGap))
+                buttons()
+            }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(bottom = MapButtonGap), verticalAlignment = Alignment.Bottom) {
+            Box(Modifier.weight(1f)) { credits() }
+            Spacer(Modifier.width(MapButtonGap))
+            buttons()
+        }
+        aboveCard()
+        primaryBottom()
     }
 }

@@ -13,7 +13,9 @@ A place page routes you to the place by car, bike, on foot or by public transpor
 - Add up to 8 intermediate stops with **Add stop** in the route panel (or beside **Directions** on
   another place's page while a route is open), drag or use TalkBack actions to reorder them, tap
   **Best order** (with 3 or more stops) to let the server order them, and remove or reorder stops
-  with **Undo**.
+  with **Undo**. On a long road route that is still running at 20:00 (> 15 km from the start),
+  **Add stop** also offers **Overnight near 20:00** to search overnight sites around where the
+  planned route reaches 20:00 before **Start**.
 - Tap **Start here** on a place page to route from this place to other places.
 - Tap **Start** to be guided along the route, with voice prompts.
 - Tap the bookmark-add icon beside **Start** (TalkBack: "Keep route", or "Kept in Routes") to keep
@@ -74,7 +76,7 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | --- | --- |
 | **Back** | Leaves route planning for the place's page |
 | The start and the destination ("Your location → Kunsthaus") | A tap on an end opens the search for that end ([Another start or destination](#another-start-or-destination)) |
-| **Add stop** | Opens route search to add an intermediate stop between the start and the destination (up to 8 stops; not offered in **Transit**) |
+| **Add stop** | Opens route search to add an intermediate stop between the start and the destination (up to 8 stops; not offered in **Transit**; offers **Overnight near 20:00** when a found road route reaches 20:00 more than 15 km ahead) |
 | Swap | Routes the other way, reversing start, destination, and all stops ([Swap](#swap)) |
 | **Car**, **Bike**, **Walk**, **Transit** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked (at large font sizes, icons stack above labels so all four fit) |
 | **Route options** | For **Car**, opens **Avoid motorways**, **Avoid tolls** and **Avoid ferries** switches and **My vehicle**; once avoids are on, the button names them instead |
@@ -404,17 +406,22 @@ planning fades out under them; when it ends they slide out again and route plann
   shown results are all overnight sites), kept visible when empty and
   re-fetching missing detour minutes at most once per stop per search when newly matched stops enter the top 8) without opening the keyboard first, plus a borderless
   search bar with voice input where supported.
-- On a long drive, overnight results also offer **Near 20:00** first among their chips: it searches
+- On a long drive (both while planning from **Add stop** → **Overnight near 20:00** when a found road
+  route is still going at the next 20:00 > 15 km ahead, and during guidance via the **Near 20:00**
+  chip), overnight results search
   the 30 km of route around where you are at 20:00 (15 km before and after it) instead of the road
-  ahead, keeping the query and filters, and tapping it again goes back. Where you are at 20:00 comes
-  from the time left that guidance shows, spread over the route by its steps' own times (a motorway
+  ahead, keeping the query and filters, and tapping **Near 20:00** again goes back. Where you are at 20:00 comes
+  from the route's remaining time (the time left guidance shows, or the planned route's total time
+  before **Start**), spread over the route by its steps' own times (a motorway
   stretch goes by faster than a town) and checked along the drive in the local time zone of each place
   reached, so crossing borders into another zone finds the first 20:00 on the way. The chip shows only
   when the route is still going at the next 20:00 and that point is more than 15 km ahead; rows keep
-  their distance from you (`+4 min · 316 km`), the map frames them without your position (returning to
-  follow you if turning it off finds nothing on the road ahead), and their extra minutes are measured
+  their distance from your start (`+4 min · 316 km`), the map frames them without your position (returning to
+  follow you during guidance if turning it off finds nothing on the road ahead), and their extra minutes are measured
   from the start of that stretch per leg. Tapping **Add stop** on a place found near 20:00 places it
-  after any stops earlier on the route rather than ahead of them. A re-plan keeps **Near 20:00**; a new
+  after any stops earlier on the route rather than ahead of them. While planning, **Overnight near 20:00**
+  opens the bottom results sheet and pins directly without the guidance turn banner or category tiles,
+  closing back to the route panel on **Close** or system Back; during guidance, a re-plan keeps **Near 20:00**; a new
   tile or search starts on the road ahead again. Nothing found there reads
   `"Nothing found near where you are at 20:00"`, `"Nothing near 20:00 matches Free"` with filters, or
   `"1 place near 20:00 is shorter than your vehicle"` / `"N places near 20:00 are shorter than your vehicle"`
