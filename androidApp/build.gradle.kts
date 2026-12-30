@@ -502,5 +502,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.coil.compose)
     testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.maplibre.compose)
+    testImplementation(libs.maplibre.compose.location)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

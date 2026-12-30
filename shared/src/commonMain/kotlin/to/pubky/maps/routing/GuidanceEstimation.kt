@@ -1,10 +1,10 @@
 package to.pubky.maps.routing
 
 import to.pubky.maps.links.GeoPoint
+import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
-import kotlin.time.Instant
 import kotlin.time.TimeMark
 
 /** How long without a real GPS fix before guidance starts dead-reckoning along the route. */
@@ -74,7 +74,6 @@ internal class TunnelGuidanceEstimator {
     private data class SpeedSample(
         val along: Double,
         val elapsed: Duration,
-        val measuredAt: Instant?,
     )
 
     private data class OffFixSample(
@@ -90,7 +89,7 @@ internal class TunnelGuidanceEstimator {
     )
 
     private val speedSamples = ArrayList<SpeedSample>()
-    private var sessionStartMark: TimeMark? = null
+    private var sessionStartMark: ComparableTimeMark? = null
     private var lastRouteRef: Route? = null
     private var lastRealFixMark: TimeMark? = null
     private var lastRealProgress: RouteProgress? = null
@@ -144,8 +143,8 @@ internal class TunnelGuidanceEstimator {
         route: Route,
         position: GeoPoint,
         accuracyMeters: Double?,
-        measuredAt: Instant?,
-        nowMark: TimeMark,
+        fixMark: ComparableTimeMark,
+        nowMark: ComparableTimeMark,
     ): TunnelFixDecision {
         if (lastRouteRef !== route) {
             speedSamples.clear()
@@ -174,14 +173,15 @@ internal class TunnelGuidanceEstimator {
             }
         }
 
-        val anchor = sessionStartMark ?: nowMark.also { sessionStartMark = it }
-        val nowElapsed = anchor.elapsedNow()
+        val anchor = sessionStartMark ?: fixMark.also { sessionStartMark = it }
+        val fixElapsed = fixMark - anchor
+        val arrivalElapsed = nowMark - anchor
 
         estimatedAlong = null
         activeTunnelEstimated = false
         activeWaitingAtTunnelEnd = false
         activeEstimatingOutside = false
-        lastRealFixMark = nowMark
+        lastRealFixMark = fixMark
         lastTickQuiet = Duration.ZERO
         lastRealProgress = progress
 
@@ -198,7 +198,7 @@ internal class TunnelGuidanceEstimator {
                 }
             }
             if (accuracyMeters == null || accuracyMeters <= POST_TUNNEL_GOOD_ACCURACY_METERS) {
-                recordSpeedSample(progress.along, nowElapsed, measuredAt)
+                recordSpeedSample(progress.along, fixElapsed)
             }
             return TunnelFixDecision.AcceptOnRoute(progress)
         }
@@ -224,12 +224,12 @@ internal class TunnelGuidanceEstimator {
             if (prevOff == null) {
                 false
             } else {
-                val dt = (nowElapsed - prevOff.elapsed).toDouble(DurationUnit.SECONDS).coerceAtLeast(0.0)
+                val dt = (arrivalElapsed - prevOff.elapsed).toDouble(DurationUnit.SECONDS).coerceAtLeast(0.0)
                 val dist = metersBetween(prevOff.point, position)
                 dist <= maxOf(MAX_AGREEING_JUMP_BASE_METERS, dt * MAX_AGREEING_JUMP_SPEED_MPS)
             }
         activeRecovery.agreeingOffFixes = if (agrees) activeRecovery.agreeingOffFixes + 1 else 1
-        activeRecovery.lastOffFix = OffFixSample(position, nowElapsed)
+        activeRecovery.lastOffFix = OffFixSample(position, arrivalElapsed)
         return TunnelFixDecision.AcceptOffRoute(
             progress = progress,
             countForReroute = true,
@@ -360,14 +360,13 @@ internal class TunnelGuidanceEstimator {
     private fun recordSpeedSample(
         along: Double,
         elapsed: Duration,
-        measuredAt: Instant?,
     ) {
         val last = speedSamples.lastOrNull()
-        if (last != null && along < last.along - 5.0) {
+        if (last != null && (along < last.along - 5.0 || elapsed < last.elapsed)) {
             speedSamples.clear()
             carriedSpeedMps = null
         }
-        speedSamples += SpeedSample(along, elapsed, measuredAt)
+        speedSamples += SpeedSample(along, elapsed)
         while (speedSamples.size > 2 && (elapsed - speedSamples.first().elapsed) > FALLBACK_SPEED_WINDOW) {
             speedSamples.removeAt(0)
         }
@@ -382,12 +381,7 @@ internal class TunnelGuidanceEstimator {
             oldest = speedSamples.firstOrNull { (newest.elapsed - it.elapsed) <= SPEED_WINDOW } ?: oldest
             if (oldest === newest) oldest = speedSamples[speedSamples.size - 2]
         }
-        val dt =
-            if (oldest.measuredAt != null && newest.measuredAt != null && newest.measuredAt > oldest.measuredAt) {
-                (newest.measuredAt - oldest.measuredAt).toDouble(DurationUnit.SECONDS)
-            } else {
-                (newest.elapsed - oldest.elapsed).toDouble(DurationUnit.SECONDS)
-            }
+        val dt = (newest.elapsed - oldest.elapsed).toDouble(DurationUnit.SECONDS)
         if (dt <= 0.05) return null
         val dAlong = (newest.along - oldest.along).coerceAtLeast(0.0)
         return dAlong / dt

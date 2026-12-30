@@ -21,6 +21,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -1190,18 +1191,19 @@ class TunnelGuidanceTest {
             advanceUntilIdle()
 
             val t0 = Instant.parse("2026-12-30T10:00:00Z")
-            c.startGuidance(route.points.first(), accuracyMeters = 5.0, measuredAt = t0)
+            val m0 = testScheduler.timeSource.markNow()
+            c.startGuidance(route.points.first(), accuracyMeters = 5.0, measuredAt = t0, fixMark = m0)
             advanceTimeBy(10.seconds)
             val p200 = pointAtAlong(route, 200.0)
-            c.guide(p200, accuracyMeters = 5.0, measuredAt = t0 + 10.seconds)
+            c.guide(p200, accuracyMeters = 5.0, measuredAt = t0 + 10.seconds, fixMark = testScheduler.timeSource.markNow())
             tickSeconds(c, 5)
             val est = c.directions.value!!
             assertTrue(est.tunnelEstimated)
             val alongBeforeCached = est.progress!!.along
 
-            // A fallback provider delivers a cached fix from before/at the last accepted fix.
-            c.guide(pointAtAlong(route, 100.0), accuracyMeters = 8.0, measuredAt = t0 + 5.seconds)
-            c.guide(pointAtAlong(route, 150.0), accuracyMeters = 8.0, measuredAt = t0 + 10.seconds)
+            // A fallback provider delivers a cached fix from before/at the last accepted fix, even with a newer wall clock.
+            c.guide(pointAtAlong(route, 100.0), accuracyMeters = 8.0, measuredAt = t0 + 20.seconds, fixMark = m0 + 5.seconds)
+            c.guide(pointAtAlong(route, 150.0), accuracyMeters = 8.0, measuredAt = t0 + 30.seconds, fixMark = m0 + 10.seconds)
             val afterCached = c.directions.value!!
             assertTrue(afterCached.tunnelEstimated)
             assertTrue(afterCached.positionEstimated)
@@ -1222,9 +1224,9 @@ class TunnelGuidanceTest {
                     speedSpans = listOf(RouteSpeedSpan(0.0, along.last(), 20.0)),
                 )
             val fakeTime = testScheduler.timeSource
-            estimator.onRealFix(route, route.points.first(), 5.0, null, fakeTime.markNow())
+            estimator.onRealFix(route, route.points.first(), 5.0, fakeTime.markNow(), fakeTime.markNow())
             advanceTimeBy(10.seconds)
-            estimator.onRealFix(route, pointAtAlong(route, 200.0), 5.0, null, fakeTime.markNow())
+            estimator.onRealFix(route, pointAtAlong(route, 200.0), 5.0, fakeTime.markNow(), fakeTime.markNow())
 
             var lastTick: TunnelEstimateTick? = null
             repeat(50) {
@@ -1247,30 +1249,207 @@ class TunnelGuidanceTest {
                 )
             val fakeTime = testScheduler.timeSource
             val estimator = TunnelGuidanceEstimator()
-            estimator.onRealFix(route, route.points.first(), 5.0, null, fakeTime.markNow())
+            estimator.onRealFix(route, route.points.first(), 5.0, fakeTime.markNow(), fakeTime.markNow())
             advanceTimeBy(10.seconds)
-            estimator.onRealFix(route, pointAtAlong(route, 200.0), 5.0, null, fakeTime.markNow()) // carriedSpeed = 20 m/s
+            estimator.onRealFix(route, pointAtAlong(route, 200.0), 5.0, fakeTime.markNow(), fakeTime.markNow()) // carriedSpeed = 20 m/s
             advanceTimeBy(5.seconds)
             // Driver braked/stopped and gets a > 5 m backward GPS bounce right before losing signal outside tunnels.
-            estimator.onRealFix(route, pointAtAlong(route, 190.0), 5.0, null, fakeTime.markNow())
+            estimator.onRealFix(route, pointAtAlong(route, 190.0), 5.0, fakeTime.markNow(), fakeTime.markNow())
             advanceTimeBy(3.seconds)
             assertNull(estimator.tick(route, tunnels))
 
             // Post-tunnel recovery on route 1 must not survive reset(keepCarriedSpeed = true) onto route 2.
             val tunnelOnly = RouteTunnels(tunnels = listOf(RouteTunnel(0.0, 500.0)))
-            estimator.onRealFix(route, pointAtAlong(route, 250.0), 5.0, null, fakeTime.markNow())
+            estimator.onRealFix(route, pointAtAlong(route, 250.0), 5.0, fakeTime.markNow(), fakeTime.markNow())
             advanceTimeBy(3.seconds)
             estimator.tick(route, tunnelOnly)
             // Exit tunnel -> creates PostTunnelRecovery.
-            estimator.onRealFix(route, pointAtAlong(route, 600.0), 5.0, null, fakeTime.markNow())
+            estimator.onRealFix(route, pointAtAlong(route, 600.0), 5.0, fakeTime.markNow(), fakeTime.markNow())
 
             val route2 = straightNorthRoute(numPoints = 31)
             estimator.reset(keepCarriedSpeed = true)
             estimator.reanchorOnRoute(route2, routeProgress(route2, route2.points.first()))
             val offDecision =
-                estimator.onRealFix(route2, GeoPoint(47.01, 8.505), accuracyMeters = 50.0, measuredAt = null, nowMark = fakeTime.markNow())
+                estimator.onRealFix(
+                    route2,
+                    GeoPoint(47.01, 8.505),
+                    accuracyMeters = 50.0,
+                    fixMark = fakeTime.markNow(),
+                    nowMark = fakeTime.markNow(),
+                )
             assertIs<TunnelFixDecision.AcceptOffRoute>(offDecision)
             assertTrue(offDecision.countForReroute)
             assertEquals(REROUTE_AFTER_FIXES, offDecision.requiredFixes)
+        }
+
+    @Test
+    fun clockSetBackOneHourWhileDrivingKeepsAcceptingRealFixes() =
+        runTest {
+            val route = straightNorthRoute(numPoints = 31)
+            val c = controller(Routing { _, _ -> RouteAnswer.Found(route, "https://v.test") })
+            c.start("osm:node/1", route.points.last(), route.points.first())
+            advanceUntilIdle()
+
+            val t0 = Instant.parse("2026-12-30T10:00:00Z")
+            c.startGuidance(route.points.first(), accuracyMeters = 5.0, measuredAt = t0)
+            advanceTimeBy(5.seconds)
+            val p100 = pointAtAlong(route, 100.0)
+            c.guide(p100, accuracyMeters = 5.0, measuredAt = t0 + 5.seconds)
+            assertEquals(p100, c.directions.value?.realPosition)
+
+            // Wall clock jumps back 1 hour while the driver keeps moving along the road.
+            advanceTimeBy(5.seconds)
+            val p200 = pointAtAlong(route, 200.0)
+            c.guide(p200, accuracyMeters = 5.0, measuredAt = t0 - 1.hours + 10.seconds)
+            assertEquals(
+                p200,
+                c.directions.value?.realPosition,
+                "Real position must advance when wall clock rolls back 1 hour",
+            )
+            assertTrue(
+                (
+                    c.directions.value
+                        ?.progress
+                        ?.along ?: 0.0
+                ) >= 195.0,
+            )
+        }
+
+    @Test
+    fun networkPositionThirtySecondsAheadDoesNotBlockSubsequentGpsFixes() =
+        runTest {
+            val route = straightNorthRoute(numPoints = 31)
+            val routing =
+                object : Routing, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(route, "https://v.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJsonForEdges(listOf(ValhallaTraceEdge(false, 3.0, 0, 30, null, tunnel = true, speedKmh = 72.0)))
+                }
+            val c = controller(routing)
+            c.start("osm:node/1", route.points.last(), route.points.first())
+            advanceUntilIdle()
+
+            val t0 = Instant.parse("2026-12-30T10:00:00Z")
+            c.startGuidance(route.points.first(), accuracyMeters = 5.0, measuredAt = t0)
+            advanceTimeBy(2.seconds)
+            // Network fix arrives with a clock 30 s ahead of real UTC.
+            val p40 = pointAtAlong(route, 40.0)
+            c.guide(p40, accuracyMeters = 30.0, measuredAt = t0 + 32.seconds)
+            assertEquals(p40, c.directions.value?.realPosition)
+
+            // 2 s later a real GPS fix arrives with the real UTC clock (28 s behind the network fix's wall clock).
+            advanceTimeBy(2.seconds)
+            val p80 = pointAtAlong(route, 80.0)
+            c.guide(p80, accuracyMeters = 5.0, measuredAt = t0 + 4.seconds)
+            assertEquals(p80, c.directions.value?.realPosition, "GPS fix must not be dropped behind a 30 s ahead network clock")
+
+            // Tunnel estimation speed must follow the real 20 m/s (40 m in 2 s), not wall-clock delta.
+            tickSeconds(c, 5)
+            val est = c.directions.value!!
+            assertTrue(est.tunnelEstimated)
+            assertTrue(
+                (est.progress?.along ?: 0.0) in 160.0..200.0,
+                "Expected ~180 m at 20 m/s after 5 s, got ${est.progress?.along}",
+            )
+        }
+
+    @Test
+    fun retryMissingRestoresRealProgressAlongsideRealPosition() =
+        runTest {
+            val route = straightNorthRoute(numPoints = 31)
+            val rerouteGate = kotlinx.coroutines.CompletableDeferred<RouteAnswer>()
+            var failReroute = true
+            val routing =
+                object : Routing, TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer {
+                        if (points.first() == route.points.first()) return RouteAnswer.Found(route, "https://v.test")
+                        return if (failReroute) RouteAnswer.Unreachable else rerouteGate.await()
+                    }
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJsonForEdges(listOf(ValhallaTraceEdge(false, 3.0, 0, 30, null, tunnel = true, speedKmh = 72.0)))
+                }
+            val health =
+                to.pubky.maps.status
+                    .ServiceHealth()
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    health = health,
+                    work = StandardTestDispatcher(testScheduler),
+                    timeSource = testScheduler.timeSource,
+                    camerasOnRoute = { _, _ -> null },
+                )
+            c.start("osm:node/1", route.points.last(), route.points.first())
+            advanceUntilIdle()
+            c.startGuidance(route.points.first(), accuracyMeters = 5.0)
+            advanceTimeBy(10.seconds)
+            val realPos = pointAtAlong(route, 400.0)
+            c.guide(realPos, accuracyMeters = 5.0)
+            val realAlong =
+                c.directions.value
+                    ?.realProgress
+                    ?.along!!
+            tickSeconds(c, 5)
+            val duringEst = c.directions.value!!
+            assertTrue(duringEst.tunnelEstimated)
+            assertTrue(duringEst.progress!!.along > realAlong + 50.0)
+
+            // Manual reroute fails Unreachable (routeAgainFrom clears realProgress while leaving estimated progress until retried).
+            c.routeAgainFrom(realPos)
+            advanceUntilIdle()
+            assertEquals(RouteStatus.Unreachable, c.directions.value?.noNewRoute)
+
+            // Retry routing while request stays in flight: progress must restore to realAlong!
+            failReroute = false
+            health.tryAgain()
+            val retried = c.directions.value!!
+            assertFalse(retried.positionEstimated)
+            assertEquals(realPos, retried.position)
+            assertEquals(
+                realAlong,
+                retried.progress!!.along,
+                0.5,
+                "retryMissing() must restore realProgress while retry is in flight",
+            )
+            rerouteGate.complete(RouteAnswer.Found(route, "https://v.test"))
+            advanceUntilIdle()
+        }
+
+    @Test
+    fun progressingFixesRecoverWithinSecondsAfterFutureMarkSkew() =
+        runTest {
+            val route = straightNorthRoute(numPoints = 31)
+            val c = controller(Routing { _, _ -> RouteAnswer.Found(route, "https://v.test") })
+            c.start("osm:node/1", route.points.last(), route.points.first())
+            advanceUntilIdle()
+
+            val t0 = testScheduler.timeSource.markNow()
+            c.startGuidance(route.points.first(), accuracyMeters = 5.0, fixMark = t0 + 60.seconds)
+            // Real fixes arrive at 1 Hz with normal marks behind the bogus future mark; they recover within 5 s.
+            var lastPos = route.points.first()
+            for (sec in 1..6) {
+                advanceTimeBy(1.seconds)
+                val pos = pointAtAlong(route, sec * 20.0)
+                lastPos = pos
+                c.guide(pos, accuracyMeters = 5.0, fixMark = testScheduler.timeSource.markNow())
+            }
+            assertEquals(
+                lastPos,
+                c.directions.value?.realPosition,
+                "Progressing fixes must not remain blocked beyond a few seconds",
+            )
         }
 }

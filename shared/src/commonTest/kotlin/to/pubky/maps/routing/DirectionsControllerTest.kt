@@ -1255,12 +1255,14 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             // Start off the route (the route begins on the road): the map's location sends the same fix again.
             val at = Instant.parse("2026-11-28T05:00:00Z")
-            c.startGuidance(off, measuredAt = at)
-            c.guide(off, measuredAt = at)
+            val mark0 = testScheduler.timeSource.markNow()
+            c.startGuidance(off, measuredAt = at, fixMark = mark0)
+            c.guide(off, measuredAt = at, fixMark = mark0)
             advanceUntilIdle()
             assertEquals(1, routing.asked.size)
             // A new fix at the same point (the user stands there) is another position.
-            c.guide(off, measuredAt = at + 1.seconds)
+            advanceTimeBy(1.seconds)
+            c.guide(off, measuredAt = at + 1.seconds, fixMark = testScheduler.timeSource.markNow())
             advanceUntilIdle()
             assertEquals(2, routing.asked.size)
         }
