@@ -245,12 +245,7 @@ fun TypedPostPage(
     val needsMapsGrant = form.kind != TypedKind.Rating && grant == TypedPostsGrant.NotAllowed
     WritePage(title = "Add a typed post", place = placeName, onClose = onClose, snackbarHostState = snackbarHostState, action = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                AppIcons.Public,
-                contentDescription = "Posts are public",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
+            PublicPostIcon()
             Spacer(Modifier.width(Space.sm))
             Button(onClick = onPost, enabled = !posting && draft?.canPost() == true && !needsMapsGrant) { Text("Post") }
         }

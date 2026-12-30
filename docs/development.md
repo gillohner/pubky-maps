@@ -482,11 +482,15 @@ bar, so the list's own bounds start at the screen's top), its centre above the b
 flings the list on; a read taken while it moved sent a tap to where the row had been. After Check
 for updates it waits for the app to ask the feed, taps the row once more when no request came within
 45 s (not when a late one came while the row was found again), and fails the step with "Check for
-updates tapped twice, no feed request" after a second miss.
+updates tapped twice, no feed request" after a second miss. When tapping Install, it checks that the
+offer dialog left (up to 3 taps, 1 s apart). After tapping Open settings, it polls `dumpsys window`
+up to 30 s for Android's "Install unknown apps" settings page and re-taps Open settings every 4 s
+(up to 3 taps) while the button stays on screen.
 
 `scripts/ci/update-probe-check.py` checks how the probe reads the screen under an "isn't
 responding" dialog and when a read shows no map, how it scrolls to a row and taps Check for updates,
-when it counts the emulator as settled, and that a failed probe prints the app's last log lines.
+Install, and Open settings, when it counts the emulator as settled, and that a failed probe prints
+the app's last log lines.
 
 ### StrictMode
 

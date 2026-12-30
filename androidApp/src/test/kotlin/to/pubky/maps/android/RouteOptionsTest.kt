@@ -245,6 +245,7 @@ class RouteOptionsScreenshotTest {
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+@OptIn(ExperimentalRoborazziApi::class)
 class RouteOptionsDialogScreenshotTest {
     @get:Rule
     val compose = createComposeRule()

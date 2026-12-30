@@ -3809,4 +3809,1011 @@ class DirectionsControllerTest {
             assertEquals(listOf<Double?>(60.0), cReverse.detourSeconds(listOf(reverseCandidate)))
             assertEquals(destination, reverseRouting.origins.single())
         }
+
+    @Test
+    fun draggingThroughPointsAddsMovesRemovesUndoesAndKeepsOldRouteOnFailure() =
+        runTest {
+            val mid = GeoPoint(47.3740, 8.5440)
+            val detourRoad = GeoPoint(47.3750, 8.5415)
+            val offRoad = GeoPoint(47.3751, 8.5414)
+            val movedRoad = GeoPoint(47.3730, 8.5470)
+            val baseRoute = Route(listOf(here, mid, kunsthaus), seconds = 290.0, meters = 1401.0)
+            val shapedRoute =
+                Route(listOf(here, detourRoad, kunsthaus), seconds = 340.0, meters = 1620.0, hasHighway = false, hasHighwayKnown = true)
+            val movedRoute = Route(listOf(here, movedRoad, kunsthaus), seconds = 360.0, meters = 1710.0)
+            var activeVehicle = VehicleProfile()
+
+            var nextAnswer: RouteAnswer = RouteAnswer.Found(baseRoute, "https://v.test")
+            val askedWaypoints = ArrayList<List<RouteWaypoint>>()
+            val askedBaseline = ArrayList<List<RouteWaypoint>>()
+            val routing =
+                object : Routing, WaypointRouting, AvoidBaselineRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = nextAnswer
+
+                    override suspend fun routeWaypoints(
+                        waypoints: List<RouteWaypoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer {
+                        askedWaypoints += waypoints
+                        return nextAnswer
+                    }
+
+                    override suspend fun baselineRoute(
+                        points: List<GeoPoint>,
+                        vehicleWithoutAvoids: VehicleProfile,
+                        preferredServer: String?,
+                    ): RouteAnswer = RouteAnswer.Found(Route(listOf(here, kunsthaus), seconds = 250.0, meters = 1300.0), "https://v.test")
+
+                    override suspend fun baselineRouteWaypoints(
+                        waypoints: List<RouteWaypoint>,
+                        vehicleWithoutAvoids: VehicleProfile,
+                        preferredServer: String?,
+                    ): RouteAnswer {
+                        askedBaseline += waypoints
+                        return RouteAnswer.Found(Route(listOf(here, kunsthaus), seconds = 250.0, meters = 1300.0), "https://v.test")
+                    }
+                }
+            val c = DirectionsController(routing, this, vehicle = { activeVehicle }, timeSource = testScheduler.timeSource)
+            c.start("osm:node/1", kunsthaus, here)
+            advanceUntilIdle()
+            assertEquals(baseRoute, (c.directions.value?.status as? RouteStatus.Found)?.route)
+
+            // 1. Add through point: asks routing with type="through", snaps echoed coords onto road line, allows Undo.
+            nextAnswer = RouteAnswer.Found(shapedRoute, "https://v.test")
+            lateinit var addOutcome: RouteDragEditOutcome
+            c.addThroughPoint(offRoad) { addOutcome = it }
+            advanceUntilIdle()
+            val appliedAdd = assertIs<RouteDragEditOutcome.Applied>(addOutcome)
+            assertEquals(
+                listOf(RouteWaypoint(here), RouteWaypoint(offRoad, through = true), RouteWaypoint(kunsthaus)),
+                askedWaypoints.single(),
+            )
+            val addedThrough =
+                assertNotNull(
+                    c.directions.value
+                        ?.throughPoints
+                        ?.single(),
+                )
+            assertEquals(0, addedThrough.legIndex)
+            assertTrue(projectOnLine(shapedRoute.points, addedThrough.point).offMeters < 0.1)
+            assertEquals(shapedRoute, (c.directions.value?.status as? RouteStatus.Found)?.route)
+
+            // 2. Move existing through point.
+            nextAnswer = RouteAnswer.Found(movedRoute, "https://v.test")
+            lateinit var moveOutcome: RouteDragEditOutcome
+            c.moveThroughPoint(0, movedRoad) { moveOutcome = it }
+            advanceUntilIdle()
+            val appliedMove = assertIs<RouteDragEditOutcome.Applied>(moveOutcome)
+            assertEquals(listOf(RouteThroughPoint(movedRoad, legIndex = 0)), c.directions.value?.throughPoints)
+
+            // 3. Failure (NoRoadNear / NotConnected / Unreachable) keeps old route and existing through points untouched!
+            val beforeError = c.directions.value
+            for (err in listOf(
+                RouteAnswer.NoRoute(NoRouteReason.NoRoadNear),
+                RouteAnswer.NoRoute(NoRouteReason.NotConnected),
+                RouteAnswer.Unreachable,
+            )) {
+                nextAnswer = err
+                lateinit var errOutcome: RouteDragEditOutcome
+                c.addThroughPoint(GeoPoint(47.376, 8.546)) { errOutcome = it }
+                advanceUntilIdle()
+                val kept = assertIs<RouteDragEditOutcome.KeptPrevious>(errOutcome)
+                assertTrue(kept.message.isNotBlank())
+                assertEquals(beforeError?.status, c.directions.value?.status)
+                assertEquals(beforeError?.throughPoints, c.directions.value?.throughPoints)
+            }
+
+            // 4. Undo restores instantaneously without calling routing again.
+            val asksBeforeUndo = askedWaypoints.size
+            c.restoreThroughEdit(appliedMove.snapshot)
+            assertEquals(asksBeforeUndo, askedWaypoints.size)
+            assertEquals(shapedRoute, (c.directions.value?.status as? RouteStatus.Found)?.route)
+            c.restoreThroughEdit(appliedAdd.snapshot)
+            assertEquals(baseRoute, (c.directions.value?.status as? RouteStatus.Found)?.route)
+            assertEquals(emptyList(), c.directions.value?.throughPoints)
+
+            // 5. Remove with Undo.
+            nextAnswer = RouteAnswer.Found(shapedRoute, "https://v.test")
+            c.addThroughPoint(offRoad) {}
+            advanceUntilIdle()
+            val addedAgain = c.directions.value?.throughPoints
+            assertEquals(1, addedAgain?.size)
+            nextAnswer = RouteAnswer.Found(baseRoute, "https://v.test")
+            lateinit var removeOutcome: RouteDragEditOutcome
+            c.removeThroughPoint(0) { removeOutcome = it }
+            advanceUntilIdle()
+            val appliedRemove = assertIs<RouteDragEditOutcome.Applied>(removeOutcome)
+            assertEquals(emptyList(), c.directions.value?.throughPoints)
+            c.restoreThroughEdit(appliedRemove.snapshot)
+            assertEquals(addedAgain, c.directions.value?.throughPoints)
+
+            // 6. Baseline avoids asks the exact same through waypoints when avoid options apply.
+            nextAnswer = RouteAnswer.Found(shapedRoute, "https://v.test")
+            activeVehicle = VehicleProfile(avoidMotorways = true)
+            c.onVehicleChanged(activeVehicle)
+            advanceUntilIdle()
+            assertTrue(askedBaseline.any { w -> w.any { it.through } })
+        }
+
+    @Test
+    fun throughPointsCapAtFiveSwapCorrectlyTrackPassedStateDuringGuidanceAndAreIgnoredInTransit() =
+        runTest {
+            val stop = RouteStop("osm:node/9", GeoPoint(47.3740, 8.5440), "Stop 1")
+            val pts =
+                listOf(
+                    here,
+                    GeoPoint(47.3768, 8.5410),
+                    GeoPoint(47.3758, 8.5420),
+                    GeoPoint(47.3748, 8.5430),
+                    stop.point,
+                    GeoPoint(47.3728, 8.5456),
+                    GeoPoint(47.3718, 8.5468),
+                    kunsthaus,
+                )
+            val twoLegRoute =
+                Route(
+                    points = pts,
+                    seconds = 400.0,
+                    meters = 1800.0,
+                    legs =
+                        listOf(
+                            RouteLeg(200.0, 900.0, endPointIndex = 4),
+                            RouteLeg(200.0, 900.0, endPointIndex = 7),
+                        ),
+                )
+            val reversedTwoLegRoute =
+                Route(
+                    points = pts.reversed(),
+                    seconds = 400.0,
+                    meters = 1800.0,
+                    legs =
+                        listOf(
+                            RouteLeg(200.0, 900.0, endPointIndex = 3),
+                            RouteLeg(200.0, 900.0, endPointIndex = 7),
+                        ),
+                )
+            val routing =
+                object : Routing, WaypointRouting {
+                    val calls = ArrayList<Pair<List<RouteWaypoint>, TravelMode>>()
+
+                    private fun routeFor(start: GeoPoint) = if (start == kunsthaus) reversedTwoLegRoute else twoLegRoute
+
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer {
+                        calls += points.map { RouteWaypoint(it) } to mode
+                        return RouteAnswer.Found(routeFor(points.first()), "https://v.test")
+                    }
+
+                    override suspend fun routeWaypoints(
+                        waypoints: List<RouteWaypoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer {
+                        calls += waypoints to mode
+                        return RouteAnswer.Found(routeFor(waypoints.first().point), "https://v.test")
+                    }
+                }
+            val c = controller(routing)
+            c.start(
+                placeUri = "osm:node/1",
+                place = kunsthaus,
+                position = here,
+                stops = listOf(stop),
+                throughPoints =
+                    listOf(
+                        RouteThroughPoint(pts[1], legIndex = 0),
+                        RouteThroughPoint(pts[2], legIndex = 0),
+                        RouteThroughPoint(pts[3], legIndex = 0),
+                        RouteThroughPoint(pts[5], legIndex = 1),
+                        RouteThroughPoint(pts[6], legIndex = 1),
+                    ),
+            )
+            advanceUntilIdle()
+            assertEquals(
+                MAX_ROUTE_THROUGH_POINTS,
+                c.directions.value
+                    ?.throughPoints
+                    ?.size,
+            )
+
+            // 6th through point is rejected locally without touching routing.
+            val callsBeforeCap = routing.calls.size
+            lateinit var capOutcome: RouteDragEditOutcome
+            c.addThroughPoint(pts[1]) { capOutcome = it }
+            advanceUntilIdle()
+            assertIs<RouteDragEditOutcome.KeptPrevious>(capOutcome)
+            assertEquals(callsBeforeCap, routing.calls.size)
+
+            // Swap reverses stops and through points (including legIndex = stops.size - legIndex).
+            c.swap()
+            advanceUntilIdle()
+            val swapped = assertNotNull(c.directions.value)
+            assertEquals(listOf(pts[6], pts[5], pts[3], pts[2], pts[1]), swapped.throughPoints.map { it.point })
+            assertEquals(listOf(0, 0, 1, 1, 1), swapped.throughPoints.map { it.legIndex })
+            c.swap()
+            advanceUntilIdle()
+
+            // Remove stop 0 shifts remaining leg indices cleanly.
+            c.removeStop(0)
+            advanceUntilIdle()
+            assertEquals(
+                listOf(0, 0, 0, 0, 0),
+                c.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+
+            // Transit mode ignores through points in routing calls.
+            routing.calls.clear()
+            c.selectMode(TravelMode.Transit)
+            advanceUntilIdle()
+            assertTrue(routing.calls.all { (wps, mode) -> mode == TravelMode.Transit && wps.none { it.through } })
+            c.selectMode(TravelMode.Car)
+            advanceUntilIdle()
+
+            // Guidance marks passed through points monotonically and reroute drops passed ones only!
+            c.startGuidance(here)
+            c.guide(pts[2]) // Past pts[1] (idx 0); pts[2] may mark passed or ahead.
+            val passedCount = c.directions.value?.passedThrough ?: 0
+            assertTrue(passedCount >= 1, "expected at least first through point passed at pts[2], got $passedCount")
+            c.guide(here) // Jittered backward GPS fix must NEVER un-pass a passed through point!
+            assertEquals(passedCount, c.directions.value?.passedThrough)
+
+            routing.calls.clear()
+            c.routeAgainFrom(pts[2])
+            advanceUntilIdle()
+            val rerouteWaypoints = routing.calls.last().first
+            assertEquals(5 - passedCount, rerouteWaypoints.count { it.through })
+        }
+
+    /** The point [t] of the way along the straight line from [here] to [kunsthaus]. */
+    private fun along(t: Double) = GeoPoint(here.lat + t * (kunsthaus.lat - here.lat), here.lon + t * (kunsthaus.lon - here.lon))
+
+    /** A straight route from [here] to [kunsthaus] through [ts] (fractions of the way), with a leg ending at each of [legEnds]. */
+    private fun straightRoute(
+        ts: List<Double>,
+        legEnds: List<Int>,
+    ): Route {
+        val points = listOf(here) + ts.map { along(it) } + kunsthaus
+        return Route(points, seconds = 400.0, meters = 1_050.0, legs = legEnds.map { RouteLeg(100.0, 100.0, endPointIndex = it) })
+    }
+
+    /** Whether a point between the ends of these asked points (the start is the user's position) is [point]. */
+    private fun List<GeoPoint>.hasNear(point: GeoPoint) = drop(1).dropLast(1).any { metersBetween(it, point) < 1.0 }
+
+    @Test
+    fun bestOrderSendsOnlyTheStopsAndKeepsThePointsWhenAlreadyInBestOrder() =
+        runTest {
+            val s1 = RouteStop("osm:node/10", along(0.25), "One")
+            val s2 = RouteStop("osm:node/11", along(0.5), "Two")
+            val s3 = RouteStop("osm:node/12", along(0.75), "Three")
+            val p = RouteThroughPoint(along(0.1), legIndex = 0)
+            val routing =
+                FakeRouting { RouteAnswer.Found(straightRoute(listOf(0.1, 0.25, 0.5, 0.75), listOf(2, 3, 4, 5)), "s") }.apply {
+                    // The server orders every middle point it is sent: the last one first.
+                    optimizeAnswer = { points, _ -> OptimizedRouteAnswer.Found(route, (points.size - 3 downTo 0).toList(), "s") }
+                }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(s1, s2, s3), throughPoints = listOf(p))
+            advanceUntilIdle()
+
+            c.optimizeStops()
+            advanceUntilIdle()
+            assertEquals(listOf(here, s1.point, s2.point, s3.point, kunsthaus), routing.askedOptimize.last().first)
+            assertEquals(listOf(s3, s2, s1), c.directions.value?.stops)
+
+            // Undo of Best order brings the points back with the old order.
+            c.setStops(listOf(s1, s2, s3), listOf(p))
+            advanceUntilIdle()
+            assertEquals(
+                listOf(0),
+                c.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+
+            // Already in best order: the route keeps its point and is asked for with it.
+            routing.optimizeAnswer = { _, _ -> OptimizedRouteAnswer.Found(route, listOf(0, 1, 2), "s") }
+            c.optimizeStops()
+            advanceUntilIdle()
+            assertEquals(listOf(s1, s2, s3), c.directions.value?.stops)
+            assertEquals(
+                1,
+                c.directions.value
+                    ?.throughPoints
+                    ?.size,
+            )
+            assertTrue(
+                routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p.point),
+            )
+        }
+
+    @Test
+    fun aStopReachedWhileAStopChangeIsOutKeepsTheLaterPointOnTheRoute() =
+        runTest {
+            val s1 = RouteStop("osm:node/10", along(0.4), "One")
+            val s2 = RouteStop("osm:node/11", along(0.7), "Two")
+            val q = RouteThroughPoint(along(0.85), legIndex = 2)
+            val routing = FakeRouting { RouteAnswer.Found(straightRoute(listOf(0.4, 0.7, 0.85), listOf(1, 2, 4)), "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(s1, s2), throughPoints = listOf(q))
+            advanceUntilIdle()
+            c.startGuidance(here)
+
+            val gate = CompletableDeferred<Unit>()
+            routing.gate = gate
+            c.removeGuidedStop(1)
+            runCurrent()
+            c.guide(s1.point)
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            // Asked again without the stop reached: the point after the removed stop is still asked for.
+            assertTrue(
+                routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(q.point),
+            )
+            assertEquals(emptyList(), c.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(0),
+                c.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+        }
+
+    @Test
+    fun aPointPassedWhileAStopChangeIsOutIsNotGoneBackTo() =
+        runTest {
+            val s1 = RouteStop("osm:node/10", along(0.6), "One")
+            val x = RouteStop("osm:node/13", along(0.5), "Coffee")
+            val p0 = RouteThroughPoint(along(0.3), legIndex = 0)
+            val p1 = RouteThroughPoint(along(0.8), legIndex = 1)
+            val routing = FakeRouting { RouteAnswer.Found(straightRoute(listOf(0.3, 0.6, 0.8), listOf(2, 4)), "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(s1), throughPoints = listOf(p0, p1))
+            advanceUntilIdle()
+            c.startGuidance(here)
+
+            val gate = CompletableDeferred<Unit>()
+            routing.gate = gate
+            c.addNextStop(x)
+            runCurrent()
+            c.guide(p0.point)
+            assertEquals(1, c.directions.value?.passedThrough)
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p0.point),
+                "asked again without the passed point",
+            )
+            assertTrue(
+                c.directions.value
+                    ?.throughPointsAhead
+                    .orEmpty()
+                    .none { metersBetween(it.point, p0.point) < 1.0 },
+            )
+            assertEquals(listOf(x, s1), c.directions.value?.stopsAhead)
+        }
+
+    @Test
+    fun aSecondStopChangeWhileTheFirstIsOutDropsThePointsBeforeTheStopReached() =
+        runTest {
+            val s1 = RouteStop("osm:node/10", along(0.6), "One")
+            val x = RouteStop("osm:node/13", along(0.2), "Coffee")
+            val p = RouteThroughPoint(along(0.3), legIndex = 0)
+            val routing = FakeRouting { RouteAnswer.Found(straightRoute(listOf(0.3, 0.6), listOf(2, 3)), "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(s1), throughPoints = listOf(p))
+            advanceUntilIdle()
+            c.startGuidance(here)
+
+            val gate = CompletableDeferred<Unit>()
+            routing.gate = gate
+            // Coffee first; then, while that is out, the old route reaches the point and the stop after it.
+            c.addNextStop(x)
+            runCurrent()
+            c.guide(p.point)
+            c.guide(s1.point)
+            c.skipNextStop()
+            runCurrent()
+
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p.point),
+                "the point before the stop reached is not asked for again",
+            )
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p.point),
+            )
+        }
+
+    @Test
+    fun undoOfARemovedStopPutsThePointsBackOnTheirLegs() =
+        runTest {
+            val s1 = RouteStop("osm:node/10", along(0.3), "One")
+            val s2 = RouteStop("osm:node/11", along(0.6), "Two")
+            val r = RouteThroughPoint(along(0.45), legIndex = 1)
+            val q = RouteThroughPoint(along(0.8), legIndex = 2)
+            val routing = FakeRouting { RouteAnswer.Found(straightRoute(listOf(0.3, 0.45, 0.6, 0.8), listOf(1, 3, 5)), "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(s1, s2), throughPoints = listOf(r, q))
+            advanceUntilIdle()
+
+            // The first stop out and back: each point leads to its own stop again, also without the old list.
+            c.removeStop(0)
+            advanceUntilIdle()
+            c.restoreStop(0, s1)
+            advanceUntilIdle()
+            assertEquals(
+                listOf(1, 2),
+                c.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+
+            // The second stop out: the point before it now leads to the end; Undo with the old list puts it before the stop.
+            val before = c.directions.value!!.throughPoints
+            c.removeStop(1)
+            advanceUntilIdle()
+            assertEquals(
+                listOf(1, 1),
+                c.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+            c.restoreStop(1, s2, before)
+            advanceUntilIdle()
+            assertEquals(listOf(s1, s2), c.directions.value?.stops)
+            assertEquals(
+                listOf(1, 2),
+                c.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+        }
+
+    @Test
+    fun aPointMovedPastAnotherPointAndAStopIsAskedForInItsNewOrder() =
+        runTest {
+            val s1 = RouteStop("osm:node/10", along(0.5), "One")
+            val p = RouteThroughPoint(along(0.2), legIndex = 0)
+            val r = RouteThroughPoint(along(0.3), legIndex = 0)
+            val routing = FakeRouting { RouteAnswer.Found(straightRoute(listOf(0.2, 0.3, 0.5), listOf(3, 4)), "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(s1), throughPoints = listOf(p, r))
+            advanceUntilIdle()
+
+            val moved = along(0.8)
+            c.moveThroughPoint(0, moved)
+            advanceUntilIdle()
+            val asked = routing.askedPoints.last().first
+            assertEquals(listOf(here, r.point, s1.point, moved, kunsthaus).size, asked.size)
+            assertTrue(metersBetween(asked[1], r.point) < 1.0 && metersBetween(asked[3], moved) < 1.0, "asked $asked")
+            assertEquals(
+                listOf(0, 1),
+                c.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+        }
+
+    @Test
+    fun aPointDroppedNearerAnotherLegStaysOnTheLegItWasGrabbedFrom() =
+        runTest {
+            val s1 = RouteStop("osm:node/10", along(0.5), "One")
+            val routing = FakeRouting { RouteAnswer.Found(straightRoute(listOf(0.5), listOf(1, 2)), "s") }
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(s1))
+            advanceUntilIdle()
+
+            // Grabbed on the second leg, let go beside the first one.
+            c.addThroughPoint(point = along(0.3), grabbed = along(0.7))
+            advanceUntilIdle()
+            assertEquals(
+                listOf(1),
+                c.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+        }
+
+    @Test
+    fun aThroughEditWhoseRouteWasClosedWhileItsZonesWereCheckedChangesNothing() =
+        runTest {
+            val zonesGate = CompletableDeferred<Unit>()
+            var zonesAsked = 0
+            val alt = Route(listOf(here, along(0.5), kunsthaus), seconds = 320.0, meters = 1_100.0)
+            val routing =
+                object : Routing, AlternativeRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(straightRoute(listOf(0.4), listOf(2)), "s")
+
+                    override suspend fun routeWithAlternatives(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                        maxAlternatives: Int,
+                    ): RouteAnswer = RouteAnswer.Found(route, "s", alternatives = listOf(alt))
+                }
+            val c =
+                DirectionsController(
+                    routing,
+                    this,
+                    timeSource = testScheduler.timeSource,
+                    work = StandardTestDispatcher(testScheduler),
+                    emissionZonesProvider = {
+                        zonesAsked += 1
+                        zonesGate.await()
+                        emptyList()
+                    },
+                )
+            c.start("osm:node/1", kunsthaus, here, mode = TravelMode.Car, throughPoints = listOf(RouteThroughPoint(along(0.4))))
+            advanceUntilIdle()
+            val outcomes = ArrayList<RouteDragEditOutcome>()
+            val zonesBefore = zonesAsked
+            c.removeThroughPoint(0) { outcomes += it }
+            runCurrent()
+            assertTrue(zonesAsked > zonesBefore, "the edit waits for the zones of its alternatives")
+            c.close()
+            zonesGate.complete(Unit)
+            advanceUntilIdle()
+            assertNull(c.directions.value)
+            assertTrue(outcomes.isEmpty())
+        }
+
+    @Test
+    fun duplicateStopsABAKeepPointsOnTheirOwnLegsOnRemoveReachAndPrepend() =
+        runTest {
+            val a = RouteStop("osm:node/10", along(0.3), "A")
+            val b = RouteStop("osm:node/11", along(0.6), "B")
+            val x = RouteStop("osm:node/12", along(0.2), "X")
+            val p0 = RouteThroughPoint(along(0.15), legIndex = 0)
+            val p1 = RouteThroughPoint(along(0.45), legIndex = 1)
+            val p2 = RouteThroughPoint(along(0.75), legIndex = 2)
+            val p3 = RouteThroughPoint(along(0.9), legIndex = 3)
+            val allPoints = listOf(p0, p1, p2, p3)
+            val routing =
+                FakeRouting {
+                    RouteAnswer.Found(straightRoute(listOf(0.15, 0.3, 0.45, 0.6, 0.75, 0.8, 0.9), listOf(2, 4, 6, 8)), "s")
+                }
+
+            // 1. A, B, A with a point on each leg: remove the first A -> p0, p1 on leg 0 (before B), p2 on leg 1, p3 on leg 2.
+            val c1 = controller(routing)
+            c1.start("osm:node/1", kunsthaus, here, stops = listOf(a, b, a), throughPoints = allPoints)
+            advanceUntilIdle()
+            c1.removeStop(0)
+            advanceUntilIdle()
+            assertEquals(listOf(b, a), c1.directions.value?.stops)
+            assertEquals(
+                listOf(0, 0, 1, 2),
+                c1.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+
+            // 2. Put A in front of A, B, A: every point shifts up by one leg (stays before the old A, not the new one).
+            val c2 = controller(routing)
+            c2.start("osm:node/1", kunsthaus, here, stops = listOf(a, b, a), throughPoints = allPoints)
+            advanceUntilIdle()
+            c2.restoreStop(0, a)
+            advanceUntilIdle()
+            assertEquals(listOf(a, a, b, a), c2.directions.value?.stops)
+            assertEquals(
+                listOf(1, 2, 3, 4),
+                c2.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+
+            // 3. A, B, A during guidance: put X in front and reach the first A in flight -> [X, B, A] with [p1(1), p2(2), p3(3)].
+            val c3 = controller(routing)
+            c3.start("osm:node/1", kunsthaus, here, stops = listOf(a, b, a), throughPoints = allPoints)
+            advanceUntilIdle()
+            c3.startGuidance(here)
+            val gate3 = CompletableDeferred<Unit>()
+            routing.gate = gate3
+            c3.addNextStop(x)
+            runCurrent()
+            c3.guide(a.point)
+            gate3.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(x, b, a), c3.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(1, 2, 3),
+                c3.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+
+            // 4. Put A in front of A, B, A during guidance and reach the old first A -> [A(new), B, A(second)] with [p1(1), p2(2), p3(3)].
+            val c4 = controller(routing)
+            c4.start("osm:node/1", kunsthaus, here, stops = listOf(a, b, a), throughPoints = allPoints)
+            advanceUntilIdle()
+            c4.startGuidance(here)
+            val gate4 = CompletableDeferred<Unit>()
+            routing.gate = gate4
+            c4.addNextStop(a)
+            runCurrent()
+            c4.guide(a.point)
+            gate4.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(a, b, a), c4.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(1, 2, 3),
+                c4.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+
+            // 5. Skip the first A in [A, B, A] and reach that removed first A in flight -> keeps the second A!
+            val c5 = controller(routing)
+            c5.start("osm:node/1", kunsthaus, here, stops = listOf(a, b, a), throughPoints = allPoints)
+            advanceUntilIdle()
+            c5.startGuidance(here)
+            val gate5 = CompletableDeferred<Unit>()
+            routing.gate = gate5
+            c5.skipNextStop()
+            runCurrent()
+            c5.guide(a.point)
+            gate5.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(b, a), c5.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(0, 1, 2),
+                c5.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+        }
+
+    @Test
+    fun insertingStopInBetweenWithThroughPointsPreservesLegsAcrossPlanningGuidanceAndRunningRequests() =
+        runTest {
+            val a = RouteStop("osm:node/10", along(0.3), "A")
+            val b = RouteStop("osm:node/11", along(0.55), "B")
+            val cStop = RouteStop("osm:node/12", along(0.75), "C")
+            val d = RouteStop("osm:node/13", along(0.65), "D")
+            val p0 = RouteThroughPoint(along(0.15), legIndex = 0)
+            val p1 = RouteThroughPoint(along(0.45), legIndex = 1)
+            val p2 = RouteThroughPoint(along(0.9), legIndex = 2)
+            val allPoints = listOf(p0, p1, p2)
+            val initialRoute = straightRoute(listOf(0.15, 0.3, 0.45, 0.75, 0.9), listOf(2, 4, 6))
+            var nextRoute = initialRoute
+            val routing = FakeRouting { RouteAnswer.Found(nextRoute, "s") }
+            val bAlong = projectOnLine(initialRoute.points, b.point).alongMeters
+
+            // 1. Planning: stops A, C with a point on each leg, B put in between by "Overnight near 20:00".
+            val cPlan = controller(routing)
+            cPlan.start("osm:node/1", kunsthaus, here, stops = listOf(a, cStop), throughPoints = allPoints)
+            advanceUntilIdle()
+            nextRoute = straightRoute(listOf(0.15, 0.3, 0.55, 0.45, 0.75, 0.9), listOf(2, 3, 5, 7))
+            cPlan.addStop(b, insertAfterEarlierStops = true, routeAlongMeters = bAlong, searchedRoute = initialRoute)
+            advanceUntilIdle()
+            assertEquals(listOf(a, b, cStop), cPlan.directions.value?.stops)
+            assertEquals(
+                listOf(0, 2, 3),
+                cPlan.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+            assertEquals(
+                listOf(here, p0.point, a.point, b.point, p1.point, cStop.point, p2.point, kunsthaus),
+                routing.askedPoints.last().first,
+            )
+
+            // 2. Guiding: B put in between A and C by "Overnight near 20:00".
+            nextRoute = initialRoute
+            val cGuide = controller(routing)
+            cGuide.start("osm:node/1", kunsthaus, here, stops = listOf(a, cStop), throughPoints = allPoints)
+            advanceUntilIdle()
+            cGuide.startGuidance(here)
+            nextRoute = straightRoute(listOf(0.15, 0.3, 0.55, 0.45, 0.75, 0.9), listOf(2, 3, 5, 7))
+            cGuide.addNextStop(b, insertAfterEarlierStops = true, routeAlongMeters = bAlong, searchedRoute = initialRoute)
+            advanceUntilIdle()
+            assertEquals(listOf(a, b, cStop), cGuide.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(0, 2, 3),
+                cGuide.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+            assertEquals(
+                "Added B after A.",
+                cGuide.directions.value
+                    ?.announcement
+                    ?.text,
+            )
+
+            // 3. Guiding with a route request still running when A is reached in flight: B (source -1) stays!
+            nextRoute = initialRoute
+            val cInFlightReach = controller(routing)
+            cInFlightReach.start("osm:node/1", kunsthaus, here, stops = listOf(a, cStop), throughPoints = allPoints)
+            advanceUntilIdle()
+            cInFlightReach.startGuidance(here)
+            val gate1 = CompletableDeferred<Unit>()
+            routing.gate = gate1
+            cInFlightReach.addNextStop(b, insertAfterEarlierStops = true, routeAlongMeters = bAlong, searchedRoute = initialRoute)
+            runCurrent()
+            cInFlightReach.guide(a.point)
+            assertEquals(1, cInFlightReach.directions.value?.reachedStops)
+            nextRoute = straightRoute(listOf(0.55, 0.45, 0.75, 0.9), listOf(1, 3, 5))
+            gate1.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(b, cStop), cInFlightReach.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(1, 2),
+                cInFlightReach.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+            assertEquals(
+                listOf(a.point, b.point, p1.point, cStop.point, p2.point, kunsthaus),
+                routing.askedPoints.last().first,
+            )
+
+            // 4. Guiding with a first addNextStop request still running when a second stop D is added in between, then A is reached.
+            routing.gate = null
+            nextRoute = initialRoute
+            val cTwoInFlight = controller(routing)
+            cTwoInFlight.start("osm:node/1", kunsthaus, here, stops = listOf(a, cStop), throughPoints = allPoints)
+            advanceUntilIdle()
+            cTwoInFlight.startGuidance(here)
+            val gate2 = CompletableDeferred<Unit>()
+            routing.gate = gate2
+            cTwoInFlight.addNextStop(b, insertAfterEarlierStops = true, routeAlongMeters = bAlong, searchedRoute = initialRoute)
+            runCurrent()
+            cTwoInFlight.addNextStop(d, insertAfterEarlierStops = true)
+            runCurrent()
+            cTwoInFlight.guide(a.point)
+            nextRoute = straightRoute(listOf(0.55, 0.65, 0.45, 0.75, 0.9), listOf(1, 2, 4, 6))
+            gate2.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(b, d, cStop), cTwoInFlight.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(2, 3),
+                cTwoInFlight.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+            assertEquals(
+                "Added D after B.",
+                cTwoInFlight.directions.value
+                    ?.announcement
+                    ?.text,
+            )
+            assertEquals(
+                listOf(a.point, b.point, d.point, p1.point, cStop.point, p2.point, kunsthaus),
+                routing.askedPoints.last().first,
+            )
+        }
+
+    @Test
+    fun stopEditsAfterEndGuidanceWithReachedStopDropPassedLegThroughPoints() =
+        runTest {
+            val a = RouteStop("osm:node/10", along(0.3), "A")
+            val b = RouteStop("osm:node/11", along(0.6), "B")
+            val bNew = RouteStop("osm:node/12", along(0.65), "B2")
+            val cStop = RouteStop("osm:node/13", along(0.85), "C")
+            val x = RouteStop("osm:node/14", along(0.5), "X")
+            val p0 = RouteThroughPoint(along(0.15), legIndex = 0)
+            val p1 = RouteThroughPoint(along(0.45), legIndex = 1)
+            val p2 = RouteThroughPoint(along(0.75), legIndex = 2)
+            val allPoints = listOf(p0, p1, p2)
+            val initialRoute = straightRoute(listOf(0.15, 0.3, 0.45, 0.6, 0.75), listOf(2, 4, 6))
+            var nextRoute = initialRoute
+            val routing = FakeRouting { RouteAnswer.Found(nextRoute, "s") }
+            val xAlong = projectOnLine(initialRoute.points, x.point).alongMeters
+
+            suspend fun startAndEndAfterFirstStop(): DirectionsController {
+                nextRoute = initialRoute
+                val ctrl = controller(routing)
+                ctrl.start("osm:node/1", kunsthaus, here, stops = listOf(a, b), throughPoints = allPoints)
+                advanceUntilIdle()
+                ctrl.startGuidance(here)
+                ctrl.guide(a.point)
+                assertEquals(1, ctrl.directions.value?.reachedStops)
+                assertEquals(1, ctrl.directions.value?.passedThrough)
+                ctrl.endGuidance()
+                return ctrl
+            }
+
+            // 1. addStop (default append) after End drops p0 on reached leg 0 and keeps p1, p2 on legs 0, 2.
+            val cAdd = startAndEndAfterFirstStop()
+            nextRoute = straightRoute(listOf(0.45, 0.6, 0.85, 0.75), listOf(2, 3, 5))
+            cAdd.addStop(cStop)
+            advanceUntilIdle()
+            assertEquals(listOf(b, cStop), cAdd.directions.value?.stops)
+            assertEquals(
+                listOf(0, 2),
+                cAdd.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p0.point),
+                "p0 on reached leg must not be asked",
+            )
+            assertEquals(
+                listOf(a.point, p1.point, b.point, cStop.point, p2.point, kunsthaus),
+                routing.askedPoints.last().first,
+            )
+
+            // 2. addStop(insertAfterEarlierStops = true) between reached A and B keeps p1 after X and drops p0.
+            val cInsertBetween = startAndEndAfterFirstStop()
+            nextRoute = straightRoute(listOf(0.5, 0.45, 0.6, 0.75), listOf(1, 3, 5))
+            cInsertBetween.addStop(x, insertAfterEarlierStops = true, routeAlongMeters = xAlong, searchedRoute = initialRoute)
+            advanceUntilIdle()
+            assertEquals(listOf(x, b), cInsertBetween.directions.value?.stops)
+            assertEquals(
+                listOf(1, 2),
+                cInsertBetween.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p0.point),
+                "p0 on reached leg must not be asked",
+            )
+
+            // 3. removeStop on later stop B drops p0 on reached leg 0 and merges p1, p2 onto leg 0.
+            val cRemove = startAndEndAfterFirstStop()
+            nextRoute = straightRoute(listOf(0.45, 0.75), listOf(3))
+            cRemove.removeStop(1)
+            advanceUntilIdle()
+            assertEquals(emptyList(), cRemove.directions.value?.stops)
+            assertEquals(
+                listOf(0, 0),
+                cRemove.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p0.point),
+                "p0 on reached leg must not be asked",
+            )
+
+            // 4. replaceStop on later stop B drops p0 on reached leg 0 and shifts p1, p2 onto legs 0, 1.
+            val cReplace = startAndEndAfterFirstStop()
+            nextRoute = straightRoute(listOf(0.45, 0.65, 0.75), listOf(2, 4))
+            cReplace.replaceStop(1, bNew)
+            advanceUntilIdle()
+            assertEquals(listOf(bNew), cReplace.directions.value?.stops)
+            assertEquals(
+                listOf(0, 1),
+                cReplace.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p0.point),
+                "p0 on reached leg must not be asked",
+            )
+
+            // 5. Point on active leg 1 already passed before End stays dropped across addStop.
+            nextRoute = initialRoute
+            val cActivePassed = controller(routing)
+            cActivePassed.start("osm:node/1", kunsthaus, here, stops = listOf(a, b), throughPoints = allPoints)
+            advanceUntilIdle()
+            cActivePassed.startGuidance(here)
+            cActivePassed.guide(a.point)
+            cActivePassed.guide(p1.point)
+            assertEquals(2, cActivePassed.directions.value?.passedThrough)
+            cActivePassed.endGuidance()
+            nextRoute = straightRoute(listOf(0.6, 0.85, 0.75), listOf(1, 2, 4))
+            cActivePassed.addStop(cStop)
+            advanceUntilIdle()
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p0.point),
+            )
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p1.point),
+                "passed p1 on active leg must not be asked",
+            )
+            assertEquals(
+                listOf(p1.point, b.point, cStop.point, p2.point, kunsthaus),
+                routing.askedPoints.last().first,
+            )
+        }
+
+    @Test
+    fun restartGuidanceAfterEndKeepsPassedThroughAcrossNullAndOffRouteStarts() =
+        runTest {
+            val a = RouteStop("osm:node/10", along(0.3), "A")
+            val b = RouteStop("osm:node/11", along(0.7), "B")
+            val p0 = RouteThroughPoint(along(0.15), legIndex = 0)
+            val p1 = RouteThroughPoint(along(0.45), legIndex = 1)
+            val p2 = RouteThroughPoint(along(0.85), legIndex = 2)
+            val initialRoute = straightRoute(listOf(0.15, 0.3, 0.45, 0.7, 0.85), listOf(2, 4, 6))
+            val routing = FakeRouting { RouteAnswer.Found(initialRoute, "s") }
+
+            val c = controller(routing)
+            c.start("osm:node/1", kunsthaus, here, stops = listOf(a, b), throughPoints = listOf(p0, p1, p2))
+            advanceUntilIdle()
+            c.startGuidance(here)
+            c.guide(a.point)
+            c.guide(p1.point)
+            assertEquals(1, c.directions.value?.reachedStops)
+            assertEquals(2, c.directions.value?.passedThrough)
+            c.endGuidance()
+
+            // Restart with position = null preserves passedThrough and omits p0, p1 from throughPointsAhead.
+            c.startGuidance(position = null)
+            assertEquals(1, c.directions.value?.reachedStops)
+            assertEquals(2, c.directions.value?.passedThrough)
+            assertEquals(listOf(p2), c.directions.value?.throughPointsAhead)
+            c.endGuidance()
+
+            // Restart from an off-route fix keeps active-leg passedThrough = 2 so reroute drops p0 and p1.
+            val offFix = GeoPoint(p1.point.lat + 0.01, p1.point.lon + 0.01)
+            c.startGuidance(offFix)
+            assertEquals(1, c.directions.value?.reachedStops)
+            assertEquals(2, c.directions.value?.passedThrough)
+            assertEquals(listOf(p2), c.directions.value?.throughPointsAhead)
+
+            routing.askedPoints.clear()
+            c.routeAgainFrom(offFix)
+            advanceUntilIdle()
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p0.point),
+            )
+            assertTrue(
+                !routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p1.point),
+                "already-passed p1 must not be re-asked",
+            )
+            assertTrue(
+                routing.askedPoints
+                    .last()
+                    .first
+                    .hasNear(p2.point),
+            )
+        }
 }

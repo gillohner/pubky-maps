@@ -89,7 +89,7 @@ width on a wide screen). It slides down from the top and fades in while the bar 
   and destination, with a pinned row under it for **Add stop** (while under 8 stops) and **Best order**
   (from 3 stops, keeping the start and destination fixed via Valhalla `/optimized_route`, with an
   **Undo** snackbar when the order changes), and the swap button beside the list. End and stop rows wrap up to two lines so names stay readable at large fonts, and all
-  leading icons share the scaled badge width. Each stop on the map is marked with its numbered pin
+  leading icons (including **Add stop** and **Best order**, whose route icon scales with the font) share the scaled badge width. Each stop on the map is marked with its numbered pin
   (`1`–`8`), drawn above search, category, bookmark, and place pins so stop badges stay readable over
   results.
 - Each stop row has a drag handle to reorder (with **Move up** and **Move down** TalkBack actions),
@@ -269,6 +269,26 @@ missing.
 - While a route is open and has fewer than 8 stops, inspecting another place's page shows **Add
   stop** beside **Directions**; tapping **Add stop** appends that place as the last intermediate stop
   and returns to the route.
+- Press and hold within 24 dp of the chosen road route line (**Car**, **Bike** or **Walk**, when no
+  sheet covers it and with one finger) and release to shape the route through that road point
+  (`type: "through"`, asked once on release, up to 5 points apart from named stops) with **Undo** in
+  the snackbar. Small dots mark placed points on the line: drag a dot again or tap it to show
+  **Remove** (with **Undo**). From another place's page during road route planning, **More** → **Add
+  a point the route goes through** shapes the route there with TalkBack or Switch Access. **Swap**,
+  **Keep route**, GPX track export, restart restoration, and guidance reroutes keep unpassed
+  shaping points (already passed ones are never revisited), while moving the map, two-finger
+  gestures, and long-pressing beside the line work as usual; if no road is near the point, you are
+  offline, or the server fails, the old route stays with a notice. Not offered on **Transit**.
+- A shaping point keeps the stop it leads to: adding, removing or skipping a stop, and **Undo** of a
+  removed stop, leave each point on the way to the same stop (a point whose stop is gone leads to the
+  next one). A point takes its leg from where it was grabbed on the line, and a dragged dot moves to
+  where it is let go along the route, past other points or stops. **Best order** orders the stops
+  alone and drops the points (its **Undo** brings them back); already in best order, the points stay.
+  Changing the shaping points or the start dismisses an open **Undo** notice for a removed stop or
+  **Best order**.
+  **Try again** and coming back from Settings keep the points; another destination or start keeps
+  those that lead to a stop. Reordering stops by hand drops the points. A stop reached or a point
+  passed while a change of stops is being asked for is never gone back to.
 - On a wide screen the panels under the search fade out, so their shadows do not show past its edge.
 - The place itself picked as its own start changes nothing. A result with no point (a web page) is
   no end: the list stays for another pick.
@@ -554,6 +574,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.
+- `map/RouteDrag.kt`: press-and-hold route shaping (`through` points), live finger dot, and **Remove** pill.
 - `routing/Valhalla.kt`, `routing/RouteAlternatives.kt`, `routing/Routing.kt`: the Valhalla client,
   alternative route filtering/callouts, and server list.
 - `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `routing/GuidanceSearchViews.kt`,

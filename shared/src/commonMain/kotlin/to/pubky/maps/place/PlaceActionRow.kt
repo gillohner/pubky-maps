@@ -93,6 +93,9 @@ internal fun placeActions(actions: PlacePageActions): List<PlaceAction> =
     buildList {
         actions.onDirections?.let { add(PlaceAction(AppIcons.Directions, "Directions", ActionLook.Filled, it)) }
         actions.onAddStop?.let { add(PlaceAction(AppIcons.Add, "Add stop", ActionLook.Tonal, it)) }
+        actions.onAddThroughPoint?.let {
+            add(PlaceAction(AppIcons.Route, "Add a point the route goes through", ActionLook.Outlined, it))
+        }
         val writes = actions.writes
         // Bookmark right after Directions, before Start here, as CoMaps (Bookmark, Route from, Route to)
         // and OsmAnd (Favourite first) have it: a place is bookmarked far more often than routed from, so

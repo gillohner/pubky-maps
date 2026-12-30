@@ -12,6 +12,8 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -706,6 +708,162 @@ class GuidanceServiceTest {
         runtime.prepareStart { secondReady = true }
         assertTrue("Later Start after Activity destruction must proceed instead of hanging", secondReady)
     }
+
+    @Test
+    fun constructingRuntimeDoesNotTouchNoBackupFilesDirOnCallerThread() {
+        var dirCalls = 0
+        val trackedApp =
+            object : Application() {
+                init {
+                    attachBaseContext(context)
+                }
+
+                override fun getNoBackupFilesDir(): File {
+                    dirCalls += 1
+                    return context.noBackupFilesDir
+                }
+            }
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(
+                application = trackedApp,
+                directions = directions,
+                settings = FakeSettingsRepository(),
+                mainScope = testScope,
+                ioScope = testScope,
+                isAppForeground = background,
+            )
+        assertEquals("Runtime construction must not stat noBackupFilesDir on main thread", 0, dirCalls)
+
+        runtime.start()
+        assertEquals("start() reads askedFile on ioScope", 1, dirCalls)
+    }
+
+    @Test
+    fun coldStartPrepareStartAwaitsInitialAskedFileReadBeforePromptingAgain() =
+        runTest {
+            askedFile.writeText("1")
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+            val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+            try {
+                val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope)
+                val runtime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = directions,
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = ioScope,
+                        isAppForeground = background,
+                    )
+                var askCalls = 0
+                runtime.bindPermissionRequester { onResult ->
+                    askCalls += 1
+                    onResult()
+                }
+                runtime.start()
+
+                var started = false
+                // User taps Start before ioScope finishes reading askedFile.
+                runtime.prepareStart { started = true }
+                assertEquals("Must not re-prompt before initial askedFile read completes", 0, askCalls)
+
+                runCurrent()
+                assertEquals("Must never re-prompt when askedFile already existed on disk", 0, askCalls)
+                assertTrue("Start must run once initial askedFile read confirms already asked", started)
+            } finally {
+                mainScope.cancel()
+                ioScope.cancel()
+            }
+        }
+
+    @Test
+    fun configurationChangeRecreationWhilePermissionPromptIsPendingPreservesStart() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(
+                application = context,
+                directions = directions,
+                settings = FakeSettingsRepository(),
+                mainScope = testScope,
+                ioScope = testScope,
+                isAppForeground = background,
+            )
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            controller.get().setContent { BindGuidanceNotificationPermission(runtime) }
+            shadowOf(Looper.getMainLooper()).idle()
+
+            var started = false
+            runtime.prepareStart { started = true }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("Start waits for permission dialog answer", started)
+
+            // Dark-mode / font-scale / locale change recreates Activity while system dialog is open.
+            controller.recreate()
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.get().setContent { BindGuidanceNotificationPermission(runtime) }
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertFalse("Start must still wait for permission dialog answer after recreation", started)
+            runtime.completePermissionRequest()
+            assertTrue("Pending Start must survive configuration-change recreation", started)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun coldStartPrepareStartPromptsOnceAfterMissingAskedFileReadCompletesIncludingAcrossRecreation() =
+        runTest {
+            assertFalse(askedFile.exists())
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+            val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+            try {
+                val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope)
+                val runtime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = directions,
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = ioScope,
+                        isAppForeground = background,
+                    )
+                var firstAskCalls = 0
+                runtime.bindPermissionRequester { _ -> firstAskCalls += 1 }
+                runtime.start()
+
+                var started = false
+                runtime.prepareStart { started = true }
+                assertEquals("Prompt waits until initial askedFile read finishes", 0, firstAskCalls)
+
+                // Activity recreates for config change before askedLoad finishes.
+                runtime.unbindPermissionRequester(preservePending = true)
+                var secondAskCalls = 0
+                var completeSecond: (() -> Unit)? = null
+                runtime.bindPermissionRequester { complete ->
+                    secondAskCalls += 1
+                    completeSecond = complete
+                }
+
+                runCurrent()
+                assertEquals(0, firstAskCalls)
+                assertEquals("New Activity must dispatch prompt once askedLoad sees no askedFile", 1, secondAskCalls)
+                assertFalse(started)
+
+                completeSecond?.invoke()
+                assertTrue(started)
+                assertTrue(askedFile.exists())
+            } finally {
+                mainScope.cancel()
+                ioScope.cancel()
+            }
+        }
 
     @Test
     fun prepareStartClearsSpeechOwnedWhenStartGuidanceReturnsEarly() {

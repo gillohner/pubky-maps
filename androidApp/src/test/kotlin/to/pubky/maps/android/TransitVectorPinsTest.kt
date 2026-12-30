@@ -518,13 +518,13 @@ class TransitVectorPinsTest {
             // No endless wait when Regions reports no network.
             network.value = NetworkKind.None
             compose.waitForIdle()
-            assertFalse(latestState!!.catalogPending)
+            assertFalse(latestState.catalogPending)
 
             // Once catalog fetch records a problem, pending clears so Overpass fallback may run.
             network.value = NetworkKind.Unmetered
             catalogState = CatalogState(loaded = true, tree = null, refreshing = false, problem = "Offline")
             compose.waitForIdle()
-            assertFalse(latestState!!.catalogPending)
+            assertFalse(latestState.catalogPending)
         } finally {
             catalogGate.cancel()
             testScope.cancel()

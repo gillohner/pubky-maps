@@ -98,4 +98,25 @@ class LastRouteTest {
             assertEquals(KeptRouteState.Read(null), reader.state.value)
             job.cancel()
         }
+
+    @Test
+    fun roundTripsThroughPointsInOrderAndDropsThemForTransit() {
+        val through =
+            listOf(
+                RouteThroughPoint(GeoPoint(47.3755, 8.5441), legIndex = 0),
+                RouteThroughPoint(GeoPoint(47.3712, 8.5469), legIndex = 2),
+            )
+        val withThrough = kept.copy(throughPoints = through)
+        val decoded = decodeStoredRoute(encodeStoredRoute(storedRouteFileOf(withThrough))).toKeptRoute()
+        assertEquals(withThrough, decoded)
+
+        val transit = withThrough.copy(mode = TravelMode.Transit)
+        val decodedTransit = decodeStoredRoute(encodeStoredRoute(storedRouteFileOf(transit))).toKeptRoute()
+        assertEquals(emptyList(), decodedTransit?.throughPoints)
+
+        // More than MAX_ROUTE_THROUGH_POINTS are capped cleanly on restore.
+        val overCap = kept.copy(throughPoints = List(8) { i -> RouteThroughPoint(GeoPoint(47.37 + i * 0.001, 8.54), legIndex = 0) })
+        val decodedCap = decodeStoredRoute(encodeStoredRoute(storedRouteFileOf(overCap))).toKeptRoute()
+        assertEquals(MAX_ROUTE_THROUGH_POINTS, decodedCap?.throughPoints?.size)
+    }
 }

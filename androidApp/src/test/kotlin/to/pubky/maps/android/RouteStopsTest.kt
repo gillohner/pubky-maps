@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,11 +11,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -33,7 +37,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -91,6 +97,7 @@ import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.Space
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
@@ -505,6 +512,163 @@ class RouteStopsTest {
         compose.waitForIdle()
         compose.onNodeWithText("Best order").assertIsDisplayed().performClick()
         assertTrue(tapped.isEmpty())
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun largeFontBestOrderAlignsWithAddStopAndStopsInLtrAndRtl() {
+        val dir =
+            RouteFixtures.directions(
+                status = RouteFixtures.multiStopFound,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2, RouteFixtures.stop3),
+            )
+        var layoutDirection by mutableStateOf(LayoutDirection.Ltr)
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        RouteFixtures.ui(
+                            dir,
+                            arrival = "12:09",
+                            legArrivals = listOf("12:03", "12:07", "12:09"),
+                            tapped = tapped,
+                        ),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val addRow = compose.onNodeWithText("Add stop").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val bestRow = compose.onNodeWithText("Best order").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val addText = compose.onNodeWithText("Add stop", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val bestText = compose.onNodeWithText("Best order", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Best order ($bestRow) should wrap below Add stop ($addRow) at 200 % font", bestRow.top >= addRow.bottom)
+        assertTrue("Best order ($bestRow) touch target height < 48 dp", (bestRow.bottom - bestRow.top).value >= 48f)
+        assertTrue(
+            "Best order text left (${bestText.left}) should align with Add stop text left (${addText.left})",
+            abs((bestText.left - addText.left).value) <= 1f,
+        )
+        for (label in listOf("Your location", "Kunsthaus Zürich")) {
+            val rowLeft =
+                compose
+                    .onAllNodes(hasText(label), useUnmergedTree = true)
+                    .fetchSemanticsNodes()
+                    .first()
+                    .boundsInRoot.left
+            assertTrue(
+                "Best order text left (${bestText.left}) should align with $label ($rowLeft)",
+                abs(bestText.left.value * compose.density.density - rowLeft) <= compose.density.density,
+            )
+        }
+        assertEquals(48f, (bestText.left - bestRow.left).value, 1f)
+        val iconHeight = bestOrderIconHeightPx(leadingSlot = 36.dp)
+        assertTrue("200 % font Best order icon height=$iconHeight px should scale via LabelIcon (21..26 px)", iconHeight in 21..26)
+
+        val bestLayouts = mutableListOf<TextLayoutResult>()
+        compose
+            .onNodeWithText("Best order", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(bestLayouts)
+        val layout = bestLayouts.single()
+        assertFalse("Best order cut at 200 % font", layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized))
+
+        layoutDirection = LayoutDirection.Rtl
+        compose.waitForIdle()
+        val rtlAddText = compose.onNodeWithText("Add stop", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val rtlBestText = compose.onNodeWithText("Best order", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val rtlBestRow = compose.onNodeWithText("Best order").getUnclippedBoundsInRoot()
+        assertTrue(
+            "RTL Best order text right (${rtlBestText.right}) should align with Add stop right (${rtlAddText.right})",
+            abs((rtlBestText.right - rtlAddText.right).value) <= 1f,
+        )
+        assertEquals(48f, (rtlBestRow.right - rtlBestText.right).value, 1f)
+    }
+
+    @Test
+    fun normalFontBestOrderSitsBesideAddStopWithMatchingLeadingSlot() {
+        val dir =
+            RouteFixtures.directions(
+                status = RouteFixtures.multiStopFound,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2, RouteFixtures.stop3),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    RouteFixtures.ui(
+                        dir,
+                        arrival = "12:09",
+                        legArrivals = listOf("12:03", "12:07", "12:09"),
+                        tapped = tapped,
+                    ),
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        val addRow = compose.onNodeWithText("Add stop").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val bestRow = compose.onNodeWithText("Best order").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val bestText = compose.onNodeWithText("Best order", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Add stop and Best order should share one row at 100 % font ($addRow vs $bestRow)", bestRow.top < addRow.bottom)
+        assertTrue("Best order ($bestRow) touch target height < 48 dp", (bestRow.bottom - bestRow.top).value >= 48f)
+        // 4 dp start padding + 24 dp leading slot + 8 dp Space.sm.
+        assertEquals(36f, (bestText.left - bestRow.left).value, 1f)
+        val iconHeight = bestOrderIconHeightPx(leadingSlot = 24.dp)
+        assertTrue("100 % font Best order icon height=$iconHeight px should stay near 18 dp (13..20 px)", iconHeight in 13..20)
+    }
+
+    private fun bestOrderIconHeightPx(leadingSlot: Dp): Int {
+        val pixels = compose.onNodeWithText("Best order").captureToImage().toPixelMap()
+        val xStart = with(compose.density) { Space.xs.roundToPx() }.coerceIn(0, pixels.width)
+        val xEnd = with(compose.density) { (Space.xs + leadingSlot).roundToPx() }.coerceAtMost(pixels.width)
+        var minY = Int.MAX_VALUE
+        var maxY = -1
+        for (y in 0 until pixels.height) {
+            for (x in xStart until xEnd) {
+                val c = pixels[x, y]
+                if (c.alpha > 0.2f && c.green > c.red + 0.05f) {
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        return if (maxY >= minY) maxY - minY + 1 else 0
+    }
+
+    @Test
+    @Config(fontScale = 2f, qualifiers = "w320dp-h640dp-notnight-mdpi")
+    fun narrowLargeFontBestOrderWrapsWithoutEllipsis() {
+        val dir =
+            RouteFixtures.directions(
+                status = RouteFixtures.multiStopFound,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2, RouteFixtures.stop3),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(
+                    RouteFixtures.ui(
+                        dir,
+                        arrival = "12:09",
+                        legArrivals = listOf("12:03", "12:07", "12:09"),
+                        tapped = tapped,
+                    ),
+                )
+            }
+        }
+        compose.waitForIdle()
+        val bestRow = compose.onNodeWithText("Best order").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Best order ($bestRow) touch target height < 48 dp", (bestRow.bottom - bestRow.top).value >= 48f)
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose
+            .onNodeWithText("Best order", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(layouts)
+        val layout = layouts.single()
+        assertFalse("Best order cut on 320 dp phone", layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized))
     }
 
     @Test

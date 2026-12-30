@@ -645,9 +645,10 @@ internal fun ForagingGridPickerOverlay(
                             modifier = Modifier.fillMaxWidth().padding(top = Space.xs),
                         )
                     }
-                    Row(
+                    FlowRow(
                         Modifier.fillMaxWidth().padding(top = Space.sm),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(Space.xs),
                     ) {
                         TextButton(onClick = picker.onCancel) { Text("Cancel") }
                         Button(onClick = picker.onShareHere, enabled = !closedEnforced) { Text("Share here") }
@@ -1108,7 +1109,7 @@ internal fun ForagingForecastPanel(
                                 Text(
                                     label,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).padding(end = if (onOpenForestPlace != null) Space.sm else 0.dp),
                                 )
                                 if (onOpenForestPlace != null) {
                                     Icon(AppIcons.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1116,23 +1117,25 @@ internal fun ForagingForecastPanel(
                             }
                         }
                     } else if (shownFindsUnreachable) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "Could not load Pubky finds.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (onRetryFinds != null) {
-                                TextButton(onClick = onRetryFinds) {
-                                    Text("Try again")
-                                }
-                            }
-                        }
+                        NoteWithAction(
+                            note = {
+                                Text(
+                                    "Could not load Pubky finds.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(end = if (onRetryFinds != null) Space.sm else 0.dp),
+                                )
+                            },
+                            action =
+                                onRetryFinds?.let { retry ->
+                                    {
+                                        TextButton(onClick = retry) {
+                                            Text("Try again")
+                                        }
+                                    }
+                                },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                     if (onShareFind != null) {
                         Spacer(Modifier.height(Space.xs))
@@ -1180,31 +1183,43 @@ internal fun ForagingForecastPanel(
                             summary != null && !summary.matches(item.species) -> mutedAlpha
                             else -> 1f
                         }
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = Space.xs),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = Space.sm)) {
-                            Text(
-                                "${item.species.commonName} (${item.species.scientificName})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = speciesAlpha),
-                            )
-                            Text(
-                                habitatNote,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = speciesAlpha),
-                            )
-                        }
+                    val scoreText =
                         if (item.score != null && item.rating != null) {
-                            Text(
-                                "${item.rating.label} · ${item.score}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = speciesAlpha),
-                            )
+                            "${item.rating.label} · ${item.score}"
+                        } else {
+                            null
                         }
-                    }
+                    NoteWithAction(
+                        note = {
+                            Column(Modifier.padding(end = if (scoreText != null) Space.sm else 0.dp)) {
+                                Text(
+                                    "${item.species.commonName} (${item.species.scientificName})",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = speciesAlpha),
+                                )
+                                Text(
+                                    habitatNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = speciesAlpha),
+                                )
+                            }
+                        },
+                        action =
+                            scoreText?.let { text ->
+                                {
+                                    Text(
+                                        text,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = speciesAlpha),
+                                    )
+                                }
+                            },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = Space.xs)
+                                .semantics(mergeDescendants = true) {},
+                    )
                 }
             }
             Spacer(Modifier.height(Space.md))

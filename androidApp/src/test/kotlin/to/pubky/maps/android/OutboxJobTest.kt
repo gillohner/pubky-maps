@@ -5,6 +5,7 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.content.ComponentName
+import android.net.NetworkCapabilities
 import android.os.PersistableBundle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -36,6 +37,20 @@ class OutboxJobTest {
     private val jobs = context.getSystemService(JobScheduler::class.java)
     private val waiting = MutableStateFlow<Boolean?>(null)
 
+    private fun assertAnyNetwork(job: JobInfo) {
+        val expected =
+            JobInfo
+                .Builder(OUTBOX_JOB_ID, ComponentName(context, OutboxJobService::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .build()
+                .requiredNetwork
+        val network = requireNotNull(job.requiredNetwork)
+        assertEquals(expected, network)
+        assertTrue(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+        assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+        assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING))
+    }
+
     @Test
     fun theJobIsKeptWhileWritesOrNotesWaitAndOnlyEndsWhenBothAreKnownToWaitNot() {
         assertEquals(true, anyWaiting(writes = true, notes = false))
@@ -57,7 +72,7 @@ class OutboxJobTest {
             val job = jobs.getPendingJob(OUTBOX_JOB_ID)
             assertNotNull(job)
             assertEquals(ComponentName(context, OutboxJobService::class.java), job!!.service)
-            assertEquals(JobInfo.NETWORK_TYPE_ANY, job.networkType)
+            assertAnyNetwork(job)
             assertTrue("kept over a restart of the phone", job.isPersisted)
             assertEquals(JobInfo.BACKOFF_POLICY_EXPONENTIAL, job.backoffPolicy)
             assertTrue("never held back to batch it with other apps' jobs", job.isExpedited)
@@ -75,7 +90,7 @@ class OutboxJobTest {
         val job = jobs.getPendingJob(OUTBOX_JOB_ID)
         assertNotNull("a regular job instead of none", job)
         assertFalse(job!!.isExpedited)
-        assertEquals(JobInfo.NETWORK_TYPE_ANY, job.networkType)
+        assertAnyNetwork(job)
         assertTrue(job.isPersisted)
     }
 
@@ -178,7 +193,7 @@ class OutboxJobTest {
             assertNotNull("due only if the process dies during the run", guard)
             assertEquals(GUARD_DELAY.inWholeMilliseconds, guard!!.minLatencyMillis)
             assertTrue("after the run's window", GUARD_DELAY > SEND_WINDOW)
-            assertEquals("the timer alone runs it", JobInfo.NETWORK_TYPE_NONE, guard.networkType)
+            assertNull("the timer alone runs it", guard.requiredNetwork)
 
             advanceTimeBy(SEND_WINDOW + 1.seconds)
             assertNull("the run ended", jobs.getPendingJob(OUTBOX_GUARD_JOB_ID))

@@ -19,6 +19,7 @@ import kotlin.test.assertTrue
  * check. The signature scheme here is a stand-in; real Ed25519 is tested in androidApp (testDirect).
  */
 class UpdateFeedTest {
+    private val feedJson = Json { ignoreUnknownKeys = true }
     private val key = ByteArray(32) { it.toByte() }
     private val otherKey = ByteArray(32) { (it + 1).toByte() }
 
@@ -289,7 +290,7 @@ class UpdateFeedTest {
             UpdateStatus.Failed(FeedProblem.BadSignature.message),
             CheckResult.Refused(FeedProblem.BadSignature).toStatus(),
         )
-        val feed = Json { ignoreUnknownKeys = true }.decodeFromString<UpdateFeed>(goodFeed.toString())
+        val feed = feedJson.decodeFromString<UpdateFeed>(goodFeed.toString())
         assertEquals(
             UpdateStatus.Available(AvailableUpdate(1_000_012, "0.1.0-edge.12", 14_200_000)),
             CheckResult.Available(feed, "").toStatus(),

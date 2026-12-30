@@ -233,7 +233,7 @@ class PlacePagePointTest {
                         onWrite = { _, _ -> },
                         onSignInAgainForTypedPosts = null,
                         startDirections =
-                            StartDirections { uri, to, _, _, _, _, _ ->
+                            StartDirections { uri, to, _, _, _, _, _, _ ->
                                 directedTo += uri to to
                             },
                         directions = null,

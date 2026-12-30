@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Badge
 import to.pubky.maps.ui.BadgeTone
@@ -41,6 +42,7 @@ import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.SectionHeader
+import to.pubky.maps.ui.TextIcon
 
 /**
  * Write pages are capped at this width and centred on wide screens, as the settings pages are;
@@ -316,6 +318,21 @@ private fun WriteBar(
                 Row(Modifier.padding(end = WriteActionEndPadding), verticalAlignment = Alignment.CenterVertically) { it() }
             }
         },
+    )
+}
+
+/** The globe icon beside **Post** or **Save**, sized in sp so it grows with the button label at 200 % font. */
+private val PublicPostIconSize = 18.sp
+
+/** Globe icon beside **Post** or **Save** indicating that posts are public. */
+@Composable
+internal fun PublicPostIcon(modifier: Modifier = Modifier) {
+    TextIcon(
+        AppIcons.Public,
+        contentDescription = "Posts are public",
+        size = PublicPostIconSize,
+        modifier = modifier,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 

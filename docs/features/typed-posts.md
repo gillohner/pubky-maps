@@ -64,8 +64,8 @@ under `/pub/social/v1/posts/`. With the switch on, the sign-in also asks Pubky R
 
 ## Writing a typed post
 
-The page has the kinds in one row and the fields of the chosen one under it. What you typed stays
-when you switch kinds.
+The page has the kinds in one row and the fields of the chosen one under it, with **Post** and a
+font-scaled public globe icon in the top bar. What you typed stays when you switch kinds.
 
 - **Paid here**: pick Worked or Refused and 1 to 3 methods; the post's own time counts. Never
   include amounts or invoices.

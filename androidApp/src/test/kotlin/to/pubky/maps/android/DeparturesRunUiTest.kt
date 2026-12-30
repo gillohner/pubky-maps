@@ -642,7 +642,7 @@ class DeparturesRunUiTest {
         val startDirections =
             remember(directions) {
                 directions?.let { dir ->
-                    StartDirections { uri, to, osm, reversed, stops, mode, _ ->
+                    StartDirections { uri, to, osm, reversed, stops, mode, _, _ ->
                         dir.start(
                             placeUri = uri,
                             place = to,

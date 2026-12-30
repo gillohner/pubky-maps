@@ -160,7 +160,7 @@ class CollectionMapTest {
         val hitTwo = features.features[1].properties
         assertEquals(2, collectionPlaceOfPin(listOf(stale, hitTwo), places)?.number)
         assertNull(collectionPlaceOfPin(listOf(stale), places))
-        assertEquals(JsonPrimitive("1"), features.features[0].properties?.get("n"))
+        assertEquals(JsonPrimitive("1"), features.features[0].properties["n"])
     }
 
     @Test
@@ -405,7 +405,7 @@ class CollectionMapTest {
         assertTrue(col is ShownPlaceList.Collection)
         val bmk = shownPlaceListOf(CollectionMapConfig(bookmarks = BookmarksMapRequest()), own)
         assertTrue(bmk is ShownPlaceList.Bookmarks)
-        assertEquals(BOOKMARKS_MAP_KEY, bmk?.mapKey)
+        assertEquals(BOOKMARKS_MAP_KEY, bmk.mapKey)
     }
 
     @Test

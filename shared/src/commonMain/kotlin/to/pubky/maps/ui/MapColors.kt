@@ -29,6 +29,7 @@ object MapColors {
     /** The route: blue, so it reads apart from the teal Pubky places. */
     val Route = Color(0xFF1A73E8)
     val RouteCasing = Color(0xFF0B4FB3)
+    val RouteThroughDragHalo = Color(0x4D000000)
 
     /** Alternative routes under the chosen one: thinner neutral grey lines and high-contrast callout pills. */
     val RouteAlternative = Color(0xFF9AA0A6)

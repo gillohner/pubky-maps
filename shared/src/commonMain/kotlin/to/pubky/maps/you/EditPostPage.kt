@@ -75,6 +75,7 @@ import to.pubky.maps.write.POST_MAX
 import to.pubky.maps.write.PhotoInput
 import to.pubky.maps.write.PhotoResult
 import to.pubky.maps.write.PostAltField
+import to.pubky.maps.write.PublicPostIcon
 import to.pubky.maps.write.ThumbnailAltBadge
 import to.pubky.maps.write.ThumbnailRemoveBadge
 import to.pubky.maps.write.altLength
@@ -84,7 +85,6 @@ import to.pubky.maps.write.photoAlt
 import to.pubky.maps.write.postLength
 
 private val EditThumbnailSize = 96.dp
-private val EditPublicIconSize = 18.dp
 
 /** Submission payload returned when saving edits in [EditPostPage]. */
 data class EditPostSubmission(
@@ -296,12 +296,7 @@ fun EditPostPage(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(end = Space.xs),
                     ) {
-                        Icon(
-                            AppIcons.Public,
-                            contentDescription = "Posts are public",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(EditPublicIconSize),
-                        )
+                        PublicPostIcon()
                         Spacer(Modifier.width(Space.sm))
                         Button(
                             onClick = {

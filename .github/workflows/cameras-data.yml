@@ -1,26 +1,30 @@
 name: cameras-data
-# Rebuilds the bundled offline fixed enforcement cameras dataset (cameras.tsv.gz) from
-# OpenStreetMap via QLever's OSM Planet SPARQL endpoint and fails loudly if coverage drops.
+# Self-tests the enforcement cameras builder and validates the committed dataset
+# (androidApp/src/main/assets/routing/cameras.tsv.gz) once present in the repository.
 on:
   push:
     branches: [main]
     paths:
       - "scripts/cameras/**"
+      - "androidApp/src/main/assets/routing/cameras.tsv.gz"
       - ".github/workflows/cameras-data.yml"
-  schedule:
-    - cron: "17 5 * * 1"
+  pull_request:
+    paths:
+      - "scripts/cameras/**"
+      - "androidApp/src/main/assets/routing/cameras.tsv.gz"
+      - ".github/workflows/cameras-data.yml"
   workflow_dispatch:
 
 concurrency:
-  group: cameras-data
-  cancel-in-progress: false
+  group: cameras-data-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  verify-and-build-cameras:
-    name: Verify and rebuild enforcement cameras dataset
+  verify-cameras:
+    name: Verify enforcement cameras dataset
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -29,12 +33,5 @@ jobs:
           persist-credentials: false
       - name: self-test cameras builder
         run: python3 -I scripts/cameras/cameras-check.py
-      - name: build enforcement cameras dataset from QLever
-        run: python3 -I scripts/cameras/build-cameras.py --out "${RUNNER_TEMP}/cameras.tsv.gz"
-      - name: upload built cameras dataset artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cameras-dataset
-          path: ${{ runner.temp }}/cameras.tsv.gz
-          retention-days: 14
-          if-no-files-found: error
+      - name: check bundled cameras dataset
+        run: python3 -I scripts/cameras/cameras-check.py --check-bundled

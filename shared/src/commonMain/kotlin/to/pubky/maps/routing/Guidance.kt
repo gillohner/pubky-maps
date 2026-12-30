@@ -121,11 +121,12 @@ internal fun cumulativeMeters(points: List<GeoPoint>): DoubleArray {
     return along
 }
 
-/** Projection of a point onto a polyline: [alongMeters] from line start, [offMeters] perpendicular distance, and [totalMeters] line length. */
+/** Projection of a point onto a polyline: [alongMeters] from line start, [offMeters] perpendicular distance, [totalMeters] line length, and [closestPoint] on the line. */
 internal data class LineProjection(
     val alongMeters: Double,
     val offMeters: Double,
     val totalMeters: Double,
+    val closestPoint: GeoPoint,
 )
 
 /** Projects [point] onto the closest segment of [points] (which must have at least 2 points). */
@@ -146,7 +147,8 @@ internal fun projectOnLine(
         }
     }
     val alongMeters = along[bestIdx] + bestT * (along[bestIdx + 1] - along[bestIdx])
-    return LineProjection(alongMeters = alongMeters, offMeters = bestDist, totalMeters = along.last())
+    val closest = interpolateGeoPoint(points[bestIdx], points[bestIdx + 1], bestT)
+    return LineProjection(alongMeters = alongMeters, offMeters = bestDist, totalMeters = along.last(), closestPoint = closest)
 }
 
 /** The distance between [a] and [b] on a plane around them: exact enough within a city block. */
@@ -272,6 +274,138 @@ internal fun reachedStopCount(
         reached += 1
     }
     return reached
+}
+
+/**
+ * How many leading [throughPoints] have already been passed during guidance, starting from at least
+ * [alreadyPassed] (so a passed `through` point is never gone back to on a reroute): a `through` point
+ * is passed once its leg finishes ([reachedStops] > `tp.legIndex`), or on the active leg once
+ * [RouteProgress.onRouteAlong] passes its snapped distance along that leg or [position] comes within
+ * [OFF_ROUTE_METERS] of it.
+ */
+internal fun passedThroughCount(
+    route: Route,
+    throughPoints: List<RouteThroughPoint>,
+    stopsCount: Int,
+    position: GeoPoint,
+    progress: RouteProgress,
+    reachedStops: Int,
+    alreadyPassed: Int,
+): Int {
+    if (throughPoints.isEmpty() || alreadyPassed >= throughPoints.size) return alreadyPassed.coerceAtMost(throughPoints.size)
+    val along by lazy(LazyThreadSafetyMode.NONE) { cumulativeMeters(route.points) }
+    var passed = alreadyPassed.coerceAtLeast(0)
+    while (passed < throughPoints.size) {
+        val tp = throughPoints[passed]
+        if (tp.legIndex < reachedStops) {
+            passed += 1
+            continue
+        }
+        if (tp.legIndex > reachedStops) break
+        val nearPoint = metersBetween(position, tp.point) <= OFF_ROUTE_METERS
+        val passedOnRoute =
+            if (route.points.size >= 2) {
+                val range = legPointRange(route, tp.legIndex, stopsCount)
+                val legPts = route.points.subList(range.first, range.last + 1)
+                val legAlong = if (legPts.size >= 2) projectOnLine(legPts, tp.point).alongMeters else 0.0
+                val tpAlong = along[range.first] + legAlong
+                progress.onRouteAlong >= tpAlong
+            } else {
+                false
+            }
+        if (!nearPoint && !passedOnRoute) break
+        passed += 1
+    }
+    return passed
+}
+
+/** Point index range in [Route.points] belonging to [legIndex] (0-based across [stopsCount] + 1 legs). */
+internal fun legPointRange(
+    route: Route,
+    legIndex: Int,
+    stopsCount: Int,
+): IntRange {
+    if (route.points.size < 2) return 0..0
+    if (route.legs.size == stopsCount + 1 && legIndex in route.legs.indices) {
+        val start =
+            if (legIndex == 0) {
+                0
+            } else {
+                route.legs[legIndex - 1].endPointIndex.coerceIn(0, route.points.lastIndex)
+            }
+        val end = route.legs[legIndex].endPointIndex.coerceIn(start, route.points.lastIndex)
+        if (end > start) return start..end
+    }
+    return 0..route.points.lastIndex
+}
+
+/** Snaps each [RouteThroughPoint] onto the closest road point of its leg on [route]. */
+internal fun snapThroughPointsToRoute(
+    route: Route,
+    throughPoints: List<RouteThroughPoint>,
+    stopsCount: Int,
+): List<RouteThroughPoint> {
+    if (throughPoints.isEmpty() || route.points.size < 2) return throughPoints
+    return throughPoints.map { tp ->
+        val range = legPointRange(route, tp.legIndex, stopsCount)
+        val legPts = route.points.subList(range.first, range.last + 1)
+        if (legPts.size >= 2) tp.copy(point = projectOnLine(legPts, tp.point).closestPoint) else tp
+    }
+}
+
+/** How much nearer another leg must be than a moved `through` point's own leg before the point changes leg. */
+internal const val THROUGH_LEG_SWITCH_METERS = 50.0
+
+/**
+ * Computes the leg index and insertion position in [existing] for a new `through` point near [point]
+ * on [route]. A moved point passes its old leg as [keepLeg]: it stays on it unless another leg is
+ * nearer by [THROUGH_LEG_SWITCH_METERS], so on a road that runs beside itself (out and back) a dot
+ * dragged a little does not jump to the other way.
+ */
+internal fun throughPointInsertion(
+    route: Route,
+    stopsCount: Int,
+    existing: List<RouteThroughPoint>,
+    point: GeoPoint,
+    keepLeg: Int? = null,
+): Pair<Int, Int> {
+    if (route.points.size < 2) return 0 to existing.size
+    val proj = projectOnLine(route.points, point)
+    val along = cumulativeMeters(route.points)
+    val nearestLeg =
+        if (route.legs.size == stopsCount + 1 && stopsCount > 0) {
+            route.legs.indices
+                .firstOrNull { i ->
+                    val endIdx = route.legs[i].endPointIndex.coerceIn(0, route.points.lastIndex)
+                    proj.alongMeters <= along[endIdx] + 0.5
+                }?.coerceIn(0, stopsCount) ?: stopsCount
+        } else {
+            0
+        }
+    val legIndex =
+        if (keepLeg != null && keepLeg in 0..stopsCount && keepLeg != nearestLeg) {
+            val own = legPointRange(route, keepLeg, stopsCount)
+            val ownPts = route.points.subList(own.first, own.last + 1)
+            val ownOff = if (ownPts.size >= 2) projectOnLine(ownPts, point).offMeters else Double.MAX_VALUE
+            if (ownOff <= proj.offMeters + THROUGH_LEG_SWITCH_METERS) keepLeg else nearestLeg
+        } else {
+            nearestLeg
+        }
+    val range = legPointRange(route, legIndex, stopsCount)
+    val legPts = route.points.subList(range.first, range.last + 1)
+    val newLegAlong = if (legPts.size >= 2) projectOnLine(legPts, point).alongMeters else proj.alongMeters
+    var insertIdx = 0
+    for (tp in existing) {
+        if (tp.legIndex < legIndex) {
+            insertIdx++
+        } else if (tp.legIndex == legIndex) {
+            val tpAlong = if (legPts.size >= 2) projectOnLine(legPts, tp.point).alongMeters else 0.0
+            if (tpAlong <= newLegAlong) insertIdx++ else break
+        } else {
+            break
+        }
+    }
+    return legIndex to insertIdx
 }
 
 /**

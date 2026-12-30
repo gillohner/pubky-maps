@@ -32,6 +32,8 @@ import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteAnswer
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.RouteThroughPoint
 import to.pubky.maps.routing.Routing
 import to.pubky.maps.routing.TransitItinerary
 import to.pubky.maps.routing.TransitLeg
@@ -217,7 +219,7 @@ class DirectionsRouteTest {
         assertEquals(DirectionsToOpen(zoo.uri, zoo.point!!, zoo.osm, reversed = false), directionsForPickedPlace(zoo, open))
         // Swapped, the route starts at the place: it starts at the pick, still swapped.
         assertEquals(
-            DirectionsToOpen(zoo.uri, zoo.point!!, zoo.osm, reversed = true),
+            DirectionsToOpen(zoo.uri, zoo.point, zoo.osm, reversed = true),
             directionsForPickedPlace(zoo, open.copy(reversed = true)),
         )
         // The directions closed meanwhile: to the pick.
@@ -436,7 +438,7 @@ class DirectionsRouteTest {
                 ServerDefaults.openStreetMap,
                 ServerDefaults.fixTheMap,
             ),
-            routeCredits((withOwn as AppSettings.AddServerResult.Added).settings.servers, own.url),
+            routeCredits(withOwn.settings.servers, own.url),
         )
     }
 
@@ -554,7 +556,7 @@ class DirectionsRouteTest {
     @Test
     fun aPagesDirectionsAndTheirAskingAgainTellThePlacesElement() {
         val asked = mutableListOf<List<Any?>>()
-        val start: StartDirections = { uri, to, osm, reversed, _, _, _ -> asked += listOf(uri, to, osm, reversed) }
+        val start: StartDirections = { uri, to, osm, reversed, _, _, _, _ -> asked += listOf(uri, to, osm, reversed) }
         val florist = GeoPoint(47.37002, 8.54002)
         val place = PlaceRef("osm:node/22", "Florist", florist, osm = OsmId(OsmType.Node, 22), source = PlaceSource.Map)
         assertNull(directionsAction(start, place, null))
@@ -572,6 +574,32 @@ class DirectionsRouteTest {
             )
         start.again(open)
         assertEquals(listOf<Any?>("osm:node/22", florist, OsmId(OsmType.Node, 22), true), asked.last())
+    }
+
+    @Test
+    fun askingAgainKeepsTheStopsAndTheThroughPoints() {
+        // Try again, Your location and back from Settings ask for the same route: shaping points included.
+        var askedStops: List<RouteStop>? = null
+        var askedThrough: List<RouteThroughPoint>? = null
+        val start: StartDirections = { _, _, _, _, stops, _, _, through ->
+            askedStops = stops
+            askedThrough = through
+        }
+        val stop = RouteStop("osm:node/5", GeoPoint(47.371, 8.541), "Stop")
+        val through = listOf(RouteThroughPoint(GeoPoint(47.372, 8.542), legIndex = 1))
+        val open =
+            Directions(
+                "osm:node/22",
+                GeoPoint(47.37002, 8.54002),
+                TravelMode.Car,
+                null,
+                RouteStatus.Locating,
+                stops = listOf(stop),
+                throughPoints = through,
+            )
+        start.again(open)
+        assertEquals(listOf(stop), askedStops)
+        assertEquals(through, askedThrough)
     }
 
     @Test

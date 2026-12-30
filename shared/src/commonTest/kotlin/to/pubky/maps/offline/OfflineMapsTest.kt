@@ -616,7 +616,7 @@ class OfflineMapsTest {
             // The new packs keep when each got new map data, so the area's places are not read twice.
             assertTrue(map.newDataAt > 0)
             assertEquals(listOf(map.newDataAt, 0L), packs.map { it.metadata?.newDataAt })
-            assertTrue(packs.all { it.metadata?.updating == false && it.metadata?.newData == false })
+            assertTrue(packs.all { it.metadata?.updating == false && it.metadata.newData == false })
             assertFalse(offline.downloading)
             // The tiles are read again only after the replacement, which writes the database too.
             assertEquals(listOf(false, true, false), fetching)

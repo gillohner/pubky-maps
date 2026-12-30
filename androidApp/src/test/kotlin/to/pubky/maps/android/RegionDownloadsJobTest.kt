@@ -3,7 +3,10 @@ package to.pubky.maps.android
 import android.app.Application
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
+import android.net.NetworkCapabilities
+import android.os.PersistableBundle
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,13 +55,46 @@ class RegionDownloadsJobTest {
 
     private fun state(vararg downloads: RegionDownload) = RegionsState(loaded = true, downloads = downloads.toList())
 
+    private fun assertRequiredNetwork(
+        job: JobInfo,
+        unmetered: Boolean,
+    ) {
+        val networkType = if (unmetered) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
+        val expected =
+            JobInfo
+                .Builder(REGION_DOWNLOADS_JOB_ID, ComponentName(context, RegionDownloadsJobService::class.java))
+                .setRequiredNetworkType(networkType)
+                .build()
+                .requiredNetwork
+        val network = requireNotNull(job.requiredNetwork)
+        assertEquals(expected, network)
+        assertTrue(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+        assertEquals(unmetered, network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+        assertFalse(network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING))
+    }
+
     @Test
     fun asksForWifiUnlessADownloadMayUseMobileData() {
         assertNull(networkFor(RegionsState()))
         assertNull(networkFor(state()))
         // Paused or failed downloads wait for the user, not for a network.
-        assertNull(networkFor(state(download("austria", DownloadPhase.Paused), download("belgium", DownloadPhase.Failed("x")))))
-        assertEquals(JobInfo.NETWORK_TYPE_UNMETERED, networkFor(state(download("austria", DownloadPhase.Waiting(WaitReason.WiFi)))))
+        assertNull(
+            networkFor(
+                state(
+                    download("austria", DownloadPhase.Paused, metered = true),
+                    download("belgium", DownloadPhase.Failed("x"), metered = true),
+                ),
+            ),
+        )
+        assertEquals(
+            JobInfo.NETWORK_TYPE_UNMETERED,
+            networkFor(
+                state(
+                    download("austria", DownloadPhase.Paused, metered = true),
+                    download("belgium", DownloadPhase.Waiting(WaitReason.WiFi)),
+                ),
+            ),
+        )
         assertEquals(
             JobInfo.NETWORK_TYPE_ANY,
             networkFor(state(download("austria", DownloadPhase.Waiting(WaitReason.Connection), metered = true))),
@@ -73,19 +109,56 @@ class RegionDownloadsJobTest {
         assertNull(jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID))
         downloads.value = state(download("austria", DownloadPhase.Waiting(WaitReason.WiFi)))
         ShadowLooper.idleMainLooper()
-        val job = jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID)!!
+        val job = requireNotNull(jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID))
         assertTrue(job.isPersisted)
+        assertEquals(JobInfo.BACKOFF_POLICY_EXPONENTIAL, job.backoffPolicy)
+        assertEquals(60_000L, job.initialBackoffMillis)
         assertEquals(RegionDownloadsJobService::class.java.name, job.service.className)
-        @Suppress("DEPRECATION")
-        assertEquals(JobInfo.NETWORK_TYPE_UNMETERED, job.networkType)
+        assertRequiredNetwork(job, unmetered = true)
         // "Download now": any network.
         downloads.value = state(download("austria", DownloadPhase.Downloading, metered = true))
         ShadowLooper.idleMainLooper()
-        @Suppress("DEPRECATION")
-        assertEquals(JobInfo.NETWORK_TYPE_ANY, jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID)!!.networkType)
+        val meteredJob = requireNotNull(jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID))
+        assertRequiredNetwork(meteredJob, unmetered = false)
         downloads.value = state()
         ShadowLooper.idleMainLooper()
         assertNull(jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID))
+    }
+
+    @Test
+    fun keepsARunningJobWhenItsNetworkRequirementDidNotChange() {
+        val running =
+            JobInfo
+                .Builder(REGION_DOWNLOADS_JOB_ID, ComponentName(context, RegionDownloadsJobService::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+                .setExtras(
+                    PersistableBundle().apply {
+                        putInt("network", JobInfo.NETWORK_TYPE_UNMETERED)
+                        putString("run", "in-flight")
+                    },
+                ).build()
+        jobs.schedule(running)
+
+        val downloads = MutableStateFlow(state(download("austria", DownloadPhase.Waiting(WaitReason.WiFi))))
+        followRegionDownloads(context, downloads, scope)
+        ShadowLooper.idleMainLooper()
+        assertEquals(
+            "in-flight",
+            requireNotNull(jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID)).extras.getString("run"),
+        )
+
+        downloads.value = state(download("austria", DownloadPhase.Downloading))
+        ShadowLooper.idleMainLooper()
+        assertEquals(
+            "in-flight",
+            requireNotNull(jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID)).extras.getString("run"),
+        )
+
+        downloads.value = state(download("austria", DownloadPhase.Downloading, metered = true))
+        ShadowLooper.idleMainLooper()
+        val replaced = requireNotNull(jobs.getPendingJob(REGION_DOWNLOADS_JOB_ID))
+        assertNull(replaced.extras.getString("run"))
+        assertRequiredNetwork(replaced, unmetered = false)
     }
 
     @Test
@@ -102,6 +175,26 @@ class RegionDownloadsJobTest {
     }
 
     @Test
+    fun stopReschedulesWhileUnloadedOrWaitingAndStopsWhenOnlyPausedOrFailedRemain() {
+        assertTrue(
+            "unloaded startup state keeps the job until disk load settles",
+            rescheduleRegionDownloadsOnStop(RegionsState(loaded = false)),
+        )
+        assertTrue(rescheduleRegionDownloadsOnStop(state(download("austria", DownloadPhase.Waiting(WaitReason.WiFi)))))
+        assertTrue(rescheduleRegionDownloadsOnStop(state(download("austria", DownloadPhase.Checking))))
+        assertTrue(rescheduleRegionDownloadsOnStop(state(download("austria", DownloadPhase.Downloading))))
+        assertFalse(rescheduleRegionDownloadsOnStop(state()))
+        assertFalse(
+            rescheduleRegionDownloadsOnStop(
+                state(
+                    download("austria", DownloadPhase.Paused),
+                    download("belgium", DownloadPhase.Failed("x")),
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun aRunLastsWhileADownloadRunsAndSaysWhetherAnyStillWaits() =
         runTest {
             val downloads = MutableStateFlow(state(download("austria", DownloadPhase.Downloading)))
@@ -109,11 +202,26 @@ class RegionDownloadsJobTest {
             val run = launch { result.value = runRegionDownloads(downloads, idle = 50.milliseconds) }
             testScheduler.advanceTimeBy(1_000)
             assertNull(result.value)
+            // Brief gap shorter than the idle window between two downloads keeps the run alive.
+            downloads.value = state(download("belgium", DownloadPhase.Waiting(WaitReason.Connection)))
+            testScheduler.advanceTimeBy(20)
+            downloads.value = state(download("belgium", DownloadPhase.Downloading))
+            testScheduler.advanceTimeBy(100)
+            assertNull(result.value)
             // Done, and another one waits for Wi-Fi: the run ends and asks to run again.
             downloads.value = state(download("belgium", DownloadPhase.Waiting(WaitReason.WiFi)))
             testScheduler.advanceUntilIdle()
             run.join()
             assertEquals(true, result.value)
+            // Transitioning to Paused or Failed does not ask Android to run again.
+            downloads.value = state(download("austria", DownloadPhase.Downloading))
+            val pausedResult = MutableStateFlow<Boolean?>(null)
+            val pausedRun = launch { pausedResult.value = runRegionDownloads(downloads, idle = 50.milliseconds) }
+            testScheduler.advanceTimeBy(100)
+            downloads.value = state(download("austria", DownloadPhase.Paused))
+            testScheduler.advanceUntilIdle()
+            pausedRun.join()
+            assertEquals(false, pausedResult.value)
             // Nothing left.
             val nothing = MutableStateFlow(state())
             assertFalse(runRegionDownloads(nothing, idle = 50.milliseconds))

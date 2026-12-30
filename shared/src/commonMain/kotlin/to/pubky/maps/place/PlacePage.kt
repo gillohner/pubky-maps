@@ -183,6 +183,8 @@ data class PlacePageActions(
     val onDirections: (() -> Unit)? = null,
     /** Adds this place as a stop on an already open route; null when no route is open or stops are full. */
     val onAddStop: (() -> Unit)? = null,
+    /** Adds this place as a `through` shaping point on an already open road route; null when unavailable. */
+    val onAddThroughPoint: (() -> Unit)? = null,
     /** The directions open to the place, which take the page's place in its sheet or panel; null when none are open. */
     val directions: DirectionsUi? = null,
     /** Opens a note to OpenStreetMap about a problem with the map at the place; null where notes are not available or the place has no point. */
@@ -1616,22 +1618,29 @@ private fun LiveAvailabilitySection(
                 horizontalArrangement = Arrangement.spacedBy(Space.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
+                TextIcon(
                     AppIcons.Bolt,
                     contentDescription = null,
+                    size = LIVE_AVAILABILITY_ICON_SIZE,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
                 )
-                Text(
-                    connector.plugText(),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                NoteWithAction(
                     modifier = Modifier.weight(1f),
-                )
-                Text(
-                    connector.availabilityText(),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = countColor,
+                    note = {
+                        Text(
+                            connector.plugText(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(end = Space.md),
+                        )
+                    },
+                    action = {
+                        Text(
+                            connector.availabilityText(),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = countColor,
+                        )
+                    },
                 )
             }
         }
@@ -1660,6 +1669,8 @@ private fun LiveAvailabilitySection(
         )
     }
 }
+
+private val LIVE_AVAILABILITY_ICON_SIZE = 20.sp
 
 @Composable
 private fun OrganizerRow(

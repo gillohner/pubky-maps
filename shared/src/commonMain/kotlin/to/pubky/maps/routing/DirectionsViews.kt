@@ -408,40 +408,18 @@ private fun StopsRoutePanelContent(
                     verticalArrangement = Arrangement.spacedBy(Space.xs),
                 ) {
                     if (addStop != null) {
-                        Row(
-                            Modifier
-                                .heightIn(min = TouchTarget)
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable(role = Role.Button, onClick = addStop)
-                                .padding(horizontal = Space.xs),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) {
-                                Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            }
-                            Spacer(Modifier.width(Space.sm))
-                            Text("Add stop", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                        WaypointActionButton(label = "Add stop", leadingSize = leadingSize, onClick = addStop) {
+                            Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                     if (optimizeStops != null) {
-                        val enabled = directions.status != RouteStatus.Finding
-                        Row(
-                            Modifier
-                                .heightIn(min = TouchTarget)
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable(enabled = enabled, role = Role.Button, onClick = optimizeStops)
-                                .alpha(if (enabled) 1f else 0.5f)
-                                .padding(horizontal = Space.xs),
-                            verticalAlignment = Alignment.CenterVertically,
+                        WaypointActionButton(
+                            label = "Best order",
+                            leadingSize = leadingSize,
+                            enabled = directions.status != RouteStatus.Finding,
+                            onClick = optimizeStops,
                         ) {
-                            Icon(
-                                AppIcons.Route,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(Space.xs))
-                            Text("Best order", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                            LabelIcon(AppIcons.Route, tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -454,6 +432,30 @@ private fun StopsRoutePanelContent(
                 modifier = Modifier.graphicsLayer { rotationZ = 90f },
             )
         }
+    }
+}
+
+/** Action row below the waypoints list (**Add stop**, **Best order**), sharing the scaled [leadingSize] slot. */
+@Composable
+private fun WaypointActionButton(
+    label: String,
+    leadingSize: Dp,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    leading: @Composable () -> Unit,
+) {
+    Row(
+        Modifier
+            .heightIn(min = TouchTarget)
+            .clip(MaterialTheme.shapes.small)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.5f)
+            .padding(horizontal = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(leadingSize), contentAlignment = Alignment.Center) { leading() }
+        Spacer(Modifier.width(Space.sm))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
     }
 }
 

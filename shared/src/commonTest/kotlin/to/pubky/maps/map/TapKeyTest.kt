@@ -123,9 +123,9 @@ class TapKeyTest {
             )
         val drawn = properties(searchPinFeatures(listOf(osmResult, overtureResult), selected = overtureResult))
         assertEquals(2, drawn.size)
-        assertEquals(JsonPrimitive(false), drawn[0]?.get("o"))
-        assertEquals(JsonPrimitive(true), drawn[1]?.get("o"))
-        assertEquals(JsonPrimitive(true), drawn[1]?.get("s"))
+        assertEquals(JsonPrimitive(false), drawn[0]["o"])
+        assertEquals(JsonPrimitive(true), drawn[1]["o"])
+        assertEquals(JsonPrimitive(true), drawn[1]["s"])
         assertEquals(overtureResult, resultOfPin(listOf(drawn[1]), listOf(osmResult, overtureResult)))
     }
 

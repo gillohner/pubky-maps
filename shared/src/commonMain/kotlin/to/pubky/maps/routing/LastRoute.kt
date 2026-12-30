@@ -33,6 +33,7 @@ data class KeptRoute(
     val reversed: Boolean = false,
     val from: RouteStart? = null,
     val stops: List<RouteStop> = emptyList(),
+    val throughPoints: List<RouteThroughPoint> = emptyList(),
 )
 
 /** What the store read on start-up. */
@@ -173,12 +174,25 @@ internal data class StoredRouteFile(
 )
 
 @Serializable
+internal data class StoredThroughPoint(
+    val lat: Double,
+    val lon: Double,
+    val legIndex: Int = 0,
+) {
+    fun toRouteThroughPoint(maxLegIndex: Int): RouteThroughPoint? {
+        val point = runCatching { GeoPoint(lat, lon) }.getOrNull() ?: return null
+        return RouteThroughPoint(point, legIndex.coerceIn(0, maxLegIndex))
+    }
+}
+
+@Serializable
 internal data class StoredKeptRoute(
     val place: StoredPlaceRef,
     val mode: String,
     val reversed: Boolean = false,
     val from: StoredRouteWaypoint? = null,
     val stops: List<StoredRouteWaypoint> = emptyList(),
+    val throughPoints: List<StoredThroughPoint> = emptyList(),
 )
 
 private fun OsmId.toStored(): StoredOsmId = StoredOsmId(type.name, id)
@@ -224,7 +238,13 @@ internal fun StoredRouteFile.toKeptRoute(): KeptRoute? {
         } else {
             stored.stops.take(MAX_ROUTE_STOPS).map { it.toRouteStop() ?: return null }
         }
-    return KeptRoute(place = place, mode = mode, reversed = stored.reversed, from = from, stops = stops)
+    val throughPoints =
+        if (mode == TravelMode.Transit) {
+            emptyList()
+        } else {
+            stored.throughPoints.take(MAX_ROUTE_THROUGH_POINTS).map { it.toRouteThroughPoint(stops.size) ?: return null }
+        }
+    return KeptRoute(place = place, mode = mode, reversed = stored.reversed, from = from, stops = stops, throughPoints = throughPoints)
 }
 
 internal fun storedRouteFileOf(kept: KeptRoute?): StoredRouteFile {
@@ -236,6 +256,14 @@ internal fun storedRouteFileOf(kept: KeptRoute?): StoredRouteFile {
         } else {
             kept.stops.take(MAX_ROUTE_STOPS).map {
                 StoredRouteWaypoint(it.placeUri, it.point.lat, it.point.lon, it.name, it.osm?.toStored())
+            }
+        }
+    val throughPoints =
+        if (kept.mode == TravelMode.Transit) {
+            emptyList()
+        } else {
+            kept.throughPoints.take(MAX_ROUTE_THROUGH_POINTS).map {
+                StoredThroughPoint(it.point.lat, it.point.lon, it.legIndex.coerceIn(0, stops.size))
             }
         }
     return StoredRouteFile(
@@ -262,6 +290,7 @@ internal fun storedRouteFileOf(kept: KeptRoute?): StoredRouteFile {
                         StoredRouteWaypoint(it.placeUri, it.point.lat, it.point.lon, it.name, it.osm?.toStored())
                     },
                 stops = stops,
+                throughPoints = throughPoints,
             ),
     )
 }

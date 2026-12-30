@@ -352,6 +352,71 @@ def open_installed_app(start_line, wait_log):
         adb("shell", "am", "start", "-W", "-n", f"{PKG}/.android.MainActivity", timeout=120)
 
 
+def tap_install(shot_name=None):
+    """Taps Install on the update offer dialog, taking `shot_name` first if given, and taps again
+    if the offer stays open after a missed tap or a dismissed ANR dialog."""
+    node = find(is_("Install"), 30, "Install")
+    if shot_name:
+        shot(shot_name)
+    for attempt in range(3):
+        tap(node, "Install")
+        nodes = []
+        for _ in range(3):
+            time.sleep(1)
+            nodes = ui_nodes()
+            if nodes:
+                break
+        again = next((n for n in nodes if is_("Install")(n)), None)
+        if nodes and again is None:
+            return
+        if attempt == 2:
+            shot("missing-install-leave")
+            raise Missing("Install dialog stayed open after 3 taps")
+        if again is not None:
+            node = again
+
+
+def window_focus():
+    return "\n".join(
+        line.strip() for line in sh("dumpsys", "window", timeout=60).splitlines()
+        if "mCurrentFocus" in line or "mFocusedApp" in line
+    )
+
+
+def is_settings_focus(focus):
+    return "settings" in focus.lower() or "ManageAppExternalSources" in focus
+
+
+def open_install_settings(timeout=30):
+    """Taps "Open settings" and polls up to `timeout` s for Android's "Install unknown apps"
+    settings page to take focus, tapping "Open settings" again if it stays on screen after a
+    missed tap or a dismissed ANR dialog."""
+    node = find(is_("Open settings"), 240, "the explanation for Install unknown apps")
+    shot("3-allow-explained")
+    tap(node, "Open settings")
+    taps = 1
+    deadline = time.time() + timeout
+    next_retap = time.time() + 4
+    while True:
+        time.sleep(2)
+        focus = window_focus()
+        if is_settings_focus(focus):
+            opened = True
+            break
+        now = time.time()
+        if now >= deadline:
+            opened = False
+            break
+        if taps < 3 and now >= next_retap:
+            again = next((n for n in ui_nodes() if is_("Open settings")(n)), None)
+            if again is not None:
+                tap(again, "Open settings")
+                taps += 1
+            next_retap = time.time() + 4
+    shot("3-android-settings")
+    return opened, focus
+
+
 def tap(node, what):
     x, y = center(node)
     adb("shell", "input", "tap", str(x), str(y))
@@ -450,8 +515,7 @@ def main():
         # 2. The right feed, a changed APK: the download is refused and N stays.
         state["feed"] = "good"
         check_for_updates(has("Update available"), "the update offer")
-        shot("2-offer")
-        tap(find(is_("Install"), 30, "Install"), "Install")
+        tap_install("2-offer")
         find(has("Update not installed"), 240, "the refusal of the tampered APK")
         shot("2-tampered-apk")
         refusal = wait_log(r"updates: not installed: .*SHA-256", 30)
@@ -500,15 +564,8 @@ def main():
         state["apk"] = "good"
         tap(scroll_to(has("Check automatically"), "Check automatically"), "Check automatically (off)")
         check_for_updates(has("Update available"), "the update offer again")
-        tap(find(is_("Install"), 30, "Install"), "Install")
-        node = find(is_("Open settings"), 240, "the explanation for Install unknown apps")
-        shot("3-allow-explained")
-        tap(node, "Open settings")
-        time.sleep(4)
-        focus = "\n".join(l.strip() for l in sh("dumpsys", "window", timeout=60).splitlines()
-                          if "mCurrentFocus" in l or "mFocusedApp" in l)
-        shot("3-android-settings")
-        opened = "settings" in focus.lower() or "ManageAppExternalSources" in focus
+        tap_install()
+        opened, focus = open_install_settings()
         report["steps"]["settings_opened"] = {"opened": opened, "focus": focus}
         if not opened:
             failures.append(f"Install unknown apps: its settings page did not open ({focus!r})")

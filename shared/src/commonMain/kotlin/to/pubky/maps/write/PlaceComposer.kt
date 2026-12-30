@@ -70,6 +70,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.AppDropdownMenu
@@ -82,6 +83,7 @@ import to.pubky.maps.ui.SheetHeights
 import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 
 /** The spec's limit for a note post and a photo's caption, in characters (code points). */
@@ -214,8 +216,7 @@ data class PlaceComposerDraft(
 private val ThumbnailSize = 96.dp
 private val ThumbnailRemoveBadgeSize = 24.dp
 private val ThumbnailRemoveIconSize = 16.dp
-private val AltCheckIconSize = 12.dp
-private val PublicIconSize = 18.dp
+private val AltCheckIconSize = 12.sp
 
 /**
  * State holder for [PlaceComposerSheet] used by the map route. Tracks in-flight submissions per
@@ -531,12 +532,7 @@ private fun PlaceComposerHeader(
             modifier = Modifier.weight(1f).semantics { heading() },
         )
         Spacer(Modifier.width(Space.sm))
-        Icon(
-            AppIcons.Public,
-            contentDescription = "Posts are public",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(PublicIconSize),
-        )
+        PublicPostIcon()
         Spacer(Modifier.width(Space.sm))
         Button(onClick = { if (canSubmit) currentOnPost() }, enabled = canSubmit) {
             Text("Post")
@@ -854,7 +850,7 @@ internal fun ThumbnailAltBadge(
             ) {
                 Text("Alt", style = MaterialTheme.typography.labelMedium)
                 if (hasAlt && !altError) {
-                    Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(AltCheckIconSize))
+                    TextIcon(AppIcons.Check, contentDescription = null, size = AltCheckIconSize)
                 }
             }
         }

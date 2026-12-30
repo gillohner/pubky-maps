@@ -512,8 +512,8 @@ class LinkedPlacesTest {
             val initial = places.state.value
             assertFalse(initial.opening)
             assertTrue(initial.place!!.shortLinkUnfollowed)
-            assertEquals("Café Aurora", initial.place?.name)
-            assertNull(initial.place?.point)
+            assertEquals("Café Aurora", initial.place.name)
+            assertNull(initial.place.point)
             assertEquals(listOf(rawText to emptyList<String>()), links.asked)
             assertTrue(reported.isEmpty())
 
@@ -534,8 +534,8 @@ class LinkedPlacesTest {
             assertEquals(generation, after.generation)
             assertFalse(after.opening)
             assertFalse(after.place!!.shortLinkUnfollowed)
-            assertEquals(resolvedPoint, after.place?.point)
-            assertEquals(resolvedOsm, after.place?.osm)
+            assertEquals(resolvedPoint, after.place.point)
+            assertEquals(resolvedOsm, after.place.osm)
             assertTrue(after.placedAt > initial.placedAt, "resolved point moves the map")
             assertEquals(listOf(rawText to emptyList<String>(), rawText to listOf("https://p2")), links.asked)
             assertEquals(listOf(true), reported)
@@ -750,7 +750,7 @@ class LinkedPlacesTest {
             runCurrent()
             val after = places.state.value
             assertNotNull(after.route)
-            assertEquals("Kunsthaus", after.route?.destination?.name)
+            assertEquals("Kunsthaus", after.route.destination.name)
             assertTrue(after.placedAt > before.placedAt)
             assertFalse(after.place!!.shortLinkUnfollowed)
         }
@@ -1022,7 +1022,7 @@ class LinkedPlacesTest {
             runCurrent()
             val initial = places.state.value
             assertTrue(initial.place!!.shortLinkUnfollowed)
-            assertEquals("Café Aurora", initial.place?.name)
+            assertEquals("Café Aurora", initial.place.name)
 
             // Retry 1 returns still-unfollowed: placedAt stays put so the map does not jump.
             clock.millis += 2_000
@@ -1107,9 +1107,9 @@ class LinkedPlacesTest {
             runCurrent()
             val after = places.state.value
             assertFalse(after.place!!.shortLinkUnfollowed)
-            assertTrue(after.place!!.pointIsView)
-            assertEquals("Zürich", after.place?.name)
-            assertEquals(GeoPoint(47.37, 8.54), after.place?.point)
+            assertTrue(after.place.pointIsView)
+            assertEquals("Zürich", after.place.name)
+            assertEquals(GeoPoint(47.37, 8.54), after.place.point)
             assertTrue(after.placedAt > before.placedAt)
         }
 

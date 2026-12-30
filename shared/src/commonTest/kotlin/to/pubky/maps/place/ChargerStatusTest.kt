@@ -695,7 +695,7 @@ class ChargerStatusTest {
                                 "fee" to "yes",
                             ),
                         ),
-                    chargerStatus = res.index!!.stations.first(),
+                    chargerStatus = res.index.stations.first(),
                 )
             val summary = enriched.rowDetailsSummary(includeMissingPlug = true)
             assertNotNull(summary)

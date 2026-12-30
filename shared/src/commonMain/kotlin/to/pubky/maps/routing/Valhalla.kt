@@ -159,6 +159,15 @@ enum class NoRouteReason {
 }
 
 /**
+ * One location sent to Valhalla's `/route` request: a stop or endpoint (`type = "break"`, [through] = false),
+ * or an intermediate shaping point (`type = "through"`, [through] = true) that keeps legs intact.
+ */
+data class RouteWaypoint(
+    val point: GeoPoint,
+    val through: Boolean = false,
+)
+
+/**
  * Valhalla's route request through [points] in order (start, any intermediate break stops, end) for
  * [mode]: the line and its turn instructions, in English as every other text of the app. When
  * [mode] is [TravelMode.Car] and [vehicle] carries size limits or road avoid options, sends
@@ -170,15 +179,27 @@ fun valhallaRouteBody(
     units: DistanceUnit = DistanceUnit.Kilometres,
     vehicle: VehicleProfile = VehicleProfile.Default,
     alternates: Int = 0,
+): String = valhallaRouteWaypointsBody(points.map { RouteWaypoint(it) }, mode, units, vehicle, alternates)
+
+/**
+ * Valhalla's route request through [waypoints] (`break` endpoints/stops and `through` shaping points)
+ * for [mode]. Alternatives are requested only for two-point road routes without intermediate waypoints.
+ */
+fun valhallaRouteWaypointsBody(
+    waypoints: List<RouteWaypoint>,
+    mode: TravelMode,
+    units: DistanceUnit = DistanceUnit.Kilometres,
+    vehicle: VehicleProfile = VehicleProfile.Default,
+    alternates: Int = 0,
 ): String {
-    require(points.size >= 2) { "A route needs at least two points" }
+    require(waypoints.size >= 2) { "A route needs at least two points" }
     return buildJsonObject {
         putJsonArray("locations") {
-            for (point in points) {
+            for (waypoint in waypoints) {
                 addJsonObject {
-                    put("lat", point.lat)
-                    put("lon", point.lon)
-                    put("type", "break")
+                    put("lat", waypoint.point.lat)
+                    put("lon", waypoint.point.lon)
+                    put("type", if (waypoint.through) "through" else "break")
                 }
             }
         }
@@ -188,7 +209,7 @@ fun valhallaRouteBody(
         put("directions_type", "instructions")
         put("language", "en-US")
         put("shape_format", "polyline6")
-        if (alternates > 0 && points.size == 2 && mode != TravelMode.Transit) {
+        if (alternates > 0 && waypoints.size == 2 && mode != TravelMode.Transit) {
             put("alternates", alternates)
         }
     }.toString()

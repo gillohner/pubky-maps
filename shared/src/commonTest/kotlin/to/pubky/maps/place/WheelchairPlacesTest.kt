@@ -530,7 +530,7 @@ class WheelchairPlacesTest {
         assertEquals(places.size, features.features.size)
         val amara = places.first { it.name == "Amara" }
         val feature = features.features[places.indexOf(amara)]
-        assertEquals("Yes", feature.properties?.get("access")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
+        assertEquals("Yes", (feature.properties["access"] as kotlinx.serialization.json.JsonPrimitive).content)
         assertEquals(amara, wheelchairPlaceOfPin(listOf(feature.properties), places))
         assertNull(wheelchairPlaceOfPin(listOf(null), places))
     }

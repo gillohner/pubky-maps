@@ -51,6 +51,7 @@ import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.RouteThroughPoint
 import to.pubky.maps.routing.TransitRunState
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.geoPointOrNull
@@ -100,7 +101,7 @@ internal fun rememberStartDirections(
         missingPositionReason(locationState.permission, locationState.status is LocationTrackingStatus.Unavailable)
     }
     return remember(directions, locationState) {
-        StartDirections { uri, to, osm, reversed, stops, mode, mayAsk ->
+        StartDirections { uri, to, osm, reversed, stops, mode, mayAsk, throughPoints ->
             val chosenMode = mode ?: directions.directions.value?.mode
             val fix = locationState.lastLocation?.position?.toGeoPointOrNull()
             val step =
@@ -113,9 +114,9 @@ internal fun rememberStartDirections(
                 )
             val startAt = { pos: GeoPoint? ->
                 if (chosenMode != null) {
-                    directions.start(uri, to, pos, reversed, whyMissing, osm, stops, mode = chosenMode)
+                    directions.start(uri, to, pos, reversed, whyMissing, osm, stops, mode = chosenMode, throughPoints = throughPoints)
                 } else {
-                    directions.start(uri, to, pos, reversed, whyMissing, osm, stops)
+                    directions.start(uri, to, pos, reversed, whyMissing, osm, stops, throughPoints = throughPoints)
                 }
             }
             if (step == null) {
@@ -215,6 +216,7 @@ fun interface StartDirections {
         stops: List<RouteStop>,
         mode: TravelMode?,
         mayAsk: Boolean,
+        throughPoints: List<RouteThroughPoint>,
     )
 }
 
@@ -224,7 +226,18 @@ internal operator fun StartDirections.invoke(
     osm: OsmId?,
     reversed: Boolean,
     stops: List<RouteStop>,
-) = invoke(uri, to, osm, reversed, stops, null, true)
+    mode: TravelMode?,
+    mayAsk: Boolean,
+) = invoke(uri, to, osm, reversed, stops, mode, mayAsk, emptyList())
+
+internal operator fun StartDirections.invoke(
+    uri: String,
+    to: GeoPoint,
+    osm: OsmId?,
+    reversed: Boolean,
+    stops: List<RouteStop>,
+    throughPoints: List<RouteThroughPoint> = emptyList(),
+) = invoke(uri, to, osm, reversed, stops, null, true, throughPoints)
 
 /** Directions on the page of [place] at [to], from [start]: to the place, none without a point. */
 internal fun directionsAction(
@@ -233,9 +246,12 @@ internal fun directionsAction(
     to: GeoPoint?,
 ): (() -> Unit)? = to?.let { point -> { start(place.uri, point, place.osm, false, emptyList()) } }
 
-/** [directions] asked again (Try again, Your location in the search for the start, back from Settings): the same place, the same way round. */
+/**
+ * [directions] asked again (Try again, back from Settings): the same place, the same way round, the
+ * same stops and `through` points.
+ */
 internal fun StartDirections.again(directions: Directions) =
-    this(directions.placeUri, directions.place, directions.placeOsm, directions.reversed, directions.stops)
+    this(directions.placeUri, directions.place, directions.placeOsm, directions.reversed, directions.stops, directions.throughPoints)
 
 /**
  * "Start here" on the page of [page]'s place, for [directions]: chosen while [chosen] is the place,

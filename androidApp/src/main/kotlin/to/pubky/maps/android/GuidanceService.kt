@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -9,6 +10,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -24,7 +26,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,13 +80,13 @@ class AndroidGuidanceRuntime(
     /** Whether an activity is visible: [AppForeground.inForeground], registered before any activity starts. */
     private val isAppForeground: StateFlow<Boolean>,
 ) : GuidanceBackground {
-    private val askedFile = File(application.noBackupFilesDir, "guidance-notifications-asked")
-
     @Volatile
     private var notificationsAsked: Boolean = false
 
     @Volatile
     private var notificationsPromptPending: Boolean = false
+
+    private val askedLoad = CompletableDeferred<Unit>()
 
     private val _locationActive = MutableStateFlow(false)
     override val locationActive: StateFlow<Boolean> = _locationActive.asStateFlow()
@@ -95,17 +99,25 @@ class AndroidGuidanceRuntime(
 
     private var permissionRequester: ((onResult: () -> Unit) -> Unit)? = null
     private var pendingStartReady: (() -> Unit)? = null
+    private var promptDispatched = false
+    private var awaitingRecreatedHost = false
     private var watching = false
     private var serviceStartedForSession = false
     private var activeSessionToken: Any? = null
     private var foregroundStartBlocked = false
 
+    private fun askedFile(): File = File(application.noBackupFilesDir, "guidance-notifications-asked")
+
     fun start() {
         if (watching) return
         watching = true
         ioScope.launch {
-            if (runCatching { askedFile.exists() }.getOrDefault(false)) {
-                notificationsAsked = true
+            try {
+                if (runCatching { askedFile().exists() }.getOrDefault(false)) {
+                    notificationsAsked = true
+                }
+            } finally {
+                askedLoad.complete(Unit)
             }
         }
         mainScope.launch {
@@ -138,9 +150,30 @@ class AndroidGuidanceRuntime(
     }
 
     internal fun bindPermissionRequester(requester: ((onResult: () -> Unit) -> Unit)?) {
+        if (requester == null) {
+            unbindPermissionRequester(preservePending = false)
+            return
+        }
         permissionRequester = requester
-        if (requester == null && notificationsPromptPending) {
+        awaitingRecreatedHost = false
+        if (notificationsPromptPending && !promptDispatched && (!watching || askedLoad.isCompleted)) {
+            val pending = pendingStartReady ?: return
+            if (shouldProceedWithoutPrompt()) {
+                notificationsPromptPending = false
+                pendingStartReady = null
+                runStartReady(pending)
+            } else {
+                launchPermissionPrompt(requester)
+            }
+        }
+    }
+
+    internal fun unbindPermissionRequester(preservePending: Boolean = false) {
+        permissionRequester = null
+        awaitingRecreatedHost = preservePending && notificationsPromptPending
+        if (!preservePending && notificationsPromptPending) {
             notificationsPromptPending = false
+            promptDispatched = false
             pendingStartReady = null
         }
     }
@@ -191,6 +224,8 @@ class AndroidGuidanceRuntime(
 
     internal fun completePermissionRequest() {
         notificationsPromptPending = false
+        promptDispatched = false
+        awaitingRecreatedHost = false
         val onReady = pendingStartReady ?: return
         pendingStartReady = null
         runStartReady(onReady)
@@ -198,24 +233,55 @@ class AndroidGuidanceRuntime(
 
     override fun prepareStart(onReady: () -> Unit) {
         if (notificationsPromptPending) return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            notificationsAsked ||
-            ContextCompat.checkSelfPermission(application, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
+        if (shouldProceedWithoutPrompt()) {
             runStartReady(onReady)
             return
         }
-        notificationsAsked = true
-        ioScope.launch { runCatching { askedFile.writeText("1") } }
+        if (watching && !askedLoad.isCompleted) {
+            notificationsPromptPending = true
+            pendingStartReady = onReady
+            promptDispatched = false
+            mainScope.launch {
+                askedLoad.await()
+                if (!notificationsPromptPending || pendingStartReady !== onReady || promptDispatched) return@launch
+                if (shouldProceedWithoutPrompt()) {
+                    notificationsPromptPending = false
+                    pendingStartReady = null
+                    runStartReady(onReady)
+                    return@launch
+                }
+                val requester = permissionRequester
+                if (requester != null) {
+                    launchPermissionPrompt(requester)
+                } else if (!awaitingRecreatedHost) {
+                    notificationsPromptPending = false
+                    pendingStartReady = null
+                    runStartReady(onReady)
+                }
+            }
+            return
+        }
         val requester = permissionRequester
         if (requester != null) {
             notificationsPromptPending = true
             pendingStartReady = onReady
-            requester(::completePermissionRequest)
+            launchPermissionPrompt(requester)
         } else {
             runStartReady(onReady)
         }
+    }
+
+    private fun shouldProceedWithoutPrompt(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            notificationsAsked ||
+            ContextCompat.checkSelfPermission(application, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun launchPermissionPrompt(requester: (onResult: () -> Unit) -> Unit) {
+        promptDispatched = true
+        notificationsAsked = true
+        ioScope.launch { runCatching { askedFile().writeText("1") } }
+        requester(::completePermissionRequest)
     }
 
     private fun runStartReady(onReady: () -> Unit) {
@@ -236,6 +302,7 @@ class AndroidGuidanceRuntime(
  */
 @Composable
 internal fun BindGuidanceNotificationPermission(runtime: AndroidGuidanceRuntime) {
+    val activity = LocalContext.current.findActivity()
     val launcher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
             runtime.completePermissionRequest()
@@ -248,9 +315,16 @@ internal fun BindGuidanceNotificationPermission(runtime: AndroidGuidanceRuntime)
                 complete()
             }
         }
-        onDispose { runtime.bindPermissionRequester(null) }
+        onDispose { runtime.unbindPermissionRequester(preservePending = activity?.isChangingConfigurations == true) }
     }
 }
+
+private tailrec fun Context.findActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
 
 /**
  * Keeps location updates, voice prompts, and an ongoing navigation notification active from Start

@@ -26,7 +26,10 @@ a chosen start to any place.
   later, matching the trip header across midnight with `"Sun 00:15"`), real-time delay in red,
   duration and number of changes, coloured line badges, walking time to the stop, boarding platform
   (`Stop C` for bus/tram/ferry, `Pl. 11` for trains) and a small people icon when 1st or 2nd class
-  occupancy is medium or high (read aloud in full by TalkBack). Fields that a feed does not provide
+  occupancy is medium or high (read aloud in full by TalkBack); inline icons across the trip list
+  and trip page (mode badges, walk badges, leg chevrons, occupancy, tight-change warning, timeline
+  walk/transfer icons and stop-list chevron) scale with the font size. Fields that a feed does not
+  provide
   (such as platforms outside Switzerland/Germany or occupancy outside Switzerland) are left out.
 - The selected trip is drawn on the map with dashed walking legs, transit legs in each line's own
   colour (lightened in dark mode for contrast) over a light or dark casing, small circles for

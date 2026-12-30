@@ -283,7 +283,7 @@ class OsmAccountControllerTest {
             // Also verify onTokenRejected ignores a different token and clears a matching one.
             secrets.values[SecretStore.OSM_SESSION] =
                 encodeOsmCredentials(
-                    OsmCredentials(devServer.url, devServer.name, devServer.oauthClientId!!, "tok-new", OsmUser(7L, "TestMapper")),
+                    OsmCredentials(devServer.url, devServer.name, devServer.oauthClientId, "tok-new", OsmUser(7L, "TestMapper")),
                 )
             val second = OsmAccountController(auth, secrets, backgroundScope, StandardTestDispatcher(testScheduler)).apply { start() }
             runCurrent()

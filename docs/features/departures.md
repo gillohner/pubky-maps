@@ -54,9 +54,10 @@ with its next departures, as Google Maps lists them on a stop's page.
 ## What the section shows
 
 - Up to six departures. Each has its line badge with a small vehicle icon (tram, bus, subway,
-  train or ferry from the departure's mode; capped in width so long line labels never crowd the
-  destination; internal numeric feed route IDs of 5 or more digits show the mode name such as
-  `"Train"` instead), where it goes, its timetable time (prefixed with the short weekday such as
+  train or ferry from the departure's mode, scaling with the font size; badge width is measured from
+  the scaled icon and text and capped so long line labels never crowd the destination; internal
+  numeric feed route IDs of 5 or more digits show the mode name such as `"Train"` instead), where it
+  goes, its timetable time (prefixed with the short weekday such as
   `"Sat 08:18"` when on another calendar day in the stop's time zone) with delay in red
   (`"12:03 +3"`), `"Live"` in green when live real-time data is present (`realTime` on MOTIS or
   non-null `delay` on Opendata.ch), its platform (`Pl. 32` for trains and subways, `Stop C` for

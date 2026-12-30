@@ -88,7 +88,7 @@ class StartSearchPickTest {
             assertEquals(SearchMode.Idle, start.state.value.mode)
             assertEquals(RouteStart(station.uri, station.point!!, "Zürich HB", station.osm), directions.directions.value?.from)
             advanceUntilIdle()
-            assertEquals(listOf(station.point!! to kunsthaus), routing.asked)
+            assertEquals(listOf(station.point to kunsthaus), routing.asked)
             // The start is a recent search again, first.
             assertEquals(
                 station,

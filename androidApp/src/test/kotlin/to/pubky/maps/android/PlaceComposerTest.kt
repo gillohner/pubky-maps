@@ -31,6 +31,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -76,6 +77,7 @@ import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.Space
 import to.pubky.maps.write.ALT_MAX
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.POST_COUNT_FROM
@@ -126,6 +128,7 @@ class PlaceComposerTest {
     private var grantState by mutableStateOf(TypedPostsGrant.Allowed)
     private var maxPhotosState by mutableStateOf<Int?>(null)
     private var publicExplainedState by mutableStateOf(true)
+    private var fontScaleState by mutableStateOf<Float?>(null)
     private var postQueued by mutableStateOf(true)
     private var hasCameraState by mutableStateOf(true)
     private var stop by mutableStateOf(SheetStop.Full)
@@ -209,6 +212,7 @@ class PlaceComposerTest {
         grantState = grant
         maxPhotosState = maxPhotos
         publicExplainedState = publicExplained
+        fontScaleState = fontScale
         postQueued = true
         hasCameraState = hasCamera
         stop = SheetStop.Full
@@ -218,7 +222,7 @@ class PlaceComposerTest {
         signInAgainCalls = 0
         compose.setContent {
             val density = LocalDensity.current
-            val scaledDensity = fontScale?.let { Density(density.density, fontScale = it) } ?: density
+            val scaledDensity = fontScaleState?.let { Density(density.density, fontScale = it) } ?: density
             val host = remember { SnackbarHostState() }
             if (snackbarText != null) {
                 LaunchedEffect(snackbarText) { host.showSnackbar(snackbarText) }
@@ -871,5 +875,51 @@ class PlaceComposerTest {
         compose.onNodeWithText("Public").assertDoesNotExist()
         compose.onNodeWithText("Anyone can read it and see that it is yours.").assertDoesNotExist()
         compose.onNodeWithContentDescription("Posts are public").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_PHONE-notnight-mdpi")
+    fun publicIconAndAltCheckScaleWithFontSizeWithoutClippingAtLargeFont() {
+        val photoWithAlt =
+            PlaceComposerDraft(text = "Nice").withPhotos(listOf(samplePhoto)).let {
+                it.withAlt(it.photos.single().id, "Counter")
+            }
+        showComposer(initialDraft = photoWithAlt, fontScale = 1f)
+        val normalPublic = compose.onNodeWithContentDescription("Posts are public").getUnclippedBoundsInRoot()
+        assertEquals(18f, (normalPublic.right - normalPublic.left).value, 0.5f)
+        assertEquals(18f, (normalPublic.bottom - normalPublic.top).value, 0.5f)
+        val normalAltText = compose.onNodeWithText("Alt", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val normalAltBox = compose.onNodeWithText("Alt", useUnmergedTree = true).onParent().getUnclippedBoundsInRoot()
+        val normalAltCheckWidth = normalAltBox.right - normalAltText.right - Space.sm - Space.xs
+        assertEquals(12f, normalAltCheckWidth.value, 0.8f)
+
+        compose.runOnUiThread { fontScaleState = 2f }
+        compose.waitForIdle()
+        val largePublic = compose.onNodeWithContentDescription("Posts are public").getUnclippedBoundsInRoot()
+        assertEquals(30f, (largePublic.right - largePublic.left).value, 1f)
+        assertEquals(30f, (largePublic.bottom - largePublic.top).value, 1f)
+        val largePost = compose.onNode(postButton).getBoundsInRoot()
+        assertTrue("expected public icon left of Post ($largePublic vs $largePost)", largePublic.right <= largePost.left + 0.5.dp)
+
+        val largeAltText = compose.onNodeWithText("Alt", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val largeAltBox = compose.onNodeWithText("Alt", useUnmergedTree = true).onParent().getUnclippedBoundsInRoot()
+        val largeAltCheckWidth = largeAltBox.right - largeAltText.right - Space.sm - Space.xs
+        assertTrue("expected Alt check icon to scale at 200% font, was $largeAltCheckWidth", largeAltCheckWidth >= 18.dp)
+        val thumbBounds = compose.onNodeWithContentDescription("Remove photo 1").getBoundsInRoot()
+        assertTrue(
+            "expected Alt pill ($largeAltBox) to stay within thumbnail ($thumbBounds)",
+            largeAltBox.right <= thumbBounds.right + 0.5.dp,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "$COMPOSER_SMALL_PHONE-notnight-mdpi")
+    fun publicIconAndPostButtonStayClearOfTitleOnNarrowPhoneAt200PercentFont() {
+        showComposer(fontScale = 2f)
+        val title = compose.onNodeWithText("Conditorei Schober").getBoundsInRoot()
+        val publicIcon = compose.onNodeWithContentDescription("Posts are public").getBoundsInRoot()
+        val post = compose.onNode(postButton).getBoundsInRoot()
+        assertTrue("expected title ($title) left of public icon ($publicIcon)", title.right <= publicIcon.left + 0.5.dp)
+        assertTrue("expected public icon ($publicIcon) left of Post ($post)", publicIcon.right <= post.left + 0.5.dp)
     }
 }

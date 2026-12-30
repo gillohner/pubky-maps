@@ -40,6 +40,7 @@ import to.pubky.maps.status.ServicePart
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -823,8 +824,8 @@ class TransitOverpassTest {
                 ]}"""
             val recovered =
                 layer.loadRouteStops(1972920L, shibuyaWest.box, listOf("https://overpass.example"), online = true, forceRetry = true)
-            assertTrue(recovered is TransitRouteStopsResult.Loaded)
-            assertEquals(listOf("渋谷"), (recovered as TransitRouteStopsResult.Loaded).stops.stops.map { it.name })
+            val loaded = assertIs<TransitRouteStopsResult.Loaded>(recovered)
+            assertEquals(listOf("渋谷"), loaded.stops.stops.map { it.name })
             assertEquals(3, requests)
         }
 

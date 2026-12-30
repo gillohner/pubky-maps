@@ -1355,7 +1355,7 @@ class TransitControllerTest {
                     override suspend fun plan(
                         from: GeoPoint,
                         to: GeoPoint,
-                        timeChoice: TransitTimeChoice,
+                        time: TransitTimeChoice,
                         pageCursor: String?,
                     ) = TransitPlanAnswer.Found(TransitPlan(listOf(t0), server = "https://api.transitous.org"))
                 }
