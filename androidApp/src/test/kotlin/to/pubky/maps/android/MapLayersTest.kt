@@ -1,13 +1,16 @@
 package to.pubky.maps.android
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -38,6 +41,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -77,10 +83,10 @@ import to.pubky.maps.ui.SHEET_HANDLE
 import kotlin.time.Instant
 
 /**
- * The map's layers, as Google Maps' Layers sheet: a panel at the bottom over a shaded map (a tap on
- * the shade, Back or TalkBack's Close on its handle closes it) with **Map type** (three little maps,
- * one picked) and **On the map** / **Highlight places** (one toggle per layer); Back, a tap on the
- * shaded map or the handle's Close closes it. Without a connection or in Offline mode what needs one
+ * The map's layers: a panel over the bottom half of the map with no shade, so the map above shows
+ * what a switch does and moves under a finger, with **Map type** (three little maps, one picked) and
+ * **On the map** / **Highlight places** (one toggle per layer); a drag up shows the rest, and Back, a
+ * drag down or the handle's Close closes it. Without a connection or in Offline mode what needs one
  * is greyed out with one line why; a layer whose servers do not answer is named with Try again.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -107,10 +113,14 @@ class MapLayersTest {
     private var openedMushroomPickingBans = 0
     private var foragingNow by mutableStateOf<Instant?>(null)
 
+    /** How far a finger moved the map, in px. */
+    private var mapDragged = 0f
+
     private fun show(layers: Boolean = true) {
         compose.setContent {
             PubkyMapsTheme {
                 PlaceholderMap(
+                    mapModifier = Modifier.pointerInput(Unit) { detectDragGestures { _, drag -> mapDragged += drag.getDistance() } },
                     snackbarHostState = snackbars,
                     foragingCell = foragingCell,
                     foragingRegion = foragingRegion,
@@ -174,6 +184,7 @@ class MapLayersTest {
         show()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         openLayers()
+        expandPanel()
         compose.onNodeWithText("Map type").assertIsDisplayed()
         compose.onNodeWithText("On the map").assertIsDisplayed()
         compose.onNodeWithText("Highlight places").assertIsDisplayed()
@@ -182,7 +193,8 @@ class MapLayersTest {
         compose.onNodeWithText("Foraging").assertDoesNotExist()
         val visibleDetails = MapDetail.entries.filter { it != MapDetail.Foraging }
         assertEquals(
-            listOf("Default", "Terrain", "Satellite") + visibleDetails.map { it.title },
+            // The handle steps the panel between half the screen and its top.
+            listOf(SHEET_HANDLE, "Default", "Terrain", "Satellite") + visibleDetails.map { it.title },
             tapTargets(),
         )
         for (name in listOf("Default", "Terrain", "Satellite")) mapType(name).assertTouchTargetAtLeast48Dp()
@@ -197,7 +209,7 @@ class MapLayersTest {
 
         foragingInSeason = true
         compose.waitForIdle()
-        detail("Foraging").assertIsDisplayed().assertIsOff()
+        detail("Foraging").performScrollTo().assertIsDisplayed().assertIsOff()
 
         foragingInSeason = false
         compose.waitForIdle()
@@ -206,7 +218,7 @@ class MapLayersTest {
         closeByTheHandle()
         details = details + MapDetail.Foraging
         openLayers()
-        detail("Foraging").assertIsDisplayed().assertIsOn()
+        detail("Foraging").performScrollTo().assertIsDisplayed().assertIsOn()
 
         // Turning Foraging off while out of season keeps its tile in the open panel until closed so
         // an accidental tap can be undone (and UI tests can verify the off state), then hides on reopen.
@@ -264,6 +276,7 @@ class MapLayersTest {
     fun talkBackReadsMapTypesAsRadioButtonsDetailsAsSwitchesAndThePanelByItsTitle() {
         show()
         openLayers()
+        expandPanel()
         mapType("Terrain").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
         detail("Hiking").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers")).assertIsDisplayed()
@@ -272,7 +285,7 @@ class MapLayersTest {
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading) and hasText("Highlight places")).assertIsDisplayed()
         // Its handle closes it, for TalkBack too.
         assertTrue(handleActions().contains("Close"))
-        // As under a modal sheet, the map's controls behind the shade are out of TalkBack's reach.
+        // TalkBack has the panel to itself: the map's controls behind it are out of its reach.
         for (control in listOf("You", "Map layers", "Show my location")) {
             compose.onNodeWithContentDescription(control).assertDoesNotExist()
         }
@@ -344,7 +357,7 @@ class MapLayersTest {
         compose.onNodeWithText("The Bitcoin layer needs a connection once to get its places.").assertDoesNotExist()
         bitcoinNeedsList = true
         compose.waitForIdle()
-        compose.onNodeWithText("The Bitcoin layer needs a connection once to get its places.").assertIsDisplayed()
+        compose.onNodeWithText("The Bitcoin layer needs a connection once to get its places.").performScrollTo().assertIsDisplayed()
         // The toggle stays usable: once the list is in, the layer draws it without a connection.
         detail("Bitcoin").assertIsEnabled().assertIsOn()
         captureScreenRoboImage("screenshots/map-layers-bitcoin-needs-list-phone-light.png")
@@ -353,7 +366,7 @@ class MapLayersTest {
     }
 
     @Test
-    fun theHandleBackAndATapOnTheShadedMapCloseThePanel() {
+    fun theHandleBackAndADragDownCloseThePanel() {
         show()
         openLayers()
         closeByTheHandle()
@@ -363,10 +376,50 @@ class MapLayersTest {
         compose.waitForIdle()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         openLayers()
-        compose.onRoot().performTouchInput { click(Offset(centerX, height * 0.15f)) }
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipeDown(startY = centerY, endY = centerY + 900f) }
         compose.waitForIdle()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
         assertEquals(emptyList<String>(), changes)
+    }
+
+    private fun panel() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Map layers"))
+
+    @Test
+    fun thePanelLeavesHalfTheMapInSightWithoutAShadeAndTheMapMovesWhileItIsOpen() {
+        show()
+        openLayers()
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        val top = panel().getUnclippedBoundsInRoot().top.value
+        assertTrue("the panel's top at $top of ${screen.bottom}", top >= screen.bottom.value * 0.5f - 1f)
+        // A drag on the map above the panel moves the map, and the panel stays open: no shade takes it.
+        compose.onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f, durationMillis = 300) }
+        compose.waitForIdle()
+        assertTrue("the map moved $mapDragged px", mapDragged > 100f)
+        panel().assertIsDisplayed()
+        // A switch shows on the map above at once: the panel stays where it was.
+        detail("Street view").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("street_photos true"), changes)
+        assertEquals(top, panel().getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    @Test
+    fun aDragUpOnTheHandleShowsTheRestOfTheLayersAndTalkBackCollapsesItAgain() {
+        show()
+        openLayers()
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE)
+        handle.assert(stateIs("Collapsed"))
+        val lowTop = panel().getUnclippedBoundsInRoot().top.value
+        handle.performTouchInput { swipeUp(startY = centerY, endY = centerY - 900f) }
+        compose.waitForIdle()
+        val highTop = panel().getUnclippedBoundsInRoot().top.value
+        assertTrue("the panel rose from $lowTop to $highTop", highTop < lowTop - 100f)
+        handle.assert(stateIs("Open"))
+        detail(MapDetail.entries.last { it != MapDetail.Foraging }.title).assertIsDisplayed()
+        val collapse = handle.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Collapse" }
+        compose.runOnIdle { collapse.action() }
+        compose.waitForIdle()
+        assertEquals(lowTop, panel().getUnclippedBoundsInRoot().top.value, 1f)
     }
 
     @Test
@@ -376,9 +429,13 @@ class MapLayersTest {
         unreachable = listOf("the terrain map", "street-level photos", "the hiking layer")
         show()
         openLayers()
-        compose.onNodeWithText("Can't reach the terrain map, street-level photos and the hiking layer").assertIsDisplayed()
+        compose
+            .onNodeWithText(
+                "Can't reach the terrain map, street-level photos and the hiking layer",
+            ).performScrollTo()
+            .assertIsDisplayed()
         captureScreenRoboImage("screenshots/map-layers-unreachable-phone-light.png")
-        compose.onNodeWithText("Try again").performClick()
+        compose.onNodeWithText("Try again").performScrollTo().performClick()
         assertEquals(1, retries)
         unreachable = emptyList()
         compose.waitForIdle()
@@ -416,6 +473,22 @@ class MapLayersTest {
         searchState = SearchState()
         compose.waitForIdle()
         compose.onNodeWithText("Map layers").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun onAWideScreenTheSearchOpeningInTheSidePanelClosesThePanelAndLayersStillOpenBesideIt() {
+        show()
+        openLayers()
+        // As a tap on the search bar above the unshaded panel: the search opens in the side panel.
+        searchState = SearchState(mode = SearchMode.Editing, query = "Ca")
+        compose.waitForIdle()
+        compose.onNodeWithText("Map layers").assertDoesNotExist()
+        // Opened beside a panel that is already there, it stays.
+        searchState = SearchState(mode = SearchMode.Results, query = "Cafe", resultsQuery = "Cafe")
+        compose.waitForIdle()
+        openLayers()
+        panel().assertIsDisplayed()
     }
 
     @Test
@@ -519,6 +592,23 @@ class MapLayersTest {
     }
 
     @Test
+    @Config(qualifiers = "w915dp-h412dp-notnight-mdpi")
+    fun inLandscapeThePanelKeepsHalfTheMapAndADragUpShowsTheRest() {
+        someChosen()
+        show()
+        openLayers()
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        val lowTop = panel().getUnclippedBoundsInRoot().top.value
+        assertTrue("the panel's top at $lowTop of ${screen.bottom}", lowTop >= screen.bottom.value * 0.5f - 1f)
+        mapType("Terrain").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/map-layers-landscape-phone-light.png")
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { swipeUp(startY = centerY, endY = centerY - 600f) }
+        compose.waitForIdle()
+        assertTrue(panel().getUnclippedBoundsInRoot().top.value < lowTop - 100f)
+        detail("Motorhomes").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun theLargestFontKeepsEveryNameWhole() {
         RuntimeEnvironment.setFontScale(2f)
         someChosen()
@@ -545,7 +635,8 @@ class MapLayersTest {
                 assertTrue("\"$text\" line $line is ${width}px in ${layout.size.width}px", width <= layout.size.width + 1f)
             }
         }
-        // The panel scrolls to its end: the last details and the line of layers it cannot reach.
+        // Raised, the panel scrolls to its end: the last details and the line of layers it cannot reach.
+        expandPanel()
         compose.onNodeWithText("Try again").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Can't reach the hiking layer").assertIsDisplayed()
         detail("Hiking").assertIsDisplayed()
@@ -560,7 +651,7 @@ class MapLayersTest {
         details = details + MapDetail.Foraging
         show()
         openLayers()
-        compose.onNodeWithText(FORAGING_LAYER_NOTE).assertIsDisplayed()
+        compose.onNodeWithText(FORAGING_LAYER_NOTE).performScrollTo().assertIsDisplayed()
         closeByTheHandle()
 
         foragingCell = sampleForagingForecast()
@@ -731,6 +822,13 @@ class MapLayersTest {
             .config[SemanticsActions.CustomActions]
             .map { it.label }
 
+    /** Raises the panel to its top, as TalkBack's Expand on its handle (a drag up does the same). */
+    private fun expandPanel() {
+        val handle = compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode()
+        compose.runOnIdle { handle.config[SemanticsActions.CustomActions].single { it.label == "Expand" }.action() }
+        compose.waitForIdle()
+    }
+
     /** TalkBack's Close on the panel's handle; the panel slides out and leaves. */
     private fun closeByTheHandle() {
         val handle = compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode()
@@ -804,11 +902,12 @@ class MapLayersWithoutAnimationsTest {
         val root = compose.onRoot().getUnclippedBoundsInRoot()
         assertEquals(root.bottom.value, panel.getUnclippedBoundsInRoot().bottom.value, 1f)
         compose.onNode(isSelectable() and hasText("Terrain")).performClick()
-        compose.onNode(isToggleable() and hasText("Hiking")).performClick()
+        // In view at the panel's half-screen stop: a scroll would wait for a clock that is stopped here.
+        compose.onNode(isToggleable() and hasText("Street view")).performClick()
         compose.runOnUiThread { Snapshot.sendApplyNotifications() }
         twoFrames()
         compose.onNode(isSelectable() and hasText("Terrain")).assertIsSelected()
-        compose.onNode(isToggleable() and hasText("Hiking")).assertIsOn()
+        compose.onNode(isToggleable() and hasText("Street view")).assertIsOn()
         compose.onNodeWithContentDescription(SHEET_HANDLE).fetchSemanticsNode().let { handle ->
             compose.runOnUiThread { handle.config[SemanticsActions.CustomActions].single { it.label == "Close" }.action() }
         }

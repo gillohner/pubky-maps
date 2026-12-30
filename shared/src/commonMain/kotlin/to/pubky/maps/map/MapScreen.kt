@@ -589,6 +589,21 @@ fun MapScreen(
                             Modifier.graphicsLayer { alpha = underSearchAlpha }
                         }
                     val searchPanel = search != null && wide && (mode == SearchMode.Editing || mode == SearchMode.Results)
+                    // On a wide screen a place or the search newly opening in the side panel (a pin or the
+                    // search bar tapped beside the unshaded Layers panel) closes Layers too, as a phone's sheet does.
+                    val widePanel =
+                        when {
+                            !wide -> MapPart.None
+                            page != null -> MapPart.Page
+                            searchPanel -> MapPart.Results
+                            else -> MapPart.None
+                        }
+                    LaunchedEffect(widePanel) {
+                        if (widePanel != MapPart.None) {
+                            layersOpen = false
+                            offlineOpen = false
+                        }
+                    }
                     // What each part showed while it was the one on screen: it fades out with that, not with
                     // the state search or the place went on to (a closed search is an empty one).
                     val kept = remember { KeptParts() }
@@ -599,8 +614,9 @@ fun MapScreen(
                     }
                     if (page != null) kept.page = page
                     kept.sheets.see(phoneSheet)
-                    // Under an open Layers, offline or composer sheet nothing behind its shade (including any phone
-                    // sheet) is in TalkBack's reach.
+                    // Under an open Layers, offline or composer sheet nothing behind it (including any phone sheet)
+                    // is in TalkBack's reach. Layers has no shade, so a finger still moves the map; TalkBack has
+                    // the panel to itself until Back or the handle's Close.
                     Box(
                         Modifier.fillMaxSize().then(
                             if (layersShown || offlineShown ||
@@ -684,7 +700,13 @@ fun MapScreen(
                                                                     if (regions !=
                                                                         null
                                                                     ) {
-                                                                        ({ offlineOpen = true })
+                                                                        (
+                                                                            {
+                                                                                // One sheet at the bottom: Layers has no shade to keep this icon from a finger.
+                                                                                layersOpen = false
+                                                                                offlineOpen = true
+                                                                            }
+                                                                        )
                                                                     } else {
                                                                         controls.onOfflineIcon
                                                                     },
@@ -971,8 +993,8 @@ fun MapScreen(
                             snackbars = { if (snackbarOwner == SnackbarOwner.StartSearch) PanelSnackbars(snackbarHostState) },
                         )
                     }
-                    // Over everything else, as a modal sheet; opened from the Layers button (on the map, over a
-                    // peeking or half sheet, or beside a wide screen's panel).
+                    // Over everything else: the offline sheet over a shade, Layers without one (both opened over
+                    // the map, a peeking or half sheet, or beside a wide screen's panel).
                     if (regions != null) {
                         if (offlineShown) SystemBack { offlineOpen = false }
                         OfflinePanel(

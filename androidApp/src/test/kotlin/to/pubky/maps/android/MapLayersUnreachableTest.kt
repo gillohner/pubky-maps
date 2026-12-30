@@ -79,7 +79,12 @@ class MapLayersUnreachableTest {
     @Test
     fun singleShortLayerKeepsTryAgainBesideTheTextAtNormalFont() {
         showLayers(unreachable = listOf("the hiking layer"), fontScale = 1f)
-        val note = compose.onNodeWithText("Can't reach the hiking layer").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val note =
+            compose
+                .onNodeWithText("Can't reach the hiking layer")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
         val retry = compose.onNodeWithText("Try again").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("Try again ($retry) should sit beside the note ($note)", retry.left >= note.right)
     }

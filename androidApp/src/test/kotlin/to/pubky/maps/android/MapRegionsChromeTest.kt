@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -16,6 +17,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -110,6 +112,23 @@ class MapRegionsChromeTest {
         compose.onNodeWithContentDescription("No connection").performClick()
         compose.onNodeWithText("No connection: showing your regions").assertIsDisplayed()
         assertEquals("the sheet, not the snackbar of a map without regions", 0, offlineTaps)
+    }
+
+    @Test
+    fun theOfflineIconTappedAboveTheUnshadedLayersPanelClosesItSoOneSheetIsOpen() {
+        show(download)
+        val icon = compose.onNodeWithContentDescription("No connection").getUnclippedBoundsInRoot()
+        compose.onNodeWithContentDescription("Map layers").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Map type").assertIsDisplayed()
+        // Out of TalkBack's reach while Layers is open, but a finger still reaches the icon: no shade covers it.
+        val density = compose.density.density
+        compose.onRoot().performTouchInput {
+            click(Offset((icon.left.value + icon.right.value) / 2 * density, (icon.top.value + icon.bottom.value) / 2 * density))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("No connection: showing your regions").assertIsDisplayed()
+        compose.onNodeWithText("Map type").assertDoesNotExist()
     }
 
     @Test

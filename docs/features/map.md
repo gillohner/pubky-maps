@@ -239,7 +239,7 @@ A control riding on a rising sheet takes no tap from under half its opacity and 
 
 ### Motion
 
-The search bar slides with `Motion.spatial()`, and a changed icon (My location starting to follow) cross-fades and grows from 80 %. The Layers and Map data panels are sheets of one height (`ui/MapSheet.kt`): they rise from the bottom edge with the sheet spring while their 32 % shade fades in with them, at most 640 dp wide and centred. A drag down, a tap on the shade, Back or TalkBack's Close on their handle slides them out; they have no Close button.
+The search bar slides with `Motion.spatial()`, and a changed icon (My location starting to follow) cross-fades and grows from 80 %. The Layers and Map data panels are sheets at the bottom (`ui/MapSheet.kt`): they rise from the bottom edge with the sheet spring, at most 640 dp wide and centred. Map data is one height, and its 32 % shade fades in with it. Layers has no shade and stops at half the screen (lower when its content is shorter); a drag up, a tap on its handle or TalkBack's Expand raises it to its content's height. A drag down, Back or TalkBack's Close on their handle slides them out (a tap on Map data's shade too); they have no Close button.
 
 Every move the app makes with the camera has its animation (`map/CameraMoves.kt`):
 
@@ -263,8 +263,10 @@ end state on their first frame.
 The **Layers** button sits above My location on the map, riding on a peeking or half sheet on a
 phone and beside a wide screen's panel; it leaves only under a full-height sheet, a full-screen
 page, guidance or the area picker. It opens **Map layers**, a
-sheet of one height at the bottom (a panel at most 640 wide on a wide screen), as Google Maps' Layers
-sheet:
+sheet over the bottom half of the map with no shade (a panel at most 640 wide on a wide screen): the
+map above shows at once what a switch does and moves under your finger while the panel is open. Drag
+it up or scroll for the rest. A place, the search or the offline sheet opening (a pin or the search
+bar tapped above it) closes it:
 
 1. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
    **Terrain** shades the hills over the base map's fills, buildings, roads and bridges, under

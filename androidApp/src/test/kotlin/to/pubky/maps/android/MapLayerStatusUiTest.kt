@@ -323,6 +323,7 @@ class MapLayerStatusUiTest {
         compose.waitForIdle()
         compose
             .onNode(isToggleable() and hasText("Wheelchair access"))
+            .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, zoom in to see wheelchair access"))
         captureScreenRoboImage("screenshots/map-layers-status-tablet-light.png")
@@ -343,6 +344,7 @@ class MapLayerStatusUiTest {
         compose.waitForIdle()
         compose
             .onNode(isToggleable() and hasText("Wheelchair access"))
+            .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On, zoom in to see wheelchair access"))
         captureScreenRoboImage("screenshots/map-layers-status-tablet-dark.png")
