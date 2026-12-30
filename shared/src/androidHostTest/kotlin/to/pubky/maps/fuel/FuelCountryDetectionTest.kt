@@ -961,5 +961,18 @@ class FuelCountryDetectionTest {
                 )
             val olisFound = repo.lookupForPlace(olisPlace)
             assertEquals("ol_001", olisFound?.station?.id)
+
+            // An ÓB station next to an Olís station must never take Olís's dearer price via operator=Olís.
+            val obNearOlisPlace =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/6005",
+                    name = "ÓB",
+                    point = GeoPoint(64.13720, -21.80770),
+                    osm = OsmId(OsmType.Node, 6005),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "ÓB", "operator" to "Olís"),
+                )
+            assertNull(repo.lookupForPlace(obNearOlisPlace))
         }
 }

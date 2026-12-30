@@ -1914,6 +1914,9 @@ def fetch_be(fetched_at: int) -> dict[str, object]:
     return parse_be_payload(json.loads(decode_text(raw)), fetched_at)
 
 
+MAX_IS_ATOM_CLOCK_SKEW_SECONDS = 900
+
+
 def _parse_atom_updated(atom_raw: bytes, fetched_at: int) -> int | None:
     m = re.search(rb"<updated>\s*([^<\s]+)\s*</updated>", atom_raw)
     if not m:
@@ -1923,7 +1926,11 @@ def _parse_atom_updated(atom_raw: bytes, fetched_at: int) -> int | None:
     except UnicodeDecodeError:
         return None
     at = parse_iso_dt(text)
-    if at is None or at <= 0 or at > fetched_at:
+    if at is None or at <= 0:
+        return None
+    if at > fetched_at:
+        if at - fetched_at <= MAX_IS_ATOM_CLOCK_SKEW_SECONDS:
+            return fetched_at
         return None
     return at
 
@@ -1938,11 +1945,11 @@ def parse_is_payload(
     rows = payload.get("stations")
     if not isinstance(rows, list):
         raise ValueError("Iceland response missing stations list")
-    at = (
-        source_updated_at
-        if (source_updated_at is not None and 0 < source_updated_at <= fetched_at)
-        else fetched_at
-    )
+    if source_updated_at is None or source_updated_at <= 0:
+        raise ValueError("Iceland response missing valid sourceUpdatedAt")
+    if source_updated_at > fetched_at + MAX_IS_ATOM_CLOCK_SKEW_SECONDS:
+        raise ValueError(f"Iceland sourceUpdatedAt {source_updated_at} ahead of fetchedAt {fetched_at}")
+    at = min(source_updated_at, fetched_at)
     stations: list[dict[str, object]] = []
     for row in rows:
         if not isinstance(row, dict):
@@ -1988,17 +1995,12 @@ def parse_is_payload(
 
 def fetch_is(fetched_at: int) -> dict[str, object]:
     url = "https://raw.githubusercontent.com/gasvaktin/gasvaktin/master/vaktin/gas.min.json"
+    atom_url = "https://github.com/gasvaktin/gasvaktin/commits/master/vaktin/gas.min.json.atom"
     _, raw = http_get(url)
-    source_updated_at: int | None = None
-    try:
-        _, atom_raw = http_get(
-            "https://github.com/gasvaktin/gasvaktin/commits/master/vaktin/gas.min.json.atom",
-            timeout=15,
-            retries=1,
-        )
-        source_updated_at = _parse_atom_updated(atom_raw, fetched_at)
-    except (urllib.error.URLError, TimeoutError, OSError, EOFError, ValueError, _PayloadTooLargeError):
-        source_updated_at = None
+    _, atom_raw = http_get(atom_url)
+    source_updated_at = _parse_atom_updated(atom_raw, fetched_at)
+    if source_updated_at is None:
+        raise ValueError("Iceland Atom feed missing valid <updated> timestamp")
     return parse_is_payload(json.loads(decode_text(raw)), fetched_at, source_updated_at=source_updated_at)
 
 

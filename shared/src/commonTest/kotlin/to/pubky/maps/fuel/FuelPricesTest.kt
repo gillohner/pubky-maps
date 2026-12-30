@@ -1980,6 +1980,156 @@ class FuelPricesTest {
                 targetKey = "https://www.openstreetmap.org/way/50",
             ),
         )
+
+        // 8. "ob" in Austrian and Slovenian station names never matches ÓB or creates a brand conflict,
+        // and only an exact brand or operator resolves to ÓB.
+        assertTrue(knownFuelBrandsFromName("St. Georgen ob Judenburg").isEmpty())
+        assertTrue(knownFuelBrandsFromName("Bencinski servis ob Dravi").isEmpty())
+        assertTrue(knownFuelBrandsFromName("ÓB").isEmpty())
+        assertEquals(setOf("petrol"), knownFuelBrandsFromName("Petrol ob Savi"))
+        assertEquals("st georgen ob judenburg", normalizeFuelBrand("St. Georgen ob Judenburg"))
+        assertEquals("ob", normalizeFuelBrand("ÓB"))
+        assertEquals("ob", normalizeFuelBrand("ÓB ehf."))
+
+        val atOfficialShell =
+            FuelStation("at-sh", "at", 47.2060, 14.6600, brand = "Shell", prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.599)))
+        val atPlaceOsm =
+            OsmFuelCandidate(
+                key = "at-ob-name",
+                point = GeoPoint(47.2062, 14.6600), // ~22 m
+                name = "St. Georgen ob Judenburg",
+            )
+        assertEquals(
+            "at-sh",
+            matchFuelStations(listOf(atPlaceOsm), mapOf("at" to LoadedFuelCountry(frMeta, listOf(atOfficialShell))))
+                .matchedByOsmKey["at-ob-name"]
+                ?.station
+                ?.id,
+        )
+        val atNonExactObBrandOsm =
+            OsmFuelCandidate(
+                key = "at-ob-brand",
+                point = GeoPoint(47.2062, 14.6600),
+                name = "Tankstelle",
+                brand = "St. Georgen ob Judenburg",
+            )
+        assertTrue(
+            matchFuelStations(
+                listOf(atNonExactObBrandOsm),
+                mapOf(
+                    "is" to
+                        LoadedFuelCountry(
+                            frMeta,
+                            listOf(
+                                FuelStation(
+                                    "ob-only",
+                                    "is",
+                                    47.2060,
+                                    14.6600,
+                                    brand = "ÓB",
+                                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.5)),
+                                ),
+                            ),
+                        ),
+                ),
+            ).matchedByOsmKey.isEmpty(),
+        )
+        val siOfficialPetrol =
+            FuelStation("si-pe", "si", 46.5500, 15.5000, brand = "Petrol", prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.519)))
+        val siPlaceOsm =
+            OsmFuelCandidate(
+                key = "si-ob-name",
+                point = GeoPoint(46.5502, 15.5000), // ~22 m
+                name = "Bencinski servis ob Dravi",
+            )
+        assertEquals(
+            "si-pe",
+            matchFuelStations(listOf(siPlaceOsm), mapOf("si" to LoadedFuelCountry(frMeta, listOf(siOfficialPetrol))))
+                .matchedByOsmKey["si-ob-name"]
+                ?.station
+                ?.id,
+        )
+
+        // 9. OSM brand=ÓB, operator=Olís keeps ÓB only and never takes a nearby Olís station's price.
+        val isMeta =
+            FuelCountryMeta(
+                country = "is",
+                sourceName = "Gasvaktin",
+                sourceUrl = "https://gasvaktin.is/",
+                currency = "ISK",
+                rhythmHours = 96,
+                priceRhythmHours = 168,
+                fetchedAt = 1_798_620_000L,
+                file = "is.json.gz",
+            )
+        val olisNearby =
+            FuelStation(
+                id = "ol_near",
+                country = "is",
+                lat = 64.1300,
+                lon = -21.8500,
+                brand = "Olís",
+                prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 299.9)),
+            )
+        val obFurther =
+            FuelStation(
+                id = "ob_far",
+                country = "is",
+                lat = 64.1306,
+                lon = -21.8500, // ~67 m away
+                brand = "ÓB",
+                prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 245.5)),
+            )
+        val obOsm =
+            OsmFuelCandidate(
+                key = "osm-ob",
+                point = GeoPoint(64.13005, -21.8500), // ~6 m from Olís, ~61 m from ÓB
+                name = "ÓB",
+                brand = "ÓB",
+                operator = "Olís",
+            )
+        assertTrue(
+            matchFuelStations(listOf(obOsm), mapOf("is" to LoadedFuelCountry(isMeta, listOf(olisNearby))))
+                .matchedByOsmKey
+                .isEmpty(),
+        )
+        assertEquals(
+            "ob_far",
+            matchFuelStations(listOf(obOsm), mapOf("is" to LoadedFuelCountry(isMeta, listOf(olisNearby, obFurther))))
+                .matchedByOsmKey["osm-ob"]
+                ?.station
+                ?.id,
+        )
+        val operatorOnlyOb =
+            OsmFuelCandidate(
+                key = "osm-ob-op",
+                point = GeoPoint(64.1312, -21.8500), // ~133 m from Olís (>100 m), ~67 m from ÓB
+                name = "Sjálfsafgreiðslustöð",
+                brand = null,
+                operator = "ÓB",
+            )
+        assertEquals(
+            "ob_far",
+            matchFuelStations(listOf(operatorOnlyOb), mapOf("is" to LoadedFuelCountry(isMeta, listOf(olisNearby, obFurther))))
+                .matchedByOsmKey["osm-ob-op"]
+                ?.station
+                ?.id,
+        )
+        val operatorOnlyOlis =
+            OsmFuelCandidate(
+                key = "osm-olis-op",
+                point = GeoPoint(64.13005, -21.8500),
+                name = "Bensínstöð",
+                brand = null,
+                operator = "Olís",
+            )
+        assertEquals(
+            "ol_near",
+            matchFuelStations(listOf(operatorOnlyOlis), mapOf("is" to LoadedFuelCountry(isMeta, listOf(olisNearby))))
+                .matchedByOsmKey["osm-olis-op"]
+                ?.station
+                ?.id,
+        )
     }
 
     @Test
