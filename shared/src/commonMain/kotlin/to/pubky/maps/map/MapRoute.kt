@@ -1845,6 +1845,13 @@ private fun rememberMapSearch(
             .collect { controller.mapMovedByUser() }
     }
 
+    // Whether the map is too far out for the base map's tiles to hold the places of a kind: the
+    // results' line then says to zoom in rather than that the map marks them. Each step of a zoom
+    // is passed on; the state changes only when it crosses that zoom.
+    LaunchedEffect(controller, mapState) {
+        snapshotFlow { mapState.cameraPosition.zoom }.collect(controller::mapZoomed)
+    }
+
     // The places a search for a kind of place marks in the area searched, listed under its results.
     ListCategoryMarks(controller, state, mapState, hasPoiSources = hasPoiSources)
 

@@ -238,6 +238,29 @@ class SearchControllerTest {
         for (i in 1..text.length) onQueryChange(text.take(i), area)
     }
 
+    /** Further out than the zoom the tiles hold every place, the line of an empty kind of place says to zoom in. */
+    @Test
+    fun theMapIsTooFarForMarksBelowTheZoomTheTilesHoldEveryPlace() =
+        runTest {
+            val c = controller()
+            assertFalse(c.state.value.mapTooFarForMarks)
+            c.mapZoomed(11.0)
+            assertTrue(c.state.value.mapTooFarForMarks)
+            c.mapZoomed(CATEGORY_MARKS_MIN_ZOOM - 0.1)
+            assertTrue(c.state.value.mapTooFarForMarks)
+            c.mapZoomed(CATEGORY_MARKS_MIN_ZOOM)
+            assertFalse(c.state.value.mapTooFarForMarks)
+            // It is the map's: a search, a pan and closing search keep it, so every line knows it at once.
+            c.mapZoomed(9.0)
+            c.type("cafe")
+            c.submit(area)
+            advanceUntilIdle()
+            c.mapMovedByUser()
+            assertTrue(c.state.value.mapTooFarForMarks)
+            c.close()
+            assertTrue(c.state.value.mapTooFarForMarks)
+        }
+
     /** A tile of the search page's grid: its word is searched at once and shown on the map, and is no recent search. */
     @Test
     fun aTileOfTheGridSearchesItsKindAtOnceAndIsNoRecentSearch() =

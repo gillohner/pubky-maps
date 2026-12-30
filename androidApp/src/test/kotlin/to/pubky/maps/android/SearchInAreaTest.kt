@@ -76,6 +76,7 @@ class SearchInAreaTest {
         // Being typed, and no kind of place: "cafe" lists This area by default.
         query: String = "caf",
         elsewhereLeftOut: Boolean = false,
+        mapTooFarForMarks: Boolean = false,
     ) {
         val state =
             SearchState(
@@ -88,6 +89,7 @@ class SearchInAreaTest {
                 scope = scope,
                 resultsViewKnown = viewKnown,
                 elsewhereLeftOut = elsewhereLeftOut,
+                mapTooFarForMarks = mapTooFarForMarks,
             )
         compose.setContent {
             PubkyMapsTheme {
@@ -192,6 +194,14 @@ class SearchInAreaTest {
         show(emptyList(), scope = SearchScope.ThisArea, query = "cafe")
         compose.onNodeWithText("This area").assertIsSelected()
         compose.onNodeWithText("Nothing to list for “cafe”: the map marks any in view").assertExists()
+    }
+
+    @Test
+    fun aKindOfPlaceWithNothingListedFurtherOutSaysToZoomIn() {
+        // At a city's zoom the base map's tiles hold almost no cafés, so the map marks none.
+        show(emptyList(), scope = SearchScope.ThisArea, query = "cafe", mapTooFarForMarks = true)
+        compose.onNodeWithText("Nothing to list for “cafe”: zoom in to see any on the map").assertExists()
+        compose.onNodeWithText("Nothing to list for “cafe”: the map marks any in view").assertDoesNotExist()
     }
 
     @Test

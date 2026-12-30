@@ -386,6 +386,25 @@ class SearchCategoriesTest {
     }
 
     @Test
+    fun aCategoryWithNothingListedFurtherOutThanTheTilesPlacesSaysToZoomIn() {
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "cafe",
+                resultsQuery = "cafe",
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                mapTooFarForMarks = true,
+            )
+        // At a city's zoom the tiles hold (almost) no cafés, so the map marks none.
+        assertEquals("Nothing to list for “cafe”: zoom in to see any on the map", statusLine(state))
+        // Close enough, the map marks them all.
+        assertEquals("Nothing to list for “cafe”: the map marks any in view", statusLine(state.copy(mapTooFarForMarks = false)))
+        // A name, not a kind: nothing to zoom in for.
+        assertEquals("No results for “cafe odeon”", statusLine(state.copy(query = "cafe odeon", resultsQuery = "cafe odeon")))
+    }
+
+    @Test
     fun resolvedCategoryAndListedScopeNeverReadPresetAssetsWhenUnloaded() {
         val reads = mutableListOf<String>()
         CategoryPresets.clearLoadedForTest()
