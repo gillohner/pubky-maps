@@ -6,19 +6,207 @@ import datetime as dt
 import gzip
 import importlib.util
 import io
+import math
 import pathlib
 import random
+import re
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+BUNDLED_CAMERAS_PATH = ROOT / "androidApp/src/main/assets/routing/cameras.tsv.gz"
 SPEC = importlib.util.spec_from_file_location("build_cameras", HERE / "build-cameras.py")
 assert SPEC and SPEC.loader
 build_cameras = importlib.util.module_from_spec(SPEC)
 sys.modules["build_cameras"] = build_cameras
 SPEC.loader.exec_module(build_cameras)
+
+MIN_BUNDLED_GZ_BYTES = 500_000
+MAX_BUNDLED_GZ_BYTES = 5_000_000
+MIN_BUNDLED_RAW_BYTES = 1_000_000
+MAX_BUNDLED_RAW_BYTES = 16 * 1024 * 1024
+MIN_BUNDLED_SHOW_CAMERAS = 40_000
+MIN_BUNDLED_HIDE_CAMERAS = 700
+MIN_BUNDLED_DANGER_ZONE_CAMERAS = 4_000
+MIN_BUNDLED_LIECHTENSTEIN_CAMERAS = 5
+MIN_BUNDLED_CH_LI_CORE_HIDE = 600
+MIN_BUNDLED_FR_METRO_DANGER = 4_000
+MIN_BUNDLED_DE_CORE_SHOW = 1_000
+VALID_BUNDLED_KINDS = frozenset({"speed", "red_light", "speed_and_red_light", "average_speed"})
+VALID_BUNDLED_RULES = frozenset({"", "h", "z"})
+
+
+def _read_gzip_bounded(path: pathlib.Path, max_raw_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    with gzip.GzipFile(filename=path, mode="rb") as gz:
+        while total <= max_raw_bytes:
+            chunk = gz.read(min(65536, max_raw_bytes + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+    if total > max_raw_bytes:
+        raise RuntimeError(f"{path} uncompressed size exceeded {max_raw_bytes} bytes")
+    return b"".join(chunks)
+
+
+def check_bundled_cameras(
+    path: pathlib.Path,
+    *,
+    min_gz_bytes: int = MIN_BUNDLED_GZ_BYTES,
+    max_gz_bytes: int = MAX_BUNDLED_GZ_BYTES,
+    min_raw_bytes: int = MIN_BUNDLED_RAW_BYTES,
+    max_raw_bytes: int = MAX_BUNDLED_RAW_BYTES,
+    min_total: int = build_cameras.MIN_TOTAL_CAMERAS,
+    min_relations: int = build_cameras.MIN_TOTAL_RELATIONS,
+    min_show: int = MIN_BUNDLED_SHOW_CAMERAS,
+    min_hide: int = MIN_BUNDLED_HIDE_CAMERAS,
+    min_danger_zone: int = MIN_BUNDLED_DANGER_ZONE_CAMERAS,
+    check_boxes: bool = True,
+) -> str:
+    """Validates the committed gzipped cameras TSV (size, header, row count, rules per country)."""
+    if not path.is_file():
+        raise RuntimeError(f"Missing bundled cameras dataset: {path}")
+    gz_size = path.stat().st_size
+    if gz_size < min_gz_bytes or gz_size > max_gz_bytes:
+        raise RuntimeError(
+            f"Bundled cameras compressed size {gz_size} B outside [{min_gz_bytes}, {max_gz_bytes}]"
+        )
+    raw_bytes = _read_gzip_bounded(path, max_raw_bytes)
+    if len(raw_bytes) < min_raw_bytes:
+        raise RuntimeError(
+            f"Bundled cameras raw size {len(raw_bytes)} B below minimum {min_raw_bytes}"
+        )
+    if not raw_bytes.endswith(b"\n"):
+        raise RuntimeError(f"Bundled cameras TSV missing trailing newline: {path}")
+    text = raw_bytes.decode("utf-8")
+    lines = text[:-1].split("\n")
+    if len(lines) < 2:
+        raise RuntimeError(f"Bundled cameras TSV has no data rows: {path}")
+
+    header = lines[0].split("\t")
+    if len(header) != 3 or header[0] != "#":
+        raise RuntimeError(f"Unexpected bundled cameras header: {lines[0]!r}")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", header[1]):
+        raise RuntimeError(f"Invalid bundled cameras header date {header[1]!r}")
+    try:
+        dt.date.fromisoformat(header[1])
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid bundled cameras header date {header[1]!r}") from exc
+    try:
+        declared_count = int(header[2])
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid bundled cameras header count {header[2]!r}") from exc
+
+    actual_count = len(lines) - 1
+    if actual_count != declared_count:
+        raise RuntimeError(
+            f"Bundled cameras header count {declared_count} != actual rows {actual_count}"
+        )
+    if actual_count < min_total:
+        raise RuntimeError(f"Expected >= {min_total} bundled cameras, got {actual_count}")
+
+    relations_count = 0
+    rule_counts = {"": 0, "h": 0, "z": 0}
+    anchor_counts = [0] * len(build_cameras.ANCHOR_BOXES)
+    li_hide = 0
+    ch_li_hide = 0
+    fr_danger = 0
+    de_show = 0
+
+    for idx, line in enumerate(lines[1:], start=2):
+        cols = line.split("\t")
+        if len(cols) != 10:
+            raise RuntimeError(f"Line {idx}: expected 10 columns, got {len(cols)}")
+        tag, cam_id, lat_s, lon_s, kind, _maxspeed, _direction, end_lat_s, end_lon_s, rule = cols
+        if tag != "C" or not cam_id:
+            raise RuntimeError(f"Line {idx}: invalid camera prefix/id {tag!r}/{cam_id!r}")
+        if kind not in VALID_BUNDLED_KINDS:
+            raise RuntimeError(f"Line {idx}: invalid camera kind {kind!r}")
+        if rule not in VALID_BUNDLED_RULES:
+            raise RuntimeError(f"Line {idx}: invalid camera rule {rule!r}")
+        try:
+            lat = float(lat_s)
+            lon = float(lon_s)
+        except ValueError as exc:
+            raise RuntimeError(f"Line {idx}: invalid coordinates {lat_s!r}, {lon_s!r}") from exc
+        if not (math.isfinite(lat) and math.isfinite(lon)) or not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            raise RuntimeError(f"Line {idx}: out-of-range coordinates {lat}, {lon}")
+        if abs(lat) < 1e-6 and abs(lon) < 1e-6:
+            raise RuntimeError(f"Line {idx}: null-island coordinates")
+        if bool(end_lat_s) != bool(end_lon_s):
+            raise RuntimeError(f"Line {idx}: unpaired end coordinates")
+        if end_lat_s:
+            try:
+                end_lat = float(end_lat_s)
+                end_lon = float(end_lon_s)
+            except ValueError as exc:
+                raise RuntimeError(f"Line {idx}: invalid end coordinates") from exc
+            if not (math.isfinite(end_lat) and math.isfinite(end_lon)) or not (
+                -90.0 <= end_lat <= 90.0 and -180.0 <= end_lon <= 180.0
+            ):
+                raise RuntimeError(f"Line {idx}: out-of-range end coordinates {end_lat}, {end_lon}")
+
+        if cam_id.startswith("r:"):
+            relations_count += 1
+        rule_counts[rule] += 1
+        if check_boxes:
+            for box_idx, (_, south, west, north, east, _) in enumerate(build_cameras.ANCHOR_BOXES):
+                if south <= lat <= north and west <= lon <= east:
+                    anchor_counts[box_idx] += 1
+            if rule == "h":
+                if 47.04 <= lat <= 47.28 and 9.46 <= lon <= 9.64:
+                    li_hide += 1
+                if 45.80 <= lat <= 47.85 and 5.95 <= lon <= 10.50:
+                    ch_li_hide += 1
+            elif rule == "z":
+                if 41.30 <= lat <= 51.10 and -5.20 <= lon <= 9.60:
+                    fr_danger += 1
+            elif 50.00 <= lat <= 54.00 and 6.50 <= lon <= 14.00:
+                de_show += 1
+
+    if relations_count < min_relations:
+        raise RuntimeError(f"Expected >= {min_relations} relation cameras, got {relations_count}")
+    if rule_counts[""] < min_show:
+        raise RuntimeError(f"Expected >= {min_show} shown cameras, got {rule_counts['']}")
+    if rule_counts["h"] < min_hide:
+        raise RuntimeError(f"Expected >= {min_hide} hidden (CH+LI) cameras, got {rule_counts['h']}")
+    if rule_counts["z"] < min_danger_zone:
+        raise RuntimeError(
+            f"Expected >= {min_danger_zone} danger-zone (FR) cameras, got {rule_counts['z']}"
+        )
+    if check_boxes:
+        for box_idx, (name, _, _, _, _, min_box_count) in enumerate(build_cameras.ANCHOR_BOXES):
+            if anchor_counts[box_idx] < min_box_count:
+                raise RuntimeError(
+                    f"Anchor check failed for {name}: expected >= {min_box_count}, got {anchor_counts[box_idx]}"
+                )
+        if li_hide < MIN_BUNDLED_LIECHTENSTEIN_CAMERAS:
+            raise RuntimeError(
+                f"Expected >= {MIN_BUNDLED_LIECHTENSTEIN_CAMERAS} hidden cameras in LI, got {li_hide}"
+            )
+        if ch_li_hide < MIN_BUNDLED_CH_LI_CORE_HIDE:
+            raise RuntimeError(
+                f"Expected >= {MIN_BUNDLED_CH_LI_CORE_HIDE} hidden cameras in CH+LI, got {ch_li_hide}"
+            )
+        if fr_danger < MIN_BUNDLED_FR_METRO_DANGER:
+            raise RuntimeError(
+                f"Expected >= {MIN_BUNDLED_FR_METRO_DANGER} danger-zone cameras in FR, got {fr_danger}"
+            )
+        if de_show < MIN_BUNDLED_DE_CORE_SHOW:
+            raise RuntimeError(
+                f"Expected >= {MIN_BUNDLED_DE_CORE_SHOW} shown cameras in DE, got {de_show}"
+            )
+
+    return (
+        f"Bundled cameras OK ({path}): date={header[1]}, rows={actual_count}, "
+        f"relations={relations_count}, rules(show={rule_counts['']}, hide={rule_counts['h']}, "
+        f"danger_zone={rule_counts['z']}), size={gz_size} B gz / {len(raw_bytes)} B raw"
+    )
 
 
 SAMPLE_NODES_TSV = "\n".join(
@@ -492,6 +680,233 @@ class BuildCamerasTests(unittest.TestCase):
             header = gzip.decompress(out_path.read_bytes()).decode("utf-8").splitlines()[0]
             self.assertEqual("#\t2026-12-31\t7", header)
 
+    def test_check_bundled_cameras_validates_size_rows_and_country_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            rows = [
+                "C\tr:1\t47.37000\t8.54000\tspeed\t50\tt:0\t\t\th",
+                "C\tr:2\t47.14000\t9.52000\tspeed\t50\tt:0\t\t\th",
+                "C\tn:3\t48.85000\t2.35000\tspeed\t50\tn:0\t\t\tz",
+                "C\tn:4\t52.52000\t13.40000\tspeed\t50\tn:0\t\t\t",
+            ]
+            good = tmp_dir / "good.tsv.gz"
+            good.write_bytes(
+                gzip.compress(("#\t2026-12-30\t4\n" + "\n".join(rows) + "\n").encode("utf-8"), mtime=0)
+            )
+            summary = check_bundled_cameras(
+                good,
+                min_gz_bytes=1,
+                min_raw_bytes=1,
+                min_total=4,
+                min_relations=2,
+                min_show=1,
+                min_hide=2,
+                min_danger_zone=1,
+                check_boxes=False,
+            )
+            self.assertIn("rows=4", summary)
+            self.assertIn("hide=2", summary)
+
+            # Real size and row-count defaults reject tiny datasets.
+            with self.assertRaises(RuntimeError):
+                check_bundled_cameras(good)
+
+            # Missing rule column (9 columns instead of 10) fails.
+            nine_col = tmp_dir / "nine.tsv.gz"
+            nine_col.write_bytes(
+                gzip.compress(
+                    ("#\t2026-12-30\t1\nC\tr:1\t47.37000\t8.54000\tspeed\t50\tt:0\t\t\n").encode("utf-8"),
+                    mtime=0,
+                )
+            )
+            with self.assertRaises(RuntimeError):
+                check_bundled_cameras(
+                    nine_col,
+                    min_gz_bytes=1,
+                    min_raw_bytes=1,
+                    min_total=1,
+                    min_relations=1,
+                    min_show=0,
+                    min_hide=0,
+                    min_danger_zone=0,
+                    check_boxes=False,
+                )
+
+            # Missing CH/LI hide rules fails.
+            with self.assertRaises(RuntimeError):
+                check_bundled_cameras(
+                    good,
+                    min_gz_bytes=1,
+                    min_raw_bytes=1,
+                    min_total=4,
+                    min_relations=2,
+                    min_show=1,
+                    min_hide=3,
+                    min_danger_zone=1,
+                    check_boxes=False,
+                )
+
+            # Header count mismatch fails.
+            bad_count = tmp_dir / "bad_count.tsv.gz"
+            bad_count.write_bytes(
+                gzip.compress(("#\t2026-12-30\t99\n" + "\n".join(rows) + "\n").encode("utf-8"), mtime=0)
+            )
+            with self.assertRaises(RuntimeError):
+                check_bundled_cameras(
+                    bad_count,
+                    min_gz_bytes=1,
+                    min_raw_bytes=1,
+                    min_total=4,
+                    min_relations=2,
+                    min_show=1,
+                    min_hide=2,
+                    min_danger_zone=1,
+                    check_boxes=False,
+                )
+
+            # Uncompressed size exceeding cap fails loudly.
+            with self.assertRaises(RuntimeError):
+                check_bundled_cameras(
+                    good,
+                    min_gz_bytes=1,
+                    min_raw_bytes=1,
+                    max_raw_bytes=20,
+                    min_total=4,
+                    min_relations=2,
+                    min_show=1,
+                    min_hide=2,
+                    min_danger_zone=1,
+                    check_boxes=False,
+                )
+
+            # Non-hyphenated ISO date, missing trailing newline, invalid rule, and unpaired end coords fail.
+            for bad_name, bad_payload in (
+                ("compact_date.tsv.gz", f"#\t20261230\t4\n" + "\n".join(rows) + "\n"),
+                ("no_nl.tsv.gz", "#\t2026-12-30\t4\n" + "\n".join(rows)),
+                ("bad_rule.tsv.gz", "#\t2026-12-30\t1\nC\tr:1\t47.37\t8.54\tspeed\t50\tt:0\t\t\tx\n"),
+                ("unpaired_end.tsv.gz", "#\t2026-12-30\t1\nC\tr:1\t47.37\t8.54\taverage_speed\t50\tt:0\t47.38\t\th\n"),
+            ):
+                bad_path = tmp_dir / bad_name
+                bad_path.write_bytes(gzip.compress(bad_payload.encode("utf-8"), mtime=0))
+                with self.assertRaises(RuntimeError, msg=bad_name):
+                    check_bundled_cameras(
+                        bad_path,
+                        min_gz_bytes=1,
+                        min_raw_bytes=1,
+                        min_total=1,
+                        min_relations=1,
+                        min_show=0,
+                        min_hide=0,
+                        min_danger_zone=0,
+                        check_boxes=False,
+                    )
+
+            # Size bounds (max_gz_bytes, min_raw_bytes) fail when violated.
+            with self.assertRaises(RuntimeError):
+                check_bundled_cameras(
+                    good,
+                    min_gz_bytes=1,
+                    max_gz_bytes=10,
+                    min_raw_bytes=1,
+                    min_total=4,
+                    min_relations=2,
+                    min_show=1,
+                    min_hide=2,
+                    min_danger_zone=1,
+                    check_boxes=False,
+                )
+            with self.assertRaises(RuntimeError):
+                check_bundled_cameras(
+                    good,
+                    min_gz_bytes=1,
+                    min_raw_bytes=10_000,
+                    min_total=4,
+                    min_relations=2,
+                    min_show=1,
+                    min_hide=2,
+                    min_danger_zone=1,
+                    check_boxes=False,
+                )
+
+    def test_check_bundled_cameras_country_and_anchor_boxes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            rows: list[str] = []
+            idx = 0
+            for _, south, west, north, east, min_box_count in build_cameras.ANCHOR_BOXES:
+                lat = (south + north) / 2.0
+                lon = (west + east) / 2.0
+                for _ in range(min_box_count):
+                    rows.append(f"C\tr:{idx}\t{lat:.5f}\t{lon:.5f}\tspeed\t50\tt:0\t\t\t")
+                    idx += 1
+            for _ in range(MIN_BUNDLED_LIECHTENSTEIN_CAMERAS):
+                rows.append(f"C\tr:{idx}\t47.14000\t9.52000\tspeed\t50\tt:0\t\t\th")
+                idx += 1
+            for _ in range(MIN_BUNDLED_CH_LI_CORE_HIDE):
+                rows.append(f"C\tr:{idx}\t47.37000\t8.54000\tspeed\t50\tt:0\t\t\th")
+                idx += 1
+            for _ in range(MIN_BUNDLED_FR_METRO_DANGER):
+                rows.append(f"C\tn:{idx}\t48.85000\t2.35000\tspeed\t50\tn:0\t\t\tz")
+                idx += 1
+            for _ in range(MIN_BUNDLED_DE_CORE_SHOW):
+                rows.append(f"C\tn:{idx}\t52.52000\t13.40000\tspeed\t50\tn:0\t\t\t")
+                idx += 1
+
+            path = tmp_dir / "world.tsv.gz"
+            payload = (f"#\t2026-12-30\t{len(rows)}\n" + "\n".join(rows) + "\n").encode("utf-8")
+            path.write_bytes(gzip.compress(payload, mtime=0))
+            summary = check_bundled_cameras(
+                path,
+                min_gz_bytes=1,
+                min_raw_bytes=1,
+                min_total=len(rows),
+                min_relations=100,
+                min_show=MIN_BUNDLED_DE_CORE_SHOW,
+                min_hide=MIN_BUNDLED_CH_LI_CORE_HIDE,
+                min_danger_zone=MIN_BUNDLED_FR_METRO_DANGER,
+                check_boxes=True,
+            )
+            self.assertIn(f"rows={len(rows)}", summary)
+
+            # Dropping Liechtenstein hidden cameras fails check_boxes=True.
+            no_li_rows = [r for r in rows if "\t47.14000\t9.52000\t" not in r]
+            no_li = tmp_dir / "no_li.tsv.gz"
+            no_li.write_bytes(
+                gzip.compress(
+                    (f"#\t2026-12-30\t{len(no_li_rows)}\n" + "\n".join(no_li_rows) + "\n").encode("utf-8"),
+                    mtime=0,
+                )
+            )
+            with self.assertRaises(RuntimeError):
+                check_bundled_cameras(
+                    no_li,
+                    min_gz_bytes=1,
+                    min_raw_bytes=1,
+                    min_total=len(no_li_rows),
+                    min_relations=100,
+                    min_show=MIN_BUNDLED_DE_CORE_SHOW,
+                    min_hide=MIN_BUNDLED_CH_LI_CORE_HIDE,
+                    min_danger_zone=MIN_BUNDLED_FR_METRO_DANGER,
+                    check_boxes=True,
+                )
+
+    def test_bundled_cameras_dataset_if_present(self) -> None:
+        if BUNDLED_CAMERAS_PATH.exists():
+            check_bundled_cameras(BUNDLED_CAMERAS_PATH)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args and args[0] == "--check-bundled":
+        target = pathlib.Path(args[1]) if len(args) >= 2 else BUNDLED_CAMERAS_PATH
+        if len(args) == 1 and not target.exists():
+            print(f"Bundled cameras dataset not present yet at {target}; skipping.")
+            return 0
+        print(check_bundled_cameras(target))
+        return 0
+    unittest.main(argv=[sys.argv[0], *args])
+    return 0
+
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(main())
