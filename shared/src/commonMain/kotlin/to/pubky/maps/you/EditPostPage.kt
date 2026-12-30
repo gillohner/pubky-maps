@@ -66,6 +66,7 @@ import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.floatingLabelClearance
 import to.pubky.maps.write.ALT_MAX
 import to.pubky.maps.write.AddPhotosButton
 import to.pubky.maps.write.ComposerPhoto
@@ -80,7 +81,6 @@ import to.pubky.maps.write.ThumbnailAltBadge
 import to.pubky.maps.write.ThumbnailRemoveBadge
 import to.pubky.maps.write.altLength
 import to.pubky.maps.write.countText
-import to.pubky.maps.write.floatingFieldLabelClearance
 import to.pubky.maps.write.frozenTrim
 import to.pubky.maps.write.photoAlt
 import to.pubky.maps.write.postLength
@@ -364,7 +364,7 @@ fun EditPostPage(
                         minLines = 3,
                         maxLines = 8,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        modifier = Modifier.fillMaxWidth().floatingFieldLabelClearance(bodyLabel),
+                        modifier = Modifier.fillMaxWidth().floatingLabelClearance(bodyLabel),
                     )
                     if (item.photo) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {

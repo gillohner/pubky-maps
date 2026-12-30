@@ -64,14 +64,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
@@ -92,7 +90,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
-import kotlin.math.roundToInt
+import to.pubky.maps.ui.floatingLabelClearance
 
 /** The spec's limit for a note post and a photo's caption, in characters (code points). */
 const val POST_MAX = 2000
@@ -723,62 +721,6 @@ private fun PlaceComposerBody(
     }
 }
 
-/**
- * Reserves extra top padding above an outlined text field whenever its floating [label] grows or
- * wraps past Material 3's built-in 8 dp top reserve at large fonts or narrow widths.
- */
-@Composable
-internal fun Modifier.floatingFieldLabelClearance(label: String): Modifier {
-    if (label.isEmpty()) return this
-    val measurer = rememberTextMeasurer()
-    val labelStyle = MaterialTheme.typography.bodySmall
-    val notchPadding = 32.dp
-    val reservedTop = 8.dp
-    return layout { measurable, constraints ->
-        val notchPaddingPx = notchPadding.roundToPx()
-        val reservedTopPx = reservedTop.toPx()
-
-        fun extraTopForWidth(width: Int): Int {
-            val availableWidth = (width - notchPaddingPx).coerceAtLeast(1)
-            val labelHeight =
-                measurer
-                    .measure(
-                        text = label,
-                        style = labelStyle,
-                        constraints = Constraints(maxWidth = availableWidth),
-                    ).size.height
-            return (labelHeight / 2f - reservedTopPx).roundToInt().coerceAtLeast(0)
-        }
-
-        if (constraints.hasBoundedHeight) {
-            val probeWidth =
-                if (constraints.hasBoundedWidth) {
-                    constraints.maxWidth
-                } else {
-                    constraints.constrainWidth(measurable.maxIntrinsicWidth(constraints.maxHeight))
-                }
-            val extraTop = extraTopForWidth(probeWidth)
-            val maxH = (constraints.maxHeight - extraTop).coerceAtLeast(0)
-            val placeable =
-                measurable.measure(
-                    constraints.copy(
-                        minHeight = constraints.minHeight.coerceAtMost(maxH),
-                        maxHeight = maxH,
-                    ),
-                )
-            layout(placeable.width, constraints.constrainHeight(placeable.height + extraTop)) {
-                placeable.placeRelative(0, extraTop)
-            }
-        } else {
-            val placeable = measurable.measure(constraints)
-            val extraTop = extraTopForWidth(placeable.width)
-            layout(placeable.width, constraints.constrainHeight(placeable.height + extraTop)) {
-                placeable.placeRelative(0, extraTop)
-            }
-        }
-    }
-}
-
 @Composable
 internal fun PostAltField(
     photoNumber: Int,
@@ -805,7 +747,7 @@ internal fun PostAltField(
             }
         },
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        modifier = modifier.fillMaxWidth().floatingFieldLabelClearance(label),
+        modifier = modifier.fillMaxWidth().floatingLabelClearance(label),
     )
 }
 
