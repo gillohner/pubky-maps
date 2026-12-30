@@ -1471,24 +1471,77 @@ class TunnelGuidanceTest {
             advanceUntilIdle()
 
             val t0 = Instant.parse("2026-12-30T10:00:00Z")
+            val speedMps = 15.0
             c.startGuidance(route.points.first(), accuracyMeters = 5.0, measuredAt = t0, age = Duration.ZERO)
             for (sec in 1..6) {
                 advanceTimeBy(1.seconds)
-                val pos = pointAtAlong(route, sec * 20.0)
-                val isNetwork = sec % 2 == 1
+                val isNetwork = sec % 2 == 0
                 val fixAge = if (isNetwork) 2.seconds else Duration.ZERO
+                val fixSec = if (isNetwork) sec - 2 else sec
+                val pos = pointAtAlong(route, fixSec * speedMps)
                 val acc = if (isNetwork) 25.0 else 5.0
                 assertTrue(
-                    c.guide(pos, accuracyMeters = acc, measuredAt = t0 + sec.seconds, age = fixAge),
+                    c.guide(pos, accuracyMeters = acc, measuredAt = t0 + fixSec.seconds, age = fixAge),
                     "Alternating fix #$sec (age=$fixAge) must not be refused",
                 )
                 assertEquals(pos, c.directions.value?.realPosition)
             }
-            // Carried speed from real fixes still drives tunnel estimation when signal drops.
+            // Carried 15 m/s speed from GPS fixes still drives tunnel estimation (not the 20 m/s road limit) when signal drops.
             tickSeconds(c, 5)
             val est = c.directions.value!!
             assertTrue(est.tunnelEstimated)
-            assertTrue((est.progress?.along ?: 0.0) > 160.0)
+            // Last fix was at t0 + 4 s (60 m); 5 ticks reach t0 + 11 s (quiet = 7 s): 60 + 7 * 15 = 165 m.
+            assertEquals(165.0, est.progress?.along ?: 0.0, 2.0)
+        }
+
+    @Test
+    fun olderFixBehindLastGpsKeepsMeasuredSpeedOutsideAndInsideTunnel() =
+        runTest {
+            val route = straightNorthRoute(numPoints = 31)
+            for (inTunnel in listOf(false, true)) {
+                val routing =
+                    object : Routing, TollTraceRouting {
+                        override suspend fun route(
+                            points: List<GeoPoint>,
+                            mode: TravelMode,
+                        ): RouteAnswer = RouteAnswer.Found(route, "https://v.test")
+
+                        override suspend fun traceAttributes(
+                            server: String,
+                            encodedPolyline: String,
+                        ): String =
+                            traceJsonForEdges(
+                                listOf(
+                                    ValhallaTraceEdge(false, 3.0, 0, 30, null, tunnel = inTunnel, speedKmh = 90.0),
+                                ),
+                            )
+                    }
+                val c = controller(routing)
+                c.start("osm:node/1", route.points.last(), route.points.first())
+                advanceUntilIdle()
+
+                val t0 = Instant.parse("2026-12-30T10:00:00Z")
+                c.startGuidance(route.points.first(), accuracyMeters = 5.0, measuredAt = t0, age = Duration.ZERO)
+                for (sec in 1..4) {
+                    advanceTimeBy(1.seconds)
+                    val pos = pointAtAlong(route, sec * 15.0)
+                    assertTrue(c.guide(pos, accuracyMeters = 5.0, measuredAt = t0 + sec.seconds, age = Duration.ZERO))
+                }
+                // Position 2 s older than the 4 s GPS fix and 30 m behind it (60 m -> 30 m), then silence.
+                val behind = pointAtAlong(route, 30.0)
+                assertTrue(c.guide(behind, accuracyMeters = 25.0, measuredAt = t0 + 2.seconds, age = 2.seconds))
+
+                tickSeconds(c, 3)
+                val est = c.directions.value!!
+                assertTrue(est.positionEstimated, "inTunnel=$inTunnel should estimate after signal stops")
+                if (inTunnel) {
+                    assertTrue(est.tunnelEstimated)
+                } else {
+                    assertTrue(est.estimatingOutside)
+                }
+                // Quiet since t0 + 2 s is 5 s at t0 + 7 s: 30 m + 5 s * 15 m/s = 105 m (not 30 m outside or 155 m at 25 m/s limit).
+                assertEquals(105.0, est.progress?.along ?: 0.0, 1.5)
+            }
         }
 
     @Test
