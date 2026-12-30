@@ -717,6 +717,60 @@ class MapSheetTest {
     }
 
     @Test
+    fun catchingAClosingSingleStopSheetAndReleasingOpenLetsBackCloseItAgain() {
+        stop = SheetStop.Lowest
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = {
+                            asked += it
+                            stop = it
+                        },
+                        paneTitle = "Map layers",
+                        topSpace = 115.dp,
+                        bottomInset = 0.dp,
+                        heights = SheetHeights.HalfAndFull,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Map layers") } },
+                        body = { Box(Modifier.fillMaxWidth().height(200.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(364f, sheetHeight().value, 1f)
+        assertEquals(listOf("Close"), actionsOfTheHandle())
+
+        // Back starts closing the single-stop sheet; catch it mid-close and release back open.
+        compose.mainClock.autoAdvance = false
+        ask(SheetStop.Hidden)
+        compose.mainClock.advanceTimeBy(60)
+        assertTrue("expected sheet to be closing, height=${sheetHeight().value}", sheetHeight().value in 220f..363f)
+
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput {
+            down(center)
+            advanceEventTime(16)
+            moveBy(Offset(0f, -60f))
+            advanceEventTime(16)
+            up()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(0, closed)
+        assertEquals(364f, sheetHeight().value, 1f)
+        assertTrue("expected owner stop to leave Hidden, asked=$asked, stop=$stop", stop != SheetStop.Hidden)
+
+        // Pressing Back again now closes the sheet.
+        ask(SheetStop.Hidden)
+        compose.waitForIdle()
+        assertEquals(1, closed)
+        assertEquals(0f, sheetHeight().value, 1f)
+    }
+
+    @Test
     fun aPanelWithoutRideKeepsItsRidingSnackbarVisibleInTheLowerFadeSpan() {
         stop = SheetStop.Lowest
         compose.setContent {

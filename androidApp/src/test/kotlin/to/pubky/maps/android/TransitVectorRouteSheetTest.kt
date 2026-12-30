@@ -461,6 +461,14 @@ class TransitVectorRouteSheetTest {
     fun rtlAndHeaderActionsPreserveMarginsAndCallbacks() {
         var backed = 0
         var closed = 0
+        val phoneTitle = "Ebikon, Fildern → Obernau, Dorf"
+        val phoneRoute =
+            s2.copy(
+                ref = "S1",
+                from = "Ebikon, Fildern",
+                to = "Obernau, Dorf",
+                corridorRoutes = emptyList(),
+            )
         compose.setContent {
             val base = LocalDensity.current
             CompositionLocalProvider(
@@ -469,6 +477,11 @@ class TransitVectorRouteSheetTest {
             ) {
                 PubkyMapsTheme(darkTheme = false) {
                     Column(Modifier.testTag("rtl-col").width(360.dp).verticalScroll(rememberScrollState())) {
+                        TransitVectorRouteHeader(
+                            route = phoneRoute,
+                            onBack = null,
+                            onClose = null,
+                        )
                         TransitVectorRouteHeader(
                             route = s2.copy(from = "Zürich Flughafen, Fracht", to = "Schaffhausen, Bahnhofplatz"),
                             onBack = { backed++ },
@@ -496,8 +509,41 @@ class TransitVectorRouteSheetTest {
         }
 
         val pxPerDp = compose.density.density
-        val failedBounds = compose.onNodeWithText("Stops could not be loaded.").fetchSemanticsNode().boundsInRoot
-        val retryTextBounds = compose.onNodeWithText("Try again", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val containerBounds = compose.onNodeWithTag("rtl-col").fetchSemanticsNode().boundsInRoot
+        val phoneBadgeBounds = compose.onNodeWithText("S1").fetchSemanticsNode().boundsInRoot
+        val phoneTitleBounds = compose.onNodeWithText(phoneTitle).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected >= 16 dp RTL start margin on phone header, got ${(containerBounds.right - phoneBadgeBounds.right) / pxPerDp} dp",
+            containerBounds.right - phoneBadgeBounds.right >= 15.5f * pxPerDp,
+        )
+        assertTrue(
+            "Expected >= 16 dp RTL end margin on phone header, got ${(phoneTitleBounds.left - containerBounds.left) / pxPerDp} dp",
+            phoneTitleBounds.left - containerBounds.left >= 15.5f * pxPerDp,
+        )
+        val backBounds = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+        val closeBounds = compose.onNodeWithContentDescription("Close").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected >= 4 dp RTL start margin on Back button, got ${(containerBounds.right - backBounds.right) / pxPerDp} dp",
+            containerBounds.right - backBounds.right >= 3.5f * pxPerDp,
+        )
+        assertTrue(
+            "Expected >= 4 dp RTL end margin on Close button, got ${(closeBounds.left - containerBounds.left) / pxPerDp} dp",
+            closeBounds.left - containerBounds.left >= 3.5f * pxPerDp,
+        )
+        assertTrue("Expected Back at RTL start (right of Close)", backBounds.left >= closeBounds.right)
+
+        val failedBounds =
+            compose
+                .onNodeWithText("Stops could not be loaded.")
+                .performScrollTo()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val retryTextBounds =
+            compose
+                .onNodeWithText("Try again", useUnmergedTree = true)
+                .performScrollTo()
+                .fetchSemanticsNode()
+                .boundsInRoot
         assertTrue(
             "Expected RTL Try again text right (${retryTextBounds.right}) aligned with message (${failedBounds.right})",
             abs(retryTextBounds.right - failedBounds.right) <= 1f * pxPerDp,
