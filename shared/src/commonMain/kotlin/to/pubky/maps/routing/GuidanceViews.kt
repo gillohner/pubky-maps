@@ -705,6 +705,7 @@ internal fun GuidanceStopsCard(
                     firstStopNumber = firstStopNumber,
                     onClose = { onExpandedChange(false) },
                     includeBottomDivider = false,
+                    expandsDownward = true,
                 )
             } else {
                 GuidanceNextStopRow(
@@ -712,11 +713,17 @@ internal fun GuidanceStopsCard(
                     stopsAhead = stopsAhead,
                     firstStopNumber = firstStopNumber,
                     onExpand = { onExpandedChange(true) },
+                    expandsDownward = true,
                 )
             }
         }
     }
 }
+
+internal fun guidanceStopsChevron(
+    expandsDownward: Boolean,
+    expanded: Boolean,
+): ImageVector = if (expandsDownward == expanded) AppIcons.ExpandLess else AppIcons.ExpandMore
 
 @Composable
 private fun GuidanceNextStopRow(
@@ -724,6 +731,7 @@ private fun GuidanceNextStopRow(
     stopsAhead: List<RouteStop>,
     firstStopNumber: Int,
     onExpand: () -> Unit,
+    expandsDownward: Boolean = false,
 ) {
     val more = if (stopsAhead.size > 1) " (+${stopsAhead.size - 1})" else ""
     NoteWithAction(
@@ -745,7 +753,7 @@ private fun GuidanceNextStopRow(
                     TextButton(onClick = skip, enabled = !ui.directions.rerouting) { Text("Skip stop") }
                 }
                 IconButton(onClick = onExpand) {
-                    Icon(AppIcons.ExpandLess, contentDescription = "Stops")
+                    Icon(guidanceStopsChevron(expandsDownward, expanded = false), contentDescription = "Stops")
                 }
             }
         },
@@ -760,6 +768,7 @@ private fun ColumnScope.GuidanceStopsContent(
     firstStopNumber: Int,
     onClose: () -> Unit,
     includeBottomDivider: Boolean,
+    expandsDownward: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.xs, top = Space.xs),
@@ -771,7 +780,7 @@ private fun ColumnScope.GuidanceStopsContent(
             modifier = Modifier.weight(1f).semantics { heading() },
         )
         IconButton(onClick = onClose) {
-            Icon(AppIcons.ExpandMore, contentDescription = "Hide stops")
+            Icon(guidanceStopsChevron(expandsDownward, expanded = true), contentDescription = "Hide stops")
         }
     }
     val stopsMaxHeight = 220.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
@@ -879,7 +888,7 @@ fun GuidedPlaceCard(
     ) {
         GuidedPlaceCardLayout(
             note = {
-                Column(Modifier.padding(end = Space.sm)) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(end = Space.sm)) {
                     Text(
                         place.name,
                         style = MaterialTheme.typography.titleMedium,
@@ -904,7 +913,7 @@ fun GuidedPlaceCard(
                     null
                 },
             close = {
-                IconButton(onClick = place.onClose) {
+                IconButton(onClick = place.onClose, modifier = Modifier.size(TouchTarget)) {
                     Icon(AppIcons.Close, contentDescription = "Close")
                 }
             },
@@ -916,7 +925,8 @@ fun GuidedPlaceCard(
 /**
  * Places [note], optional [action] (**Add stop**) and [close] centred on one row when the unwrapped
  * text fits beside them, else keeps [close] at top-end beside the full-width [note] and moves
- * [action] below at the end.
+ * [action] below at the end, bounding [note] to the remaining height so [close] and [action] never
+ * clip.
  */
 @Composable
 private fun GuidedPlaceCardLayout(
@@ -939,8 +949,14 @@ private fun GuidedPlaceCardLayout(
         val room = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.constrainWidth(oneLine)
         val beside = actionPlaceable == null || oneLine <= room
         if (beside) {
+            val noteMaxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else Constraints.Infinity
             val notePlaceable =
-                notePart.measure(Constraints(maxWidth = (room - actionWidth - actionGap - closePlaceable.width).coerceAtLeast(0)))
+                notePart.measure(
+                    Constraints(
+                        maxWidth = (room - actionWidth - actionGap - closePlaceable.width).coerceAtLeast(0),
+                        maxHeight = noteMaxHeight,
+                    ),
+                )
             val height = constraints.constrainHeight(maxOf(notePlaceable.height, actionPlaceable?.height ?: 0, closePlaceable.height))
             val closeY =
                 if (actionPlaceable != null || notePlaceable.height <= closePlaceable.height) {
@@ -957,11 +973,23 @@ private fun GuidedPlaceCardLayout(
                 closePlaceable.placeRelative((room - closePlaceable.width).coerceAtLeast(0), closeY)
             }
         } else {
-            val notePlaceable = notePart.measure(Constraints(maxWidth = (room - closePlaceable.width).coerceAtLeast(0)))
-            val topHeight = maxOf(notePlaceable.height, closePlaceable.height)
             val actionTopGap = Space.xs.roundToPx()
             val actionEndPad = Space.sm.roundToPx()
             val wrappedAction = checkNotNull(actionPlaceable)
+            val noteMaxHeight =
+                if (constraints.hasBoundedHeight) {
+                    (constraints.maxHeight - wrappedAction.height - actionTopGap).coerceAtLeast(0)
+                } else {
+                    Constraints.Infinity
+                }
+            val notePlaceable =
+                notePart.measure(
+                    Constraints(
+                        maxWidth = (room - closePlaceable.width).coerceAtLeast(0),
+                        maxHeight = noteMaxHeight,
+                    ),
+                )
+            val topHeight = maxOf(notePlaceable.height, closePlaceable.height).coerceAtMost(noteMaxHeight)
             val height = constraints.constrainHeight(topHeight + actionTopGap + wrappedAction.height)
             layout(room, height) {
                 notePlaceable.placeRelative(0, ((topHeight - notePlaceable.height) / 2).coerceAtLeast(0))

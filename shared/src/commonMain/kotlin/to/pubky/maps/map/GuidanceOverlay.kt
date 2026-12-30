@@ -191,8 +191,8 @@ fun GuidanceOverlay(
                                 )
                             }
                             Spacer(Modifier.width(MapControlMargin))
-                            credits()
-                            Spacer(Modifier.weight(1f))
+                            Box(Modifier.weight(1f)) { credits() }
+                            Spacer(Modifier.width(MapButtonGap))
                             buttons()
                         }
                     }
@@ -229,16 +229,26 @@ fun GuidanceOverlay(
         if (sideOverlayAtTopEnd) {
             var keptPlace by remember { mutableStateOf(ui.guidedPlace) }
             if (ui.guidedPlace != null) keptPlace = ui.guidedPlace
-            val topEndButtons =
-                (if (showRecenter) 1 else 0) +
-                    (if (ui.voice != null) 1 else 0) +
-                    (if (!searchOpen && ui.onSearchAlongRoute != null) 1 else 0)
-            val topEndReserve = if (topEndButtons == 0) 0.dp else (TouchTarget * topEndButtons) + (MapButtonGap * topEndButtons)
-            val topEndMaxHeight = (maxHeight - topEndReserve).coerceAtLeast(156.dp)
-            val topEndWidth = minOf(panelWidth, (maxWidth - panelWidth - MapControlMargin).coerceAtLeast(0.dp))
+            val buttonColumn = TouchTarget + MapButtonGap
+            val endRoom = (maxWidth - panelWidth - MapControlMargin).coerceAtLeast(0.dp)
+            val besideButtons = endRoom - buttonColumn >= 200.dp
+            val topEndWidth = minOf(panelWidth, if (besideButtons) endRoom - buttonColumn else endRoom)
+            val topEndReserve =
+                if (besideButtons) {
+                    (if (largeFont) 72.dp else TouchTarget) + MapButtonGap
+                } else {
+                    (TouchTarget * 3) + (MapButtonGap * 3)
+                }
+            val topEndMaxHeight = (maxHeight - topEndReserve).coerceAtLeast(0.dp)
+            val topEndModifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .then(if (besideButtons) Modifier.padding(end = buttonColumn) else Modifier)
+                    .width(topEndWidth)
+                    .heightIn(max = topEndMaxHeight)
             AnimatedVisibility(
                 visible = guiding && !searchOpen && ui.guidedPlace != null,
-                modifier = Modifier.align(Alignment.TopEnd).width(topEndWidth).heightIn(max = topEndMaxHeight),
+                modifier = topEndModifier,
                 enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
                 exit = slideOutVertically(Motion.spatial()) { -it } + fadeOut(Motion.effectsFast()),
             ) {
@@ -246,7 +256,7 @@ fun GuidanceOverlay(
             }
             AnimatedVisibility(
                 visible = guiding && !searchOpen && ui.guidedPlace == null && stopsAhead.isNotEmpty(),
-                modifier = Modifier.align(Alignment.TopEnd).width(topEndWidth).heightIn(max = topEndMaxHeight),
+                modifier = topEndModifier,
                 enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
                 exit = slideOutVertically(Motion.spatial()) { -it } + fadeOut(Motion.effectsFast()),
             ) {
