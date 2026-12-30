@@ -85,22 +85,10 @@ internal class Localities(
 
         init {
             for (place in labels) {
-                val label = Label(place.name, normalizeForMatch(place.name), place.point.lat, place.point.lon, REACH.getValue(place.value))
-                val latCells = label.reach / METERS_PER_DEGREE / CELL_DEGREES
-                val lonCells = latCells / cos(label.lat * PI / 180).coerceAtLeast(MIN_COS)
-                val row = label.lat / CELL_DEGREES
-                val column = label.lon / CELL_DEGREES
-                val rawColumns = floor(column - lonCells).toInt()..ceil(column + lonCells).toInt()
-                val columns =
-                    if (rawColumns.last - rawColumns.first + 1 >= GRID_COLUMNS) {
-                        0 until GRID_COLUMNS
-                    } else {
-                        rawColumns.map(::wrapColumn).distinct()
-                    }
-                for (r in floor(row - latCells).toInt()..ceil(row + latCells).toInt()) {
-                    for (c in columns) {
-                        cells.getOrPut(key(r, c)) { ArrayList() } += label
-                    }
+                val reach = REACH.getValue(place.value)
+                val label = Label(place.name, normalizeForMatch(place.name), place.point.lat, place.point.lon, reach)
+                forEachCell(label.lat, label.lon, reach) { r, c ->
+                    cells.getOrPut(key(r, c)) { ArrayList() } += label
                 }
             }
         }
@@ -137,8 +125,6 @@ internal class Localities(
             lon: Double,
         ): Long = key(floor(lat / CELL_DEGREES).toInt(), wrapColumn(floor(lon / CELL_DEGREES).toInt()))
 
-        private fun wrapColumn(column: Int): Int = ((column % GRID_COLUMNS) + GRID_COLUMNS) % GRID_COLUMNS
-
         private fun key(
             row: Int,
             column: Int,
@@ -163,13 +149,43 @@ internal class Localities(
         private val REACH: Map<String, Double> = SETTLEMENT_REACH + DISTRICT_REACH
 
         /** About 2 km: a city's reach spans some 12 cells each way, a district's one or two. */
-        private const val CELL_DEGREES = 0.02
-        private const val GRID_COLUMNS = 18_000
+        internal const val CELL_DEGREES = 0.02
 
-        private const val METERS_PER_DEGREE = 111_320.0
+        internal const val GRID_COLUMNS = 18_000
+
+        internal const val METERS_PER_DEGREE = 111_320.0
 
         /** Keeps the cells of a label near a pole finite. */
-        private const val MIN_COS = 0.01
+        internal const val MIN_COS = 0.01
+
+        internal fun wrapColumn(column: Int): Int = ((column % GRID_COLUMNS) + GRID_COLUMNS) % GRID_COLUMNS
+
+        /** Calls [action] once for each `(row, column)` grid cell touched by [reachMeters] around ([lat], [lon]). */
+        internal inline fun forEachCell(
+            lat: Double,
+            lon: Double,
+            reachMeters: Double,
+            action: (row: Int, column: Int) -> Unit,
+        ) {
+            if (!lat.isFinite() || !lon.isFinite() || !reachMeters.isFinite() || reachMeters < 0.0) return
+            val latCells = reachMeters / METERS_PER_DEGREE / CELL_DEGREES
+            val lonCells = latCells / cos(lat * PI / 180).coerceAtLeast(MIN_COS)
+            val row = lat / CELL_DEGREES
+            val column = lon / CELL_DEGREES
+            val firstRow = floor(row - latCells).toInt()
+            val lastRow = ceil(row + latCells).toInt()
+            val rawFirstColumn = floor(column - lonCells).toInt()
+            val rawLastColumn = ceil(column + lonCells).toInt()
+            val fullCircle = rawLastColumn.toLong() - rawFirstColumn + 1 >= GRID_COLUMNS
+            val firstColumn = if (fullCircle) 0 else rawFirstColumn
+            val lastColumn = if (fullCircle) GRID_COLUMNS - 1 else rawLastColumn
+            for (rawC in firstColumn..lastColumn) {
+                val c = if (fullCircle) rawC else wrapColumn(rawC)
+                for (r in firstRow..lastRow) {
+                    action(r, c)
+                }
+            }
+        }
 
         /** Distance on a plane, enough within a few kilometres and much cheaper than a great circle. */
         private fun metersBetween(
