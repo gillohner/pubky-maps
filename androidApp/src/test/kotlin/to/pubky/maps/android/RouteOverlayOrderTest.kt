@@ -40,6 +40,7 @@ import to.pubky.maps.map.ROUTE_LAYER_ID
 import to.pubky.maps.map.ROUTE_START_LAYER_ID
 import to.pubky.maps.map.ROUTE_STEP_LAYER_ID
 import to.pubky.maps.map.ROUTE_STOP_LAYER_PREFIX
+import to.pubky.maps.map.ROUTE_THROUGH_LAYER_ID
 import to.pubky.maps.map.RouteStopPins
 import to.pubky.maps.map.SAVED_PLACES_LAYER_ID
 import to.pubky.maps.map.SEARCH_RESULTS_LAYER_PREFIX
@@ -102,6 +103,7 @@ class RouteOverlayOrderTest {
                     visibleStops = listOf(RouteStop(stopPlace.uri, stopPoint, stopPlace.name.orEmpty(), stopPlace.osm)) to 1,
                     onSelectStop = {},
                     markedStep = stopPoint,
+                    throughPoints = listOf(GeoPoint(35.6596, 139.7000)),
                     savedPins = listOf(SavedEntry(stopPlace.uri, Kept.Phone, stopPlace.name, point = stopPoint)),
                     onSelectSavedPin = {},
                     pinnedPoint = destination,
@@ -115,6 +117,7 @@ class RouteOverlayOrderTest {
             }
         val order = layers.map { it.first }
         val routeIndex = order.indexOf(ROUTE_LAYER_ID)
+        val throughIndex = order.indexOf(ROUTE_THROUGH_LAYER_ID)
         val routeCasingIndex = order.indexOf(ROUTE_CASING_LAYER_ID)
         val savedIndex = order.indexOf(SAVED_PLACES_LAYER_ID)
         val placeIndex = order.indexOf(LINKED_PLACE_LAYER_ID)
@@ -127,6 +130,10 @@ class RouteOverlayOrderTest {
 
         val highestUnderMarker = maxOf(savedIndex, placeIndex, pharmacySearchIndex, selectedSearchIndex, selectedRingIndex)
         assertTrue("route line and casing must exist in $order", routeCasingIndex >= 0 && routeIndex > routeCasingIndex)
+        assertTrue(
+            "route through dots must sit immediately above route line and below pins: $order",
+            throughIndex > routeIndex && throughIndex < minOf(savedIndex, placeIndex),
+        )
         assertTrue("route line must sit below saved and place pins: $order", routeIndex < minOf(savedIndex, placeIndex))
         assertTrue("route start must sit above search and saved pins: $order", routeStartIndex > highestUnderMarker)
         assertTrue("numbered stop pin 1 must sit above search and saved pins: $order", stop1Index > highestUnderMarker)

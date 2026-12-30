@@ -663,4 +663,26 @@ class ValhallaTest {
             parseValhallaRouteWithAlternatives(brokenEntriesJson, maxPoints = 5)
         }
     }
+
+    @Test
+    fun routeWaypointsBodyMarksThroughPointsAndDisablesAlternates() {
+        val waypoints =
+            listOf(
+                RouteWaypoint(GeoPoint(52.52, 13.405)),
+                RouteWaypoint(GeoPoint(52.45, 13.20), through = true),
+                RouteWaypoint(GeoPoint(52.39, 13.064)),
+            )
+        val obj =
+            Json
+                .parseToJsonElement(
+                    valhallaRouteWaypointsBody(waypoints, TravelMode.Bike, alternates = 2),
+                ).jsonObject
+        val locations = obj["locations"]!!.jsonArray
+        assertEquals(3, locations.size)
+        assertEquals("break", locations[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("through", locations[1].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("break", locations[2].jsonObject["type"]!!.jsonPrimitive.content)
+        // Valhalla ignores alternates cleanly; we omit alternates whenever `through` points exist.
+        assertNull(obj["alternates"])
+    }
 }

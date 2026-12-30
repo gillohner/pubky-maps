@@ -106,7 +106,13 @@ fun plannedRouteSignature(
     val start = route.points.firstOrNull()
     val end = route.points.lastOrNull()
     val stops = directions.stops.joinToString(",") { it.placeUri }
-    return "${directions.mode.name}|$placeName|${directions.from?.placeUri.orEmpty()}|${directions.reversed}|$stops|" +
+    val through =
+        if (directions.throughPoints.isEmpty()) {
+            ""
+        } else {
+            "|through:" + directions.throughPoints.joinToString(",") { "${it.legIndex}:${it.point.lat},${it.point.lon}" }
+        }
+    return "${directions.mode.name}|$placeName|${directions.from?.placeUri.orEmpty()}|${directions.reversed}|$stops$through|" +
         "${route.meters}|${route.seconds}|${route.points.size}|${start?.lat},${start?.lon}|${end?.lat},${end?.lon}"
 }
 

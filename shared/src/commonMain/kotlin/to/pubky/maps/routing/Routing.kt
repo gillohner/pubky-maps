@@ -94,6 +94,15 @@ interface VehicleRouting {
     ): RouteAnswer
 }
 
+/** Routes through [waypoints] (supporting `break` and `through` locations) with an explicit [VehicleProfile]. */
+interface WaypointRouting {
+    suspend fun routeWaypoints(
+        waypoints: List<RouteWaypoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
+    ): RouteAnswer
+}
+
 /** Routes through two [points] while requesting up to [maxAlternatives] alternative routes when supported. */
 interface AlternativeRouting {
     suspend fun routeWithAlternatives(
@@ -122,6 +131,12 @@ fun interface AvoidBaselineRouting {
         vehicleWithoutAvoids: VehicleProfile,
         preferredServer: String?,
     ): RouteAnswer
+
+    suspend fun baselineRouteWaypoints(
+        waypoints: List<RouteWaypoint>,
+        vehicleWithoutAvoids: VehicleProfile,
+        preferredServer: String?,
+    ): RouteAnswer = baselineRoute(waypoints.map { it.point }, vehicleWithoutAvoids, preferredServer)
 }
 
 /** Routes through [points] in order (start, any stops, end), through the routing servers of the user's list. */
@@ -207,6 +222,7 @@ class HttpRouting(
     private val vehicle: () -> VehicleProfile = { VehicleProfile.Default },
 ) : Routing,
     VehicleRouting,
+    WaypointRouting,
     AlternativeRouting,
     MatrixRouting,
     OptimizedRouting,
@@ -226,9 +242,15 @@ class HttpRouting(
         points: List<GeoPoint>,
         mode: TravelMode,
         vehicle: VehicleProfile,
+    ): RouteAnswer = routeWaypoints(points.map { RouteWaypoint(it) }, mode, vehicle)
+
+    override suspend fun routeWaypoints(
+        waypoints: List<RouteWaypoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
     ): RouteAnswer =
         executeRouteRequest(
-            points = points,
+            waypoints = waypoints,
             mode = mode,
             vehicle = vehicle,
             urlFor = ::valhallaRouteUrl,
@@ -248,7 +270,7 @@ class HttpRouting(
     ): RouteAnswer {
         val askAlternatives = if (points.size == 2 && mode != TravelMode.Transit) maxAlternatives.coerceAtLeast(0) else 0
         return executeRouteRequest(
-            points = points,
+            waypoints = points.map { RouteWaypoint(it) },
             mode = mode,
             vehicle = vehicle,
             alternates = askAlternatives,
@@ -271,6 +293,12 @@ class HttpRouting(
         points: List<GeoPoint>,
         vehicleWithoutAvoids: VehicleProfile,
         preferredServer: String?,
+    ): RouteAnswer = baselineRouteWaypoints(points.map { RouteWaypoint(it) }, vehicleWithoutAvoids, preferredServer)
+
+    override suspend fun baselineRouteWaypoints(
+        waypoints: List<RouteWaypoint>,
+        vehicleWithoutAvoids: VehicleProfile,
+        preferredServer: String?,
     ): RouteAnswer {
         val currentServers = servers()
         val serverList =
@@ -280,7 +308,7 @@ class HttpRouting(
                 else -> return RouteAnswer.Unreachable
             }
         return executeRouteRequest(
-            points = points,
+            waypoints = waypoints,
             mode = TravelMode.Car,
             vehicle = vehicleWithoutAvoids,
             urlFor = ::valhallaRouteUrl,
@@ -305,7 +333,7 @@ class HttpRouting(
         vehicle: VehicleProfile,
     ): OptimizedRouteAnswer =
         executeRouteRequest(
-            points = points,
+            waypoints = points.map { RouteWaypoint(it) },
             mode = mode,
             vehicle = vehicle,
             urlFor = ::valhallaOptimizedRouteUrl,
@@ -320,7 +348,7 @@ class HttpRouting(
         )
 
     private suspend fun <T> executeRouteRequest(
-        points: List<GeoPoint>,
+        waypoints: List<RouteWaypoint>,
         mode: TravelMode,
         vehicle: VehicleProfile,
         urlFor: (String) -> String,
@@ -331,9 +359,15 @@ class HttpRouting(
         onUnreachable: () -> T,
     ): T {
         val routeUnits = units()
-        val bodyWithoutAlternates = valhallaRouteBody(points, mode, routeUnits, vehicle, alternates = 0)
+        val bodyWithoutAlternates = valhallaRouteWaypointsBody(waypoints, mode, routeUnits, vehicle, alternates = 0)
         val bodyWithAlternates =
-            if (alternates > 0) valhallaRouteBody(points, mode, routeUnits, vehicle, alternates = alternates) else bodyWithoutAlternates
+            if (alternates >
+                0
+            ) {
+                valhallaRouteWaypointsBody(waypoints, mode, routeUnits, vehicle, alternates = alternates)
+            } else {
+                bodyWithoutAlternates
+            }
         var refusal: NoRouteReason? = null
         val answer =
             fallback.first(serverList) { server ->

@@ -182,6 +182,7 @@ const val ROUTE_ALT_LAYER_ID = "route-alt"
 const val ROUTE_ALT_LABEL_LAYER_PREFIX = "route-alt-label-"
 const val ROUTE_CASING_LAYER_ID = "route-casing"
 const val ROUTE_LAYER_ID = "route"
+const val ROUTE_THROUGH_LAYER_ID = "route-through"
 const val ROUTE_STEP_LAYER_ID = "route-step"
 const val ROUTE_START_LAYER_ID = "route-start"
 const val ROUTE_STOP_LAYER_PREFIX = "route-stop-"
@@ -262,6 +263,29 @@ internal fun RouteStepMark(point: GeoPoint) {
             strokeWidth = const(3.dp),
         )
     }
+}
+
+/** Small white dots with a route-blue ring marking `through` shaping points along the route line. */
+@Composable
+internal fun RouteThroughDots(points: List<GeoPoint>) {
+    if (points.isEmpty()) return
+    val features =
+        remember(points) {
+            FeatureCollection(
+                points.map { point ->
+                    Feature(geometry = Point(Position(longitude = point.lon, latitude = point.lat)), properties = null)
+                },
+            )
+        }
+    val source = rememberGeoJsonSource(GeoJsonData.Features(features))
+    CircleLayer(
+        id = ROUTE_THROUGH_LAYER_ID,
+        source = source,
+        radius = const(5.5.dp),
+        color = const(Color.White),
+        strokeColor = const(MapColors.RouteCasing),
+        strokeWidth = const(2.5.dp),
+    )
 }
 
 /**

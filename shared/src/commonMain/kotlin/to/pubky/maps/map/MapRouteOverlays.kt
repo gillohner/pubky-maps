@@ -104,6 +104,7 @@ import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitItinerary
 import to.pubky.maps.routing.TransitStopPoint
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.VoiceQueryInput
 import to.pubky.maps.search.SearchController
 import to.pubky.maps.search.SearchMode
@@ -249,6 +250,7 @@ internal class MapStyleRouteState(
     val onSelectDepartureStop: ((TransitStopPoint) -> Unit)? = null,
     val routeStart: GeoPoint?,
     val visibleStops: Pair<List<RouteStop>, Int>,
+    val throughPoints: List<GeoPoint> = emptyList(),
     val markedStep: GeoPoint?,
     val transitVectorActive: Boolean = false,
     val transitOverpassCollections: TransitOverpassCollections? = null,
@@ -414,6 +416,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         alternativesDark = input.dark || detailLayers.satelliteActive,
         routeStart = routes.routeStart,
         visibleStops = routes.visibleStops,
+        throughPoints = routes.throughPoints,
         onSelectStop = if (input.guiding) null else openTapped,
         markedStep = routes.markedStep,
         locationIndicator = { UserLocationIndicator(input.locationState) },
@@ -669,6 +672,7 @@ fun MapPinAndRouteOverlays(
     alternativeRoutes: List<AlternativeRouteOption> = emptyList(),
     onSelectAlternative: ((Int) -> Unit)? = null,
     alternativesDark: Boolean = false,
+    throughPoints: List<GeoPoint> = emptyList(),
     alongRoutePins: State<AlongRoutePinsState?> = EmptyAlongRoutePinsState,
 ) {
     // Under the chosen route line, location dot and every pin.
@@ -686,6 +690,7 @@ fun MapPinAndRouteOverlays(
             drawn = routeDrawn,
             onDrawn = onRouteDrawn,
         )
+        RouteThroughDots(throughPoints)
         if (alternativeRoutes.isNotEmpty()) {
             RouteAlternativeLabels(
                 alternatives = alternativeRoutes,
@@ -771,6 +776,8 @@ class MapRouteUiState(
     val focusedTransitVectorStopState: MutableState<GeoPoint?> = mutableStateOf(null),
     val mapFuelOverlayState: MutableState<MapFuelOverlayState> = mutableStateOf(MapFuelOverlayState()),
     val selectedEmissionZoneState: MutableState<MapEmissionZoneDetail?> = mutableStateOf(null),
+    val routeDragActiveState: MutableState<RouteDragActive?> = mutableStateOf(null),
+    val routeThroughRemoveIndexState: MutableState<Int?> = mutableStateOf(null),
 ) {
     val pickingArea: Boolean get() = pickingAreaState.value
 
@@ -1081,6 +1088,30 @@ internal fun MapRouteOverlaysAndScreen(
                             ui.tappedState.value = ui.routeHostPlaceState.value
                         }
                     },
+                onAddThroughToRoute =
+                    directions
+                        ?.takeIf {
+                            directionsState != null &&
+                                !directionsState.guiding &&
+                                directionsState.mode != TravelMode.Transit &&
+                                directionsState.status is RouteStatus.Found &&
+                                directionsState.canAddThroughPoint
+                        }?.let { dir ->
+                            { point ->
+                                search?.controller?.close()
+                                links.onClosePlace()
+                                ui.tappedState.value = ui.routeHostPlaceState.value
+                                dir.addThroughPoint(point) { outcome ->
+                                    handleRouteDragOutcome(
+                                        outcome = outcome,
+                                        actionMessage = "Route updated",
+                                        directions = dir,
+                                        snackbarHostState = map.snackbarHostState,
+                                        scope = map.scope,
+                                    )
+                                }
+                            }
+                        },
                 context.onReportProblem,
                 onEditOsmPlace = writes.onEditOsmPlace,
                 onAddOsmPlace = writes.onAddOsmPlace,
@@ -1721,8 +1752,13 @@ private fun MapRouteScreen(
         collection = slots.collectionSlot,
         transitRoute = slots.transitRouteSlot,
     ) {
-        MaplibreMap(
-            state = mapState,
+        RouteMapWithDragOverlay(
+            ui = ui,
+            mapState = mapState,
+            directions = session.directions,
+            directionsState = session.directionsState,
+            snackbarHostState = map.snackbarHostState,
+            scope = map.scope,
             interactions =
                 remember(mapState, places) {
                     MapInteractions {
@@ -1827,8 +1863,23 @@ private fun MapRouteScreen(
                                     // No position while the map cannot yet convert screen points.
                                     val at = event.position
                                     val liveSession = currentSession
+                                    val liveDir = liveSession.directionsState
+                                    val liveRoute = (liveDir?.status as? RouteStatus.Found)?.route
+                                    val routeHit =
+                                        !liveSession.guiding &&
+                                            ui.onMapRoutePickState.value == null &&
+                                            liveDir != null &&
+                                            liveDir.mode != TravelMode.Transit &&
+                                            liveRoute != null &&
+                                            mapState.hitTestRouteAtDp(
+                                                event.screenOffset,
+                                                liveRoute.points,
+                                                liveDir.throughPoints,
+                                            ) != null
                                     if (places == null || mapTapBlocked(liveSession.transitGuiding, ui.pickingArea) ||
                                         ui.alongRouteOpenState.value ||
+                                        ui.routeDragActiveState.value != null ||
+                                        routeHit ||
                                         at == null
                                     ) {
                                         return@onEvent ClickResult.Pass
@@ -1841,10 +1892,7 @@ private fun MapRouteScreen(
                         }
                     }
                 },
-        ) {
-            // No overlay of the library's own: its default draws MapLibre's logo and an attribution line,
-            // where the app shows its credits chip; the scale bar and the compass are in MapScreen.
-        }
+        )
     }
 }
 

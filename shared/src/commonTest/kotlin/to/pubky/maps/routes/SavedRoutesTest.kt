@@ -6,6 +6,7 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.RouteThroughPoint
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.Gpx
@@ -81,14 +82,28 @@ class SavedRoutesTest {
     }
 
     @Test
-    fun routeSignatureDiffersWhenModeOrStopsOrWayRoundChange() {
+    fun routeSignatureDiffersWhenModeOrStopsOrWayRoundOrThroughPointsChange() {
         val route = Route(points = listOf(zurich, bern), seconds = 3600.0, meters = 120_000.0)
         val base = Directions("u", bern, TravelMode.Car, zurich, RouteStatus.Found(route, "s"))
         val bike = base.copy(mode = TravelMode.Bike)
         val reversed = base.copy(reversed = true)
+        val shaped = base.copy(throughPoints = listOf(RouteThroughPoint(GeoPoint(47.15, 7.95), legIndex = 0)))
         assertNotEquals(plannedRouteSignature("Bern", base), plannedRouteSignature("Bern", bike))
         assertNotEquals(plannedRouteSignature("Bern", base), plannedRouteSignature("Bern", reversed))
+        assertNotEquals(plannedRouteSignature("Bern", base), plannedRouteSignature("Bern", shaped))
         assertNull(plannedRouteSignature("Bern", base.copy(status = RouteStatus.Finding)))
+
+        // GPX export keeps the dragged route's track line without writing unnamed `through` points as <wpt>.
+        val draggedGpx =
+            assertNotNull(
+                savedRouteGpxForDirections(
+                    "Bern",
+                    shaped.copy(status = RouteStatus.Found(route.copy(points = listOf(zurich, GeoPoint(47.15, 7.95), bern)), "s")),
+                ),
+            )
+        val parsed = assertNotNull(Gpx.read(draggedGpx.text))
+        assertEquals(3, parsed.lines.single().size)
+        assertTrue(parsed.waypoints.isEmpty())
     }
 
     @Test

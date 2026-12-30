@@ -750,7 +750,7 @@ class TrackWiringTest {
                         trackMark = trackMark,
                         onTrackMarkChange = { trackMark = it },
                         onCardPlacedFor = {},
-                        startDirections = { uri, point, osm, _, _, _, _ ->
+                        startDirections = { uri, point, osm, _, _, _, _, _ ->
                             started += PlaceRef(uri, name = null, point = point, osm = osm, source = PlaceSource.Coordinates)
                         },
                         openTapped = { tappedOpened += it },

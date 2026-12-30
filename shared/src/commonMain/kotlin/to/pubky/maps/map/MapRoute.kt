@@ -892,6 +892,7 @@ fun MapRoute(
                     onSelectDepartureStop = { stop -> places?.departures?.focusRunStop(stop) },
                     routeStart = routeStart,
                     visibleStops = visibleStops,
+                    throughPoints = visibleThroughPoints(directionsState, ui.routeDragActiveState.value?.editingIndex),
                     markedStep = markedStep,
                     transitVectorActive = transitVector.active && transitOn && !transitVector.remoteFailed,
                     transitOverpassCollections =
@@ -1640,7 +1641,7 @@ private fun KeepLastRouteEffect(
         if (kept.from != null) directions.chooseStart(kept.from) else directions.clearStart()
         tappedState.value = kept.place
         routeHostPlaceState.value = kept.place
-        startDirections(kept.place.uri, point, kept.place.osm, kept.reversed, kept.stops, kept.mode, false)
+        startDirections(kept.place.uri, point, kept.place.osm, kept.reversed, kept.stops, kept.mode, false, kept.throughPoints)
     }
     val routeHostPlace = routeHostPlaceState.value
     LaunchedEffect(restoredLastRoute, directionsState, routeHostPlace) {
@@ -1658,6 +1659,14 @@ private fun KeepLastRouteEffect(
                         osm = open.placeOsm,
                         source = PlaceSource.Map,
                     )
+            val keptThrough =
+                if (open.guiding) {
+                    open.throughPoints.drop(open.passedThrough).map {
+                        it.copy(legIndex = (it.legIndex - open.reachedStops).coerceIn(0, open.stopsAhead.size))
+                    }
+                } else {
+                    open.throughPoints
+                }
             lastRoute.save(
                 KeptRoute(
                     place = host,
@@ -1665,6 +1674,7 @@ private fun KeepLastRouteEffect(
                     reversed = open.reversed,
                     from = open.from,
                     stops = if (open.guiding) open.stopsAhead else open.stops,
+                    throughPoints = keptThrough,
                 ),
             )
         }
@@ -2034,6 +2044,7 @@ fun rememberPlacePage(
     startDirections: StartDirections?,
     directions: DirectionsUi?,
     onAddToRoute: ((PlaceRef, String, GeoPoint) -> Unit)?,
+    onAddThroughToRoute: ((GeoPoint) -> Unit)? = null,
     onReportProblem: ((NoteTarget) -> Unit)?,
     onEditOsmPlace: ((OsmEditTarget) -> Unit)? = null,
     onAddOsmPlace: ((GeoPoint) -> Unit)? = null,
@@ -2247,6 +2258,14 @@ fun rememberPlacePage(
                 if (route == null) {
                     actionPoint?.let { pt ->
                         onAddToRoute?.let { add -> { add(shown.place, page.title, pt) } }
+                    }
+                } else {
+                    null
+                },
+            onAddThroughPoint =
+                if (route == null) {
+                    actionPoint?.let { pt ->
+                        onAddThroughToRoute?.let { addThrough -> { addThrough(pt) } }
                     }
                 } else {
                     null

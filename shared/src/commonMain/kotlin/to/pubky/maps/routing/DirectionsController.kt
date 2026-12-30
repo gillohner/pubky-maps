@@ -92,6 +92,7 @@ sealed interface RouteStatus {
         val routes: List<Route> = listOf(route),
         val selectedIndex: Int = 0,
         val alternativeOptions: List<AlternativeRouteOption> = emptyList(),
+        val askedWaypoints: List<RouteWaypoint> = askedPoints.map { RouteWaypoint(it) },
     ) : RouteStatus
 
     /** Public transport planner found [plan]; [selectedIndex] is drawn on the map. */
@@ -117,6 +118,9 @@ sealed interface RouteStatus {
 
 /** How many intermediate stops a route may hold between its start and its destination. */
 const val MAX_ROUTE_STOPS = 8
+
+/** How many dragged `through` shaping points a road route may hold apart from [MAX_ROUTE_STOPS]. */
+const val MAX_ROUTE_THROUGH_POINTS = 5
 
 /** Minimum intermediate stops before **Best order** optimization is offered. */
 const val MIN_STOPS_TO_OPTIMIZE = 3
@@ -211,6 +215,33 @@ data class RouteStop(
     val osm: OsmId? = null,
 )
 
+/** A shaping point on a road route ([Directions.throughPoints]), dragged on the line or added via Place page (`type: "through"`). */
+data class RouteThroughPoint(
+    val point: GeoPoint,
+    val legIndex: Int = 0,
+)
+
+/** Snapshot captured before a `through`-point edit so Undo restores the prior route cleanly. */
+data class RouteThroughSnapshot(
+    val opening: Int,
+    val mode: TravelMode,
+    val reversed: Boolean,
+    val from: RouteStart?,
+    val stops: List<RouteStop>,
+    val previousDirections: Directions,
+)
+
+/** Outcome of adding, moving, or removing a `through` point while an existing road route is open. */
+sealed interface RouteDragEditOutcome {
+    data class Applied(
+        val snapshot: RouteThroughSnapshot,
+    ) : RouteDragEditOutcome
+
+    data class KeptPrevious(
+        val message: String,
+    ) : RouteDragEditOutcome
+}
+
 /** One-shot spoken confirmation during guidance (e.g. adding or skipping a stop). */
 data class GuidanceAnnouncement(
     val id: Int,
@@ -240,6 +271,10 @@ data class Directions(
      * reroute or a new mode/retry after End, and dropped from [stops] together with the new route.
      */
     val reachedStops: Int = 0,
+    /** Intermediate `through` shaping points along road legs (`0..stops.size`), apart from [stops]. */
+    val throughPoints: List<RouteThroughPoint> = emptyList(),
+    /** How many leading [throughPoints] have already been passed during guidance. */
+    val passedThrough: Int = 0,
     /**
      * Which opening of directions these are ([DirectionsController.start] counts them): the same for
      * the directions' other modes and way round, another once they are started again.
@@ -330,6 +365,9 @@ data class Directions(
     /** Whether another intermediate stop can still be added (up to [MAX_ROUTE_STOPS], not in [TravelMode.Transit]). */
     val canAddStop: Boolean get() = mode != TravelMode.Transit && stops.size < MAX_ROUTE_STOPS
 
+    /** Whether another `through` shaping point can still be added (up to [MAX_ROUTE_THROUGH_POINTS], not in [TravelMode.Transit]). */
+    val canAddThroughPoint: Boolean get() = mode != TravelMode.Transit && throughPoints.size < MAX_ROUTE_THROUGH_POINTS
+
     /** Whether **Best order** optimization can run ([MIN_STOPS_TO_OPTIMIZE]+ stops, known origin, not Transit or guiding). */
     val canOptimizeStops: Boolean
         get() = mode != TravelMode.Transit && stops.size >= MIN_STOPS_TO_OPTIMIZE && origin != null && !guiding
@@ -348,12 +386,41 @@ data class Directions(
                 stops
             }
 
-    /** All waypoints' points in the order the route goes (start, stops, end), or null while [origin] is missing. */
-    fun routePoints(): List<GeoPoint>? {
+    /** The `through` points still ahead during guidance, or all planned `through` points while planning (empty in Transit). */
+    val throughPointsAhead: List<RouteThroughPoint>
+        get() =
+            if (mode == TravelMode.Transit) {
+                emptyList()
+            } else if (guiding) {
+                throughPoints.drop(passedThrough)
+            } else {
+                throughPoints
+            }
+
+    /** All waypoints (endpoints, stops, and `through` shaping points) in route order, or null while [origin] is missing. */
+    fun routeWaypoints(): List<RouteWaypoint>? {
         val other = origin ?: return null
-        val middle = stops.map { it.point }
-        return if (reversed) listOf(place) + middle + other else listOf(other) + middle + place
+        val firstEnd = if (reversed) place else other
+        val lastEnd = if (reversed) other else place
+        if (mode == TravelMode.Transit) {
+            return listOf(RouteWaypoint(firstEnd), RouteWaypoint(lastEnd))
+        }
+        return buildList {
+            add(RouteWaypoint(firstEnd))
+            for (leg in 0..stops.size) {
+                for (tp in throughPoints) {
+                    if (tp.legIndex == leg) add(RouteWaypoint(tp.point, through = true))
+                }
+                if (leg < stops.size) {
+                    add(RouteWaypoint(stops[leg].point))
+                }
+            }
+            add(RouteWaypoint(lastEnd))
+        }
     }
+
+    /** All waypoints' points in the order the route goes (start, stops, through points, end), or null while [origin] is missing. */
+    fun routePoints(): List<GeoPoint>? = routeWaypoints()?.map { it.point }
 
     /** The found route the map still has to fit, once per route. */
     val routeToFit: RouteStatus.Found? get() = (status as? RouteStatus.Found)?.takeIf { !routeFitted }
@@ -530,6 +597,7 @@ class DirectionsController(
     private var locating: Job? = null
     private var rebuildingForStopChange = false
     private var pendingStops: List<RouteStop>? = null
+    private var pendingThrough: List<RouteThroughPoint>? = null
 
     /**
      * The start the directions to [placeUri] at [place] (the OpenStreetMap element [osm] when known)
@@ -607,9 +675,17 @@ class DirectionsController(
         placeOsm: OsmId? = null,
         stops: List<RouteStop> = emptyList(),
         mode: TravelMode = lastMode,
+        throughPoints: List<RouteThroughPoint> = emptyList(),
     ) {
         openings += 1
         lastMode = mode
+        val cleanStops = if (mode == TravelMode.Transit) emptyList() else stops.take(MAX_ROUTE_STOPS)
+        val cleanThrough =
+            if (mode == TravelMode.Transit) {
+                emptyList()
+            } else {
+                throughPoints.take(MAX_ROUTE_THROUGH_POINTS).map { it.copy(legIndex = it.legIndex.coerceIn(0, cleanStops.size)) }
+            }
         val directions =
             Directions(
                 placeUri,
@@ -619,7 +695,8 @@ class DirectionsController(
                 RouteStatus.Locating,
                 reversed = reversed,
                 from = startFor(placeUri, place, placeOsm),
-                stops = if (mode == TravelMode.Transit) emptyList() else stops.take(MAX_ROUTE_STOPS),
+                stops = cleanStops,
+                throughPoints = cleanThrough,
                 opening = openings,
                 placeOsm = placeOsm,
             )
@@ -671,7 +748,19 @@ class DirectionsController(
      */
     fun swap() {
         val current = state.value ?: return
-        val changed = current.copy(reversed = !current.reversed, stops = current.stops.reversed(), reachedStops = 0)
+        val lastLeg = current.stops.size
+        val swappedThrough =
+            current.throughPoints.reversed().map { tp ->
+                tp.copy(legIndex = (lastLeg - tp.legIndex).coerceIn(0, lastLeg))
+            }
+        val changed =
+            current.copy(
+                reversed = !current.reversed,
+                stops = current.stops.reversed(),
+                reachedStops = 0,
+                throughPoints = swappedThrough,
+                passedThrough = 0,
+            )
         if (changed.origin != null) ask(changed) else set(changed)
     }
 
@@ -697,7 +786,8 @@ class DirectionsController(
             }
         val target = current.stops.toMutableList().apply { add(insertIndex, stop) }
         val nextReached = if (!insertAfterEarlierStops) current.reachedStops else minOf(current.reachedStops, insertIndex)
-        updateStops(current, target, nextReached)
+        val adjustedThrough = adjustThroughPointsOnStopInserted(current.throughPoints, insertIndex)
+        updateStops(current, target, nextReached, adjustedThrough)
     }
 
     /** Replaces the stop at [index] with [stop] and asks again if an origin is known. */
@@ -715,7 +805,8 @@ class DirectionsController(
         val current = state.value ?: return
         if (current.guiding || current.mode == TravelMode.Transit || index !in current.stops.indices) return
         val nextReached = if (index < current.reachedStops) (current.reachedStops - 1).coerceAtLeast(0) else current.reachedStops
-        updateStops(current, current.stops.toMutableList().apply { removeAt(index) }, nextReached)
+        val adjustedThrough = adjustThroughPointsOnStopRemoved(current.throughPoints, index)
+        updateStops(current, current.stops.toMutableList().apply { removeAt(index) }, nextReached, adjustedThrough)
     }
 
     /** Inserts [stop] back at [index] (for Undo after removing a stop) when still under [MAX_ROUTE_STOPS]. */
@@ -743,14 +834,105 @@ class DirectionsController(
         }
         val reordered = current.stops.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
         val nextReached = minOf(current.reachedStops, fromIndex, toIndex)
-        updateStops(current, reordered, nextReached)
+        updateStops(current, reordered, nextReached, emptyList())
     }
 
     /** Replaces all intermediate stops with [stops] (capped to [MAX_ROUTE_STOPS]) and asks again if an origin is known. */
     fun setStops(stops: List<RouteStop>) {
         val current = state.value ?: return
         if (current.guiding || current.mode == TravelMode.Transit) return
-        updateStops(current, stops.take(MAX_ROUTE_STOPS), 0)
+        updateStops(current, stops.take(MAX_ROUTE_STOPS), 0, emptyList())
+    }
+
+    /**
+     * Inserts a `through` shaping point near [point] into the active planned road route, snapping it
+     * to the returned route line on success and keeping the existing route on failure.
+     */
+    fun addThroughPoint(
+        point: GeoPoint,
+        onResult: (RouteDragEditOutcome) -> Unit = {},
+    ) {
+        val current = state.value ?: return
+        val found = current.status as? RouteStatus.Found ?: return
+        if (current.guiding || current.origin == null || current.mode == TravelMode.Transit) return
+        if (!current.canAddThroughPoint) {
+            onResult(RouteDragEditOutcome.KeptPrevious("You can add up to $MAX_ROUTE_THROUGH_POINTS route points"))
+            return
+        }
+        val (legIndex, insertIdx) = throughPointInsertion(found.route, current.stops.size, current.throughPoints, point)
+        val nextThrough = current.throughPoints.toMutableList().apply { add(insertIdx, RouteThroughPoint(point, legIndex)) }
+        editThroughPoints(current, nextThrough, onResult)
+    }
+
+    /** Moves an existing `through` point at [index] to [point], keeping the existing route on failure. */
+    fun moveThroughPoint(
+        index: Int,
+        point: GeoPoint,
+        onResult: (RouteDragEditOutcome) -> Unit = {},
+    ) {
+        val current = state.value ?: return
+        if (current.guiding || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found || current.origin == null) return
+        if (index !in current.throughPoints.indices) return
+        val nextThrough =
+            current.throughPoints.mapIndexed { i, tp ->
+                if (i == index) tp.copy(point = point) else tp
+            }
+        editThroughPoints(current, nextThrough, onResult)
+    }
+
+    /** Removes the `through` point at [index], keeping the existing route on failure. */
+    fun removeThroughPoint(
+        index: Int,
+        onResult: (RouteDragEditOutcome) -> Unit = {},
+    ) {
+        val current = state.value ?: return
+        if (current.guiding || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found || current.origin == null) return
+        if (index !in current.throughPoints.indices) return
+        val nextThrough = current.throughPoints.filterIndexed { i, _ -> i != index }
+        editThroughPoints(current, nextThrough, onResult)
+    }
+
+    /** Restores a `through`-point edit captured in [snapshot] (instant when nothing else changed, else re-asks). */
+    fun restoreThroughEdit(snapshot: RouteThroughSnapshot) {
+        val now = state.value ?: return
+        if (now.guiding || now.opening != snapshot.opening || now.mode == TravelMode.Transit) return
+        val prev = snapshot.previousDirections
+        if (now.mode == snapshot.mode &&
+            now.reversed == snapshot.reversed &&
+            now.from == snapshot.from &&
+            now.stops == snapshot.stops &&
+            now.vehicle == prev.vehicle
+        ) {
+            cancelJobs()
+            asking = null
+            val restored = prev.copy(request = ++requests, routeFitted = true)
+            state.value = restored
+            if (restored.status != RouteStatus.Unreachable) health?.recovered(ServicePart.Routing)
+            val found = restored.status as? RouteStatus.Found
+            if (found != null) {
+                val waypoints = found.askedWaypoints.ifEmpty { restored.routeWaypoints().orEmpty() }
+                launchCarRouteExtras(
+                    route = found.route,
+                    server = found.server,
+                    waypoints = waypoints,
+                    activeVehicle = restored.vehicle,
+                    directions = restored,
+                    allowBaseline = true,
+                    skipEmissionZoneLaunch = restored.emissionZones.isNotEmpty(),
+                )
+            }
+            return
+        }
+        val restoredThrough =
+            if (now.reversed == snapshot.reversed && now.stops == snapshot.stops) {
+                prev.throughPoints
+            } else if (now.reversed != snapshot.reversed && now.stops == snapshot.stops.reversed()) {
+                val lastLeg = now.stops.size
+                prev.throughPoints.reversed().map { it.copy(legIndex = (lastLeg - it.legIndex).coerceIn(0, lastLeg)) }
+            } else {
+                return
+            }
+        ask(now.copy(throughPoints = restoredThrough, passedThrough = 0), preserveRouteFit = true)
     }
 
     /**
@@ -801,18 +983,30 @@ class DirectionsController(
                                 asked.stops
                             }
                         val changed = reordered != asked.stops
-                        val optimizedPoints = now.copy(stops = reordered, reachedStops = 0).routePoints() ?: points
+                        val optimizedDirections =
+                            now.copy(
+                                stops = reordered,
+                                reachedStops = 0,
+                                throughPoints = emptyList(),
+                                passedThrough = 0,
+                            )
+                        val optimizedWaypoints = optimizedDirections.routeWaypoints() ?: points.map { RouteWaypoint(it) }
+                        val optimizedPoints = optimizedWaypoints.map { it.point }
                         val updated =
                             applyCarRouteExtras(
                                 base =
-                                    now.copy(
-                                        status = RouteStatus.Found(answer.route, answer.server, optimizedPoints),
-                                        stops = reordered,
-                                        reachedStops = 0,
+                                    optimizedDirections.copy(
+                                        status =
+                                            RouteStatus.Found(
+                                                answer.route,
+                                                answer.server,
+                                                optimizedPoints,
+                                                askedWaypoints = optimizedWaypoints,
+                                            ),
                                     ),
                                 route = answer.route,
                                 server = answer.server,
-                                points = optimizedPoints,
+                                waypoints = optimizedWaypoints,
                                 activeVehicle = activeVehicle,
                                 allowBaseline = true,
                             )
@@ -821,7 +1015,7 @@ class DirectionsController(
                         launchCarRouteExtras(
                             route = answer.route,
                             server = answer.server,
-                            points = optimizedPoints,
+                            waypoints = optimizedWaypoints,
                             activeVehicle = activeVehicle,
                             directions = updated,
                             allowBaseline = true,
@@ -845,9 +1039,119 @@ class DirectionsController(
         current: Directions,
         stops: List<RouteStop>,
         reachedStops: Int,
+        throughPoints: List<RouteThroughPoint> = current.throughPoints,
     ) {
-        val changed = current.copy(stops = stops, reachedStops = reachedStops)
+        val cleanThrough = throughPoints.map { it.copy(legIndex = it.legIndex.coerceIn(0, stops.size)) }
+        val changed = current.copy(stops = stops, reachedStops = reachedStops, throughPoints = cleanThrough, passedThrough = 0)
         if (changed.origin != null) ask(changed) else set(changed)
+    }
+
+    private fun editThroughPoints(
+        current: Directions,
+        nextThrough: List<RouteThroughPoint>,
+        onResult: (RouteDragEditOutcome) -> Unit,
+    ) {
+        val snapshot =
+            RouteThroughSnapshot(
+                opening = current.opening,
+                mode = current.mode,
+                reversed = current.reversed,
+                from = current.from,
+                stops = current.stops,
+                previousDirections = current,
+            )
+        val clampedThrough =
+            nextThrough
+                .take(MAX_ROUTE_THROUGH_POINTS)
+                .map { it.copy(legIndex = it.legIndex.coerceIn(0, current.stops.size)) }
+        val targetDirections = current.copy(stops = current.stops, reachedStops = 0, throughPoints = clampedThrough, passedThrough = 0)
+        val waypoints = targetDirections.routeWaypoints() ?: return
+        val activeVehicle = activeVehicleFor(current.mode)
+        cancelJobs()
+        tollGeoCache.clear()
+        val asked =
+            targetDirections.copy(
+                status = RouteStatus.Finding,
+                routeFitted = true,
+                fittedTransitId = null,
+                shownStep = null,
+                transitFocus = null,
+                request = ++requests,
+                vehicle = activeVehicle,
+                tollsPending = false,
+                routeCountries = emptySet(),
+                tolledCountries = emptySet(),
+                nonVignetteTollSteps = null,
+                avoidBaselineSeconds = null,
+                emissionZones = emptyList(),
+            )
+        state.value = asked
+        asking = asked
+        request =
+            scope.launch {
+                val answer = routeWithAlternatives(waypoints, asked.mode, activeVehicle)
+                val now = state.value
+                if (asking !== asked || now == null) return@launch
+                val status = statusOf(answer, reportFailure = false, waypoints = waypoints)
+                if (status is RouteStatus.Found) {
+                    val snappedThrough = snapThroughPointsToRoute(status.route, clampedThrough, current.stops.size)
+                    val updatedDirections =
+                        now.copy(
+                            status = status,
+                            stops = current.stops,
+                            reachedStops = 0,
+                            throughPoints = snappedThrough,
+                            passedThrough = 0,
+                            routeFitted = true,
+                        )
+                    val fullVehicle = vehicle().sanitized()
+                    val (resolvedStatus, precomputedZones) = resolveAlternativesAndZones(updatedDirections.mode, status, fullVehicle)
+                    val finalBase =
+                        updatedDirections.copy(
+                            status = resolvedStatus,
+                            routeFitted = true,
+                        )
+                    val updated =
+                        applyCarRouteExtras(
+                            base = finalBase,
+                            route = resolvedStatus.route,
+                            server = resolvedStatus.server,
+                            waypoints = waypoints,
+                            activeVehicle = activeVehicle,
+                            allowBaseline = true,
+                            precomputedEmissionZones = precomputedZones,
+                        )
+                    state.value = updated
+                    launchCarRouteExtras(
+                        route = resolvedStatus.route,
+                        server = resolvedStatus.server,
+                        waypoints = waypoints,
+                        activeVehicle = activeVehicle,
+                        directions = updated,
+                        allowBaseline = true,
+                        skipEmissionZoneLaunch = precomputedZones != null && vehicle().sanitized() == fullVehicle,
+                    )
+                    onResult(RouteDragEditOutcome.Applied(snapshot))
+                } else {
+                    val restored = snapshot.previousDirections.copy(routeFitted = true)
+                    state.value = restored
+                    if (restored.status != RouteStatus.Unreachable) health?.recovered(ServicePart.Routing)
+                    val restoredFound = restored.status as? RouteStatus.Found
+                    val restoredWaypoints = restored.routeWaypoints()
+                    if (restoredFound != null && restoredWaypoints != null) {
+                        launchCarRouteExtras(
+                            route = restoredFound.route,
+                            server = restoredFound.server,
+                            waypoints = restoredWaypoints,
+                            activeVehicle = restored.vehicle,
+                            directions = restored,
+                            allowBaseline = true,
+                        )
+                    }
+                    val message = routeDragFailureMessage(status)
+                    onResult(RouteDragEditOutcome.KeptPrevious(message))
+                }
+            }
     }
 
     /**
@@ -940,6 +1244,7 @@ class DirectionsController(
         transitAutoReplannedFor = null
         rebuildingForStopChange = false
         pendingStops = null
+        pendingThrough = null
         val started =
             current.copy(
                 guiding = true,
@@ -949,6 +1254,7 @@ class DirectionsController(
                 transitProgress = null,
                 arrivedAt = null,
                 placeName = resolvedName,
+                passedThrough = 0,
             )
         state.value = started
         if (position != null) guide(position, accuracyMeters, measuredAt)
@@ -985,9 +1291,22 @@ class DirectionsController(
         accuracy = accuracyMeters
         val progress = routeProgress(route, position, current.progress?.onRouteAlong ?: 0.0, accuracyMeters)
         val reachedStops = reachedStopCount(route, current.stops, position, progress, current.reachedStops)
+        val passedThrough =
+            passedThroughCount(
+                route = route,
+                throughPoints = current.throughPoints,
+                stopsCount = current.stops.size,
+                position = position,
+                progress = progress,
+                reachedStops = reachedStops,
+                alreadyPassed = current.passedThrough,
+            )
         if (reachedStops > current.reachedStops) {
             val newlyReached = current.stops.subList(current.reachedStops, reachedStops.coerceAtMost(current.stops.size))
             pendingStops = pendingStops?.let { dropReachedStops(it, newlyReached) }
+            repeat(reachedStops - current.reachedStops) {
+                pendingThrough = pendingThrough?.let { adjustThroughPointsOnStopRemoved(it, 0) }
+            }
         }
         if (!progress.offRoute) {
             offFixes = 0
@@ -1005,6 +1324,7 @@ class DirectionsController(
                     arrivedAt = current.arrivedAt(progress),
                     position = position,
                     reachedStops = reachedStops,
+                    passedThrough = passedThrough,
                     rerouting = if (rebuildingForStopChange) current.rerouting else false,
                     noNewRoute = null,
                 )
@@ -1013,7 +1333,7 @@ class DirectionsController(
         val sameFix = measuredAt != null && measuredAt == measured
         measured = measuredAt
         if (!sameFix) offFixes += 1
-        val now = current.copy(progress = progress, position = position, reachedStops = reachedStops)
+        val now = current.copy(progress = progress, position = position, reachedStops = reachedStops, passedThrough = passedThrough)
         state.value = now
         if (!now.rerouting && offFixes >= REROUTE_AFTER_FIXES && mayRerouteFrom(position)) reroute(now)
     }
@@ -1342,7 +1662,15 @@ class DirectionsController(
                 stopInsertIndexAlong(current, baseStops, stop, routeAlongMeters, searchedRoute)
             }
         val target = baseStops.toMutableList().apply { add(insertIndex, stop) }
+        val baseThrough =
+            if (pendingStops != null && pendingThrough != null) {
+                pendingThrough!!
+            } else {
+                remainingThroughPoints(current, baseStops.size)
+            }
+        val targetThrough = adjustThroughPointsOnStopInserted(baseThrough, insertIndex)
         pendingStops = target
+        pendingThrough = targetThrough
         val announcement =
             if (insertIndex == 0) {
                 "Added ${stop.name} as your next stop."
@@ -1352,6 +1680,7 @@ class DirectionsController(
         reroute(
             directions = current,
             targetRemaining = target,
+            targetRemainingThrough = targetThrough,
             preserveNewlyReached = false,
             announcementText = announcement,
             failureLabel = "Couldn't add ${stop.name}",
@@ -1412,10 +1741,19 @@ class DirectionsController(
         }
         val skipped = baseStops.first()
         val target = baseStops.drop(1)
+        val baseThrough =
+            if (pendingStops != null && pendingThrough != null) {
+                pendingThrough!!
+            } else {
+                remainingThroughPoints(current, baseStops.size)
+            }
+        val targetThrough = adjustThroughPointsOnStopRemoved(baseThrough, 0)
         pendingStops = target
+        pendingThrough = targetThrough
         reroute(
             directions = current,
             targetRemaining = target,
+            targetRemainingThrough = targetThrough,
             preserveNewlyReached = false,
             announcementText = "Skipped ${skipped.name}.",
             failureLabel = "Couldn't skip ${skipped.name}",
@@ -1438,10 +1776,19 @@ class DirectionsController(
         }
         val removed = baseStops[aheadIndex]
         val target = baseStops.filterIndexed { i, _ -> i != aheadIndex }
+        val baseThrough =
+            if (pendingStops != null && pendingThrough != null) {
+                pendingThrough!!
+            } else {
+                remainingThroughPoints(current, baseStops.size)
+            }
+        val targetThrough = adjustThroughPointsOnStopRemoved(baseThrough, aheadIndex)
         pendingStops = target
+        pendingThrough = targetThrough
         reroute(
             directions = current,
             targetRemaining = target,
+            targetRemainingThrough = targetThrough,
             preserveNewlyReached = false,
             announcementText = "Removed ${removed.name}.",
             failureLabel = "Couldn't remove ${removed.name}",
@@ -1568,6 +1915,7 @@ class DirectionsController(
         voicePrompts.forget()
         rebuildingForStopChange = false
         pendingStops = null
+        pendingThrough = null
         transitReplanJob?.cancel()
         transitReplanJob = null
         transitAutoReplannedFor = null
@@ -1598,9 +1946,9 @@ class DirectionsController(
         val endedStatus = if (current.rerouting) RouteStatus.Finding else current.status
         val endedFound = endedStatus as? RouteStatus.Found
         val activeVehicle = current.vehicle
-        val endedPoints =
+        val endedWaypoints =
             if (endedFound != null && current.mode == TravelMode.Car) {
-                endedFound.askedPoints.takeIf { it.size >= 2 }
+                endedFound.askedWaypoints.takeIf { it.size >= 2 }
             } else {
                 null
             }
@@ -1609,8 +1957,8 @@ class DirectionsController(
                 activeVehicle != null &&
                 routeKeepsAvoidedFeature(activeVehicle, endedFound.route, current.tolledCountries)
         val cachedBaseline =
-            if (endedFound != null && endedPoints != null && activeVehicle?.hasAvoids == true && !keepsAvoided) {
-                current.avoidBaselineSeconds ?: avoidBaselineCache[baselineKeyFor(endedPoints, activeVehicle, endedFound.server)]
+            if (endedFound != null && endedWaypoints != null && activeVehicle?.hasAvoids == true && !keepsAvoided) {
+                current.avoidBaselineSeconds ?: avoidBaselineCache[baselineKeyFor(endedWaypoints, activeVehicle, endedFound.server)]
             } else if (keepsAvoided) {
                 null
             } else {
@@ -1634,12 +1982,12 @@ class DirectionsController(
                 avoidBaselineSeconds = cachedBaseline,
             )
         if (endedFound != null &&
-            endedPoints != null &&
+            endedWaypoints != null &&
             activeVehicle?.hasAvoids == true &&
             cachedBaseline == null &&
             !keepsAvoided
         ) {
-            launchAvoidBaseline(endedFound.route, endedFound.server, endedPoints, activeVehicle, tollJob)
+            launchAvoidBaseline(endedFound.route, endedFound.server, endedWaypoints, activeVehicle, tollJob)
         }
         if (endedFound != null && !current.rerouting && endedFound.routes.size > 1 && endedFound.alternativeOptions.isEmpty()) {
             launchAlternativeOptions(current.request, current.mode, endedFound.routes, endedFound.selectedIndex, vehicle().sanitized())
@@ -1662,7 +2010,7 @@ class DirectionsController(
         val found = current.status as? RouteStatus.Found ?: return
         if (index !in found.routes.indices || index == found.selectedIndex) return
         val nextRoute = found.routes[index]
-        val points = found.askedPoints.ifEmpty { current.routePoints() ?: return }
+        val waypoints = found.askedWaypoints.ifEmpty { current.routeWaypoints() ?: return }
         val activeVehicle = current.vehicle ?: activeVehicleFor(current.mode)
         tollJob?.cancel()
         tollJob = null
@@ -1680,7 +2028,7 @@ class DirectionsController(
                     ),
                 route = nextRoute,
                 server = found.server,
-                points = points,
+                waypoints = waypoints,
                 activeVehicle = activeVehicle,
                 allowBaseline = true,
             )
@@ -1689,7 +2037,7 @@ class DirectionsController(
         launchCarRouteExtras(
             route = nextRoute,
             server = found.server,
-            points = points,
+            waypoints = waypoints,
             activeVehicle = activeVehicle,
             directions = updated,
             allowBaseline = true,
@@ -2068,6 +2416,7 @@ class DirectionsController(
         locating = null
         rebuildingForStopChange = false
         pendingStops = null
+        pendingThrough = null
     }
 
     /** Closes the directions (the place closed, or the user closed them). */
@@ -2133,9 +2482,16 @@ class DirectionsController(
     private fun activeVehicleFor(mode: TravelMode): VehicleProfile? =
         if (mode == TravelMode.Car) vehicle().routingOnly().takeIf { it.hasRoutingOptions } else null
 
-    private fun ask(directions: Directions) {
+    private fun ask(
+        directions: Directions,
+        preserveRouteFit: Boolean = false,
+    ) {
         val remainingStops = directions.stops.drop(directions.reachedStops)
-        val points = directions.copy(stops = remainingStops).routePoints() ?: return
+        val remainingThrough = remainingThroughPoints(directions, remainingStops.size)
+        val waypoints =
+            directions
+                .copy(stops = remainingStops, reachedStops = 0, throughPoints = remainingThrough, passedThrough = 0)
+                .routeWaypoints() ?: return
         val activeVehicle = activeVehicleFor(directions.mode)
         cancelJobs()
         tollGeoCache.clear()
@@ -2143,7 +2499,7 @@ class DirectionsController(
         val asked =
             directions.copy(
                 status = RouteStatus.Finding,
-                routeFitted = false,
+                routeFitted = preserveRouteFit,
                 fittedTransitId = null,
                 shownStep = null,
                 transitFocus = null,
@@ -2176,61 +2532,18 @@ class DirectionsController(
                         }
                     state.value = now.copy(status = status)
                 } else {
-                    val answer = routeWithAlternatives(points, asked.mode, activeVehicle)
+                    val answer = routeWithAlternatives(waypoints, asked.mode, activeVehicle)
                     if (asking !== asked || state.value == null) return@launch
-                    val rawStatus = statusOf(answer, points = points)
+                    val rawStatus = statusOf(answer, waypoints = waypoints)
                     var evaluatedVehicle: VehicleProfile? = null
                     var precomputedZones: List<RouteEmissionZoneWarning>? = null
                     val status =
-                        if (rawStatus is RouteStatus.Found && rawStatus.routes.size > 1) {
-                            if (asked.mode == TravelMode.Car) {
-                                val fullVehicle = vehicle().sanitized()
-                                evaluatedVehicle = fullVehicle
-                                val (chosenIndex, options, chosenWarnings) =
-                                    withContext(work) {
-                                        val zones = emissionZonesProvider()
-                                        val warningsByRoute =
-                                            if (zones.isEmpty()) {
-                                                List(rawStatus.routes.size) { emptyList() }
-                                            } else {
-                                                rawStatus.routes.map { route ->
-                                                    evaluateRouteEmissionZones(route, fullVehicle, zones, nowAtPoint)
-                                                }
-                                            }
-                                        val preferredIndex = selectPreferredCarRouteIndex(warningsByRoute)
-                                        val blockedIndices =
-                                            buildSet {
-                                                for (i in warningsByRoute.indices) {
-                                                    if (routeHasBlockedEmissionZone(warningsByRoute[i])) add(i)
-                                                }
-                                            }
-                                        val warningIndices =
-                                            buildSet {
-                                                for (i in warningsByRoute.indices) {
-                                                    if (warningsByRoute[i].isNotEmpty()) add(i)
-                                                }
-                                            }
-                                        val altOptions =
-                                            buildAlternativeOptions(
-                                                asked.mode,
-                                                rawStatus.routes,
-                                                preferredIndex,
-                                                blockedIndices,
-                                                warningIndices,
-                                            )
-                                        Triple(preferredIndex, altOptions, warningsByRoute[preferredIndex])
-                                    }
-                                precomputedZones = chosenWarnings
-                                rawStatus.copy(
-                                    route = rawStatus.routes[chosenIndex],
-                                    selectedIndex = chosenIndex,
-                                    alternativeOptions = options,
-                                )
-                            } else {
-                                val options =
-                                    withContext(work) { buildAlternativeOptions(asked.mode, rawStatus.routes, rawStatus.selectedIndex) }
-                                rawStatus.copy(alternativeOptions = options)
-                            }
+                        if (rawStatus is RouteStatus.Found) {
+                            val fullVehicle = vehicle().sanitized()
+                            evaluatedVehicle = fullVehicle
+                            val (resolved, zones) = resolveAlternativesAndZones(asked.mode, rawStatus, fullVehicle)
+                            precomputedZones = zones
+                            resolved
                         } else {
                             rawStatus
                         }
@@ -2239,6 +2552,7 @@ class DirectionsController(
                     if (status is RouteStatus.Found) {
                         val latestVehicle = vehicle().sanitized()
                         val vehicleChangedMeanwhile = evaluatedVehicle != null && latestVehicle != evaluatedVehicle
+                        val snappedThrough = snapThroughPointsToRoute(status.route, remainingThrough, remainingStops.size)
                         val updated =
                             applyCarRouteExtras(
                                 base =
@@ -2246,10 +2560,12 @@ class DirectionsController(
                                         status = status,
                                         stops = remainingStops,
                                         reachedStops = 0,
+                                        throughPoints = snappedThrough,
+                                        passedThrough = 0,
                                     ),
                                 route = status.route,
                                 server = status.server,
-                                points = points,
+                                waypoints = waypoints,
                                 activeVehicle = activeVehicle,
                                 allowBaseline = true,
                                 precomputedEmissionZones = precomputedZones,
@@ -2258,7 +2574,7 @@ class DirectionsController(
                         launchCarRouteExtras(
                             route = status.route,
                             server = status.server,
-                            points = points,
+                            waypoints = waypoints,
                             activeVehicle = activeVehicle,
                             directions = updated,
                             allowBaseline = true,
@@ -2274,11 +2590,64 @@ class DirectionsController(
             }
     }
 
+    private suspend fun resolveAlternativesAndZones(
+        mode: TravelMode,
+        rawStatus: RouteStatus.Found,
+        fullVehicle: VehicleProfile,
+    ): Pair<RouteStatus.Found, List<RouteEmissionZoneWarning>?> {
+        if (rawStatus.routes.size <= 1) return rawStatus to null
+        return if (mode == TravelMode.Car) {
+            val (chosenIndex, options, chosenWarnings) =
+                withContext(work) {
+                    val zones = emissionZonesProvider()
+                    val warningsByRoute =
+                        if (zones.isEmpty()) {
+                            List(rawStatus.routes.size) { emptyList() }
+                        } else {
+                            rawStatus.routes.map { route ->
+                                evaluateRouteEmissionZones(route, fullVehicle, zones, nowAtPoint)
+                            }
+                        }
+                    val preferredIndex = selectPreferredCarRouteIndex(warningsByRoute)
+                    val blockedIndices =
+                        buildSet {
+                            for (i in warningsByRoute.indices) {
+                                if (routeHasBlockedEmissionZone(warningsByRoute[i])) add(i)
+                            }
+                        }
+                    val warningIndices =
+                        buildSet {
+                            for (i in warningsByRoute.indices) {
+                                if (warningsByRoute[i].isNotEmpty()) add(i)
+                            }
+                        }
+                    val altOptions =
+                        buildAlternativeOptions(
+                            mode,
+                            rawStatus.routes,
+                            preferredIndex,
+                            blockedIndices,
+                            warningIndices,
+                        )
+                    Triple(preferredIndex, altOptions, warningsByRoute[preferredIndex])
+                }
+            rawStatus.copy(
+                route = rawStatus.routes[chosenIndex],
+                selectedIndex = chosenIndex,
+                alternativeOptions = options,
+            ) to chosenWarnings
+        } else {
+            val options =
+                withContext(work) { buildAlternativeOptions(mode, rawStatus.routes, rawStatus.selectedIndex) }
+            rawStatus.copy(alternativeOptions = options) to null
+        }
+    }
+
     private fun baselineKeyFor(
-        points: List<GeoPoint>,
+        waypoints: List<RouteWaypoint>,
         activeVehicle: VehicleProfile?,
         server: String,
-    ): BaselineKey = BaselineKey(points, activeVehicle?.withoutAvoidsForRouting() ?: VehicleProfile.Default, server)
+    ): BaselineKey = BaselineKey(waypoints, activeVehicle?.withoutAvoidsForRouting() ?: VehicleProfile.Default, server)
 
     private fun tollGeoKeyFor(
         request: Int,
@@ -2322,7 +2691,7 @@ class DirectionsController(
         base: Directions,
         route: Route,
         server: String,
-        points: List<GeoPoint>,
+        waypoints: List<RouteWaypoint>,
         activeVehicle: VehicleProfile?,
         allowBaseline: Boolean,
         precomputedEmissionZones: List<RouteEmissionZoneWarning>? = null,
@@ -2339,7 +2708,7 @@ class DirectionsController(
         }
         val needsTrace = shouldTraceTolls(TravelMode.Car, activeVehicle, route) && routing is TollTraceRouting
         val cachedTollGeo = if (needsTrace) tollGeoCache[tollGeoKeyFor(base.request, route, server, activeVehicle)] else null
-        val key = baselineKeyFor(points, activeVehicle, server)
+        val key = baselineKeyFor(waypoints, activeVehicle, server)
         val hasAvoids = activeVehicle?.hasAvoids == true
         val keepsAvoided = activeVehicle != null && routeKeepsAvoidedFeature(activeVehicle, route)
         val isPrimaryRoute = (base.status as? RouteStatus.Found)?.selectedIndex == 0
@@ -2371,7 +2740,7 @@ class DirectionsController(
     private fun launchCarRouteExtras(
         route: Route,
         server: String,
-        points: List<GeoPoint>,
+        waypoints: List<RouteWaypoint>,
         activeVehicle: VehicleProfile?,
         directions: Directions,
         allowBaseline: Boolean,
@@ -2405,7 +2774,7 @@ class DirectionsController(
             directions.avoidBaselineSeconds == null &&
             !routeKeepsAvoidedFeature(activeVehicle, route)
         ) {
-            launchAvoidBaseline(route, server, points, activeVehicle, runningTrace)
+            launchAvoidBaseline(route, server, waypoints, activeVehicle, runningTrace)
         } else {
             baselineJob?.cancel()
             baselineJob = null
@@ -2478,7 +2847,7 @@ class DirectionsController(
     private fun launchAvoidBaseline(
         route: Route,
         server: String,
-        points: List<GeoPoint>,
+        waypoints: List<RouteWaypoint>,
         activeVehicle: VehicleProfile,
         precedingTrace: Job?,
     ) {
@@ -2494,9 +2863,9 @@ class DirectionsController(
                 val beforeVehicle = before.vehicle ?: return@launch
                 if (!beforeVehicle.hasAvoids) return@launch
                 if (routeKeepsAvoidedFeature(beforeVehicle, route, before.tolledCountries)) return@launch
-                val answer = baselineClient.baselineRoute(points, baselineVehicle, server)
+                val answer = baselineClient.baselineRouteWaypoints(waypoints, baselineVehicle, server)
                 val foundBase = answer as? RouteAnswer.Found ?: return@launch
-                cacheAvoidBaseline(BaselineKey(points, baselineVehicle, foundBase.server), foundBase.route.seconds)
+                cacheAvoidBaseline(BaselineKey(waypoints, baselineVehicle, foundBase.server), foundBase.route.seconds)
                 if (foundBase.server != server) return@launch
                 state.update { current ->
                     if (current == null ||
@@ -2514,29 +2883,34 @@ class DirectionsController(
     }
 
     private data class BaselineKey(
-        val points: List<GeoPoint>,
+        val waypoints: List<RouteWaypoint>,
         val vehicle: VehicleProfile,
         val server: String,
     )
 
     private suspend fun routeWithAlternatives(
-        points: List<GeoPoint>,
+        waypoints: List<RouteWaypoint>,
         mode: TravelMode,
         activeVehicle: VehicleProfile?,
     ): RouteAnswer =
-        if (points.size == 2 && mode != TravelMode.Transit && routing is AlternativeRouting) {
-            routing.routeWithAlternatives(points, mode, activeVehicle ?: VehicleProfile.Default)
+        if (waypoints.size == 2 && mode != TravelMode.Transit && routing is AlternativeRouting) {
+            routing.routeWithAlternatives(waypoints.map { it.point }, mode, activeVehicle ?: VehicleProfile.Default)
         } else {
-            routeWithVehicle(points, mode, activeVehicle)
+            routeWithVehicle(waypoints, mode, activeVehicle)
         }
 
     private suspend fun routeWithVehicle(
-        points: List<GeoPoint>,
+        waypoints: List<RouteWaypoint>,
         mode: TravelMode,
         activeVehicle: VehicleProfile?,
-    ): RouteAnswer =
-        (routing as? VehicleRouting)?.route(points, mode, activeVehicle ?: VehicleProfile.Default)
+    ): RouteAnswer {
+        if (waypoints.any { it.through } && routing is WaypointRouting) {
+            return routing.routeWaypoints(waypoints, mode, activeVehicle ?: VehicleProfile.Default)
+        }
+        val points = waypoints.map { it.point }
+        return (routing as? VehicleRouting)?.route(points, mode, activeVehicle ?: VehicleProfile.Default)
             ?: routing.route(points, mode)
+    }
 
     /**
      * Asks for a new route from the guided user's position in [directions] to the place, the route
@@ -2547,6 +2921,7 @@ class DirectionsController(
     private fun reroute(
         directions: Directions,
         targetRemaining: List<RouteStop> = directions.stops.drop(directions.reachedStops),
+        targetRemainingThrough: List<RouteThroughPoint> = remainingThroughPoints(directions, targetRemaining.size),
         preserveNewlyReached: Boolean = true,
         announcementText: String? = null,
         failureLabel: String? = null,
@@ -2562,7 +2937,10 @@ class DirectionsController(
             baselineJob = null
         }
         if (!bypassThrottle) rerouted = position to timeSource.markNow()
-        if (!forStopChange) pendingStops = null
+        if (!forStopChange) {
+            pendingStops = null
+            pendingThrough = null
+        }
         rebuildingForStopChange = forStopChange
         val activeVehicle = activeVehicleFor(directions.mode)
         val asked =
@@ -2577,12 +2955,12 @@ class DirectionsController(
         asking = asked
         request =
             scope.launch {
-                val points = listOf(position) + targetRemaining.map { it.point } + asked.place
-                val answer = routeWithVehicle(points, asked.mode, activeVehicle)
+                val waypoints = buildRouteWaypoints(position, targetRemaining, targetRemainingThrough, asked.place)
+                val answer = routeWithVehicle(waypoints, asked.mode, activeVehicle)
                 val now = state.value
                 if (asking !== asked || now == null) return@launch
                 val reportOutage = !(now.guiding && forStopChange)
-                val status = statusOf(answer, reportFailure = reportOutage, points = points)
+                val status = statusOf(answer, reportFailure = reportOutage, waypoints = waypoints)
                 val reachedMeanwhile =
                     if (now.guiding && now.reachedStops > asked.reachedStops) {
                         now.stops.subList(asked.reachedStops, now.reachedStops.coerceAtMost(now.stops.size))
@@ -2595,11 +2973,25 @@ class DirectionsController(
                     } else {
                         targetRemaining
                     }
+                val newlyPassedThrough =
+                    if (now.guiding && now.passedThrough > asked.passedThrough) {
+                        (now.passedThrough - asked.passedThrough).coerceIn(0, targetRemainingThrough.size)
+                    } else {
+                        0
+                    }
+                val adjustedThrough =
+                    if (forStopChange && newlyPassedThrough > 0) {
+                        targetRemainingThrough.drop(newlyPassedThrough)
+                    } else {
+                        targetRemainingThrough
+                    }
                 if (forStopChange && status is RouteStatus.Found && adjustedTarget.size != targetRemaining.size) {
                     pendingStops = adjustedTarget
+                    pendingThrough = adjustedThrough
                     reroute(
                         directions = now,
                         targetRemaining = adjustedTarget,
+                        targetRemainingThrough = adjustedThrough,
                         preserveNewlyReached = false,
                         announcementText = announcementText,
                         failureLabel = failureLabel,
@@ -2610,23 +3002,27 @@ class DirectionsController(
                 }
                 rebuildingForStopChange = false
                 pendingStops = null
+                pendingThrough = null
                 val foundStatus = status as? RouteStatus.Found
-                var updatedPoints: List<GeoPoint>? = null
+                var updatedWaypoints: List<RouteWaypoint>? = null
                 val updatedState =
                     when {
                         !now.guiding -> {
                             if (foundStatus != null) {
-                                updatedPoints = points
+                                updatedWaypoints = waypoints
+                                val snapped = snapThroughPointsToRoute(foundStatus.route, targetRemainingThrough, targetRemaining.size)
                                 applyCarRouteExtras(
                                     base =
                                         now.copy(
                                             status = foundStatus,
                                             stops = targetRemaining,
                                             reachedStops = 0,
+                                            throughPoints = snapped,
+                                            passedThrough = 0,
                                         ),
                                     route = foundStatus.route,
                                     server = foundStatus.server,
-                                    points = points,
+                                    waypoints = waypoints,
                                     activeVehicle = activeVehicle,
                                     allowBaseline = true,
                                 )
@@ -2643,7 +3039,7 @@ class DirectionsController(
                         }
 
                         foundStatus != null -> {
-                            updatedPoints = points
+                            updatedWaypoints = waypoints
                             offFixes = 0
                             val newlyReached =
                                 if (preserveNewlyReached) {
@@ -2651,6 +3047,8 @@ class DirectionsController(
                                 } else {
                                     0
                                 }
+                            val snapped = snapThroughPointsToRoute(foundStatus.route, targetRemainingThrough, targetRemaining.size)
+                            val keptPassed = if (preserveNewlyReached) newlyPassedThrough else 0
                             val progress = now.position?.let { routeProgress(foundStatus.route, it, accuracyMeters = accuracy) }
                             applyCarRouteExtras(
                                 base =
@@ -2658,6 +3056,8 @@ class DirectionsController(
                                         status = foundStatus,
                                         stops = targetRemaining,
                                         reachedStops = newlyReached,
+                                        throughPoints = snapped,
+                                        passedThrough = keptPassed,
                                         progress = progress,
                                         arrivedAt = now.arrivedAt(progress),
                                         rerouting = false,
@@ -2667,7 +3067,7 @@ class DirectionsController(
                                     ),
                                 route = foundStatus.route,
                                 server = foundStatus.server,
-                                points = points,
+                                waypoints = waypoints,
                                 activeVehicle = activeVehicle,
                                 allowBaseline = false,
                             )
@@ -2685,11 +3085,11 @@ class DirectionsController(
                         }
                     }
                 state.value = updatedState
-                if (foundStatus != null && updatedPoints != null) {
+                if (foundStatus != null && updatedWaypoints != null) {
                     launchCarRouteExtras(
                         route = foundStatus.route,
                         server = foundStatus.server,
-                        points = updatedPoints,
+                        waypoints = updatedWaypoints,
                         activeVehicle = activeVehicle,
                         directions = updatedState,
                         allowBaseline = !now.guiding,
@@ -2707,18 +3107,26 @@ class DirectionsController(
     private fun statusOf(
         answer: RouteAnswer,
         reportFailure: Boolean = true,
-        points: List<GeoPoint> = emptyList(),
+        waypoints: List<RouteWaypoint> = emptyList(),
     ): RouteStatus {
+        val points = waypoints.map { it.point }
         val status =
             when (answer) {
                 is RouteAnswer.Found -> {
                     val allRoutes =
-                        if (points.size == 2 && answer.alternatives.isNotEmpty()) {
+                        if (waypoints.size == 2 && answer.alternatives.isNotEmpty()) {
                             listOf(answer.route) + answer.alternatives
                         } else {
                             listOf(answer.route)
                         }
-                    RouteStatus.Found(answer.route, answer.server, points, routes = allRoutes, selectedIndex = 0)
+                    RouteStatus.Found(
+                        answer.route,
+                        answer.server,
+                        points,
+                        routes = allRoutes,
+                        selectedIndex = 0,
+                        askedWaypoints = waypoints,
+                    )
                 }
 
                 is RouteAnswer.NoRoute -> {
@@ -2736,6 +3144,69 @@ class DirectionsController(
         }
         return status
     }
+
+    private fun remainingThroughPoints(
+        directions: Directions,
+        remainingStopsCount: Int,
+    ): List<RouteThroughPoint> =
+        directions.throughPoints
+            .drop(directions.passedThrough)
+            .map { tp -> tp.copy(legIndex = (tp.legIndex - directions.reachedStops).coerceIn(0, remainingStopsCount)) }
+
+    private fun buildRouteWaypoints(
+        start: GeoPoint,
+        stops: List<RouteStop>,
+        throughPoints: List<RouteThroughPoint>,
+        end: GeoPoint,
+    ): List<RouteWaypoint> =
+        buildList {
+            add(RouteWaypoint(start))
+            for (leg in 0..stops.size) {
+                for (tp in throughPoints) {
+                    if (tp.legIndex == leg) add(RouteWaypoint(tp.point, through = true))
+                }
+                if (leg < stops.size) {
+                    add(RouteWaypoint(stops[leg].point))
+                }
+            }
+            add(RouteWaypoint(end))
+        }
+
+    private fun adjustThroughPointsOnStopRemoved(
+        throughPoints: List<RouteThroughPoint>,
+        removedIndex: Int,
+    ): List<RouteThroughPoint> =
+        throughPoints.map { tp ->
+            if (tp.legIndex > removedIndex) tp.copy(legIndex = tp.legIndex - 1) else tp
+        }
+
+    private fun adjustThroughPointsOnStopInserted(
+        throughPoints: List<RouteThroughPoint>,
+        insertedIndex: Int,
+    ): List<RouteThroughPoint> =
+        throughPoints.map { tp ->
+            if (tp.legIndex >= insertedIndex) tp.copy(legIndex = tp.legIndex + 1) else tp
+        }
+
+    private fun routeDragFailureMessage(status: RouteStatus): String =
+        when (status) {
+            is RouteStatus.NoRoute -> {
+                when (status.reason) {
+                    NoRouteReason.NoRoadNear -> "No road near that point"
+                    NoRouteReason.TooFar -> "Route is too far"
+                    NoRouteReason.NotConnected -> "Can't route through that point"
+                    NoRouteReason.NoTransitTrips -> "Can't route through that point"
+                }
+            }
+
+            RouteStatus.Unreachable -> {
+                if (to.pubky.maps.net.OfflineMode.on) "Routes need a connection" else "Can't reach routing"
+            }
+
+            else -> {
+                "Couldn't update route"
+            }
+        }
 
     private fun transitStatusOf(answer: TransitPlanAnswer): RouteStatus {
         val status =

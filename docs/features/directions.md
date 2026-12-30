@@ -269,6 +269,16 @@ missing.
 - While a route is open and has fewer than 8 stops, inspecting another place's page shows **Add
   stop** beside **Directions**; tapping **Add stop** appends that place as the last intermediate stop
   and returns to the route.
+- Press and hold within 24 dp of the chosen road route line (**Car**, **Bike** or **Walk**, when no
+  sheet covers it and with one finger) and release to shape the route through that road point
+  (`type: "through"`, asked once on release, up to 5 points apart from named stops) with **Undo** in
+  the snackbar. Small dots mark placed points on the line: drag a dot again or tap it to show
+  **Remove** (with **Undo**). From another place's page during road route planning, **More** → **Add
+  a point the route goes through** shapes the route there with TalkBack or Switch Access. **Swap**,
+  **Keep route**, GPX track export, restart restoration, and guidance reroutes keep unpassed
+  shaping points (already passed ones are never revisited), while moving the map, two-finger
+  gestures, and long-pressing beside the line work as usual; if no road is near the point, you are
+  offline, or the server fails, the old route stays with a notice. Not offered on **Transit**.
 - On a wide screen the panels under the search fade out, so their shadows do not show past its edge.
 - The place itself picked as its own start changes nothing. A result with no point (a web page) is
   no end: the list stays for another pick.
@@ -554,6 +564,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.
+- `map/RouteDrag.kt`: press-and-hold route shaping (`through` points), live finger dot, and **Remove** pill.
 - `routing/Valhalla.kt`, `routing/RouteAlternatives.kt`, `routing/Routing.kt`: the Valhalla client,
   alternative route filtering/callouts, and server list.
 - `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `routing/GuidanceSearchViews.kt`,

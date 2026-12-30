@@ -183,6 +183,8 @@ data class PlacePageActions(
     val onDirections: (() -> Unit)? = null,
     /** Adds this place as a stop on an already open route; null when no route is open or stops are full. */
     val onAddStop: (() -> Unit)? = null,
+    /** Adds this place as a `through` shaping point on an already open road route; null when unavailable. */
+    val onAddThroughPoint: (() -> Unit)? = null,
     /** The directions open to the place, which take the page's place in its sheet or panel; null when none are open. */
     val directions: DirectionsUi? = null,
     /** Opens a note to OpenStreetMap about a problem with the map at the place; null where notes are not available or the place has no point. */
