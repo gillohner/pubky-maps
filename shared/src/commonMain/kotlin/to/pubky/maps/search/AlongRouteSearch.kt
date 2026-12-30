@@ -541,7 +541,28 @@ class AlongRouteController(
     fun toggleNearEvening(directions: Directions) {
         val current = _state.value
         if (!current.showingResults || current.loading) return
-        if (!current.nearEvening && current.eveningWindow == null) return
+        if (!current.nearEvening) {
+            if (current.eveningWindow == null) return
+            val route = (directions.status as? RouteStatus.Found)?.route
+            val progress =
+                directions.progress
+                    ?: if (route != null && directions.position != null && route.points.size >= 2) {
+                        routeProgress(route, directions.position)
+                    } else {
+                        null
+                    }
+            val clockNow = sources.clock()
+            val liveEvening =
+                if (route != null && progress != null && !progress.arrived) {
+                    eveningWindow(route, progress.along, progress.secondsLeft, clockNow.now, clockNow::zoneAt)
+                } else {
+                    null
+                }
+            if (liveEvening == null) {
+                _state.value = current.copy(eveningWindow = null, nearEvening = false)
+                return
+            }
+        }
         runSearch(
             query = current.query,
             tile = current.activeTile,
@@ -578,6 +599,9 @@ class AlongRouteController(
         val progress =
             directions.progress
                 ?: if (route != null && position != null && route.points.size >= 2) routeProgress(route, position) else null
+        val fallbackAhead =
+            if (route != null) routePointsAhead(route, progress, position) else listOfNotNull(position, directions.place)
+        if (fallbackAhead.isEmpty()) return
         val priorState = _state.value
         val sameSearch = priorState.open && priorState.activeTile == tile && priorState.query == query
         val preservedCheapest = preserveFuelFilter && sameSearch && priorState.sortByCheapest
@@ -586,38 +610,7 @@ class AlongRouteController(
         val preservedCheapestGrade = if (preservedCheapest) priorState.activeFuelGrade else null
         val preservedOvernight = if (preserveFuelFilter && sameSearch) priorState.overnightFilters else OvernightFilters()
         userPickedFuelGrade = keepUserGrade
-        val clockNow = sources.clock()
-        val evening =
-            if (route != null && progress != null && !progress.arrived) {
-                eveningWindow(route, progress.along, progress.secondsLeft, clockNow.now, clockNow::zoneAt)
-            } else {
-                null
-            }
         val wantsEvening = nearEvening ?: (preserveFuelFilter && sameSearch && priorState.nearEvening)
-        val eveningPoints = if (wantsEvening && route != null && evening != null) eveningWindowPoints(route, evening) else emptyList()
-        val useEvening = eveningPoints.size >= 2
-        val ahead =
-            when {
-                useEvening -> eveningPoints
-                route != null -> routePointsAhead(route, progress, position)
-                else -> listOfNotNull(position, directions.place)
-            }
-        if (ahead.isEmpty()) return
-        val startHeading = if (useEvening) polylineStartHeading(ahead) else routeStartHeading(route, progress)
-        // Rows of the evening's stretch show how far they are from the driver, not from the stretch's start.
-        val alongOffset = if (useEvening && evening != null && progress != null) evening.startAlong - progress.along else 0.0
-        detourFromAlong = if (useEvening) evening?.startAlong else null
-        val bands = corridorBands(ahead)
-        val centre = ahead.first()
-        val bounds = corridorBounds(ahead, centre, CORRIDOR_RADIUS_METERS)
-        val box = bounds.box
-        val area =
-            SearchArea(
-                centre = centre,
-                zoom = 13.0,
-                halfDiagonalMeters = bounds.halfDiagonalMeters,
-                view = if (bounds.spansAntimeridian) null else box,
-            )
         job?.cancel()
         detourJob?.cancel()
         detourJob = null
@@ -639,8 +632,8 @@ class AlongRouteController(
                 sortByCheapest = preservedCheapest,
                 activeFuelGrade = preservedGrade ?: preservedCheapestGrade,
                 overnightFilters = preservedOvernight,
-                eveningWindow = evening,
-                nearEvening = useEvening,
+                eveningWindow = priorState.eveningWindow.takeIf { sameSearch },
+                nearEvening = wantsEvening,
             )
         job =
             scope.launch {
@@ -648,11 +641,50 @@ class AlongRouteController(
                     tile?.category() ?: run {
                         CategoryPresets.ensureLoaded(sources.io)
                         CountryLanguages.ensureLoaded(sources.io)
-                        searchCategoryIfLoaded(query, sources.languagesFor(area))
+                        searchCategoryIfLoaded(
+                            query,
+                            sources.languagesFor(
+                                SearchArea(fallbackAhead.first(), zoom = 13.0, halfDiagonalMeters = CORRIDOR_RADIUS_METERS),
+                            ),
+                        )
                     }
-                if (tile == AlongRouteTile.Overnight || category?.isOvernightCategory() == true || preservedOvernight.openNow) {
+                if (tile == AlongRouteTile.Overnight ||
+                    category?.isOvernightCategory() == true ||
+                    preservedOvernight.openNow ||
+                    wantsEvening
+                ) {
                     sources.ensureTimeZonesLoaded()
                 }
+                val clockNow = sources.clock()
+                val evening =
+                    if (route != null && progress != null && !progress.arrived) {
+                        eveningWindow(route, progress.along, progress.secondsLeft, clockNow.now, clockNow::zoneAt)
+                    } else {
+                        null
+                    }
+                if (nearEvening == true && evening == null && priorState.showingResults && !priorState.nearEvening) {
+                    _state.value = priorState.copy(eveningWindow = null, nearEvening = false)
+                    return@launch
+                }
+                val eveningPoints =
+                    if (wantsEvening && route != null && evening != null) eveningWindowPoints(route, evening) else emptyList()
+                val useEvening = eveningPoints.size >= 2
+                val ahead = if (useEvening) eveningPoints else fallbackAhead
+                val startHeading = if (useEvening) polylineStartHeading(ahead) else routeStartHeading(route, progress)
+                // Rows of the evening's stretch show how far they are from the driver, not from the stretch's start.
+                val alongOffset = if (useEvening && evening != null && progress != null) evening.startAlong - progress.along else 0.0
+                detourFromAlong = if (useEvening) evening?.startAlong else null
+                val bands = corridorBands(ahead)
+                val centre = ahead.first()
+                val bounds = corridorBounds(ahead, centre, CORRIDOR_RADIUS_METERS)
+                val box = bounds.box
+                val area =
+                    SearchArea(
+                        centre = centre,
+                        zoom = 13.0,
+                        halfDiagonalMeters = bounds.halfDiagonalMeters,
+                        view = if (bounds.spansAntimeridian) null else box,
+                    )
                 if (category != null) sources.placeSearch.resetOverpassErrors()
                 val viewer = sources.viewer()
                 val fuelLookup = sources.fuelPrices

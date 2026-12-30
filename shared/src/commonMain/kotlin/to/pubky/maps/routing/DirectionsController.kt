@@ -21,6 +21,9 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.search.CORRIDOR_LOOKAHEAD_METERS
+import to.pubky.maps.search.MAX_CORRIDOR_RADIUS_METERS
+import to.pubky.maps.search.distanceToPolylineMeters
 import to.pubky.maps.search.pointAtDistance
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -1286,10 +1289,16 @@ class DirectionsController(
     }
 
     /**
-     * Inserts [stop] as the next stop ahead during guidance and rebuilds the route from the
-     * user's current position, speaking a confirmation once the updated route arrives.
+     * Inserts [stop] into the upcoming stops during guidance and rebuilds the route from the
+     * user's current position, speaking a confirmation once the updated route arrives. When
+     * [afterAlongMeters] is null (the default), [stop] becomes the immediate next stop; otherwise it
+     * is inserted after any stops already earlier along the route (used when picking a stop near
+     * 20:00 hours ahead).
      */
-    fun addNextStop(stop: RouteStop) {
+    fun addNextStop(
+        stop: RouteStop,
+        afterAlongMeters: Double? = null,
+    ) {
         val current = state.value ?: return
         val baseStops = pendingStops ?: current.stopsAhead
         if (!current.guiding || current.position == null || current.status !is RouteStatus.Found ||
@@ -1297,17 +1306,64 @@ class DirectionsController(
         ) {
             return
         }
-        val target = listOf(stop) + baseStops
+        val insertIndex =
+            if (afterAlongMeters == null) {
+                0
+            } else {
+                stopInsertIndexAlong(current, baseStops, afterAlongMeters)
+            }
+        val target = baseStops.toMutableList().apply { add(insertIndex, stop) }
         pendingStops = target
+        val announcement =
+            if (insertIndex == 0) {
+                "Added ${stop.name} as your next stop."
+            } else {
+                "Added ${stop.name} after ${baseStops[insertIndex - 1].name}."
+            }
         reroute(
             directions = current,
             targetRemaining = target,
             preserveNewlyReached = false,
-            announcementText = "Added ${stop.name} as your next stop.",
+            announcementText = announcement,
             failureLabel = "Couldn't add ${stop.name}",
             bypassThrottle = true,
             forStopChange = true,
         )
+    }
+
+    private fun stopInsertIndexAlong(
+        current: Directions,
+        baseStops: List<RouteStop>,
+        afterAlongMeters: Double,
+    ): Int {
+        if (baseStops.isEmpty()) return 0
+        val route = (current.status as? RouteStatus.Found)?.route ?: return 0
+        val position = current.position ?: return 0
+        if (route.points.size < 2) return 0
+        val along = cumulativeMeters(route.points)
+        val progress = current.progress ?: routeProgress(route, position)
+        val targetAlong = progress.along + afterAlongMeters
+        val legsMatch = pendingStops == null && route.legs.size == current.stops.size + 1
+        var index = 0
+        for (i in baseStops.indices) {
+            val stopAlong =
+                if (legsMatch) {
+                    val endIdx = route.legs.getOrNull(current.reachedStops + i)?.endPointIndex
+                    if (endIdx != null && endIdx in along.indices) {
+                        along[endIdx]
+                    } else {
+                        distanceToPolylineMeters(baseStops[i].point, route.points).second
+                    }
+                } else {
+                    distanceToPolylineMeters(baseStops[i].point, route.points).second
+                }
+            if (stopAlong <= targetAlong) {
+                index = i + 1
+            } else {
+                break
+            }
+        }
+        return index
     }
 
     /** Skips the immediate next intermediate stop during guidance and rebuilds the route without it. */
@@ -1392,16 +1448,16 @@ class DirectionsController(
     }
 
     /**
-     * As [detourSeconds], measured from the point of the route [fromAlong] metres from its start
-     * instead of from the user: a place near where the route is at 20:00 is hours ahead, past what
-     * the server's matrix measures from the user, and its extra time is the same from a point of the
-     * route just before it. The detour rejoins the route as [detourSeconds]' does, else at the end of
-     * the leg [fromAlong] is on.
+     * As [detourSeconds], measured from [fromAlong] metres along the route instead of from the user:
+     * a place near where the route is at 20:00 is hours ahead, past what the server's matrix measures
+     * from the user. Each candidate is grouped onto the leg it lies on so an intermediate stop inside
+     * the stretch never sends later candidates backwards to that stop.
      */
     suspend fun detourSecondsFrom(
         candidates: List<GeoPoint>,
         fromAlong: Double,
     ): List<Double?> {
+        if (candidates.isEmpty()) return emptyList()
         val current = state.value ?: return List(candidates.size) { null }
         val route =
             (current.status as? RouteStatus.Found)?.route?.takeIf {
@@ -1410,15 +1466,52 @@ class DirectionsController(
                     (it.legs.size == current.stops.size + 1 || (current.stops.isEmpty() && it.legs.isEmpty()))
             } ?: return List(candidates.size) { null }
         val along = cumulativeMeters(route.points)
-        val origin = pointAtDistance(route.points, along, fromAlong)
-        val legEnd =
-            route.legs
-                .map { it.endPointIndex }
-                .firstOrNull { it in route.points.indices && along[it] > fromAlong }
-                ?.let(route.points::get)
-                ?: route.points.last()
-        val rejoin = detourRejoinPoint(route, fromAlong, candidates) ?: legEnd
-        return routing.computeDetourSeconds(origin, rejoin, candidates, current.mode)
+        if (route.legs.isEmpty()) {
+            val origin = pointAtDistance(route.points, along, fromAlong)
+            val rejoin = detourRejoinPoint(route, fromAlong, candidates) ?: route.points.last()
+            return routing.computeDetourSeconds(origin, rejoin, candidates, current.mode)
+        }
+        val legEnds = route.legs.map { it.endPointIndex }
+        if (legEnds.any { it !in route.points.indices } || legEnds.zipWithNext().any { (a, b) -> b < a }) {
+            return List(candidates.size) { null }
+        }
+        val searchedUntil = fromAlong + CORRIDOR_LOOKAHEAD_METERS + MAX_CORRIDOR_RADIUS_METERS
+        val grouped = LinkedHashMap<Int, MutableList<Pair<Int, GeoPoint>>>()
+        for ((index, candidate) in candidates.withIndex()) {
+            var bestOff = Double.MAX_VALUE
+            var bestAlong = fromAlong
+            for (i in 0 until route.points.lastIndex) {
+                if (along[i + 1] < fromAlong) continue
+                if (along[i] > searchedUntil) break
+                val (off, t) = distanceToSegmentMeters(candidate, route.points[i], route.points[i + 1])
+                if (off < bestOff) {
+                    bestOff = off
+                    bestAlong = along[i] + t * (along[i + 1] - along[i])
+                }
+            }
+            val legIdx =
+                legEnds
+                    .indexOfFirst { endIdx -> endIdx > 0 && along[endIdx] > fromAlong && along[endIdx] >= bestAlong }
+                    .takeIf { it >= 0 }
+                    ?: legEnds.indexOfLast { endIdx -> endIdx > 0 && along[endIdx] > fromAlong }
+            if (legIdx < 0) continue
+            grouped.getOrPut(legIdx) { ArrayList() } += index to candidate
+        }
+        val results = arrayOfNulls<Double>(candidates.size)
+        for ((legIdx, entries) in grouped) {
+            val legStartAlong = if (legIdx == 0) 0.0 else along[legEnds[legIdx - 1]]
+            val legEndIdx = legEnds[legIdx]
+            val groupStartAlong = maxOf(fromAlong, legStartAlong)
+            if (groupStartAlong >= along[legEndIdx]) continue
+            val origin = pointAtDistance(route.points, along, groupStartAlong)
+            val legPoints = entries.map { it.second }
+            val rejoin = detourRejoinPoint(route, groupStartAlong, legPoints, currentLeg = legIdx) ?: route.points[legEndIdx]
+            val detours = routing.computeDetourSeconds(origin, rejoin, legPoints, current.mode)
+            for ((i, entry) in entries.withIndex()) {
+                results[entry.first] = detours.getOrNull(i)
+            }
+        }
+        return results.toList()
     }
 
     /**

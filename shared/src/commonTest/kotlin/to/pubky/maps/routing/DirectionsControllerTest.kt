@@ -76,7 +76,9 @@ class DirectionsControllerTest {
         private val found: Route,
     ) : Routing,
         MatrixRouting {
+        val origins = ArrayList<GeoPoint>()
         val targets = ArrayList<GeoPoint>()
+        val askedCandidates = ArrayList<List<GeoPoint>>()
 
         override suspend fun route(
             points: List<GeoPoint>,
@@ -89,7 +91,9 @@ class DirectionsControllerTest {
             candidates: List<GeoPoint>,
             mode: TravelMode,
         ): List<Double?> {
+            origins += origin
             targets += nextTarget
+            askedCandidates += candidates
             return candidates.map { 60.0 }
         }
     }
@@ -3376,5 +3380,123 @@ class DirectionsControllerTest {
 
             assertEquals(false, c.directions.value?.tollsPending)
             assertEquals(1, traceCalls, "Old tollJob should be cancelled when guided stop edit produces a toll-free route")
+        }
+
+    @Test
+    fun detourSecondsFromMeasuresEachCandidateOnTheLegItLiesOn() =
+        runTest {
+            // 445 km route due north along 8° E: stop at 316.9 km splits the 303..333 km evening stretch.
+            val line = (0..80).map { GeoPoint(46.0 + it * 0.05, 8.0) }
+            val along = cumulativeMeters(line)
+            val stopIdx = 57 // ~316.9 km
+            val stop1 = RouteStop("osm:node/10", line[stopIdx], "Daytime Stop")
+            val routing =
+                FakeMatrixRouting(
+                    Route(
+                        line,
+                        seconds = 14_400.0,
+                        meters = along.last(),
+                        legs =
+                            listOf(
+                                RouteLeg(10_000.0, along[stopIdx], endPointIndex = stopIdx),
+                                RouteLeg(4_400.0, along.last() - along[stopIdx], endPointIndex = line.lastIndex),
+                            ),
+                    ),
+                )
+            val c = controller(routing)
+            c.start("osm:node/1", line.last(), line.first())
+            advanceUntilIdle()
+            c.addStop(stop1)
+            advanceUntilIdle()
+            c.startGuidance(line.first())
+
+            val fromAlong = 303_000.0
+            val beforeStop = GeoPoint(line[55].lat, line[55].lon + 0.002) // ~305.8 km (leg 0)
+            val pastStop = GeoPoint(line[59].lat, line[59].lon + 0.002) // ~328.0 km (leg 1)
+            val detours = c.detourSecondsFrom(listOf(beforeStop, pastStop), fromAlong)
+            assertEquals(listOf<Double?>(60.0, 60.0), detours)
+            assertEquals(2, routing.targets.size, "candidates on different legs must be measured separately")
+
+            // Group 0 (beforeStop): origin = 303 km, target = stop1 (316.9 km, within 15 km rejoin).
+            assertEquals(listOf(beforeStop), routing.askedCandidates[0])
+            assertEquals(fromAlong, projectOnLine(line, routing.origins[0]).alongMeters, 50.0)
+            assertEquals(along[stopIdx], projectOnLine(line, routing.targets[0]).alongMeters, 50.0)
+
+            // Group 1 (pastStop): origin = stop1 (316.9 km), target = pastStop + 15 km (~343 km), never stop1.
+            assertEquals(listOf(pastStop), routing.askedCandidates[1])
+            assertEquals(along[stopIdx], projectOnLine(line, routing.origins[1]).alongMeters, 50.0)
+            assertEquals(
+                projectOnLine(line, pastStop).alongMeters + DETOUR_REJOIN_METERS,
+                projectOnLine(line, routing.targets[1]).alongMeters,
+                50.0,
+            )
+        }
+
+    @Test
+    fun addNextStopWithAfterAlongMetersInsertsAfterEarlierStopsAndKeepsOrdinaryFirst() =
+        runTest {
+            val p0 = GeoPoint(46.0, 8.0)
+            val p1 = GeoPoint(47.0, 8.0) // ~111 km
+            val p2 = GeoPoint(48.8, 8.0) // ~311 km
+            val p3 = GeoPoint(49.5, 8.0) // ~389 km
+            val p4 = GeoPoint(50.0, 8.0) // ~445 km
+            val line = listOf(p0, p1, p2, p3, p4)
+            val along = cumulativeMeters(line)
+            val routeWithStops =
+                Route(
+                    line,
+                    seconds = 14_400.0,
+                    meters = along.last(),
+                    legs =
+                        listOf(
+                            RouteLeg(3_600.0, along[1], endPointIndex = 1),
+                            RouteLeg(9_000.0, along[3] - along[1], endPointIndex = 3),
+                            RouteLeg(1_800.0, along[4] - along[3], endPointIndex = 4),
+                        ),
+                )
+            val stop100 = RouteStop("osm:node/10", p1, "Daytime Stop")
+            val stop400 = RouteStop("osm:node/40", p3, "Late Stop")
+            val routing = FakeRouting { RouteAnswer.Found(routeWithStops, "https://v.test") }
+            val c = controller(routing)
+            c.start("osm:node/1", p4, p0)
+            advanceUntilIdle()
+            c.addStop(stop100)
+            advanceUntilIdle()
+            c.addStop(stop400)
+            advanceUntilIdle()
+            c.startGuidance(p0)
+
+            val camp = RouteStop("osm:node/20", p2, "Camp 20:00")
+            c.addNextStop(camp, afterAlongMeters = along[2])
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Daytime Stop", "Camp 20:00", "Late Stop"),
+                c.directions.value
+                    ?.stops
+                    ?.map { it.name },
+            )
+            assertEquals(
+                "Added Camp 20:00 after Daytime Stop.",
+                c.directions.value
+                    ?.announcement
+                    ?.text,
+            )
+
+            // Ordinary along-route pick (afterAlongMeters = null) still prepends in front of all stops.
+            val coffee = RouteStop("osm:node/5", GeoPoint(46.2, 8.0), "Coffee")
+            c.addNextStop(coffee)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Coffee", "Daytime Stop", "Camp 20:00", "Late Stop"),
+                c.directions.value
+                    ?.stops
+                    ?.map { it.name },
+            )
+            assertEquals(
+                "Added Coffee as your next stop.",
+                c.directions.value
+                    ?.announcement
+                    ?.text,
+            )
         }
 }

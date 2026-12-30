@@ -392,13 +392,17 @@ planning fades out under them; when it ends they slide out again and route plann
   the 30 km of route around where you are at 20:00 (15 km before and after it) instead of the road
   ahead, keeping the query and filters, and tapping it again goes back. Where you are at 20:00 comes
   from the time left that guidance shows, spread over the route by its steps' own times (a motorway
-  stretch goes by faster than a town), told by the clock where you will be then (a route into
-  another time zone uses that zone's 20:00). The chip shows only when the route is still going at the
-  next 20:00 and that point is more than 15 km ahead; rows keep their distance from you
-  (`+4 min · 316 km`), the map frames them without your position, and their extra minutes are
-  measured from the start of that stretch. A re-plan
-  keeps it; a new tile or search starts on the road ahead again. Nothing found there reads
-  `"Nothing found near where you are at 20:00"`, or `"Nothing near 20:00 matches Free"` with filters.
+  stretch goes by faster than a town) and checked along the drive in the local time zone of each place
+  reached, so crossing borders into another zone finds the first 20:00 on the way. The chip shows only
+  when the route is still going at the next 20:00 and that point is more than 15 km ahead; rows keep
+  their distance from you (`+4 min · 316 km`), the map frames them without your position (returning to
+  follow you if turning it off finds nothing on the road ahead), and their extra minutes are measured
+  from the start of that stretch per leg. Tapping **Add stop** on a place found near 20:00 places it
+  after any stops earlier on the route rather than ahead of them. A re-plan keeps **Near 20:00**; a new
+  tile or search starts on the road ahead again. Nothing found there reads
+  `"Nothing found near where you are at 20:00"`, `"Nothing near 20:00 matches Free"` with filters, or
+  `"1 place near 20:00 is shorter than your vehicle"` / `"N places near 20:00 are shorter than your vehicle"`
+  when your vehicle's length hides all matches.
 - Picking a tile or submitting a search switches the results to a low bottom sheet in the guidance
   bar's place (about three rows tall, with **Back** to return to the tiles, or back to the list
   when a stop is picked, and **Close** to exit) while keeping the top turn banner visible. Up to 8 matching stops ahead draw as pins along the

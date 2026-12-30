@@ -1074,4 +1074,290 @@ class AlongRouteGuidanceEffectsTest {
         }
         compose.waitUntil(5_000) { alongController.state.value.activeFuelGrade == FuelGrade.Petrol95 }
     }
+
+    @Test
+    fun leavingNearEveningWithEmptyAheadResultsResumesFollowingAndShowsRecenter() {
+        val origin = GeoPoint(46.0, 8.0)
+        val driverCamera = GuidedCamera(center = origin, zoom = 17.0, bearing = 0.0, byGesture = false, moving = false)
+        val eveningCamera = GuidedCamera(center = GeoPoint(49.0, 8.0), zoom = 13.0, bearing = 0.0, byGesture = false, moving = false)
+        val pannedCamera = GuidedCamera(center = GeoPoint(46.2, 8.2), zoom = 15.0, bearing = 0.0, byGesture = true, moving = false)
+        val cameraState = mutableStateOf(driverCamera)
+        val positions = MutableStateFlow(origin)
+        val alongState =
+            mutableStateOf(
+                AlongRouteState(
+                    open = true,
+                    query = "Overnight",
+                    activeTile = AlongRouteTile.Overnight,
+                    nearEvening = true,
+                    results = listOf(station(1, 49.0, 8.0, detourSeconds = 120.0)),
+                ),
+            )
+        lateinit var latestState: GuidanceFollowingState
+        var driverFollowMoves = 0
+        var boundsCalls = 0
+
+        compose.setContent {
+            val followingState =
+                rememberGuidanceFollowingState(
+                    guiding = true,
+                    alongState = alongState.value,
+                    hasTappedPlace = false,
+                    positions = positions,
+                    cameraKey = Unit,
+                    readCamera = { cameraState.value },
+                )
+            latestState = followingState
+            LaunchedEffect(followingState.followsNow) {
+                if (!followingState.followsNow) return@LaunchedEffect
+                positions.collect {
+                    driverFollowMoves += 1
+                    cameraState.value = driverCamera
+                }
+            }
+            AlongRouteCameraEffects(
+                alongState = alongState.value,
+                routePosition = { positions.value },
+                viewportSize = DpSize(412.dp, 915.dp),
+                layoutDirection = LayoutDirection.Ltr,
+                currentZoom = { cameraState.value.zoom },
+                recenterTick = followingState.recenterAlongTick,
+                onFitBounds = { _ ->
+                    followingState.onResultsCameraMove()
+                    boundsCalls += 1
+                    cameraState.value = eveningCamera
+                },
+                onFocusPlace = { _ -> },
+            )
+            val baseGuidance =
+                GuidanceFixtures.ui(
+                    following = followingState.following,
+                    alongRouteSearch =
+                        to.pubky.maps.routing.GuidanceSearchUi(
+                            state = alongState.value,
+                            onClose = {},
+                            onBackToTiles = {},
+                            onSubmitQuery = {},
+                            onPickTile = {},
+                            onPickPlace = {},
+                        ),
+                )
+            PubkyMapsTheme(darkTheme = false) {
+                GuidanceOverlay(
+                    guidance = baseGuidance.copy(onRecenter = followingState.onRecenter),
+                    attribution = emptyList(),
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onOpenMapData = {},
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { boundsCalls == 1 }
+        assertFalse(latestState.followsNow)
+        assertEquals(0, driverFollowMoves)
+
+        // Toggle Near 20:00 off (loading briefly, then empty results ahead): map must return to the driver.
+        compose.runOnIdle {
+            alongState.value = alongState.value.copy(nearEvening = false, loading = true, results = emptyList())
+        }
+        compose.waitForIdle()
+        assertEquals(0, driverFollowMoves)
+
+        compose.runOnIdle {
+            alongState.value = alongState.value.copy(loading = false, results = emptyList())
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { latestState.following && latestState.followsNow && driverFollowMoves >= 1 }
+
+        // If the user pans away while empty results are displayed, Re-centre is visible and returns to the driver.
+        compose.runOnIdle { cameraState.value = pannedCamera }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { !latestState.following }
+        compose.onNodeWithContentDescription("Re-centre").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { latestState.following && latestState.followsNow }
+
+        // Clearing an empty local filter with the same searchId and results re-frames the pins instead of staying at the driver.
+        val eveningPins = listOf(station(1, 49.0, 8.0, detourSeconds = 120.0))
+        compose.runOnIdle {
+            alongState.value = alongState.value.copy(nearEvening = true, results = eveningPins)
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { boundsCalls == 2 }
+        compose.runOnIdle {
+            alongState.value = alongState.value.copy(results = emptyList())
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { latestState.following && latestState.followsNow }
+        compose.runOnIdle {
+            alongState.value = alongState.value.copy(results = eveningPins)
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { boundsCalls == 3 && !latestState.followsNow }
+    }
+
+    @Test
+    fun pickingNearEveningPlaceInsertsAfterEarlierStopsWhileOrdinaryPickGoesFirst() {
+        // 445 km route north: Stop 1 at 111 km (index 1), Stop 2 at 389 km (index 3), destination at 445 km.
+        val p0 = GeoPoint(46.0, 8.0)
+        val p1 = GeoPoint(47.0, 8.0)
+        val p2 = GeoPoint(48.8, 8.0)
+        val p3 = GeoPoint(49.5, 8.0)
+        val p4 = GeoPoint(50.0, 8.0)
+        val line = listOf(p0, p1, p2, p3, p4)
+        val stop100 =
+            to.pubky.maps.routing
+                .RouteStop("osm:node/10", p1, "Daytime Stop")
+        val stop400 =
+            to.pubky.maps.routing
+                .RouteStop("osm:node/40", p3, "Late Stop")
+        val initialRoute =
+            Route(
+                line,
+                seconds = 14_400.0,
+                meters = 445_000.0,
+                legs =
+                    listOf(
+                        to.pubky.maps.routing
+                            .RouteLeg(3_600.0, 111_000.0, endPointIndex = 1),
+                        to.pubky.maps.routing
+                            .RouteLeg(9_000.0, 278_000.0, endPointIndex = 3),
+                        to.pubky.maps.routing
+                            .RouteLeg(1_800.0, 56_000.0, endPointIndex = 4),
+                    ),
+            )
+        val askedStops = mutableListOf<List<GeoPoint>>()
+        val emptySearch =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+            }
+        lateinit var directions: DirectionsController
+        lateinit var searchUi: to.pubky.maps.routing.GuidanceSearchUi
+        val alongState =
+            mutableStateOf(
+                AlongRouteState(
+                    open = true,
+                    query = "Overnight",
+                    activeTile = AlongRouteTile.Overnight,
+                    nearEvening = true,
+                ),
+            )
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            directions =
+                remember {
+                    DirectionsController(
+                        Routing { pts, _ ->
+                            askedStops += pts
+                            RouteAnswer.Found(initialRoute, "https://v.test")
+                        },
+                        scope,
+                    )
+                }
+            val alongController =
+                remember {
+                    AlongRouteController(AlongRouteSearch(emptySearch, io = Dispatchers.Unconfined), { pts -> pts.map { null } }, scope)
+                }
+            LaunchedEffect(Unit) {
+                directions.start("osm:node/99", p4, p0, mode = TravelMode.Car)
+            }
+            searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongState.value,
+                    directions = directions,
+                    voiceInput = null,
+                    now = Instant.fromEpochSeconds(1_797_000_000L),
+                )
+        }
+        compose.waitUntil(5_000) { directions.directions.value?.status is RouteStatus.Found }
+        compose.runOnIdle {
+            directions.addStop(stop100)
+        }
+        compose.waitUntil(5_000) {
+            directions.directions.value
+                ?.stops
+                ?.size == 1
+        }
+        compose.runOnIdle {
+            directions.addStop(stop400)
+        }
+        compose.waitUntil(5_000) {
+            directions.directions.value
+                ?.stops
+                ?.size == 2
+        }
+        compose.runOnIdle {
+            directions.startGuidance(p0)
+            // Near 20:00 campsite at 311 km (~p2): must be inserted between stop100 and stop400.
+            searchUi.onPickPlace(
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place = PlaceRef("osm:node/20", "Camp 20:00", p2, OsmId(OsmType.Node, 20), PlaceSource.Map),
+                            kind = PlaceKind.CampSite,
+                        ),
+                    detourMeters = 40.0,
+                    alongMeters = 311_000.0,
+                ),
+            )
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) {
+            directions.directions.value
+                ?.stops
+                ?.size == 3
+        }
+        assertEquals(
+            listOf("Daytime Stop", "Camp 20:00", "Late Stop"),
+            directions.directions.value
+                ?.stops
+                ?.map { it.name },
+        )
+        assertEquals(listOf(p0, p1, p2, p3, p4), askedStops.last())
+
+        // Switching to ordinary along-route results (nearEvening = false) still prepends first.
+        compose.runOnIdle {
+            alongState.value = alongState.value.copy(nearEvening = false)
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            searchUi.onPickPlace(
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place = PlaceRef("osm:node/5", "Coffee", GeoPoint(46.2, 8.0), OsmId(OsmType.Node, 5), PlaceSource.Map),
+                            kind = PlaceKind.Cafe,
+                        ),
+                    detourMeters = 20.0,
+                    alongMeters = 22_000.0,
+                ),
+            )
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) {
+            directions.directions.value
+                ?.stops
+                ?.size == 4
+        }
+        assertEquals(
+            listOf("Coffee", "Daytime Stop", "Camp 20:00", "Late Stop"),
+            directions.directions.value
+                ?.stops
+                ?.map { it.name },
+        )
+    }
 }

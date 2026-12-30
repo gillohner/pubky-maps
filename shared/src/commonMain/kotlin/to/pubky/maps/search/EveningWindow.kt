@@ -1,11 +1,7 @@
 package to.pubky.maps.search
 
-import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.plus
-import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routing.Route
@@ -20,6 +16,12 @@ internal const val OVERNIGHT_EVENING_HOUR = 20
  * before and after it, the same 30 km of road the corridor ahead of the driver covers.
  */
 internal const val EVENING_WINDOW_HALF_METERS = CORRIDOR_LOOKAHEAD_METERS / 2
+
+/** Step size when walking along the remaining route time to cross `hour:00` across time zones. */
+private const val EVENING_STEP_SECONDS = 300.0
+
+/** Binary-search refinements inside one [EVENING_STEP_SECONDS] interval (~0.02 ms). */
+private const val EVENING_REFINE_STEPS = 24
 
 /**
  * The stretch of a route around where the driver is at [hour]:00 at the current pace: [targetAlong]
@@ -40,21 +42,6 @@ data class EveningWindow(
     /** "Near 20:00", the chip that moves the search there. */
     val label: String
         get() = "Near $clock"
-}
-
-/**
- * The next [hour]:00 after [now] on the clock of [zone]: today's when it is still to come, else
- * tomorrow's.
- */
-internal fun nextLocalHour(
-    now: Instant,
-    zone: TimeZone,
-    hour: Int,
-): Instant {
-    val local = now.toLocalDateTime(zone)
-    val today = LocalDateTime(local.date, LocalTime(hour, 0)).toInstant(zone)
-    if (today > now) return today
-    return LocalDateTime(local.date.plus(DatePeriod(days = 1)), LocalTime(hour, 0)).toInstant(zone)
 }
 
 /**
@@ -120,7 +107,7 @@ internal fun eveningWindow(
     hour: Int = OVERNIGHT_EVENING_HOUR,
 ): EveningWindow? {
     val points = route.points
-    if (points.size < 2 || !secondsLeft.isFinite() || secondsLeft <= 0.0) return null
+    if (points.size < 2 || !secondsLeft.isFinite() || secondsLeft <= 0.0 || hour !in 0..23) return null
     val along = cumulativeMeters(points)
     val total = along.last()
     if (total <= 0.0 || driverAlong >= total) return null
@@ -133,24 +120,44 @@ internal fun eveningWindow(
 
     fun alongAfter(seconds: Double): Double = interpolate(elapsed, along, driverElapsed + seconds * scale)
 
-    fun reached(zone: TimeZone): Pair<Double, Double>? {
-        val seconds = (nextLocalHour(now, zone, hour) - now).inWholeMilliseconds / 1000.0
-        if (seconds >= secondsLeft) return null
-        return seconds to alongAfter(seconds)
+    fun localAt(seconds: Double): LocalDateTime {
+        val instant = Instant.fromEpochMilliseconds(now.toEpochMilliseconds() + (seconds * 1000.0).toLong())
+        return instant.toLocalDateTime(zoneAt(pointAtDistance(points, along, alongAfter(seconds))))
     }
-    val startZone = zoneAt(pointAtDistance(points, along, driverAlong))
-    var target = reached(startZone)?.second ?: return null
-    val targetZone = zoneAt(pointAtDistance(points, along, target))
-    if (targetZone != startZone) target = reached(targetZone)?.second ?: return null
-    val ahead = target - driverAlong
-    if (ahead <= EVENING_WINDOW_HALF_METERS) return null
-    return EveningWindow(
-        hour = hour,
-        targetAlong = target,
-        startAlong = target - EVENING_WINDOW_HALF_METERS,
-        endAlong = minOf(target + EVENING_WINDOW_HALF_METERS, total),
-        aheadMeters = ahead,
-    )
+
+    var t0 = 0.0
+    var l0 = localAt(0.0)
+    while (t0 < secondsLeft) {
+        val t1 = minOf(t0 + EVENING_STEP_SECONDS, secondsLeft)
+        val l1 = localAt(t1)
+        if (l0.hour < hour && (l1.date > l0.date || (l1.date == l0.date && l1.hour >= hour))) {
+            var lo = t0
+            var hi = t1
+            repeat(EVENING_REFINE_STEPS) {
+                val mid = (lo + hi) * 0.5
+                val lm = localAt(mid)
+                if (lm.date > l0.date || (lm.date == l0.date && lm.hour >= hour)) {
+                    hi = mid
+                } else {
+                    lo = mid
+                }
+            }
+            if (hi >= secondsLeft) return null
+            val target = alongAfter(hi)
+            val ahead = target - driverAlong
+            if (ahead <= EVENING_WINDOW_HALF_METERS) return null
+            return EveningWindow(
+                hour = hour,
+                targetAlong = target,
+                startAlong = target - EVENING_WINDOW_HALF_METERS,
+                endAlong = minOf(target + EVENING_WINDOW_HALF_METERS, total),
+                aheadMeters = ahead,
+            )
+        }
+        t0 = t1
+        l0 = l1
+    }
+    return null
 }
 
 /** The points of [route] from [window]'s start to its end, the line its corridor is searched around. */

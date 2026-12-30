@@ -1,8 +1,11 @@
 package to.pubky.maps.search
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -57,19 +60,6 @@ class EveningWindowTest {
         actual: Double,
         tolerance: Double = 50.0,
     ) = assertTrue(abs(expected - actual) <= tolerance, "expected $expected, was $actual")
-
-    @Test
-    fun nextLocalHourIsTodaysWhileStillToComeElseTomorrows() {
-        assertEquals(zurichAt(20), nextLocalHour(zurichAt(17), zurich, 20))
-        assertEquals(
-            LocalDateTime(2026, 12, 30, 20, 0).toInstant(zurich),
-            nextLocalHour(zurichAt(20), zurich, 20),
-        )
-        assertEquals(
-            LocalDateTime(2026, 12, 30, 20, 0).toInstant(zurich),
-            nextLocalHour(zurichAt(21, 30), zurich, 20),
-        )
-    }
 
     @Test
     fun windowIsAroundWhereTheRouteIsAtEightInTheEvening() {
@@ -363,13 +353,20 @@ class EveningWindowTest {
             // A search that is not an overnight category offers the chip because a campsite came up
             // ahead; around 20:00 nothing does, and the way back must stay on screen.
             val campsite =
-                OfflinePlace(
-                    name = "Camping Süd",
+                PhotonPlace(
                     osm = OsmId(OsmType.Node, 11),
-                    key = "tourism",
-                    value = "camp_site",
-                    category = null,
+                    name = "Camping Süd",
                     point = GeoPoint(46.05, 8.001),
+                    osmKey = "tourism",
+                    osmValue = "camp_site",
+                    type = "camp_site",
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = null,
+                    state = null,
+                    country = null,
+                    rank = 0,
                 )
             val fakeSearch =
                 object : PlaceSearch {
@@ -377,7 +374,7 @@ class EveningWindowTest {
                         query: String,
                         area: SearchArea,
                         within: GeoBox?,
-                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+                    ) = SourceAnswer.Answered(if (area.centre.lat < 47.0) listOf(campsite) else emptyList(), "photon")
 
                     override suspend fun pinakes(
                         query: String,
@@ -386,14 +383,6 @@ class EveningWindowTest {
                         within: GeoBox?,
                         filters: SearchFilters,
                     ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
-
-                    override suspend fun overpassCorridor(
-                        category: SearchCategory,
-                        bands: List<CorridorBand>,
-                        box: GeoBox,
-                        centre: GeoPoint,
-                    ): SourceAnswer<List<OfflinePlace>> =
-                        SourceAnswer.Answered(if (centre.lat < 47.0) listOf(campsite) else emptyList(), "overpass")
                 }
             val directions =
                 Directions(
@@ -428,7 +417,7 @@ class EveningWindowTest {
                     detourSeconds = { points -> points.map { null } },
                     scope = this,
                 )
-            controller.pickTile(AlongRouteTile.Parking, directions)
+            controller.searchText("Camping Süd", directions)
             advanceUntilIdle()
             assertTrue(controller.state.value.offersOvernightFilter)
 
@@ -438,5 +427,173 @@ class EveningWindowTest {
             assertTrue(tonight.nearEvening)
             assertTrue(tonight.results.isEmpty())
             assertTrue(tonight.offersOvernightFilter, "Near 20:00 stays offered so it can be turned off")
+        }
+
+    @Test
+    fun spainAfterEightIntoPortugalFindsEightInPortugal() {
+        val madrid = TimeZone.of("Europe/Madrid")
+        val lisbon = TimeZone.of("Europe/Lisbon")
+        // Start 20:05 in Madrid (19:05 UTC / 19:05 in Lisbon). Border is 30 min (1/6 of 3 h) in:
+        // 55 min into the drive (55/180 of the route) the clock in Portugal reaches 20:00 WET.
+        val now = LocalDateTime(2026, 12, 29, 20, 5).toInstant(madrid)
+        val zones = { point: GeoPoint? -> if ((point?.lat ?: 0.0) < 46.0 + 4.0 / 6.0) madrid else lisbon }
+        val window = assertNotNull(eveningWindow(route.copy(seconds = 10_800.0), 0.0, 10_800.0, now, zones))
+        near(total * (55.0 / 180.0), window.targetAlong, 250.0)
+    }
+
+    @Test
+    fun englandBeforeEightIntoFranceFindsEightInFrance() {
+        val paris = TimeZone.of("Europe/Paris")
+        // 17:00 UTC in London -> 18:00 CET in France, 2.5 h drive arriving 20:30 CET (19:30 UTC).
+        val now = LocalDateTime(2026, 12, 29, 17, 0).toInstant(london)
+        // Border 1 h into the 2.5 h drive: reaches 20:00 CET at t = 2.0 h (80 % of route).
+        val zonesAfter1h = { point: GeoPoint? -> if ((point?.lat ?: 0.0) < 47.6) london else paris }
+        val window = assertNotNull(eveningWindow(route.copy(seconds = 9_000.0), 0.0, 9_000.0, now, zonesAfter1h))
+        near(total * 0.8, window.targetAlong, 250.0)
+
+        // Border 2 h 05 min into the 2.5 h drive: crosses from 19:05 UTC straight to 20:05 CET at the border.
+        val borderLat = 46.0 + 4.0 * (125.0 / 150.0)
+        val zonesAtBorder = { point: GeoPoint? -> if ((point?.lat ?: 0.0) < borderLat) london else paris }
+        val borderWindow = assertNotNull(eveningWindow(route.copy(seconds = 9_000.0), 0.0, 9_000.0, now, zonesAtBorder))
+        near(total * (125.0 / 150.0), borderWindow.targetAlong, 250.0)
+    }
+
+    @Test
+    fun routeThroughThreeTimeZonesFindsFirstEightAlongTheWay() {
+        val athens = TimeZone.of("Europe/Athens")
+        val lisbon = TimeZone.of("Europe/Lisbon")
+        // Start at 20:30 EET in Athens (18:30 UTC), cross into CET (19:30..19:45) after 1 h, then into WET after 1.25 h,
+        // reaching 20:00 WET at t = 1.5 h (halfway along the 3 h drive).
+        val now = LocalDateTime(2026, 12, 29, 20, 30).toInstant(athens)
+        val border1 = 46.0 + 4.0 * (1.0 / 3.0)
+        val border2 = 46.0 + 4.0 * (1.25 / 3.0)
+        val threeZones = { point: GeoPoint? ->
+            val lat = point?.lat ?: 0.0
+            when {
+                lat < border1 -> athens
+                lat < border2 -> zurich
+                else -> lisbon
+            }
+        }
+        val window = assertNotNull(eveningWindow(route.copy(seconds = 10_800.0), 0.0, 10_800.0, now, threeZones))
+        near(total * 0.5, window.targetAlong, 250.0)
+    }
+
+    @Test
+    fun westwardMidnightBorderDoesNotFalselyMatchEvening() {
+        // 00:10 CET on Dec 30 driving west into London (23:10 WET on Dec 29): never reaches 20:00.
+        val now = LocalDateTime(2026, 12, 30, 0, 10).toInstant(zurich)
+        val zones = { point: GeoPoint? -> if ((point?.lat ?: 0.0) < 47.0) zurich else london }
+        assertNull(eveningWindow(route.copy(seconds = 7_200.0), 0.0, 7_200.0, now, zones))
+    }
+
+    @Test
+    fun loadsTimeZonesBeforeComputingEveningAndClearsExpiredWithoutRequery() =
+        runTest {
+            val nyZone = TimeZone.of("America/New_York")
+            val nyStart = GeoPoint(40.70, -74.00)
+            val nyEnd = GeoPoint(44.70, -74.00)
+            val nyRoute = Route(listOf(nyStart, nyEnd), seconds = 14_400.0, meters = 444_800.0)
+            val nyTotal = cumulativeMeters(nyRoute.points).last()
+            val nySite =
+                OfflinePlace(
+                    name = "Hudson RV Park",
+                    osm = OsmId(OsmType.Node, 91),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = null,
+                    point = GeoPoint(40.75, -74.001),
+                )
+            var overpassCalls = 0
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        overpassCalls += 1
+                        return SourceAnswer.Answered(listOf(nySite), "overpass")
+                    }
+                }
+            val fakeZonesVersion = MutableStateFlow(0)
+            val zoneGate = CompletableDeferred<Unit>()
+            // 18:00 New York = 23:00 Zurich: fallback (Zurich) misses 20:00, real NY zone finds 20:00!
+            var currentNow = LocalDateTime(2026, 12, 29, 18, 0).toInstant(nyZone)
+            val directions =
+                Directions(
+                    placeUri = "osm:node/99",
+                    place = nyEnd,
+                    mode = TravelMode.Car,
+                    position = nyStart,
+                    status = RouteStatus.Found(nyRoute, "https://valhalla.test"),
+                    guiding = true,
+                    progress =
+                        RouteProgress(
+                            segment = 0,
+                            along = 0.0,
+                            offBy = 0.0,
+                            offRoute = false,
+                            arrived = false,
+                            nextStep = null,
+                            toNextStep = nyTotal,
+                            metersLeft = nyTotal,
+                            secondsLeft = 14_400.0,
+                            ahead = 0.0,
+                        ),
+                )
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            clock = {
+                                PlaceClock(currentNow, zurich, zonesVersion = fakeZonesVersion.value).apply {
+                                    zoneLookup = { if (fakeZonesVersion.value == 0) null else nyZone }
+                                }
+                            },
+                            zonesVersion = fakeZonesVersion,
+                            ensureTimeZonesLoaded = {
+                                zoneGate.await()
+                                fakeZonesVersion.value = 1
+                            },
+                        ),
+                    detourSeconds = { points -> points.map { 60.0 } },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, directions)
+            runCurrent()
+            zoneGate.complete(Unit)
+            advanceUntilIdle()
+            val first = controller.state.value
+            assertNotNull(first.eveningWindow, "eveningWindow should be computed after timezones finish loading")
+            assertEquals(1, overpassCalls)
+
+            // Advance clock past 20:00 NY so the evening window has just expired, then tap Near 20:00.
+            currentNow = LocalDateTime(2026, 12, 29, 20, 5).toInstant(nyZone)
+            controller.toggleNearEvening(directions)
+            advanceUntilIdle()
+            val afterExpired = controller.state.value
+            assertFalse(afterExpired.nearEvening)
+            assertNull(afterExpired.eveningWindow)
+            assertEquals(listOf("Hudson RV Park"), afterExpired.results.map { it.result.place.title })
+            assertEquals(1, overpassCalls, "expired Near 20:00 must clear in place without re-querying")
         }
 }

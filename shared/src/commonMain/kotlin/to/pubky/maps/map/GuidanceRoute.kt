@@ -778,7 +778,11 @@ fun AlongRouteCameraEffects(
             fittedAlongKey = null
             return@LaunchedEffect
         }
-        if (state.loading || state.results.isEmpty()) return@LaunchedEffect
+        if (state.loading) return@LaunchedEffect
+        if (state.results.isEmpty()) {
+            fittedAlongKey = null
+            return@LaunchedEffect
+        }
         val fitKey =
             listOf(
                 state.searchId,
@@ -791,7 +795,10 @@ fun AlongRouteCameraEffects(
         val forceRecenter = recenterTick != handledRecenterTick
         if (fittedAlongKey == fitKey && !forceRecenter) return@LaunchedEffect
         val resultPoints = state.results.mapNotNull { it.result.place.point }
-        if (resultPoints.isEmpty()) return@LaunchedEffect
+        if (resultPoints.isEmpty()) {
+            fittedAlongKey = null
+            return@LaunchedEffect
+        }
         // Near 20:00 the results are hours ahead: the map frames them alone, not the driver with them.
         val routePos = if (state.nearEvening) null else latestRoutePosition()
         val boxPoints = if (routePos != null) resultPoints + routePos else resultPoints
@@ -867,12 +874,21 @@ fun rememberAlongRouteSearchUi(
             }
         }
     val onPickPlace =
-        remember(alongController, directions) {
+        remember(alongController, directions, alongState.nearEvening) {
             { picked: to.pubky.maps.search.AlongRoutePlace ->
                 val p = picked.result.place
                 val pt = p.point
                 if (pt != null) {
-                    directions.addNextStop(RouteStop(p.uri, pt, alongRoutePlaceTitle(picked.result), p.osm))
+                    val afterAlong =
+                        if (alongState.nearEvening || alongController.state.value.nearEvening) {
+                            picked.alongMeters
+                        } else {
+                            null
+                        }
+                    directions.addNextStop(
+                        RouteStop(p.uri, pt, alongRoutePlaceTitle(picked.result), p.osm),
+                        afterAlongMeters = afterAlong,
+                    )
                 }
                 alongController.close()
             }
@@ -947,22 +963,24 @@ fun rememberGuidanceFollowingState(
             busy = alongState?.open == true || hasTappedPlace,
         )
     val searchShowingResults = alongState?.open == true && alongState.showingResults
-    val currentSearchShowingResults by rememberUpdatedState(searchShowingResults)
-    var wasShowingAlongResults by remember { mutableStateOf(false) }
+    val searchHasPins = searchShowingResults && alongState.results.any { it.result.place.point != null }
+    val searchHoldsCamera = searchShowingResults && (alongState.loading || searchHasPins)
+    val currentSearchHasPins by rememberUpdatedState(searchHasPins)
+    var wasHoldingCamera by remember { mutableStateOf(false) }
     var recenterAlongTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(searchShowingResults, guiding) {
-        if (wasShowingAlongResults && !searchShowingResults && guiding) {
+    LaunchedEffect(searchHoldsCamera, guiding) {
+        if (wasHoldingCamera && !searchHoldsCamera && guiding) {
             follow.recentre()
         }
-        wasShowingAlongResults = searchShowingResults
+        wasHoldingCamera = searchHoldsCamera
     }
     return GuidanceFollowingState(
         following = follow.following,
-        followsNow = guiding && follow.following && !follow.held && !searchShowingResults,
+        followsNow = guiding && follow.following && !follow.held && !searchHoldsCamera,
         recenterAlongTick = recenterAlongTick,
         onRecenter = {
             follow.recentre()
-            if (currentSearchShowingResults) recenterAlongTick += 1
+            if (currentSearchHasPins) recenterAlongTick += 1
         },
         onResultsCameraMove = { if (!follow.following) follow.recentre() },
     )
