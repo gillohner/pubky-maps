@@ -21,6 +21,53 @@ enum class VehicleKind(
     }
 }
 
+/**
+ * European vehicle emission standard stored in Settings → My vehicle (kept on this phone only).
+ * Used locally to evaluate low emission zones along planned car routes.
+ */
+enum class EmissionClass(
+    val key: String,
+    val label: String,
+    val euroNumber: Int,
+) {
+    Euro1("euro_1", "Euro 1", 1),
+    Euro2("euro_2", "Euro 2", 2),
+    Euro3("euro_3", "Euro 3", 3),
+    Euro4("euro_4", "Euro 4", 4),
+    Euro5("euro_5", "Euro 5", 5),
+    Euro6("euro_6", "Euro 6", 6),
+    Euro6d("euro_6d", "Euro 6d", 6),
+    ;
+
+    companion object {
+        fun fromKey(key: String): EmissionClass? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * Windscreen environmental sticker carried by the vehicle (kept on this phone only).
+ * Checked locally against German Umweltzonen and French Crit'Air zones.
+ */
+enum class VehicleSticker(
+    val key: String,
+    val title: String,
+    val shortLabel: String,
+    val critAirLevel: Int? = null,
+) {
+    GermanGreen("de_green", "German green sticker", "Green sticker"),
+    CritAir0("crit_air_0", "Crit'Air 0 (Electric / H₂)", "Crit'Air 0", critAirLevel = 0),
+    CritAir1("crit_air_1", "Crit'Air 1", "Crit'Air 1", critAirLevel = 1),
+    CritAir2("crit_air_2", "Crit'Air 2", "Crit'Air 2", critAirLevel = 2),
+    CritAir3("crit_air_3", "Crit'Air 3", "Crit'Air 3", critAirLevel = 3),
+    CritAir4("crit_air_4", "Crit'Air 4", "Crit'Air 4", critAirLevel = 4),
+    CritAir5("crit_air_5", "Crit'Air 5", "Crit'Air 5", critAirLevel = 5),
+    ;
+
+    companion object {
+        fun fromKey(key: String): VehicleSticker? = entries.firstOrNull { it.key == key }
+    }
+}
+
 /** One vehicle size or weight dimension edited in Settings → My vehicle. */
 enum class VehicleDimension(
     val title: String,
@@ -51,7 +98,8 @@ sealed interface ParseDimensionResult {
  *
  * Dimensions are stored canonically in metres and metric tonnes (matching Valhalla's `costing_options.auto`
  * schema) and shown/edited in the active [DistanceUnit]. Routing sizes and avoid toggles apply to
- * [to.pubky.maps.routing.TravelMode.Car]; [fuelOrPlug] informs EV charger and fuel station searches.
+ * [to.pubky.maps.routing.TravelMode.Car]; [fuelOrPlug] informs EV charger and fuel station searches;
+ * [emissionClass] and [stickers] stay on this phone only for offline low emission zone checks.
  */
 data class VehicleProfile(
     val kind: VehicleKind = VehicleKind.Car,
@@ -63,6 +111,8 @@ data class VehicleProfile(
     val avoidTolls: Boolean = false,
     val avoidFerries: Boolean = false,
     val avoidMotorways: Boolean = false,
+    val emissionClass: EmissionClass? = null,
+    val stickers: Set<VehicleSticker> = emptySet(),
 ) {
     val hasDimensions: Boolean
         get() = heightMeters != null || widthMeters != null || lengthMeters != null || weightTonnes != null
@@ -90,6 +140,55 @@ data class VehicleProfile(
         return raw.takeIf { key -> FUEL_OPTIONS.any { it.first == key } }
     }
 
+    /** True when the vehicle uses zero-tailpipe-emission propulsion (EV plug or hydrogen). */
+    fun isElectricOrHydrogen(): Boolean = plugKey() != null || fuelOrPlug == "fuel:hydrogen"
+
+    /** True when [fuelOrPlug] selects a diesel fuel. */
+    fun isDiesel(): Boolean = fuelOrPlug == "fuel:diesel" || fuelOrPlug == "fuel:HGV_diesel" || fuelOrPlug == "fuel:biodiesel"
+
+    /** True when [fuelOrPlug] selects a petrol/gasoline fuel. */
+    fun isPetrol(): Boolean = fuelOrPlug in PETROL_FUEL_KEYS
+
+    /** True when [fuelOrPlug] selects LPG, CNG, or LNG gas. */
+    fun isGas(): Boolean = fuelOrPlug == "fuel:lpg" || fuelOrPlug == "fuel:cng" || fuelOrPlug == "fuel:lng"
+
+    /** Best (lowest numeric) Crit'Air sticker held by this vehicle, or null when none is selected. */
+    fun bestCritAirLevel(): Int? = stickers.mapNotNull { it.critAirLevel }.minOrNull()
+
+    /**
+     * Best French Crit'Air class this vehicle could obtain from its [fuelOrPlug] and [emissionClass],
+     * or null when unclassified (Euro 1 combustion) or unknown.
+     */
+    fun inferredMinCritAirLevel(): Int? {
+        if (isElectricOrHydrogen()) return 0
+        if (isGas()) return 1
+        val euro = emissionClass?.euroNumber ?: return null
+        return when {
+            isPetrol() -> {
+                when {
+                    euro >= 5 -> 1
+                    euro == 4 -> 2
+                    euro >= 2 -> 3
+                    else -> null
+                }
+            }
+
+            isDiesel() -> {
+                when {
+                    euro >= 5 -> 2
+                    euro == 4 -> 3
+                    euro == 3 -> 4
+                    euro == 2 -> 5
+                    else -> null
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
+
     /** Drops non-finite/out-of-range dimensions and unknown fuel/plug keys. */
     fun sanitized(): VehicleProfile =
         copy(
@@ -100,15 +199,23 @@ data class VehicleProfile(
             fuelOrPlug = fuelOrPlug?.takeIf { key -> ALL_FUEL_OR_PLUG_KEYS.contains(key) },
         )
 
+    /** Returns the subset of fields sent to Valhalla `/route` and `/trace_attributes` (without LEZ-only fields). */
+    fun routingOnly(): VehicleProfile =
+        copy(
+            fuelOrPlug = null,
+            emissionClass = null,
+            stickers = emptySet(),
+        ).sanitized()
+
     /** Returns a Car profile carrying only routing dimensions/weight with all avoid toggles off. */
     fun withoutAvoidsForRouting(): VehicleProfile =
-        copy(
-            kind = VehicleKind.Car,
-            fuelOrPlug = null,
-            avoidTolls = false,
-            avoidFerries = false,
-            avoidMotorways = false,
-        ).sanitized()
+        routingOnly()
+            .copy(
+                kind = VehicleKind.Car,
+                avoidTolls = false,
+                avoidFerries = false,
+                avoidMotorways = false,
+            ).sanitized()
 
     fun valueOf(dimension: VehicleDimension): Double? =
         when (dimension) {
@@ -141,6 +248,17 @@ data class VehicleProfile(
         /** Fuels offered in Settings → My vehicle (excluding electricity, covered by [PLUG_OPTIONS], and AdBlue additive). */
         val FUEL_OPTIONS: List<Pair<String, String>> =
             OsmDetails.FUEL_TAG_LABELS.filter { (key, _) -> key != "fuel:electricity" && key != "fuel:adblue" }
+
+        private val PETROL_FUEL_KEYS: Set<String> =
+            setOf(
+                "fuel:octane_95",
+                "fuel:e10",
+                "fuel:e5",
+                "fuel:octane_98",
+                "fuel:octane_91",
+                "fuel:octane_100",
+                "fuel:e85",
+            )
 
         private val ALL_FUEL_OR_PLUG_KEYS: Map<String, String> = (PLUG_OPTIONS + FUEL_OPTIONS).toMap()
 
@@ -323,6 +441,10 @@ fun vehicleSettingsSummary(
             vehicle.lengthMeters?.let { add("${formatVehicleDimension(it, VehicleDimension.Length, unit)} long") }
             vehicle.weightTonnes?.let { add(formatVehicleDimension(it, VehicleDimension.Weight, unit)) }
             VehicleProfile.labelForFuelOrPlug(vehicle.fuelOrPlug)?.let(::add)
+            vehicle.emissionClass?.label?.let(::add)
+            if (vehicle.stickers.isNotEmpty()) {
+                add(VehicleSticker.entries.filter { it in vehicle.stickers }.joinToString(", ") { it.shortLabel })
+            }
             if (vehicle.hasAvoids) add(avoidPhrase(vehicle))
         }
     return parts.joinToString(" · ")

@@ -1,0 +1,41 @@
+name: lez-data
+# Rebuilds the bundled offline low emission zone dataset (androidApp/src/main/assets/routing/lez.tsv.gz)
+# from UBA (DE), transport.data.gouv.fr (FR), NDW (NL), and OpenStreetMap (Overpass) and fails
+# loudly if any official source changes shape or drops expected anchor zones.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/lez/**"
+      - ".github/workflows/lez-data.yml"
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: lez-data
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build-lez:
+    name: Verify and rebuild low emission zone dataset
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: self-test LEZ builder
+        run: python3 -I scripts/lez/lez-check.py
+      - name: build LEZ dataset from live sources
+        run: python3 -I scripts/lez/build-lez.py --out "${RUNNER_TEMP}/lez.tsv.gz"
+      - name: upload built LEZ dataset artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7ea1c646434b22de86 # v7.0.0
+        with:
+          name: lez-dataset
+          path: ${{ runner.temp }}/lez.tsv.gz
+          retention-days: 14
+          if-no-files-found: error

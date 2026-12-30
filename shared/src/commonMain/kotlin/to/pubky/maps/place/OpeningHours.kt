@@ -57,17 +57,22 @@ class OpeningSchedule private constructor(
     }
 
     /** Open, closed or unknown at [at], and when that changes within the next week. */
-    fun status(at: LocalDateTime): OpeningStatus {
+    fun status(at: LocalDateTime): OpeningStatus = status(at, assumeHoliday = false)
+
+    internal fun status(
+        at: LocalDateTime,
+        assumeHoliday: Boolean,
+    ): OpeningStatus {
         val now = at.hour * 60 + at.minute
         val today = at.date
-        val current = stateAt(today, now) ?: return OpeningStatus.Unknown
+        val current = stateAt(today, now, assumeHoliday) ?: return OpeningStatus.Unknown
         if (current == SpanState.Unknown) return OpeningStatus.Unknown
         for (offset in 0..DAYS_AHEAD) {
             val date = today.plus(DatePeriod(days = offset))
-            val boundaries = boundaries(date) ?: return statusWithoutChange(current)
+            val boundaries = boundaries(date, assumeHoliday) ?: return statusWithoutChange(current)
             for (minute in boundaries) {
                 if (offset == 0 && minute <= now) continue
-                val state = stateAt(date, minute) ?: return statusWithoutChange(current)
+                val state = stateAt(date, minute, assumeHoliday) ?: return statusWithoutChange(current)
                 if (state != current) {
                     val change = LocalDateTime(date, LocalTime(minute / 60, minute % 60))
                     return if (current == SpanState.Open) OpeningStatus.Open(closesAt = change) else OpeningStatus.Closed(opensAt = change)
@@ -88,18 +93,22 @@ class OpeningSchedule private constructor(
     private fun stateAt(
         date: LocalDate,
         minute: Int,
+        assumeHoliday: Boolean = false,
     ): SpanState? {
-        val today = daySpans(date) ?: return null
-        val yesterday = daySpans(date.plus(DatePeriod(days = -1))) ?: return null
+        val today = daySpans(date, assumeHoliday) ?: return null
+        val yesterday = daySpans(date.plus(DatePeriod(days = -1)), assumeHoliday) ?: return null
         val spill = yesterday.filter { it.end > DAY }.map { it.copy(start = (it.start - DAY).coerceAtLeast(0), end = it.end - DAY) }
         val covering = (spill + today).lastOrNull { minute >= it.start && minute < it.end }
         return covering?.state ?: SpanState.Closed
     }
 
     /** The minutes of [date] at which its state can change. */
-    private fun boundaries(date: LocalDate): List<Int>? {
-        val today = daySpans(date) ?: return null
-        val yesterday = daySpans(date.plus(DatePeriod(days = -1))) ?: return null
+    private fun boundaries(
+        date: LocalDate,
+        assumeHoliday: Boolean = false,
+    ): List<Int>? {
+        val today = daySpans(date, assumeHoliday) ?: return null
+        val yesterday = daySpans(date.plus(DatePeriod(days = -1)), assumeHoliday) ?: return null
         val minutes = mutableSetOf(0)
         today.forEach {
             minutes += it.start.coerceAtMost(DAY - 1)
@@ -115,12 +124,15 @@ class OpeningSchedule private constructor(
      * rule (`,`) adds to it; a fallback rule (`||`) applies only when no rule did. Null when a rule
      * that could apply cannot be evaluated.
      */
-    private fun daySpans(date: LocalDate): List<StateSpan>? {
+    private fun daySpans(
+        date: LocalDate,
+        assumeHoliday: Boolean = false,
+    ): List<StateSpan>? {
         val spans = mutableListOf<StateSpan>()
         var matched = false
         for (rule in hours.rules) {
             if (rule.ruleOperator == RuleOperator.Fallback && matched) continue
-            when (rule.applies(date)) {
+            when (rule.applies(date, assumeHoliday)) {
                 Match.No -> {
                     continue
                 }
@@ -240,7 +252,10 @@ private fun ExtendedTime.minutes(): Int? =
     }
 
 /** Whether this rule's selector applies to [date]. */
-private fun Rule.applies(date: LocalDate): Match {
+private fun Rule.applies(
+    date: LocalDate,
+    assumeHoliday: Boolean = false,
+): Match {
     val range =
         when (val selector = selector) {
             TwentyFourSeven -> return Match.Yes
@@ -255,8 +270,14 @@ private fun Rule.applies(date: LocalDate): Match {
         if (Match.Yes !in matches) return Match.No
     }
     val holidays = range.holidays.orEmpty()
-    // The app does not know holidays: a rule only for holidays is taken not to apply.
-    if (holidays.isNotEmpty() && (range.isRestrictedByHolidays || range.weekdays == null)) return Match.No
+    if (holidays.isNotEmpty()) {
+        if (!assumeHoliday) {
+            // The app does not know holidays: a rule only for holidays is taken not to apply.
+            if (range.isRestrictedByHolidays || range.weekdays == null) return Match.No
+        } else if (range.weekdays == null || !range.isRestrictedByHolidays) {
+            return Match.Yes
+        }
+    }
     val weekdays = range.weekdays ?: return Match.Yes
     val matches = weekdays.map { it.matches(date) }
     return when {

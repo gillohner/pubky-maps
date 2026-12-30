@@ -1,6 +1,6 @@
 # Low emission zones and tolls by vehicle
 
-Status: Slice A built (2026-12-27); Slices B–C remain design/research — not built yet.
+Status: Slice A and route/vehicle LEZ checks built (2026-12-29); optional LEZ map layer and detour spike remain design/research — not built yet.
 
 Today [Settings → My vehicle](../features/settings-and-servers.md) lets drivers pick Car, Motorhome or Van, enter height, width, length and weight, pick a fuel or EV plug, and toggle **Avoid tolls**, **Avoid ferries** and **Avoid motorways**. Car routes send `costing_options.auto` (`height`, `width`, `length`, `weight`, `use_tolls`, `use_ferry`, `use_highways`) to Valhalla, while Valhalla's own toll flags (`summary.has_toll`, `maneuvers[].toll`), heavy-vehicle (`> 3.5 t`) toll rules, urban congestion charges, and low emission zones (LEZs) are not surfaced anywhere on the route sheet or map.
 

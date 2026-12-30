@@ -424,4 +424,13 @@ class GuidanceTest {
         )
         assertEquals(emptyList<RouteStop>() to 1, visibleRouteStops(base.copy(mode = TravelMode.Transit)))
     }
+
+    @Test
+    fun routeProgressBearingAheadWrapsAcrossAntimeridian() {
+        val p0 = GeoPoint(-16.8000, 179.9900)
+        val p1 = GeoPoint(-16.8000, -179.9900)
+        val road = Route(listOf(p0, p1), seconds = 120.0, meters = 2_130.0)
+        val progress = routeProgress(road, GeoPoint(-16.8000, 179.9910))
+        assertTrue(progress.ahead in 85.0..95.0, "expected eastbound bearing ~90 deg, was ${progress.ahead}")
+    }
 }

@@ -241,19 +241,7 @@ internal fun fitBoundingBox(
     val south = (rawSouth - padLat).coerceIn(-maxLatDegrees, maxLatDegrees)
     val north = (rawNorth + padLat).coerceIn(-maxLatDegrees, maxLatDegrees)
 
-    val lons = valid.map { normalizeLongitude(it.lon) }.sorted()
-    var west = lons.first()
-    var east = lons.last()
-    // Start with the gap across the antimeridian so equal gaps keep [-180, 180) without wrapping.
-    var bestGap = (west + FULL_TURN_DEGREES) - east
-    for (i in 0 until lons.lastIndex) {
-        val gap = lons[i + 1] - lons[i]
-        if (gap > bestGap + ANTIPODAL_TIE_EPS) {
-            bestGap = gap
-            west = lons[i + 1]
-            east = lons[i] + FULL_TURN_DEGREES
-        }
-    }
+    val (west, east) = shortestLongitudeArc(valid)
     val rawSpan = (east - west).coerceIn(0.0, FULL_TURN_DEGREES)
     val padLon = max(marginDegrees, ((minSpanDegrees - rawSpan) / 2).coerceAtLeast(0.0))
     val finalWest: Double
@@ -266,6 +254,27 @@ internal fun fitBoundingBox(
         finalEast = finalWest + rawSpan + 2 * padLon
     }
     return BoundingBox(west = finalWest, south = south, east = finalEast, north = north)
+}
+
+/**
+ * Returns `(west, east)` along the shortest longitude arc enclosing [points], with `west` in
+ * `[-180.0, 180.0)` and `east` possibly past `180.0` when the arc crosses the antimeridian.
+ */
+internal fun shortestLongitudeArc(points: List<GeoPoint>): Pair<Double, Double> {
+    val lons = points.map { normalizeLongitude(it.lon) }.sorted()
+    var west = lons.first()
+    var east = lons.last()
+    // Start with the gap across the antimeridian so equal gaps keep [-180, 180) without wrapping.
+    var bestGap = (west + FULL_TURN_DEGREES) - east
+    for (i in 0 until lons.lastIndex) {
+        val gap = lons[i + 1] - lons[i]
+        if (gap > bestGap + ANTIPODAL_TIE_EPS) {
+            bestGap = gap
+            west = lons[i + 1]
+            east = lons[i] + FULL_TURN_DEGREES
+        }
+    }
+    return west to east
 }
 
 /** Projects [lon] onto `[west, west + 360.0)` along the same antimeridian-aware arc. */

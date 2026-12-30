@@ -23,6 +23,12 @@ The app uses only public sources that need no key. Each one is credited where it
   OpenStreetMap-derived).
 - Routes: [Valhalla](https://github.com/valhalla/valhalla) on [FOSSGIS](https://www.fossgis.de)' public
   server (OpenStreetMap data), credited under each route.
+- Low emission zones (checked offline on the phone for car routes): Germany
+  [Umweltbundesamt](https://gis.uba.de/website/umweltzonen/index.php) (active/repealed zones and
+  diesel/petrol passage bans), France
+  [transport.data.gouv.fr / BNZFE](https://www.data.gouv.fr/datasets/base-nationale-consolidee-des-zones-a-faibles-emissions/)
+  (ODbL), Netherlands [NDW Open Data](https://opendata.ndw.nu) (`emissiezones.xml.gz`, CC0 1.0), and
+  [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL).
 - Public transport routes: [Transitous](https://transitous.org) (MOTIS 2, worldwide), credited under
   each trip list (`https://transitous.org/sources/`) and in Map data, with Swiss 1st/2nd class
   occupancy and platform enrichment from [opentransportdata.swiss](https://opentransportdata.swiss)

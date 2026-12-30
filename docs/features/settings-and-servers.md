@@ -17,7 +17,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | Map | Theme | Same as the phone, Light or Dark (a dialog) | [Map](#map) |
 | Map | Distance | Automatic (from the phone's region), Kilometres or Miles (a dialog) | [Map](#map) |
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
-| Map | My vehicle | Vehicle type, height/width/length/weight, fuel or EV plug, and avoid toggles, on this phone only | [Map](#map) |
+| Map | My vehicle | Vehicle type, height/width/length/weight, fuel or EV plug, emission class, stickers, and avoid toggles, on this phone only | [Map](#map) |
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
 | Map | Open in other apps | Choose which apps **Open in** and which sites **Look it up on** offer | [Open in other apps](#open-in-other-apps) |
 | Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
@@ -203,12 +203,15 @@ and sights (`place/PlaceLookUp.kt`).
 while TalkBack, Switch Access or Voice Access is on (see [Map](map.md#controls)).
 
 **My vehicle**: Car (default), Motorhome or Van, plus optional height, width, length and weight
-limits (edited in the active Distance unit), preferred fuel or EV plug, and Avoid tolls, Avoid
-ferries and Avoid motorways switches, stored on this phone only. The avoid switches are also under
-**Route options** while planning a car route, whose **My vehicle** row opens this page. Car routing
-checks the active sizes and avoids against mapped OpenStreetMap limits (`costing_options.auto`), an
-EV plug pre-selects the matching **Plug** filter on charging station searches, and a fuel preference
-ranks stations offering that fuel higher without hiding others.
+limits (edited in the active Distance unit), preferred fuel or EV plug, **Emission class**
+(`Euro 1`–`6`, `Euro 6d`, or `Not known`), **Stickers** (**German green sticker** and **Crit'Air 0–5**),
+and Avoid tolls, Avoid ferries and Avoid motorways switches, stored on this phone only. The avoid
+switches are also under **Route options** while planning a car route, whose **My vehicle** row opens
+this page. Car routing checks the active sizes and avoids against mapped OpenStreetMap limits
+(`costing_options.auto`), low emission zones are checked offline on this phone using fuel, emission
+class, stickers, vehicle kind and weight (without sending them to Valhalla), an EV plug pre-selects
+the matching **Plug** filter on charging station searches, and a fuel preference ranks stations
+offering that fuel higher without hiding others.
 
 **Theme**: Same as the phone (the default), Light or Dark. It sets the app, its map style and the
 system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a light map in daylight.

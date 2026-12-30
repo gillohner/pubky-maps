@@ -31,9 +31,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.EmissionClass
 import to.pubky.maps.config.VehicleDimension
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
+import to.pubky.maps.config.VehicleSticker
 import to.pubky.maps.settings.MyVehicleScreen
 import to.pubky.maps.settings.VehicleDimensionDialog
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -88,6 +90,8 @@ class MyVehicleScreenshotTest {
             avoidTolls = true,
             avoidFerries = true,
             avoidMotorways = false,
+            emissionClass = EmissionClass.Euro4,
+            stickers = setOf(VehicleSticker.GermanGreen, VehicleSticker.CritAir3),
         )
 
     @Test
@@ -317,5 +321,33 @@ class MyVehicleInteractionTest {
         compose.onNodeWithText("Fuel or EV plug").performClick()
         compose.onNodeWithText("Cancel").assertExists()
         captureScreenRoboImage("screenshots/settings-my-vehicle-fuel-phone-light.png")
+    }
+
+    @Test
+    fun selectsEmissionClassAndStickers() {
+        var current by mutableStateOf(VehicleProfile(kind = VehicleKind.Car, fuelOrPlug = "fuel:diesel"))
+        compose.setContent {
+            PubkyMapsTheme {
+                MyVehicleScreen(
+                    vehicle = current,
+                    distanceUnit = DistanceUnit.Kilometres,
+                    onVehicleChange = { current = it },
+                    onBack = {},
+                )
+            }
+        }
+
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Emission class"))
+        compose.onNodeWithText("Emission class").performClick()
+        compose.onNodeWithText("Euro 4").performClick()
+        assertEquals(EmissionClass.Euro4, current.emissionClass)
+
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Stickers"))
+        compose.onNodeWithText("Stickers").performClick()
+        compose.onNodeWithText("German green sticker").performClick()
+        compose.onNodeWithText("Crit'Air 2").performClick()
+        compose.onNodeWithText("Crit'Air 3").performClick()
+        compose.onNodeWithText("Save").performClick()
+        assertEquals(setOf(VehicleSticker.GermanGreen, VehicleSticker.CritAir3), current.stickers)
     }
 }

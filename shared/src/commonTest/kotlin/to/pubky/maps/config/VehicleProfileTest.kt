@@ -194,4 +194,35 @@ class VehicleProfileTest {
             VehicleProfile(kind = VehicleKind.Van, fuelOrPlug = "socket:type2", avoidTolls = true).withoutAvoidsForRouting(),
         )
     }
+
+    @Test
+    fun emissionClassAndStickersRoundTripAndInferCritAir() {
+        for (e in EmissionClass.entries) {
+            assertEquals(e, EmissionClass.fromKey(e.key))
+        }
+        for (s in VehicleSticker.entries) {
+            assertEquals(s, VehicleSticker.fromKey(s.key))
+        }
+        val euro4Diesel =
+            VehicleProfile(
+                fuelOrPlug = "fuel:diesel",
+                emissionClass = EmissionClass.Euro4,
+                stickers = setOf(VehicleSticker.GermanGreen, VehicleSticker.CritAir3),
+            )
+        assertTrue(euro4Diesel.isDiesel())
+        assertFalse(euro4Diesel.isElectricOrHydrogen())
+        assertEquals(3, euro4Diesel.bestCritAirLevel())
+        assertEquals(3, euro4Diesel.inferredMinCritAirLevel())
+        assertEquals("Car · Diesel · Euro 4 · Green sticker, Crit'Air 3", vehicleSettingsSummary(euro4Diesel))
+
+        val euro5Diesel = VehicleProfile(fuelOrPlug = "fuel:diesel", emissionClass = EmissionClass.Euro5)
+        assertEquals(2, euro5Diesel.inferredMinCritAirLevel())
+
+        val ev = VehicleProfile(fuelOrPlug = "socket:type2_combo")
+        assertTrue(ev.isElectricOrHydrogen())
+        assertEquals(0, ev.inferredMinCritAirLevel())
+
+        // Routing-only profile strips emission class and stickers so Valhalla never receives them.
+        assertEquals(VehicleProfile.Default, euro4Diesel.withoutAvoidsForRouting())
+    }
 }

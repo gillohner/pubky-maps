@@ -93,7 +93,44 @@ internal class BoundaryRing(
         }
         return sqrt(bestSq)
     }
+
+    /** Appends parameter values `t in [0, 1]` where segment `(ax, ay)-(bx, by)` crosses an edge of this ring. */
+    fun collectCrossings(
+        ax: Double,
+        ay: Double,
+        bx: Double,
+        by: Double,
+        out: MutableList<Double>,
+    ) {
+        val n = count
+        if (n < 2) return
+        val abx = bx - ax
+        val aby = by - ay
+        for (i in 0 until n) {
+            val next = if (i + 1 < n) i + 1 else 0
+            val cx = coords[2 * i].toDouble()
+            val cy = coords[2 * i + 1].toDouble()
+            val dx = coords[2 * next].toDouble()
+            val dy = coords[2 * next + 1].toDouble()
+            if (maxOf(ax, bx) < minOf(cx, dx) || minOf(ax, bx) > maxOf(cx, dx)) continue
+            if (maxOf(ay, by) < minOf(cy, dy) || minOf(ay, by) > maxOf(cy, dy)) continue
+            val cdx = dx - cx
+            val cdy = dy - cy
+            val denom = abx * cdy - aby * cdx
+            if (kotlin.math.abs(denom) <= 1e-12) continue
+            val acx = cx - ax
+            val acy = cy - ay
+            val t = (acx * cdy - acy * cdx) / denom
+            val u = (acx * aby - acy * abx) / denom
+            if (t in -1e-9..(1.0 + 1e-9) && u in -1e-9..(1.0 + 1e-9)) {
+                out += t.coerceIn(0.0, 1.0)
+            }
+        }
+    }
 }
+
+/** Tolerance squared (~1e-8 deg ≈ 1 mm) so points lying directly on a ring edge do not count as strictly interior. */
+private const val BOUNDARY_ON_EDGE_DEG_SQ = 1e-16
 
 /** A bounding-boxed outer ring with optional interior holes. */
 internal class BoundaryPolygon(
@@ -133,6 +170,64 @@ internal class BoundaryPolygon(
         if (outer.distanceMetersTo(lon, lat) < radiusMeters) return true
         return holes.any { it.distanceMetersTo(lon, lat) < radiusMeters }
     }
+
+    /** True when `(lon, lat)` lies strictly inside this polygon and not on its outer or hole edges. */
+    fun strictlyContains(
+        lon: Double,
+        lat: Double,
+    ): Boolean {
+        if (!contains(lon, lat)) return false
+        if (outer.distanceSqTo(lon, lat) <= BOUNDARY_ON_EDGE_DEG_SQ) return false
+        return holes.none { it.distanceSqTo(lon, lat) <= BOUNDARY_ON_EDGE_DEG_SQ }
+    }
+
+    /**
+     * Returns `(tEnter, tExit)` within `0.0..1.0` for the span where segment `(ax, ay)-(bx, by)`
+     * lies strictly inside this polygon, or null when it never enters the interior.
+     */
+    fun segmentOverlapRange(
+        ax: Double,
+        ay: Double,
+        bx: Double,
+        by: Double,
+    ): Pair<Double, Double>? {
+        val minX = minOf(ax, bx)
+        val maxX = maxOf(ax, bx)
+        val minY = minOf(ay, by)
+        val maxY = maxOf(ay, by)
+        if (maxX < west || minX > east || maxY < south || minY > north) return null
+        val ts = ArrayList<Double>(8)
+        ts += 0.0
+        ts += 1.0
+        outer.collectCrossings(ax, ay, bx, by, ts)
+        for (hole in holes) {
+            hole.collectCrossings(ax, ay, bx, by, ts)
+        }
+        ts.sort()
+        val dx = bx - ax
+        val dy = by - ay
+        var enterT = Double.POSITIVE_INFINITY
+        var exitT = Double.NEGATIVE_INFINITY
+        for (i in 0 until ts.size - 1) {
+            val t0 = ts[i]
+            val t1 = ts[i + 1]
+            if (t1 - t0 <= 1e-9) continue
+            val mid = (t0 + t1) * 0.5
+            if (strictlyContains(ax + mid * dx, ay + mid * dy)) {
+                if (t0 < enterT) enterT = t0
+                if (t1 > exitT) exitT = t1
+            }
+        }
+        return if (enterT <= exitT) enterT to exitT else null
+    }
+
+    /** True when the segment `(ax, ay)-(bx, by)` has a positive-length stretch strictly inside this polygon. */
+    fun crossesSegment(
+        ax: Double,
+        ay: Double,
+        bx: Double,
+        by: Double,
+    ): Boolean = segmentOverlapRange(ax, ay, bx, by) != null
 }
 
 /** Coastal fallback radius (~33 km) when simplified shorelines place a coastal spot slightly offshore. */

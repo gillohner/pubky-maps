@@ -36,8 +36,10 @@ These are kept in the no-backup folder, so they are never in an Android backup:
 - the names, points and summaries of your Bookmarked places (never sent).
 
 Your settings, custom server lists and **My vehicle** profile (kind, dimensions, weight, fuel or EV
-plug, and avoid toggles) are stored in `filesDir` (`datastore/settings.json`, never synced online)
-and excluded from Android backups and device transfers by the manifest's backup rules.
+plug, emission class, stickers, and avoid toggles) are stored in `filesDir` (`datastore/settings.json`,
+never synced online) and excluded from Android backups and device transfers by the manifest's backup
+rules. Emission class, stickers and low emission zone checks run strictly offline on this phone and
+are never sent to Valhalla or any external LEZ server.
 
 A file you share (a route's GPX, your Bookmarks, a Collection, the track shown) is copied to its
 own random subfolder in the app's cache (`shared/<id>/<filename>`, not in an Android backup) for

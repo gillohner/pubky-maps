@@ -144,6 +144,8 @@ private data class StoredVehicle(
     val avoidTolls: Boolean? = null,
     val avoidFerries: Boolean? = null,
     val avoidMotorways: Boolean? = null,
+    val emissionClass: String? = null,
+    val stickers: List<String> = emptyList(),
 ) {
     fun toVehicle(): VehicleProfile =
         VehicleProfile(
@@ -156,6 +158,8 @@ private data class StoredVehicle(
             avoidTolls = avoidTolls ?: false,
             avoidFerries = avoidFerries ?: false,
             avoidMotorways = avoidMotorways ?: false,
+            emissionClass = emissionClass?.let(EmissionClass::fromKey),
+            stickers = stickers.mapNotNull(VehicleSticker::fromKey).toSet(),
         ).sanitized()
 }
 
@@ -170,6 +174,8 @@ private fun VehicleProfile.toStored(): StoredVehicle =
         avoidTolls = if (avoidTolls) true else null,
         avoidFerries = if (avoidFerries) true else null,
         avoidMotorways = if (avoidMotorways) true else null,
+        emissionClass = emissionClass?.key,
+        stickers = VehicleSticker.entries.filter { it in stickers }.map { it.key },
     )
 
 /** The file format. Maps are keyed by the stable keys of [Service], [DataKind] and [OpenInApp]. */

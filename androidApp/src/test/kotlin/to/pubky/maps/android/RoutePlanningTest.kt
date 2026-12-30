@@ -57,17 +57,22 @@ import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.EmissionZone
+import to.pubky.maps.routing.EmissionZoneSeverity
 import to.pubky.maps.routing.LocalRouteGpxDispatcher
 import to.pubky.maps.routing.LocalRouteOptions
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
 import to.pubky.maps.routing.ROUTE_STEPS_LOADING
+import to.pubky.maps.routing.RouteEmissionZoneDetail
+import to.pubky.maps.routing.RouteEmissionZoneWarning
 import to.pubky.maps.routing.RouteOptions
 import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
+import to.pubky.maps.routing.ZoneCrossing
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
@@ -1151,6 +1156,80 @@ class RoutePlanningWithoutAnimationsTest {
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
         compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
         assertEquals(placeHeight.value, sheetHeight().value, 1f)
+    }
+
+    @Test
+    fun tappingLowEmissionZoneLineShowsRulesHoursSourceDateAndMyVehicleAction() {
+        var openedMyVehicle = false
+        val munichZone =
+            EmissionZone(
+                id = "osm:r4016166",
+                country = "DE",
+                name = "Umweltzone München",
+                isToll = false,
+                unknownRule = false,
+                vanOnly = false,
+                zeroEmissionOnly = false,
+                chargeNonCompliantOnly = false,
+                dieselMinEuro = 5,
+                petrolMinEuro = null,
+                otherMinEuro = null,
+                sticker = "de_green",
+                weightMinTonnes = null,
+                charge = "",
+                hours = "24/7",
+                validFrom = "",
+                validTo = "",
+                source = "Umweltbundesamt + OpenStreetMap",
+                checkedDate = "2026-12-29",
+                url = "https://stadt.muenchen.de/infos/umweltzone-muenchen.html",
+                ruleNote = "Green sticker required; diesel Euro 5 or better",
+            )
+        val blockedWarning =
+            RouteEmissionZoneWarning(
+                severity = EmissionZoneSeverity.Blocked,
+                line = "Munich: diesel below Euro 5 not allowed",
+                details =
+                    listOf(
+                        RouteEmissionZoneDetail(
+                            zone = munichZone,
+                            shortName = "Munich",
+                            crossing = ZoneCrossing.EndsInZone,
+                            severity = EmissionZoneSeverity.Blocked,
+                            ruleText = "Green sticker required; diesel Euro 5 or better",
+                            hoursText = "24/7",
+                            outOfHours = false,
+                            needsEmissionClassAction = true,
+                        ),
+                    ),
+                needsEmissionClassAction = true,
+            )
+        val ui =
+            RouteFixtures.ui(
+                RouteFixtures.directions(mode = TravelMode.Car).copy(
+                    emissionZones = listOf(blockedWarning),
+                ),
+            )
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalRouteOptions provides
+                    RouteOptions(
+                        vehicle = VehicleProfile.Default,
+                        onVehicleChange = {},
+                        onOpenMyVehicle = { openedMyVehicle = true },
+                    ),
+            ) {
+                PubkyMapsTheme { RouteScreen(ui, SheetStop.Lowest, {}, startSearch = null) }
+            }
+        }
+        compose.onNodeWithText("Munich: diesel below Euro 5 not allowed").performClick()
+        compose.onNodeWithText("Umweltzone München").assertIsDisplayed()
+        compose.onNodeWithText("Destination is inside this zone.").assertIsDisplayed()
+        compose.onNodeWithText("Active hours: 24/7").assertIsDisplayed()
+        compose.onNodeWithText("Source: Umweltbundesamt + OpenStreetMap · checked 2026-12-29").assertIsDisplayed()
+        compose.onNodeWithText("Official rules").assertIsDisplayed()
+        compose.onNodeWithText("My vehicle").performClick()
+        assertTrue(openedMyVehicle)
     }
 }
 

@@ -13,10 +13,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
 import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
+import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.abs
@@ -301,6 +305,8 @@ data class Directions(
     val nonVignetteTollSteps: Set<Int>? = null,
     /** Travel time in seconds of the matching un-avoided Car route when known, for [routeAvoidCostLine]. */
     val avoidBaselineSeconds: Double? = null,
+    /** Low emission and urban-toll zone notices evaluated locally for this Car route. */
+    val emissionZones: List<RouteEmissionZoneWarning> = emptyList(),
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -434,6 +440,14 @@ class DirectionsController(
     private val transit: TransitRouting? = null,
     private val vehicle: () -> VehicleProfile = { VehicleProfile.Default },
     private val work: CoroutineDispatcher = Dispatchers.Default,
+    private val emissionZonesProvider: suspend () -> List<EmissionZone> = {
+        PlaceTimeZones.ensureLoaded(work)
+        EmissionZoneStore.ensureLoaded(work)
+        EmissionZoneStore.currentZones()
+    },
+    private val nowAtPoint: (GeoPoint) -> LocalDateTime = { pt ->
+        PlaceClock(clock.now(), TimeZone.currentSystemDefault()).at(pt)
+    },
 ) {
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
@@ -459,6 +473,7 @@ class DirectionsController(
     private var tollJob: Job? = null
     private var baselineJob: Job? = null
     private var altOptionsJob: Job? = null
+    private var lezJob: Job? = null
     private val avoidBaselineCache = LinkedHashMap<BaselineKey, Double>()
     private val tollGeoCache = LinkedHashMap<TollGeoKey, RouteTollGeo>()
     private var pagingRequest: Job? = null
@@ -733,6 +748,7 @@ class DirectionsController(
                 tolledCountries = emptySet(),
                 nonVignetteTollSteps = null,
                 avoidBaselineSeconds = null,
+                emissionZones = emptyList(),
             )
         state.value = asked
         asking = asked
@@ -1823,6 +1839,8 @@ class DirectionsController(
         baselineJob = null
         altOptionsJob?.cancel()
         altOptionsJob = null
+        lezJob?.cancel()
+        lezJob = null
         pagingRequest?.cancel()
         pagingRequest = null
         tripRunRequest?.cancel()
@@ -1880,17 +1898,22 @@ class DirectionsController(
         if (directions.status != RouteStatus.Unreachable) health?.recovered(ServicePart.Routing)
     }
 
-    /** Re-asks an open non-guiding Car route when [next] changes its vehicle limits or road avoid options. */
+    /** Re-asks an open Car route when routing options change, or re-evaluates LEZs locally when only emissions/stickers/fuel change. */
     fun onVehicleChanged(next: VehicleProfile) {
         vehicleLengthFlow.value = next.lengthMeters
         val current = state.value ?: return
-        if (current.guiding || current.mode != TravelMode.Car || current.origin == null) return
-        val expected = next.sanitized().takeIf { it.hasRoutingOptions }
-        if (current.vehicle != expected) ask(current)
+        if (current.mode != TravelMode.Car || current.origin == null) return
+        val expected = next.routingOnly().takeIf { it.hasRoutingOptions }
+        if (!current.guiding && current.vehicle != expected) {
+            ask(current)
+            return
+        }
+        val found = current.status as? RouteStatus.Found ?: return
+        launchEmissionZoneCheck(found.route, next.sanitized())
     }
 
     private fun activeVehicleFor(mode: TravelMode): VehicleProfile? =
-        if (mode == TravelMode.Car) vehicle().sanitized().takeIf { it.hasRoutingOptions } else null
+        if (mode == TravelMode.Car) vehicle().routingOnly().takeIf { it.hasRoutingOptions } else null
 
     private fun ask(directions: Directions) {
         val remainingStops = directions.stops.drop(directions.reachedStops)
@@ -1913,6 +1936,7 @@ class DirectionsController(
                 tolledCountries = emptySet(),
                 nonVignetteTollSteps = null,
                 avoidBaselineSeconds = null,
+                emissionZones = emptyList(),
             )
         state.value = asked
         asking = asked
@@ -2037,6 +2061,7 @@ class DirectionsController(
                 tolledCountries = emptySet(),
                 nonVignetteTollSteps = null,
                 avoidBaselineSeconds = null,
+                emissionZones = emptyList(),
             )
         }
         val needsTrace = shouldTraceTolls(TravelMode.Car, activeVehicle, route) && routing is TollTraceRouting
@@ -2066,6 +2091,7 @@ class DirectionsController(
             tolledCountries = cachedTollGeo?.tolledCountries ?: emptySet(),
             nonVignetteTollSteps = cachedTollGeo?.nonVignetteTollSteps,
             avoidBaselineSeconds = cachedBaseline,
+            emissionZones = emptyList(),
         )
     }
 
@@ -2080,8 +2106,11 @@ class DirectionsController(
         if (directions.mode != TravelMode.Car) {
             baselineJob?.cancel()
             baselineJob = null
+            lezJob?.cancel()
+            lezJob = null
             return
         }
+        launchEmissionZoneCheck(route, vehicle().sanitized())
         val runningTrace =
             if (directions.tollsPending) {
                 launchTollTrace(directions.request, route, server, activeVehicle)
@@ -2100,6 +2129,25 @@ class DirectionsController(
             baselineJob?.cancel()
             baselineJob = null
         }
+    }
+
+    private fun launchEmissionZoneCheck(
+        route: Route,
+        fullVehicle: VehicleProfile,
+    ) {
+        lezJob?.cancel()
+        lezJob =
+            scope.launch {
+                val warnings =
+                    withContext(work) {
+                        val zones = emissionZonesProvider()
+                        evaluateRouteEmissionZones(route, fullVehicle, zones, nowAtPoint)
+                    }
+                val current = state.value ?: return@launch
+                if (current.mode != TravelMode.Car) return@launch
+                if ((current.status as? RouteStatus.Found)?.route != route) return@launch
+                state.value = current.copy(emissionZones = warnings)
+            }
     }
 
     private fun launchTollTrace(
