@@ -4385,4 +4385,230 @@ class DirectionsControllerTest {
             assertNull(c.directions.value)
             assertTrue(outcomes.isEmpty())
         }
+
+    @Test
+    fun duplicateStopsABAKeepPointsOnTheirOwnLegsOnRemoveReachAndPrepend() =
+        runTest {
+            val a = RouteStop("osm:node/10", along(0.3), "A")
+            val b = RouteStop("osm:node/11", along(0.6), "B")
+            val x = RouteStop("osm:node/12", along(0.2), "X")
+            val p0 = RouteThroughPoint(along(0.15), legIndex = 0)
+            val p1 = RouteThroughPoint(along(0.45), legIndex = 1)
+            val p2 = RouteThroughPoint(along(0.75), legIndex = 2)
+            val p3 = RouteThroughPoint(along(0.9), legIndex = 3)
+            val allPoints = listOf(p0, p1, p2, p3)
+            val routing =
+                FakeRouting {
+                    RouteAnswer.Found(straightRoute(listOf(0.15, 0.3, 0.45, 0.6, 0.75, 0.8, 0.9), listOf(2, 4, 6, 8)), "s")
+                }
+
+            // 1. A, B, A with a point on each leg: remove the first A -> p0, p1 on leg 0 (before B), p2 on leg 1, p3 on leg 2.
+            val c1 = controller(routing)
+            c1.start("osm:node/1", kunsthaus, here, stops = listOf(a, b, a), throughPoints = allPoints)
+            advanceUntilIdle()
+            c1.removeStop(0)
+            advanceUntilIdle()
+            assertEquals(listOf(b, a), c1.directions.value?.stops)
+            assertEquals(
+                listOf(0, 0, 1, 2),
+                c1.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+
+            // 2. Put A in front of A, B, A: every point shifts up by one leg (stays before the old A, not the new one).
+            val c2 = controller(routing)
+            c2.start("osm:node/1", kunsthaus, here, stops = listOf(a, b, a), throughPoints = allPoints)
+            advanceUntilIdle()
+            c2.restoreStop(0, a)
+            advanceUntilIdle()
+            assertEquals(listOf(a, a, b, a), c2.directions.value?.stops)
+            assertEquals(
+                listOf(1, 2, 3, 4),
+                c2.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+
+            // 3. A, B, A during guidance: put X in front and reach the first A in flight -> [X, B, A] with [p1(1), p2(2), p3(3)].
+            val c3 = controller(routing)
+            c3.start("osm:node/1", kunsthaus, here, stops = listOf(a, b, a), throughPoints = allPoints)
+            advanceUntilIdle()
+            c3.startGuidance(here)
+            val gate3 = CompletableDeferred<Unit>()
+            routing.gate = gate3
+            c3.addNextStop(x)
+            runCurrent()
+            c3.guide(a.point)
+            gate3.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(x, b, a), c3.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(1, 2, 3),
+                c3.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+
+            // 4. Put A in front of A, B, A during guidance and reach the old first A -> [A(new), B, A(second)] with [p1(1), p2(2), p3(3)].
+            val c4 = controller(routing)
+            c4.start("osm:node/1", kunsthaus, here, stops = listOf(a, b, a), throughPoints = allPoints)
+            advanceUntilIdle()
+            c4.startGuidance(here)
+            val gate4 = CompletableDeferred<Unit>()
+            routing.gate = gate4
+            c4.addNextStop(a)
+            runCurrent()
+            c4.guide(a.point)
+            gate4.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(a, b, a), c4.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(1, 2, 3),
+                c4.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+
+            // 5. Skip the first A in [A, B, A] and reach that removed first A in flight -> keeps the second A!
+            val c5 = controller(routing)
+            c5.start("osm:node/1", kunsthaus, here, stops = listOf(a, b, a), throughPoints = allPoints)
+            advanceUntilIdle()
+            c5.startGuidance(here)
+            val gate5 = CompletableDeferred<Unit>()
+            routing.gate = gate5
+            c5.skipNextStop()
+            runCurrent()
+            c5.guide(a.point)
+            gate5.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(b, a), c5.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(0, 1, 2),
+                c5.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+        }
+
+    @Test
+    fun insertingStopInBetweenWithThroughPointsPreservesLegsAcrossPlanningGuidanceAndRunningRequests() =
+        runTest {
+            val a = RouteStop("osm:node/10", along(0.3), "A")
+            val b = RouteStop("osm:node/11", along(0.55), "B")
+            val cStop = RouteStop("osm:node/12", along(0.75), "C")
+            val d = RouteStop("osm:node/13", along(0.65), "D")
+            val p0 = RouteThroughPoint(along(0.15), legIndex = 0)
+            val p1 = RouteThroughPoint(along(0.45), legIndex = 1)
+            val p2 = RouteThroughPoint(along(0.9), legIndex = 2)
+            val allPoints = listOf(p0, p1, p2)
+            val initialRoute = straightRoute(listOf(0.15, 0.3, 0.45, 0.75, 0.9), listOf(2, 4, 6))
+            var nextRoute = initialRoute
+            val routing = FakeRouting { RouteAnswer.Found(nextRoute, "s") }
+            val bAlong = projectOnLine(initialRoute.points, b.point).alongMeters
+
+            // 1. Planning: stops A, C with a point on each leg, B put in between by "Overnight near 20:00".
+            val cPlan = controller(routing)
+            cPlan.start("osm:node/1", kunsthaus, here, stops = listOf(a, cStop), throughPoints = allPoints)
+            advanceUntilIdle()
+            nextRoute = straightRoute(listOf(0.15, 0.3, 0.55, 0.45, 0.75, 0.9), listOf(2, 3, 5, 7))
+            cPlan.addStop(b, insertAfterEarlierStops = true, routeAlongMeters = bAlong, searchedRoute = initialRoute)
+            advanceUntilIdle()
+            assertEquals(listOf(a, b, cStop), cPlan.directions.value?.stops)
+            assertEquals(
+                listOf(0, 2, 3),
+                cPlan.directions.value
+                    ?.throughPoints
+                    ?.map { it.legIndex },
+            )
+            assertEquals(
+                listOf(here, p0.point, a.point, b.point, p1.point, cStop.point, p2.point, kunsthaus),
+                routing.askedPoints.last().first,
+            )
+
+            // 2. Guiding: B put in between A and C by "Overnight near 20:00".
+            nextRoute = initialRoute
+            val cGuide = controller(routing)
+            cGuide.start("osm:node/1", kunsthaus, here, stops = listOf(a, cStop), throughPoints = allPoints)
+            advanceUntilIdle()
+            cGuide.startGuidance(here)
+            nextRoute = straightRoute(listOf(0.15, 0.3, 0.55, 0.45, 0.75, 0.9), listOf(2, 3, 5, 7))
+            cGuide.addNextStop(b, insertAfterEarlierStops = true, routeAlongMeters = bAlong, searchedRoute = initialRoute)
+            advanceUntilIdle()
+            assertEquals(listOf(a, b, cStop), cGuide.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(0, 2, 3),
+                cGuide.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+            assertEquals(
+                "Added B after A.",
+                cGuide.directions.value
+                    ?.announcement
+                    ?.text,
+            )
+
+            // 3. Guiding with a route request still running when A is reached in flight: B (source -1) stays!
+            nextRoute = initialRoute
+            val cInFlightReach = controller(routing)
+            cInFlightReach.start("osm:node/1", kunsthaus, here, stops = listOf(a, cStop), throughPoints = allPoints)
+            advanceUntilIdle()
+            cInFlightReach.startGuidance(here)
+            val gate1 = CompletableDeferred<Unit>()
+            routing.gate = gate1
+            cInFlightReach.addNextStop(b, insertAfterEarlierStops = true, routeAlongMeters = bAlong, searchedRoute = initialRoute)
+            runCurrent()
+            cInFlightReach.guide(a.point)
+            assertEquals(1, cInFlightReach.directions.value?.reachedStops)
+            nextRoute = straightRoute(listOf(0.55, 0.45, 0.75, 0.9), listOf(1, 3, 5))
+            gate1.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(b, cStop), cInFlightReach.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(1, 2),
+                cInFlightReach.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+            assertEquals(
+                listOf(a.point, b.point, p1.point, cStop.point, p2.point, kunsthaus),
+                routing.askedPoints.last().first,
+            )
+
+            // 4. Guiding with a first addNextStop request still running when a second stop D is added in between, then A is reached.
+            routing.gate = null
+            nextRoute = initialRoute
+            val cTwoInFlight = controller(routing)
+            cTwoInFlight.start("osm:node/1", kunsthaus, here, stops = listOf(a, cStop), throughPoints = allPoints)
+            advanceUntilIdle()
+            cTwoInFlight.startGuidance(here)
+            val gate2 = CompletableDeferred<Unit>()
+            routing.gate = gate2
+            cTwoInFlight.addNextStop(b, insertAfterEarlierStops = true, routeAlongMeters = bAlong, searchedRoute = initialRoute)
+            runCurrent()
+            cTwoInFlight.addNextStop(d, insertAfterEarlierStops = true)
+            runCurrent()
+            cTwoInFlight.guide(a.point)
+            nextRoute = straightRoute(listOf(0.55, 0.65, 0.45, 0.75, 0.9), listOf(1, 2, 4, 6))
+            gate2.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf(b, d, cStop), cTwoInFlight.directions.value?.stopsAhead)
+            assertEquals(
+                listOf(2, 3),
+                cTwoInFlight.directions.value
+                    ?.throughPointsAhead
+                    ?.map { it.legIndex },
+            )
+            assertEquals(
+                "Added D after B.",
+                cTwoInFlight.directions.value
+                    ?.announcement
+                    ?.text,
+            )
+            assertEquals(
+                listOf(a.point, b.point, d.point, p1.point, cStop.point, p2.point, kunsthaus),
+                routing.askedPoints.last().first,
+            )
+        }
 }

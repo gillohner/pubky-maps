@@ -338,6 +338,10 @@ fun Modifier.routeDragGesture(
                     }
                     true
                 }
+            if (!currentEnabled) {
+                currentOnDismissRemove()
+                return@awaitEachGesture
+            }
             if (aborted) {
                 currentOnDismissRemove()
                 return@awaitEachGesture

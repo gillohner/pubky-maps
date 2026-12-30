@@ -284,6 +284,8 @@ missing.
   next one). A point takes its leg from where it was grabbed on the line, and a dragged dot moves to
   where it is let go along the route, past other points or stops. **Best order** orders the stops
   alone and drops the points (its **Undo** brings them back); already in best order, the points stay.
+  Changing the shaping points or the start dismisses an open **Undo** notice for a removed stop or
+  **Best order**.
   **Try again** and coming back from Settings keep the points; another destination or start keeps
   those that lead to a stop. Reordering stops by hand drops the points. A stop reached or a point
   passed while a change of stops is being asked for is never gone back to.

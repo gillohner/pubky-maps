@@ -18,14 +18,14 @@ class RouteThroughPointsTest {
     @Test
     fun aPointKeepsTheStopItLeadsTo() {
         val points = listOf(tp(0, 0), tp(1, 1), tp(2, 2))
-        // B removed: the point before B now leads to the end, as the one after it.
-        assertEquals(listOf(0, 1, 1), remapThroughLegs(listOf(a, b), listOf(a), points).map { it.legIndex })
-        // A stop put first: every point still leads to its own stop.
-        assertEquals(listOf(1, 2, 3), remapThroughLegs(listOf(a, b), listOf(x, a, b), points).map { it.legIndex })
-        // A stop put in between: the point before B stays before B.
-        assertEquals(listOf(0, 2, 3), remapThroughLegs(listOf(a, b), listOf(a, x, b), points).map { it.legIndex })
-        // A stop added before the end: the point on the way to the end still leads to the end.
-        assertEquals(listOf(0, 1, 3), remapThroughLegs(listOf(a, b), listOf(a, b, x), points).map { it.legIndex })
+        // B removed (at index 1): the point before B now leads to the end, as the one after it.
+        assertEquals(listOf(0, 1, 1), throughPointsOnStopRemoved(points, at = 1).map { it.legIndex })
+        // A stop put first (at index 0): every point still leads to its own stop.
+        assertEquals(listOf(1, 2, 3), throughPointsOnStopInserted(points, at = 0).map { it.legIndex })
+        // A stop put in between (at index 1): the point before B stays before B.
+        assertEquals(listOf(0, 2, 3), throughPointsOnStopInserted(points, at = 1).map { it.legIndex })
+        // A stop added before the end (at index 2): the point on the way to the end still leads to the end.
+        assertEquals(listOf(0, 1, 3), throughPointsOnStopInserted(points, at = 2).map { it.legIndex })
     }
 
     @Test
@@ -33,17 +33,82 @@ class RouteThroughPointsTest {
         // X was put first while A was still ahead: reaching A drops the point between X and A.
         val stops = listOf(x, a, b)
         val points = listOf(tp(0, 0), tp(1, 1), tp(2, 2), tp(3, 3))
-        val (left, through) = stopsAndThroughAfterProgress(stops, points, reached = listOf(a), passed = emptyList())
-        assertEquals(listOf(x, b), left)
-        assertEquals(listOf(tp(2, 1), tp(3, 2)), through)
+        val remaining =
+            stopsAndThroughAfterProgress(
+                stops = stops,
+                stopSources = listOf(-1, 0, 1),
+                points = points,
+                reachedBefore = 1,
+                passed = emptyList(),
+            )
+        assertEquals(listOf(x, b), remaining.stops)
+        assertEquals(listOf(-1, 1), remaining.stopSources)
+        assertEquals(listOf(tp(2, 1), tp(3, 2)), remaining.throughPoints)
+    }
+
+    @Test
+    fun duplicateStopsKeepPointsOnTheirOwnLegsWhenFirstIsReached() {
+        val stops = listOf(a, b, a)
+        val points = listOf(tp(0, 0), tp(1, 1), tp(2, 2), tp(3, 3))
+        // Remove the first A (index 0): p0 and p1 share leg 0 (before B), p2 stays before the second A, p3 after it.
+        assertEquals(listOf(0, 0, 1, 2), throughPointsOnStopRemoved(points, at = 0).map { it.legIndex })
+        // Put A in front (index 0): every point shifts up by one leg.
+        val shifted = throughPointsOnStopInserted(points, at = 0)
+        assertEquals(listOf(1, 2, 3, 4), shifted.map { it.legIndex })
+
+        // Reach the first A in [A, B, A]: B becomes leg 0, second A becomes leg 1.
+        val remaining =
+            stopsAndThroughAfterProgress(
+                stops = stops,
+                stopSources = listOf(0, 1, 2),
+                points = points,
+                reachedBefore = 1,
+                passed = emptyList(),
+            )
+        assertEquals(listOf(b, a), remaining.stops)
+        assertEquals(listOf(1, 2), remaining.stopSources)
+        assertEquals(listOf(tp(1, 0), tp(2, 1), tp(3, 2)), remaining.throughPoints)
+
+        // Put A in front of [A, B, A] and reach the old first A: the newly prepended A stays at index 0.
+        val remainingPrepended =
+            stopsAndThroughAfterProgress(
+                stops = listOf(a, a, b, a),
+                stopSources = listOf(-1, 0, 1, 2),
+                points = shifted,
+                reachedBefore = 1,
+                passed = emptyList(),
+            )
+        assertEquals(listOf(a, b, a), remainingPrepended.stops)
+        assertEquals(listOf(-1, 1, 2), remainingPrepended.stopSources)
+        assertEquals(listOf(tp(1, 1), tp(2, 2), tp(3, 3)), remainingPrepended.throughPoints)
+
+        // Skip the first A in [A, B, A], then reach the skipped first A while rebuilding: the second A stays!
+        val remainingAfterSkip =
+            stopsAndThroughAfterProgress(
+                stops = listOf(b, a),
+                stopSources = listOf(1, 2),
+                points = throughPointsOnStopRemoved(points, at = 0),
+                reachedBefore = 1,
+                passed = listOf(tp(0, 0).point),
+            )
+        assertEquals(listOf(b, a), remainingAfterSkip.stops)
+        assertEquals(listOf(1, 2), remainingAfterSkip.stopSources)
+        assertEquals(listOf(tp(1, 0), tp(2, 1), tp(3, 2)), remainingAfterSkip.throughPoints)
     }
 
     @Test
     fun passedPointsLeaveWhereverTheyAreInTheList() {
         val points = listOf(tp(0, 0), tp(1, 1), tp(2, 1))
-        val (left, through) = stopsAndThroughAfterProgress(listOf(x, a), points, reached = emptyList(), passed = listOf(tp(1, 0).point))
-        assertEquals(listOf(x, a), left)
-        assertEquals(listOf(tp(0, 0), tp(2, 1)), through)
+        val remaining =
+            stopsAndThroughAfterProgress(
+                stops = listOf(x, a),
+                stopSources = listOf(-1, 0),
+                points = points,
+                reachedBefore = 0,
+                passed = listOf(tp(1, 0).point),
+            )
+        assertEquals(listOf(x, a), remaining.stops)
+        assertEquals(listOf(tp(0, 0), tp(2, 1)), remaining.throughPoints)
     }
 
     @Test

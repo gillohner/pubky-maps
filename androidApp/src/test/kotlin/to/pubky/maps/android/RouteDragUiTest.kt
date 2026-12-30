@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +38,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,12 +55,21 @@ import to.pubky.maps.map.RouteDragActive
 import to.pubky.maps.map.RouteDragHit
 import to.pubky.maps.map.RouteThroughRemovePill
 import to.pubky.maps.map.handleRouteDragOutcome
+import to.pubky.maps.map.optimizeStopsWithUndo
+import to.pubky.maps.map.removeStopWithUndo
 import to.pubky.maps.map.routeDragGesture
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePanel
 import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.OptimizedRouteAnswer
+import to.pubky.maps.routing.OptimizedRouting
+import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteAnswer
 import to.pubky.maps.routing.RouteDragEditOutcome
+import to.pubky.maps.routing.RouteLeg
+import to.pubky.maps.routing.RouteStart
+import to.pubky.maps.routing.RouteStop
+import to.pubky.maps.routing.RouteThroughPoint
 import to.pubky.maps.routing.Routing
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.MapColors
@@ -197,6 +209,21 @@ class RouteDragUiTest {
             advanceEventTime(50L)
             up()
         }
+        compose.waitForIdle()
+        assertNull(active)
+        assertEquals(1, commits.size)
+
+        // 5. Drag switched off during the hold wait: no finger dot appears and nothing is committed on release.
+        enabled = true
+        compose.waitForIdle()
+        surface.performTouchInput { down(Offset(150f, 150f)) }
+        compose.mainClock.advanceTimeBy(100L)
+        enabled = false
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(350L)
+        compose.waitForIdle()
+        assertNull(active)
+        surface.performTouchInput { up() }
         compose.waitForIdle()
         assertNull(active)
         assertEquals(1, commits.size)
@@ -480,5 +507,175 @@ class RouteDragUiTest {
         assertTrue("Dark control surface contrast=$darkContrast", darkContrast >= 4.5f)
         assertTrue("Light control surface contrast=$lightContrast", lightContrast >= 4.5f)
         assertFalse(RouteDragActive(Offset.Zero, null).editingIndex == 0)
+    }
+
+    @Test
+    fun stopUndoDismissesImmediatelyWhenPointsOrStartChangeAndKeepsUndoWhenOnlyOwnRouteSettles() {
+        val here = GeoPoint(47.37, 8.54)
+        val startA = RouteStart("osm:node/100", GeoPoint(47.36, 8.53), "Start A")
+        val startB = RouteStart("osm:node/101", GeoPoint(47.38, 8.55), "Start B")
+        val dest = GeoPoint(47.40, 8.58)
+        val stopA = RouteStop("osm:node/1", GeoPoint(47.375, 8.545), "Stop A")
+        val stopB = RouteStop("osm:node/2", GeoPoint(47.385, 8.56), "Stop B")
+        val stopC = RouteStop("osm:node/3", GeoPoint(47.392, 8.57), "Stop C")
+        val p0 = RouteThroughPoint(GeoPoint(47.368, 8.538), legIndex = 0)
+        val p1 = RouteThroughPoint(GeoPoint(47.380, 8.552), legIndex = 1)
+        val movedPoint = GeoPoint(47.382, 8.555)
+        var routeGate: CompletableDeferred<Unit>? = null
+        var snapShift = 0.0
+        val routing =
+            object : Routing, OptimizedRouting {
+                override suspend fun route(
+                    points: List<GeoPoint>,
+                    mode: TravelMode,
+                ): RouteAnswer {
+                    routeGate?.await()
+                    val shifted =
+                        points.mapIndexed { i, pt ->
+                            if (i in 1 until points.lastIndex) GeoPoint(pt.lat + snapShift, pt.lon) else pt
+                        }
+                    return RouteAnswer.Found(
+                        Route(
+                            points = shifted,
+                            seconds = 300.0,
+                            meters = 1_200.0,
+                            legs = List(shifted.size - 1) { idx -> RouteLeg(100.0, 400.0, endPointIndex = idx + 1) },
+                        ),
+                        "s",
+                    )
+                }
+
+                override suspend fun optimizeRoute(
+                    points: List<GeoPoint>,
+                    mode: TravelMode,
+                ): OptimizedRouteAnswer {
+                    val order = (points.size - 3 downTo 0).toList()
+                    return OptimizedRouteAnswer.Found(
+                        Route(points, seconds = 280.0, meters = 1_100.0),
+                        order,
+                        "s",
+                    )
+                }
+            }
+        lateinit var dir: DirectionsController
+        lateinit var snackbarHostState: SnackbarHostState
+        lateinit var scope: kotlinx.coroutines.CoroutineScope
+        compose.setContent {
+            PubkyMapsTheme {
+                snackbarHostState = remember { SnackbarHostState() }
+                scope = rememberCoroutineScope()
+                dir = remember(scope) { DirectionsController(routing, scope) }
+                LaunchedEffect(Unit) {
+                    dir.chooseStart(startA)
+                    dir.start("osm:node/9", dest, here, stops = listOf(stopA, stopB), throughPoints = listOf(p0, p1))
+                }
+                Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
+                    Box(Modifier.fillMaxSize().padding(padding)) {
+                        Text("host")
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // 1. Removing a stop whose own route snaps points keeps Undo shown and restores the old points on tap.
+        snapShift = 0.0001
+        val removeGate = CompletableDeferred<Unit>()
+        routeGate = removeGate
+        compose.runOnUiThread {
+            removeStopWithUndo(dir, dir.directions.value!!, 0, snackbarHostState, scope)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Removed Stop A").assertIsDisplayed()
+        removeGate.complete(Unit)
+        compose.waitForIdle()
+        compose.onNodeWithText("Removed Stop A").assertIsDisplayed()
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(stopA, stopB), dir.directions.value?.stops)
+        assertEquals(
+            2,
+            dir.directions.value
+                ?.throughPoints
+                ?.size,
+        )
+
+        // 2. Starting a dot move while "Removed Stop A — Undo" is shown dismisses the Undo snackbar at once.
+        snapShift = 0.0
+        routeGate = null
+        compose.runOnUiThread {
+            removeStopWithUndo(dir, dir.directions.value!!, 0, snackbarHostState, scope)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Removed Stop A").assertIsDisplayed()
+        val moveGate = CompletableDeferred<Unit>()
+        routeGate = moveGate
+        compose.runOnUiThread {
+            dir.moveThroughPoint(0, movedPoint)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Removed Stop A").assertDoesNotExist()
+        moveGate.complete(Unit)
+        compose.waitForIdle()
+
+        // 3. Changing start while "Removed Stop B — Undo" is shown dismisses the Undo snackbar at once.
+        routeGate = null
+        compose.runOnUiThread {
+            removeStopWithUndo(dir, dir.directions.value!!, 0, snackbarHostState, scope)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Removed Stop B").assertIsDisplayed()
+        compose.runOnUiThread {
+            dir.routeFrom(startB)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Removed Stop B").assertDoesNotExist()
+
+        // 4. Adding a point or changing start while "Stops reordered — Undo" is shown dismisses Undo at once.
+        compose.runOnUiThread {
+            dir.chooseStart(startA)
+            dir.start("osm:node/9", dest, here, stops = listOf(stopA, stopB, stopC), throughPoints = listOf(p0))
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            optimizeStopsWithUndo(dir, dir.directions.value!!, snackbarHostState, scope)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Stops reordered").assertIsDisplayed()
+        compose.runOnUiThread {
+            dir.addThroughPoint(movedPoint)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Stops reordered").assertDoesNotExist()
+
+        compose.runOnUiThread {
+            optimizeStopsWithUndo(dir, dir.directions.value!!, snackbarHostState, scope)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Stops reordered").assertIsDisplayed()
+        compose.runOnUiThread {
+            dir.routeFrom(startB)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Stops reordered").assertDoesNotExist()
+
+        // 5. Watch stops collecting after its first dismissal and never dismisses a later snackbar.
+        compose.runOnUiThread {
+            dir.chooseStart(startA)
+            dir.start("osm:node/9", dest, here, stops = listOf(stopA, stopB), throughPoints = listOf(p0))
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            removeStopWithUndo(dir, dir.directions.value!!, 0, snackbarHostState, scope)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Removed Stop A").assertIsDisplayed()
+        compose.runOnUiThread {
+            scope.launch { snackbarHostState.showSnackbar("Later notice", duration = SnackbarDuration.Indefinite) }
+            dir.routeFrom(startB)
+            dir.addThroughPoint(movedPoint)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Later notice").assertIsDisplayed()
     }
 }

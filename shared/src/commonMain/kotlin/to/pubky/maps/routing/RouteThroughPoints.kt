@@ -3,77 +3,83 @@ package to.pubky.maps.routing
 import to.pubky.maps.links.GeoPoint
 
 /**
- * [points], laid on the legs of [oldStops], on the legs of [newStops]: a point keeps the stop it
- * leads to (the first stop at or after its leg that is still there), and leads to the end when none
- * of those stops is left. Stops are matched in order, so a stop removed, reached or put in between
- * moves only the points it changes. Every change of the stops that keeps the points goes through here.
+ * Shifts [points] when a stop is inserted at index [at]: legs from [at] upward move up by one,
+ * keeping each point before the same stop (or on the destination leg) as before.
  */
-internal fun remapThroughLegs(
-    oldStops: List<RouteStop>,
-    newStops: List<RouteStop>,
+internal fun throughPointsOnStopInserted(
     points: List<RouteThroughPoint>,
+    at: Int,
 ): List<RouteThroughPoint> {
     if (points.isEmpty()) return points
-    val newIndexOf = IntArray(oldStops.size) { -1 }
-    var cursor = 0
-    for (i in oldStops.indices) {
-        var j = cursor
-        while (j < newStops.size && newStops[j] != oldStops[i]) j++
-        if (j < newStops.size) {
-            newIndexOf[i] = j
-            cursor = j + 1
-        }
-    }
-    return points.map { tp ->
-        val leg = tp.legIndex.coerceIn(0, oldStops.size)
-        var k = leg
-        while (k < oldStops.size && newIndexOf[k] < 0) k++
-        tp.copy(legIndex = if (k < oldStops.size) newIndexOf[k] else newStops.size)
-    }
+    return points.map { tp -> if (tp.legIndex >= at) tp.copy(legIndex = tp.legIndex + 1) else tp }
 }
 
 /**
- * The stops and `through` points still ahead once [reached] of [stops] were reached and the points
- * at [passed] were passed: each reached stop and every point before it is dropped by its own place
- * in the lists (not by a count), the passed points too, and the rest keep the stop they lead to.
+ * Shifts [points] when the stop at index [at] is removed: legs above [at] move down by one, so
+ * points before the removed stop and points after it share the merged leg.
+ */
+internal fun throughPointsOnStopRemoved(
+    points: List<RouteThroughPoint>,
+    at: Int,
+): List<RouteThroughPoint> {
+    if (points.isEmpty()) return points
+    return points.map { tp -> if (tp.legIndex > at) tp.copy(legIndex = tp.legIndex - 1) else tp }
+}
+
+/** Remaining stops, their active-route source indices (`-1` if prepended), and `through` points after progress. */
+internal data class RemainingStopsAndThrough(
+    val stops: List<RouteStop>,
+    val stopSources: List<Int>,
+    val throughPoints: List<RouteThroughPoint>,
+)
+
+/**
+ * The stops and `through` points still ahead once stops with active-route source index `< [reachedBefore]`
+ * were reached and the points at [passed] were passed: each reached stop (never newly prepended `-1`
+ * entries, and never an already-removed earlier duplicate) and every point before it is dropped by its
+ * own place in the lists, the passed points too, and each kept stop's new index maps the remaining
+ * points' legs.
  */
 internal fun stopsAndThroughAfterProgress(
     stops: List<RouteStop>,
+    stopSources: List<Int>,
     points: List<RouteThroughPoint>,
-    reached: List<RouteStop>,
+    reachedBefore: Int,
     passed: List<GeoPoint>,
-): Pair<List<RouteStop>, List<RouteThroughPoint>> {
-    if (reached.isEmpty() && passed.isEmpty()) return stops to points
-    val reachedLeft = reached.groupingBy { it }.eachCount().toMutableMap()
+): RemainingStopsAndThrough {
+    if (reachedBefore <= 0 && passed.isEmpty()) return RemainingStopsAndThrough(stops, stopSources, points)
+    val newIndexOf = IntArray(stops.size) { -1 }
     var lastReached = -1
-    val left =
-        buildList(stops.size) {
-            stops.forEachIndexed { i, stop ->
-                val count = reachedLeft[stop] ?: 0
-                if (count > 0) {
-                    reachedLeft[stop] = count - 1
-                    lastReached = i
-                } else {
-                    add(stop)
-                }
-            }
+    val left = ArrayList<RouteStop>(stops.size)
+    val leftSources = ArrayList<Int>(stops.size)
+    for (i in stops.indices) {
+        val source = stopSources[i]
+        if (source in 0 until reachedBefore) {
+            lastReached = i
+        } else {
+            newIndexOf[i] = left.size
+            left.add(stops[i])
+            leftSources.add(source)
         }
+    }
     val passedLeft = passed.groupingBy { it }.eachCount().toMutableMap()
     val ahead =
-        points.filter { tp ->
-            val count = passedLeft[tp.point] ?: 0
-            when {
-                count > 0 -> {
+        buildList(points.size) {
+            for (tp in points) {
+                val count = passedLeft[tp.point] ?: 0
+                if (count > 0) {
                     passedLeft[tp.point] = count - 1
-                    false
+                    continue
                 }
-
-                else -> {
-                    tp.legIndex > lastReached
-                }
+                if (tp.legIndex <= lastReached) continue
+                val leg = tp.legIndex.coerceIn(0, stops.size)
+                var k = leg
+                while (k < stops.size && newIndexOf[k] < 0) k++
+                val newLeg = if (k < stops.size) newIndexOf[k] else left.size
+                add(tp.copy(legIndex = newLeg))
             }
         }
-    return left to remapThroughLegs(stops, left, ahead)
+    return RemainingStopsAndThrough(left, leftSources, ahead)
 }
 
 /** [points] of a route with [stopsCount] stops on the route turned round: the other order and the mirrored leg. */

@@ -329,7 +329,7 @@ class PlaceShowsWiringTest {
         val directionsState = directions.directions.collectAsStateWithLifecycle().value
         val startDirections =
             remember(directions) {
-                StartDirections { uri, to, osm, reversed, stops, mode, _ ->
+                StartDirections { uri, to, osm, reversed, stops, mode, _, throughPoints ->
                     directions.start(
                         placeUri = uri,
                         place = to,
@@ -337,6 +337,7 @@ class PlaceShowsWiringTest {
                         reversed = reversed,
                         placeOsm = osm,
                         stops = stops,
+                        throughPoints = throughPoints,
                         mode = mode ?: TravelMode.Car,
                     )
                 }

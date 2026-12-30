@@ -44,7 +44,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -4153,91 +4157,12 @@ private fun rememberMapDirections(
                         }
                     },
                 onRemoveStop = { index ->
-                    val stop = directionsState.stops.getOrNull(index)
-                    val opening = directionsState.opening
-                    val wasReversed = directionsState.reversed
-                    val remainingStops = directionsState.stops.filterIndexed { i, _ -> i != index }
-                    // Removing the stop moves the points after it onto the leg before it: Undo brings back these.
-                    val throughBefore = directionsState.throughPoints
-                    directions.removeStop(index)
-                    if (stop != null) {
-                        scope.launch {
-                            snackbarHostState.currentSnackbarData?.dismiss()
-                            val result =
-                                snackbarHostState.showSnackbar(
-                                    message = "Removed ${stop.name}",
-                                    actionLabel = "Undo",
-                                    duration = SnackbarDuration.Short,
-                                )
-                            val now = directions.directions.value
-                            if (result == SnackbarResult.ActionPerformed && now?.opening == opening) {
-                                // A point added or removed since: the points as they are now, each before its own stop.
-                                val samePoints = now.throughPoints.size == throughBefore.size
-                                when {
-                                    now.reversed == wasReversed && now.stops == remainingStops -> {
-                                        directions.restoreStop(index, stop, throughBefore.takeIf { samePoints })
-                                    }
-
-                                    now.reversed != wasReversed && now.stops == remainingStops.reversed() -> {
-                                        val restoreAt = now.stops.size - index
-                                        directions.restoreStop(
-                                            restoreAt,
-                                            stop,
-                                            reversedThroughPoints(throughBefore, remainingStops.size + 1).takeIf { samePoints },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    removeStopWithUndo(directions, directionsState, index, snackbarHostState, scope)
                 },
                 onMoveStop = directions::moveStop,
                 onOptimizeStops =
                     if (directionsState.canOptimizeStops) {
-                        {
-                            val opening = directionsState.opening
-                            val wasReversed = directionsState.reversed
-                            // Best order drops the `through` points (they were laid on the old legs): Undo brings them back.
-                            val throughBefore = directionsState.throughPoints
-                            directions.optimizeStops { previousStops, changed ->
-                                val currentNow = directions.directions.value
-                                if (currentNow?.opening != opening) return@optimizeStops
-                                val optimizedStops = currentNow.stops
-                                scope.launch {
-                                    snackbarHostState.currentSnackbarData?.dismiss()
-                                    if (changed) {
-                                        val result =
-                                            snackbarHostState.showSnackbar(
-                                                message = "Stops reordered",
-                                                actionLabel = "Undo",
-                                                duration = SnackbarDuration.Short,
-                                            )
-                                        val after = directions.directions.value
-                                        if (result == SnackbarResult.ActionPerformed && after?.opening == opening) {
-                                            // A point added since Best order dropped them: no old points over it.
-                                            val before = throughBefore.takeIf { after.throughPoints.isEmpty() }.orEmpty()
-                                            when {
-                                                after.reversed == wasReversed && after.stops == optimizedStops -> {
-                                                    directions.setStops(previousStops, before)
-                                                }
-
-                                                after.reversed != wasReversed && after.stops == optimizedStops.reversed() -> {
-                                                    directions.setStops(
-                                                        previousStops.reversed(),
-                                                        reversedThroughPoints(before, previousStops.size),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        snackbarHostState.showSnackbar(
-                                            message = "Already in best order",
-                                            duration = SnackbarDuration.Short,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        { optimizeStopsWithUndo(directions, directionsState, snackbarHostState, scope) }
                     } else {
                         null
                     },
@@ -4510,3 +4435,142 @@ private fun TravelMode.toLinkMode(): LinkTravelMode =
         TravelMode.Bike -> LinkTravelMode.Cycling
         TravelMode.Transit -> LinkTravelMode.Transit
     }
+
+private fun settledStopUndoBaselineOrNull(
+    prev: Directions?,
+    latest: Directions?,
+): Directions? {
+    if (prev == null || latest == null) return null
+    if (latest.opening != prev.opening || latest.from != prev.from) return null
+    if (latest.throughPoints == prev.throughPoints) return latest
+    val samePendingRequestSettled =
+        latest.request == prev.request &&
+            prev.status is RouteStatus.Finding &&
+            latest.status !is RouteStatus.Finding
+    return if (samePendingRequestSettled) latest else null
+}
+
+private suspend fun showRouteUndoSnackbar(
+    snackbarHostState: SnackbarHostState,
+    directions: DirectionsController,
+    message: String,
+    baselineAtAction: Directions?,
+): SnackbarResult =
+    coroutineScope {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        var baseline =
+            settledStopUndoBaselineOrNull(baselineAtAction, directions.directions.value)
+                ?: return@coroutineScope SnackbarResult.Dismissed
+        var dismissedByChange = false
+        val showDeferred =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Short,
+                )
+            }
+        val watch =
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                directions.directions.collect { latest ->
+                    val next = settledStopUndoBaselineOrNull(baseline, latest)
+                    if (next != null) {
+                        baseline = next
+                    } else {
+                        dismissedByChange = true
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        showDeferred.cancel()
+                        cancel()
+                    }
+                }
+            }
+        try {
+            showDeferred.await()
+        } catch (e: CancellationException) {
+            if (dismissedByChange) SnackbarResult.Dismissed else throw e
+        } finally {
+            watch.cancel()
+        }
+    }
+
+/** Removes the stop at [index] and offers Undo in [snackbarHostState] until the points or start change. */
+fun removeStopWithUndo(
+    directions: DirectionsController,
+    directionsState: Directions,
+    index: Int,
+    snackbarHostState: SnackbarHostState,
+    scope: CoroutineScope,
+) {
+    val stop = directionsState.stops.getOrNull(index)
+    val opening = directionsState.opening
+    val wasReversed = directionsState.reversed
+    val remainingStops = directionsState.stops.filterIndexed { i, _ -> i != index }
+    val throughBefore = directionsState.throughPoints
+    directions.removeStop(index)
+    val baseline = directions.directions.value
+    if (stop != null) {
+        scope.launch {
+            val result = showRouteUndoSnackbar(snackbarHostState, directions, "Removed ${stop.name}", baseline)
+            val now = directions.directions.value
+            if (result == SnackbarResult.ActionPerformed && now?.opening == opening) {
+                when {
+                    now.reversed == wasReversed && now.stops == remainingStops -> {
+                        directions.restoreStop(index, stop, throughBefore)
+                    }
+
+                    now.reversed != wasReversed && now.stops == remainingStops.reversed() -> {
+                        val restoreAt = now.stops.size - index
+                        directions.restoreStop(
+                            restoreAt,
+                            stop,
+                            reversedThroughPoints(throughBefore, remainingStops.size + 1),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Reorders stops via `/optimized_route` and offers Undo in [snackbarHostState] until the points or start change. */
+fun optimizeStopsWithUndo(
+    directions: DirectionsController,
+    directionsState: Directions,
+    snackbarHostState: SnackbarHostState,
+    scope: CoroutineScope,
+) {
+    val opening = directionsState.opening
+    val wasReversed = directionsState.reversed
+    val throughBefore = directionsState.throughPoints
+    directions.optimizeStops { previousStops, changed ->
+        val currentNow = directions.directions.value
+        if (currentNow?.opening != opening) return@optimizeStops
+        val optimizedStops = currentNow.stops
+        scope.launch {
+            if (changed) {
+                val result = showRouteUndoSnackbar(snackbarHostState, directions, "Stops reordered", currentNow)
+                val after = directions.directions.value
+                if (result == SnackbarResult.ActionPerformed && after?.opening == opening) {
+                    when {
+                        after.reversed == wasReversed && after.stops == optimizedStops -> {
+                            directions.setStops(previousStops, throughBefore)
+                        }
+
+                        after.reversed != wasReversed && after.stops == optimizedStops.reversed() -> {
+                            directions.setStops(
+                                previousStops.reversed(),
+                                reversedThroughPoints(throughBefore, previousStops.size),
+                            )
+                        }
+                    }
+                }
+            } else {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(
+                    message = "Already in best order",
+                    duration = SnackbarDuration.Short,
+                )
+            }
+        }
+    }
+}
