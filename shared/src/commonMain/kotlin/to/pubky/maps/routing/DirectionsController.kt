@@ -351,6 +351,20 @@ data class Directions(
     val placeName: String? = null,
     /** Fixed enforcement cameras on this Car route after the country rules; null until checked, or for other modes. */
     val cameras: RouteCameras? = null,
+    /** Tunnel stretches and per-edge road speeds traced for the active road route. */
+    val routeTunnels: RouteTunnels = RouteTunnels(),
+    /** True while [position] is dead-reckoned without a fresh real GPS fix. */
+    val positionEstimated: Boolean = false,
+    /** True while dead-reckoning inside a tunnel. */
+    val tunnelEstimated: Boolean = false,
+    /** True when dead-reckoning stopped at the end of a tunnel awaiting a real GPS fix. */
+    val waitingAtTunnelEnd: Boolean = false,
+    /** True while advancing in a short outside-tunnel GPS gap (<= 10 s). */
+    val estimatingOutside: Boolean = false,
+    /** Last real (non-estimated) position received; never holds a dead-reckoned estimate. */
+    val realPosition: GeoPoint? = position,
+    /** Elapsed time without a real GPS fix during road guidance. */
+    val signalQuietFor: Duration = Duration.ZERO,
 ) {
     /**
      * Whether the route can guide the user ([DirectionsController.startGuidance]): a found route
@@ -567,6 +581,8 @@ class DirectionsController(
     private var camerasForRule: Boolean? = null
     private val avoidBaselineCache = LinkedHashMap<BaselineKey, Double>()
     private val tollGeoCache = LinkedHashMap<TollGeoKey, RouteTollGeo>()
+    private val routeTunnelsCache = LinkedHashMap<RouteTunnelsKey, RouteTunnels>()
+    private val tunnelEstimator = TunnelGuidanceEstimator()
     private var pagingRequest: Job? = null
     private var tripRunRequest: Job? = null
     private var transitReplanJob: Job? = null
@@ -1025,6 +1041,7 @@ class DirectionsController(
                 avoidBaselineSeconds = null,
                 emissionZones = emptyList(),
                 cameras = null,
+                routeTunnels = RouteTunnels(),
             )
         state.value = asked
         asking = asked
@@ -1316,6 +1333,7 @@ class DirectionsController(
         measured = null
         transitAutoReplannedFor = null
         clearPendingStopChange()
+        tunnelEstimator.reset(keepCarriedSpeed = false)
         val started =
             current.copy(
                 guiding = true,
@@ -1326,6 +1344,12 @@ class DirectionsController(
                 arrivedAt = null,
                 placeName = resolvedName,
                 cameras = null,
+                positionEstimated = false,
+                tunnelEstimated = false,
+                waitingAtTunnelEnd = false,
+                estimatingOutside = false,
+                realPosition = position ?: current.realPosition ?: current.position,
+                signalQuietFor = Duration.ZERO,
             )
         state.value = started
         if (position != null) guide(position, accuracyMeters, measuredAt)
@@ -1353,21 +1377,91 @@ class DirectionsController(
             val evalPos = activeTransitPosition(position, now)
             val tProg = computeTransitProgress(transitTrip, dest, evalPos, now, prevLeg)
             val arrived = current.arrivedAt ?: now.takeIf { tProg.kind == TransitStepKind.Arrived }
-            val updated = current.copy(position = position, transitProgress = tProg, arrivedAt = arrived)
+            val updated = current.copy(position = position, realPosition = position, transitProgress = tProg, arrivedAt = arrived)
             state.value = updated
             maybeAutoReplanTransit(updated, transitTrip, tProg)
             return
         }
         val route = (current.status as? RouteStatus.Found)?.route ?: return
+        if (measuredAt != null && measuredAt == measured && position == current.realPosition) return
+        val nowMark = timeSource.markNow()
+        val decision = tunnelEstimator.onRealFix(route, position, accuracyMeters, measuredAt, nowMark)
+        if (decision is TunnelFixDecision.IgnoreInTunnel) return
         accuracy = accuracyMeters
-        val progress = routeProgress(route, position, current.progress?.onRouteAlong ?: 0.0, accuracyMeters)
-        val reachedStops = reachedStopCount(route, current.stops, position, progress, current.reachedStops)
+        val progress =
+            when (decision) {
+                is TunnelFixDecision.AcceptOnRoute -> decision.progress
+                is TunnelFixDecision.AcceptOffRoute -> decision.progress
+                TunnelFixDecision.IgnoreInTunnel -> return
+            }
+        val (reachedStops, passedThrough) = advancePendingStopsForProgress(current, route, position, progress)
+        if (decision is TunnelFixDecision.AcceptOnRoute) {
+            measured = measuredAt
+            offFixes = 0
+            if (current.rerouting && !rebuildingForStopChange) {
+                request?.cancel()
+                request = null
+                asking = null
+            }
+            if (!(current.rerouting && rebuildingForStopChange) && current.status != RouteStatus.Unreachable) {
+                health?.recovered(ServicePart.Routing)
+            }
+            state.value =
+                current.copy(
+                    progress = progress,
+                    arrivedAt = current.arrivedAt(progress),
+                    position = position,
+                    realPosition = position,
+                    positionEstimated = false,
+                    tunnelEstimated = false,
+                    waitingAtTunnelEnd = false,
+                    estimatingOutside = false,
+                    signalQuietFor = Duration.ZERO,
+                    reachedStops = reachedStops,
+                    passedThrough = passedThrough,
+                    rerouting = if (rebuildingForStopChange) current.rerouting else false,
+                    noNewRoute = null,
+                )
+            return
+        }
+        val offDecision = decision as TunnelFixDecision.AcceptOffRoute
+        val sameFix = measuredAt != null && measuredAt == measured
+        measured = measuredAt
+        if (offDecision.countForReroute) {
+            offFixes = offDecision.currentAgreeing ?: if (!sameFix) offFixes + 1 else offFixes
+        }
+        val now =
+            current.copy(
+                progress = progress,
+                position = position,
+                realPosition = position,
+                positionEstimated = false,
+                tunnelEstimated = false,
+                waitingAtTunnelEnd = false,
+                estimatingOutside = false,
+                signalQuietFor = Duration.ZERO,
+                reachedStops = reachedStops,
+                passedThrough = passedThrough,
+            )
+        state.value = now
+        if (!now.rerouting && offDecision.countForReroute && offFixes >= offDecision.requiredFixes && mayRerouteFrom(position)) {
+            reroute(now)
+        }
+    }
+
+    private fun advancePendingStopsForProgress(
+        current: Directions,
+        route: Route,
+        point: GeoPoint,
+        progress: RouteProgress,
+    ): Pair<Int, Int> {
+        val reachedStops = reachedStopCount(route, current.stops, point, progress, current.reachedStops)
         val passedThrough =
             passedThroughCount(
                 route = route,
                 throughPoints = current.throughPoints,
                 stopsCount = current.stops.size,
-                position = position,
+                position = point,
                 progress = progress,
                 reachedStops = reachedStops,
                 alreadyPassed = current.passedThrough,
@@ -1393,34 +1487,31 @@ class DirectionsController(
             pendingStopSources = remaining.stopSources
             pendingThrough = remaining.throughPoints
         }
-        if (!progress.offRoute) {
-            offFixes = 0
-            if (current.rerouting && !rebuildingForStopChange) {
-                request?.cancel()
-                request = null
-                asking = null
-            }
-            if (!(current.rerouting && rebuildingForStopChange) && current.status != RouteStatus.Unreachable) {
-                health?.recovered(ServicePart.Routing)
-            }
-            state.value =
-                current.copy(
-                    progress = progress,
-                    arrivedAt = current.arrivedAt(progress),
-                    position = position,
-                    reachedStops = reachedStops,
-                    passedThrough = passedThrough,
-                    rerouting = if (rebuildingForStopChange) current.rerouting else false,
-                    noNewRoute = null,
-                )
-            return
-        }
-        val sameFix = measuredAt != null && measuredAt == measured
-        measured = measuredAt
-        if (!sameFix) offFixes += 1
-        val now = current.copy(progress = progress, position = position, reachedStops = reachedStops, passedThrough = passedThrough)
-        state.value = now
-        if (!now.rerouting && offFixes >= REROUTE_AFTER_FIXES && mayRerouteFrom(position)) reroute(now)
+        return reachedStops to passedThrough
+    }
+
+    /**
+     * Advances tunnel or short-gap dead-reckoning along the active road route when real GPS fixes
+     * stop arriving; safe to call at 1 Hz from UI or [GuidanceService] and idempotent per instant.
+     */
+    fun tickGuidance() {
+        val current = state.value ?: return
+        if (!current.guiding || current.mode == TravelMode.Transit) return
+        val route = (current.status as? RouteStatus.Found)?.route ?: return
+        val tick = tunnelEstimator.tick(route, current.routeTunnels) ?: return
+        val (reachedStops, passedThrough) = advancePendingStopsForProgress(current, route, tick.point, tick.progress)
+        state.value =
+            current.copy(
+                progress = tick.progress,
+                position = tick.point,
+                positionEstimated = true,
+                tunnelEstimated = tick.tunnelEstimated,
+                waitingAtTunnelEnd = tick.waitingAtTunnelEnd,
+                estimatingOutside = tick.estimatingOutside,
+                signalQuietFor = tick.signalQuietFor,
+                reachedStops = reachedStops,
+                passedThrough = passedThrough,
+            )
     }
 
     /** Updates live transit progress on wall-clock ticks and auto-replans if a departure or connection was missed. */
@@ -2011,6 +2102,7 @@ class DirectionsController(
         if (!current.guiding) return
         voicePrompts.forget()
         clearPendingStopChange()
+        tunnelEstimator.reset(keepCarriedSpeed = false)
         transitReplanJob?.cancel()
         transitReplanJob = null
         transitAutoReplannedFor = null
@@ -2064,6 +2156,7 @@ class DirectionsController(
         state.value =
             current.copy(
                 guiding = false,
+                position = if (current.positionEstimated) current.realPosition else current.position,
                 progress = null,
                 transitProgress = null,
                 transitDestination = null,
@@ -2072,6 +2165,11 @@ class DirectionsController(
                 routeFitted = current.routeFitted && !current.rerouting,
                 rerouting = false,
                 noNewRoute = null,
+                positionEstimated = false,
+                tunnelEstimated = false,
+                waitingAtTunnelEnd = false,
+                estimatingOutside = false,
+                signalQuietFor = Duration.ZERO,
                 tollsPending = if (current.rerouting) false else current.tollsPending,
                 routeCountries = if (current.rerouting) emptySet() else current.routeCountries,
                 tolledCountries = if (current.rerouting) emptySet() else current.tolledCountries,
@@ -2524,6 +2622,7 @@ class DirectionsController(
     fun close() {
         cancelJobs()
         tollGeoCache.clear()
+        tunnelEstimator.reset(keepCarriedSpeed = false)
         asking = null
         state.value = null
         health?.recovered(ServicePart.Routing)
@@ -2540,7 +2639,7 @@ class DirectionsController(
                 replanTransit()
                 return true
             }
-            val position = current.position
+            val position = current.realPosition ?: current.position
             if (current.guiding && position != null) {
                 reroute(current.copy(position = position))
                 return true
@@ -2625,6 +2724,7 @@ class DirectionsController(
                 avoidBaselineSeconds = null,
                 emissionZones = emptyList(),
                 cameras = null,
+                routeTunnels = RouteTunnels(),
             )
         state.value = asked
         asking = asked
@@ -2801,6 +2901,24 @@ class DirectionsController(
         }
     }
 
+    private fun tunnelCacheKeyFor(
+        mode: TravelMode,
+        route: Route,
+        server: String,
+    ): RouteTunnelsKey = RouteTunnelsKey(mode, route.points, server)
+
+    private fun cacheRouteTunnels(
+        key: RouteTunnelsKey,
+        tunnels: RouteTunnels,
+    ) {
+        routeTunnelsCache.remove(key)
+        routeTunnelsCache[key] = tunnels
+        while (routeTunnelsCache.size > MAX_TOLL_GEO_CACHE_ENTRIES) {
+            val eldest = routeTunnelsCache.keys.firstOrNull() ?: break
+            routeTunnelsCache.remove(eldest)
+        }
+    }
+
     private fun applyCarRouteExtras(
         base: Directions,
         route: Route,
@@ -2810,6 +2928,12 @@ class DirectionsController(
         allowBaseline: Boolean,
         precomputedEmissionZones: List<RouteEmissionZoneWarning>? = null,
     ): Directions {
+        val cachedTunnels =
+            if (base.mode != TravelMode.Transit && routing is TollTraceRouting) {
+                routeTunnelsCache[tunnelCacheKeyFor(base.mode, route, server)]
+            } else {
+                null
+            }
         if (base.mode != TravelMode.Car) {
             return base.copy(
                 tollsPending = false,
@@ -2819,6 +2943,7 @@ class DirectionsController(
                 avoidBaselineSeconds = null,
                 emissionZones = emptyList(),
                 cameras = null,
+                routeTunnels = cachedTunnels ?: RouteTunnels(),
             )
         }
         val needsTrace = shouldTraceTolls(TravelMode.Car, activeVehicle, route) && routing is TollTraceRouting
@@ -2856,6 +2981,7 @@ class DirectionsController(
                         camerasFor == route &&
                         camerasForRule == cameraRulesByCountry()
                 },
+            routeTunnels = cachedTunnels ?: RouteTunnels(),
         )
     }
 
@@ -2868,9 +2994,32 @@ class DirectionsController(
         allowBaseline: Boolean,
         skipEmissionZoneLaunch: Boolean = false,
     ) {
-        if (directions.mode != TravelMode.Car) {
+        if (directions.mode == TravelMode.Transit) {
             tollJob?.cancel()
             tollJob = null
+            baselineJob?.cancel()
+            baselineJob = null
+            lezJob?.cancel()
+            lezJob = null
+            cameraJob?.cancel()
+            cameraJob = null
+            return
+        }
+        val traceClient = routing as? TollTraceRouting
+        val hasCachedTunnels = routeTunnelsCache.containsKey(tunnelCacheKeyFor(directions.mode, route, server))
+        val shouldRunTrace =
+            traceClient != null &&
+                route.points.size >= 2 &&
+                (directions.tollsPending || !hasCachedTunnels)
+        val runningTrace =
+            if (shouldRunTrace) {
+                launchTollTrace(directions.request, directions.mode, route, server, activeVehicle, includeTolls = directions.tollsPending)
+            } else {
+                tollJob?.cancel()
+                tollJob = null
+                null
+            }
+        if (directions.mode != TravelMode.Car) {
             baselineJob?.cancel()
             baselineJob = null
             lezJob?.cancel()
@@ -2891,14 +3040,6 @@ class DirectionsController(
             lezJob?.cancel()
             lezJob = null
         }
-        val runningTrace =
-            if (directions.tollsPending) {
-                launchTollTrace(directions.request, route, server, activeVehicle)
-            } else {
-                tollJob?.cancel()
-                tollJob = null
-                null
-            }
         if (allowBaseline &&
             activeVehicle?.hasAvoids == true &&
             directions.avoidBaselineSeconds == null &&
@@ -2953,37 +3094,51 @@ class DirectionsController(
 
     private fun launchTollTrace(
         requestId: Int,
+        mode: TravelMode,
         route: Route,
         server: String,
         activeVehicle: VehicleProfile?,
+        includeTolls: Boolean,
     ): Job? {
         val traceClient = routing as? TollTraceRouting ?: return null
         tollJob?.cancel()
         tollJob =
             scope.launch {
-                val tollGeo = computeTraceTolls(route, server, activeVehicle, traceClient, work)
-                if (tollGeo != null) {
+                val traced = computeRouteTraceAttributes(route, mode, server, includeTolls, traceClient, work)
+                val tollGeo = traced?.tollGeo
+                if (includeTolls && tollGeo != null) {
                     cacheTollGeo(tollGeoKeyFor(requestId, route, server, activeVehicle), tollGeo)
                 }
+                if (traced != null) {
+                    cacheRouteTunnels(tunnelCacheKeyFor(mode, route, server), traced.tunnels)
+                }
                 state.update { current ->
-                    if (current == null || current.mode != TravelMode.Car || (current.status as? RouteStatus.Found)?.route != route) {
+                    if (current == null || current.mode != mode || (current.status as? RouteStatus.Found)?.route != route) {
                         current
                     } else {
-                        val newTolledCountries = tollGeo?.tolledCountries ?: emptySet()
+                        val newTolledCountries = if (includeTolls) tollGeo?.tolledCountries ?: emptySet() else current.tolledCountries
                         val clearsAvoidBaseline =
-                            current.vehicle?.let { routeKeepsAvoidedFeature(it, route, newTolledCountries) } == true
+                            includeTolls &&
+                                current.vehicle?.let { routeKeepsAvoidedFeature(it, route, newTolledCountries) } == true
                         current.copy(
-                            tollsPending = false,
-                            routeCountries = tollGeo?.routeCountries ?: emptySet(),
+                            tollsPending = if (includeTolls) false else current.tollsPending,
+                            routeCountries = if (includeTolls) tollGeo?.routeCountries ?: emptySet() else current.routeCountries,
                             tolledCountries = newTolledCountries,
-                            nonVignetteTollSteps = tollGeo?.nonVignetteTollSteps,
+                            nonVignetteTollSteps = if (includeTolls) tollGeo?.nonVignetteTollSteps else current.nonVignetteTollSteps,
                             avoidBaselineSeconds = if (clearsAvoidBaseline) null else current.avoidBaselineSeconds,
+                            routeTunnels = traced?.tunnels ?: current.routeTunnels,
                         )
                     }
                 }
             }
         return tollJob
     }
+
+    private data class RouteTunnelsKey(
+        val mode: TravelMode,
+        val points: List<GeoPoint>,
+        val server: String,
+    )
 
     private data class TollGeoKey(
         val request: Int,
@@ -3198,7 +3353,10 @@ class DirectionsController(
                                 }
                             val snapped = snapThroughPointsToRoute(foundStatus.route, targetRemainingThrough, targetRemaining.size)
                             val keptPassed = if (preserveNewlyReached) newlyPassedThrough else 0
-                            val progress = now.position?.let { routeProgress(foundStatus.route, it, accuracyMeters = accuracy) }
+                            tunnelEstimator.reset(keepCarriedSpeed = true)
+                            val realPos = now.realPosition ?: now.position
+                            val progress = realPos?.let { routeProgress(foundStatus.route, it, accuracyMeters = accuracy) }
+                            tunnelEstimator.reanchorOnRoute(foundStatus.route, progress)
                             applyCarRouteExtras(
                                 base =
                                     now.copy(
@@ -3207,9 +3365,16 @@ class DirectionsController(
                                         reachedStops = newlyReached,
                                         throughPoints = snapped,
                                         passedThrough = keptPassed,
+                                        position = if (now.guiding) realPos else now.position,
+                                        realPosition = if (now.guiding) realPos else now.realPosition,
                                         progress = progress,
                                         arrivedAt = now.arrivedAt(progress),
                                         rerouting = false,
+                                        positionEstimated = false,
+                                        tunnelEstimated = false,
+                                        waitingAtTunnelEnd = false,
+                                        estimatingOutside = false,
+                                        signalQuietFor = Duration.ZERO,
                                         announcement =
                                             announcementText?.let { GuidanceAnnouncement(++announcements, it) } ?: now.announcement,
                                         stopNotice = null,

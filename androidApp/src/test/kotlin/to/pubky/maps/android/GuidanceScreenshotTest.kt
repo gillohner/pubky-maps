@@ -239,6 +239,20 @@ class GuidanceScreenshotTest {
             Guiding(guidance(onTheWay).copy(positionTrouble = PositionTrouble.NoSignal))
         }
 
+    /** Estimating position while driving through a tunnel without GPS. */
+    @Test
+    fun tunnelEstimatedPhoneLight() =
+        capture("guidance-tunnel-estimated", Device.Phone, dark = false) {
+            Guiding(guidance(onTheWay).copy(positionTrouble = PositionTrouble.TunnelEstimated))
+        }
+
+    /** Estimating position while driving through a tunnel in dark theme. */
+    @Test
+    fun tunnelEstimatedPhoneDark() =
+        capture("guidance-tunnel-estimated", Device.Phone, dark = true) {
+            Guiding(guidance(onTheWay).copy(positionTrouble = PositionTrouble.TunnelEstimated))
+        }
+
     /** No new route came: why, with Find a new route again, the route still guiding; routing named as missing. */
     @Test
     fun newRouteUnreachablePhoneDark() =

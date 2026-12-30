@@ -486,11 +486,17 @@ class GuidanceService : Service() {
         tickerJob =
             serviceScope.launch {
                 while (isActive) {
-                    delay(NOTIFICATION_TICK_MS)
+                    val activeMode =
+                        runtime.directions.directions.value
+                            ?.mode
+                    val tickMs = if (activeMode == TravelMode.Transit || activeMode == null) NOTIFICATION_TICK_MS else ROAD_TICK_MS
+                    delay(tickMs)
                     val directions = runtime.directions.directions.value ?: continue
                     if (!directions.guiding || directions.hasArrived) continue
                     if (directions.mode == TravelMode.Transit) {
                         runtime.directions.tickTransit()
+                    } else {
+                        runtime.directions.tickGuidance()
                     }
                     val current = runtime.directions.directions.value ?: continue
                     if (!current.guiding || current.hasArrived) continue
@@ -652,6 +658,7 @@ class GuidanceService : Service() {
         internal const val ACTION_OPEN_GUIDANCE = "to.pubky.maps.android.guidance.OPEN"
         private const val REQUEST_OPEN = 1001
         private const val REQUEST_END = 1002
+        private const val ROAD_TICK_MS = 1_000L
         private const val NOTIFICATION_TICK_MS = 15_000L
         private const val SPEAKER_INIT_WAIT_MS = 1_500L
         private const val ARRIVAL_SPEECH_WAIT_MS = 8_000L

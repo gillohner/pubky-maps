@@ -49,6 +49,11 @@ object MapColors {
     val LocationAccuracyBorder = Route.copy(alpha = 0.22f)
     val LocationBearingAccuracy = Route.copy(alpha = 0.22f)
 
+    /** Estimated user position in a tunnel or short GPS gap: hollow pale dot, no accuracy halo. */
+    val LocationDotEstimated = Route.copy(alpha = 0.70f)
+    val LocationDotEstimatedCenter = Color(0xFFFFFFFF).copy(alpha = 0.85f)
+    val LocationBearingEstimated = Route.copy(alpha = 0.65f)
+
     /** The ring of the route's start. */
     val RouteStartRing = Color(0xFF3C4043)
 

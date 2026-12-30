@@ -1511,4 +1511,129 @@ class GuidanceServiceTest {
                 controller.destroy()
             }
         }
+
+    @Test
+    fun screenOffGuidanceServiceEstimatesThroughTunnelAndSpeaksFork() =
+        runTest {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val lm = context.getSystemService(LocationManager::class.java)
+            shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            val tunnelPoints = List(21) { i -> GeoPoint(47.0 + i * 0.0009, 8.5) }
+            val legMeters = 1000.0
+            val forkPoint = tunnelPoints[10]
+            val endPoint = tunnelPoints.last()
+            val tunnelRoute =
+                Route(
+                    seconds = 100.0,
+                    meters = 2000.0,
+                    points = tunnelPoints,
+                    steps =
+                        listOf(
+                            RouteStep(
+                                instruction = "Drive north.",
+                                turn = Turn.Depart,
+                                meters = legMeters,
+                                at = tunnelPoints.first(),
+                                shapeIndex = 0,
+                                seconds = 50.0,
+                            ),
+                            RouteStep(
+                                instruction = "Keep left at the fork onto A2.",
+                                turn = Turn.KeepLeft,
+                                meters = legMeters,
+                                at = forkPoint,
+                                shapeIndex = 10,
+                                seconds = 50.0,
+                            ),
+                            RouteStep(
+                                instruction = "Arrive at Destination.",
+                                turn = Turn.Arrive,
+                                meters = 0.0,
+                                at = endPoint,
+                                shapeIndex = 20,
+                                seconds = 0.0,
+                            ),
+                        ),
+                )
+            val traceJson =
+                """{"units":"kilometers","edges":[{"tunnel":true,"toll":false,"length":2.0,"speed":72.0,"begin_shape_index":0,"end_shape_index":20}]}"""
+            val routing =
+                object : Routing, to.pubky.maps.routing.TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(tunnelRoute, "https://v.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJson
+                }
+
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = dispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = dispatcher, timeSource = testScheduler.timeSource)
+            directions.start("osm:node/1", endPoint, tunnelPoints.first(), mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(tunnelPoints.first(), 5.0, placeName = "Gotthard")
+            advanceTimeBy(10_000)
+            directions.guide(tunnelPoints[2], 5.0)
+            runCurrent()
+
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(AppSettings(voiceGuidance = true)),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
+            GuidanceService.testRuntime = runtime
+
+            val controller =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            val service = controller.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+                ShadowTextToSpeech.addLanguageAvailability(Locale.US)
+                val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+                tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+                runCurrent()
+                val spokenBeforeLoss = tts.spokenTextList.size
+
+                // Advance virtual clock while screen is off and no GPS fixes arrive:
+                // GuidanceService's 1 s ticker drives progress through the tunnel and speaks the fork!
+                repeat(42) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+
+                val state = directions.directions.value!!
+                assertTrue("Expected tunnel estimation while screen off", state.tunnelEstimated)
+                assertTrue(
+                    "Expected progress past 900 m without GPS (was ${state.progress?.along})",
+                    (state.progress?.along ?: 0.0) > 900.0,
+                )
+                val newSpoken = tts.spokenTextList.drop(spokenBeforeLoss)
+                assertTrue(
+                    "Expected fork announcement spoken inside tunnel (got $newSpoken)",
+                    newSpoken.any { it.contains("Keep left at the fork onto A2.") },
+                )
+                val nm = context.getSystemService(NotificationManager::class.java)
+                assertTrue(nm.activeNotifications.any { it.id == GuidanceService.NOTIFICATION_ID })
+
+                service.onStartCommand(Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_END), 0, 1)
+                runCurrent()
+                assertTrue(shadowOf(service).isStoppedBySelf)
+            } finally {
+                controller.destroy()
+            }
+        }
 }
