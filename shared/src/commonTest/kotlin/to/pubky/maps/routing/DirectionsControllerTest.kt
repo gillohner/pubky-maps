@@ -2055,11 +2055,9 @@ class DirectionsControllerTest {
             assertEquals(setOf("FR"), settled.tolledCountries)
             assertEquals(setOf(1), settled.nonVignetteTollSteps)
 
-            // Switching to Bike clears vehicle toll rules and never calls trace_attributes.
-            val tracesBeforeBike = traceServers.size
+            // Switching to Bike clears vehicle toll rules; its own trace asks for tunnels only.
             c.selectMode(TravelMode.Bike)
             advanceUntilIdle()
-            assertEquals(tracesBeforeBike, traceServers.size)
             assertEquals(false, c.directions.value?.tollsPending)
             assertEquals(emptySet(), c.directions.value?.routeCountries)
             assertEquals(emptySet(), c.directions.value?.tolledCountries)
