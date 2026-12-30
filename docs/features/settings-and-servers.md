@@ -66,7 +66,10 @@ phone that reads from the left and the left on one that reads from the right. Wi
 On a screen wider than 720 dp (a tablet, a phone in landscape) Settings and each of its pages are a
 720 dp column in the middle, the bar too: the back arrow sits over the rows' start and the title
 beside it, not at the screen's edge. With a navigation bar at the screen's side, the column and its
-bar are centred in the room the navigation bar leaves. Open-source licences too: a library's
+bar are centred in the room the navigation bar leaves. When a page bar's navigation button and
+actions leave less room than the title's longest word (for example on a narrow split screen at
+200 % font), the title moves onto its own full-width row below them so words never break mid-word;
+search fields stay on the button row beside Back and Clear. Open-source licences too: a library's
 version sits at the end of its name's line in the column, not at the screen's far edge.
 
 ## Server lists
