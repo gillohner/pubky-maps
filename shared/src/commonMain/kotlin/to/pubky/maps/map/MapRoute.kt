@@ -271,6 +271,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import to.pubky.maps.links.TravelMode as LinkTravelMode
@@ -4342,13 +4343,13 @@ private fun rememberMapDirections(
                 onStart = {
                     val startNow = {
                         val fix = locationState.lastLocation
-                        val fixMark = locationState.lastLocationMeasurementMark
+                        val age = locationState.lastLocationMeasurementMark?.elapsedNow()?.coerceAtLeast(Duration.ZERO) ?: Duration.ZERO
                         directions.startGuidance(
                             fix?.position?.let { GeoPoint(it.latitude, it.longitude) },
                             fix?.horizontalAccuracy?.inMeters,
                             fix?.measuredAt,
                             placeName = guidancePlaceName,
-                            fixMark = fixMark,
+                            age = age,
                         )
                     }
                     if (guidanceBackground != null) {

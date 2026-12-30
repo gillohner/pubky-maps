@@ -362,9 +362,13 @@ internal class TunnelGuidanceEstimator {
         elapsed: Duration,
     ) {
         val last = speedSamples.lastOrNull()
-        if (last != null && (along < last.along - 5.0 || elapsed < last.elapsed)) {
-            speedSamples.clear()
-            carriedSpeedMps = null
+        if (last != null) {
+            if (along < last.along - 5.0) {
+                speedSamples.clear()
+                carriedSpeedMps = null
+            } else if (elapsed <= last.elapsed) {
+                return
+            }
         }
         speedSamples += SpeedSample(along, elapsed)
         while (speedSamples.size > 2 && (elapsed - speedSamples.first().elapsed) > FALLBACK_SPEED_WINDOW) {

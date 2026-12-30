@@ -44,6 +44,7 @@ import to.pubky.maps.routing.Routing
 import to.pubky.maps.routing.TollTraceRouting
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -151,8 +152,7 @@ class GuidanceLocationRecoveryTest {
 
             val t0 = Instant.parse("2026-12-30T10:00:00Z")
             val provider = FakeLocationProvider()
-            val m0 = scheduler.timeSource.markNow()
-            directions.startGuidance(route.points[0], accuracyMeters = 5.0, measuredAt = t0, fixMark = m0)
+            directions.startGuidance(route.points[0], accuracyMeters = 5.0, measuredAt = t0, age = Duration.ZERO)
             var latestStatus: LocationTrackingStatus? = null
 
             compose.mainClock.autoAdvance = false
@@ -239,9 +239,9 @@ class GuidanceLocationRecoveryTest {
                 )
             directions.start("osm:node/1", route.points.last(), route.points.first())
             scheduler.advanceUntilIdle()
-            directions.startGuidance(route.points[0], accuracyMeters = 5.0, fixMark = scheduler.timeSource.markNow())
+            directions.startGuidance(route.points[0], accuracyMeters = 5.0, age = Duration.ZERO)
             scheduler.advanceTimeBy(10.seconds)
-            directions.guide(route.points[2], accuracyMeters = 5.0, fixMark = scheduler.timeSource.markNow())
+            directions.guide(route.points[2], accuracyMeters = 5.0, age = Duration.ZERO)
             repeat(5) {
                 scheduler.advanceTimeBy(1.seconds)
                 directions.tickGuidance()
@@ -292,6 +292,148 @@ class GuidanceLocationRecoveryTest {
                 "Expected stopEstimation once bgLocationActive=false and status=$latestStatus",
                 directions.directions.value!!.positionEstimated,
             )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun retryBacksOffAndStopsWhenArrivedOrBgActive() {
+        val (route, traceJson) = tunnelRoute()
+        val routing =
+            object : Routing, TollTraceRouting {
+                override suspend fun route(
+                    points: List<GeoPoint>,
+                    mode: TravelMode,
+                ): RouteAnswer = RouteAnswer.Found(route, "https://v.test")
+
+                override suspend fun traceAttributes(
+                    server: String,
+                    encodedPolyline: String,
+                ): String = traceJson
+            }
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val directions =
+                DirectionsController(
+                    routing = routing,
+                    scope = scope,
+                    work = dispatcher,
+                    timeSource = scheduler.timeSource,
+                    camerasOnRoute = { _, _ -> null },
+                )
+            directions.start("osm:node/1", route.points.last(), route.points.first())
+            scheduler.advanceUntilIdle()
+            directions.startGuidance(route.points[0], accuracyMeters = 5.0)
+
+            val provider = FakeLocationProvider(servicesEnabled = false)
+            var arrived by mutableStateOf(false)
+            var bgActive by mutableStateOf(false)
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                val locationState = rememberLocationState(provider = provider)
+                GuidanceLocationCollectionEffect(
+                    directions = directions,
+                    locationState = locationState,
+                    guiding = true,
+                    isTransit = false,
+                    arrived = arrived,
+                    bgLocationActive = bgActive,
+                )
+            }
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(1, provider.subscriptions)
+
+            // Over 7 s while still Unavailable: retries at 1 s, +2 s (=3 s), +4 s (=7 s) -> 3 retries (total 4).
+            compose.mainClock.advanceTimeBy(7_000)
+            assertEquals(4, provider.subscriptions)
+
+            // Cap at 10 s: next wait is 8 s (total 15 s) -> +1 retry (5), then 10 s (total 25 s) -> +1 retry (6).
+            compose.mainClock.advanceTimeBy(8_000)
+            assertEquals(5, provider.subscriptions)
+            compose.mainClock.advanceTimeBy(10_000)
+            assertEquals(6, provider.subscriptions)
+
+            // While service runs guidance, no retry occurs.
+            compose.runOnUiThread { bgActive = true }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(15_000)
+            assertEquals(6, provider.subscriptions)
+
+            // Once arrived, no retry occurs either.
+            compose.runOnUiThread {
+                bgActive = false
+                arrived = true
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(15_000)
+            assertEquals(6, provider.subscriptions)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun collectionEffectAcceptsFutureAndNormalMarksAndIgnoresSixtySecondOldMark() {
+        val (route, traceJson) = tunnelRoute()
+        val routing =
+            object : Routing, TollTraceRouting {
+                override suspend fun route(
+                    points: List<GeoPoint>,
+                    mode: TravelMode,
+                ): RouteAnswer = RouteAnswer.Found(route, "https://v.test")
+
+                override suspend fun traceAttributes(
+                    server: String,
+                    encodedPolyline: String,
+                ): String = traceJson
+            }
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val directions =
+                DirectionsController(
+                    routing = routing,
+                    scope = scope,
+                    work = dispatcher,
+                    timeSource = scheduler.timeSource,
+                    camerasOnRoute = { _, _ -> null },
+                )
+            directions.start("osm:node/1", route.points.last(), route.points.first())
+            scheduler.advanceUntilIdle()
+            scheduler.advanceTimeBy(120.seconds)
+
+            val t0 = Instant.parse("2026-12-30T10:00:00Z")
+            val provider = FakeLocationProvider()
+            directions.startGuidance(route.points[0], accuracyMeters = 5.0, measuredAt = t0, age = Duration.ZERO)
+
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                val locationState = rememberLocationState(provider = provider)
+                GuidanceLocationCollectionEffect(
+                    directions = directions,
+                    locationState = locationState,
+                    guiding = true,
+                    isTransit = false,
+                    arrived = false,
+                    bgLocationActive = false,
+                )
+            }
+            compose.mainClock.advanceTimeBy(100)
+
+            // Future measurementMark -> clamped to age 0 -> accepted, and subsequent normal marks are all taken.
+            provider.emitFix(route.points[1], t0 + 1.seconds, scheduler.timeSource.markNow() + 60.seconds)
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(route.points[1], directions.directions.value?.realPosition)
+
+            compose.mainClock.advanceTimeBy(1_000)
+            provider.emitFix(route.points[2], t0 + 2.seconds, scheduler.timeSource.markNow())
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(route.points[2], directions.directions.value?.realPosition)
+
+            // 60 s old measurementMark -> age 60 s > 5 s -> ignored.
+            provider.emitFix(route.points[0], t0 + 3.seconds, scheduler.timeSource.markNow() - 60.seconds)
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(route.points[2], directions.directions.value?.realPosition)
         } finally {
             scope.cancel()
         }

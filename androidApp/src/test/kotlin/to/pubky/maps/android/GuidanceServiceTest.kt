@@ -10,6 +10,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -44,6 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowTextToSpeech
 import org.w3c.dom.Element
 import to.pubky.maps.config.AppSettings
@@ -1950,7 +1952,8 @@ class GuidanceServiceTest {
             controller.create().startCommand(0, 0).get()
             try {
                 runCurrent()
-                // Initial real GPS fix inside tunnel at elapsed 20 s.
+                ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(70))
+                // Initial real GPS fix inside tunnel at elapsed 70 s.
                 advanceTimeBy(10_000)
                 shadowLm.simulateLocation(
                     Location(LocationManager.GPS_PROVIDER).apply {
@@ -1958,7 +1961,7 @@ class GuidanceServiceTest {
                         longitude = points[2].lon
                         accuracy = 5f
                         time = 20_000_000L
-                        elapsedRealtimeNanos = 20_000_000_000L
+                        elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos()
                     },
                 )
                 shadowOf(Looper.getMainLooper()).idle()
@@ -1967,6 +1970,7 @@ class GuidanceServiceTest {
 
                 // Enter tunnel dead-reckoning for 5 s.
                 repeat(5) {
+                    ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1))
                     advanceTimeBy(1_000)
                     runCurrent()
                 }
@@ -1976,7 +1980,7 @@ class GuidanceServiceTest {
                         .progress!!
                         .along
 
-                // Cached older GPS fix from before tunnel (elapsed 10 s < 20 s), even with a newer wall clock.
+                // Cached 65 s old GPS fix from before tunnel (elapsed 10 s vs now 75 s), even with a newer wall clock.
                 shadowLm.simulateLocation(
                     Location(LocationManager.GPS_PROVIDER).apply {
                         latitude = points[0].lat
@@ -1997,6 +2001,78 @@ class GuidanceServiceTest {
                         .along,
                     0.01,
                 )
+
+                // Future elapsedRealtimeNanos (> now) clamps to age 0, and subsequent normal fixes are accepted too.
+                controller.destroy()
+                val monitorResults = mutableListOf<Pair<kotlin.time.Duration, Boolean>>()
+                var fakeNowNanos = 75_000_000_000L
+                var networkListener: LocationListener? = null
+                val ageMonitor =
+                    GuidanceLocationMonitor(
+                        context = context,
+                        requestUpdates = { manager, provider, minTimeMs, minDistanceM, listener ->
+                            if (provider == LocationManager.NETWORK_PROVIDER) networkListener = listener
+                            @Suppress("MissingPermission")
+                            manager.requestLocationUpdates(provider, minTimeMs, minDistanceM, listener, Looper.getMainLooper())
+                        },
+                        nowElapsedNanos = { fakeNowNanos },
+                    ) { pt, acc, measuredAt, age ->
+                        val accepted = directions.guide(pt, acc, measuredAt, age)
+                        monitorResults += age to accepted
+                        accepted
+                    }
+                assertTrue(ageMonitor.start())
+                try {
+                    shadowLm.simulateLocation(
+                        Location(LocationManager.GPS_PROVIDER).apply {
+                            latitude = points[3].lat
+                            longitude = points[3].lon
+                            accuracy = 5f
+                            time = 32_000_000L
+                            elapsedRealtimeNanos = 135_000_000_000L
+                        },
+                    )
+                    shadowOf(Looper.getMainLooper()).idle()
+                    runCurrent()
+                    assertEquals(points[3], directions.directions.value?.realPosition)
+                    ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(11))
+                    fakeNowNanos = 86_000_000_000L
+                    shadowLm.simulateLocation(
+                        Location(LocationManager.NETWORK_PROVIDER).apply {
+                            latitude = points[4].lat
+                            longitude = points[4].lon
+                            accuracy = 20f
+                            time = 43_000_000L
+                            elapsedRealtimeNanos = 86_000_000_000L
+                        },
+                    )
+                    shadowOf(Looper.getMainLooper()).idle()
+                    runCurrent()
+                    assertEquals(points[4], directions.directions.value?.realPosition)
+                    // Absent boot time (elapsedRealtimeNanos = 0) gets age 0; exact duplicate (point, time) is ignored.
+                    val acceptedBeforeDup = directions.directions.value?.realPosition
+                    networkListener!!.onLocationChanged(
+                        Location(LocationManager.NETWORK_PROVIDER).apply {
+                            latitude = points[4].lat
+                            longitude = points[4].lon
+                            accuracy = 20f
+                            time = 43_000_000L
+                            elapsedRealtimeNanos = 0L
+                        },
+                    )
+                    runCurrent()
+                    assertEquals(acceptedBeforeDup, directions.directions.value?.realPosition)
+                    assertEquals(
+                        listOf(
+                            kotlin.time.Duration.ZERO to true,
+                            kotlin.time.Duration.ZERO to true,
+                            kotlin.time.Duration.ZERO to false,
+                        ),
+                        monitorResults,
+                    )
+                } finally {
+                    ageMonitor.stop()
+                }
 
                 // Dropped GPS fixes (invalid coordinates or rejected by onFix) must not mark GPS alive and suppress fallback.
                 val forwarded = mutableListOf<GeoPoint>()

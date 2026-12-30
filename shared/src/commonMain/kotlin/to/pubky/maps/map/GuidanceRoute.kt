@@ -86,6 +86,7 @@ import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.sidePanelWidth
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -1206,16 +1207,26 @@ fun GuidanceLocationCollectionEffect(
     bgLocationActive: Boolean,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(locationState, guiding, lifecycle) {
-        if (!guiding) return@LaunchedEffect
+    val retryActive = guiding && !arrived && !bgLocationActive && locationState.permission !is LocationPermission.NotGranted
+    LaunchedEffect(locationState, retryActive, lifecycle) {
+        if (!retryActive) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                delay(1.seconds)
-                // Unavailable stays until retried, also once location services are switched back on.
-                if (locationState.status is LocationTrackingStatus.Unavailable) {
-                    locationState.retry()
+            var wait = 1.seconds
+            snapshotFlow { locationState.status }
+                .collectLatest { status ->
+                    if (status is LocationTrackingStatus.Unavailable) {
+                        while (true) {
+                            delay(wait)
+                            // Unavailable stays until retried, also once location services are switched back on.
+                            if (locationState.status is LocationTrackingStatus.Unavailable) {
+                                wait = minOf(wait * 2, 10.seconds)
+                                locationState.retry()
+                            }
+                        }
+                    } else if (status is LocationTrackingStatus.Tracking) {
+                        wait = 1.seconds
+                    }
                 }
-            }
         }
     }
     val locationAvailable =
@@ -1230,7 +1241,10 @@ fun GuidanceLocationCollectionEffect(
         if (!guiding || bgLocationActive || !locationAvailable) return@LaunchedEffect
         snapshotFlow { locationState.lastLocation?.let { it to locationState.lastLocationMeasurementMark } }
             .mapNotNull { pair -> pair?.let { (loc, mark) -> loc.point?.let { Triple(it, loc, mark) } } }
-            .collect { (pt, loc, mark) -> directions.guide(pt, loc.accuracyMeters, loc.measuredAt, fixMark = mark) }
+            .collect { (pt, loc, mark) ->
+                val age = mark?.elapsedNow()?.coerceAtLeast(Duration.ZERO) ?: Duration.ZERO
+                directions.guide(pt, loc.accuracyMeters, loc.measuredAt, age = age)
+            }
     }
     GuidanceEstimationTickEffect(directions, active = guiding && !isTransit && !arrived && !bgLocationActive && locationAvailable)
 }

@@ -30,7 +30,6 @@ import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.math.abs
 import kotlin.time.Clock
-import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -41,8 +40,7 @@ private const val MAX_LIVE_TRIP_LEGS = 4
 private const val MAX_AVOID_BASELINE_CACHE_ENTRIES = 16
 private const val MAX_TOLL_GEO_CACHE_ENTRIES = 16
 private val TRANSIT_STALE_FIX_AGE = 45.seconds
-private val MAX_REFUSED_FIX_DURATION = 5.seconds
-private val MAX_REFUSED_FIX_AGE = 3.seconds
+private val MAX_FIX_AGE = 5.seconds
 
 /**
  * How many positions in a row off the route ask for a new route: one fix that jumped (a reflection
@@ -632,27 +630,13 @@ class DirectionsController(
     /** Where and when the last new route was asked for while guiding the user, for [mayRerouteFrom]. */
     private var rerouted: Pair<GeoPoint, TimeMark>? = null
 
-    /** Monotonic mark of the last accepted road fix on [timeSource]. */
-    private var lastRoadFixMark: ComparableTimeMark? = null
+    /** Point and own timestamp of the last road fix accepted by [guide], for duplicate filtering. */
+    private var lastAcceptedPosition: GeoPoint? = null
+    private var lastAcceptedMeasuredAt: Instant? = null
 
-    /** Caller-supplied monotonic mark of the last accepted road fix (when comparable across calls). */
-    private var lastExternalFixMark: ComparableTimeMark? = null
-
-    /** Arrival mark on [timeSource] when the current streak of refused road fixes began. */
-    private var firstRejectedArrivalMark: ComparableTimeMark? = null
-
-    /** Caller-supplied monotonic mark of the most recently rejected road fix (detects progressing clocks). */
-    private var lastRejectedExternalMark: ComparableTimeMark? = null
-
-    /** Effective monotonic mark of the most recently rejected road fix on [timeSource]. */
-    private var lastRejectedRoadMark: ComparableTimeMark? = null
-
-    private fun resetRoadFixMarks() {
-        lastRoadFixMark = null
-        lastExternalFixMark = null
-        firstRejectedArrivalMark = null
-        lastRejectedExternalMark = null
-        lastRejectedRoadMark = null
+    private fun resetAcceptedRoadFix() {
+        lastAcceptedPosition = null
+        lastAcceptedMeasuredAt = null
     }
 
     /** Every [start] so far, for [Directions.opening]. */
@@ -1315,7 +1299,7 @@ class DirectionsController(
         accuracyMeters: Double? = null,
         measuredAt: Instant? = null,
         placeName: String? = null,
-        fixMark: TimeMark? = null,
+        age: Duration = Duration.ZERO,
     ) {
         val current = state.value ?: return
         if (current.guiding) return
@@ -1325,7 +1309,7 @@ class DirectionsController(
             val trip = found.selectedTrip ?: return
             offFixes = 0
             rerouted = null
-            resetRoadFixMarks()
+            resetAcceptedRoadFix()
             val now = clock.now()
             val pos = position ?: current.position
             lastTransitFixAt =
@@ -1376,7 +1360,7 @@ class DirectionsController(
         cameraJob = null
         offFixes = 0
         rerouted = null
-        resetRoadFixMarks()
+        resetAcceptedRoadFix()
         transitAutoReplannedFor = null
         clearPendingStopChange()
         tunnelEstimator.reset(keepCarriedSpeed = false)
@@ -1399,20 +1383,26 @@ class DirectionsController(
                 signalQuietFor = Duration.ZERO,
             )
         state.value = started
-        if (position != null) guide(position, accuracyMeters, measuredAt, fixMark)
+        if (position != null && !guide(position, accuracyMeters, measuredAt, age)) {
+            val route = (started.status as? RouteStatus.Found)?.route
+            val prog = route?.takeIf { it.points.size >= 2 }?.let { routeProgress(it, position, accuracyMeters = accuracyMeters) }
+            if (prog != null) {
+                state.value = started.copy(progress = prog, realProgress = prog, position = position, realPosition = position)
+            }
+        }
     }
 
     /**
-     * The user's [position] while the route guides them (within [accuracyMeters], when known; monotonic
-     * measurement [fixMark] from boot/monotonic clock, when known, so the same or older cached fix is
-     * ignored even across wall-clock jumps and provider clock offsets; [measuredAt] is used only for
-     * public transport timetable checks). Returns whether the fix was accepted.
+     * The user's [position] while the route guides them (within [accuracyMeters], when known; [age]
+     * since measurement from boot time, clamped to `>= 0`; [measuredAt] is the fix's own timestamp
+     * used for duplicate suppression and public transport timetable checks). Fixes older than 5 s or
+     * matching the last accepted `(position, measuredAt)` are ignored. Returns whether accepted.
      */
     fun guide(
         position: GeoPoint,
         accuracyMeters: Double? = null,
         measuredAt: Instant? = null,
-        fixMark: TimeMark? = null,
+        age: Duration = Duration.ZERO,
     ): Boolean {
         val current = state.value ?: return false
         if (!current.guiding) return false
@@ -1431,20 +1421,15 @@ class DirectionsController(
             return true
         }
         val route = (current.status as? RouteStatus.Found)?.route ?: return false
+        val clampedAge = age.coerceAtLeast(Duration.ZERO)
+        if (clampedAge > MAX_FIX_AGE) return false
+        if (measuredAt != null && position == lastAcceptedPosition && measuredAt == lastAcceptedMeasuredAt) return false
         val nowMark = timeSource.markNow()
-        val comparableExternal = fixMark as? ComparableTimeMark
-        val fixAge = fixMark?.elapsedNow()?.coerceAtLeast(Duration.ZERO)
-        val effectiveMark = if (fixAge != null) nowMark - fixAge else nowMark
-        if (fixMark != null && isOlderOrDuplicateFix(comparableExternal, effectiveMark, fixAge, nowMark)) {
-            return false
-        }
-        val decision = tunnelEstimator.onRealFix(route, position, accuracyMeters, effectiveMark, nowMark)
+        val fixMark = nowMark - clampedAge
+        val decision = tunnelEstimator.onRealFix(route, position, accuracyMeters, fixMark, nowMark)
         if (decision is TunnelFixDecision.IgnoreInTunnel) return false
-        lastRoadFixMark = effectiveMark
-        if (comparableExternal != null) lastExternalFixMark = comparableExternal
-        firstRejectedArrivalMark = null
-        lastRejectedExternalMark = null
-        lastRejectedRoadMark = null
+        lastAcceptedPosition = position
+        lastAcceptedMeasuredAt = measuredAt
         accuracy = accuracyMeters
         val progress =
             when (decision) {
@@ -1503,62 +1488,6 @@ class DirectionsController(
         state.value = now
         if (!now.rerouting && offDecision.countForReroute && offFixes >= offDecision.requiredFixes && mayRerouteFrom(position)) {
             reroute(now)
-        }
-        return true
-    }
-
-    private fun isOlderOrDuplicateFix(
-        comparableExternal: ComparableTimeMark?,
-        effectiveMark: ComparableTimeMark,
-        fixAge: Duration?,
-        nowMark: ComparableTimeMark,
-    ): Boolean {
-        val lastExternal = lastExternalFixMark
-        val sameSourceOlderOrSame =
-            if (comparableExternal != null && lastExternal != null && comparableExternal::class == lastExternal::class) {
-                runCatching { comparableExternal <= lastExternal }.getOrNull()
-            } else {
-                null
-            }
-        val olderOrSame =
-            sameSourceOlderOrSame ?: (lastRoadFixMark != null && effectiveMark < lastRoadFixMark!!)
-        if (!olderOrSame) return false
-        val firstRejected = firstRejectedArrivalMark ?: nowMark.also { firstRejectedArrivalMark = it }
-        val stalledDuration = nowMark - firstRejected
-        val progressing =
-            when {
-                comparableExternal != null &&
-                    lastRejectedExternalMark != null &&
-                    comparableExternal::class == lastRejectedExternalMark!!::class -> {
-                    runCatching { comparableExternal > lastRejectedExternalMark!! }.getOrDefault(false)
-                }
-
-                lastRejectedRoadMark != null -> {
-                    effectiveMark > lastRejectedRoadMark!!
-                }
-
-                else -> {
-                    false
-                }
-            }
-        val shouldRecover =
-            stalledDuration >= MAX_REFUSED_FIX_DURATION &&
-                fixAge != null &&
-                fixAge <= MAX_REFUSED_FIX_AGE &&
-                progressing
-        if (shouldRecover) return false
-        if (comparableExternal != null) {
-            val prevRejected = lastRejectedExternalMark
-            val newerRejected =
-                prevRejected == null ||
-                    (
-                        comparableExternal::class == prevRejected::class &&
-                            runCatching { comparableExternal > prevRejected }.getOrDefault(false)
-                    )
-            if (newerRejected) lastRejectedExternalMark = comparableExternal
-        }
-        if (lastRejectedRoadMark == null || effectiveMark > lastRejectedRoadMark!!) {
-            lastRejectedRoadMark = effectiveMark
         }
         return true
     }
@@ -2262,7 +2191,7 @@ class DirectionsController(
         voicePrompts.forget()
         clearPendingStopChange()
         tunnelEstimator.reset(keepCarriedSpeed = false)
-        resetRoadFixMarks()
+        resetAcceptedRoadFix()
         transitReplanJob?.cancel()
         transitReplanJob = null
         transitAutoReplannedFor = null
@@ -2785,7 +2714,7 @@ class DirectionsController(
         cancelJobs()
         tollGeoCache.clear()
         tunnelEstimator.reset(keepCarriedSpeed = false)
-        resetRoadFixMarks()
+        resetAcceptedRoadFix()
         asking = null
         state.value = null
         health?.recovered(ServicePart.Routing)

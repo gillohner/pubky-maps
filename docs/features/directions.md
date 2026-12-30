@@ -438,11 +438,13 @@ planning fades out under them; when it ends they slide out again and route plann
   exit until a real fix returns. Outside tunnels, gaps without GPS advance for at most 10 s without
   showing the tunnel chip, then stand still and show "Waiting for a GPS signal" at 15 s. Switching
   location off or revoking location access stops estimation at once and restores the last real
-  position (resuming once location returns, even across wall-clock jumps or provider clock offsets
-  since road fixes are ordered by monotonic boot time). Only real fixes advance stops or `through`
-  points, trigger arrival announcements or vibrations, start reroutes or along-route searches, or
-  replace older cached fixes; if a real fix lands behind an estimate, turns spoken or felt early
-  repeat once when reached again. Inside a tunnel, coarse fixes over 150 m are ignored; when a real
+  position (resuming once location returns; road fixes up to 5 s old by boot time are always
+  accepted regardless of wall-clock jumps or provider offsets, while older cached fixes and exact
+  duplicates of the last accepted position and timestamp are ignored, and an older initial position
+  on **Start** shows on the route without starting estimation until a fresh fix arrives). Only real
+  fixes advance stops or `through` points, trigger arrival announcements or vibrations, or start
+  reroutes or along-route searches; if a real fix lands behind an estimate, turns spoken or felt
+  early repeat once when reached again. Inside a tunnel, coarse fixes over 150 m are ignored; when a
   fix returns it replaces the estimate at once, and automatic reroutes wait for three agreeing
   fixes within 35 m accuracy over the next 20 s before resuming normal rerouting.
   No estimated position is ever written into recorded tracks, reports, or posts, and ending

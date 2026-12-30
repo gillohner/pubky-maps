@@ -29,6 +29,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -1255,14 +1256,17 @@ class DirectionsControllerTest {
             advanceUntilIdle()
             // Start off the route (the route begins on the road): the map's location sends the same fix again.
             val at = Instant.parse("2026-11-28T05:00:00Z")
-            val mark0 = testScheduler.timeSource.markNow()
-            c.startGuidance(off, measuredAt = at, fixMark = mark0)
-            c.guide(off, measuredAt = at, fixMark = mark0)
+            c.startGuidance(off, measuredAt = at, age = Duration.ZERO)
+            c.guide(off, measuredAt = at, age = Duration.ZERO)
+            advanceUntilIdle()
+            assertEquals(1, routing.asked.size)
+            // The same point and own timestamp delivered again with non-zero age is still ignored.
+            c.guide(off, measuredAt = at, age = 1.seconds)
             advanceUntilIdle()
             assertEquals(1, routing.asked.size)
             // A new fix at the same point (the user stands there) is another position.
             advanceTimeBy(1.seconds)
-            c.guide(off, measuredAt = at + 1.seconds, fixMark = testScheduler.timeSource.markNow())
+            c.guide(off, measuredAt = at + 1.seconds, age = Duration.ZERO)
             advanceUntilIdle()
             assertEquals(2, routing.asked.size)
         }

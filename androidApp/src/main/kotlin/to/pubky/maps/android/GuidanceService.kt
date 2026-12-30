@@ -64,11 +64,9 @@ import to.pubky.maps.routing.processGuidancePrompt
 import to.pubky.maps.routing.resolvedPlaceName
 import java.io.File
 import kotlin.time.Clock
-import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Instant
-import kotlin.time.TimeMark
 
 /**
  * Process-scoped coordinator bridging Compose UI, [DirectionsController], notification permission
@@ -575,8 +573,8 @@ class GuidanceService : Service() {
                         }
                     }
                 },
-            ) { pt, accuracy, measuredAt, fixMark ->
-                runtime.directions.guide(pt, accuracy, measuredAt, fixMark)
+            ) { pt, accuracy, measuredAt, age ->
+                runtime.directions.guide(pt, accuracy, measuredAt, age)
             }
         val registered = monitor.start()
         if (registered) {
@@ -806,32 +804,6 @@ internal fun isGuidanceLocationAvailable(context: Context): Boolean {
     return providers.any { provider -> runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false) }
 }
 
-/** Monotonic [ComparableTimeMark] backed by Android's [Location.getElapsedRealtimeNanos] boot clock. */
-internal class BootTimeMark(
-    val elapsedNanos: Long,
-    private val nowNanos: () -> Long = { SystemClock.elapsedRealtimeNanos() },
-) : ComparableTimeMark {
-    override fun elapsedNow(): Duration = (nowNanos() - elapsedNanos).nanoseconds
-
-    override fun plus(duration: Duration): ComparableTimeMark = BootTimeMark(elapsedNanos + duration.inWholeNanoseconds, nowNanos)
-
-    override fun minus(duration: Duration): ComparableTimeMark = BootTimeMark(elapsedNanos - duration.inWholeNanoseconds, nowNanos)
-
-    override fun minus(other: ComparableTimeMark): Duration {
-        require(other is BootTimeMark) { "Cannot subtract ${other::class} from BootTimeMark" }
-        return (elapsedNanos - other.elapsedNanos).nanoseconds
-    }
-
-    override fun compareTo(other: ComparableTimeMark): Int {
-        require(other is BootTimeMark) { "Cannot compare BootTimeMark with ${other::class}" }
-        return elapsedNanos.compareTo(other.elapsedNanos)
-    }
-
-    override fun equals(other: Any?): Boolean = other is BootTimeMark && elapsedNanos == other.elapsedNanos
-
-    override fun hashCode(): Int = elapsedNanos.hashCode()
-}
-
 /** Converts an Android [Location] into a guidance fix, ignoring non-finite or out-of-range coordinates. */
 internal fun locationToGuidanceFix(location: Location): Triple<GeoPoint, Double?, Instant>? {
     val lat = location.latitude
@@ -857,7 +829,7 @@ internal class GuidanceLocationMonitor(
     private val onAvailabilityChanged: (Boolean) -> Unit = {},
     private val nowElapsedNanos: () -> Long = { SystemClock.elapsedRealtimeNanos() },
     private val nowElapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
-    private val onFix: (GeoPoint, Double?, Instant, TimeMark?) -> Boolean,
+    private val onFix: (GeoPoint, Double?, Instant, Duration) -> Boolean,
 ) {
     private val locationManager = context.getSystemService(LocationManager::class.java)
     private var gpsListener: LocationListener? = null
@@ -921,8 +893,13 @@ internal class GuidanceLocationMonitor(
             return
         }
         val fixNanos = location.elapsedRealtimeNanos
-        val fixMark = if (fixNanos > 0L) BootTimeMark(fixNanos, nowElapsedNanos) else null
-        if (!onFix(pt, acc, ts, fixMark)) return
+        val age =
+            if (fixNanos > 0L) {
+                (nowElapsedNanos() - fixNanos).coerceAtLeast(0L).nanoseconds
+            } else {
+                Duration.ZERO
+            }
+        if (!onFix(pt, acc, ts, age)) return
         if (isGps) lastGpsFixElapsedMs = nowMs
     }
 
