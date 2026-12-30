@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -240,6 +241,70 @@ class AlongRoutePinsTest {
     }
 
     @Test
+    fun unpricedStopsComposeBestRankLastSoOnRouteWinsPlacement() {
+        val stops =
+            listOf(
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    "osm:node/1",
+                                    "On-Route Café",
+                                    GeoPoint(45.465, 9.195),
+                                    OsmId(OsmType.Node, 1),
+                                    PlaceSource.Map,
+                                ),
+                            kind = PlaceKind.Cafe,
+                        ),
+                    detourMeters = 10.0,
+                    alongMeters = 300.0,
+                    detourSeconds = 10.0,
+                ),
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place = PlaceRef("osm:node/2", "Slower Café", GeoPoint(45.465, 9.195), OsmId(OsmType.Node, 2), PlaceSource.Map),
+                            kind = PlaceKind.Cafe,
+                        ),
+                    detourMeters = 200.0,
+                    alongMeters = 900.0,
+                    detourSeconds = 240.0,
+                ),
+            )
+        val layers =
+            composeLayerMap(waitForNonEmpty = true) {
+                PubkyMapsTheme(darkTheme = false) {
+                    AlongRoutePins(
+                        pinsState =
+                            rememberUpdatedState(
+                                pinsState(
+                                    AlongRouteState(
+                                        open = true,
+                                        query = "Coffee",
+                                        activeTile = AlongRouteTile.Coffee,
+                                        results = stops,
+                                    ),
+                                ),
+                            ),
+                        dark = false,
+                        satellite = false,
+                        nowEpochSec = 1_797_000_000L,
+                    )
+                }
+            }
+        val layerIds = layers.keys.toList()
+        val worseIdx = layerIds.indexOf("${ALONG_ROUTE_PIN_PREFIX}osm:node/2")
+        val bestIdx = layerIds.indexOf("${ALONG_ROUTE_PIN_PREFIX}osm:node/1")
+        assertTrue(
+            "expected worse unpriced stop before better On-route stop so better stop wins placement ($layerIds)",
+            worseIdx in 0 until bestIdx,
+        )
+        assertEquals(false, layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/1"]!!.getJSONObject("layout").getBoolean("icon-allow-overlap"))
+        assertEquals(false, layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/2"]!!.getJSONObject("layout").getBoolean("icon-allow-overlap"))
+    }
+
+    @Test
     fun nonFuelStopsWithoutDetourTimeUseIconPinsSafely() {
         val stops =
             listOf(
@@ -258,6 +323,23 @@ class AlongRoutePinsTest {
                         ),
                     detourMeters = 120.0,
                     alongMeters = 500.0,
+                    detourSeconds = null,
+                ),
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    "osm:node/43",
+                                    "Side Bakery",
+                                    GeoPoint(45.466, 9.196),
+                                    OsmId(OsmType.Node, 43),
+                                    PlaceSource.Map,
+                                ),
+                            kind = PlaceKind.Bakery,
+                        ),
+                    detourMeters = 140.0,
+                    alongMeters = 700.0,
                     detourSeconds = null,
                 ),
             )
@@ -283,7 +365,9 @@ class AlongRoutePinsTest {
                     )
                 }
             }
-        assertNotNull("expected unpicked fallback layer", layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/42"])
+        assertNull("picked stop must have only its picked layer", layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/42"])
+        assertNotNull("expected unpicked fallback layer", layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/43"])
+        assertNotNull("expected picked fallback ring layer", layers[ALONG_ROUTE_SELECTED_RING_LAYER_ID])
         assertNotNull("expected picked fallback icon layer", layers[ALONG_ROUTE_SELECTED_LAYER_ID])
     }
 

@@ -389,6 +389,9 @@ private fun AlongRoutePickedCard(
         if (fuelEntry != null) {
             val priceLine =
                 buildAnnotatedString {
+                    if (fuelPrices?.isCountryMax == true) {
+                        append("At most: ")
+                    }
                     append("${fuelEntry.grade.label} · ")
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
                         append(fuelEntry.formattedPrice(includeLiterUnit = true))
@@ -620,6 +623,9 @@ private fun AlongRouteResultRow(
                         {
                             val priceText =
                                 buildAnnotatedString {
+                                    if (rowFuelPrices?.isCountryMax == true) {
+                                        append("At most: ")
+                                    }
                                     if (preferredFuelGrade == null || entry.grade != preferredFuelGrade) {
                                         append("${entry.grade.label} ")
                                     }
@@ -636,7 +642,8 @@ private fun AlongRouteResultRow(
                                 priceText,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(start = Space.sm),
                             )
                         }

@@ -867,6 +867,96 @@ class GuidanceViewsTest {
     }
 
     @Test
+    fun alongRouteCountryMaxShowsAtMostPrefixInRowAndPickedCard() {
+        val luMeta =
+            FuelCountryMeta(
+                country = "lu",
+                sourceName = "STATEC",
+                sourceUrl = "https://statistiques.public.lu/",
+                rhythmHours = 24,
+                priceRhythmHours = 720,
+                fetchedAt = 1_796_996_400L,
+                file = "lu.json.gz",
+            )
+        val maxPrices =
+            FuelStationPrices(
+                station =
+                    FuelStation(
+                        "lu1",
+                        "lu",
+                        49.61,
+                        6.13,
+                        brand = "Esso",
+                        prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.745)),
+                    ),
+                meta = luMeta,
+                isCountryMax = true,
+            )
+        val station =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place = PlaceRef("osm:node/4001", "Esso Kirchberg", GeoPoint(49.61, 6.13), null, PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                        fuelPrices = maxPrices,
+                    ),
+                detourMeters = 20.0,
+                alongMeters = 500.0,
+                detourSeconds = 60.0,
+                fuelPrices = maxPrices,
+            )
+        var state by mutableStateOf(
+            AlongRouteState(
+                open = true,
+                query = "Fuel",
+                activeTile = AlongRouteTile.Fuel,
+                activeFuelGrade = null,
+                results = listOf(station),
+            ),
+        )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                val credits =
+                    ServerDefaults.lists
+                        .mapStyles(darkTheme = false)
+                        .first()
+                        .attribution
+                MapScreen(
+                    attribution = credits,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    guidance =
+                        GuidanceFixtures.ui(
+                            alongRouteSearch =
+                                GuidanceSearchUi(
+                                    state = state,
+                                    onClose = {},
+                                    onBackToTiles = {},
+                                    onPickTile = {},
+                                    onSubmitQuery = {},
+                                    onPickPlace = {},
+                                ),
+                        ),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("At most: Diesel €1.745").assertIsDisplayed()
+
+        // When an active grade matches the legal-maximum grade (mixed corridor), omit duplicate grade name.
+        state = state.copy(activeFuelGrade = FuelGrade.Diesel)
+        compose.waitForIdle()
+        compose.onNodeWithText("At most: €1.745").assertIsDisplayed()
+
+        // Picked card shows the "At most: " prefix with unit.
+        state = state.copy(selectedUri = "osm:node/4001")
+        compose.waitForIdle()
+        compose.onNodeWithText("At most: Diesel · €1.745/L").assertIsDisplayed()
+    }
+
+    @Test
     @Config(qualifiers = "w915dp-h412dp-notnight-mdpi")
     fun landscapeResultsBottomSheetDoesNotOverlapTurnBanner() {
         val searchUi =

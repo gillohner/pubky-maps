@@ -177,8 +177,9 @@ fun AlongRoutePins(
     val primaryColor = MaterialTheme.colorScheme.primary
     val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
 
-    // Compose unpriced/detour pins first, then priced pins in descending price order so cheapest
-    // renders on top and takes placement priority over pricier and unpriced stations.
+    // Compose unpriced/detour pins in reverse rank order (worse first, best last), then priced
+    // pins in descending price order so higher-ranked unpriced stops beat lower-ranked ones and
+    // the cheapest fresh station renders on top with highest placement priority.
     val unpickedOrdered =
         remember(placed, selectedUri, fuelPinByUri) {
             val unpicked = placed.filter { it.result.place.uri != selectedUri }
@@ -189,7 +190,7 @@ fun AlongRoutePins(
                         .thenByDescending { fuelPinByUri[it.result.place.uri]!!.entry.price }
                         .thenByDescending { it.result.place.uri },
                 )
-            unpriced + pricedDescending
+            unpriced.asReversed() + pricedDescending
         }
 
     unpickedOrdered.forEach { item ->
