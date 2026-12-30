@@ -6,7 +6,13 @@ import android.media.AudioManager
 import android.os.VibrationAttributes
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +28,7 @@ import org.robolectric.shadows.ShadowUIModeManager
 import org.robolectric.shadows.ShadowVibrator
 import to.pubky.maps.routing.AndroidGuidanceVibrator
 import to.pubky.maps.routing.GuidanceCue
+import to.pubky.maps.ui.rememberObservedHighContrast
 import to.pubky.maps.ui.rememberPhoneHighContrast
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
@@ -101,6 +108,128 @@ class GuidanceVibrationAndContrastTest {
         shadowUiMode.setContrast(0f)
         var high: Boolean? = null
         compose.setContent { high = rememberPhoneHighContrast() }
+        compose.waitForIdle()
+        assertEquals(false, high)
+    }
+
+    @Test
+    fun aLiveContrastChangeUpdatesTheComposedTheme() {
+        val shadowUiMode: ShadowUIModeManager = shadowOf(context.getSystemService(UiModeManager::class.java))
+        shadowUiMode.setContrast(0f)
+        var high: Boolean? = null
+        compose.setContent { high = rememberPhoneHighContrast() }
+        compose.waitForIdle()
+        assertEquals(false, high)
+
+        shadowUiMode.setContrast(1f)
+        compose.waitForIdle()
+        assertEquals(true, high)
+
+        shadowUiMode.setContrast(0f)
+        compose.waitForIdle()
+        assertEquals(false, high)
+    }
+
+    @Test
+    fun unmountingPhoneHighContrastDisposesListenersCleanly() {
+        val shadowUiMode: ShadowUIModeManager = shadowOf(context.getSystemService(UiModeManager::class.java))
+        shadowUiMode.setContrast(0f)
+        var mounted by mutableStateOf(true)
+        var high: Boolean? = null
+        compose.setContent {
+            if (mounted) {
+                high = rememberPhoneHighContrast()
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(false, high)
+
+        mounted = false
+        compose.waitForIdle()
+        shadowUiMode.setContrast(1f)
+        compose.waitForIdle()
+        assertEquals(false, high)
+    }
+
+    @Test
+    fun contrastObserverUpdatesComposedValueAndUnregistersOnDispose() {
+        var enabled = false
+        var notify: (() -> Unit)? = null
+        var unregistered = false
+        var mounted by mutableStateOf(true)
+        var high: Boolean? = null
+        compose.setContent {
+            if (mounted) {
+                high =
+                    rememberObservedHighContrast(
+                        key = "test",
+                        readHighContrast = { enabled },
+                        observeHighContrast = { onChange ->
+                            notify = onChange
+                            { unregistered = true }
+                        },
+                    )
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(false, high)
+
+        enabled = true
+        notify?.invoke()
+        compose.waitForIdle()
+        assertEquals(true, high)
+
+        enabled = false
+        notify?.invoke()
+        compose.waitForIdle()
+        assertEquals(false, high)
+
+        assertFalse(unregistered)
+        mounted = false
+        compose.waitForIdle()
+        assertTrue(unregistered)
+    }
+}
+
+/**
+ * When the phone's contrast setting changes while the app is paused without firing a listener,
+ * returning to the screen reads it again on `ON_RESUME`.
+ */
+@RunWith(RobolectricTestRunner::class)
+class HighContrastOnReturnTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun contrastChangedWhilePausedWithoutListenerIsSeenWhenTheScreenComesBack() {
+        var enabled = false
+        var high: Boolean? = null
+        compose.setContent {
+            high =
+                rememberObservedHighContrast(
+                    key = "test",
+                    readHighContrast = { enabled },
+                    observeHighContrast = { {} },
+                )
+        }
+        compose.waitForIdle()
+        assertEquals(false, high)
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        enabled = true
+        compose.waitForIdle()
+        assertEquals(false, high)
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        assertEquals(true, high)
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        enabled = false
+        compose.waitForIdle()
+        assertEquals(true, high)
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.waitForIdle()
         assertEquals(false, high)
     }

@@ -659,8 +659,8 @@ private fun RouteEnd(
                     Modifier.clearAndSetSemantics { contentDescription = spoken }
                 },
             )
-            // Narrow, so "Your location" and a name of two words share a phone's one line.
-            .padding(horizontal = Space.xs),
+            // Narrow horizontally so "Your location" and a short name share one line; vertical padding keeps wrapped text off the edge.
+            .padding(horizontal = Space.xs, vertical = Space.xs),
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -939,8 +939,8 @@ private fun RouteSummary(
     val openUrl = rememberSafeLinkOpener()
     val routeOptions = LocalRouteOptions.current
     val isCar = directions.mode == TravelMode.Car
-    // RouteOptionsRow in the top panel already displays active avoids when present.
-    val hasAvoidsButton = isCar && routeOptions?.vehicle?.hasAvoids == true
+    // RouteOptionsRow in the top panel already displays active avoids only when they match this route's.
+    val hasAvoidsButton = isCar && routeOptions?.vehicle?.let { it.hasAvoids && it.sameAvoidsAs(directions.vehicle) } == true
     val tollLine = if (isCar) routeTollLine(directions, route) else null
     val emissionZones = if (isCar) directions.emissionZones else emptyList()
     val avoidCostLine = if (isCar) routeAvoidCostLine(directions, route) else null

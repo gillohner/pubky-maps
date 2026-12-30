@@ -296,6 +296,17 @@ internal fun AlongRouteResultsSheet(
                                 }
                             }
                             if (state.offersOvernightFilter) {
+                                val evening = state.eveningWindow
+                                if (evening != null) {
+                                    item(key = "along-overnight:evening") {
+                                        FilterChip(
+                                            selected = state.nearEvening,
+                                            onClick = ui.onToggleNearEvening,
+                                            label = { Text(evening.label) },
+                                            leadingIcon = if (state.nearEvening) ({ LabelIcon(AppIcons.Check) }) else null,
+                                        )
+                                    }
+                                }
                                 overnightFilterChips(
                                     filters = state.overnightFilters,
                                     includeNoCampsites = state.offersNoCampsitesFilter,
@@ -312,16 +323,31 @@ internal fun AlongRouteResultsSheet(
                                     "Can't reach search right now"
                                 }
 
+                                state.nearEvening && state.overnightFilters.active -> {
+                                    "Nothing near ${state.eveningWindow?.clock.orEmpty()} matches ${state.overnightFilters.summaryLabel()}"
+                                }
+
                                 state.overnightFilters.active -> {
                                     "Nothing along your route matches ${state.overnightFilters.summaryLabel()}"
                                 }
 
                                 state.hiddenTooShortCount > 0 -> {
-                                    if (state.hiddenTooShortCount == 1) {
+                                    if (state.nearEvening) {
+                                        val clock = state.eveningWindow?.clock.orEmpty()
+                                        if (state.hiddenTooShortCount == 1) {
+                                            "1 place near $clock is shorter than your vehicle"
+                                        } else {
+                                            "${state.hiddenTooShortCount} places near $clock are shorter than your vehicle"
+                                        }
+                                    } else if (state.hiddenTooShortCount == 1) {
                                         "1 place along your route is shorter than your vehicle"
                                     } else {
                                         "${state.hiddenTooShortCount} places along your route are shorter than your vehicle"
                                     }
+                                }
+
+                                state.nearEvening -> {
+                                    "Nothing found near where you are at ${state.eveningWindow?.clock.orEmpty()}"
                                 }
 
                                 else -> {

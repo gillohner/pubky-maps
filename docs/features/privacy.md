@@ -28,6 +28,8 @@ operator: `/priv` is alpha in Pubky.
 These are kept in the no-backup folder, so they are never in an Android backup:
 
 - the map's last view (`map-view.json`);
+- whether the one-time guidance notification permission prompt has already been shown
+  (`guidance-notifications-asked`);
 - recent searches (`recent-searches.json`; Settings → Privacy → Clear search history);
 - the Pubky session, OpenStreetMap OAuth token, and a running sign-in, encrypted with an Android Keystore key;
 - what you chose to keep on the phone only (`phone-data.db`, kept at sign-out);

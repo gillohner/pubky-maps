@@ -149,7 +149,7 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   - When **Settings → My vehicle** sets dimensions, weight or avoid switches (stored on this phone
     only and sent to Valhalla in `costing_options.auto`), full-width muted lines below the header
     name what was checked (`Checked for 3.2 m` in metric or `Checked for 10.5 ft` in feet units;
-    avoid switches are omitted when **Route options** in the top panel or an avoid cost line already
+    avoid switches are omitted when **Route options** in the top panel names the same avoids or an avoid cost line already
     names them), and whenever
     sizes or weight are set a short warning reads `Not every limit is in OSM — watch road signs.`. Editing
     My vehicle or an avoid switch re-routes an open car route at once, and if Valhalla refuses or fails
@@ -348,6 +348,9 @@ planning fades out under them; when it ends they slide out again and route plann
   stop**.
 - On a wide screen the banner and the bar are as wide as the side panel, at the start, with the
   credits beside the bar and the buttons at the screen's end.
+- While guidance runs, one low-importance ongoing notification shows the next turn and distance,
+  the arrival time, and an **End** action (using `VISIBILITY_PRIVATE` on the lock screen with only
+  `"Turn-by-turn guidance"` shown publicly); tapping it opens the map back onto guidance.
 - While all goes well the screen has four tap targets: the voice, **Search**, **End** and the
   credits (or three where the phone cannot speak or when eight stops already lie ahead).
 - A missing part of the app is named in the map's notice chip under the banner, but not routing:
@@ -371,7 +374,13 @@ planning fades out under them; when it ends they slide out again and route plann
   off" (a tap on **Allow** opens the app's settings), "… location is off" (**Turn on** opens the phone's
   location setting), and "Waiting for a GPS signal" after 15 seconds without a position, as in a tunnel.
   A trip by public transport and a route you have arrived on say none of it.
-- The screen stays on.
+- The screen stays on while the map is open, and when you turn the screen off or switch to another
+  app, an Android location foreground service (`GuidanceService`) keeps GPS fixes, progress,
+  reroutes, and voice instructions running. It starts only after you tap **Start** while the app
+  is open, so the app never requests background location access.
+- On the first **Start**, the app asks once for notification permission; if you decline, voice and
+  background guidance still run without the ongoing notification, and later **Start** taps do not
+  ask again.
 - While it guides, tapping a place on the map or long-pressing to drop a pin opens a compact card
   over the bar with **Add stop** (keeping guidance running); tapping the empty map dismisses it.
   Panning works.
@@ -388,6 +397,21 @@ planning fades out under them; when it ends they slide out again and route plann
   shown results are all overnight sites), kept visible when empty and
   re-fetching missing detour minutes at most once per stop per search when newly matched stops enter the top 8) without opening the keyboard first, plus a borderless
   search bar with voice input where supported.
+- On a long drive, overnight results also offer **Near 20:00** first among their chips: it searches
+  the 30 km of route around where you are at 20:00 (15 km before and after it) instead of the road
+  ahead, keeping the query and filters, and tapping it again goes back. Where you are at 20:00 comes
+  from the time left that guidance shows, spread over the route by its steps' own times (a motorway
+  stretch goes by faster than a town) and checked along the drive in the local time zone of each place
+  reached, so crossing borders into another zone finds the first 20:00 on the way. The chip shows only
+  when the route is still going at the next 20:00 and that point is more than 15 km ahead; rows keep
+  their distance from you (`+4 min · 316 km`), the map frames them without your position (returning to
+  follow you if turning it off finds nothing on the road ahead), and their extra minutes are measured
+  from the start of that stretch per leg. Tapping **Add stop** on a place found near 20:00 places it
+  after any stops earlier on the route rather than ahead of them. A re-plan keeps **Near 20:00**; a new
+  tile or search starts on the road ahead again. Nothing found there reads
+  `"Nothing found near where you are at 20:00"`, `"Nothing near 20:00 matches Free"` with filters, or
+  `"1 place near 20:00 is shorter than your vehicle"` / `"N places near 20:00 are shorter than your vehicle"`
+  when your vehicle's length hides all matches.
 - Picking a tile or submitting a search switches the results to a low bottom sheet in the guidance
   bar's place (about three rows tall, with **Back** to return to the tiles, or back to the list
   when a stop is picked, and **Close** to exit) while keeping the top turn banner visible. Up to 8 matching stops ahead draw as pins along the
@@ -456,11 +480,14 @@ accuracy when that is worse.
 ### Arriving and ending
 
 - Within 25 m of the end, the banner says you have arrived and names the place. The bar says the
-  minute you first came there ("Arrived at 14:31") instead of the time and the way left. A later
-  position past 25 m shows the next step and the time left again; back within 25 m, the bar names
-  the same first minute until the guidance ends.
-- **Back** or **End** ends the guidance: route planning is back and the map turns north. A new route
-  still asked for comes to the route sheet.
+  minute you first came there ("Arrived at 14:31") instead of the time and the way left, and once
+  the arrival sentence finishes speaking the background service stops and clears its notification.
+  A later position past 25 m shows the next step and the time left again (and restarts the
+  background service); back within 25 m, the bar names the same first minute until the guidance
+  ends.
+- **Back**, **End** (on the bar or on the ongoing notification), or swiping the app out of
+  Recents ends the guidance (stopping the foreground service and clearing the notification): route
+  planning is back and the map turns north. A new route still asked for comes to the route sheet.
 
 ### Voice
 
@@ -516,8 +543,10 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `routing/Valhalla.kt`, `routing/RouteAlternatives.kt`, `routing/Routing.kt`: the Valhalla client,
   alternative route filtering/callouts, and server list.
 - `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `routing/GuidanceSearchViews.kt`,
-  `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`, `map/GuidancePosition.kt`,
-  `map/GuidanceOverlay.kt`, `map/AlongRoutePins.kt`: guidance and along-route stop pins.
+  `routing/GuidanceNotification.kt`, `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`,
+  `map/GuidancePosition.kt`, `map/GuidanceOverlay.kt`, `map/AlongRoutePins.kt`,
+  `androidApp/src/main/kotlin/to/pubky/maps/android/GuidanceService.kt`: guidance, background
+  foreground service, notification state, and along-route stop pins.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
 - `routing/GuidanceCues.kt`, `androidMain/.../routing/GuidanceCues.android.kt`: vibration.
 - `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route (and its stops as `<wpt>`) as a GPX file;

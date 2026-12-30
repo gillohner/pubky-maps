@@ -52,6 +52,7 @@ import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.placeTimeZone
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.GuidanceBackground
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.GuidedPlaceCardUi
@@ -62,11 +63,12 @@ import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitStepKind
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.VoiceQueryInput
+import to.pubky.maps.routing.hasArrived
 import to.pubky.maps.routing.metersBetween
 import to.pubky.maps.routing.rememberGuidanceVibrator
 import to.pubky.maps.routing.rememberSpeaker
-import to.pubky.maps.routing.resolveTransitZone
 import to.pubky.maps.routing.speakGuidance
+import to.pubky.maps.routing.transitGuidanceArrivalText
 import to.pubky.maps.routing.vibrateGuidance
 import to.pubky.maps.search.AlongRouteController
 import to.pubky.maps.search.AlongRouteSearch
@@ -126,8 +128,10 @@ internal fun rememberGuidance(
     onClearGuidedTappedPlace: () -> Unit = {},
     snackbarHostState: SnackbarHostState? = null,
     zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
+    guidanceBackground: GuidanceBackground? = null,
 ): GuidanceUi? {
     val guiding = open?.guiding == true
+    val arrived = open?.hasArrived == true
     val isTransit = open?.mode == TravelMode.Transit
     val tripPageOpen = (open?.status as? RouteStatus.TransitFound)?.tripPageOpen == true
     val pollLiveTransit = isTransit && (guiding || tripPageOpen) && !offlineMode
@@ -139,16 +143,25 @@ internal fun rememberGuidance(
     val scope = rememberCoroutineScope()
     val alongController =
         remember(alongRouteSearch, directions, scope) {
-            alongRouteSearch?.let { AlongRouteController(it, directions::detourSeconds, scope) }
+            alongRouteSearch?.let { AlongRouteController(it, directions::detourSeconds, scope, directions::detourSecondsFrom) }
         }
     val alongState = alongController?.state?.collectAsStateWithLifecycle()?.value
     AlongRouteVehicleSyncEffect(alongController, directions)
-    // The speech engine only while guiding: it starts with Start and stops with End.
-    val speaker = if (guiding) rememberSpeaker() else null
+    val bgLocationActive = guidanceBackground?.locationActive?.collectAsStateWithLifecycle()?.value ?: false
+    val bgSpeechOwned = guidanceBackground?.speechOwned?.collectAsStateWithLifecycle()?.value ?: false
+    val bgSpeakerAvailable = guidanceBackground?.speakerAvailable?.collectAsStateWithLifecycle()?.value
+    val useInUiSpeaker = guiding && !arrived && !bgSpeechOwned
+    // The speech engine only while guiding without a background speaker: it starts with Start and stops with End.
+    val speaker = if (useInUiSpeaker) rememberSpeaker() else null
+    val liveSpeakerAvailable = if (bgSpeechOwned) (bgSpeakerAvailable == true) else (speaker != null)
+    var arrivedSpeakerAvailable by remember(guiding) { mutableStateOf(false) }
+    if (!arrived) arrivedSpeakerAvailable = liveSpeakerAvailable
+    val voiceAvailable = if (arrived) (liveSpeakerAvailable || arrivedSpeakerAvailable) else liveSpeakerAvailable
     val currentSpeaker by rememberUpdatedState(speaker)
     val currentVoice by rememberUpdatedState(voice)
     val currentUnit by rememberUpdatedState(currentDistanceUnit)
-    LaunchedEffect(directions) {
+    LaunchedEffect(directions, useInUiSpeaker) {
+        if (!useInUiSpeaker) return@LaunchedEffect
         speakGuidance(directions.directions, directions.voicePrompts, { currentSpeaker }, { currentVoice }, { currentUnit })
     }
     LaunchedEffect(speaker, voice) { if (!voice) speaker?.stop() }
@@ -176,7 +189,6 @@ internal fun rememberGuidance(
     val layoutDirection = LocalLayoutDirection.current
     val viewportSize by remember(mapState) { derivedStateOf { mapState.viewport?.size } }
     var guided by remember { mutableStateOf(false) }
-    val arrived = open?.progress?.arrived == true
     val currentOpen by rememberUpdatedState(open)
     AlongRouteCameraEffects(
         alongState = alongState,
@@ -240,8 +252,8 @@ internal fun rememberGuidance(
         KeepScreenOn()
         SystemBack { directions.endGuidance() }
     }
-    LaunchedEffect(directions, guiding) {
-        if (!guiding) return@LaunchedEffect
+    LaunchedEffect(directions, guiding, bgLocationActive) {
+        if (!guiding || bgLocationActive) return@LaunchedEffect
         snapshotFlow { locationState.lastLocation }
             .mapNotNull { loc -> loc?.point?.let { it to loc } }
             .collect { (pt, loc) -> directions.guide(pt, loc.accuracyMeters, loc.measuredAt) }
@@ -298,22 +310,7 @@ internal fun rememberGuidance(
     val transitFound = open.status as? RouteStatus.TransitFound
     val arrival =
         if (transitFound != null) {
-            val trip = transitFound.selectedTrip
-            val zone =
-                resolveTransitZone(
-                    trip
-                        ?.legs
-                        ?.lastOrNull()
-                        ?.to
-                        ?.timeZoneId ?: trip?.timeZoneId,
-                )
-            val at =
-                if (open.transitProgress?.kind == TransitStepKind.Arrived) {
-                    open.arrivedAt ?: open.transitProgress.expectedArrival
-                } else {
-                    open.transitProgress?.expectedArrival ?: trip?.endTime
-                }
-            at?.let { arrivalText(it, zone) }
+            transitGuidanceArrivalText(open)
         } else {
             rememberGuidanceArrival(open, now, zonesVersion)
         }
@@ -367,11 +364,11 @@ internal fun rememberGuidance(
             if (open.mode == TravelMode.Transit) {
                 directions.replanTransit()
             } else {
-                locationState.lastLocation?.let { loc -> loc.point?.let(directions::routeAgainFrom) }
+                guidanceRouteAgainPosition(open, locationState.lastLocation?.point)?.let(directions::routeAgainFrom)
             }
         },
         onEnd = directions::endGuidance,
-        voice = voice.takeIf { speaker != null },
+        voice = voice.takeIf { voiceAvailable },
         onVoiceChange = onVoiceChange,
         now = now,
         onSearchAlongRoute =
@@ -404,6 +401,12 @@ internal fun rememberGuidance(
             },
     )
 }
+
+/** Chooses the current position for **Find a new route**, preferring the background service's latest fix. */
+internal fun guidanceRouteAgainPosition(
+    open: Directions,
+    uiLastLocation: GeoPoint?,
+): GeoPoint? = open.position ?: uiLastLocation
 
 /**
  * The time guidance names in its bar: at the route's end, when the user first came there
@@ -513,7 +516,7 @@ private val LocationMeasurement.point: GeoPoint? get() = position.toGeoPointOrNu
 private val LocationMeasurement.accuracyMeters: Double? get() = guidanceAccuracyMeters(horizontalAccuracy?.inMeters)
 
 /** Returns [meters] when finite and non-negative, or null for corrupt sensor accuracy readings. */
-internal fun guidanceAccuracyMeters(meters: Double?): Double? = meters?.takeIf { it.isFinite() && it >= 0.0 }
+fun guidanceAccuracyMeters(meters: Double?): Double? = meters?.takeIf { it.isFinite() && it >= 0.0 }
 
 /**
  * Polls live transit updates only while [active] and [started] (lifecycle at least `STARTED`),
@@ -778,7 +781,11 @@ fun AlongRouteCameraEffects(
             fittedAlongKey = null
             return@LaunchedEffect
         }
-        if (state.loading || state.results.isEmpty()) return@LaunchedEffect
+        if (state.loading) return@LaunchedEffect
+        if (state.results.isEmpty()) {
+            fittedAlongKey = null
+            return@LaunchedEffect
+        }
         val fitKey =
             listOf(
                 state.searchId,
@@ -791,8 +798,12 @@ fun AlongRouteCameraEffects(
         val forceRecenter = recenterTick != handledRecenterTick
         if (fittedAlongKey == fitKey && !forceRecenter) return@LaunchedEffect
         val resultPoints = state.results.mapNotNull { it.result.place.point }
-        if (resultPoints.isEmpty()) return@LaunchedEffect
-        val routePos = latestRoutePosition()
+        if (resultPoints.isEmpty()) {
+            fittedAlongKey = null
+            return@LaunchedEffect
+        }
+        // Near 20:00 the results are hours ahead: the map frames them alone, not the driver with them.
+        val routePos = if (state.nearEvening) null else latestRoutePosition()
         val boxPoints = if (routePos != null) resultPoints + routePos else resultPoints
         val bounds = fitBoundingBox(boxPoints, marginDegrees = 0.002, minSpanDegrees = 0.01) ?: return@LaunchedEffect
         val fitPadding = alongRouteFitPadding(viewportSize, layoutDirection)
@@ -866,12 +877,20 @@ fun rememberAlongRouteSearchUi(
             }
         }
     val onPickPlace =
-        remember(alongController, directions) {
+        remember(alongController, directions, alongState.nearEvening, alongState.searchedRoute) {
             { picked: to.pubky.maps.search.AlongRoutePlace ->
                 val p = picked.result.place
                 val pt = p.point
                 if (pt != null) {
-                    directions.addNextStop(RouteStop(p.uri, pt, alongRoutePlaceTitle(picked.result), p.osm))
+                    val liveState = alongController.state.value
+                    val nearEvening = alongState.nearEvening || liveState.nearEvening
+                    val searchedRoute = alongState.searchedRoute ?: liveState.searchedRoute
+                    directions.addNextStop(
+                        RouteStop(p.uri, pt, alongRoutePlaceTitle(picked.result), p.osm),
+                        insertAfterEarlierStops = nearEvening,
+                        routeAlongMeters = picked.routeAlongMeters,
+                        searchedRoute = searchedRoute,
+                    )
                 }
                 alongController.close()
             }
@@ -890,6 +909,10 @@ fun rememberAlongRouteSearchUi(
     val onToggleCheapestFuel = remember(alongController) { alongController::toggleCheapestFuel }
     val onFuelGradeChange = remember(alongController) { { grade: to.pubky.maps.fuel.FuelGrade -> alongController.setFuelGrade(grade) } }
     val onToggleOvernightFilter = remember(alongController) { alongController::toggleOvernightFilter }
+    val onToggleNearEvening =
+        remember(alongController, directions) {
+            { directions.directions.value?.let { alongController.toggleNearEvening(it) } ?: Unit }
+        }
     return GuidanceSearchUi(
         state = alongState,
         onClose = onClose,
@@ -902,6 +925,7 @@ fun rememberAlongRouteSearchUi(
         onToggleCheapestFuel = onToggleCheapestFuel,
         onFuelGradeChange = onFuelGradeChange,
         onToggleOvernightFilter = onToggleOvernightFilter,
+        onToggleNearEvening = onToggleNearEvening,
         now = PlaceClock(now, TimeZone.currentSystemDefault(), tzVersion),
     )
 }
@@ -941,22 +965,24 @@ fun rememberGuidanceFollowingState(
             busy = alongState?.open == true || hasTappedPlace,
         )
     val searchShowingResults = alongState?.open == true && alongState.showingResults
-    val currentSearchShowingResults by rememberUpdatedState(searchShowingResults)
-    var wasShowingAlongResults by remember { mutableStateOf(false) }
+    val searchHasPins = searchShowingResults && alongState.results.any { it.result.place.point != null }
+    val searchHoldsCamera = searchShowingResults && (alongState.loading || searchHasPins)
+    val currentSearchHasPins by rememberUpdatedState(searchHasPins)
+    var wasHoldingCamera by remember { mutableStateOf(false) }
     var recenterAlongTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(searchShowingResults, guiding) {
-        if (wasShowingAlongResults && !searchShowingResults && guiding) {
+    LaunchedEffect(searchHoldsCamera, guiding) {
+        if (wasHoldingCamera && !searchHoldsCamera && guiding) {
             follow.recentre()
         }
-        wasShowingAlongResults = searchShowingResults
+        wasHoldingCamera = searchHoldsCamera
     }
     return GuidanceFollowingState(
         following = follow.following,
-        followsNow = guiding && follow.following && !follow.held && !searchShowingResults,
+        followsNow = guiding && follow.following && !follow.held && !searchHoldsCamera,
         recenterAlongTick = recenterAlongTick,
         onRecenter = {
             follow.recentre()
-            if (currentSearchShowingResults) recenterAlongTick += 1
+            if (currentSearchHasPins) recenterAlongTick += 1
         },
         onResultsCameraMove = { if (!follow.following) follow.recentre() },
     )

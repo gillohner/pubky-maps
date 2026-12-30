@@ -225,4 +225,19 @@ class VehicleProfileTest {
         // Routing-only profile strips emission class and stickers so Valhalla never receives them.
         assertEquals(VehicleProfile.Default, euro4Diesel.withoutAvoidsForRouting())
     }
+
+    @Test
+    fun sameAvoidsAsComparesOnlyAvoidFlags() {
+        val tollsOnly = VehicleProfile(avoidTolls = true)
+        val tollsAndSize = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, fuelOrPlug = "fuel:diesel", avoidTolls = true)
+        val motorwaysOnly = VehicleProfile(avoidMotorways = true)
+        val tollsAndFerries = VehicleProfile(avoidTolls = true, avoidFerries = true)
+
+        assertTrue(tollsOnly.sameAvoidsAs(tollsAndSize))
+        assertTrue(VehicleProfile.Default.sameAvoidsAs(VehicleProfile(heightMeters = 3.2)))
+        assertFalse(tollsOnly.sameAvoidsAs(motorwaysOnly))
+        assertFalse(tollsOnly.sameAvoidsAs(tollsAndFerries))
+        assertFalse(tollsOnly.sameAvoidsAs(VehicleProfile.Default))
+        assertFalse(tollsOnly.sameAvoidsAs(null))
+    }
 }

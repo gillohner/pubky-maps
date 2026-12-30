@@ -190,6 +190,7 @@ import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.EmissionZone
 import to.pubky.maps.routing.EmissionZoneStore
+import to.pubky.maps.routing.GuidanceBackground
 import to.pubky.maps.routing.KeptRoute
 import to.pubky.maps.routing.KeptRouteState
 import to.pubky.maps.routing.LastRouteStore
@@ -536,6 +537,8 @@ fun MapRoute(
     voiceQueryInput: VoiceQueryInput? = null,
     /** Keeps the last planned route and its stops across app restarts. */
     lastRoute: LastRouteStore? = null,
+    /** Background guidance service hook (foreground location + ongoing notification + voice). */
+    guidanceBackground: GuidanceBackground? = null,
 ) {
     val dark = isAppDark
     val phone =
@@ -1044,6 +1047,7 @@ fun MapRoute(
             onPickRouteBookmark = onPickRouteBookmark,
             voiceQueryInput = voiceQueryInput,
             lastRoute = lastRoute,
+            guidanceBackground = guidanceBackground,
         )
     val map =
         MapRouteMapState(
@@ -1326,6 +1330,20 @@ private fun MapRouteSessionAndOverlays(
         }
     }
     val startController = search?.start
+    val guidancePageTitle =
+        places
+            ?.pages
+            ?.state
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            ?.takeIf { it.place.uri == directionsState?.placeUri }
+            ?.title
+    val guidancePlaceName =
+        if (directionsState?.reversed == true) {
+            directionsState.from?.name ?: "your location"
+        } else {
+            guidancePageTitle ?: shown?.place?.title ?: routeHostPlace?.title ?: "the place"
+        }
     // The Map data panel: the credits chip opens it, and so does the route sheet's More.
     val mapDataShown = ui.mapDataShown
     val mapDirections =
@@ -1345,6 +1363,8 @@ private fun MapRouteSessionAndOverlays(
             onShareFile = links.onShareFile,
             openIn = context.openIn,
             routeHostPlace = routeHostPlace,
+            guidancePlaceName = guidancePlaceName,
+            guidanceBackground = context.guidanceBackground,
             offlineMode = regions.offlineMode,
             onTurnOffOfflineMode = { regions.onOfflineModeChange(false) },
             snackbarHostState = snackbarHostState,
@@ -3866,6 +3886,8 @@ private fun rememberMapDirections(
     onShareFile: ((SharedFile) -> Unit)?,
     openIn: OpenInApps?,
     routeHostPlace: PlaceRef?,
+    guidancePlaceName: String,
+    guidanceBackground: GuidanceBackground?,
     offlineMode: Boolean,
     onTurnOffOfflineMode: () -> Unit,
     snackbarHostState: SnackbarHostState,
@@ -4185,12 +4207,20 @@ private fun rememberMapDirections(
                 onLaterTransit = directions::loadLaterTransit,
                 transitNow = clockInstant,
                 onStart = {
-                    val fix = locationState.lastLocation
-                    directions.startGuidance(
-                        fix?.position?.let { GeoPoint(it.latitude, it.longitude) },
-                        fix?.horizontalAccuracy?.inMeters,
-                        fix?.measuredAt,
-                    )
+                    val startNow = {
+                        val fix = locationState.lastLocation
+                        directions.startGuidance(
+                            fix?.position?.let { GeoPoint(it.latitude, it.longitude) },
+                            fix?.horizontalAccuracy?.inMeters,
+                            fix?.measuredAt,
+                            placeName = guidancePlaceName,
+                        )
+                    }
+                    if (guidanceBackground != null) {
+                        guidanceBackground.prepareStart(startNow)
+                    } else {
+                        startNow()
+                    }
                 },
             )
         } else {

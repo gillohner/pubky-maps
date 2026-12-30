@@ -35,6 +35,7 @@ import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteSearch
 import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.EveningWindow
 import to.pubky.maps.search.OvernightFilter
 import to.pubky.maps.search.OvernightFilters
 import to.pubky.maps.search.PhotonPlace
@@ -519,5 +520,73 @@ class OvernightUiTest {
         compose.onNodeWithText("Dump").assertIsDisplayed().performClick()
         compose.onNodeWithText("No campsites").assertIsDisplayed().performClick()
         assertEquals(listOf(OvernightFilter.Dump, OvernightFilter.NoCampsites), toggled)
+    }
+
+    @Test
+    fun nearEveningEmptyBecauseTooShortExplainsVehicleLength() {
+        val instant = LocalDateTime(2026, 12, 27, 17, 0).toInstant(TimeZone.UTC)
+        val alongState =
+            AlongRouteState(
+                open = true,
+                query = "Overnight",
+                activeTile = AlongRouteTile.Overnight,
+                offersOvernightFilter = true,
+                offersNoCampsitesFilter = true,
+                eveningWindow =
+                    EveningWindow(
+                        hour = 20,
+                        targetAlong = 200_000.0,
+                        startAlong = 185_000.0,
+                        endAlong = 215_000.0,
+                        aheadMeters = 200_000.0,
+                    ),
+                nearEvening = true,
+                hiddenTooShortCount = 2,
+            )
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, scope)
+            val emptySearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Unreachable
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> = SourceAnswer.Unreachable
+                }
+            val alongController = AlongRouteController(AlongRouteSearch(emptySearch), { emptyList() }, scope)
+            val searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongState,
+                    directions = directions,
+                    voiceInput = null,
+                    now = instant,
+                )
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    guidance = GuidanceFixtures.ui(alongRouteSearch = searchUi),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("2 places near 20:00 are shorter than your vehicle").assertIsDisplayed()
     }
 }

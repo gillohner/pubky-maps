@@ -67,7 +67,6 @@ import to.pubky.maps.routing.ROUTE_STEPS_LOADING
 import to.pubky.maps.routing.RouteEmissionZoneDetail
 import to.pubky.maps.routing.RouteEmissionZoneWarning
 import to.pubky.maps.routing.RouteOptions
-import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.TravelMode
@@ -819,6 +818,82 @@ class RoutePlanningTest {
         compose.onNodeWithText("Checked for 3.2 m").assertIsDisplayed()
         compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertDoesNotExist()
         assertEquals(1, compose.onAllNodesWithText("Avoids tolls").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun routeSummaryKeepsRouteAvoidsWhenRouteOptionsShowsDifferentAvoids() {
+        var optionsVehicle by mutableStateOf(
+            VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, avoidMotorways = true),
+        )
+        var routeVehicle by mutableStateOf(
+            VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 3.2, avoidTolls = true),
+        )
+        compose.setContent {
+            PubkyMapsTheme {
+                CompositionLocalProvider(
+                    LocalRouteOptions provides
+                        RouteOptions(optionsVehicle, onVehicleChange = {}, onOpenMyVehicle = {}),
+                ) {
+                    RouteScreen(
+                        RouteFixtures.ui(RouteFixtures.directions(mode = TravelMode.Car).copy(vehicle = routeVehicle)),
+                        SheetStop.Lowest,
+                        { },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // Top panel shows the newly toggled option while the shown route was computed with tolls avoided.
+        compose.onNodeWithText("Avoids motorways").assertIsDisplayed()
+        compose.onNodeWithText("Checked for 3.2 m · avoids tolls").assertIsDisplayed()
+
+        // Subset in RouteOptions (tolls only vs tolls + ferries on the shown route) still keeps the route's avoids.
+        optionsVehicle = VehicleProfile(avoidTolls = true)
+        routeVehicle = VehicleProfile(avoidTolls = true, avoidFerries = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Avoids tolls").assertIsDisplayed()
+        compose.onNodeWithText("Avoids tolls and ferries").assertIsDisplayed()
+
+        // Exact match suppresses the duplicate line.
+        optionsVehicle = VehicleProfile(avoidTolls = true, avoidFerries = true)
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodesWithText("Avoids tolls and ferries").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun stackedRouteEndsKeepVerticalPaddingAtLargeFont() {
+        RuntimeEnvironment.setFontScale(2f)
+        compose.setContent {
+            PubkyMapsTheme {
+                RouteScreen(RouteFixtures.ui(RouteFixtures.directions()), SheetStop.Lowest, { })
+            }
+        }
+        compose.waitForIdle()
+
+        val fromBox = compose.onNodeWithContentDescription("Start: Your location").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val fromText =
+            compose.onNode(hasText("Your location"), useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(
+            "Start RouteEnd needs top padding (${fromText.top - fromBox.top})",
+            (fromText.top - fromBox.top).value >= 3.5f,
+        )
+        assertTrue(
+            "Start RouteEnd needs bottom padding (${fromBox.bottom - fromText.bottom})",
+            (fromBox.bottom - fromText.bottom).value >= 3.5f,
+        )
+
+        val toBox = compose.onNodeWithContentDescription("Destination: Kunsthaus Zürich").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val toText =
+            compose.onNode(hasText("Kunsthaus Zürich"), useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(
+            "Destination RouteEnd needs top padding (${toText.top - toBox.top})",
+            (toText.top - toBox.top).value >= 3.5f,
+        )
+        assertTrue(
+            "Destination RouteEnd needs bottom padding (${toBox.bottom - toText.bottom})",
+            (toBox.bottom - toText.bottom).value >= 3.5f,
+        )
     }
 
     @Test

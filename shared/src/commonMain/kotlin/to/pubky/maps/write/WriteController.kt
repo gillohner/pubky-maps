@@ -2021,8 +2021,9 @@ class WriteController(
                 // The answers Pinakes gave in this process apply at once; the next scan asks about the rest.
                 checkListPages(ask = false)
                 // Photos of writes that are no longer queued (sent, or dropped by a sign-out) are not needed.
+                // A cleanup that fails loses no change and is tried again at the next sign-in or start.
                 val keepFiles = queuedPhotoFiles(queue)
-                io { files.deleteAllBut(keepFiles) }
+                ioOrNull { files.deleteAllBut(keepFiles) }
                 val persistedDeletes = ioOrNull { store.pendingCoverDeletes() }.orEmpty()
                 val validDeletes = persistedDeletes.filter { isOwnCoverFileUri(it, user) }.toSet()
                 (persistedDeletes - validDeletes).forEach { uri -> ioOrNull { store.deletePendingCoverDelete(uri) } }
@@ -2033,9 +2034,10 @@ class WriteController(
             }
         }
         // Signed out (even if conflated straight into SigningIn or Unavailable), the account's cache
-        // and the outbox in it are gone; the outbox's photos and the cached private routes go too.
+        // and the outbox in it are gone; the outbox's photos, covers and cached private routes go too.
+        // Each step on its own: one that fails leaves the others done, and is tried again at the next start.
         if (noAccount) {
-            io { files.deleteAllBut(emptySet()) }
+            ioOrNull { files.deleteAllBut(emptySet()) }
             ioOrNull { covers.clearAccountCovers() }
             ioOrNull { privateRouteCache?.clear() }
             cachedPrivateRoutes = emptyList()

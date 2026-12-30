@@ -609,6 +609,7 @@ fun MapScreen(
                             Modifier.graphicsLayer { alpha = underSearchAlpha }
                         }
                     val searchPanel = search != null && wide && (mode == SearchMode.Editing || mode == SearchMode.Results)
+                    val wideEditing = search != null && wide && mode == SearchMode.Editing
                     // On a wide screen a place or the search newly opening in the side panel (a pin or the
                     // search bar tapped beside the unshaded Layers panel) closes Layers too, as a phone's sheet does.
                     val widePanel =
@@ -620,6 +621,14 @@ fun MapScreen(
                         }
                     LaunchedEffect(widePanel, pageShows) {
                         if (widePanel != MapPart.None) {
+                            layersOpen = false
+                            offlineOpen = false
+                        }
+                    }
+                    // Switching open results to typing on a wide screen keeps widePanel at Results, so
+                    // watch Editing itself so Layers does not stay beside the typing panel.
+                    LaunchedEffect(wideEditing) {
+                        if (wideEditing) {
                             layersOpen = false
                             offlineOpen = false
                         }

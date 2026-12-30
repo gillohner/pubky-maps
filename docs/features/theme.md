@@ -48,10 +48,10 @@ control. White on the seed `#00897B` is only 4.32:1, which is why `primary` is t
 ### More contrast
 
 When the phone asks for more contrast, the app draws a higher-contrast set of both themes: Android's
-contrast setting at Medium or High (Color contrast,
-Android 14+), or high contrast text (Android 16+); Increase Contrast on iOS. On Android it follows
-a change while the app is open. The surfaces stay the same; text, links, icons and lines are darker in light
-and lighter in dark.
+contrast setting at Medium or High (Color contrast, Android 14+), or high contrast text
+(Android 16+); Increase Contrast on iOS. On both Android and iOS it follows changes made while the
+app is open, and refreshes when returning to the app. The surfaces stay the same; text, links,
+icons and lines are darker in light and lighter in dark.
 
 | Role | Light | Dark |
 | --- | --- | --- |

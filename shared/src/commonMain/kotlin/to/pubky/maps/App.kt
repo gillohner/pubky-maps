@@ -32,6 +32,7 @@ import coil3.compose.setSingletonImageLoaderFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
@@ -106,6 +107,7 @@ import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.start
 import to.pubky.maps.routes.SavedRoutesScreen
 import to.pubky.maps.routes.SavedRoutesState
+import to.pubky.maps.routing.GuidanceBackground
 import to.pubky.maps.routing.LastRouteStore
 import to.pubky.maps.routing.LocalRouteOptions
 import to.pubky.maps.routing.RouteOptions
@@ -389,6 +391,8 @@ fun App(
     onMapRenderStats: ((MapRenderStats) -> Unit)? = null,
     voiceQueryInput: VoiceQueryInput? = null,
     osmAccount: OsmAccountUi? = null,
+    guidanceBackground: GuidanceBackground? = null,
+    openMapFromNotification: Flow<Unit> = emptyFlow(),
 ) {
     val loaded by settingsRepository.settings.collectAsStateWithLifecycle()
     // Place photos and profile pictures, with the app's User-Agent like every other request;
@@ -431,6 +435,8 @@ fun App(
                     onMapRenderStats,
                     voiceQueryInput,
                     osmAccount,
+                    guidanceBackground,
+                    openMapFromNotification,
                     update = update,
                     navController = navController,
                 )
@@ -525,6 +531,8 @@ fun AppNavigation(
     onMapRenderStats: ((MapRenderStats) -> Unit)?,
     voiceQueryInput: VoiceQueryInput? = null,
     osmAccount: OsmAccountUi? = null,
+    guidanceBackground: GuidanceBackground? = null,
+    openMapFromNotification: Flow<Unit> = emptyFlow(),
     update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } },
     navController: NavHostController = rememberNavController(),
     mapContent: (@Composable (AppMapScreenUi) -> Unit)? = null,
@@ -728,6 +736,12 @@ fun AppNavigation(
                 )
             }
         }
+
+    LaunchedEffect(openMapFromNotification) {
+        openMapFromNotification.collect {
+            navController.popBackStack(MapDestination, inclusive = false)
+        }
+    }
 
     NavHost(
         navController = navController,
@@ -972,6 +986,7 @@ fun AppNavigation(
                     onConsumeRouteBookmark = { pickedRouteBookmark = null },
                     voiceQueryInput = voiceQueryInput,
                     lastRoute = lastRoute,
+                    guidanceBackground = guidanceBackground,
                 )
             }
         }

@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -549,7 +550,8 @@ private val DETAIL_TILE_WIDTH = 76.dp
  * while the shade fades in, as [visible] says, and back down; a drag down, a tap on the shade or Back
  * closes it, and TalkBack's Close on its handle. With [keepsMapInSight] (Layers) there is no shade and
  * the sheet stops at half the screen ([SheetHeights.HalfAndFull]): the map above shows what the panel
- * changes and takes a finger; a drag up or a scroll shows the rest. Its width stops at Material's 640 dp for a bottom sheet, so on a
+ * changes and takes a finger; a drag up or a scroll shows the rest, and the raised stop stays across
+ * recreation and content changes until the panel closes. Its width stops at Material's 640 dp for a bottom sheet, so on a
  * tablet it stays a panel in the middle and the map shows on both sides. It reaches at most under the
  * status bar; its rows scroll under the title when they do not fit (a phone in landscape, the largest
  * font). TalkBack announces it by its title, as a pane. [snackbars] ride on its top edge while it is
@@ -567,13 +569,22 @@ internal fun MapPanel(
 ) {
     // Composed while open, and while it slides out after.
     var composed by remember { mutableStateOf(false) }
+    var openStop by rememberSaveable { mutableStateOf(SheetStop.Lowest) }
     if (visible) SideEffect { composed = true }
+    if (!visible && openStop != SheetStop.Lowest) SideEffect { openStop = SheetStop.Lowest }
     if (!visible && !composed) return
     val currentOnClose by rememberUpdatedState(onClose)
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     MapSheet(
-        stop = if (visible) SheetStop.Lowest else SheetStop.Hidden,
-        onStopChange = { if (it == SheetStop.Hidden) currentOnClose() },
+        stop = if (visible) openStop else SheetStop.Hidden,
+        onStopChange = { next ->
+            if (next == SheetStop.Hidden) {
+                openStop = SheetStop.Lowest
+                currentOnClose()
+            } else {
+                openStop = next
+            }
+        },
         onClosed = { composed = false },
         paneTitle = title,
         topSpace = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + MapControlMargin,

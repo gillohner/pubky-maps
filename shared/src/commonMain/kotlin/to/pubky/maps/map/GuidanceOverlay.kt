@@ -131,7 +131,11 @@ fun GuidanceOverlay(
                 }
                 val showRecenter =
                     !ui.following &&
-                        (!searchShowingResults || activeResultsUi.state.results.any { it.result.place.point != null })
+                        (
+                            !searchShowingResults ||
+                                !activeResultsUi.state.loading ||
+                                activeResultsUi.state.results.any { it.result.place.point != null }
+                        )
                 val buttons: @Composable () -> Unit = {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(MapButtonGap)) {
                         AnimatedVisibility(
