@@ -12,22 +12,33 @@ import kotlin.time.measureTime
  * that misses its index) is slow in every run, so the fastest run still fails its bound.
  */
 internal fun fastestOf(block: () -> Unit): Duration {
-    repeat(3) { block() }
-    return (1..10).minOf { measureTime(block) }
+    repeat(WARM_UP_ROUNDS) { block() }
+    return (1..COUNTED_ROUNDS).minOf { measureTime(block) }
 }
 
 /**
  * The fastest run of each of [a] and [b], as [fastestOf] takes it, with the two run in turns so that
  * both see the same state of the machine (a compiled path, a busy CPU) when their times are compared.
+ * Which of the two goes first changes every round: the one that runs right after the other can find
+ * caches the other just warmed (the CPU's, the JVM's, and the file's pages when both read one file).
  */
 internal fun fastestOfEach(
     a: () -> Unit,
     b: () -> Unit,
 ): Pair<Duration, Duration> {
-    repeat(3) {
-        a()
-        b()
-    }
-    val rounds = (1..10).map { measureTime(a) to measureTime(b) }
-    return rounds.minOf { it.first } to rounds.minOf { it.second }
+    val rounds =
+        (0 until WARM_UP_ROUNDS + COUNTED_ROUNDS).map { round ->
+            if (round % 2 == 0) {
+                val timeA = measureTime(a)
+                timeA to measureTime(b)
+            } else {
+                val timeB = measureTime(b)
+                measureTime(a) to timeB
+            }
+        }
+    val counted = rounds.drop(WARM_UP_ROUNDS)
+    return counted.minOf { it.first } to counted.minOf { it.second }
 }
+
+private const val WARM_UP_ROUNDS = 3
+private const val COUNTED_ROUNDS = 10
