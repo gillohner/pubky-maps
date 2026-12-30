@@ -66,7 +66,8 @@ private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
  * data, which opens the map's own Map data sheet); Privacy (What is stored online, "Clear search
  * history" where search keeps one ([recentSearchCount] not null) and the notes to OpenStreetMap
  * waiting on the phone while some do ([notesWaiting], their line, not null)); Local rules
- * (Mushroom picking bans, opening its own page); Servers (Server lists, Experimental); About, with
+ * (Mushroom picking bans and Camera rules by country, each opening its own page); Servers (Server
+ * lists, Experimental); About, with
  * the update rows in builds that update themselves ([updates] not null) and, last, Reset settings
  * where settings can be changed ([onUpdateSettings] not null): it asks first, listing what goes back
  * to its default, then puts every setting back and offers Undo. While the settings file cannot be
@@ -106,6 +107,7 @@ fun SettingsScreen(
     onZoomButtonsChange: (Boolean) -> Unit = {},
     onOpenMyVehicle: () -> Unit = {},
     onOpenMushroomPickingBans: () -> Unit = {},
+    onOpenCameraRules: () -> Unit = {},
     onUpdateSettings: (suspend ((AppSettings) -> AppSettings, afterStored: () -> Unit) -> Boolean)? = null,
     settingsStored: Boolean = true,
 ) {
@@ -244,6 +246,14 @@ fun SettingsScreen(
                         summary = if (settings.mushroomPickingBans) MUSHROOM_PICKING_BANS_SUMMARY else MUSHROOM_PICKING_BANS_OFF_SUMMARY,
                         onClick = onOpenMushroomPickingBans,
                         icon = AppIcons.Forest,
+                    )
+                }
+                item {
+                    LinkRow(
+                        title = CAMERA_RULES_TITLE,
+                        summary = if (settings.cameraRulesByCountry) CAMERA_RULES_SUMMARY else CAMERA_RULES_OFF_SUMMARY,
+                        onClick = onOpenCameraRules,
+                        icon = AppIcons.Camera,
                     )
                 }
                 item { SectionHeader("Servers") }

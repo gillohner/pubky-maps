@@ -3,17 +3,10 @@ package to.pubky.maps.place
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
-import to.pubky.maps.config.readBundledAssetText
+import to.pubky.maps.config.BundledAssetLoader
 import to.pubky.maps.links.GeoPoint
-import kotlin.concurrent.Volatile
 
 /**
  * Looks up the IANA [TimeZone] of any land or coastal coordinate worldwide from the bundled
@@ -30,27 +23,14 @@ object PlaceTimeZones {
         val bboxArea: Float,
     )
 
-    private val loadMutex = Mutex()
-
-    @Volatile
-    private var loaded: List<ZonePolygon>? = null
-
-    private val _version = MutableStateFlow(0)
+    private val loader = BundledAssetLoader(ASSET_PATH, ::parse)
 
     /** Increments once bundled time zone polygons finish loading, so open UI clocks re-evaluate. */
-    val version: StateFlow<Int> = _version.asStateFlow()
+    val version: StateFlow<Int> get() = loader.version
 
-    suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) {
-        if (loaded != null) return
-        loadMutex.withLock {
-            if (loaded != null) return
-            val parsed = withContext(io) { readBundledAssetText(ASSET_PATH)?.let(::parse) }
-            if (parsed != null) {
-                loaded = parsed
-                _version.update { it + 1 }
-            }
-        }
-    }
+    suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) = loader.ensureLoaded(io)
+
+    internal fun clearLoadedForTest() = loader.clearForTest()
 
     /**
      * Returns the IANA [TimeZone] at [point], or null over open ocean (or outside known boxes before
@@ -59,7 +39,7 @@ object PlaceTimeZones {
     fun timeZoneAt(point: GeoPoint): TimeZone? {
         if (!point.lat.isFinite() || !point.lon.isFinite()) return null
         if (point.lat !in -90.0..90.0 || point.lon !in -180.0..180.0) return null
-        val all = loaded ?: return fallbackCentralEuropeTimeZone(point)
+        val all = loader.current() ?: return fallbackCentralEuropeTimeZone(point)
         return findContainingOrNearest(all, point.lon, point.lat) { it.polygons }?.zone
     }
 

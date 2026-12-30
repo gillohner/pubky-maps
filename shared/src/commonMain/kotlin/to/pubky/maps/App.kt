@@ -118,6 +118,7 @@ import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pinakesServerNotes
 import to.pubky.maps.settings.AddServerScreen
+import to.pubky.maps.settings.CameraRulesScreen
 import to.pubky.maps.settings.ExperimentalScreen
 import to.pubky.maps.settings.LicencesRoute
 import to.pubky.maps.settings.MushroomPickingBansScreen
@@ -181,6 +182,9 @@ internal data object StoredOnlineDestination
 
 @Serializable
 internal data object MushroomPickingBansDestination
+
+@Serializable
+internal data object CameraRulesDestination
 
 @Serializable
 internal data object OpenInAppsDestination
@@ -599,6 +603,9 @@ fun AppNavigation(
         places?.directions?.onVehicleChanged(settings.vehicle)
         search?.controller?.onVehicleChanged()
         search?.start?.onVehicleChanged()
+    }
+    LaunchedEffect(settings.cameraRulesByCountry, places?.directions) {
+        places?.directions?.onCameraRulesChanged(settings.cameraRulesByCountry)
     }
 
     var shownCollectionUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1112,6 +1119,7 @@ fun AppNavigation(
                 onZoomButtonsChange = { on -> update { it.copy(zoomButtons = on) } },
                 onOpenMyVehicle = { navController.open(MyVehicleDestination) },
                 onOpenMushroomPickingBans = { navController.open(MushroomPickingBansDestination) },
+                onOpenCameraRules = { navController.open(CameraRulesDestination) },
                 onUpdateSettings = { transform, afterStored ->
                     val result = CompletableDeferred<Boolean>()
                     appScope.launch {
@@ -1582,6 +1590,13 @@ fun AppNavigation(
             MushroomPickingBansScreen(
                 settings = settings,
                 onMushroomPickingBansChange = { on -> update { it.copy(mushroomPickingBans = on) } },
+                onBack = back,
+            )
+        }
+        composable<CameraRulesDestination> {
+            CameraRulesScreen(
+                settings = settings,
+                onCameraRulesChange = { on -> update { it.copy(cameraRulesByCountry = on) } },
                 onBack = back,
             )
         }

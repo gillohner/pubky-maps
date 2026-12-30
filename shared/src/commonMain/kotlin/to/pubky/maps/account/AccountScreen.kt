@@ -339,7 +339,7 @@ private fun SignedIn(
             Text(
                 state.user.name ?: "No profile name",
                 style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         },

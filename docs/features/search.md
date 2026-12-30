@@ -235,7 +235,7 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   dropdown/filter chips that filter results
   and the visible list locally without re-asking Overpass. Petrol station searches (`fuel`) and
   named fuel station results in supported countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`,
-  `lu`, `be`)
+  `lu`, `be`, `is`)
   also attach official fuel prices off the main thread from a per-country spatial grid, matching
   OpenStreetMap stations 1-to-1 by distance and brand (without repeating OpenStreetMap fuel grade
   names underneath the price line while keeping operator/payment facts) and adding
@@ -249,8 +249,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   and withholding legal maximums within 3 km of another country when `addr:country` is absent, while
   sorting legal-maximum-only stations after real pump prices under **Cheapest** and never enabling
   **Cheapest** alone); from zoom 13 on
-  the map, stations with a fresh station-level price for the active grade draw one-line price pills (`€1.679` or
-  `13.49 kr` with a pump icon, scaled up to `1.3x` font scale and capped in size; no price pill when
+  the map, stations with a fresh station-level price for the active grade draw one-line price pills (`€1.679`,
+  `13.49 kr` or `232.1 ISK` with a pump icon, scaled up to `1.3x` font scale and capped in size; no price pill when
   the searched or vehicle fuel has no prices in the feed) with the cheapest station in view (compared
   across currencies) highlighted in the app's primary colour and cheapest pins plus the picked pill
   taking part in symbol placement over pricier and unpriced stations (below zoom 13 all pins keep

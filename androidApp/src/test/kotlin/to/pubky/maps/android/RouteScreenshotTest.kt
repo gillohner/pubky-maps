@@ -18,14 +18,18 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.EmissionClass
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.StartSearch
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.CameraKind
 import to.pubky.maps.routing.EmissionZone
 import to.pubky.maps.routing.EmissionZoneSeverity
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
+import to.pubky.maps.routing.RouteCamera
+import to.pubky.maps.routing.RouteCameras
 import to.pubky.maps.routing.RouteEmissionZoneDetail
 import to.pubky.maps.routing.RouteEmissionZoneWarning
 import to.pubky.maps.routing.RouteStatus
@@ -590,4 +594,35 @@ class RouteScreenshotTest {
 
     @Test
     fun lezLargeFontPhoneLight() = capture("route-plan-lez", Device.Phone, dark = false, largeFont = true) { RouteScreen(lezRoute) }
+
+    // The route panel's camera line; which cameras a route gets and the country rules are RouteCamerasTest's.
+    private val camerasRoute =
+        RouteFixtures.ui(
+            RouteFixtures
+                .directions(mode = TravelMode.Car)
+                .copy(
+                    cameras =
+                        RouteCameras(
+                            cameras =
+                                listOf(
+                                    RouteCamera(CameraKind.Speed, GeoPoint(52.52, 13.40), 1_200.0),
+                                    RouteCamera(CameraKind.Speed, GeoPoint(52.51, 13.38), 3_400.0),
+                                    RouteCamera(CameraKind.RedLight, GeoPoint(52.50, 13.36), 5_100.0),
+                                ),
+                            dangerZones = 0,
+                        ),
+                ),
+        )
+
+    @Test
+    fun camerasPhoneLight() = capture("route-plan-cameras", Device.Phone, dark = false) { RouteScreen(camerasRoute) }
+
+    @Test
+    fun camerasPhoneDark() = capture("route-plan-cameras", Device.Phone, dark = true) { RouteScreen(camerasRoute) }
+
+    @Test
+    fun camerasTabletLight() = capture("route-plan-cameras", Device.Tablet, dark = false) { RouteScreen(camerasRoute) }
+
+    @Test
+    fun camerasTabletDark() = capture("route-plan-cameras", Device.Tablet, dark = true) { RouteScreen(camerasRoute) }
 }

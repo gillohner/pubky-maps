@@ -1,5 +1,6 @@
 package to.pubky.maps.android
 
+import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -8,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -21,15 +23,18 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.withContext
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import to.pubky.maps.config.registerBundledAssets
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -41,6 +46,8 @@ import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.CategoryPresets
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.InMemoryRecentSearchStore
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.PhotonPlace
@@ -64,6 +71,15 @@ import kotlin.time.Duration.Companion.ZERO
 class SearchResultsFitEffectTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Before
+    @After
+    fun resetBundledLookups() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        registerBundledAssets { path -> app.assets.open(path).use { it.readBytes() } }
+        CategoryPresets.clearLoadedForTest()
+        CountryLanguages.clearLoadedForTest()
+    }
 
     private val oldTown =
         SearchArea(

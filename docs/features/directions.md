@@ -192,6 +192,25 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     on the map; when no returned alternative
     clears the zone (including destinations inside a zone or metro-spanning zones), the app warns
     only. The app never says a route is allowed or clear of zones.
+  - **Speed and red light cameras:** a muted line counts the fixed cameras on the way
+    (`3 speed cameras on the way`, `5 cameras on the way: 3 speed, 1 red light, 1 average speed`),
+    checked on the phone against a bundled worldwide file (`routing/cameras.tsv.gz`, OpenStreetMap
+    `highway=speed_camera` and enforcement relations). A roadside camera counts within 25 m of
+    the route's line, a road-snapped enforcement relation (`t:`) within 10 m, and both within 10 m
+    beyond segment ends and on both sides of a turn (`>= 20°`), with the nearest segment deciding
+    which road and direction a camera belongs to (an enforcement relation's travel direction one way
+    only, so the other carriageway's camera does not count; a camera's `direction` tag either way).
+    An average speed section with a mapped end counts once, only when the route reaches that end
+    after its start (taking the stricter country rule of its two ends); one without an end counts
+    as one camera. Country rules are baked into the file from exact OpenStreetMap country borders
+    and apply while Settings → Local rules → **Camera rules by country** is on (the default): none
+    in Switzerland (SVG Art. 98a) or Liechtenstein (SVG Art. 53a), France's (including overseas
+    departments) as 4 km danger zones without the spot (`2 danger zones on the way`; Code de la route
+    Art. R413-15), and every other country's as they are, Germany's included (StVO § 23 Abs. 1c bans
+    warnings while driving, not seeing them on a planned route). Turning **Camera rules by country**
+    off shows all mapped cameras everywhere and updates an open planned route immediately. Nothing
+    is checked or shown while guiding. No line means none is mapped or shown there, not that the
+    road has none.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps
@@ -469,7 +488,7 @@ planning fades out under them; when it ends they slide out again and route plann
   measured from your position to the point of the route 15 km past the farthest of them (or to the
   next stop or the destination when that is nearer), so trips of any length get minutes; they sort
   by fewest detour minutes then distance ahead. For **Fuel** in supported European
-  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`; Luxembourg and Belgium
+  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`; Luxembourg and Belgium
   show `"At most: …"` legal maximums when a station has no own price, respecting `addr:country` first
   and withholding untagged legal maximums within 3 km of another country's border), official prices
   attach inline with a **Cheapest** chip and fuel grade menu (defaulting to **Settings → My vehicle**'s
@@ -569,8 +588,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`,
   `search/AlongRouteSearch.kt`: along-route fuel prices and **Cheapest** / grade sorting.
 - `routing/DirectionsViews.kt`, `routing/RouteOptions.kt`, `routing/RouteTexts.kt`,
-  `routing/RouteTolls.kt`: the route panel, its Car options, the route sheet's header, toll and
-  vehicle-weight/height notices, steps, and their texts.
+  `routing/RouteTolls.kt`, `routing/RouteCameras.kt`: the route panel, its Car options, the route
+  sheet's header, toll, camera and vehicle-weight/height notices, steps, and their texts.
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.

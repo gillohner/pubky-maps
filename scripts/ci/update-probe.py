@@ -354,26 +354,28 @@ def open_installed_app(start_line, wait_log):
 
 def tap_install(shot_name=None):
     """Taps Install on the update offer dialog, taking `shot_name` first if given, and taps again
-    if the offer stays open after a missed tap or a dismissed ANR dialog."""
+    only when Install is still seen after a missed tap or a dismissed ANR dialog."""
     node = find(is_("Install"), 30, "Install")
     if shot_name:
         shot(shot_name)
     for attempt in range(3):
         tap(node, "Install")
         nodes = []
-        for _ in range(3):
+        for _ in range(5):
             time.sleep(1)
             nodes = ui_nodes()
             if nodes:
                 break
+        if not nodes:
+            shot("missing-install-leave")
+            raise Missing("could not read screen after tapping Install")
         again = next((n for n in nodes if is_("Install")(n)), None)
-        if nodes and again is None:
+        if again is None:
             return
         if attempt == 2:
             shot("missing-install-leave")
             raise Missing("Install dialog stayed open after 3 taps")
-        if again is not None:
-            node = again
+        node = again
 
 
 def window_focus():

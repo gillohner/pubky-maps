@@ -3,27 +3,21 @@ package to.pubky.maps.search
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import to.pubky.maps.config.BundledAssetLoader
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.BoundaryPolygon
 import to.pubky.maps.place.BoundaryRing
 import to.pubky.maps.place.findContainingOrNearest
 import to.pubky.maps.place.parseBoundaryBounds
 import to.pubky.maps.place.parseBoundaryRing
-import kotlin.concurrent.Volatile
 
 /**
  * Looks up the country code and official languages of any coordinate on Earth from the bundled
  * Natural Earth 50m/10m country polygons and CLDR territory languages (`countries.tsv.gz`).
  */
 object CountryLanguages {
-    private const val ASSET_NAME = "countries.tsv.gz"
+    private const val ASSET_PATH = "search/countries.tsv.gz"
 
     private class Country(
         val code: String,
@@ -31,36 +25,14 @@ object CountryLanguages {
         val polygons: List<BoundaryPolygon>,
     )
 
-    private val loadMutex = Mutex()
-
-    @Volatile
-    private var loaded: List<Country>? = null
-
-    private val _version = MutableStateFlow(0)
+    private val loader = BundledAssetLoader(ASSET_PATH, ::parse)
 
     /** Increments once country polygons and languages finish loading, so open UI filters re-evaluate. */
-    val version: StateFlow<Int> = _version.asStateFlow()
+    val version: StateFlow<Int> get() = loader.version
 
-    private fun countries(): List<Country> {
-        loaded?.let { return it }
-        val text = readSearchAssetText(ASSET_NAME) ?: return emptyList()
-        return parse(text).also {
-            loaded = it
-            _version.update { v -> v + 1 }
-        }
-    }
+    private fun countries(): List<Country> = loader.getOrLoadSync().orEmpty()
 
-    suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) {
-        if (loaded != null) return
-        loadMutex.withLock {
-            if (loaded != null) return
-            val parsed = withContext(io) { readSearchAssetText(ASSET_NAME)?.let(::parse) }
-            if (parsed != null) {
-                loaded = parsed
-                _version.update { v -> v + 1 }
-            }
-        }
-    }
+    suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) = loader.ensureLoaded(io)
 
     /** ISO 3166-1 alpha-2 country code for [point], or null over open ocean. */
     internal fun countryCodeOf(point: GeoPoint): String? = findCountry(point)?.code
@@ -74,7 +46,7 @@ object CountryLanguages {
         countryCode: String,
         radiusMeters: Double,
     ): Boolean {
-        val all = loaded ?: return false
+        val all = loader.current() ?: return false
         return all.any { other ->
             !other.code.equals(countryCode, ignoreCase = true) &&
                 other.polygons.any { it.isWithinMeters(point.lon, point.lat, radiusMeters) }
@@ -86,7 +58,7 @@ object CountryLanguages {
         point: GeoPoint,
         radiusMeters: Double,
     ): List<String> {
-        val all = loaded ?: return emptyList()
+        val all = loader.current() ?: return emptyList()
         val primary = findCountryIn(all, point)?.code
         val out = ArrayList<String>(4)
         if (primary != null) out += primary
@@ -99,12 +71,10 @@ object CountryLanguages {
         return out
     }
 
-    internal fun isLoaded(): Boolean = loaded != null
+    internal fun isLoaded(): Boolean = loader.isLoaded
 
     /** Clears cached country polygons; intended for tests verifying lazy/off-main loading. */
-    fun clearLoadedForTest() {
-        loaded = null
-    }
+    fun clearLoadedForTest() = loader.clearForTest()
 
     /**
      * Ordered language codes to match category words in:
@@ -148,7 +118,7 @@ object CountryLanguages {
 
     private fun findCountry(point: GeoPoint): Country? = findCountryIn(countries(), point)
 
-    private fun findCountryIfLoaded(point: GeoPoint): Country? = loaded?.let { findCountryIn(it, point) }
+    private fun findCountryIfLoaded(point: GeoPoint): Country? = loader.current()?.let { findCountryIn(it, point) }
 
     private fun findCountryIn(
         all: List<Country>,

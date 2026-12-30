@@ -210,7 +210,9 @@ open while typed posts are on.
   flag, skipping already-cached `editId` versions on refresh, and reconstructing GPX 1.1 files from
   the stored `route` post on open, share and delete **Undo**; switching Experimental off shows
   `"Routes on your homeserver are hidden while Experimental is off."` on **You** and **Routes** when
-  the account has private routes without polling `/priv/maps/v1/posts/`), or `rating` (under
+  the account has private routes without polling `/priv/maps/v1/posts/`, and a queued delete that
+  finishes while Experimental is off checks `/priv/maps/v1/posts/` once to clear that notice when
+  no private routes remain), or `rating` (under
   `/pub/social/v1/posts/`), with `content` carrying the kind's document as JSON text.
 - The core checks the write grant (`/pub/maps/v1/posts/:rw` for public `maps` posts,
   `/priv/maps/v1/posts/:rw` for private `route` posts, `/pub/social/v1/posts/:rw` for `rating`

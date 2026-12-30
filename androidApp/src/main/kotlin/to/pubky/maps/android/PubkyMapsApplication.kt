@@ -39,6 +39,7 @@ import to.pubky.maps.config.ServerConfigRepository
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.config.androidSettingsRepository
+import to.pubky.maps.config.registerBundledAssetStreams
 import to.pubky.maps.config.registerBundledAssets
 import to.pubky.maps.fuel.FuelPriceRepository
 import to.pubky.maps.fuel.androidFuelPriceRepository
@@ -427,6 +428,7 @@ class PubkyMapsApplication : Application() {
         super.onCreate()
         appForeground = AppForeground(this)
         registerBundledAssets { path -> assets.open(path).use { it.readBytes() } }
+        registerBundledAssetStreams { path -> assets.open(path) }
         scope.launch { PlaceTimeZones.ensureLoaded() }
         scope.launch { EmissionZoneStore.ensureLoaded() }
         configureMapRuntime(

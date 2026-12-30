@@ -2,6 +2,7 @@
 """Self-checks for scripts/fuel/build-fuel-prices.py without network access."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import gzip
 import importlib.util
 import io
@@ -1499,6 +1500,163 @@ class BuildFuelPricesTest(unittest.TestCase):
                 self.assertEqual(5, m_drop["countries"][0]["maxPriceCount"])
             finally:
                 MOD.http_get = orig_get
+
+    def test_is_parses_gasvaktin_isk_prices_and_skips_discounts_and_invalid_rows(self):
+        fetched_at = 1_798_600_000
+        atom_updated = 1_798_538_414
+        payload = {
+            "stations": [
+                {
+                    "key": "ao_000",
+                    "name": "Baldursnes Akureyri",
+                    "company": "Atlantsolía",
+                    "geo": {"lat": 65.69913, "lon": -18.135231},
+                    "bensin95": 232.1,
+                    "bensin95_discount": 229.1,
+                    "diesel": 300.9,
+                    "diesel_discount": 297.9,
+                },
+                {
+                    "key": "co_001",
+                    "name": "Kauptún",
+                    "company": "Costco Iceland",
+                    "geo": {"lat": 64.07545, "lon": -21.91518},
+                    "bensin95": 215.0,
+                    "bensin95_discount": None,
+                    "diesel": 1001.0,
+                    "diesel_discount": None,
+                },
+                {
+                    "key": "bad_bounds",
+                    "name": "Oslo",
+                    "company": "N1",
+                    "geo": {"lat": 59.91, "lon": 10.75},
+                    "bensin95": 230.0,
+                    "diesel": 290.0,
+                },
+                {
+                    "key": "bad_price",
+                    "name": "Zero",
+                    "company": "ÓB",
+                    "geo": {"lat": 64.12, "lon": -21.90},
+                    "bensin95": 1.99,
+                    "diesel": True,
+                },
+            ]
+        }
+        out = MOD.parse_is_payload(payload, fetched_at=fetched_at, source_updated_at=atom_updated)
+        self.assertEqual("is", out["country"])
+        self.assertEqual("ISK", out["currency"])
+        self.assertEqual(atom_updated, out["sourceUpdatedAt"])
+        stations = out["stations"]
+        self.assertEqual(2, len(stations))
+        by_id = {s["id"]: s for s in stations}
+        self.assertEqual("Atlantsolía", by_id["ao_000"]["brand"])
+        self.assertEqual("Baldursnes Akureyri", by_id["ao_000"]["name"])
+        self.assertEqual(
+            [
+                {"grade": "petrol95", "price": 232.1, "at": atom_updated},
+                {"grade": "diesel", "price": 300.9, "at": atom_updated},
+            ],
+            by_id["ao_000"]["prices"],
+        )
+        self.assertEqual(
+            [{"grade": "petrol95", "price": 215.0, "at": atom_updated}],
+            by_id["co_001"]["prices"],
+        )
+
+    def test_is_atom_timestamp_and_fetch_fallback_and_build_round_trip(self):
+        fetched_at = 1_798_600_000
+        atom_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b"<feed><updated>2026-12-29T10:00:14Z</updated></feed>"
+        )
+        self.assertEqual(1_798_538_414, MOD._parse_atom_updated(atom_xml, fetched_at=fetched_at))
+        # Small positive clock skew (e.g. 2 min) is clamped to fetched_at rather than dropped.
+        skew_ts = fetched_at + 120
+        skew_iso = datetime.fromtimestamp(skew_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        skew_atom = f"<feed><updated>{skew_iso}</updated></feed>".encode("utf-8")
+        self.assertEqual(fetched_at, MOD._parse_atom_updated(skew_atom, fetched_at=fetched_at))
+        # Large clock skew (1 hour) and far-future dates are rejected.
+        large_skew_iso = datetime.fromtimestamp(fetched_at + 3600, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertIsNone(MOD._parse_atom_updated(f"<feed><updated>{large_skew_iso}</updated></feed>".encode("utf-8"), fetched_at=fetched_at))
+        future_atom = b"<feed><updated>2030-01-01T00:00:00Z</updated></feed>"
+        self.assertIsNone(MOD._parse_atom_updated(future_atom, fetched_at=fetched_at))
+
+        sample_json = json.dumps(
+            {
+                "stations": [
+                    {
+                        "key": "n1_001",
+                        "name": "Ártúnshöfði",
+                        "company": "N1",
+                        "geo": {"lat": 64.1275, "lon": -21.8256},
+                        "bensin95": 249.4,
+                        "diesel": 312.8,
+                    }
+                ]
+            }
+        ).encode("utf-8")
+
+        orig_get = MOD.http_get
+        atom_mode = "valid"
+        seen_atom_kwargs: list[dict[str, object]] = []
+
+        def fake_get(url, **kwargs):
+            if url.endswith("gas.min.json"):
+                return {}, sample_json
+            if url.endswith("gas.min.json.atom"):
+                seen_atom_kwargs.append(kwargs)
+                if atom_mode == "valid":
+                    return {}, atom_xml
+                if atom_mode == "skew":
+                    return {}, skew_atom
+                if atom_mode == "future":
+                    return {}, future_atom
+                raise OSError("atom unavailable")
+            raise AssertionError(f"unexpected url: {url}")
+
+        MOD.http_get = fake_get
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                good_dir = root / "good"
+                manifest = MOD.build(["is"], good_dir, None, now_epoch=fetched_at)
+                entry = manifest["countries"][0]
+                self.assertEqual("is", entry["country"])
+                self.assertEqual("ISK", entry["currency"])
+                self.assertEqual(96, entry["rhythmHours"])
+                self.assertEqual(168, entry["priceRhythmHours"])
+                self.assertEqual(1, entry["stationCount"])
+                self.assertEqual(1_798_538_414, entry["sourceUpdatedAt"])
+                self.assertEqual({}, seen_atom_kwargs[-1])
+
+                # Small clock skew succeeds and clamps sourceUpdatedAt to now_epoch.
+                atom_mode = "skew"
+                skew_dir = root / "skew"
+                skew_manifest = MOD.build(["is"], skew_dir, None, now_epoch=fetched_at)
+                self.assertEqual(fetched_at, skew_manifest["countries"][0]["sourceUpdatedAt"])
+
+                # Far-future Atom timestamp fails fetch_is rather than stamping fetched_at.
+                atom_mode = "future"
+                with self.assertRaises(ValueError):
+                    MOD.fetch_is(fetched_at)
+
+                # Atom fetch error fails fetch_is (using default retries), so build keeps the
+                # previous bundle with its real timestamps and triggers the 3-day stale error.
+                atom_mode = "error"
+                with self.assertRaises(OSError):
+                    MOD.fetch_is(fetched_at)
+                fallback_dir = root / "fallback"
+                fb_manifest = MOD.build(["is"], fallback_dir, good_dir, now_epoch=fetched_at + 3600)
+                fb_entry = fb_manifest["countries"][0]
+                self.assertEqual(fetched_at, fb_entry["fetchedAt"])
+                self.assertEqual(1_798_538_414, fb_entry["sourceUpdatedAt"])
+                stale_dir = root / "stale"
+                with self.assertRaises(RuntimeError):
+                    MOD.build(["is"], stale_dir, good_dir, now_epoch=fetched_at + 4 * 86400)
+        finally:
+            MOD.http_get = orig_get
 
 
 if __name__ == "__main__":

@@ -86,7 +86,7 @@ interface FuelPriceLookup {
         rememberLastFuelGrade(grade)
     }
 
-    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`) touching [area]. */
+    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`) touching [area]. */
     suspend fun countriesForArea(area: SearchArea): List<String>
 
     /** Supported country codes touching [points]. */

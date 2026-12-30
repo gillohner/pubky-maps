@@ -43,7 +43,7 @@ import to.pubky.maps.update.UpdateStatus
 import to.pubky.maps.update.UpdatesUiState
 
 /**
- * Settings' rows: five group titles, each row's end says what its tap does (a page, a link, a
+ * Settings' rows: six group titles, each row's end says what its tap does (a page, a link, a
  * switch, a dialog, or nothing for a row that only informs) and TalkBack hears the row as one
  * control with that action; Map data opens the map's own Map data sheet over Settings.
  */
@@ -74,6 +74,7 @@ class SettingsRowsTest {
                 onBack = {},
                 onOpenMyVehicle = { opened += "my vehicle" },
                 onOpenMushroomPickingBans = { opened += "mushroom picking bans" },
+                onOpenCameraRules = { opened += "camera rules" },
                 updates =
                     UpdatesUiState(
                         UpdateChannel.Edge,
@@ -122,11 +123,13 @@ class SettingsRowsTest {
         assertEquals("Open", clickLabel("Offline maps"))
         assertEquals("Open", clickLabel("My vehicle"))
         assertEquals("Open", clickLabel("Mushroom picking bans"))
+        assertEquals("Open", clickLabel("Camera rules by country"))
         compose.onNodeWithText("Offline maps").performClick()
         compose.onNodeWithText("My vehicle").performClick()
         compose.onNodeWithText("Mushroom picking bans").performClick()
+        compose.onNodeWithText("Camera rules by country").performClick()
         compose.onNodeWithText("Server lists").performClick()
-        assertEquals(listOf("offline maps", "my vehicle", "mushroom picking bans", "servers"), opened)
+        assertEquals(listOf("offline maps", "my vehicle", "mushroom picking bans", "camera rules", "servers"), opened)
     }
 
     @Test
@@ -162,6 +165,25 @@ class SettingsRowsTest {
             }
         }
         compose.onNodeWithText("Off: only show the rule.").assertExists()
+    }
+
+    @Test
+    fun cameraRulesSummaryReflectsState() {
+        compose.setContent {
+            PubkyMapsTheme {
+                SettingsScreen(
+                    appInfo = AppInfo(versionName = "0.1.0-edge.11", versionCode = 1_000_011),
+                    settings = AppSettings(cameraRulesByCountry = false),
+                    onOpenServers = {},
+                    onOpenStoredOnline = {},
+                    onOpenOpenIn = {},
+                    onThemeChange = {},
+                    onOpenLicences = {},
+                    onBack = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Off: show all mapped cameras.").assertExists()
     }
 
     @Test

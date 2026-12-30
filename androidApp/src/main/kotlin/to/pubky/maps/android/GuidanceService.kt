@@ -158,6 +158,11 @@ class AndroidGuidanceRuntime(
         awaitingRecreatedHost = false
         if (notificationsPromptPending && !promptDispatched && (!watching || askedLoad.isCompleted)) {
             val pending = pendingStartReady ?: return
+            if (watching && !isAppForeground.value) {
+                notificationsPromptPending = false
+                pendingStartReady = null
+                return
+            }
             if (shouldProceedWithoutPrompt()) {
                 notificationsPromptPending = false
                 pendingStartReady = null
@@ -244,6 +249,13 @@ class AndroidGuidanceRuntime(
             mainScope.launch {
                 askedLoad.await()
                 if (!notificationsPromptPending || pendingStartReady !== onReady || promptDispatched) return@launch
+                if (!isAppForeground.value) {
+                    if (!awaitingRecreatedHost) {
+                        notificationsPromptPending = false
+                        pendingStartReady = null
+                    }
+                    return@launch
+                }
                 if (shouldProceedWithoutPrompt()) {
                     notificationsPromptPending = false
                     pendingStartReady = null
@@ -319,10 +331,10 @@ internal fun BindGuidanceNotificationPermission(runtime: AndroidGuidanceRuntime)
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? =
+internal tailrec fun Context.findActivity(): Activity? =
     when (this) {
         is Activity -> this
-        is ContextWrapper -> baseContext.findActivity()
+        is ContextWrapper -> baseContext?.findActivity()
         else -> null
     }
 

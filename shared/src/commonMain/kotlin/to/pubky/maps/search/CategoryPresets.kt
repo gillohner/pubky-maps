@@ -3,14 +3,8 @@ package to.pubky.maps.search
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import kotlin.concurrent.Volatile
+import to.pubky.maps.config.BundledAssetLoader
 
 /**
  * Multilingual category lookup from OpenStreetMap's `@openstreetmap/id-tagging-schema` preset
@@ -18,45 +12,20 @@ import kotlin.concurrent.Volatile
  * matching OSM tags, without a hand-made translation table.
  */
 object CategoryPresets {
-    private const val ASSET_NAME = "id-presets.tsv.gz"
-    private val loadMutex = Mutex()
-
-    /** Language -> (normalized phrase -> matching OSM tags). */
-    @Volatile
-    private var byLang: Map<String, Map<String, List<OsmTag>>>? = null
-
-    private val _version = MutableStateFlow(0)
+    private const val ASSET_PATH = "search/id-presets.tsv.gz"
+    private val loader = BundledAssetLoader(ASSET_PATH, ::parse)
 
     /** Increments once preset translations finish loading, so open UI category filters re-evaluate. */
-    val version: StateFlow<Int> = _version.asStateFlow()
+    val version: StateFlow<Int> get() = loader.version
 
-    private fun index(): Map<String, Map<String, List<OsmTag>>> {
-        byLang?.let { return it }
-        val text = readSearchAssetText(ASSET_NAME) ?: return emptyMap()
-        return parse(text).also {
-            byLang = it
-            _version.update { v -> v + 1 }
-        }
-    }
+    private fun index(): Map<String, Map<String, List<OsmTag>>> = loader.getOrLoadSync().orEmpty()
 
-    suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) {
-        if (byLang != null) return
-        loadMutex.withLock {
-            if (byLang != null) return
-            val parsed = withContext(io) { readSearchAssetText(ASSET_NAME)?.let(::parse) }
-            if (parsed != null) {
-                byLang = parsed
-                _version.update { v -> v + 1 }
-            }
-        }
-    }
+    suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) = loader.ensureLoaded(io)
 
-    internal fun isLoaded(): Boolean = byLang != null
+    internal fun isLoaded(): Boolean = loader.isLoaded
 
     /** Clears cached preset translations; intended for tests verifying lazy/off-main loading. */
-    fun clearLoadedForTest() {
-        byLang = null
-    }
+    fun clearLoadedForTest() = loader.clearForTest()
 
     /**
      * Looks up [normalized] across [languages] in order, returning the matching [OsmTag] list for
@@ -79,7 +48,7 @@ object CategoryPresets {
         languages: List<String>,
     ): List<OsmTag>? {
         if (normalized.isEmpty()) return null
-        val map = byLang ?: return null
+        val map = loader.current() ?: return null
         return lookupIn(map, normalized, languages)
     }
 

@@ -678,7 +678,6 @@ fun YouScreen(
                                 icon = AppIcons.BookmarkBorder,
                                 onClick = onOpenAllBookmarks,
                                 onClickLabel = "Open bookmarks",
-                                titleMaxLines = 1,
                             )
                         }
                     }
@@ -722,7 +721,6 @@ fun YouScreen(
                                 icon = AppIcons.SavedList,
                                 onClick = onOpenAllCollections,
                                 onClickLabel = "Open collections",
-                                titleMaxLines = 1,
                             )
                         }
                     }
@@ -784,7 +782,6 @@ fun YouScreen(
                                 icon = AppIcons.Post,
                                 onClick = onOpenAllPosts,
                                 onClickLabel = "Open posts",
-                                titleMaxLines = 1,
                             )
                         }
                     } else if (state.posts.size > YOU_PREVIEW_ITEMS) {
@@ -835,7 +832,6 @@ fun YouScreen(
                                 icon = AppIcons.Route,
                                 onClick = onOpenAllRoutes,
                                 onClickLabel = "Open routes",
-                                titleMaxLines = 1,
                             )
                         }
                     }
@@ -1069,8 +1065,6 @@ private fun PostPreviewRow(
                         dateLine,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Text(line, maxLines = SUPPORTING_MAX_LINES, overflow = TextOverflow.Ellipsis)
@@ -1163,7 +1157,7 @@ private fun RoutePreviewRow(
             Column {
                 Text(
                     facts,
-                    maxLines = ROW_LINES,
+                    maxLines = SUPPORTING_MAX_LINES,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.semantics { contentDescription = spokenFacts },
                 )

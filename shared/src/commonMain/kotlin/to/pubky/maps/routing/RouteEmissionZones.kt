@@ -3,21 +3,15 @@ package to.pubky.maps.routing
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.config.BundledAssetLoader
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.config.VehicleSticker
-import to.pubky.maps.config.readBundledAssetText
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.BoundaryPolygon
 import to.pubky.maps.place.BoundaryRing
@@ -29,7 +23,6 @@ import to.pubky.maps.place.parseBoundaryBounds
 import to.pubky.maps.place.parseBoundaryRing
 import to.pubky.maps.place.placeTimeZone
 import to.pubky.maps.search.distanceMeters
-import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
@@ -173,33 +166,20 @@ data class RouteEmissionZoneWarning(
 object EmissionZoneStore {
     private const val ASSET_PATH = "routing/lez.tsv.gz"
 
-    private val loadMutex = Mutex()
-
-    @Volatile
-    private var loaded: List<EmissionZone>? = null
-
-    private val _version = MutableStateFlow(0)
+    private val loader = BundledAssetLoader(ASSET_PATH, ::parse)
 
     /** Increments once bundled emission zones finish loading so map layers and status notices refresh. */
-    val version: StateFlow<Int> = _version.asStateFlow()
+    val version: StateFlow<Int> get() = loader.version
 
     /** Whether bundled zones have finished loading into memory. */
-    val isLoaded: Boolean get() = loaded != null
+    val isLoaded: Boolean get() = loader.isLoaded
 
     /** Returns already-loaded zones without blocking, or empty list while loading. */
-    fun currentZones(): List<EmissionZone> = loaded.orEmpty()
+    fun currentZones(): List<EmissionZone> = loader.current().orEmpty()
 
-    suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) {
-        if (loaded != null) return
-        loadMutex.withLock {
-            if (loaded != null) return
-            val parsed = withContext(io) { readBundledAssetText(ASSET_PATH)?.let(::parse) }
-            if (parsed != null) {
-                loaded = parsed
-                _version.update { it + 1 }
-            }
-        }
-    }
+    suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) = loader.ensureLoaded(io)
+
+    internal fun clearLoadedForTest() = loader.clearForTest()
 
     /** Parses the TSV format written by `scripts/lez/build-lez.py`. */
     internal fun parse(text: String): List<EmissionZone> {

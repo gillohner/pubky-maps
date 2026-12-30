@@ -19,8 +19,14 @@ class SettingsCodecTest {
             .withStorage(DataKind.CheckIns, StorageChoice.Public)
             .withOpenIn(OpenInApp.Waze, false)
             .withLookUp(LookUpSite.Tripadvisor, false)
-            .copy(mushroomPickingBans = false, voiceGuidance = false, streetPhotosLayer = true, theme = ThemeChoice.Dark, typedPosts = true)
-            .copy(regionsWifiOnly = false, regionsOnRemovable = true)
+            .copy(
+                mushroomPickingBans = false,
+                cameraRulesByCountry = false,
+                voiceGuidance = false,
+                streetPhotosLayer = true,
+                theme = ThemeChoice.Dark,
+                typedPosts = true,
+            ).copy(regionsWifiOnly = false, regionsOnRemovable = true)
             .copy(mapType = MapType.Satellite)
             .withDetail(MapDetail.Hiking, true)
             .withDetail(MapDetail.PubkyPlaces, false)
@@ -78,8 +84,10 @@ class SettingsCodecTest {
 
         assertFalse("waze" in text, text)
         assertFalse("mushroomPickingBans" in text, text)
+        assertFalse("cameraRulesByCountry" in text, text)
         assertFalse("followLocalRules" in text, text)
         assertTrue("\"mushroomPickingBans\": false" in codec.encode(AppSettings(mushroomPickingBans = false)))
+        assertTrue("\"cameraRulesByCountry\": false" in codec.encode(AppSettings(cameraRulesByCountry = false)))
         assertFalse("voiceGuidance" in text, text)
         assertTrue("\"voiceGuidance\": false" in codec.encode(AppSettings(voiceGuidance = false)))
         assertFalse("streetPhotosLayer" in text, text)

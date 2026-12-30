@@ -313,6 +313,7 @@ fun androidPlaceServices(
                 health = health,
                 transit = transitRouting,
                 vehicle = { (settings.settings.value ?: AppSettings()).vehicle },
+                cameraRulesByCountry = { (settings.settings.value ?: AppSettings()).cameraRulesByCountry },
             ),
         notes =
             settingsNoteController(

@@ -810,4 +810,169 @@ class FuelCountryDetectionTest {
                     ?.isCountryMax == true,
             )
         }
+
+    @Test
+    fun loadsIcelandBundleWithIskPricesAndMatchesIcelandicBrands() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerBundledSearchAssets()
+            val payload =
+                """
+                {
+                  "country": "is",
+                  "currency": "ISK",
+                  "fetchedAt": 1798620122,
+                  "sourceUpdatedAt": 1798538414,
+                  "stations": [
+                    {
+                      "id": "co_001",
+                      "lat": 64.07545,
+                      "lon": -21.91518,
+                      "brand": "Costco Iceland",
+                      "name": "Kauptún",
+                      "prices": [
+                        {"grade": "petrol95", "price": 215.0, "at": 1798538414},
+                        {"grade": "diesel", "price": 284.0, "at": 1798538414}
+                      ]
+                    },
+                    {
+                      "id": "ob_001",
+                      "lat": 64.09916,
+                      "lon": -21.88080,
+                      "brand": "ÓB",
+                      "name": "Kópavogur",
+                      "prices": [
+                        {"grade": "petrol95", "price": 232.1, "at": 1798538414},
+                        {"grade": "diesel", "price": 300.9, "at": 1798538414}
+                      ]
+                    },
+                    {
+                      "id": "or_001",
+                      "lat": 64.15130,
+                      "lon": -21.98507,
+                      "brand": "Orkan",
+                      "name": "Eiðistorg",
+                      "prices": [
+                        {"grade": "petrol95", "price": 231.9, "at": 1798538414},
+                        {"grade": "diesel", "price": 300.5, "at": 1798538414}
+                      ]
+                    },
+                    {
+                      "id": "ol_001",
+                      "lat": 64.13722,
+                      "lon": -21.80773,
+                      "brand": "Olís",
+                      "name": "Sæbraut",
+                      "prices": [
+                        {"grade": "petrol95", "price": 248.9, "at": 1798538414},
+                        {"grade": "diesel", "price": 311.5, "at": 1798538414}
+                      ]
+                    }
+                  ]
+                }
+                """.trimIndent()
+            val gz = gzip(payload)
+            val sha = gz.toByteString().sha256().hex()
+            val meta =
+                FuelCountryMeta(
+                    country = "is",
+                    sourceName = "Gasvaktin",
+                    sourceUrl = "https://gasvaktin.is/",
+                    currency = "ISK",
+                    rhythmHours = 96,
+                    priceRhythmHours = 168,
+                    fetchedAt = 1_798_620_122L,
+                    sourceUpdatedAt = 1_798_538_414L,
+                    stationCount = 4,
+                    file = "is-${sha.take(8)}.json.gz",
+                    sha256 = sha,
+                    sizeBytes = gz.size.toLong(),
+                )
+            val manifest = FuelManifest(version = 1, builtAt = 1_798_620_122L, countries = listOf(meta))
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Answered(manifest, "https://fuel.example")
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Answered(gz, "https://fuel.example")
+                        },
+                    cache = null,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = ::inflateZlibOrGzip,
+                    nowMillis = { 1_798_620_200_000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+
+            val costcoPlace =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/6001",
+                    name = "Costco eldsneyti",
+                    point = GeoPoint(64.07548, -21.91512),
+                    osm = OsmId(OsmType.Node, 6001),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "Costco", "operator" to "Costco"),
+                )
+            val costcoFound = repo.lookupForPlace(costcoPlace)
+            assertEquals("co_001", costcoFound?.station?.id)
+            assertEquals("215.0 ISK/L", costcoFound?.bestPriceFor(FuelGrade.Petrol95)?.formattedPrice(includeLiterUnit = true))
+
+            val obPlace =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/6002",
+                    name = "ÓB",
+                    point = GeoPoint(64.09912, -21.88085),
+                    osm = OsmId(OsmType.Node, 6002),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "ÓB", "operator" to "Olís"),
+                )
+            val obFound = repo.lookupForPlace(obPlace)
+            assertEquals("ob_001", obFound?.station?.id)
+            assertEquals("300.9 ISK", obFound?.bestPriceFor(FuelGrade.Diesel)?.formattedPrice(includeLiterUnit = false))
+
+            val skeljungurPlace =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/6003",
+                    name = "Skeljungur",
+                    point = GeoPoint(64.15110, -21.98490),
+                    osm = OsmId(OsmType.Node, 6003),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "Skeljungur"),
+                )
+            val orkanFound = repo.lookupForPlace(skeljungurPlace)
+            assertEquals("or_001", orkanFound?.station?.id)
+
+            val olisPlace =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/6004",
+                    name = "Þjónustustöð Sæbraut",
+                    point = GeoPoint(64.13715, -21.80780),
+                    osm = OsmId(OsmType.Node, 6004),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "Olíuverslun Íslands hf.", "operator" to "Olís ehf."),
+                )
+            val olisFound = repo.lookupForPlace(olisPlace)
+            assertEquals("ol_001", olisFound?.station?.id)
+
+            // An ÓB station next to an Olís station must never take Olís's dearer price via operator=Olís.
+            val obNearOlisPlace =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/6005",
+                    name = "ÓB",
+                    point = GeoPoint(64.13720, -21.80770),
+                    osm = OsmId(OsmType.Node, 6005),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "brand" to "ÓB", "operator" to "Olís"),
+                )
+            assertNull(repo.lookupForPlace(obNearOlisPlace))
+        }
 }

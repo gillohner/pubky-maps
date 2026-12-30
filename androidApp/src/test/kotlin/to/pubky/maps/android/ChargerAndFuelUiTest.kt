@@ -811,6 +811,76 @@ class ChargerAndFuelUiTest {
     }
 
     @Test
+    fun icelandicFuelPageDisplaysIskPricesAndGasvaktinSourceLink() {
+        val openedUrls = mutableListOf<String>()
+        val isMeta =
+            FuelCountryMeta(
+                country = "is",
+                sourceName = "Gasvaktin",
+                sourceUrl = "https://gasvaktin.is/",
+                currency = "ISK",
+                rhythmHours = 96,
+                priceRhythmHours = 168,
+                fetchedAt = 1_798_620_122L,
+                sourceUpdatedAt = 1_798_538_414L,
+                file = "is.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "ao_000",
+                country = "is",
+                lat = 65.69913,
+                lon = -18.13523,
+                brand = "Atlantsolía",
+                name = "Baldursnes Akureyri",
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Diesel, 300.9, updatedAtEpochSec = 1_798_538_414L, currency = "ISK"),
+                        FuelPriceEntry(FuelGrade.Petrol95, 232.1, updatedAtEpochSec = 1_798_538_414L, currency = "ISK"),
+                    ),
+            )
+        val page =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/6010",
+                        name = "Atlantsolía",
+                        point = GeoPoint(65.69913, -18.13523),
+                        osm = OsmId(OsmType.Node, 6010),
+                        source = PlaceSource.Map,
+                        address = "Baldursnes, Akureyri",
+                        category = "Petrol station",
+                    ),
+                loading = emptySet(),
+                fuelPrices = FuelStationPrices(station, isMeta),
+            )
+        val actions = signedOutActions.copy(onOpenLink = { openedUrls += it })
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(page, fixedPlaceContext(), actions = actions, stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Fuel prices").assertIsDisplayed()
+        compose.onNodeWithText("300.9 ISK/L").assertIsDisplayed()
+        compose.onNodeWithText("232.1 ISK/L").assertIsDisplayed()
+        compose.onNodeWithText("Source: Gasvaktin").performClick()
+        assertEquals(listOf("https://gasvaktin.is/"), openedUrls)
+    }
+
+    @Test
     fun luxembourgMaxFuelPricesShowAtMostInSearchAndPlacePage() {
         val openedUrls = mutableListOf<String>()
         val luMeta =

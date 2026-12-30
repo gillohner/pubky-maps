@@ -11,10 +11,14 @@ ODbL 1.0):
   2. `highway=speed_camera` nodes not already covered by an included enforcement relation
      provide standalone cameras with parsed compass `direction` tags (`n:<deg>[,<deg>]`) and
      `maxspeed`.
+  3. Exact OpenStreetMap country boundaries (`admin_level=2`, `ISO3166-1` in `CH`, `LI`, `FR`) write
+     each camera's country rule (`h` = hide in Switzerland/Liechtenstein, `z` = danger zone in
+     France, empty = show elsewhere) directly into the TSV, taking the stricter rule across both
+     ends of an average-speed section.
 
 Outputs gzipped TSV:
   #\t<checked_date>\t<count>
-  C\t<id>\t<lat>\t<lon>\t<kind>\t<maxspeed>\t<dir>\t<end_lat>\t<end_lon>
+  C\t<id>\t<lat>\t<lon>\t<kind>\t<maxspeed>\t<dir>\t<end_lat>\t<end_lon>\t<rule>
 
 Fails loudly (non-zero exit) if QLever returns unexpectedly few emitted cameras/relations or drops
 major-continent anchor coverage.
@@ -69,6 +73,22 @@ SELECT ?r ?enf ?maxspeed ?rdir ?role ?m ?mgeom ?mdir ?mpos WHERE {
   OPTIONAL { ?m osmkey:direction ?mdir . }
 }"""
 
+BOUNDARIES_SPARQL = """PREFIX osmkey: <https://www.openstreetmap.org/wiki/Key:>
+PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+SELECT ?r ?iso ?wkt WHERE {
+  ?r osmkey:boundary "administrative" .
+  ?r osmkey:admin_level 2 .
+  ?r osmkey:ISO3166-1 ?iso .
+  FILTER(?iso IN ("CH", "LI", "FR"))
+  ?r geo:hasGeometry/geo:asWKT ?wkt .
+}"""
+
+RULE_SHOW = ""
+RULE_DANGER_ZONE = "z"
+RULE_HIDE = "h"
+_RULE_RANK = {RULE_SHOW: 0, RULE_DANGER_ZONE: 1, RULE_HIDE: 2}
+_BOUNDARY_STRIP_DEG = 0.02
+
 CARDINAL_DIRECTIONS: dict[str, int] = {
     "n": 0,
     "north": 0,
@@ -114,6 +134,9 @@ MPH_SPEED_RE = re.compile(r"^(\d{1,3})\s*mph$", re.I)
 
 MIN_TOTAL_CAMERAS = 50_000
 MIN_TOTAL_RELATIONS = 10_000
+MIN_HIDE_CAMERAS = 700
+MIN_LIECHTENSTEIN_CAMERAS = 5
+MIN_DANGER_ZONE_CAMERAS = 4_000
 ANCHOR_BOXES: tuple[tuple[str, float, float, float, float, int], ...] = (
     ("Central Europe", 45.0, 5.0, 55.0, 15.0, 1_000),
     ("UK & Ireland", 50.0, -8.0, 58.0, 2.0, 500),
@@ -122,6 +145,42 @@ ANCHOR_BOXES: tuple[tuple[str, float, float, float, float, int], ...] = (
     ("Asia", 10.0, 50.0, 46.0, 146.0, 500),
     ("Oceania", -45.0, 110.0, -10.0, 180.0, 200),
     ("Africa", -35.0, -18.0, 37.0, 52.0, 20),
+)
+BORDER_POINT_CHECKS: tuple[tuple[str, float, float, str], ...] = (
+    ("Basel (CH)", 47.5596, 7.5886, RULE_HIDE),
+    ("Weil am Rhein (DE)", 47.5920, 7.6190, RULE_SHOW),
+    ("Saint-Louis (FR)", 47.5860, 7.5600, RULE_DANGER_ZONE),
+    ("Geneva (CH)", 46.2044, 6.1432, RULE_HIDE),
+    ("Annemasse (FR)", 46.1930, 6.2340, RULE_DANGER_ZONE),
+    ("Chiasso (CH)", 45.8340, 9.0310, RULE_HIDE),
+    ("Como (IT)", 45.8080, 9.0850, RULE_SHOW),
+    ("Kreuzlingen (CH)", 47.6480, 9.1750, RULE_HIDE),
+    ("Konstanz (DE)", 47.6630, 9.1750, RULE_SHOW),
+    ("Büsingen (DE enclave)", 47.6970, 8.6900, RULE_SHOW),
+    ("Campione d'Italia (IT enclave)", 45.9680, 8.9720, RULE_SHOW),
+    ("Vaduz (LI)", 47.1410, 9.5210, RULE_HIDE),
+    ("Feldkirch (AT)", 47.2370, 9.5980, RULE_SHOW),
+    ("Strasbourg (FR)", 48.5730, 7.7520, RULE_DANGER_ZONE),
+    ("Kehl (DE)", 48.5720, 7.8120, RULE_SHOW),
+    ("Lille (FR)", 50.6290, 3.0570, RULE_DANGER_ZONE),
+    ("Kortrijk (BE)", 50.8280, 3.2650, RULE_SHOW),
+    ("Cayenne (GF)", 4.9370, -52.3330, RULE_DANGER_ZONE),
+    ("Saint-Denis (RE)", -20.8820, 55.4480, RULE_DANGER_ZONE),
+)
+BORDER_CAMERA_BOXES: tuple[tuple[str, float, float, float, float, str, int], ...] = (
+    ("Basel (CH)", 47.50, 7.50, 47.62, 7.70, RULE_HIDE, 20),
+    ("Basel (FR Saint-Louis)", 47.50, 7.50, 47.62, 7.70, RULE_DANGER_ZONE, 2),
+    ("Basel (DE Weil)", 47.50, 7.50, 47.62, 7.70, RULE_SHOW, 4),
+    ("Geneva (CH)", 46.15, 6.05, 46.27, 6.26, RULE_HIDE, 50),
+    ("Geneva (FR Annemasse)", 46.15, 6.05, 46.27, 6.26, RULE_DANGER_ZONE, 4),
+    ("Chiasso (CH)", 45.80, 8.98, 45.87, 9.08, RULE_HIDE, 2),
+    ("Chiasso (IT Como)", 45.80, 8.98, 45.87, 9.08, RULE_SHOW, 2),
+    ("Kreuzlingen (CH)", 47.62, 9.13, 47.68, 9.22, RULE_HIDE, 4),
+    ("Kreuzlingen (DE Konstanz)", 47.62, 9.13, 47.68, 9.22, RULE_SHOW, 10),
+    ("Strasbourg (FR)", 48.52, 7.68, 48.63, 7.83, RULE_DANGER_ZONE, 5),
+    ("Strasbourg (DE Kehl)", 48.52, 7.68, 48.63, 7.83, RULE_SHOW, 1),
+    ("Lille (FR)", 50.58, 2.98, 50.70, 3.16, RULE_DANGER_ZONE, 15),
+    ("Liechtenstein (LI)", 47.04, 9.46, 47.28, 9.64, RULE_HIDE, MIN_LIECHTENSTEIN_CAMERAS),
 )
 
 
@@ -155,6 +214,39 @@ class CameraRecord:
     direction: str  # "", "t:<deg>", or "n:<deg1>[,<deg2>]"
     end_lat: float | None = None
     end_lon: float | None = None
+    rule: str = RULE_SHOW
+
+
+@dataclass(frozen=True)
+class IndexedRing:
+    min_lon: float
+    min_lat: float
+    max_lon: float
+    max_lat: float
+    strips: dict[int, tuple[tuple[float, float, float, float], ...]]
+
+    def contains(self, lon: float, lat: float) -> bool:
+        if not (self.min_lon <= lon <= self.max_lon and self.min_lat <= lat <= self.max_lat):
+            return False
+        segs = self.strips.get(math.floor(lat / _BOUNDARY_STRIP_DEG))
+        if not segs:
+            return False
+        inside = False
+        for xi, yi, xj, yj in segs:
+            if (yi > lat) != (yj > lat) and lon < (xj - xi) * (lat - yi) / (yj - yi) + xi:
+                inside = not inside
+        return inside
+
+
+@dataclass(frozen=True)
+class IndexedPolygon:
+    outer: IndexedRing
+    holes: tuple[IndexedRing, ...]
+
+    def contains(self, lon: float, lat: float) -> bool:
+        if not self.outer.contains(lon, lat):
+            return False
+        return not any(hole.contains(lon, lat) for hole in self.holes)
 
 
 def unquote_tsv_cell(raw: str) -> str:
@@ -666,7 +758,10 @@ def merge_nodes_and_relations(
     )
 
 
-def validate_cameras(records: list[CameraRecord]) -> None:
+def validate_cameras(
+    records: list[CameraRecord],
+    boundaries: dict[str, list[IndexedPolygon]] | None = None,
+) -> None:
     if len(records) < MIN_TOTAL_CAMERAS:
         raise RuntimeError(f"Expected >= {MIN_TOTAL_CAMERAS} cameras worldwide, got {len(records)}")
     emitted_relations = sum(1 for r in records if r.camera_id.startswith("r:"))
@@ -676,6 +771,198 @@ def validate_cameras(records: list[CameraRecord]) -> None:
         cnt = sum(1 for r in records if south <= r.lat <= north and west <= r.lon <= east)
         if cnt < min_count:
             raise RuntimeError(f"Anchor check failed for {name}: expected >= {min_count}, got {cnt}")
+    hide_count = sum(1 for r in records if r.rule == RULE_HIDE)
+    if hide_count < MIN_HIDE_CAMERAS:
+        raise RuntimeError(f"Expected >= {MIN_HIDE_CAMERAS} hidden cameras (CH+LI), got {hide_count}")
+    danger_count = sum(1 for r in records if r.rule == RULE_DANGER_ZONE)
+    if danger_count < MIN_DANGER_ZONE_CAMERAS:
+        raise RuntimeError(f"Expected >= {MIN_DANGER_ZONE_CAMERAS} danger-zone cameras (FR), got {danger_count}")
+    if boundaries is not None:
+        for name, lat, lon, expected_rule in BORDER_POINT_CHECKS:
+            got = rule_for_point(lat, lon, boundaries)
+            if got != expected_rule:
+                raise RuntimeError(f"Border point check failed for {name}: expected {expected_rule!r}, got {got!r}")
+    for name, south, west, north, east, expected_rule, min_count in BORDER_CAMERA_BOXES:
+        cnt = sum(
+            1 for r in records if r.rule == expected_rule and south <= r.lat <= north and west <= r.lon <= east
+        )
+        if cnt < min_count:
+            raise RuntimeError(
+                f"Border camera check failed for {name} ({expected_rule!r}): expected >= {min_count}, got {cnt}"
+            )
+
+
+def _split_top_paren_groups(text: str) -> list[str]:
+    groups: list[str] = []
+    depth = 0
+    start: int | None = None
+    for idx, ch in enumerate(text):
+        if ch == "(":
+            if depth == 0:
+                start = idx
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and start is not None:
+                groups.append(text[start + 1 : idx])
+                start = None
+    return groups
+
+
+def _build_indexed_ring(raw: str) -> IndexedRing | None:
+    pts: list[tuple[float, float]] = []
+    min_lon = min_lat = float("inf")
+    max_lon = max_lat = float("-inf")
+    for chunk in raw.split(","):
+        parts = chunk.strip().split()
+        if len(parts) < 2:
+            continue
+        try:
+            lon = float(parts[0])
+            lat = float(parts[1])
+        except ValueError:
+            continue
+        if not (math.isfinite(lat) and math.isfinite(lon)):
+            continue
+        pts.append((lon, lat))
+        if lon < min_lon:
+            min_lon = lon
+        if lon > max_lon:
+            max_lon = lon
+        if lat < min_lat:
+            min_lat = lat
+        if lat > max_lat:
+            max_lat = lat
+    if len(pts) < 3:
+        return None
+    strips_mut: dict[int, list[tuple[float, float, float, float]]] = {}
+    n = len(pts)
+    for i in range(n):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % n]
+        if y1 == y2:
+            continue
+        lo, hi = (y1, y2) if y1 < y2 else (y2, y1)
+        b0 = math.floor(lo / _BOUNDARY_STRIP_DEG)
+        b1 = math.floor(hi / _BOUNDARY_STRIP_DEG)
+        seg = (x1, y1, x2, y2)
+        for b in range(b0, b1 + 1):
+            strips_mut.setdefault(b, []).append(seg)
+    strips = {b: tuple(segs) for b, segs in strips_mut.items()}
+    return IndexedRing(min_lon, min_lat, max_lon, max_lat, strips)
+
+
+def parse_wkt_polygons(raw: str) -> list[IndexedPolygon]:
+    text = unquote_tsv_cell(raw)
+    upper = text.upper()
+    if upper.startswith("POLYGON"):
+        open_idx = text.find("(")
+        close_idx = text.rfind(")")
+        if open_idx < 0 or close_idx <= open_idx:
+            return []
+        rings = [r for g in _split_top_paren_groups(text[open_idx + 1 : close_idx]) if (r := _build_indexed_ring(g)) is not None]
+        return [IndexedPolygon(rings[0], tuple(rings[1:]))] if rings else []
+    if upper.startswith("MULTIPOLYGON"):
+        open_idx = text.find("(")
+        close_idx = text.rfind(")")
+        if open_idx < 0 or close_idx <= open_idx:
+            return []
+        polys: list[IndexedPolygon] = []
+        for poly_group in _split_top_paren_groups(text[open_idx + 1 : close_idx]):
+            rings = [r for g in _split_top_paren_groups(poly_group) if (r := _build_indexed_ring(g)) is not None]
+            if rings:
+                polys.append(IndexedPolygon(rings[0], tuple(rings[1:])))
+        return polys
+    if upper.startswith("GEOMETRYCOLLECTION"):
+        open_idx = text.find("(")
+        close_idx = text.rfind(")")
+        if open_idx < 0 or close_idx <= open_idx:
+            return []
+        inner = text[open_idx + 1 : close_idx]
+        polys = []
+        # Split top-level geometries outside parentheses.
+        depth = 0
+        start = 0
+        for idx, ch in enumerate(inner):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                polys.extend(parse_wkt_polygons(inner[start:idx]))
+                start = idx + 1
+        polys.extend(parse_wkt_polygons(inner[start:]))
+        return polys
+    return []
+
+
+def parse_boundaries_tsv(tsv_text: str) -> dict[str, list[IndexedPolygon]]:
+    lines = _split_tsv_lines(tsv_text)
+    if not lines or not lines[0].startswith("?r\t?iso\t?wkt"):
+        raise RuntimeError("Unexpected QLever boundaries TSV header")
+    by_iso: dict[str, list[IndexedPolygon]] = {}
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        cols = line.split("\t", 2)
+        if len(cols) < 3:
+            raise RuntimeError(f"Truncated QLever boundaries TSV row (expected 3 columns, got {len(cols)})")
+        iso = unquote_tsv_cell(cols[1]).upper()
+        if not iso:
+            continue
+        polys = parse_wkt_polygons(cols[2])
+        if polys:
+            by_iso.setdefault(iso, []).extend(polys)
+    return by_iso
+
+
+def validate_boundaries(boundaries: dict[str, list[IndexedPolygon]]) -> None:
+    for iso in ("CH", "LI", "FR"):
+        if not boundaries.get(iso):
+            raise RuntimeError(f"Missing QLever country boundary polygons for {iso}")
+
+
+def _in_country(lat: float, lon: float, polys: list[IndexedPolygon]) -> bool:
+    return any(poly.contains(lon, lat) for poly in polys)
+
+
+def rule_for_point(lat: float, lon: float, boundaries: dict[str, list[IndexedPolygon]]) -> str:
+    if _in_country(lat, lon, boundaries.get("CH", ())) or _in_country(lat, lon, boundaries.get("LI", ())):
+        return RULE_HIDE
+    if _in_country(lat, lon, boundaries.get("FR", ())):
+        return RULE_DANGER_ZONE
+    return RULE_SHOW
+
+
+def stricter_rule(a: str, b: str) -> str:
+    return a if _RULE_RANK.get(a, 0) >= _RULE_RANK.get(b, 0) else b
+
+
+def apply_country_rules(
+    records: list[CameraRecord],
+    boundaries: dict[str, list[IndexedPolygon]],
+) -> list[CameraRecord]:
+    if not boundaries:
+        return records
+    out: list[CameraRecord] = []
+    for rec in records:
+        rule = rule_for_point(rec.lat, rec.lon, boundaries)
+        if rec.end_lat is not None and rec.end_lon is not None:
+            rule = stricter_rule(rule, rule_for_point(rec.end_lat, rec.end_lon, boundaries))
+        out.append(
+            CameraRecord(
+                camera_id=rec.camera_id,
+                lat=rec.lat,
+                lon=rec.lon,
+                kind=rec.kind,
+                maxspeed=rec.maxspeed,
+                direction=rec.direction,
+                end_lat=rec.end_lat,
+                end_lon=rec.end_lon,
+                rule=rule,
+            )
+        )
+    return out
 
 
 def serialize_cameras_tsv(records: list[CameraRecord], checked_date: str) -> str:
@@ -685,7 +972,7 @@ def serialize_cameras_tsv(records: list[CameraRecord], checked_date: str) -> str
         end_lon = f"{rec.end_lon:.5f}" if rec.end_lon is not None else ""
         lines.append(
             f"C\t{rec.camera_id}\t{rec.lat:.5f}\t{rec.lon:.5f}\t{rec.kind}\t"
-            f"{rec.maxspeed}\t{rec.direction}\t{end_lat}\t{end_lon}"
+            f"{rec.maxspeed}\t{rec.direction}\t{end_lat}\t{end_lon}\t{rec.rule}"
         )
     return "\n".join(lines) + "\n"
 
@@ -753,17 +1040,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--date", default=dt.datetime.now(dt.timezone.utc).date().isoformat())
     parser.add_argument("--nodes-tsv", type=pathlib.Path)
     parser.add_argument("--rels-tsv", type=pathlib.Path)
+    parser.add_argument("--boundaries-tsv", type=pathlib.Path)
     parser.add_argument("--skip-validate", action="store_true")
     args = parser.parse_args(argv)
 
     nodes_tsv = args.nodes_tsv.read_text("utf-8") if args.nodes_tsv else fetch_qlever_tsv(NODES_SPARQL)
     rels_tsv = args.rels_tsv.read_text("utf-8") if args.rels_tsv else fetch_qlever_tsv(RELS_SPARQL)
+    boundaries: dict[str, list[IndexedPolygon]] | None = None
+    if args.boundaries_tsv is not None:
+        boundaries = parse_boundaries_tsv(args.boundaries_tsv.read_text("utf-8"))
+        validate_boundaries(boundaries)
+    elif args.nodes_tsv is None and args.rels_tsv is None:
+        boundaries = parse_boundaries_tsv(fetch_qlever_tsv(BOUNDARIES_SPARQL))
+        validate_boundaries(boundaries)
 
     nodes = parse_nodes_tsv(nodes_tsv)
     rels = parse_relations_tsv(rels_tsv)
     records = merge_nodes_and_relations(nodes, rels)
+    if boundaries is not None:
+        records = apply_country_rules(records, boundaries)
     if not args.skip_validate:
-        validate_cameras(records)
+        validate_cameras(records, boundaries=boundaries)
 
     tsv = serialize_cameras_tsv(records, args.date)
     write_gzip_utf8(args.out, tsv)

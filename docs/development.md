@@ -483,7 +483,7 @@ flings the list on; a read taken while it moved sent a tap to where the row had 
 for updates it waits for the app to ask the feed, taps the row once more when no request came within
 45 s (not when a late one came while the row was found again), and fails the step with "Check for
 updates tapped twice, no feed request" after a second miss. When tapping Install, it checks that the
-offer dialog left (up to 3 taps, 1 s apart). After tapping Open settings, it polls `dumpsys window`
+offer dialog left (up to 3 taps only while Install stays on screen, never on empty reads). After tapping Open settings, it polls `dumpsys window`
 up to 30 s for Android's "Install unknown apps" settings page and re-taps Open settings every 4 s
 (up to 3 taps) while the button stays on screen.
 

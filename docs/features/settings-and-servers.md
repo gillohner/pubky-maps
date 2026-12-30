@@ -25,6 +25,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | Privacy | Clear search history | Delete recent searches (asks first). With none, the row only says so | [Search](search.md#recent-searches) |
 | Privacy | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
 | Local rules | Mushroom picking bans | Opens its page: switch whether banned days or hours mark an area closed and turn off sharing finds (on by default), list covered countries and cantons with sources and check dates | [Map](map.md#foraging) |
+| Local rules | Camera rules by country | Opens its page: switch whether country rules hide cameras in Switzerland and Liechtenstein and group cameras in France into 4 km danger zones (on by default), list countries with sources and check dates | [Directions](directions.md#the-route-sheet) |
 | Servers | Server lists | Add, remove, reorder and reset the servers of each service | [Server lists](#server-lists) |
 | Servers | Experimental | Typed posts (experimental), off by default, and the Experimental Nexus server list | [Typed posts](typed-posts.md) |
 | About | Pubky Maps, Check for updates, Check automatically, Licence, Source code, Open-source licences | Version, updates, licence, source code, open-source licences | [About](#about) |
@@ -88,7 +89,7 @@ Every service has an ordered list of servers:
 - Panoramax
 - Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer (the Layers panel's tiles)
 - Bitcoin layer (BTC Map)
-- Fuel prices (`fuel-manifest.json` and per-country gzipped bundles built by CI for `fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`)
+- Fuel prices (`fuel-manifest.json` and per-country gzipped bundles built by CI for `fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`)
 - Foraging forecast (Open-Meteo)
 - Departures (Transport API and Transitous / MOTIS)
 - Pkarr relays
@@ -253,7 +254,7 @@ tap.
 
 A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Distance, Zoom buttons, My vehicle, the map's type and layers, Offline mode, Download on Wi-Fi only,
 Keep new regions on the SD card, Open in other apps, What is stored online (naming where each kind
-goes, "Bookmarks to Homeserver, private"), Mushroom picking bans, Voice guidance, the server lists you changed ("2 server
+goes, "Bookmarks to Homeserver, private"), Mushroom picking bans, Camera rules by country, Voice guidance, the server lists you changed ("2 server
 lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:
 your sign-in, Bookmarks, Collections, Tags and Posts, downloaded maps, recent searches and what waits
 to be sent. **Reset** resets, **Cancel** changes nothing. If saving the reset fails, nothing changes
@@ -292,7 +293,7 @@ Settings are one JSON file with a schema version, written by AndroidX DataStore
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `settings/SettingsScreen.kt`, `settings/MyVehicleScreen.kt`, `settings/SettingsReset.kt`, `settings/MushroomPickingBansScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
+- `settings/SettingsScreen.kt`, `settings/MyVehicleScreen.kt`, `settings/SettingsReset.kt`, `settings/MushroomPickingBansScreen.kt`, `settings/CameraRulesScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
   `settings/AddServerScreen.kt`, `settings/StoredOnlineScreen.kt`, `settings/OpenInAppsScreen.kt`,
   `settings/ExperimentalScreen.kt`.
 - `ui/ListParts.kt` (the rows, group titles, intro paragraphs, badges and radio rows of every list

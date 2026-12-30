@@ -12,8 +12,9 @@ works without an OpenStreetMap account.
 - See your OpenStreetMap display name and refresh it, or tap **Sign out** to revoke the token on
   the server (`/oauth2/revoke`) and remove it from the phone.
 - On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
-  website, wheelchair access, vegan and vegetarian diet options, payment methods, or to mark a
-  place closed for good (`disused:<tag>`).
+  website, wheelchair access, vegan and vegetarian diet options, payment methods (with **Yes** /
+  **No** chips stacking below full-width labels when narrow or at large fonts), or to mark a place
+  closed for good (`disused:<tag>`).
 - On a dropped pin or typed coordinates page, tap **Add a missing place** to check nearby
   OpenStreetMap places and add a new place node (`PUT /api/0.6/node/create`) with its category,
   name and optional details.
@@ -60,7 +61,8 @@ works without an OpenStreetMap account.
   reads `/api/0.6/map?bbox=...` around the pin on the active OpenStreetMap server and lists places
   already on OpenStreetMap nearby.
 - **Update instead of duplicating:** tapping **Update instead** on a nearby place switches straight
-  to **Correct this place** for that existing OpenStreetMap element. If a nearby place looks like
+  to **Correct this place** for that existing OpenStreetMap element (stacking **Update instead**
+  below full-width place details when narrow or at large fonts). If a nearby place looks like
   the same place, you must confirm **This is a different place** before continuing.
 - **Place type, name and details:** pick a place type (searchable by name and OpenStreetMap preset
   translations in your phone's and the pin's local languages), enter the name (optional for utilities

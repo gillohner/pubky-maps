@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,7 +26,6 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -35,6 +33,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import to.pubky.maps.config.ServerUrl
@@ -45,6 +44,7 @@ import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.OsmPlaceCategory
 import to.pubky.maps.search.filterOsmPlaceCategories
 import to.pubky.maps.search.osmPlaceCategories
+import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.write.WritePage
@@ -413,29 +413,37 @@ private fun NearbyPlacesList(
             verticalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
             places.forEach { place ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                val canUpdate = place.osm.id > 0L
+                NoteWithAction(
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                        Text(place.displayTitle, style = MaterialTheme.typography.bodyLarge)
-                        val dist = "${place.distanceMeters.roundToInt()} m away"
-                        val subtitle = listOfNotNull(place.categoryLabel, dist).joinToString(" · ")
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (place.osm.id > 0L) {
-                        OutlinedButton(
-                            onClick = { onSwitchToEdit(OsmEditTarget(place.osm, place.name, place.point)) },
+                    note = {
+                        Column(
+                            Modifier.padding(end = if (canUpdate) Space.sm else 0.dp),
+                            verticalArrangement = Arrangement.spacedBy(Space.xs),
                         ) {
-                            Text("Update instead")
+                            Text(place.displayTitle, style = MaterialTheme.typography.bodyLarge)
+                            val dist = "${place.distanceMeters.roundToInt()} m away"
+                            val subtitle = listOfNotNull(place.categoryLabel, dist).joinToString(" · ")
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                    }
-                }
+                    },
+                    action =
+                        if (canUpdate) {
+                            {
+                                OutlinedButton(
+                                    onClick = { onSwitchToEdit(OsmEditTarget(place.osm, place.name, place.point)) },
+                                ) {
+                                    Text("Update instead")
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                )
             }
         }
     }

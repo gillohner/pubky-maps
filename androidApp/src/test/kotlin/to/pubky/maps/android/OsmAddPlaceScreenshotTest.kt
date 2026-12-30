@@ -259,6 +259,44 @@ class OsmAddPlaceScreenshotTest {
         }
 
     @Test
+    fun addPlaceNearbyLargeFontPhoneLight() =
+        capture("osm-add-place-nearby", Device.Phone, dark = false, largeFont = true) {
+            val nearby =
+                OsmNearbyPlace(
+                    osm = OsmId(OsmType.Node, 555),
+                    name = "Bäckerei Konditorei Zum Goldenen Stern",
+                    categoryLabel = "Bakery",
+                    primaryKey = "shop",
+                    primaryValue = "bakery",
+                    point = pin,
+                    distanceMeters = 18.0,
+                    tags = mapOf("shop" to "bakery", "name" to "Bäckerei Konditorei Zum Goldenen Stern"),
+                )
+            OsmAddPlacePage(
+                point = pin,
+                form = form,
+                onFormChange = {},
+                categoryQuery = "",
+                onCategoryQueryChange = {},
+                categories = categories,
+                nearbyPlaces = listOf(nearby),
+                fetchingNearby = false,
+                nearbyError = null,
+                reviewing = false,
+                onReview = {},
+                onBackToForm = {},
+                comment = "",
+                onCommentChange = {},
+                send = null,
+                onSend = {},
+                onConfirmNearbyAndSend = {},
+                onSwitchToEdit = {},
+                onClose = {},
+                osmUser = user,
+            )
+        }
+
+    @Test
     fun addPlaceReviewPhoneLight() =
         capture("osm-add-place-review", Device.Phone, dark = false) {
             OsmAddPlacePage(

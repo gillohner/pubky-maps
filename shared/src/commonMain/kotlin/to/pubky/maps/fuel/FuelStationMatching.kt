@@ -51,6 +51,8 @@ private val BRAND_STRIP_SUFFIXES =
         "d",
         "e.s.",
         "b.p.",
+        "ehf",
+        "hf",
     )
 
 private val UNBRANDED_VALUES =
@@ -66,6 +68,7 @@ private val UNBRANDED_VALUES =
         "no brand",
         "none",
         "unknown",
+        "bensinstod",
         "-",
     )
 
@@ -117,6 +120,16 @@ private val BRAND_ALIASES: Map<String, String> =
         "ok" to "ok",
         "ok plus" to "ok",
         "ok benzin" to "ok",
+        "atlantsolia" to "atlantsolia",
+        "costco" to "costco",
+        "costco iceland" to "costco",
+        "n1" to "n1",
+        "olis" to "olis",
+        "oliuverzlun islands" to "olis",
+        "oliuverslun islands" to "olis",
+        "orkan" to "orkan",
+        "orkan x" to "orkan",
+        "skeljungur" to "orkan",
         "repsol" to "repsol",
         "galp" to "galp",
         "tamoil" to "tamoil",
@@ -194,6 +207,11 @@ private val BRAND_ALIASES: Map<String, String> =
         "cora" to "cora",
     )
 
+private val EXACT_BRAND_OR_OPERATOR_ALIASES: Map<String, String> =
+    mapOf(
+        "ob" to "ob",
+    )
+
 private val MULTI_BRAND_ALIASES: Map<String, Set<String>> =
     mapOf(
         "mol ina" to setOf("mol", "ina"),
@@ -237,26 +255,35 @@ private fun cleanBrandText(raw: String?): String? =
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
 
-private fun canonicalizeKnownPhrase(phrase: String): Set<String>? {
+private fun canonicalizeKnownPhrase(
+    phrase: String,
+    includeExactBrandOrOperatorOnly: Boolean = false,
+): Set<String>? {
     MULTI_BRAND_ALIASES[phrase]?.let { return it }
     BRAND_ALIASES[phrase]?.let { return setOf(it) }
+    if (includeExactBrandOrOperatorOnly) {
+        EXACT_BRAND_OR_OPERATOR_ALIASES[phrase]?.let { return setOf(it) }
+    }
     return null
 }
 
-private fun knownBrandsInCleanText(cleaned: String): Set<String> {
+private fun knownBrandsInCleanText(
+    cleaned: String,
+    includeExactBrandOrOperatorOnly: Boolean = false,
+): Set<String> {
     if (cleaned in UNBRANDED_VALUES) return emptySet()
-    canonicalizeKnownPhrase(cleaned)?.let { return it }
+    canonicalizeKnownPhrase(cleaned, includeExactBrandOrOperatorOnly)?.let { return it }
     val withoutGenericCategory =
         cleaned
             .replace(Regex("""\bpetrol stations?\b"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
     if (withoutGenericCategory.isEmpty() || withoutGenericCategory in UNBRANDED_VALUES) return emptySet()
-    canonicalizeKnownPhrase(withoutGenericCategory)?.let { return it }
+    canonicalizeKnownPhrase(withoutGenericCategory, includeExactBrandOrOperatorOnly)?.let { return it }
     val tokens = withoutGenericCategory.split(' ').filter { it.isNotEmpty() && it !in BRAND_STRIP_SUFFIXES }
     if (tokens.isEmpty()) return emptySet()
     val joined = tokens.joinToString(" ")
-    canonicalizeKnownPhrase(joined)?.let { return it }
+    canonicalizeKnownPhrase(joined, includeExactBrandOrOperatorOnly)?.let { return it }
     val padded = " $withoutGenericCategory "
     val found = LinkedHashSet<String>()
     for (phrase in KNOWN_BRAND_PHRASES) {
@@ -272,19 +299,21 @@ internal fun normalizeFuelBrand(raw: String?): String? {
     val cleaned = cleanBrandText(raw) ?: return null
     if (cleaned in UNBRANDED_VALUES) return null
     BRAND_ALIASES[cleaned]?.let { return it }
+    EXACT_BRAND_OR_OPERATOR_ALIASES[cleaned]?.let { return it }
     val tokens = cleaned.split(' ').filter { it.isNotEmpty() && it !in BRAND_STRIP_SUFFIXES }
     if (tokens.isEmpty()) return null
     val joined = tokens.joinToString(" ")
     if (joined in UNBRANDED_VALUES) return null
     BRAND_ALIASES[joined]?.let { return it }
-    val known = knownBrandsInCleanText(cleaned)
+    EXACT_BRAND_OR_OPERATOR_ALIASES[joined]?.let { return it }
+    val known = knownBrandsInCleanText(cleaned, includeExactBrandOrOperatorOnly = true)
     return known.firstOrNull() ?: joined
 }
 
 /** Extracts ONLY known brands from a station's [name], ignoring generic/place words. */
 internal fun knownFuelBrandsFromName(name: String?): Set<String> {
     val cleaned = cleanBrandText(name) ?: return emptySet()
-    return knownBrandsInCleanText(cleaned)
+    return knownBrandsInCleanText(cleaned, includeExactBrandOrOperatorOnly = false)
 }
 
 private fun extractBrandSet(
@@ -299,22 +328,28 @@ private fun extractBrandSet(
     fun addExplicit(
         raw: String?,
         alwaysConflictable: Boolean,
+        suppressCanonicalBrands: Set<String> = emptySet(),
     ) {
         val cleaned = cleanBrandText(raw) ?: return
         if (cleaned in UNBRANDED_VALUES) return
-        val known = knownBrandsInCleanText(cleaned)
+        val known = knownBrandsInCleanText(cleaned, includeExactBrandOrOperatorOnly = true)
         if (known.isNotEmpty()) {
-            brands.addAll(known)
-            conflictBrands.addAll(known)
+            val filtered = if (suppressCanonicalBrands.isEmpty()) known else known - suppressCanonicalBrands
+            brands.addAll(filtered)
+            conflictBrands.addAll(filtered)
         } else {
             val norm = normalizeFuelBrand(raw) ?: return
+            if (norm in suppressCanonicalBrands) return
             brands.add(norm)
             if (alwaysConflictable) conflictBrands.add(norm)
         }
     }
 
     addExplicit(brand, alwaysConflictable = true)
-    addExplicit(operator, alwaysConflictable = false)
+    // OSM tags ÓB discount stations with brand=ÓB, operator=Olís (parent company); keep ÓB so
+    // an ÓB station cannot match a nearby higher-priced Olís station.
+    val suppressOperatorBrands = if ("ob" in brands) setOf("olis") else emptySet()
+    addExplicit(operator, alwaysConflictable = false, suppressCanonicalBrands = suppressOperatorBrands)
     if (useNameWhenBrandPresent || brands.isEmpty()) {
         val fromName = knownFuelBrandsFromName(name)
         brands.addAll(fromName)
@@ -347,7 +382,9 @@ private fun stripAccents(text: String): String =
                     'ù', 'ú', 'û', 'ü' -> 'u'
                     'ý', 'ÿ' -> 'y'
                     'ž' -> 'z'
-                    'đ' -> 'd'
+                    'đ', 'ð' -> 'd'
+                    'þ' -> "th"
+                    'æ' -> "ae"
                     else -> ch
                 },
             )

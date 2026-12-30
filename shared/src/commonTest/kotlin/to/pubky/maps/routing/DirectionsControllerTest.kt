@@ -70,7 +70,13 @@ class DirectionsControllerTest {
     private fun TestScope.controller(
         routing: Routing,
         health: ServiceHealth? = null,
-    ) = DirectionsController(routing, this, health, timeSource = testScheduler.timeSource)
+    ) = DirectionsController(
+        routing,
+        this,
+        health,
+        timeSource = testScheduler.timeSource,
+        camerasOnRoute = { _, _ -> null },
+    )
 
     private class FakeMatrixRouting(
         private val found: Route,
