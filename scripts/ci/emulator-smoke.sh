@@ -608,22 +608,34 @@ check_reopened_view() {
     echo "back: lift to destroy ${lift_ms:-unknown} ms"
     expect_view panned $(south_of "$last") || fail "the view at Back right after a pan was not stored; see map-view-panned.json"
 }
+# Waits up to 15 s for MainActivity's destroy after log tag "WORD NAME", failing early on a crash.
+wait_for_destroy() {
+    local name=$1 word=$2 step=$3 destroy=""
+    for _ in $(seq 1 15); do
+        check_no_crash "$step"
+        destroy=$(mark_to_destroy "$name" "$word")
+        [ -z "$destroy" ] || return 0
+        sleep 1
+    done
+    check_no_crash "$step"
+    fail "MainActivity was not destroyed ($step)"
+}
 check_release_activity_recreation() {
-    local night_state
+    local night_state started
     for night_state in yes no; do
-        adb shell cmd uimode night "$night_state"
-        sleep 2
+        adb shell "log -t PubkyMapsSmoke 'switch release-$night_state'; cmd uimode night $night_state"
+        wait_for_destroy "release-$night_state" switch "theme switch ($night_state)"
         wait_for "Show my location" 60 > /dev/null || fail "the map did not come back after theme switch ($night_state)"
         check_alive "theme switch ($night_state)"
     done
     adb shell am force-stop "$pkg"
     started=$(adb shell am start -W -a android.intent.action.VIEW -d "'geo:47.37,8.54?z=14'" -p "$pkg" 2>&1) || true
     if grep -q "Error" <<< "$started"; then fail "the map link did not reach the release app: $started"; fi
-    wait_for "Drag handle" 20 > /dev/null || fail "the map link opened no page on the release app"
+    wait_for "Drag handle" 60 > /dev/null || fail "the map link opened no page on the release app"
     adb shell input keyevent KEYCODE_BACK
     wait_gone "Drag handle" 5 || fail "Back did not close the page on the release app"
-    adb shell input keyevent KEYCODE_BACK
-    sleep 2
+    adb shell "log -t PubkyMapsSmoke 'lift release-back'; input keyevent KEYCODE_BACK"
+    wait_for_destroy release-back lift "back on the release app"
     check_no_crash "back on the release app"
 }
 if adb shell run-as "$pkg" true > /dev/null 2>&1; then

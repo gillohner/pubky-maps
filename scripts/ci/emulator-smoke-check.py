@@ -925,68 +925,156 @@ reopened_fn = extract_smoke_fn("check_reopened_view")
 expect("switch_theme_during_move switch switched" in reopened_fn and "switch_theme_during_move fling fling" in reopened_fn,
        f"check_reopened_view missing switch/fling calls: {reopened_fn}")
 
-# 7) Non-debug (release) APKs without run-as still test theme recreation and Back destruction.
+# 7) Non-debug (release) APKs without run-as still test theme recreation and Back destruction,
+# waiting for MainActivity's destroy via mark_to_destroy and giving cold geo: link starts 60 s.
 expect("check_release_activity_recreation" in smoke_text.split("if adb shell run-as", 1)[1],
        "emulator-smoke.sh else branch must call check_release_activity_recreation")
-release_fn = extract_smoke_fn("check_release_activity_recreation")
-with tempfile.TemporaryDirectory() as tmp:
-    tmp = Path(tmp)
-    (tmp / "bin").mkdir()
-    calls_file = tmp / "calls"
-    calls_file.write_text("")
-    fake_rel_adb = tmp / "bin" / "adb"
-    fake_rel_adb.write_text(
-        "#!/usr/bin/env bash\n"
-        f"echo \"$*\" >> {str(calls_file)!r}\n"
-        "if [ \"${FAIL_AT:-}\" = \"$*\" ]; then exit 1; fi\n"
-        "exit 0\n",
-        encoding="utf-8",
+
+
+def run_release_smoke(destroy_delay=2, missing_destroy_on="", crash_on="", crash_on_check_num=0):
+    rel_fns = "\n".join(
+        extract_smoke_fn(name)
+        for name in ("mark_to_destroy", "wait_for_destroy", "check_release_activity_recreation")
     )
-    fake_rel_adb.chmod(0o755)
-    rel_script = tmp / "test_release_smoke.sh"
-    rel_script.write_text(
-        f"""#!/usr/bin/env bash
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bin").mkdir()
+        state = tmp / "state"
+        state.mkdir()
+        (state / "calls").write_text("")
+        (state / "waits").write_text("")
+        (state / "sleeps").write_text("")
+        (state / "crash_checks").write_text("")
+        (state / "logcat").write_text("")
+        (state / "seq").write_text("0")
+        out = tmp / "out"
+        out.mkdir()
+        fake_rel_adb = tmp / "bin" / "adb"
+        fake_rel_adb.write_text(
+            "#!/usr/bin/env bash\n"
+            'state="$FAKE_REL_STATE"\n'
+            'echo "$*" >> "$state/calls"\n'
+            'if [ "$1" = "get-state" ]; then exit 0; fi\n'
+            'if [[ "$*" == logcat\\ -d\\ -v\\ epoch* ]]; then\n'
+            '    if [ -f "$state/pending_tag" ]; then\n'
+            '        rem=$(cat "$state/pending_rem")\n'
+            '        if [ "$rem" -le 0 ]; then\n'
+            '            tag=$(cat "$state/pending_tag")\n'
+            '            if [ "$tag" != "${MISSING_DESTROY_ON:-}" ]; then\n'
+            '                ts=$(cat "$state/pending_ts")\n'
+            '                printf "%d.250  1000  1000 I wm_on_destroy_called: [1,to.pubky.maps.android.MainActivity,performDestroy,0]\\n" "$ts" >> "$state/logcat"\n'
+            '            fi\n'
+            '            rm -f "$state/pending_tag" "$state/pending_rem" "$state/pending_ts"\n'
+            '        else\n'
+            '            echo $((rem - 1)) > "$state/pending_rem"\n'
+            '        fi\n'
+            '    fi\n'
+            '    cat "$state/logcat"\n'
+            '    exit 0\n'
+            'fi\n'
+            'if [[ "$*" == "shell "*PubkyMapsSmoke* ]]; then\n'
+            '    seq=$(cat "$state/seq")\n'
+            '    seq=$((seq + 1))\n'
+            '    echo "$seq" > "$state/seq"\n'
+            '    ts=$((1798235000 + seq * 10))\n'
+            '    tag=$(sed -n "s/.*\'\\([^\']*\\)\'.*/\\1/p" <<< "$*")\n'
+            '    printf "%d.000  1000  1000 I PubkyMapsSmoke: %s\\n" "$ts" "$tag" >> "$state/logcat"\n'
+            '    echo "$tag" > "$state/pending_tag"\n'
+            '    echo "$ts" > "$state/pending_ts"\n'
+            f'    echo "{destroy_delay}" > "$state/pending_rem"\n'
+            '    exit 0\n'
+            'fi\n'
+            'exit 0\n',
+            encoding="utf-8",
+        )
+        fake_rel_adb.chmod(0o755)
+        fake_sleep = tmp / "bin" / "sleep"
+        fake_sleep.write_text(
+            "#!/usr/bin/env bash\n"
+            'echo "$1" >> "$FAKE_REL_STATE/sleeps"\n'
+            'exit 0\n',
+            encoding="utf-8",
+        )
+        fake_sleep.chmod(0o755)
+        rel_script = tmp / "test_release_smoke.sh"
+        rel_script.write_text(
+            f"""#!/usr/bin/env bash
 set -euo pipefail
 pkg=to.pubky.maps
+out={out}
 fail() {{ echo "FAIL_MSG: $1" >&2; exit 1; }}
-wait_for() {{ return 0; }}
-wait_gone() {{ return 0; }}
-check_alive() {{ if [ -n "${{CRASH_ON:-}}" ] && [ "$1" = "$CRASH_ON" ]; then fail "crashed: $1"; fi; }}
-check_no_crash() {{ if [ -n "${{CRASH_ON:-}}" ] && [ "$1" = "$CRASH_ON" ]; then fail "crashed: $1"; fi; }}
-sleep() {{ return 0; }}
-{release_fn}
+wait_for() {{ echo "wait_for $1 $2" >> "$FAKE_REL_STATE/waits"; return 0; }}
+wait_gone() {{ echo "wait_gone $1 $2" >> "$FAKE_REL_STATE/waits"; return 0; }}
+check_alive() {{ check_no_crash "$1"; }}
+check_no_crash() {{
+    echo "$1" >> "$FAKE_REL_STATE/crash_checks"
+    if [ -n "${{CRASH_ON:-}}" ] && [ "$1" = "$CRASH_ON" ]; then
+        if [ "${{CRASH_ON_CHECK_NUM:-0}}" -eq 0 ] || [ "$(grep -cF "$1" "$FAKE_REL_STATE/crash_checks")" -ge "$CRASH_ON_CHECK_NUM" ]; then
+            fail "crashed: $1"
+        fi
+    fi
+}}
+{rel_fns}
 check_release_activity_recreation
 """,
-        encoding="utf-8",
-    )
-    rel_env = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"}
-    ok_res = subprocess.run(["bash", str(rel_script)], capture_output=True, text=True, env=rel_env, timeout=10)
-    rel_calls = calls_file.read_text().splitlines()
+            encoding="utf-8",
+        )
+        rel_env = {
+            **os.environ,
+            "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
+            "FAKE_REL_STATE": str(state),
+            "MISSING_DESTROY_ON": missing_destroy_on,
+            "CRASH_ON": crash_on,
+            "CRASH_ON_CHECK_NUM": str(crash_on_check_num),
+        }
+        res = subprocess.run(["bash", str(rel_script)], capture_output=True, text=True, env=rel_env, timeout=15)
+        return (
+            res.returncode,
+            res.stdout,
+            res.stderr,
+            (state / "calls").read_text().splitlines(),
+            (state / "waits").read_text().splitlines(),
+            (state / "sleeps").read_text().splitlines(),
+            (state / "logcat").read_text().splitlines(),
+        )
+
+
+rc, out_s, err_s, rel_calls, rel_waits, rel_sleeps, rel_logcat = run_release_smoke(destroy_delay=2)
+expect(
+    rc == 0
+    and any("cmd uimode night yes" in c and "PubkyMapsSmoke" in c for c in rel_calls)
+    and any("cmd uimode night no" in c and "PubkyMapsSmoke" in c for c in rel_calls)
+    and sum(1 for c in rel_calls if "input keyevent KEYCODE_BACK" in c) == 2
+    and "wait_for Drag handle 60" in rel_waits
+    and len(rel_sleeps) == 6
+    and all(s == "1" for s in rel_sleeps)
+    and sum(1 for line in rel_logcat if "wm_on_destroy_called" in line) == 3,
+    f"release recreation helper failed: rc={rc} calls={rel_calls} waits={rel_waits} sleeps={rel_sleeps} logcat={rel_logcat} err={err_s!r}",
+)
+for missing_tag, label in (
+    ("switch release-yes", "theme switch (yes)"),
+    ("switch release-no", "theme switch (no)"),
+    ("lift release-back", "back on the release app"),
+):
+    rc, _, err_s, _, _, _, _ = run_release_smoke(destroy_delay=0, missing_destroy_on=missing_tag)
     expect(
-        ok_res.returncode == 0
-        and "shell cmd uimode night yes" in rel_calls
-        and "shell cmd uimode night no" in rel_calls
-        and rel_calls.count("shell input keyevent KEYCODE_BACK") == 2,
-        f"release recreation helper failed: rc={ok_res.returncode} calls={rel_calls} err={ok_res.stderr!r}",
+        rc != 0 and f"MainActivity was not destroyed ({label})" in err_s,
+        f"release helper missed missing destroy for {missing_tag}: rc={rc} err={err_s!r}",
     )
-    crash_theme = subprocess.run(
-        ["bash", str(rel_script)],
-        capture_output=True,
-        text=True,
-        env={**rel_env, "CRASH_ON": "theme switch (yes)"},
-        timeout=10,
-    )
-    expect(crash_theme.returncode != 0 and "theme switch (yes)" in crash_theme.stderr,
-           f"release helper missed theme-switch crash: rc={crash_theme.returncode} err={crash_theme.stderr!r}")
-    crash_back = subprocess.run(
-        ["bash", str(rel_script)],
-        capture_output=True,
-        text=True,
-        env={**rel_env, "CRASH_ON": "back on the release app"},
-        timeout=10,
-    )
-    expect(crash_back.returncode != 0 and "back on the release app" in crash_back.stderr,
-           f"release helper missed back crash: rc={crash_back.returncode} err={crash_back.stderr!r}")
+rc, _, err_s, _, _, crash_sleeps, _ = run_release_smoke(
+    destroy_delay=10, crash_on="theme switch (yes)", crash_on_check_num=1
+)
+expect(
+    rc != 0 and "crashed: theme switch (yes)" in err_s and crash_sleeps == [],
+    f"release helper missed theme-switch crash before destroy: rc={rc} sleeps={crash_sleeps} err={err_s!r}",
+)
+rc, _, err_s, _, _, crash_sleeps, _ = run_release_smoke(
+    destroy_delay=2, crash_on="back on the release app", crash_on_check_num=2
+)
+expect(
+    rc != 0 and "crashed: back on the release app" in err_s and len(crash_sleeps) == 5,
+    f"release helper missed back crash before destroy: rc={rc} sleeps={crash_sleeps} err={err_s!r}",
+)
 
 if failures:
     for f in failures:
