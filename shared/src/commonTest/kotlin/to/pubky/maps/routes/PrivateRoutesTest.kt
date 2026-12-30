@@ -2998,8 +2998,9 @@ class PrivateRoutesTest {
             runCurrent()
             assertTrue(controller.isTrackSaved(openedTrack), "account A initially shows recA as kept")
 
-            // 1. Tap Keep on A while a new decode for A is suspended, then switch A -> B.
-            // B also owns recB with the same track, so A's tap must NOT delete B's route or save into B.
+            // 1. Tap Keep on A's shown route while a new decode for A is suspended, then switch A -> B
+            // before handling runs. B also owns recB with the same track, so neither A's nor B's route may
+            // be deleted, nothing is saved into B, and B sees no message.
             val otherRecA =
                 PrivateRouteRecord(
                     uri = "pubky://$me/priv/maps/v1/posts/r_sw_a2",
@@ -3015,18 +3016,15 @@ class PrivateRoutesTest {
             assertFalse(heldDecode.isEmpty())
 
             controller.toggleSaveTrack(openedTrack) { openedText }
-            runCurrent()
             accountFlow.value = accountB
             holdDecode = false
             while (heldDecode.isNotEmpty()) heldDecode.removeFirst().run()
             runCurrent()
 
-            // The tap on A's route shown as kept removes that route of A at once; B's route is never touched.
-            assertEquals(listOf(recA.uri), deletes, "A -> B after the tap must never delete B's route")
-            assertTrue(saves.isEmpty(), "A -> B after the tap must never save A's route into B")
-            assertTrue(store.list().isEmpty(), "A -> B after the tap must never fall back to phone routes")
-            assertEquals(listOf("Removed “Hike”"), mapMsgs.map { it.text })
-            mapMsgs.clear()
+            assertTrue(deletes.isEmpty(), "A -> B between tap and handling must not delete A's or B's route")
+            assertTrue(saves.isEmpty(), "A -> B between tap and handling must never save A's route into B")
+            assertTrue(store.list().isEmpty(), "A -> B between tap and handling must never fall back to phone routes")
+            assertTrue(mapMsgs.isEmpty(), "A -> B between tap and handling must emit no message on B")
 
             // 2. Experimental turned off while remote decode for B is suspended: aborts with SAVE_FAILED, no phone fallback.
             holdDecode = true
@@ -3552,6 +3550,31 @@ class PrivateRoutesTest {
             assertTrue(rig.store.list().isEmpty(), "a phone route is removed whatever Experimental says")
             assertEquals("Removed “Hike”", rig.messages.last().text)
             assertTrue(rig.deletes.isEmpty() && rig.saves.isEmpty())
+        }
+
+    @Test
+    fun accountSwitchDuringSuspendedInitialDecodeAbortsKeepSaveWithoutSavingOrMessage() =
+        runTest(StandardTestDispatcher()) {
+            val accountB = "o3fmowhpmn7nifmt6cfaebex3nmuirmhf7smbzwfmbqrhbmy8hgy"
+            val rig = KeepTapRig(this, me)
+            val recA = rig.record(me, "r_init_a")
+            val recB = rig.record(accountB, "r_init_b")
+            rig.hold = true
+            rig.remote.value = listOf(OwnPrivateRoute(recA), OwnPrivateRoute(recB))
+            rig.controller.load()
+            runCurrent()
+            assertFalse(rig.controller.isTrackSaved(hikeTrack()), "undecoded recA is not shown as kept yet")
+
+            rig.controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            rig.account.value = accountB
+            rig.release()
+            runCurrent()
+
+            assertTrue(rig.saves.isEmpty(), "A -> B during suspended initial decode must not save into B")
+            assertTrue(rig.deletes.isEmpty(), "A -> B during suspended initial decode must not delete B's route")
+            assertTrue(rig.store.list().isEmpty(), "A -> B during suspended initial decode must not fall back to phone")
+            assertTrue(rig.messages.isEmpty(), "A -> B during suspended initial decode must emit no message on B")
         }
 
     /** A private-route bridge with a held decode, a switchable account and Experimental, recording what it is asked. */
