@@ -3,6 +3,7 @@ package to.pubky.maps.offline.regions
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.map.MapRestView
 import to.pubky.maps.map.customAreaInView
+import to.pubky.maps.map.mapRegionNotice
 import to.pubky.maps.map.mapStyleList
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.OfflineMap
@@ -258,5 +259,119 @@ class RegionNoticeTest {
         assertFalse(customAreaInView(MapRestView(9.05, 47.05, zoom = 14.0, view = farView), areas, hasRegions = false))
         assertFalse(customAreaInView(null, areas, hasRegions = false))
         assertFalse(customAreaInView(inside, emptyList(), hasRegions = false))
+    }
+
+    // What the map shows at a resting view: whether a custom area keeps its map drawn, and the notice.
+    // [connected]: Offline mode on with a connection; else no connection with Offline mode off.
+    private fun shownAt(
+        rest: MapRestView,
+        areas: List<AreaBounds>,
+        phone: RegionsState = empty,
+        connected: Boolean = true,
+    ): Pair<Boolean, RegionNotice?> =
+        customAreaInView(rest, areas, phone.hasRegionsOrWorld()) to
+            mapRegionNotice(
+                offlineMode = connected,
+                connected = connected,
+                rest = rest,
+                tree = tree,
+                boundaries = boundaries,
+                phone = phone,
+                dismissed = emptySet(),
+                ready = null,
+                areas = areas,
+            )
+
+    private fun RegionsState.hasRegionsOrWorld() = installed.isNotEmpty() || world != null
+
+    private fun readyAreas(vararg frames: AreaBounds) =
+        wholeAreaBounds(
+            OfflineMapsState.Ready(
+                frames.mapIndexed { i, frame ->
+                    OfflineMap("a$i", "Area $i", 1, OfflineMapStatus.Ready, 1, bounds = frame)
+                },
+            ),
+        )
+
+    @Test
+    fun anAreaTouchingOneCornerOfTheViewKeepsItsMapButNotTheNotice() {
+        // Nairobi, where the fixture list has no region: the phone holds no map at the centre.
+        val area = readyAreas(AreaBounds(west = 36.81, south = -1.29, east = 36.82, north = -1.28)).single()
+        // The view's south-west corner is the area's north-east corner.
+        val touching = AreaBounds(west = area.east, south = area.north, east = area.east + 0.02, north = area.north + 0.04)
+        val rest = MapRestView(touching.centerLon, touching.centerLat, zoom = 14.0, view = touching)
+        assertEquals(true to RegionNotice.NoMap, shownAt(rest, listOf(area)))
+        // A sliver of the area in the corner: the same.
+        val sliver = touching.copy(west = area.east - 0.001, south = area.north - 0.001)
+        assertEquals(true to RegionNotice.NoMap, shownAt(rest.copy(view = sliver), listOf(area)))
+        // Without a connection, Offline mode off: the same.
+        assertEquals(true to RegionNotice.NoMap, shownAt(rest, listOf(area), connected = false))
+    }
+
+    @Test
+    fun twoAreasWithAGapAtTheCentreKeepTheNotice() {
+        val areas =
+            readyAreas(
+                AreaBounds(west = 100.49, south = 13.74, east = 100.495, north = 13.745),
+                AreaBounds(west = 100.56, south = 13.74, east = 100.565, north = 13.745),
+            )
+        val (left, right) = areas
+        assertTrue(left.east < right.west)
+        // Bangkok, the view from inside one area to inside the other, its centre in the gap between them.
+        val view = AreaBounds(west = left.east - 0.005, south = left.south, east = right.west + 0.005, north = left.north)
+        val gap = MapRestView((left.east + right.west) / 2, left.centerLat, zoom = 13.0, view = view)
+        assertFalse(areas.any { it.holds(gap.lon, gap.lat) })
+        assertEquals(true to RegionNotice.NoMap, shownAt(gap, areas))
+        // Panned into one of them: its map, no notice.
+        assertEquals(true to null, shownAt(gap.copy(lon = left.east - 0.001), areas))
+
+        // Two areas in neighbouring tiles that cover the view between them: the seam at the centre is in both.
+        val next = readyAreas(AreaBounds(west = left.east + 0.001, south = 13.74, east = left.east + 0.002, north = 13.745)).single()
+        assertEquals(left.east, next.west)
+        val seam = MapRestView(left.east, left.centerLat, zoom = 15.0, view = view.copy(west = left.east - 0.005, east = left.east + 0.005))
+        assertEquals(true to null, shownAt(seam, listOf(left, next)))
+    }
+
+    @Test
+    fun anAreaAtTheEdgeLeavesTheRegionAtTheCentreItsChipAndDownload() {
+        // An area next to the centre, inside the city region: the centre is not in its tile box.
+        val area = readyAreas(AreaBounds(west = 4.95, south = 4.99, east = 4.96, north = 5.0)).single()
+        val view = AreaBounds(west = area.east - 0.003, south = area.south, east = area.east + 0.03, north = area.north)
+        val rest = MapRestView(area.east + 0.012, area.centerLat, zoom = 14.0, view = view)
+        assertFalse(area.holds(rest.lon, rest.lat))
+
+        fun with(
+            phase: DownloadPhase,
+            done: Long = 0,
+        ) = empty.copy(downloads = listOf(RegionDownload(packOf("city"), phase, done, auto = false)))
+        assertEquals(true to RegionNotice.Download("city", "City", 550_000), shownAt(rest, listOf(area)))
+        assertEquals(
+            true to RegionNotice.Downloading("city", "City", 42),
+            shownAt(rest, listOf(area), with(DownloadPhase.Downloading, 231_000)),
+        )
+        assertEquals(true to RegionNotice.Failed("city", "City"), shownAt(rest, listOf(area), with(DownloadPhase.Failed("x"))))
+        assertEquals(
+            true to RegionNotice.Waiting("city", "City", WaitReason.Connection),
+            shownAt(rest, listOf(area), with(DownloadPhase.Waiting(WaitReason.Connection)), connected = false),
+        )
+        // At the area's centre: its map, nothing said.
+        assertEquals(true to null, shownAt(rest.copy(lon = area.centerLon), listOf(area), with(DownloadPhase.Downloading, 231_000)))
+    }
+
+    @Test
+    fun shibuyaFromTheEmulatorRunSaysWhatThePhoneHoldsAtTheCentre() {
+        // The custom area framed around Shibuya station; MapLibre keeps its whole zoom-14 tile.
+        val area = readyAreas(AreaBounds(west = 139.698, south = 35.658, east = 139.702, north = 35.662)).single()
+        assertEquals(35.6573, area.south, 0.0001)
+        // About the emulator's view at zoom 16.2 on a 412 x 915 dp phone: its centre near Dogenzaka-ue,
+        // 55 m south of the tile, its lower part outside the area.
+        val centreLat = area.south - 0.0005
+        val view = AreaBounds(west = 139.6976, south = centreLat - 0.0035, east = 139.7014, north = centreLat + 0.0035)
+        val rest = MapRestView(139.6995, centreLat, zoom = 16.2, view = view)
+        // The style keeps the area's map; the notice says the phone holds no map at the centre.
+        assertEquals(true to RegionNotice.NoMap, shownAt(rest, listOf(area)))
+        assertEquals(true to RegionNotice.NoMap, shownAt(rest, listOf(area), connected = false))
+        // Moved 66 m north, the centre is in the tile: no notice.
+        assertEquals(true to null, shownAt(rest.copy(lat = area.south + 0.0001), listOf(area)))
     }
 }

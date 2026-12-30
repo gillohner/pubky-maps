@@ -127,7 +127,10 @@ the search bar names the smallest region around the map's centre (the list's bou
   says "No map of this area on this phone"; a tap opens Offline maps. Without a connection, a map
   whose online styles failed says the same, and loads again by itself once the connection is back.
 - A region on the phone, or a whole custom area's zoom-14 tile box, that holds the centre draws the
-  map: no notice.
+  map: no notice. A custom area that only reaches into the view, at an edge, at a corner or on both
+  sides of the centre, may still draw its map there, but the notice says what the phone holds at
+  the centre: "No map of this area on this phone", or the chip and download state of the region
+  there.
 - The chip's Download does what a row's Download does: the mobile-data question, and a snackbar
   naming both sizes when the phone has no room (in place of any other snackbar).
 - A sheet raised over the chip covers it, and TalkBack does not reach it there.

@@ -122,11 +122,14 @@ import to.pubky.maps.offline.fitsInOneDownload
 import to.pubky.maps.offline.holds
 import to.pubky.maps.offline.overlaps
 import to.pubky.maps.offline.regions.RegionActions
+import to.pubky.maps.offline.regions.RegionBoundaries
 import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.offline.regions.RegionQuestionDialogs
 import to.pubky.maps.offline.regions.RegionRow
 import to.pubky.maps.offline.regions.RegionRowState
+import to.pubky.maps.offline.regions.RegionTree
 import to.pubky.maps.offline.regions.Regions
+import to.pubky.maps.offline.regions.RegionsState
 import to.pubky.maps.offline.regions.RegionsUi
 import to.pubky.maps.offline.regions.regionNotice
 import to.pubky.maps.offline.regions.regionsStyle
@@ -2886,6 +2889,28 @@ fun mapStyleList(
     }
 
 /**
+ * The region notice for the map resting at [rest]: [regionNotice] at its centre, in Offline mode or
+ * without a connection. Only an area that holds the centre silences it; [rest]'s visible bounds are
+ * not read, unlike [customAreaInView]: an area that only reaches into the view at an edge keeps its
+ * map drawn, while the notice still says what the phone holds at the centre—"No map of this area",
+ * or the download chip and download state of the region there.
+ */
+internal fun mapRegionNotice(
+    offlineMode: Boolean,
+    connected: Boolean,
+    rest: MapRestView?,
+    tree: RegionTree?,
+    boundaries: RegionBoundaries?,
+    phone: RegionsState,
+    dismissed: Set<String>,
+    ready: String?,
+    areas: List<AreaBounds>,
+): RegionNotice? =
+    rest?.let { (lon, lat, zoom) ->
+        regionNotice(offlineMode || !connected, zoom, lon, lat, tree, boundaries, phone, dismissed, ready, areas)
+    }
+
+/**
  * Offline mode and the downloaded regions on the map: the notice of the region around the map's
  * resting centre (from zoom 7, in Offline mode or without a connection), what a tap on it does
  * (Download, with the mobile-data question; else Offline maps), its dismissal for this run, and
@@ -2943,11 +2968,7 @@ internal fun mapRegionsUi(
             ready = null
         }
     }
-    val at = rest
-    val notice =
-        at?.let { (lon, lat, zoom) ->
-            regionNotice(offlineMode || !connected, zoom, lon, lat, catalog.tree, boundaries, phone, dismissed, ready, areas)
-        }
+    val notice = mapRegionNotice(offlineMode, connected, rest, catalog.tree, boundaries, phone, dismissed, ready, areas)
     val noticeRegion = (notice as? RegionNotice.Downloading)?.id ?: (notice as? RegionNotice.Waiting)?.id
     LaunchedEffect(noticeRegion) { if (noticeRegion != null) following = noticeRegion }
     val actions =
