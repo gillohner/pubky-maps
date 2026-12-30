@@ -1000,16 +1000,75 @@ internal fun motorhomeAccessText(facts: Map<String, String>): String? {
     return "${mh.second} · ${caravan.second}"
 }
 
+private val POWER_YES_TOKENS = setOf("yes", "y", "designated", "permissive", "public", "true", "electricity", "power")
+private val POWER_NO_TOKENS = setOf("no", "false", "0")
+private val POWER_SOCKET_EXACT =
+    setOf(
+        "schuko",
+        "europlug",
+        "bs_1363",
+        "bs1363",
+        "bs_546",
+        "as_3112",
+        "as3112",
+        "as_3123",
+        "as3123",
+        "as3123_5pin",
+        "sev_1011",
+        "sev1011",
+        "iec_60309",
+        "iec60309",
+        "type_e",
+        "type_f",
+        "type_g",
+        "type_j",
+        "type_k",
+        "type_l",
+        "type_b",
+        "type_c",
+        "type_2",
+        "ccs",
+        "chademo",
+        "caravan_socket",
+        "socket",
+        "sockets",
+    )
+private val POWER_COUNT_PREFIX_REGEX = Regex("""^([1-9]\d*)\s*x\s*(.+)$""")
+private val POWER_CEE_REGEX = Regex("""^cee(?:_?[a-z0-9]+)*$""")
+private val POWER_NEMA_REGEX = Regex("""^(?:nema(?:[_ -]?[a-z0-9]+)+|(?:tt|l?\d+)-\d+r)$""")
+private val POWER_USB_REGEX = Regex("""^usb(?:[_ -]?[ac])?$""")
+private val POWER_AMOUNT_REGEX = Regex("""^(?:max\s+)?(\d+(?:[.,]\d+)?)(?:\s*(?:a|amp|amps|v|volt|volts|w|kw|va|kva|hz))?$""")
+
+private fun isRecognizedPowerSocketOrAmount(tokenLower: String): Boolean {
+    val stripped =
+        POWER_COUNT_PREFIX_REGEX
+            .matchEntire(tokenLower)
+            ?.groupValues
+            ?.get(2)
+            ?.trim()
+            ?: tokenLower
+    if (stripped in POWER_SOCKET_EXACT ||
+        POWER_CEE_REGEX.matches(stripped) ||
+        POWER_NEMA_REGEX.matches(stripped) ||
+        POWER_USB_REGEX.matches(stripped)
+    ) {
+        return true
+    }
+    val amountMatch = POWER_AMOUNT_REGEX.matchEntire(tokenLower) ?: return false
+    val numeric = amountMatch.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return false
+    return numeric.isFinite() && numeric > 0.0
+}
+
 internal fun powerSupplyText(facts: Map<String, String>): String? {
     val raw = facts["power_supply"]?.trim()?.ifEmpty { null } ?: return null
     val lower = raw.lowercase()
     if (lower in IGNORED_DETAIL_VALUES) return null
     return when (lower) {
-        "no", "false", "0" -> {
+        in POWER_NO_TOKENS -> {
             "No power"
         }
 
-        "yes", "designated", "true", "electricity", "power" -> {
+        in POWER_YES_TOKENS -> {
             "Power hookup"
         }
 
@@ -1031,17 +1090,17 @@ internal fun powerSupplyText(facts: Map<String, String>): String? {
                                 null
                             }
 
-                            tokenLower == "no" || tokenLower == "false" || tokenLower == "0" -> {
+                            tokenLower in POWER_NO_TOKENS -> {
                                 sawNo = true
                                 null
                             }
 
-                            tokenLower == "yes" || tokenLower == "true" || tokenLower == "designated" -> {
+                            tokenLower in POWER_YES_TOKENS -> {
                                 sawYes = true
                                 null
                             }
 
-                            else -> {
+                            isRecognizedPowerSocketOrAmount(tokenLower) -> {
                                 trimmed
                                     .replace('_', ' ')
                                     .split(' ')
@@ -1054,12 +1113,16 @@ internal fun powerSupplyText(facts: Map<String, String>): String? {
                                         }
                                     }
                             }
+
+                            else -> {
+                                null
+                            }
                         }
                     }.distinct()
             when {
-                parts.isNotEmpty() -> "Power hookup (${parts.joinToString(", ")})"
-                sawYes -> "Power hookup"
-                sawNo -> "No power"
+                parts.isNotEmpty() && !sawNo -> "Power hookup (${parts.joinToString(", ")})"
+                sawYes && !sawNo -> "Power hookup"
+                sawNo && !sawYes && parts.isEmpty() -> "No power"
                 else -> null
             }
         }
@@ -1308,15 +1371,17 @@ private fun parseMonthToken(raw: String): Int? {
 
 private fun seasonMonthBounds(
     token: String,
-    southernHemisphere: Boolean,
-): Pair<Int, Int>? =
-    when (token.trim().lowercase()) {
-        "spring" -> if (southernHemisphere) 9 to 11 else 3 to 5
-        "summer" -> if (southernHemisphere) 12 to 2 else 6 to 8
-        "autumn", "fall" -> if (southernHemisphere) 3 to 5 else 9 to 11
-        "winter" -> if (southernHemisphere) 6 to 8 else 12 to 2
+    southernHemisphere: Boolean?,
+): Pair<Int, Int>? {
+    val southern = southernHemisphere ?: return null
+    return when (token.trim().lowercase()) {
+        "spring" -> if (southern) 9 to 11 else 3 to 5
+        "summer" -> if (southern) 12 to 2 else 6 to 8
+        "autumn", "fall" -> if (southern) 3 to 5 else 9 to 11
+        "winter" -> if (southern) 6 to 8 else 12 to 2
         else -> null
     }
+}
 
 private fun monthInCyclicRange(
     month: Int,
@@ -1327,7 +1392,7 @@ private fun monthInCyclicRange(
 private fun evaluateSeasonalSegment(
     segment: String,
     date: LocalDate,
-    southernHemisphere: Boolean,
+    southernHemisphere: Boolean?,
 ): SeasonState {
     val norm = segment.trim().lowercase().replace('_', ' ')
     if (norm.isEmpty() || norm in IGNORED_DETAIL_VALUES || norm == "yes") return SeasonState.Unknown
@@ -1381,9 +1446,12 @@ private fun evaluateSeasonalSegment(
     return if (sawKnown) SeasonState.OutOfSeason else SeasonState.Unknown
 }
 
+private val SEASON_OFF_REGEX = Regex("""\b(?:off|closed)\b""", RegexOption.IGNORE_CASE)
+
 /**
  * Evaluates an OSM `seasonal` value at [date] (adjusting named seasons for southern-hemisphere
- * [latitude]). Unknown or ambiguous values (`"yes"`, `"none"`, empty) return [SeasonState.Unknown].
+ * [latitude], returning [SeasonState.Unknown] for named seasons without a finite [latitude]).
+ * Unknown or ambiguous values (`"yes"`, `"none"`, empty) return [SeasonState.Unknown].
  */
 internal fun seasonStateAt(
     seasonal: String?,
@@ -1391,7 +1459,18 @@ internal fun seasonStateAt(
     latitude: Double? = null,
 ): SeasonState {
     val raw = seasonal?.trim()?.ifEmpty { null } ?: return SeasonState.Unknown
-    val southern = latitude != null && latitude.isFinite() && latitude < 0.0
+    if (';' in raw && SEASON_OFF_REGEX.containsMatchIn(raw)) {
+        val scheduleStatus =
+            OpeningSchedule
+                .parse(raw)
+                ?.status(LocalDateTime(date, LocalTime(12, 0)))
+        when (scheduleStatus) {
+            is OpeningStatus.Open -> return SeasonState.InSeason
+            is OpeningStatus.Closed -> return SeasonState.OutOfSeason
+            OpeningStatus.Unknown, null -> Unit
+        }
+    }
+    val southern = latitude?.takeIf { it.isFinite() }?.let { it < 0.0 }
     val parts =
         raw.split(';').flatMap { part ->
             val trimmed = part.trim()
@@ -1418,9 +1497,10 @@ internal fun seasonStateAt(
 }
 
 /**
- * True when an overnight place is proven open right now by [openingHours] or in season by
- * [seasonal] at [point]'s local clock (`clock.at(point)`), and neither marks it closed or out of
- * season.
+ * True when an overnight place is proven open right now by [openingHours] (and not out of season
+ * by [seasonal]), or in season by [seasonal] when [openingHours] is blank, at [point]'s local
+ * clock (`clock.at(point)`). A non-blank [openingHours] that cannot be parsed or evaluates to
+ * [OpeningStatus.Unknown] returns false.
  */
 internal fun isOvernightOpenOrInSeason(
     openingHours: String?,
@@ -1429,10 +1509,11 @@ internal fun isOvernightOpenOrInSeason(
     clock: PlaceClock,
 ): Boolean {
     val local = clock.at(point)
-    val hoursStatus = openingHours?.let(OpeningSchedule::parse)?.status(local)
-    if (hoursStatus is OpeningStatus.Closed) return false
     val seasonStatus = seasonStateAt(seasonal, local.date, point?.lat)
     if (seasonStatus == SeasonState.OutOfSeason) return false
-    if (hoursStatus is OpeningStatus.Open) return true
+    val rawHours = openingHours?.trim()?.takeIf { it.isNotEmpty() }
+    if (rawHours != null) {
+        return OpeningSchedule.parse(rawHours)?.status(local) is OpeningStatus.Open
+    }
     return seasonStatus == SeasonState.OpenAllYear || seasonStatus == SeasonState.InSeason
 }

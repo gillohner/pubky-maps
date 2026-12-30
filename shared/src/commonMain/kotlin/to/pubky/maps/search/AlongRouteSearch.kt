@@ -216,6 +216,8 @@ class AlongRouteSearch(
     val vehicleLengthMeters: () -> Double? = { null },
     val preferredFuel: () -> String? = { null },
     val clock: () -> PlaceClock = ::defaultPlaceClock,
+    val zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
+    val ensureTimeZonesLoaded: suspend () -> Unit = { PlaceTimeZones.ensureLoaded(io) },
 )
 
 /**
@@ -233,6 +235,7 @@ class AlongRouteController(
 
     private var job: Job? = null
     private var detourJob: Job? = null
+    private var timeZoneLoadJob: Job? = null
     private var allCorridorHits: List<AlongRoutePlace> = emptyList()
     private var allFittingHits: List<AlongRoutePlace> = emptyList()
     private var allUnfilteredHits: List<AlongRoutePlace> = emptyList()
@@ -240,12 +243,16 @@ class AlongRouteController(
     private var userPickedFuelGrade: Boolean = false
     private var resolvedPreferredFuel: String? = null
     private var nextSearchId = 0
+    private val attemptedDetourUris = HashSet<String>()
 
     fun open() {
         job?.cancel()
         job = null
         detourJob?.cancel()
         detourJob = null
+        timeZoneLoadJob?.cancel()
+        timeZoneLoadJob = null
+        attemptedDetourUris.clear()
         allCorridorHits = emptyList()
         allFittingHits = emptyList()
         allUnfilteredHits = emptyList()
@@ -260,6 +267,9 @@ class AlongRouteController(
         job = null
         detourJob?.cancel()
         detourJob = null
+        timeZoneLoadJob?.cancel()
+        timeZoneLoadJob = null
+        attemptedDetourUris.clear()
         allCorridorHits = emptyList()
         allFittingHits = emptyList()
         allUnfilteredHits = emptyList()
@@ -274,6 +284,9 @@ class AlongRouteController(
         job = null
         detourJob?.cancel()
         detourJob = null
+        timeZoneLoadJob?.cancel()
+        timeZoneLoadJob = null
+        attemptedDetourUris.clear()
         allCorridorHits = emptyList()
         allFittingHits = emptyList()
         allUnfilteredHits = emptyList()
@@ -360,6 +373,7 @@ class AlongRouteController(
         val current = _state.value
         if (!current.open || current.loading) return
         val nextFilters = current.overnightFilters.toggle(filter)
+        val versionBefore = sources.zonesVersion.value
         val filtered = filterCorridorOvernight(allFittingHits, nextFilters, sources.clock())
         val reordered = orderCorridorResults(filtered, current.sortByCheapest, current.activeFuelGrade).take(MAX_ALONG_RESULTS)
         allCorridorHits = filtered
@@ -372,6 +386,41 @@ class AlongRouteController(
                 results = reordered,
                 selectedUri = keptSelection,
             )
+        if (job?.isActive != true) refreshMissingDetours(reordered)
+        if (nextFilters.openNow) {
+            refreshOpenNowWhenTimeZonesLoad(versionBefore)
+        }
+    }
+
+    private fun refreshOpenNowWhenTimeZonesLoad(versionAtTap: Int) {
+        if (sources.zonesVersion.value != versionAtTap) {
+            reFilterOpenNow()
+            return
+        }
+        if (sources.zonesVersion.value > 0 || timeZoneLoadJob?.isActive == true) return
+        val activeSearchId = _state.value.searchId
+        timeZoneLoadJob =
+            scope.launch {
+                sources.ensureTimeZonesLoaded()
+                val cur = _state.value
+                if (!cur.open || cur.loading || !cur.overnightFilters.openNow || cur.searchId != activeSearchId ||
+                    sources.zonesVersion.value == versionAtTap
+                ) {
+                    return@launch
+                }
+                reFilterOpenNow()
+            }
+    }
+
+    private fun reFilterOpenNow() {
+        val cur = _state.value
+        if (!cur.open || cur.loading || !cur.overnightFilters.openNow) return
+        val filtered = filterCorridorOvernight(allFittingHits, cur.overnightFilters, sources.clock())
+        val reordered = orderCorridorResults(filtered, cur.sortByCheapest, cur.activeFuelGrade).take(MAX_ALONG_RESULTS)
+        if (reordered == cur.results && filtered == allCorridorHits) return
+        allCorridorHits = filtered
+        val keptSelection = cur.selectedUri?.takeIf { target -> reordered.any { it.result.place.uri == target } }
+        _state.value = cur.copy(results = reordered, selectedUri = keptSelection)
         if (job?.isActive != true) refreshMissingDetours(reordered)
     }
 
@@ -407,7 +456,14 @@ class AlongRouteController(
     private fun refreshMissingDetours(shown: List<AlongRoutePlace>) {
         detourJob?.cancel()
         detourJob = null
-        val needs = shown.take(MAX_DETOUR_CANDIDATES).filter { it.detourSeconds == null && it.result.place.point != null }
+        val needs =
+            shown
+                .take(MAX_DETOUR_CANDIDATES)
+                .filter {
+                    it.detourSeconds == null &&
+                        it.result.place.point != null &&
+                        it.result.place.uri !in attemptedDetourUris
+                }
         if (needs.isEmpty()) return
         val activeSearchId = _state.value.searchId
         detourJob =
@@ -419,8 +475,14 @@ class AlongRouteController(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
+                        if (_state.value.searchId == activeSearchId) {
+                            attemptedDetourUris += needs.map { it.result.place.uri }
+                        }
                         return@launch
                     }
+                if (_state.value.searchId == activeSearchId) {
+                    attemptedDetourUris += needs.map { it.result.place.uri }
+                }
                 val detourByUri =
                     needs
                         .mapIndexedNotNull { i, item ->
@@ -514,6 +576,9 @@ class AlongRouteController(
         job?.cancel()
         detourJob?.cancel()
         detourJob = null
+        timeZoneLoadJob?.cancel()
+        timeZoneLoadJob = null
+        attemptedDetourUris.clear()
         val searchId = ++nextSearchId
         _state.value =
             AlongRouteState(
@@ -539,7 +604,7 @@ class AlongRouteController(
                         searchCategoryIfLoaded(query, sources.languagesFor(area))
                     }
                 if (tile == AlongRouteTile.Overnight || category?.isOvernightCategory() == true || preservedOvernight.openNow) {
-                    PlaceTimeZones.ensureLoaded(sources.io)
+                    sources.ensureTimeZonesLoaded()
                 }
                 if (category != null) sources.placeSearch.resetOverpassErrors()
                 val viewer = sources.viewer()
@@ -700,17 +765,17 @@ class AlongRouteController(
                 allFittingHits = fittingHits
                 val corridorHits = filterCorridorOvernight(fittingHits, preservedOvernight, sources.clock())
                 allCorridorHits = corridorHits
-                val offersOvernight =
-                    preservedOvernight.active ||
-                        tile == AlongRouteTile.Overnight ||
-                        category?.isOvernightCategory() == true ||
-                        unfilteredHits.any { it.result.isOvernightSiteKind }
-                val offersNoCampsites =
-                    preservedOvernight.noCampsites || (offersOvernight && category?.isCampsiteOnlyCategory() != true)
                 val queriedOnline = listOfNotNull(fetched.photon, fetched.pinakes, fetched.overpass)
                 val allOnlineDown = queriedOnline.isNotEmpty() && queriedOnline.all { it is SourceAnswer.Unreachable }
                 val keepCheapest = preservedCheapest && activeGrade != null
                 val initialTop = orderCorridorResults(corridorHits, keepCheapest, activeGrade).take(MAX_ALONG_RESULTS)
+                val offersOvernight =
+                    preservedOvernight.active ||
+                        tile == AlongRouteTile.Overnight ||
+                        (tile == null && category?.isOvernightCategory() == true) ||
+                        (tile == null && category == null && initialTop.isNotEmpty() && initialTop.all { it.result.isOvernightSiteKind })
+                val offersNoCampsites =
+                    preservedOvernight.noCampsites || (offersOvernight && category?.isCampsiteOnlyCategory() != true)
                 val needsDetours = initialTop.take(MAX_DETOUR_CANDIDATES).filter { it.result.place.point != null }
                 _state.value =
                     AlongRouteState(
@@ -741,6 +806,9 @@ class AlongRouteController(
                     } catch (_: Exception) {
                         List(candidatePoints.size) { null }
                     }
+                if (_state.value.searchId == searchId) {
+                    attemptedDetourUris += needsDetours.map { it.result.place.uri }
+                }
                 val detourByUri =
                     needsDetours
                         .mapIndexedNotNull { index, place ->

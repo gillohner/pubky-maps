@@ -294,11 +294,14 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   shown as `"Paid"` while the full text stays on the place page), and hide overnight/camping
   sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**
   (sites with no, unparseable or mixed `maxlength` stay in). Overnight, motorhome and campsite
-  results also offer **Free**, **Power**, **Water**, **Dump**, **Open now** (places currently open
-  by `opening_hours` or in season by `seasonal` using the place's own time zone and hemisphere,
-  excluding closed, out-of-season or untagged sites) and **No campsites** (omitted when searching
-  strictly for campsites) filter chips that narrow the results locally without extra server calls
-  while hiding untagged base-map badges (when all in-view results are filtered out, the list falls
+  category searches (and free-text searches whose listed results are all overnight sites) also offer
+  **Free**, **Power**, **Water**, **Dump**, **Open now** (places open now by `opening_hours`
+  unless out of season, or in season by `seasonal` when no `opening_hours` are given, using the
+  place's own time zone and hemisphere, excluding closed, out-of-season, unreadable or untagged
+  sites; tapping **Open now** finishes loading bundled time zones when needed and re-filters) and
+  **No campsites** (omitted when searching strictly for campsites) filter chips that narrow the
+  results locally without extra server calls while hiding untagged base-map badges and clear when
+  switching to **Events** or a `#tag` (when all in-view results are filtered out, the list falls
   back to nearby matches or reports `"Nothing in this area matches …"` / `"No overnight places
   match …"`). The map marks only the motorhome
   sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the

@@ -376,8 +376,9 @@ planning fades out under them; when it ends they slide out again and route plann
   park, as [Search](search.md) lists and filters them, with each place's icon, a first line of
   short price or `"Free"` / `"Paid"` plus power, water and dump icons where known, hiding sites shorter than
   your length in **Settings → My vehicle**, and offering **Free**, **Power**, **Water**, **Dump**,
-  **Open now**, and **No campsites** filter chips over the results, kept visible when empty and
-  re-fetching missing detour minutes when newly matched stops enter the top 8) without opening the keyboard first, plus a borderless
+  **Open now**, and **No campsites** filter chips over overnight results (or text searches whose
+  shown results are all overnight sites), kept visible when empty and
+  re-fetching missing detour minutes at most once per stop per search when newly matched stops enter the top 8) without opening the keyboard first, plus a borderless
   search bar with voice input where supported.
 - Picking a tile or submitting a search switches the results to a low bottom sheet in the guidance
   bar's place (about three rows tall, with **Back** to return to the tiles, or back to the list

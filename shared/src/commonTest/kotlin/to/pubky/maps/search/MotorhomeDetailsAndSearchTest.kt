@@ -707,6 +707,27 @@ class MotorhomeDetailsAndSearchTest {
                         "NEA power line",
                         "Ф50к; Ф37Ю",
                         "electric mains",
+                        "Ф33ц",
+                        "3P+N",
+                        "Ф27ц",
+                        "Ф9Т",
+                        "Ф9ю",
+                        "car",
+                        "50 kVA",
+                        "sev_1011",
+                        "Fee",
+                        "portal",
+                        "22.08 kW",
+                        "time_limit",
+                        "15",
+                        "10",
+                        "cee_17_blue;cee_7_4",
+                        "max 6A",
+                        "free",
+                        "Zesco",
+                        "50kw",
+                        "Ф52к",
+                        "reservation",
                     ),
                 "water_point" to
                     listOf(
@@ -1402,6 +1423,113 @@ class MotorhomeDetailsAndSearchTest {
         // Unknown hours/season or bare seasonal=yes does not claim to be open now.
         assertFalse(isOvernightOpenOrInSeason(null, null, berlin, mondayAfternoon))
         assertFalse(isOvernightOpenOrInSeason(null, "yes", berlin, mondayAfternoon))
+
+        // Non-blank opening_hours that cannot be parsed or evaluates to Unknown must NOT count as open even if seasonal fits.
+        assertFalse(isOvernightOpenOrInSeason("by appointment", "no", berlin, mondayAfternoon))
+        assertFalse(isOvernightOpenOrInSeason("closed for renovation", "Apr-Oct", berlin, julyAfternoon))
+        assertFalse(isOvernightOpenOrInSeason("sunrise-sunset", "no", berlin, mondayNight))
+
+        // Explicit Open opening_hours stays open even with seasonal=yes.
+        assertTrue(isOvernightOpenOrInSeason("24/7", "yes", berlin, mondayAfternoon))
+
+        // Seasonal exclusions (Apr-Oct; Aug off) and named seasons without latitude.
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Apr-Oct; Aug off", LocalDate(2026, 8, 15), 48.4))
+        assertEquals(SeasonState.InSeason, seasonStateAt("Apr-Oct; Aug off", LocalDate(2026, 7, 15), 48.4))
+        assertEquals(SeasonState.OutOfSeason, seasonStateAt("Apr-Oct; Aug closed", LocalDate(2026, 8, 15), 48.4))
+        assertEquals(SeasonState.Unknown, seasonStateAt("summer", LocalDate(2026, 7, 15), null))
+        assertEquals(SeasonState.Unknown, seasonStateAt("winter", LocalDate(2026, 1, 15), Double.NaN))
+        assertEquals(SeasonState.InSeason, seasonStateAt("Apr-Oct", LocalDate(2026, 7, 15), null))
+    }
+
+    @Test
+    fun powerSupplyAcceptsOnlyYesSocketTypesAndAmountsAcrossTaginfoTopValues() {
+        val accepted =
+            setOf(
+                "yes",
+                "Yes",
+                "y",
+                "true",
+                "electricity",
+                "power",
+                "customers",
+                "socket",
+                "cee_17_blue",
+                "nema_5_15",
+                "cee_7_3",
+                "cee_7_4",
+                "cee_7_5",
+                "USB-A",
+                "nema_14_50",
+                "30; 20",
+                "bs_1363",
+                "cee_17_blue;cee_17_red",
+                "as3112",
+                "220V",
+                "cee_17_red",
+                "USB",
+                "3",
+                "usb",
+                "20;30;50",
+                "2",
+                "30; 50; 20",
+                "schuko",
+                "as_3112",
+                "20",
+                "cee_red_63a",
+                "50; 30; 20",
+                "20; 30; 50",
+                "575 kW",
+                "cee_blue",
+                "cee_17_blue;cee_7_5",
+                "as3123_5pin",
+                "4xschuko;1xcceblue",
+                "400 kW",
+                "type;cee_17_red",
+                "110V",
+                "22 kW",
+                "12",
+                "cee_17_blue;sev_1011",
+                "5-15R",
+                "yes;cee_17_blue",
+                "yes;sites_1_to_20_only",
+                "30; 50",
+                "nema_5_20",
+                "nema_5_30",
+                "cee_17_blue;schuko",
+                "60kW",
+                "cee_7_1;cee_7_3",
+                "220",
+                "50",
+                "50 kVA",
+                "sev_1011",
+                "22.08 kW",
+                "15",
+                "10",
+                "cee_17_blue;cee_7_4",
+                "max 6A",
+                "50kw",
+            )
+        val extraRejected =
+            listOf(
+                "private",
+                "broken",
+                "disused",
+                "out_of_order",
+                "unavailable",
+                "not_available",
+                "disabled",
+                "off",
+            )
+        val allCases = TAGINFO_TOP_100.getValue("power_supply").distinct() + extraRejected
+        for (value in allCases) {
+            val details = OsmDetails.from(mapOf("tourism" to "caravan_site", "power_supply" to value))
+            val hasPower = details?.hasPowerSupply == true
+            val expected = value in accepted
+            assertEquals(expected, hasPower, "power_supply=$value -> powerSupply=${details?.powerSupply}")
+            if (!expected && value !in setOf("no", "false", "0")) {
+                assertNull(details?.powerSupply, "power_supply=$value should not format as ${details?.powerSupply}")
+            }
+        }
     }
 
     @Test
