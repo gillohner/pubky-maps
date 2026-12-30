@@ -188,8 +188,11 @@ private val AppShapes =
         extraLarge = RoundedCornerShape(28.dp),
     )
 
+/** A bottom sheet's corner radius: the theme's extraLarge, at its top only. */
+internal val SheetCorner = 28.dp
+
 /** A bottom sheet's shape: the theme's 28 dp corners at its top, none where it meets the screen's edge. */
-val SheetShape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+val SheetShape: Shape = RoundedCornerShape(topStart = SheetCorner, topEnd = SheetCorner)
 
 /**
  * A pill's ends for something that is [lineHeight] high on one line and may wrap to more: the
@@ -202,8 +205,8 @@ fun pillShape(lineHeight: Dp): Shape = RoundedCornerShape(lineHeight / 2)
  * in its place), the round buttons and the cards that float (a place's card, the guidance bar, the
  * picker's and a track's card), [notice] for the lines saying what is missing (a step apart from the
  * controls above them), [sheet] for the bottom sheets and the side panels of a wide screen, and
- * [edge] around each of them and dropdown menus ([AppDropdownMenu]), not sheets. [skeleton] fills
- * the bars that stand in for what still loads.
+ * [edge] around each of them and dropdown menus ([AppDropdownMenu]). [skeleton] fills the bars that
+ * stand in for what still loads.
  *
  * Light, a white control and its shadow stand out from the light map, so there is no edge. Dark, a
  * shadow does not show, and the default dark styles' land ranges from nearly black (OpenFreeMap

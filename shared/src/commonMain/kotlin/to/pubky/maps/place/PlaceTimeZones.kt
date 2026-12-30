@@ -6,6 +6,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.TimeZone
 import to.pubky.maps.config.BundledAssetLoader
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.links.GeoPoint
 
 /**
@@ -30,6 +31,7 @@ object PlaceTimeZones {
 
     suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) = loader.ensureLoaded(io)
 
+    @TestOnlyReset
     internal fun clearLoadedForTest() = loader.clearForTest()
 
     /**

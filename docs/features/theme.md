@@ -92,7 +92,7 @@ read on any map style, and the same thing has the same colour everywhere.
 | --- | --- | --- | --- |
 | Page | `surface`, no shadow | `surface` | Full pages |
 | Over the map (`MapSurfaces.control`) | `surfaceContainerLowest`, 3 dp shadow | `surfaceContainerHigh`, 1 dp `outlineVariant` edge | The search bar, round buttons, floating cards (the guidance bar, the area picker's card) |
-| Sheet and side panel (`MapSurfaces.sheet`) | `surfaceContainerLow`, 3 dp shadow | `surfaceContainerLow`; the side panel has the edge | The place, track and results sheets, the Layers, Map data and offline sheets, the search, place and track panels of a wide screen |
+| Sheet and side panel (`MapSurfaces.sheet`) | `surfaceContainerLow`, 3 dp shadow | `surfaceContainerLow`, with the edge | The place, track and results sheets, the Layers, Map data and offline sheets, the search, place and track panels of a wide screen |
 | Notice (`MapSurfaces.notice`) | `surfaceContainerHighest` | the same, with the edge | The lines that say what is missing |
 | Dropdown menu (`AppDropdownMenu`) | `surfaceContainer`, 3 dp shadow | `surfaceContainer`, with the edge | Context and overflow menus |
 | Skeleton (`MapSurfaces.skeleton`) | `outlineVariant` | the same | The bars that stand in for what still loads |
@@ -101,8 +101,10 @@ read on any map style, and the same thing has the same colour everywhere.
 - Shadows are `Elevation.none` (0 dp) or `Elevation.raised` (3 dp); only a row being dragged has
   6 dp.
 - In dark, a shadow does not show on the map and the dark styles' lands differ, so what floats over
-  the map has a 1 dp `outlineVariant` edge instead. It is under 3:1: it only sets a floating control
-  off from a dark map; the control's icon or text is what marks it.
+  the map has a 1 dp `outlineVariant` edge instead: 1.6:1 to 2.1:1 on the default dark lands, where
+  a sheet's own fill is within 1.2:1. A phone's sheet has it along its rounded top only, as it meets
+  the screen's edges elsewhere. It is under 3:1: it only sets a floating control off from a dark map;
+  the control's icon or text is what marks it.
 - A skeleton bar is `outlineVariant`, at least 1.32:1 on `surface` and on every `surfaceContainer`
   role in both themes (1.39:1 light and 1.54:1 dark on a card, `surfaceContainerHigh`); bars are
   drawn on those only. It is a placeholder, not a control, so it needs to be seen, not to reach 3:1.

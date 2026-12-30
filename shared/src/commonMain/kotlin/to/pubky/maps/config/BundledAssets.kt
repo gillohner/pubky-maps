@@ -100,6 +100,7 @@ internal class BundledAssetLoader<T : Any>(
         }
     }
 
+    @TestOnlyReset
     fun clearForTest() {
         state.update { Entry(generation = it.generation + 1, value = null, loadMutex = Mutex()) }
     }

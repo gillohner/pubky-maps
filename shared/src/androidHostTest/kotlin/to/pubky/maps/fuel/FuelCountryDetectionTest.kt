@@ -1,3 +1,5 @@
+@file:OptIn(TestOnlyReset::class)
+
 package to.pubky.maps.fuel
 
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -5,6 +7,7 @@ import kotlinx.coroutines.test.runTest
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType

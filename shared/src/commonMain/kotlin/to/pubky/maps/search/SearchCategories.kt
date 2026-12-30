@@ -1,6 +1,7 @@
 package to.pubky.maps.search
 
 import kotlinx.coroutines.CancellationException
+import to.pubky.maps.config.reaches
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.offline.WordSearch
@@ -582,6 +583,12 @@ val SearchState.categoryOnMap: SearchCategory?
  * Further out the tiles hold few or none.
  */
 const val CATEGORY_MARKS_MIN_ZOOM = 14.0
+
+/**
+ * Whether [zoom] is further out than [CATEGORY_MARKS_MIN_ZOOM], using [reaches] so a camera
+ * animation settled a rounding error under 14.0 still counts as having reached the tiles' places.
+ */
+internal fun marksTooFarForZoom(zoom: Double): Boolean = !(zoom reaches CATEGORY_MARKS_MIN_ZOOM)
 
 /** One selectable OpenStreetMap place kind for adding a missing place. */
 data class OsmPlaceCategory(

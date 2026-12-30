@@ -9,6 +9,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.config.BundledAssetLoader
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.config.VehicleSticker
@@ -179,6 +180,7 @@ object EmissionZoneStore {
 
     suspend fun ensureLoaded(io: CoroutineDispatcher = Dispatchers.IO) = loader.ensureLoaded(io)
 
+    @TestOnlyReset
     internal fun clearLoadedForTest() = loader.clearForTest()
 
     /** Parses the TSV format written by `scripts/lez/build-lez.py`. */

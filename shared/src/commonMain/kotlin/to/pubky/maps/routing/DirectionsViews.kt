@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -116,6 +117,7 @@ import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -409,7 +411,12 @@ private fun StopsRoutePanelContent(
                 ) {
                     if (addStop != null) {
                         WaypointActionButton(label = "Add stop", leadingSize = leadingSize, onClick = addStop) {
-                            Icon(AppIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            TextIcon(
+                                AppIcons.Add,
+                                contentDescription = null,
+                                size = STEP_ICON_SIZE,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                     if (optimizeStops != null) {
@@ -461,23 +468,23 @@ private fun WaypointActionButton(
 
 @Composable
 private fun WaypointStartIcon(isUserLocation: Boolean) {
-    Icon(
+    LabelIcon(
         if (isUserLocation) AppIcons.MyLocation else AppIcons.TripOrigin,
-        contentDescription = null,
         tint = if (isUserLocation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(18.dp),
     )
 }
 
 @Composable
 private fun WaypointEndIcon(isUserLocation: Boolean) {
-    Icon(
+    TextIcon(
         if (isUserLocation) AppIcons.MyLocation else AppIcons.Place,
         contentDescription = null,
+        size = WAYPOINT_END_ICON_SIZE,
         tint = if (isUserLocation) MaterialTheme.colorScheme.primary else MapColors.Pin,
-        modifier = Modifier.size(20.dp),
     )
 }
+
+private val WAYPOINT_END_ICON_SIZE = 20.sp
 
 @Composable
 private fun stopBadgeSize(): Dp = maxOf(STOP_BADGE_SIZE, STOP_BADGE_SIZE * (LocalDensity.current.fontScale.coerceIn(1f, 1.5f)))
@@ -1337,7 +1344,12 @@ private fun StepPreview(
             label = "step",
         ) { (shownIndex, shownStep, shownIcon) ->
             Row(Modifier.heightIn(min = TouchTarget), verticalAlignment = Alignment.CenterVertically) {
-                Icon(shownIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextIcon(
+                    shownIcon,
+                    contentDescription = null,
+                    size = STEP_ICON_SIZE,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.width(Space.lg))
                 Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
                     Text(shownStep.instruction, style = MaterialTheme.typography.bodyLarge)
@@ -1397,7 +1409,7 @@ fun RouteStepList(
     Column(modifier) {
         if (directions.stops.isNotEmpty() && legs.size > 1) {
             val ends = routeEnds(directions, placeName)
-            val stopIconSlot = maxOf(STEP_ICON_SIZE, stopBadgeSize())
+            val stopIconSlot = maxOf(stepIconSize(), stopBadgeSize())
             SectionHeader("Stops", padding = PaddingValues(horizontal = Space.lg, vertical = Space.sm))
             legs.forEachIndexed { legIndex, leg ->
                 val isIntermediate = legIndex < directions.stops.size
@@ -1481,9 +1493,10 @@ private fun RouteStepRow(
             .padding(horizontal = Space.lg, vertical = Space.md),
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(
+        TextIcon(
             directions.stepIcon(step.turn),
             contentDescription = null,
+            size = STEP_ICON_SIZE,
             tint = if (tapped) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.width(Space.lg))
@@ -1525,9 +1538,10 @@ fun RouteStepsLoading(
     val rows: List<RouteStep?> = previous.ifEmpty { List(LOADING_STEPS) { null } }
     // Nothing for TalkBack to read; the tag is for the tests that watch the rows stay and go.
     Column(modifier.clearAndSetSemantics { testTag = ROUTE_STEPS_LOADING }) {
+        val circleSize = stepIconSize()
         for (step in rows) {
             Row(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md), verticalAlignment = Alignment.Top) {
-                Box(Modifier.size(STEP_ICON_SIZE).clip(CircleShape).background(MapSurfaces.skeleton))
+                Box(Modifier.size(circleSize).clip(CircleShape).background(MapSurfaces.skeleton))
                 Spacer(Modifier.width(Space.lg))
                 Column(Modifier.weight(1f)) {
                     Box(contentAlignment = Alignment.CenterStart) {
@@ -1547,5 +1561,8 @@ fun RouteStepsLoading(
     }
 }
 
-/** A step's icon in the list, as Material's icons are. */
-private val STEP_ICON_SIZE = 24.dp
+/** A step's icon in the list, as Material's icons are, in sp so it scales with the step's text. */
+private val STEP_ICON_SIZE = 24.sp
+
+@Composable
+private fun stepIconSize(): Dp = with(LocalDensity.current) { STEP_ICON_SIZE.toDp() }

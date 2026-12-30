@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -36,6 +39,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineDispatcher
@@ -80,6 +84,7 @@ import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SHEET_HANDLE
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.Space
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -959,6 +964,127 @@ class RoutePlanningTest {
                 .assertIsDisplayed()
                 .fetchSemanticsNode()
         assertWrappedAndNotEllipsized("RouteStepList Stops destination", sheetEnd)
+    }
+
+    @Test
+    fun stepPreviewRouteStepsAndSkeletonScaleIconsAtLargeFont() {
+        var fontScale by mutableStateOf(1f)
+        var stepUi by mutableStateOf(RouteFixtures.ui(RouteFixtures.directions(shownStep = 4)))
+        var sheetAt by mutableStateOf(SheetStop.Lowest)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                PubkyMapsTheme { RouteScreen(stepUi, sheetAt, { sheetAt = it }) }
+            }
+        }
+        compose.waitForIdle()
+
+        fun stepPreviewIconHeight(): Int {
+            val sheet = compose.onNodeWithTag("sheet")
+            val sheetBounds = sheet.getUnclippedBoundsInRoot()
+            val handleBounds = compose.onNodeWithContentDescription(SHEET_HANDLE).getUnclippedBoundsInRoot()
+            val textBounds =
+                compose
+                    .onAllNodesWithText("Turn left onto Rudolf-Brun-Brücke.", useUnmergedTree = true)
+                    .onFirst()
+                    .getUnclippedBoundsInRoot()
+            val pixels = sheet.captureToImage().toPixelMap()
+            val xStart = 0
+            val xEnd = with(compose.density) { (textBounds.left - sheetBounds.left).roundToPx() }.coerceIn(0, pixels.width)
+            val yStart = with(compose.density) { (handleBounds.bottom - sheetBounds.top).roundToPx() }.coerceIn(0, pixels.height)
+            val yEnd = pixels.height
+            var minY = Int.MAX_VALUE
+            var maxY = -1
+            for (y in yStart until yEnd) {
+                for (x in xStart until xEnd) {
+                    val c = pixels[x, y]
+                    if (c.alpha > 0.2f && c.red < 0.75f && c.green < 0.75f && c.blue < 0.75f) {
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            return if (maxY >= minY) maxY - minY + 1 else 0
+        }
+
+        fun stepRowIconHeight(): Int {
+            val row = compose.onNodeWithText("Turn right onto Museumstrasse.")
+            val rowBounds = row.getUnclippedBoundsInRoot()
+            val textBounds = compose.onNodeWithText("Turn right onto Museumstrasse.", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val pixels = row.captureToImage().toPixelMap()
+            val xEnd = with(compose.density) { (textBounds.left - rowBounds.left).roundToPx() }.coerceIn(0, pixels.width)
+            var minY = Int.MAX_VALUE
+            var maxY = -1
+            for (y in 0 until pixels.height) {
+                for (x in 0 until xEnd) {
+                    val c = pixels[x, y]
+                    if (c.alpha > 0.2f && c.red < 0.75f && c.green < 0.75f && c.blue < 0.75f) {
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            return if (maxY >= minY) maxY - minY + 1 else 0
+        }
+
+        fun skeletonCircleHeight(): Int {
+            val node = compose.onNodeWithTag(ROUTE_STEPS_LOADING)
+            val pixels = node.captureToImage().toPixelMap()
+            val xStart = with(compose.density) { Space.lg.roundToPx() }.coerceIn(0, pixels.width)
+            val xEnd = with(compose.density) { (Space.lg + 38.dp).roundToPx() }.coerceIn(0, pixels.width)
+            val rowYEnd = with(compose.density) { 72.dp.roundToPx() }.coerceIn(0, pixels.height)
+            var minY = Int.MAX_VALUE
+            var maxY = -1
+            for (y in 0 until rowYEnd) {
+                for (x in xStart until xEnd) {
+                    val c = pixels[x, y]
+                    if (c.alpha > 0.2f && (c.red < 0.9f || c.green < 0.9f || c.blue < 0.9f)) {
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            return if (maxY >= minY) maxY - minY + 1 else 0
+        }
+
+        val preview1x = stepPreviewIconHeight()
+        assertTrue("1x StepPreview icon height=$preview1x px should stay near 24 dp (11..22 px)", preview1x in 11..22)
+
+        sheetAt = SheetStop.Full
+        compose.waitForIdle()
+        val row1x = stepRowIconHeight()
+        assertTrue("1x RouteStepRow icon height=$row1x px should stay near 24 dp (11..22 px)", row1x in 11..22)
+
+        stepUi = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding))
+        compose.waitForIdle()
+        val skeleton1x = skeletonCircleHeight()
+        assertTrue("1x RouteStepsLoading circle height=$skeleton1x px should be 24 px", skeleton1x in 22..26)
+
+        fontScale = 2f
+        sheetAt = SheetStop.Lowest
+        stepUi = RouteFixtures.ui(RouteFixtures.directions(shownStep = 4))
+        compose.waitForIdle()
+        val preview2x = stepPreviewIconHeight()
+        assertTrue(
+            "2x StepPreview icon height=$preview2x px should scale (~1.5x from $preview1x px, >= 19 px)",
+            preview2x >= 19 && preview2x > preview1x,
+        )
+
+        sheetAt = SheetStop.Full
+        compose.waitForIdle()
+        val row2x = stepRowIconHeight()
+        assertTrue(
+            "2x RouteStepRow icon height=$row2x px should scale (~1.5x from $row1x px, >= 19 px)",
+            row2x >= 19 && row2x > row1x,
+        )
+
+        stepUi = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding))
+        compose.waitForIdle()
+        val skeleton2x = skeletonCircleHeight()
+        assertTrue(
+            "2x RouteStepsLoading circle height=$skeleton2x px should scale (> $skeleton1x px, >= 34 px)",
+            skeleton2x >= 34 && skeleton2x > skeleton1x,
+        )
     }
 }
 

@@ -1,9 +1,12 @@
+@file:OptIn(TestOnlyReset::class)
+
 package to.pubky.maps.search
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.links.GeoPoint
 import kotlin.test.BeforeTest
 import kotlin.test.Test

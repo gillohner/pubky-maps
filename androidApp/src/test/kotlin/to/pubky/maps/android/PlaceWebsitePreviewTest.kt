@@ -14,19 +14,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +52,7 @@ import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.LocalRemoteImageSizeObserver
 import to.pubky.maps.place.PlaceCardInfo
+import to.pubky.maps.place.PlaceCredit
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -50,6 +63,7 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.WebsitePreview
+import to.pubky.maps.place.link
 import to.pubky.maps.ui.PubkyMapsTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -352,5 +366,266 @@ class PlaceWebsitePreviewTest {
         assertEquals(false, observedUrls[authorAvatar])
         assertEquals(false, observedUrls[postPhoto])
         assertEquals(true, observedUrls[preview.imageUrl])
+    }
+
+    private val commonsCredit =
+        PlaceCredit(
+            "image",
+            "Ilya Hirschberg (Kreecher)",
+            "CC-BY-SA-4.0",
+            "https://creativecommons.org/licenses/by-sa/4.0/",
+            "https://commons.wikimedia.org/wiki/File:Example.jpg",
+            "wikimedia_commons",
+        )
+
+    private val commonsCreditText = "Photo: Ilya Hirschberg (Kreecher) · CC BY-SA 4.0 · Wikimedia Commons"
+
+    /** A card photo beside a Pubky photo, so the card photo sits in the 140 dp strip. */
+    private val stripPage =
+        pageWithWebsite.copy(
+            card =
+                PlaceCardInfo(
+                    id = "c1",
+                    uri = ref.uri,
+                    name = ref.name,
+                    type = "Hotel",
+                    category = null,
+                    address = null,
+                    lat = null,
+                    lon = null,
+                    description = null,
+                    image = "https://example.invalid/place.jpg",
+                    credits = listOf(commonsCredit),
+                    attribution = null,
+                    alsoOn = emptyList(),
+                    refs = emptyList(),
+                    collections = 0,
+                    facts = emptyMap(),
+                ),
+            photos = listOf(PlacePhoto("author", "https://example.invalid/1.jpg", "https://example.invalid/1-thumb.jpg")),
+            people = mapOf("author" to PlacePerson("author", "Alice", null, followed = false)),
+        )
+
+    private fun showStrip(
+        fontScale: Float,
+        openedLinks: MutableList<String> = mutableListOf(),
+        page: PlacePageState = stripPage,
+    ) {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale),
+                LocalRemoteImage provides { _, description, modifier, _, _, _ ->
+                    Box(modifier.semantics { description?.let { contentDescription = it } })
+                },
+            ) {
+                PubkyMapsTheme {
+                    // 360 dp wide matches the tablet side panel and narrow phone sheets where the 140 dp strip runs.
+                    Column(Modifier.width(360.dp).verticalScroll(rememberScrollState())) {
+                        PlaceSections(
+                            page,
+                            context,
+                            PlacePageActions(
+                                onClose = {},
+                                onShare = null,
+                                openIn = emptyList(),
+                                onOpenIn = {},
+                                onOpenLink = { openedLinks += it },
+                                onLoadMorePosts = {},
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun textLayout(text: String): TextLayoutResult {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        return layouts.single()
+    }
+
+    @Test
+    fun photoStripCreditStaysOneLineOverThePhotoAtNormalFont() {
+        showStrip(fontScale = 1f)
+        val photo = compose.onAllNodesWithContentDescription("Photo of the place")[0].fetchSemanticsNode().boundsInRoot
+        val credit = compose.onNodeWithText(commonsCreditText, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals(1, textLayout(commonsCreditText).lineCount)
+        assertTrue("credit $credit should lie over the photo $photo", credit.top >= photo.top && credit.bottom <= photo.bottom)
+    }
+
+    @Test
+    fun photoStripCreditSitsWholeBelowThePhotoAtLargeFont() {
+        val opened = mutableListOf<String>()
+        showStrip(fontScale = 2f, openedLinks = opened)
+        val photo = compose.onAllNodesWithContentDescription("Photo of the place")[0].fetchSemanticsNode().boundsInRoot
+        val creditNode = compose.onNodeWithText(commonsCreditText, useUnmergedTree = true)
+        val credit = creditNode.fetchSemanticsNode().boundsInRoot
+        val layout = textLayout(commonsCreditText)
+        assertFalse("credit should not be ellipsized", (0 until layout.lineCount).any(layout::isLineEllipsized))
+        assertFalse("credit should not be cut", layout.didOverflowHeight)
+        assertTrue("credit should wrap in the strip's width", layout.lineCount >= 3)
+        assertTrue("credit $credit should start below the photo $photo", credit.top >= photo.bottom)
+        assertTrue("credit $credit should stay within the photo's width $photo", credit.left >= photo.left && credit.right <= photo.right)
+        assertEquals("the strip photo keeps its 140 dp height", with(compose.density) { 140.dp.toPx() }, photo.height, 1f)
+        // The tap target is the credit's clickable parent: at least 48 dp tall, and it opens the photo's page.
+        val tapTarget = compose.onNode(hasClickAction() and hasText(commonsCreditText))
+        tapTarget.assertHeightIsAtLeast(48.dp)
+        tapTarget.performClick()
+        assertEquals(listOf(commonsCredit.link), opened)
+    }
+
+    @Test
+    fun aShortCreditBelowThePhotoKeepsA48DpTapHeight() {
+        val shortCredit = commonsCredit.copy(author = null, license = null, provider = "A")
+        val card = checkNotNull(stripPage.card)
+        showStrip(fontScale = 1.3f, page = stripPage.copy(card = card.copy(credits = listOf(shortCredit))))
+        val text = "Photo: A"
+        val photo = compose.onAllNodesWithContentDescription("Photo of the place")[0].fetchSemanticsNode().boundsInRoot
+        val tapTarget = compose.onNode(hasClickAction() and hasText(text))
+        assertTrue("credit should start below the photo", tapTarget.fetchSemanticsNode().boundsInRoot.top >= photo.bottom)
+        assertEquals(1, textLayout(text).lineCount)
+        tapTarget.assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun websitePreviewCapsAVeryLongSiteNameAtLargeFont() {
+        val hugeName = List(40) { "Lakeside" }.joinToString(" ")
+        val hugeText = List(80) { "spa" }.joinToString(" ")
+        val page = pageWithWebsite.copy(websitePreview = preview.copy(siteName = hugeName, text = hugeText))
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, 2f),
+                LocalRemoteImage provides { _, _, modifier, _, _, _ -> Box(modifier) },
+            ) {
+                PubkyMapsTheme {
+                    Column(Modifier.width(412.dp).verticalScroll(rememberScrollState())) {
+                        PlaceSections(
+                            page,
+                            context,
+                            PlacePageActions(
+                                onClose = {},
+                                onShare = null,
+                                openIn = emptyList(),
+                                onOpenIn = {},
+                                onOpenLink = {},
+                                onLoadMorePosts = {},
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(hugeName, useUnmergedTree = true).performScrollTo()
+        val layout = textLayout(hugeName)
+        assertEquals(4, layout.lineCount)
+        assertTrue("the fourth line ends in an ellipsis", layout.isLineEllipsized(3))
+        val textLayout = textLayout(hugeText)
+        assertEquals(6, textLayout.lineCount)
+        assertTrue("the sixth line ends in an ellipsis", textLayout.isLineEllipsized(5))
+    }
+
+    @Test
+    fun websitePreviewTextAndPhotoCreditShowWholeAtLargeFont() {
+        val longPreview =
+            preview.copy(
+                siteName = "Hotel Schweizerhof Luzern — Historic Five-Star Lakeside Hotel",
+                text = "Five-star luxury hotel directly on Lake Lucerne, family-run since 1845 with rooms, restaurants and spa.",
+            )
+        val page = pageWithWebsite.copy(websitePreview = longPreview)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, 2f),
+                LocalRemoteImage provides { _, _, modifier, _, _, _ -> Box(modifier) },
+            ) {
+                PubkyMapsTheme {
+                    Column(Modifier.width(412.dp).verticalScroll(rememberScrollState())) {
+                        PlaceSections(
+                            page,
+                            context,
+                            PlacePageActions(
+                                onClose = {},
+                                onShare = null,
+                                openIn = emptyList(),
+                                onOpenIn = {},
+                                onOpenLink = {},
+                                onLoadMorePosts = {},
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        fun assertWholeWrapped(
+            text: String,
+            minLines: Int = 2,
+        ) {
+            compose.onNodeWithText(text, useUnmergedTree = true).performScrollTo()
+            val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            val layout = layouts.single()
+            assertFalse("$text should not overflow", layout.didOverflowHeight)
+            assertFalse("$text should not be ellipsized", (0 until layout.lineCount).any(layout::isLineEllipsized))
+            assertTrue("$text expected >= $minLines lines at 200 % font", layout.lineCount >= minLines)
+        }
+
+        assertWholeWrapped("Photo: ${longPreview.siteName}", minLines = 3)
+        assertWholeWrapped(longPreview.siteName)
+        assertWholeWrapped(longPreview.text.orEmpty(), minLines = 3)
+    }
+
+    @Test
+    fun websitePreviewKeepsTwoLineCapAtNormalFontAndExpandsAtThreshold() {
+        val longPreview =
+            preview.copy(
+                text = "Five-star luxury hotel directly on Lake Lucerne, family-run since 1845 with rooms, restaurants and spa.",
+            )
+        val page = pageWithWebsite.copy(websitePreview = longPreview)
+        var fontScale by mutableStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale),
+                LocalRemoteImage provides { _, _, modifier, _, _, _ -> Box(modifier) },
+            ) {
+                PubkyMapsTheme {
+                    Column(Modifier.width(412.dp).verticalScroll(rememberScrollState())) {
+                        PlaceSections(
+                            page,
+                            context,
+                            PlacePageActions(
+                                onClose = {},
+                                onShare = null,
+                                openIn = emptyList(),
+                                onOpenIn = {},
+                                onOpenLink = {},
+                                onLoadMorePosts = {},
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(longPreview.text.orEmpty(), useUnmergedTree = true).performScrollTo()
+        val normalNode = compose.onNodeWithText(longPreview.text.orEmpty(), useUnmergedTree = true).fetchSemanticsNode()
+        val normalLayouts = mutableListOf<TextLayoutResult>()
+        normalNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(normalLayouts)
+        assertEquals(2, normalLayouts.single().lineCount)
+
+        fontScale = 1.3f
+        compose.waitForIdle()
+        val thresholdNode = compose.onNodeWithText(longPreview.text.orEmpty(), useUnmergedTree = true).fetchSemanticsNode()
+        val thresholdLayouts = mutableListOf<TextLayoutResult>()
+        thresholdNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(thresholdLayouts)
+        assertTrue(thresholdLayouts.single().lineCount > 2)
+        assertFalse((0 until thresholdLayouts.single().lineCount).any(thresholdLayouts.single()::isLineEllipsized))
     }
 }

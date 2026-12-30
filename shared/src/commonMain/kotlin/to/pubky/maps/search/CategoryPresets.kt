@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.StateFlow
 import to.pubky.maps.config.BundledAssetLoader
+import to.pubky.maps.config.TestOnlyReset
 
 /**
  * Multilingual category lookup from OpenStreetMap's `@openstreetmap/id-tagging-schema` preset
@@ -25,6 +26,7 @@ object CategoryPresets {
     internal fun isLoaded(): Boolean = loader.isLoaded
 
     /** Clears cached preset translations; intended for tests verifying lazy/off-main loading. */
+    @TestOnlyReset
     fun clearLoadedForTest() = loader.clearForTest()
 
     /**

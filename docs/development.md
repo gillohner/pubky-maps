@@ -139,6 +139,10 @@ Code that reads the time through a `kotlin.time.Clock` is tested with `TestClock
 also in host tests), which stays where the test sets it (`clock.now += 6.minutes`, `clock.millis -= 60_000`),
 or `schedulerClock()`, which runs with `runTest`'s virtual time.
 
+A test that needs a bundled table loaded afresh (presets, languages, time zones, emission zones, fixed
+cameras) calls its `clearForTest()` or `clearLoadedForTest()` and opts in at the top of the file with
+`@file:OptIn(TestOnlyReset::class)`; app code calling one does not compile.
+
 ### Screenshots
 
 `androidApp/screenshots/` holds the reference screenshots of every screen: phone (412x915 dp) and

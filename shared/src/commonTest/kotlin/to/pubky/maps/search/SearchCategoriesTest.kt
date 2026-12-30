@@ -1,9 +1,12 @@
+@file:OptIn(TestOnlyReset::class)
+
 package to.pubky.maps.search
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
 import okio.Path.Companion.toPath
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -402,6 +405,30 @@ class SearchCategoriesTest {
         assertEquals("Nothing to list for “cafe”: the map marks any in view", statusLine(state.copy(mapTooFarForMarks = false)))
         // A name, not a kind: nothing to zoom in for.
         assertEquals("No results for “cafe odeon”", statusLine(state.copy(query = "cafe odeon", resultsQuery = "cafe odeon")))
+    }
+
+    @Test
+    fun theResultsOfferZoomInOnlyWhileTheLineSaysToZoomIn() {
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "cafe",
+                resultsQuery = "cafe",
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                mapTooFarForMarks = true,
+            )
+        assertTrue(offersZoomInForMarks(state))
+        // Without chips the line itself is item 0, so the phone sheet's lowest stop shows it whole.
+        assertNull(firstRowKey(state, recentsShown = false))
+        // With filter chips above it, the lowest stop reaches the clickable status line under the chips.
+        assertEquals("status", firstRowKey(state.copy(query = "charging", resultsQuery = "charging"), recentsShown = false))
+        // Close enough, a name, or the search page over the map: not clickable.
+        assertFalse(offersZoomInForMarks(state.copy(mapTooFarForMarks = false)))
+        assertFalse(offersZoomInForMarks(state.copy(query = "cafe odeon", resultsQuery = "cafe odeon")))
+        assertFalse(offersZoomInForMarks(state.copy(mode = SearchMode.Editing)))
+        // Still searching: the line waits, and so does the action.
+        assertFalse(offersZoomInForMarks(state.copy(overpass = SourceState.Loading, photon = SourceState.Loading)))
     }
 
     @Test

@@ -132,7 +132,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    photos for the place when present (when only the card's photo is present it sits in the wide
    16:9 card frame; multiple photos sit in a horizontal strip). When the place has neither a card
    photo nor Pubky photos, a non-generic photo from the place's own website preview fills the photo
-   strip, credited to the site.
+   strip, credited to the site. A photo's credit (author, licence, source) is a one-line strip over
+   the photo's bottom edge; at a large font (`fontScale >= 1.3`) it sits whole below the photo instead,
+   as wide as the photo, with a 48 dp tap height when it links somewhere.
 7. **About** introduction and **Travel guide**, with their credits:
    - Where the place has an explicit Wikipedia or Wikidata link (from the Pinakes card's "Also on",
      its card's OpenStreetMap `wikipedia` or `wikidata` tag, or kept OpenStreetMap details),
@@ -185,7 +187,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
    `contact:website` or from Overture, unless the page's own card is already that website), Pinakes
    reads it on demand (`GET /v1/resources/by-uri`, else `POST /v1/resolve` on servers listing
-   `web`) and shows a preview card under the row with its site name, up to two lines of text, and
+   `web`) and shows a preview card under the row with the site name and
+   text, two lines each (four and six at a large font), and
    a small picture (omitted when it has neither text nor a usable picture, and ignoring generic
    logos, favicons, tracking pixels and extreme banner shapes); nothing is fetched from the site's
    HTML directly before a tap, and previews are cached in `place-cache.db` for offline reopening.

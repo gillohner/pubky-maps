@@ -1,3 +1,5 @@
+@file:OptIn(TestOnlyReset::class)
+
 package to.pubky.maps.config
 
 import kotlinx.coroutines.CancellationException

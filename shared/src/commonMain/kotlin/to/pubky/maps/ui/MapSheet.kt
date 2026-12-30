@@ -2,6 +2,7 @@ package to.pubky.maps.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -52,6 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -65,6 +69,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -585,8 +590,12 @@ fun MapSheet(
                     // by where the sheet's top is, not by the stop's name.
                     { above?.let { Box(Modifier.onSizeChanged { abovePx = it.height }) { it() } } },
                     {
+                        val edgeCache = remember { SheetEdgeCache() }
                         Surface(
-                            modifier = sheetModifier.semantics { this.paneTitle = paneTitle },
+                            modifier =
+                                sheetModifier
+                                    .semantics { this.paneTitle = paneTitle }
+                                    .sheetEdge(MapSurfaces.edge, LocalWindowInfo.current.containerSize.width, edgeCache),
                             shape = SheetShape,
                             color = MapSurfaces.sheet,
                             shadowElevation = Elevation.raised,
@@ -756,6 +765,68 @@ private class BodyTouch {
 
 /** How many frames after the finger lifted the page's fling has to let go of the sheet. */
 private const val FLING_WAIT_FRAMES = 2
+
+private class SheetEdgeCache {
+    val path = Path()
+    var width = Float.NaN
+    var radius = Float.NaN
+    var strokeWidth = Float.NaN
+    var stroke = Stroke(0f)
+}
+
+/**
+ * The sheet's [edge] (dark only, null in light): along its rounded top, and down its sides only where
+ * it is narrower than the window ([windowWidth], px), as a centred sheet on a wide screen. Dark, the
+ * sheet's fill is within 1.2:1 of both default dark styles' land, so the edge is what shows where the
+ * sheet starts, as on the side panel; a line down the screen's own edges and along the navigation bar
+ * would frame nothing.
+ */
+private fun Modifier.sheetEdge(
+    edge: BorderStroke?,
+    windowWidth: Int,
+    cache: SheetEdgeCache,
+): Modifier =
+    if (edge == null) {
+        this
+    } else {
+        drawWithContent {
+            drawContent()
+            if (size.width <= 0f || size.height <= 0f) return@drawWithContent
+            val stroke = edge.width.toPx()
+            if (stroke <= 0f) return@drawWithContent
+            val half = stroke / 2f
+            val corner = minOf(SheetCorner.toPx(), size.height, size.width / 2f)
+            val radius = (corner - half).coerceAtLeast(0f)
+            val left = half
+            val right = size.width - half
+            val topArcBottom = half + radius
+            if (cache.width != size.width || cache.radius != radius || cache.strokeWidth != stroke) {
+                cache.width = size.width
+                cache.radius = radius
+                cache.strokeWidth = stroke
+                cache.stroke = Stroke(width = stroke)
+                cache.path.apply {
+                    rewind()
+                    if (radius > 0f) {
+                        moveTo(left, topArcBottom)
+                        arcTo(Rect(left, half, left + 2 * radius, half + 2 * radius), 180f, 90f, false)
+                        lineTo(right - radius, half)
+                        arcTo(Rect(right - 2 * radius, half, right, half + 2 * radius), 270f, 90f, false)
+                    } else {
+                        moveTo(minOf(left, right), half)
+                        lineTo(maxOf(left, right), half)
+                    }
+                }
+            }
+            clipRect {
+                drawPath(cache.path, edge.brush, style = cache.stroke)
+                if (size.width < windowWidth && size.height > topArcBottom) {
+                    drawLine(edge.brush, Offset(left, size.height), Offset(left, topArcBottom), strokeWidth = stroke)
+                    drawLine(edge.brush, Offset(right, topArcBottom), Offset(right, size.height), strokeWidth = stroke)
+                }
+            }
+        }
+    }
 
 /** Measured at least [min] px high though its room is lower, and drawn from its top: what does not fit is cut off by its parent. */
 private fun Modifier.measuredAtLeast(min: Int): Modifier =

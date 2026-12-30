@@ -1,3 +1,5 @@
+@file:OptIn(TestOnlyReset::class)
+
 package to.pubky.maps.fuel
 
 import io.ktor.client.HttpClient
@@ -14,6 +16,7 @@ import okio.ByteString.Companion.toByteString
 import okio.IOException
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType

@@ -115,6 +115,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -1184,7 +1185,8 @@ private fun PhotoStrip(
                     creditLink = cardCredit?.link,
                     creditLabel = cardCredit?.linkLabel,
                     actions = actions,
-                    modifier =
+                    modifier = Modifier,
+                    imageModifier =
                         Modifier
                             .height(140.dp)
                             .aspectRatio(16f / 9f)
@@ -1208,7 +1210,7 @@ private fun PhotoStrip(
     }
 }
 
-/** The card's or website's image with its credit as a small strip over its bottom edge; tapping the strip opens the link. */
+/** The card's or website's image, full width, with its credit (see [CardImageContent]); tapping the credit opens the link. */
 @Composable
 private fun CardImage(
     url: String,
@@ -1224,9 +1226,9 @@ private fun CardImage(
         creditLink = creditLink,
         creditLabel = creditLabel,
         actions = actions,
-        modifier =
+        modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
+        imageModifier =
             Modifier
-                .padding(horizontal = Space.lg, vertical = Space.sm)
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .clip(MaterialTheme.shapes.medium),
@@ -1234,6 +1236,11 @@ private fun CardImage(
     )
 }
 
+/**
+ * The photo with its credit: at a normal font a one-line strip over the photo's bottom edge; at a
+ * large font the whole credit sits below the photo, as wide as the photo, so licence and source stay
+ * readable and the photo is not covered. Tapping the credit opens its link.
+ */
 @Composable
 private fun CardImageContent(
     url: String,
@@ -1242,35 +1249,77 @@ private fun CardImageContent(
     creditLabel: String?,
     actions: PlacePageActions,
     modifier: Modifier,
+    imageModifier: Modifier,
     onFailed: () -> Unit,
 ) {
+    val creditClick =
+        creditLink?.let { link -> Modifier.clickable(onClickLabel = creditLabel) { actions.onOpenLink(link) } } ?: Modifier
+    val creditBelow = creditText != null && LocalDensity.current.fontScale >= LARGE_FONT_SCALE
     CompositionLocalProvider(
         LocalPublicPhotoRedirects provides true,
         LocalAllowedPhotoOrigin provides null,
     ) {
-        RemoteImage(
-            url,
-            contentDescription = "Photo of the place",
-            modifier = modifier,
-            onFailed = onFailed,
-        ) {
-            creditText?.let { text ->
-                Text(
-                    text,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier =
-                        Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .background(Color.Black.copy(alpha = 0.6f))
-                            .then(
-                                creditLink?.let { link -> Modifier.clickable(onClickLabel = creditLabel) { actions.onOpenLink(link) } }
-                                    ?: Modifier,
-                            ).padding(horizontal = Space.sm, vertical = Space.xs),
+        if (!creditBelow) {
+            RemoteImage(
+                url,
+                contentDescription = "Photo of the place",
+                modifier = modifier.then(imageModifier),
+                onFailed = onFailed,
+            ) {
+                creditText?.let { text ->
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .background(Color.Black.copy(alpha = 0.6f))
+                                .then(creditClick)
+                                .padding(horizontal = Space.sm, vertical = Space.xs),
+                    )
+                }
+            }
+            return@CompositionLocalProvider
+        }
+        var imageFailed by remember(url) { mutableStateOf(false) }
+        if (imageFailed) return@CompositionLocalProvider
+        // The credit is measured at the photo's width, so in the strip it does not widen the item.
+        Layout(
+            content = {
+                RemoteImage(
+                    url,
+                    contentDescription = "Photo of the place",
+                    modifier = imageModifier,
+                    onFailed = {
+                        imageFailed = true
+                        onFailed()
+                    },
                 )
+                Box(
+                    Modifier
+                        .heightIn(min = if (creditLink != null) TouchTarget else 0.dp)
+                        .then(creditClick)
+                        .padding(horizontal = Space.xs, vertical = Space.xs),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        checkNotNull(creditText),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            modifier = modifier,
+        ) { measurables, constraints ->
+            val image = measurables[0].measure(constraints.copy(minHeight = 0))
+            val credit = measurables[1].measure(Constraints(minWidth = image.width, maxWidth = image.width))
+            layout(image.width, constraints.constrainHeight(image.height + credit.height)) {
+                image.place(0, 0)
+                credit.place(0, image.height)
             }
         }
     }
@@ -1824,6 +1873,7 @@ private fun WebsitePreviewCard(
             Modifier.padding(Space.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
             Column(
                 Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
@@ -1832,7 +1882,7 @@ private fun WebsitePreviewCard(
                     preview.siteName,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (largeFont) 4 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (text != null) {
@@ -1840,7 +1890,7 @@ private fun WebsitePreviewCard(
                         text,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
+                        maxLines = if (largeFont) 6 else 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -3005,6 +3055,8 @@ private fun ExternalReviewPhotoTile(
         }
     }
 }
+
+private const val LARGE_FONT_SCALE = 1.3f
 
 /** Opens the short form to correct an OpenStreetMap place's details. */
 @Composable

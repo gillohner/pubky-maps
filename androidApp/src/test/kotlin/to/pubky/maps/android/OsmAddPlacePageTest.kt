@@ -1,3 +1,5 @@
+@file:OptIn(TestOnlyReset::class)
+
 package to.pubky.maps.android
 
 import android.app.Application
@@ -35,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.account.SecretStore
 import to.pubky.maps.config.ServerEntry
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.config.registerBundledAssets
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId

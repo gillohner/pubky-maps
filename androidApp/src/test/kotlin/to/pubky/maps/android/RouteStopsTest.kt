@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -37,6 +38,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -615,12 +617,95 @@ class RouteStopsTest {
         assertTrue("Best order ($bestRow) touch target height < 48 dp", (bestRow.bottom - bestRow.top).value >= 48f)
         // 4 dp start padding + 24 dp leading slot + 8 dp Space.sm.
         assertEquals(36f, (bestText.left - bestRow.left).value, 1f)
-        val iconHeight = bestOrderIconHeightPx(leadingSlot = 24.dp)
+        val iconHeight = coloredIconHeightPx(compose.onNodeWithText("Best order"), leadingSlot = 24.dp) { c -> c.green > c.red + 0.05f }
         assertTrue("100 % font Best order icon height=$iconHeight px should stay near 18 dp (13..20 px)", iconHeight in 13..20)
     }
 
-    private fun bestOrderIconHeightPx(leadingSlot: Dp): Int {
-        val pixels = compose.onNodeWithText("Best order").captureToImage().toPixelMap()
+    @Test
+    fun waypointStartEndAndAddStopIconsScaleAtLargeFontWhileNormalFontIsUnchanged() {
+        var fontScale by mutableStateOf(1f)
+        val dir =
+            RouteFixtures.directions(
+                status = RouteFixtures.multiStopFound,
+                stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2, RouteFixtures.stop3),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        RouteFixtures.ui(
+                            dir,
+                            arrival = "12:09",
+                            legArrivals = listOf("12:03", "12:07", "12:09"),
+                            tapped = tapped,
+                        ),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val start1x =
+            coloredIconHeightPx(
+                compose.onNodeWithContentDescription("Start: Your location"),
+                leadingSlot = 24.dp,
+            ) { c -> c.green > c.red + 0.05f }
+        val end1x =
+            coloredIconHeightPx(
+                compose.onNodeWithContentDescription("Destination: Kunsthaus Zürich"),
+                leadingSlot = 24.dp,
+            ) { c -> c.red > c.green + 0.05f }
+        val add1x =
+            coloredIconHeightPx(
+                compose.onNodeWithText("Add stop"),
+                leadingSlot = 24.dp,
+            ) { c -> c.green > c.red + 0.05f }
+        assertTrue("1x WaypointStartIcon height=$start1x px should stay near 18 dp (13..20 px)", start1x in 13..20)
+        assertTrue("1x WaypointEndIcon height=$end1x px should stay near 20 dp (15..22 px)", end1x in 15..22)
+        assertTrue("1x Add stop icon height=$add1x px should stay near 24 dp (14..24 px)", add1x in 14..24)
+
+        fontScale = 2f
+        compose.waitForIdle()
+
+        val start2x =
+            coloredIconHeightPx(
+                compose.onNodeWithContentDescription("Start: Your location"),
+                leadingSlot = 36.dp,
+            ) { c -> c.green > c.red + 0.05f }
+        val end2x =
+            coloredIconHeightPx(
+                compose.onNodeWithContentDescription("Destination: Kunsthaus Zürich"),
+                leadingSlot = 36.dp,
+            ) { c -> c.red > c.green + 0.05f }
+        val add2x =
+            coloredIconHeightPx(
+                compose.onNodeWithText("Add stop"),
+                leadingSlot = 36.dp,
+            ) { c -> c.green > c.red + 0.05f }
+        assertTrue(
+            "2x WaypointStartIcon height=$start2x px should scale via LabelIcon (> $start1x px, >= 22 px)",
+            start2x >= 22 && start2x > start1x,
+        )
+        assertTrue(
+            "2x WaypointEndIcon height=$end2x px should scale via 20.sp (> $end1x px, >= 25 px)",
+            end2x >= 25 && end2x > end1x,
+        )
+        assertTrue(
+            "2x Add stop icon height=$add2x px should scale via 24.sp (> $add1x px, >= 22 px)",
+            add2x >= 22 && add2x > add1x,
+        )
+    }
+
+    private fun bestOrderIconHeightPx(leadingSlot: Dp): Int =
+        coloredIconHeightPx(compose.onNodeWithText("Best order"), leadingSlot) { c -> c.green > c.red + 0.05f }
+
+    private fun coloredIconHeightPx(
+        node: androidx.compose.ui.test.SemanticsNodeInteraction,
+        leadingSlot: Dp,
+        matches: (androidx.compose.ui.graphics.Color) -> Boolean,
+    ): Int {
+        val pixels = node.captureToImage().toPixelMap()
         val xStart = with(compose.density) { Space.xs.roundToPx() }.coerceIn(0, pixels.width)
         val xEnd = with(compose.density) { (Space.xs + leadingSlot).roundToPx() }.coerceAtMost(pixels.width)
         var minY = Int.MAX_VALUE
@@ -628,7 +713,7 @@ class RouteStopsTest {
         for (y in 0 until pixels.height) {
             for (x in xStart until xEnd) {
                 val c = pixels[x, y]
-                if (c.alpha > 0.2f && c.green > c.red + 0.05f) {
+                if (c.alpha > 0.2f && matches(c)) {
                     if (y < minY) minY = y
                     if (y > maxY) maxY = y
                 }

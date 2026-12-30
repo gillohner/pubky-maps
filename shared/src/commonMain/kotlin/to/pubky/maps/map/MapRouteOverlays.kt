@@ -60,6 +60,7 @@ import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.account.AccountUser
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.LAYER_ZOOM_TARGET_EPS
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.NO_SHARPER_IMAGERY_TEXT
@@ -2480,4 +2481,3 @@ private const val RENDERED_QUERY_INTERVAL_MS = 1_000L
 // Wait 5 s before believing an empty rendered-layer check when Idle was missed: slow mobile tile fetches finish
 // within a few seconds without flashing "No … here", while missed Idle events still leave Loading reliably.
 private const val RENDERED_EMPTY_SETTLE_MS = 5_000L
-private const val LAYER_ZOOM_TARGET_EPS = 0.1

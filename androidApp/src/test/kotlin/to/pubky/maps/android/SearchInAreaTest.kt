@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasNoClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -66,6 +68,7 @@ class SearchInAreaTest {
 
     private val picked = ArrayList<String>()
     private val scopes = ArrayList<SearchScope>()
+    private var zoomIns = 0
     private var expectedHeaderColor = Color.Unspecified
     private var expectedHeaderStyle = TextStyle.Default
 
@@ -77,10 +80,12 @@ class SearchInAreaTest {
         query: String = "caf",
         elsewhereLeftOut: Boolean = false,
         mapTooFarForMarks: Boolean = false,
+        mode: SearchMode = SearchMode.Editing,
+        onZoomInForMarks: (() -> Unit)? = { zoomIns++ },
     ) {
         val state =
             SearchState(
-                mode = SearchMode.Editing,
+                mode = mode,
                 query = query,
                 resultsQuery = query,
                 results = results,
@@ -99,7 +104,12 @@ class SearchInAreaTest {
                     state,
                     recents = emptyList(),
                     userLocation = null,
-                    actions = SearchActions(onSelect = { picked += it.place.title }, onScopeChange = { scopes += it }),
+                    actions =
+                        SearchActions(
+                            onSelect = { picked += it.place.title },
+                            onScopeChange = { scopes += it },
+                            onZoomInForMarks = onZoomInForMarks,
+                        ),
                 )
             }
         }
@@ -202,6 +212,54 @@ class SearchInAreaTest {
         show(emptyList(), scope = SearchScope.ThisArea, query = "cafe", mapTooFarForMarks = true)
         compose.onNodeWithText("Nothing to list for “cafe”: zoom in to see any on the map").assertExists()
         compose.onNodeWithText("Nothing to list for “cafe”: the map marks any in view").assertDoesNotExist()
+    }
+
+    @Test
+    fun theLineItselfIsTheZoomInButtonOnEmptyFarCategoryResults() {
+        show(emptyList(), scope = SearchScope.ThisArea, query = "cafe", mapTooFarForMarks = true, mode = SearchMode.Results)
+        // One row only: no second "Zoom in" row repeating the line.
+        compose.onNodeWithText("Zoom in").assertDoesNotExist()
+        val zoomLine = compose.onNodeWithText("Nothing to list for “cafe”: zoom in to see any on the map")
+        zoomLine.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        zoomLine.assert(hasClickAction())
+        zoomLine.assert(
+            SemanticsMatcher("onClickLabel is Zoom in") {
+                it.config[SemanticsActions.OnClick].label == "Zoom in"
+            },
+        )
+        val bounds = zoomLine.getUnclippedBoundsInRoot()
+        assertTrue("$bounds", bounds.bottom - bounds.top >= 48.dp)
+        zoomLine.performClick()
+        assertEquals(1, zoomIns)
+    }
+
+    @Test
+    fun noZoomInOnTheSearchPage() {
+        // The phone's search page covers the map: the zoom would not be seen.
+        show(emptyList(), scope = SearchScope.ThisArea, query = "cafe", mapTooFarForMarks = true)
+        compose.onNodeWithText("Zoom in").assertDoesNotExist()
+        compose.onNodeWithText("Nothing to list for “cafe”: zoom in to see any on the map").assert(hasNoClickAction())
+    }
+
+    @Test
+    fun noZoomInWhenTheMapIsCloseEnough() {
+        show(emptyList(), scope = SearchScope.ThisArea, query = "cafe", mode = SearchMode.Results)
+        compose.onNodeWithText("Nothing to list for “cafe”: the map marks any in view").assert(hasNoClickAction())
+        compose.onNodeWithText("Zoom in").assertDoesNotExist()
+    }
+
+    @Test
+    fun noZoomInButtonWhenTheMapCannotDrawMarks() {
+        show(
+            emptyList(),
+            scope = SearchScope.ThisArea,
+            query = "cafe",
+            mapTooFarForMarks = true,
+            mode = SearchMode.Results,
+            onZoomInForMarks = null,
+        )
+        compose.onNodeWithText("Nothing to list for “cafe”: zoom in to see any on the map").assert(hasNoClickAction())
+        compose.onNodeWithText("Zoom in").assertDoesNotExist()
     }
 
     @Test
