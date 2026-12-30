@@ -51,6 +51,7 @@ import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.floatingLabelClearance
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
 import to.pubky.maps.write.WritePage
@@ -323,7 +324,7 @@ internal fun OsmPlaceDetailSections(
             supportingText = { Text(hoursHint) },
             isError = validation.hoursTooLong,
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().floatingLabelClearance("Opening hours"),
         )
         OutlinedTextField(
             value = form.phone,
@@ -334,7 +335,7 @@ internal fun OsmPlaceDetailSections(
             isError = validation.phoneError != null,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().floatingLabelClearance("Phone"),
         )
         OutlinedTextField(
             value = form.website,
@@ -345,7 +346,7 @@ internal fun OsmPlaceDetailSections(
             isError = validation.websiteError != null,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().floatingLabelClearance("Website"),
         )
     }
 
@@ -594,7 +595,7 @@ internal fun ReviewSection(
         label = { Text("Change summary") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().floatingLabelClearance("Change summary"),
     )
     if (surveyed) {
         Text(

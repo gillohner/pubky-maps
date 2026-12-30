@@ -13,8 +13,10 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -35,6 +37,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapLayersUi
 import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -43,6 +46,10 @@ import to.pubky.maps.place.PlacePanel
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSheet
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.SourceState
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
@@ -310,5 +317,69 @@ class UncoveredMapTest {
         placeShown = "second"
         compose.waitForIdle()
         assertEquals("second", reportedFor)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun onAPhoneTheResultsSheetReportsUncoveredMapAtLowestAndHalfAndClearsOnClose() {
+        var searchMode by mutableStateOf(SearchMode.Results)
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    layers = MapLayersUi(MapLayerChoice.atStart()),
+                    search =
+                        MapSearch(
+                            state =
+                                SearchState(
+                                    mode = searchMode,
+                                    query = "cafe",
+                                    resultsQuery = "cafe",
+                                    results = emptyList(),
+                                    photon = SourceState.Answered,
+                                    pinakes = SourceState.Answered,
+                                    marksRead = true,
+                                    mapTooFarForMarks = true,
+                                ),
+                            recents = emptyList(),
+                            userLocation = null,
+                            actions = SearchActions(onZoomInForMarks = {}),
+                        ),
+                    onUncoveredMap = { reported = it },
+                ) { Box(Modifier.fillMaxSize()) }
+            }
+        }
+        compose.waitForIdle()
+        val lowestRoom = checkNotNull(reported)
+        val bar = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
+        assertTrue("lowest room starts under the bar: $lowestRoom vs $bar", lowestRoom.top >= bar.bottom)
+        assertTrue("lowest room leaves the screen middle clear: $lowestRoom", lowestRoom.bottom.value > 915f / 2f + 32f)
+
+        compose.sheetHandle(COLLAPSED).performClick()
+        compose.waitForIdle()
+        compose.sheetHandle(HALF_OPEN).assertExists()
+        val halfRoom = checkNotNull(reported)
+        val layers = bounds("Map layers")
+        assertEquals(layers.top.value, halfRoom.bottom.value, 1f)
+        assertTrue("half room covers screen middle: $halfRoom", halfRoom.bottom.value < 915f / 2f)
+        assertTrue("half room keeps uncovered map above sheet: $halfRoom", halfRoom.bottom - halfRoom.top >= 64.dp)
+
+        compose.sheetHandle(HALF_OPEN).performClick()
+        compose.waitForIdle()
+        compose.sheetHandle(OPEN).assertExists()
+        val fullRoom = checkNotNull(reported)
+        assertTrue("full room leaves less than 64 dp above sheet: $fullRoom", fullRoom.bottom - fullRoom.top < 64.dp)
+
+        searchMode = SearchMode.Idle
+        compose.waitForIdle()
+        assertNull(reported)
     }
 }

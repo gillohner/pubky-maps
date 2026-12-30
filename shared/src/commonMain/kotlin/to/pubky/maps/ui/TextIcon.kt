@@ -47,4 +47,4 @@ internal fun LabelIcon(
 }
 
 /** [LabelIcon]'s size: Material's 18 dp button icon (`ButtonDefaults.IconSize`), in sp. */
-private val LABEL_ICON_SIZE = 18.sp
+internal val LABEL_ICON_SIZE = 18.sp

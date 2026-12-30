@@ -78,6 +78,7 @@ internal fun ResultsSheet(
         snackbars = frame.snackbars,
         snackbarSpace = frame.snackbarSpace,
         onRestStop = { restsAt = it },
+        onMapBottom = frame.onMapBottom,
         listBody = true,
         lowestBody = firstRowEnd,
         header = {},

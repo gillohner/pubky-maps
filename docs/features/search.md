@@ -347,8 +347,10 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   map further out than zoom 14, where its tiles hold few or no places of a kind, it says to zoom in
   to see them on the map instead, and changes as you zoom. On the results (the sheet or the panel
   beside the map) tapping that line zooms the map past 14 around the middle of the map you see (or
-  in place on a phone), so the places of that kind are marked there; on a phone the sheet's lowest
-  stop shows the line whole.
+  in place on a phone while the sheet leaves the screen's middle clear or covers the map at full
+  height; when raised over the middle with room above it, around the middle of that uncovered
+  space), so the places of that kind are marked there; on a phone the sheet's lowest stop shows the
+  line whole.
 
 ### Events
 

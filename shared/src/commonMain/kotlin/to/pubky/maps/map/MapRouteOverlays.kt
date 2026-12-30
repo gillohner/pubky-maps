@@ -736,6 +736,16 @@ fun MapPinAndRouteOverlays(
     markedStep?.let { RouteStepMark(it) }
 }
 
+/** Sentinel key in [MapRouteUiState.uncoveredMapState] for the phone results sheet's uncovered map room. */
+internal const val RESULTS_UNCOVERED_KEY = "search:results"
+
+/** Which owner key tags an uncovered map room reported by [MapScreen]: an open place/route, a collection, or open search results. */
+internal fun uncoveredMapTargetKey(
+    placeUri: String?,
+    collectionKey: String?,
+    searchOpen: Boolean,
+): String? = placeUri ?: collectionKey ?: RESULTS_UNCOVERED_KEY.takeIf { searchOpen }
+
 /** Mutable UI states for [MapRoute] and [MapRouteOverlaysAndScreen], remembered once per map route. */
 @Stable
 class MapRouteUiState(
@@ -1717,7 +1727,7 @@ private fun MapRouteScreen(
         onUncoveredMap = { room ->
             ui.uncoveredMapState.value =
                 room?.let { r ->
-                    (session.shown?.place?.uri ?: map.collectionData?.mapKey)?.let { it to r }
+                    uncoveredMapTargetKey(session.shown?.place?.uri, map.collectionData?.mapKey, session.searchOpen)?.let { it to r }
                 }
         },
         onSheetAtTop = { ui.sheetAtTopState.value = it },

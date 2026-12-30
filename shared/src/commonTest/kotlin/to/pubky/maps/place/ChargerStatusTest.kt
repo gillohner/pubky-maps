@@ -1989,42 +1989,59 @@ class ChargerStatusTest {
         }
 
     @Test
-    fun noAnswerAfterTheCopysServerWasRemovedAsksTheNewList() =
+    fun failedAnswerAfterTheCopysServerWasRemovedAsksTheNewList() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val clock = FakeClock(1_000_000L)
-            var configured = listOf(feedServerA, feedServerB)
-            val source = RecordingSource { feedBody(feedServerA, etag = "\"a-v1\"") }
-            val repo =
-                ChargerStatusRepository(
-                    source = source,
-                    cache = MemoryDiskCache(),
-                    servers = { configured },
-                    openFeedSource = { bytes -> Buffer().write(bytes) },
-                    offlineMode = { false },
-                    clock = clock,
-                    io = dispatcher,
-                    work = dispatcher,
-                    downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
-                    countryOf = ::countryLookup,
+            // The first answer cannot be used: no server answers, B's feed does not parse, or B sends a 304 for validators it never got.
+            val unusable =
+                listOf(
+                    SourceAnswer.Unreachable,
+                    SourceAnswer.Answered(
+                        ChargerFeedResponse.Body("not a feed".encodeToByteArray(), feedServerB, null, null),
+                        feedServerB.url,
+                    ),
+                    SourceAnswer.Answered(ChargerFeedResponse.NotModified(feedServerB, "\"b-v1\"", null), feedServerB.url),
                 )
-            assertEquals("Server A", repo.loadIndexForArea(amsterdamArea()).index?.sourceName)
+            for (answer in unusable) {
+                val clock = FakeClock(1_000_000L)
+                val cache = MemoryDiskCache()
+                var configured = listOf(feedServerA, feedServerB)
+                val source = RecordingSource { feedBody(feedServerA, etag = "\"a-v1\"") }
+                val repo =
+                    ChargerStatusRepository(
+                        source = source,
+                        cache = cache,
+                        servers = { configured },
+                        openFeedSource = { bytes -> Buffer().write(bytes) },
+                        offlineMode = { false },
+                        clock = clock,
+                        io = dispatcher,
+                        work = dispatcher,
+                        downloadScope = CoroutineScope(SupervisorJob() + dispatcher),
+                        countryOf = ::countryLookup,
+                    )
+                assertEquals("Server A", repo.loadIndexForArea(amsterdamArea()).index?.sourceName)
 
-            // Past the TTL no server answers, and the user removes A meanwhile: A's copy is not handed back as the
-            // answer, the new list is asked.
-            clock.nowMs += 6 * 60_000L
-            source.respond = { servers ->
-                if (servers.first() == feedServerA) {
-                    configured = listOf(feedServerB)
-                    SourceAnswer.Unreachable
-                } else {
-                    feedBody(feedServerB)
+                // Past the TTL the load fails, and the user removes A meanwhile: A's copy is not the fallback, the new
+                // list is asked.
+                clock.nowMs += 6 * 60_000L
+                source.respond = { servers ->
+                    if (servers.first() == feedServerA) {
+                        configured = listOf(feedServerB)
+                        answer
+                    } else {
+                        feedBody(feedServerB)
+                    }
                 }
+                val res = repo.loadIndexForArea(amsterdamArea())
+                assertEquals(
+                    listOf(listOf(feedServerA.url, feedServerB.url), listOf(feedServerB.url)),
+                    source.calls.drop(1).map { it.servers },
+                    "after $answer",
+                )
+                assertEquals("Server B", res.index?.sourceName, "after $answer")
+                assertEquals(listOf(feedServerA.url, feedServerB.url), cache.writtenServers)
             }
-            val res = repo.loadIndexForArea(amsterdamArea())
-            assertEquals(listOf(feedServerB.url), source.calls.last().servers)
-            assertEquals(3, source.calls.size)
-            assertEquals("Server B", res.index?.sourceName)
         }
 
     @Test

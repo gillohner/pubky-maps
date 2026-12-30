@@ -55,4 +55,12 @@ class MapRouteUiStateTest {
             assertNull(ui.collectionLinkedGenState.value)
             assertEquals(PageRoom(rect, sheetAtTop = true), ui.pageRoomsOf("place-a").first())
         }
+
+    @Test
+    fun uncoveredMapTargetKeyPrefersPlaceThenCollectionThenOpenSearchResults() {
+        assertEquals("place-a", uncoveredMapTargetKey("place-a", "col-1", searchOpen = true))
+        assertEquals("col-1", uncoveredMapTargetKey(null, "col-1", searchOpen = true))
+        assertEquals(RESULTS_UNCOVERED_KEY, uncoveredMapTargetKey(null, null, searchOpen = true))
+        assertNull(uncoveredMapTargetKey(null, null, searchOpen = false))
+    }
 }

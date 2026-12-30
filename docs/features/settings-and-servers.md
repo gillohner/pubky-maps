@@ -143,7 +143,7 @@ for those reads, and the next server of the list is asked. A server whose info h
 empty reads none and is skipped. When no server of the list
 reads them, the page asks nothing and shows no card.
 
-Servers of the other lists are added as typed (Map notes servers also accept an optional OAuth client ID; built-in OpenStreetMap servers use their own ID). An address added to a list of the Layers panel's
+Servers of the other lists are added as typed (Map notes servers also accept an optional OAuth client ID; built-in OpenStreetMap servers use their own ID, and each field reserves top clearance so wrapped floating labels stay clear of the helper text above at large fonts). An address added to a list of the Layers panel's
 tiles must have `{z}`, `{x}` and `{y}`, or `{bbox-epsg-3857}`, in it ("A tile address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it."); it is
 credited by its host, and the Transit, Cycling and Hiking ones by OpenStreetMap too. Servers run by
 Synonym are marked: on Server lists a service that uses one has a Synonym badge right after its

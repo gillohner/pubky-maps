@@ -15,7 +15,8 @@ works without an OpenStreetMap account.
 - On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
   website, wheelchair access, vegan and vegetarian diet options, payment methods (with **Yes** /
   **No** chips stacking below full-width labels when narrow or at large fonts), or to mark a place
-  closed for good (`disused:<tag>`).
+  closed for good (`disused:<tag>`). Outlined text fields reserve top clearance when floating labels
+  grow or wrap at large fonts so labels stay clear of section headings and earlier hints or errors.
 - On a dropped pin or typed coordinates page, tap **Add a missing place** to check nearby
   OpenStreetMap places and add a new place node (`PUT /api/0.6/node/create`) with its category,
   name and optional details.
