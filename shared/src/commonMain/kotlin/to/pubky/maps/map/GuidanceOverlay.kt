@@ -25,12 +25,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.AttributionLink
@@ -281,6 +283,7 @@ fun PlannedAlongRouteOverlay(
     val shown = searchUi ?: kept ?: return
     val visible = searchUi != null
     if (visible) StatusBarScrim()
+    var narrowButtonsRowHeightPx by remember { mutableIntStateOf(0) }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -292,13 +295,19 @@ fun PlannedAlongRouteOverlay(
         val wide = maxWidth >= SidePanelMinWidth
         val panelWidth = sidePanelWidth(maxWidth)
         val width = if (wide) Modifier.width(panelWidth) else Modifier.fillMaxWidth()
+        val bottomRowReserve =
+            if (wide) {
+                0.dp
+            } else if (narrowButtonsRowHeightPx > 0) {
+                with(density) { narrowButtonsRowHeightPx.toDp() }
+            } else {
+                TouchTarget + MapButtonGap
+            }
         val topReserve =
             if (wide) {
                 48.dp
-            } else if (largeFont) {
-                156.dp
             } else {
-                120.dp
+                maxOf(if (largeFont) 156.dp else 120.dp, 48.dp + bottomRowReserve)
             }
         val resultsSheetMaxHeight = (maxHeight - topReserve).coerceAtLeast(156.dp)
         val resultsListMaxHeight =
@@ -332,6 +341,7 @@ fun PlannedAlongRouteOverlay(
                     },
                     credits = { CreditsChip(attribution, onClick = onOpenMapData) },
                     buttons = buttons,
+                    onNarrowButtonsHeightChange = { narrowButtonsRowHeightPx = it },
                 )
             }
         }
@@ -345,6 +355,7 @@ private fun AlongRouteResultsBottomLayout(
     primaryBottom: @Composable () -> Unit,
     credits: @Composable () -> Unit,
     buttons: @Composable () -> Unit,
+    onNarrowButtonsHeightChange: (Int) -> Unit = {},
 ) {
     if (wide) {
         Column(Modifier.fillMaxWidth()) {
@@ -358,7 +369,13 @@ private fun AlongRouteResultsBottomLayout(
             }
         }
     } else {
-        Row(Modifier.fillMaxWidth().padding(bottom = MapButtonGap), verticalAlignment = Alignment.Bottom) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .onSizeChanged { onNarrowButtonsHeightChange(it.height) }
+                .padding(bottom = MapButtonGap),
+            verticalAlignment = Alignment.Bottom,
+        ) {
             Box(Modifier.weight(1f)) { credits() }
             Spacer(Modifier.width(MapButtonGap))
             buttons()

@@ -65,6 +65,7 @@ import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.MapControlsUi
 import to.pubky.maps.map.MapDataUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.PositionTrouble
@@ -1939,5 +1940,188 @@ class GuidanceOverlaySystemBarsTest {
             }
         assertTrue("Add stop clipped height $addHeight < 48.dp", addHeight >= 48.dp)
         assertTrue("Close clipped height $closeHeight < 48.dp", closeHeight >= 48.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-notnight-mdpi")
+    fun compactLandscapePhoneLargeFontWithSystemBarsAndNoticeKeepsResultsSheetAboveZero() {
+        val cafe =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                uri = "osm:node/99",
+                                name = "Café Odeon",
+                                point = GeoPoint(47.3720, 8.5450),
+                                osm = OsmId(OsmType.Node, 99),
+                                source = PlaceSource.Photon,
+                                category = "Café",
+                                address = "Limmatquai 2",
+                            ),
+                        kind = PlaceKind.Cafe,
+                    ),
+                detourMeters = 20.0,
+                alongMeters = 800.0,
+                detourSeconds = 240.0,
+            )
+        val searchUi =
+            GuidanceSearchUi(
+                state =
+                    AlongRouteState(
+                        open = true,
+                        query = "Coffee",
+                        activeTile = AlongRouteTile.Coffee,
+                        results = listOf(cafe),
+                    ),
+                onClose = {},
+                onBackToTiles = {},
+                onPickTile = {},
+                onSubmitQuery = {},
+                onPickPlace = {},
+            )
+        val ui =
+            GuidanceFixtures
+                .ui(following = false, voice = true, alongRouteSearch = searchUi)
+                .copy(positionTrouble = PositionTrouble.Approximate, onFixPosition = {})
+        showWithSystemBars(ui, topBarDp = 24, bottomBarDp = 24, leftBarDp = 0, rightBarDp = 0)
+        val sheetNode = compose.onNodeWithText("Café Odeon")
+        sheetNode.assertIsDisplayed()
+        val sheetBounds =
+            compose
+                .onNodeWithText("Coffee")
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue("Results sheet header collapsed: $sheetBounds", sheetBounds.height > 0f)
+        val closeBounds = compose.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot()
+        val listBottom = sheetNode.getUnclippedBoundsInRoot().bottom
+        assertTrue(
+            "Results sheet height collapsed (${listBottom - closeBounds.top})",
+            listBottom - closeBounds.top >= 100.dp,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h450dp-notnight-mdpi")
+    fun plannedAlongRouteOverlayKeepsMeasuredButtonsClearOfTop() {
+        val results =
+            (1..8).map { idx ->
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    uri = "osm:node/${200 + idx}",
+                                    name = "Overnight Place $idx",
+                                    point = GeoPoint(47.37 + idx * 0.001, 8.54),
+                                    osm = OsmId(OsmType.Node, 200L + idx),
+                                    source = PlaceSource.Photon,
+                                    category = "Caravan site",
+                                    address = "Road $idx",
+                                ),
+                            kind = PlaceKind.CaravanSite,
+                        ),
+                    detourMeters = 100.0,
+                    alongMeters = 20_000.0 + idx * 100.0,
+                    detourSeconds = 120.0,
+                )
+            }
+        val searchUi =
+            GuidanceSearchUi(
+                state =
+                    AlongRouteState(
+                        open = true,
+                        query = "Overnight near 20:00",
+                        activeTile = AlongRouteTile.Overnight,
+                        offersOvernightFilter = true,
+                        results = results,
+                    ),
+                onClose = {},
+                onBackToTiles = {},
+                onPickTile = {},
+                onSubmitQuery = {},
+                onPickPlace = {},
+                hasTileSheet = false,
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    PlaceholderMap(
+                        plannedAlongSearch = searchUi,
+                        controls = MapControlsUi(zoomButtons = true),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val zoomInBounds = compose.onNodeWithContentDescription("Zoom in").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Zoom in ($zoomInBounds) needs 48.dp top clearance below top margin",
+            zoomInBounds.top >= 16.dp + 48.dp + 4.dp,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h360dp-notnight-mdpi")
+    fun plannedAlongRouteOverlayKeepsResultsSheetFloorOnShortNarrowPhone() {
+        val results =
+            (1..4).map { idx ->
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    uri = "osm:node/${300 + idx}",
+                                    name = "Overnight Floor $idx",
+                                    point = GeoPoint(47.37 + idx * 0.001, 8.54),
+                                    osm = OsmId(OsmType.Node, 300L + idx),
+                                    source = PlaceSource.Photon,
+                                    category = "Caravan site",
+                                    address = "Lane $idx",
+                                ),
+                            kind = PlaceKind.CaravanSite,
+                        ),
+                    detourMeters = 100.0,
+                    alongMeters = 20_000.0 + idx * 100.0,
+                    detourSeconds = 120.0,
+                )
+            }
+        val searchUi =
+            GuidanceSearchUi(
+                state =
+                    AlongRouteState(
+                        open = true,
+                        query = "Overnight",
+                        activeTile = AlongRouteTile.Overnight,
+                        results = results,
+                    ),
+                onClose = {},
+                onBackToTiles = {},
+                onPickTile = {},
+                onSubmitQuery = {},
+                onPickPlace = {},
+                hasTileSheet = false,
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    PlaceholderMap(
+                        plannedAlongSearch = searchUi,
+                        controls = MapControlsUi(zoomButtons = true),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val sheetNode = compose.onNodeWithText("Overnight Floor 1")
+        sheetNode.assertIsDisplayed()
+        val closeBounds = compose.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot()
+        val listBottom = sheetNode.getUnclippedBoundsInRoot().bottom
+        assertTrue(
+            "Results sheet height collapsed (${listBottom - closeBounds.top})",
+            listBottom - closeBounds.top >= 100.dp,
+        )
     }
 }

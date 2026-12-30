@@ -459,14 +459,16 @@ planning fades out under them; when it ends they slide out again and route plann
   follow you during guidance if turning it off finds nothing on the road ahead), and their extra minutes are measured
   from the start of that stretch per leg. Tapping **Add stop** on a place found near 20:00 places it
   after any stops earlier on the route rather than ahead of them. While planning, **Overnight near 20:00**
-  opens the bottom results sheet and pins directly without the guidance turn banner or category tiles,
+  opens the bottom results sheet and pins directly without the guidance turn banner or category tiles
+  (leaving room on narrow screens for the floating buttons row and its 12 dp gap above the sheet,
+  while keeping at least 156 dp for the sheet),
   closing back to the route panel on **Close** or system Back; during guidance, a re-plan keeps **Near 20:00**; a new
   tile or search starts on the road ahead again. Nothing found there reads
   `"Nothing found near where you are at 20:00"`, `"Nothing near 20:00 matches Free"` with filters, or
   `"1 place near 20:00 is shorter than your vehicle"` / `"N places near 20:00 are shorter than your vehicle"`
   when your vehicle's length hides all matches.
 - Picking a tile or submitting a search switches the results to a low bottom sheet in the guidance
-  bar's place (about three rows tall, with **Back** to return to the tiles, or back to the list
+  bar's place (about three rows tall and at least 156 dp on compact screens, with **Back** to return to the tiles, or back to the list
   when a stop is picked, and **Close** to exit) while keeping the top turn banner visible. Up to 8 matching stops ahead draw as pins along the
   route on the map — each pin showing one value (the fresh fuel price for the active grade when
   known, else `On route` or `+N min`; capped at 1.3x font scale, with the cheapest station in the
