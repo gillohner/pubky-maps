@@ -33,7 +33,7 @@ jobs:
       - name: build LEZ dataset from live sources
         run: python3 -I scripts/lez/build-lez.py --out "${RUNNER_TEMP}/lez.tsv.gz"
       - name: upload built LEZ dataset artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7ea1c646434b22de86 # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lez-dataset
           path: ${{ runner.temp }}/lez.tsv.gz

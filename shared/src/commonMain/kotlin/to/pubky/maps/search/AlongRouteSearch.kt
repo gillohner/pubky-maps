@@ -209,6 +209,7 @@ class AlongRouteSearch(
     val chargerStatus: ChargerStatusLookup? = null,
     val io: CoroutineDispatcher = Dispatchers.IO,
     val vehicleLengthMeters: () -> Double? = { null },
+    val preferredFuel: () -> String? = { null },
 )
 
 /**
@@ -229,6 +230,8 @@ class AlongRouteController(
     private var allCorridorHits: List<AlongRoutePlace> = emptyList()
     private var allUnfilteredHits: List<AlongRoutePlace> = emptyList()
     private var activeCategory: SearchCategory? = null
+    private var userPickedFuelGrade: Boolean = false
+    private var resolvedPreferredFuel: String? = null
     private var nextSearchId = 0
 
     fun open() {
@@ -239,6 +242,8 @@ class AlongRouteController(
         allCorridorHits = emptyList()
         allUnfilteredHits = emptyList()
         activeCategory = null
+        userPickedFuelGrade = false
+        resolvedPreferredFuel = null
         _state.value = AlongRouteState(open = true)
     }
 
@@ -250,6 +255,8 @@ class AlongRouteController(
         allCorridorHits = emptyList()
         allUnfilteredHits = emptyList()
         activeCategory = null
+        userPickedFuelGrade = false
+        resolvedPreferredFuel = null
         _state.value = AlongRouteState()
     }
 
@@ -261,6 +268,8 @@ class AlongRouteController(
         allCorridorHits = emptyList()
         allUnfilteredHits = emptyList()
         activeCategory = null
+        userPickedFuelGrade = false
+        resolvedPreferredFuel = null
         _state.value = AlongRouteState(open = true)
     }
 
@@ -274,29 +283,62 @@ class AlongRouteController(
         }
     }
 
-    /** Re-evaluates active corridor results against the updated My vehicle length setting. */
+    /** Re-evaluates active corridor results against the updated My vehicle length and fuel settings. */
     fun onVehicleChanged() {
         val current = _state.value
+        if (!current.open || current.loading || allUnfilteredHits.isEmpty()) return
         val category = activeCategory
-        if (!current.open || current.loading || category == null || !category.hidesTooShortForVehicle() || allUnfilteredHits.isEmpty()) {
+        val canFilterLength = category != null && category.hidesTooShortForVehicle()
+        val currentPreferredFuel = sources.preferredFuel()
+        val canUpdateFuel =
+            current.availableFuelGrades.isNotEmpty() &&
+                !userPickedFuelGrade &&
+                currentPreferredFuel != resolvedPreferredFuel
+        if (!canFilterLength && !canUpdateFuel) return
+
+        val (tooShortCount, fitting) =
+            if (canFilterLength) {
+                val vehicleLength = sources.vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
+                val (tooShort, keep) =
+                    if (vehicleLength != null) {
+                        allUnfilteredHits.partition { it.result.tooShortForVehicle(vehicleLength) }
+                    } else {
+                        emptyList<AlongRoutePlace>() to allUnfilteredHits
+                    }
+                tooShort.size to keep
+            } else {
+                current.hiddenTooShortCount to allCorridorHits
+            }
+        val nextGrade =
+            if (canUpdateFuel) {
+                resolvedPreferredFuel = currentPreferredFuel
+                preferredFuelGradeForQuery(
+                    query = current.query,
+                    available = current.availableFuelGrades,
+                    requiredFactKeys = category.fuelFactKeys(),
+                    preferredFuel = currentPreferredFuel,
+                )
+            } else {
+                current.activeFuelGrade
+            }
+        val nextCheapest = current.sortByCheapest && nextGrade != null
+        val reordered = orderCorridorResults(fitting, nextCheapest, nextGrade).take(MAX_ALONG_RESULTS)
+        if (reordered == current.results &&
+            tooShortCount == current.hiddenTooShortCount &&
+            nextGrade == current.activeFuelGrade &&
+            nextCheapest == current.sortByCheapest
+        ) {
             return
         }
-        val vehicleLength = sources.vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
-        val (tooShort, fitting) =
-            if (vehicleLength != null) {
-                allUnfilteredHits.partition { it.result.tooShortForVehicle(vehicleLength) }
-            } else {
-                emptyList<AlongRoutePlace>() to allUnfilteredHits
-            }
-        val reordered = orderCorridorResults(fitting, current.sortByCheapest, current.activeFuelGrade).take(MAX_ALONG_RESULTS)
-        if (reordered == current.results && tooShort.size == current.hiddenTooShortCount) return
         allCorridorHits = fitting
         val keptSelection = current.selectedUri?.takeIf { target -> reordered.any { it.result.place.uri == target } }
         _state.value =
             current.copy(
+                sortByCheapest = nextCheapest,
+                activeFuelGrade = nextGrade,
                 results = reordered,
                 selectedUri = keptSelection,
-                hiddenTooShortCount = tooShort.size,
+                hiddenTooShortCount = tooShortCount,
             )
         if (job?.isActive != true) refreshMissingDetours(reordered)
     }
@@ -323,6 +365,7 @@ class AlongRouteController(
     fun setFuelGrade(grade: FuelGrade) {
         val current = _state.value
         if (grade !in current.availableFuelGrades) return
+        userPickedFuelGrade = true
         val reordered = orderCorridorResults(allCorridorHits, current.sortByCheapest, grade).take(MAX_ALONG_RESULTS)
         val keptSelection = current.selectedUri?.takeIf { target -> reordered.any { it.result.place.uri == target } }
         _state.value = current.copy(activeFuelGrade = grade, results = reordered, selectedUri = keptSelection)
@@ -415,7 +458,10 @@ class AlongRouteController(
         val priorState = _state.value
         val sameSearch = priorState.open && priorState.activeTile == tile && priorState.query == query
         val preservedCheapest = preserveFuelFilter && sameSearch && priorState.sortByCheapest
-        val preservedGrade = if (preserveFuelFilter && sameSearch) priorState.activeFuelGrade else null
+        val keepUserGrade = preserveFuelFilter && sameSearch && userPickedFuelGrade
+        val preservedGrade = if (keepUserGrade) priorState.activeFuelGrade else null
+        val preservedCheapestGrade = if (preservedCheapest) priorState.activeFuelGrade else null
+        userPickedFuelGrade = keepUserGrade
         val bands = corridorBands(ahead)
         val centre = ahead.first()
         val bounds = corridorBounds(ahead, centre, CORRIDOR_RADIUS_METERS)
@@ -443,7 +489,7 @@ class AlongRouteController(
                 searchId = searchId,
                 unreachable = false,
                 sortByCheapest = preservedCheapest,
-                activeFuelGrade = preservedGrade,
+                activeFuelGrade = preservedGrade ?: preservedCheapestGrade,
             )
         job =
             scope.launch {
@@ -562,35 +608,45 @@ class AlongRouteController(
                     }
                 val fuelAnswer = fuelTask?.await()
                 val fuelCountries = fuelAnswer?.countries.orEmpty()
-                val (availableGrades, activeGrade, unfilteredHits) =
+                val (availableGrades, unfilteredHits) =
                     if (fuelCountries.isNotEmpty()) {
                         withContext(sources.io) {
                             val withFuel = attachCorridorFuelPrices(withLiveStatus, fuelCountries, ahead)
                             val grades = availableFuelGrades(withFuel.mapNotNull { it.fuelPrices })
-                            val defaultGrade =
-                                preferredFuelGradeForQuery(
-                                    query,
-                                    grades,
-                                    category?.requiredFacts?.keys.orEmpty() +
-                                        category
-                                            ?.tags
-                                            ?.map { "${it.key}=${it.value}" }
-                                            ?.toSet()
-                                            .orEmpty(),
-                                )
-                            val active = preservedGrade?.takeIf { it in grades } ?: defaultGrade
                             val hits =
                                 rankCorridorCandidates(withFuel, ahead, startHeading).map { it.copy(fuelPrices = it.result.fuelPrices) }
-                            Triple(grades, active, hits)
+                            grades to hits
                         }
                     } else {
                         val hits =
                             rankCorridorCandidates(withLiveStatus, ahead, startHeading).map {
                                 it.copy(fuelPrices = it.result.fuelPrices)
                             }
-                        Triple(emptyList(), null, hits)
+                        emptyList<FuelGrade>() to hits
+                    }
+                val currentPreferredFuel = sources.preferredFuel()
+                resolvedPreferredFuel = currentPreferredFuel
+                val activeGrade =
+                    if (availableGrades.isNotEmpty()) {
+                        val defaultGrade =
+                            preferredFuelGradeForQuery(
+                                query = query,
+                                available = availableGrades,
+                                requiredFactKeys = category.fuelFactKeys(),
+                                preferredFuel = currentPreferredFuel,
+                            )
+                        preservedGrade?.takeIf { it in availableGrades }
+                            ?: defaultGrade
+                            ?: if (preservedCheapest) {
+                                preservedCheapestGrade?.takeIf { it in availableGrades } ?: availableGrades.first()
+                            } else {
+                                null
+                            }
+                    } else {
+                        null
                     }
                 activeCategory = category
+                userPickedFuelGrade = keepUserGrade && preservedGrade != null && preservedGrade == activeGrade
                 allUnfilteredHits = unfilteredHits
                 val vehicleLength = sources.vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
                 val (tooShortHits, corridorHits) =
@@ -602,7 +658,7 @@ class AlongRouteController(
                 allCorridorHits = corridorHits
                 val queriedOnline = listOfNotNull(fetched.photon, fetched.pinakes, fetched.overpass)
                 val allOnlineDown = queriedOnline.isNotEmpty() && queriedOnline.all { it is SourceAnswer.Unreachable }
-                val keepCheapest = preservedCheapest && availableGrades.isNotEmpty()
+                val keepCheapest = preservedCheapest && activeGrade != null
                 val initialTop = orderCorridorResults(corridorHits, keepCheapest, activeGrade).take(MAX_ALONG_RESULTS)
                 val needsDetours = initialTop.take(MAX_DETOUR_CANDIDATES).filter { it.result.place.point != null }
                 _state.value =
@@ -1022,14 +1078,22 @@ internal fun alongRouteDetourMinutesText(detourSeconds: Double?): String? =
     detourSeconds?.let { "+${(it / 60.0).roundToInt().coerceAtLeast(1)} min" }
 
 /**
- * Single value shown inside a station's map pin: fuel price when known (`"€1.679"`), else
- * `"On route"` / `"+2 min"` once routing detour time is known, else null (icon-only pin).
+ * Single value shown inside a station's map pin: fresh fuel price for [preferredGrade] when known
+ * (`"€1.679"`, never falling back to another grade or a stale price), else `"On route"` / `"+2 min"`
+ * once routing detour time is known, else null (icon-only pin).
  */
 internal fun alongRoutePinLabel(
     item: AlongRoutePlace,
     preferredGrade: FuelGrade?,
+    nowEpochSec: Long? = null,
 ): String? {
-    val fuel = alongRouteFuelEntry(item, preferredGrade)
+    val prices = item.fuelPrices ?: item.result.fuelPrices
+    val fuel =
+        if (prices != null && preferredGrade != null && !prices.isCountryMax) {
+            if (nowEpochSec != null) prices.freshPriceFor(preferredGrade, nowEpochSec) else prices.bestPriceFor(preferredGrade)
+        } else {
+            null
+        }
     if (fuel != null) return fuel.formattedPrice(includeLiterUnit = false)
     return when {
         item.isOnRoute -> "On route"
@@ -1037,6 +1101,13 @@ internal fun alongRoutePinLabel(
         else -> null
     }
 }
+
+private fun SearchCategory?.fuelFactKeys(): Set<String> =
+    if (this == null) {
+        emptySet()
+    } else {
+        requiredFacts.keys + tags.map { "${it.key}=${it.value}" }
+    }
 
 /** Supporting distance/time line for an along-route stop (`"+2 min · 1.3 km"` or `"On route · 800 m"`). */
 internal fun alongRouteDetourLabel(

@@ -17,14 +17,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -176,6 +181,7 @@ class AlongRoutePinsTest {
                             ),
                         dark = false,
                         satellite = false,
+                        nowEpochSec = 1_797_000_000L,
                     )
                 }
             }
@@ -186,7 +192,17 @@ class AlongRoutePinsTest {
             assertEquals("symbol", layer!!.getString("type"))
             val filterJson = layer.getJSONArray("filter").toString().replace("\\/", "/")
             assertTrue("expected tap-key filter for $uri, got $filterJson", filterJson.contains(uri))
+            val layout = layer.getJSONObject("layout")
+            assertEquals("expected non-overlapping placement for pill $uri", false, layout.getBoolean("icon-allow-overlap"))
+            assertEquals("expected placement participation for pill $uri", false, layout.getBoolean("icon-ignore-placement"))
         }
+        val layerIds = unpickedLayers.keys.toList()
+        val dearestIdx = layerIds.indexOf("${ALONG_ROUTE_PIN_PREFIX}osm:node/8")
+        val cheapestIdx = layerIds.indexOf("${ALONG_ROUTE_PIN_PREFIX}osm:node/1")
+        assertTrue(
+            "expected descending price order so cheapest is composed last ($layerIds)",
+            dearestIdx in 0 until cheapestIdx,
+        )
         assertTrue(!unpickedLayers.containsKey(ALONG_ROUTE_SELECTED_LAYER_ID))
     }
 
@@ -212,6 +228,7 @@ class AlongRoutePinsTest {
                             ),
                         dark = true,
                         satellite = true,
+                        nowEpochSec = 1_797_000_000L,
                     )
                 }
             }
@@ -221,6 +238,70 @@ class AlongRoutePinsTest {
         assertNotNull("missing selected symbol layer", picked)
         assertEquals("circle", ring!!.getString("type"))
         assertEquals("symbol", picked!!.getString("type"))
+    }
+
+    @Test
+    fun unpricedStopsComposeBestRankLastSoOnRouteWinsPlacement() {
+        val stops =
+            listOf(
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    "osm:node/1",
+                                    "On-Route Café",
+                                    GeoPoint(45.465, 9.195),
+                                    OsmId(OsmType.Node, 1),
+                                    PlaceSource.Map,
+                                ),
+                            kind = PlaceKind.Cafe,
+                        ),
+                    detourMeters = 10.0,
+                    alongMeters = 300.0,
+                    detourSeconds = 10.0,
+                ),
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place = PlaceRef("osm:node/2", "Slower Café", GeoPoint(45.465, 9.195), OsmId(OsmType.Node, 2), PlaceSource.Map),
+                            kind = PlaceKind.Cafe,
+                        ),
+                    detourMeters = 200.0,
+                    alongMeters = 900.0,
+                    detourSeconds = 240.0,
+                ),
+            )
+        val layers =
+            composeLayerMap(waitForNonEmpty = true) {
+                PubkyMapsTheme(darkTheme = false) {
+                    AlongRoutePins(
+                        pinsState =
+                            rememberUpdatedState(
+                                pinsState(
+                                    AlongRouteState(
+                                        open = true,
+                                        query = "Coffee",
+                                        activeTile = AlongRouteTile.Coffee,
+                                        results = stops,
+                                    ),
+                                ),
+                            ),
+                        dark = false,
+                        satellite = false,
+                        nowEpochSec = 1_797_000_000L,
+                    )
+                }
+            }
+        val layerIds = layers.keys.toList()
+        val worseIdx = layerIds.indexOf("${ALONG_ROUTE_PIN_PREFIX}osm:node/2")
+        val bestIdx = layerIds.indexOf("${ALONG_ROUTE_PIN_PREFIX}osm:node/1")
+        assertTrue(
+            "expected worse unpriced stop before better On-route stop so better stop wins placement ($layerIds)",
+            worseIdx in 0 until bestIdx,
+        )
+        assertEquals(false, layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/1"]!!.getJSONObject("layout").getBoolean("icon-allow-overlap"))
+        assertEquals(false, layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/2"]!!.getJSONObject("layout").getBoolean("icon-allow-overlap"))
     }
 
     @Test
@@ -244,6 +325,23 @@ class AlongRoutePinsTest {
                     alongMeters = 500.0,
                     detourSeconds = null,
                 ),
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    "osm:node/43",
+                                    "Side Bakery",
+                                    GeoPoint(45.466, 9.196),
+                                    OsmId(OsmType.Node, 43),
+                                    PlaceSource.Map,
+                                ),
+                            kind = PlaceKind.Bakery,
+                        ),
+                    detourMeters = 140.0,
+                    alongMeters = 700.0,
+                    detourSeconds = null,
+                ),
             )
         val layers =
             composeLayerMap(waitForNonEmpty = true) {
@@ -263,10 +361,13 @@ class AlongRoutePinsTest {
                             ),
                         dark = false,
                         satellite = false,
+                        nowEpochSec = 1_797_000_000L,
                     )
                 }
             }
-        assertNotNull("expected unpicked fallback layer", layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/42"])
+        assertNull("picked stop must have only its picked layer", layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/42"])
+        assertNotNull("expected unpicked fallback layer", layers["${ALONG_ROUTE_PIN_PREFIX}osm:node/43"])
+        assertNotNull("expected picked fallback ring layer", layers[ALONG_ROUTE_SELECTED_RING_LAYER_ID])
         assertNotNull("expected picked fallback icon layer", layers[ALONG_ROUTE_SELECTED_LAYER_ID])
     }
 
@@ -291,6 +392,7 @@ class AlongRoutePinsTest {
                         pinsState = rememberUpdatedState(pinsState(stateHolder.value)),
                         dark = false,
                         satellite = false,
+                        nowEpochSec = 1_797_000_000L,
                     )
                 }
             }
@@ -332,6 +434,156 @@ class AlongRoutePinsTest {
                 .replace("\\/", "/")
                 .contains("osm:node/2"),
         )
+    }
+
+    @Test
+    fun staleOrMissingGradePricesFallBackAndOrderCheapestLastWithPlacementPriority() {
+        val freshTime = 1_797_000_000L
+        val staleTime = 1_797_000_000L + 40L * 3600L
+        val meta =
+            FuelCountryMeta(
+                country = "dk",
+                sourceName = "OK, Shell & Q8/F24",
+                sourceUrl = "https://mobility-prices.ok.dk/",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = 1_796_996_400L,
+                file = "dk.json.gz",
+            )
+        val cheapPetrol =
+            FuelStationPrices(
+                FuelStation(
+                    "dk1",
+                    "dk",
+                    55.68,
+                    12.57,
+                    brand = "OK",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 13.49, currency = "DKK")),
+                ),
+                meta,
+            )
+        val priceyPetrol =
+            FuelStationPrices(
+                FuelStation(
+                    "dk2",
+                    "dk",
+                    55.69,
+                    12.58,
+                    brand = "Shell",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Petrol95, 14.19, currency = "DKK")),
+                ),
+                meta,
+            )
+        val dieselOnly =
+            FuelStationPrices(
+                FuelStation(
+                    "dk3",
+                    "dk",
+                    55.70,
+                    12.59,
+                    brand = "Q8",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 12.99, currency = "DKK")),
+                ),
+                meta,
+            )
+        val items =
+            listOf(
+                AlongRoutePlace(
+                    SearchResult(
+                        place = PlaceRef("osm:node/101", "OK", GeoPoint(55.68, 12.57), OsmId(OsmType.Node, 101), PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                        fuelPrices = cheapPetrol,
+                    ),
+                    detourMeters = 40.0,
+                    alongMeters = 500.0,
+                    detourSeconds = null,
+                    fuelPrices = cheapPetrol,
+                ),
+                AlongRoutePlace(
+                    SearchResult(
+                        place = PlaceRef("osm:node/102", "Shell", GeoPoint(55.69, 12.58), OsmId(OsmType.Node, 102), PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                        fuelPrices = priceyPetrol,
+                    ),
+                    detourMeters = 60.0,
+                    alongMeters = 900.0,
+                    detourSeconds = null,
+                    fuelPrices = priceyPetrol,
+                ),
+                AlongRoutePlace(
+                    SearchResult(
+                        place = PlaceRef("osm:node/103", "Q8", GeoPoint(55.70, 12.59), OsmId(OsmType.Node, 103), PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                        fuelPrices = dieselOnly,
+                    ),
+                    detourMeters = 80.0,
+                    alongMeters = 1_200.0,
+                    detourSeconds = 120.0,
+                    fuelPrices = dieselOnly,
+                ),
+            )
+        val nowState = mutableLongStateOf(freshTime)
+        val selectedState = mutableStateOf<String?>(null)
+        lateinit var readLayers: () -> Map<String, JSONObject>
+        val freshLayers =
+            composeLayerMap(waitForNonEmpty = true, onController = { readLayers = it }) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(2f, fontScale = 2.0f),
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                ) {
+                    PubkyMapsTheme(darkTheme = false) {
+                        AlongRoutePins(
+                            pinsState =
+                                rememberUpdatedState(
+                                    pinsState(
+                                        AlongRouteState(
+                                            open = true,
+                                            query = "Fuel",
+                                            activeTile = AlongRouteTile.Fuel,
+                                            activeFuelGrade = FuelGrade.Petrol95,
+                                            results = items,
+                                            selectedUri = selectedState.value,
+                                        ),
+                                    ),
+                                ),
+                            dark = false,
+                            satellite = false,
+                            nowEpochSec = nowState.longValue,
+                        )
+                    }
+                }
+            }
+
+        // Fresh: Diesel-only station (103) lacks active grade so it renders "+2 min" detour pill yielding to price pills;
+        // cheapest Petrol95 pill (101) composes last.
+        val freshIds = freshLayers.keys.toList()
+        val unpricedIdx = freshIds.indexOf("${ALONG_ROUTE_PIN_PREFIX}osm:node/103")
+        val priceyIdx = freshIds.indexOf("${ALONG_ROUTE_PIN_PREFIX}osm:node/102")
+        val cheapestIdx = freshIds.indexOf("${ALONG_ROUTE_PIN_PREFIX}osm:node/101")
+        assertTrue(
+            "Expected unpriced -> pricey -> cheapest layer order, got $freshIds",
+            unpricedIdx in 0 until priceyIdx && priceyIdx < cheapestIdx,
+        )
+        assertEquals(false, freshLayers["${ALONG_ROUTE_PIN_PREFIX}osm:node/103"]!!.getJSONObject("layout").getBoolean("icon-allow-overlap"))
+        assertEquals(false, freshLayers["${ALONG_ROUTE_PIN_PREFIX}osm:node/101"]!!.getJSONObject("layout").getBoolean("icon-allow-overlap"))
+
+        // Selecting pricey station keeps picked pin overlapping with placement participation.
+        compose.runOnIdle { selectedState.value = "osm:node/102" }
+        compose.waitForIdle()
+        val pickedLayers = readLayers()
+        val selectedLayout = pickedLayers[ALONG_ROUTE_SELECTED_LAYER_ID]!!.getJSONObject("layout")
+        assertEquals(true, selectedLayout.getBoolean("icon-allow-overlap"))
+        assertEquals(false, selectedLayout.getBoolean("icon-ignore-placement"))
+
+        // Past source rhythm: priced stations drop to plain icons (no detours -> overlap allowed) while 103 keeps its "+2 min" pill.
+        compose.runOnIdle {
+            selectedState.value = null
+            nowState.longValue = staleTime
+        }
+        compose.waitForIdle()
+        val staleLayers = readLayers()
+        assertEquals(true, staleLayers["${ALONG_ROUTE_PIN_PREFIX}osm:node/101"]!!.getJSONObject("layout").getBoolean("icon-allow-overlap"))
+        assertEquals(false, staleLayers["${ALONG_ROUTE_PIN_PREFIX}osm:node/103"]!!.getJSONObject("layout").getBoolean("icon-allow-overlap"))
     }
 
     @Test
@@ -496,6 +748,7 @@ class AlongRoutePinsTest {
                                 pinsState = ui.alongRoutePinsState,
                                 dark = false,
                                 satellite = false,
+                                nowEpochSec = 1_797_000_000L,
                             )
                         }
                     }

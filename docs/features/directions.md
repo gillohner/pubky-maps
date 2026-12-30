@@ -19,7 +19,10 @@ A place page routes you to the place by car, bike, on foot or by public transpor
 - Tap the bookmark-add icon beside **Start** (TalkBack: "Keep route", or "Kept in Routes") to keep
   the found route under [You](you.md) → **Routes** (privately on your homeserver under
   `/priv/maps/v1/posts/` when signed in with **Typed posts (experimental)** on, else on this phone,
-  with its intermediate stops as GPX waypoints), or tap again to remove it with **Undo**.
+  with its intermediate stops as GPX waypoints), or tap again to remove it with **Undo**. A tap on a route
+  shown as kept removes that route at once and never keeps it again; a tap while kept routes are
+  still loading waits until they settle, keeps the route only for the pubky signed in at the tap,
+  and says so when it was kept already.
 - Tap **More** → **Share as GPX file** (**Share as GPX file?** asks first and offers **Cut first
   and last 200 m**) to send the route (with intermediate stops as GPX waypoints) to a watch, a bike
   computer, another map app or a message, or **Open in** to hand the route to another map app.
@@ -377,11 +380,14 @@ planning fades out under them; when it ends they slide out again and route plann
 - Picking a tile or submitting a search switches the results to a low bottom sheet in the guidance
   bar's place (about three rows tall, with **Back** to return to the tiles, or back to the list
   when a stop is picked, and **Close** to exit) while keeping the top turn banner visible. Up to 8 matching stops ahead draw as pins along the
-  route on the map — each pin showing one value (fuel price when known, else `+N min` or
-  `On route`) with the picked pin drawn larger — and tapping a pin or row focuses that station
-  with one **Add stop** button.
+  route on the map — each pin showing one value (the fresh fuel price for the active grade when
+  known, else `On route` or `+N min`; capped at 1.3x font scale, with the cheapest station in the
+  app's primary colour taking placement priority over pricier and unpriced stations, and the picked
+  pin drawn larger on top) — and tapping a pin or row focuses that station with one **Add stop**
+  button.
 - Each row stays to two lines: name (falling back to brand, operator, or category when unnamed) and
-  single active fuel price when known, above `On route · <distance>` / `+N min · <distance>` and
+  single fuel price when known (naming the fallback grade when a station lacks the active grade,
+  with `(Old)` when stale; stale prices leave the map pins within a minute), above `On route · <distance>` / `+N min · <distance>` and
   `Closed` or `Open 24 hours` only when it matters (plus live availability and `Old` for Dutch
   **Charging** stops; **Overnight** rows also keep their price/amenity line), with no category word, full fuels list, payment cards, address, dividers,
   or search field. Stations behind the current position are excluded (as soon as your position is known), and stations on the opposite
@@ -397,10 +403,13 @@ planning fades out under them; when it ends they slide out again and route plann
   countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`; Luxembourg and Belgium
   show `"At most: …"` legal maximums when a station has no own price, respecting `addr:country` first
   and withholding untagged legal maximums within 3 km of another country's border), official prices
-  attach inline with a **Cheapest** chip and fuel grade menu whenever at least one corridor station
-  has a real station-level pump price (legal-maximum-only stations sort after real pump prices under
-  **Cheapest** and never turn **Cheapest** on alone); stations without loaded prices keep their
-  OpenStreetMap details with no missing-price text.
+  attach inline with a **Cheapest** chip and fuel grade menu (defaulting to **Settings → My vehicle**'s
+  fuel when no grade is named, updating if **My vehicle** changes until you pick a grade manually,
+  and never showing legal-maximum or missing-feed prices as price pills) whenever at least one
+  corridor station has a real station-level pump price (legal-maximum-only stations sort after real
+  pump prices under **Cheapest** and never turn **Cheapest** on alone); **Map data** names the price
+  feed while results are shown, and stations without loaded prices keep their OpenStreetMap details
+  with no missing-price text.
 - While the along-route search is open, any tapped-place card and the guidance bar's upcoming-stop
   row stay hidden so nothing overlaps on landscape phones or at large fonts; while results are
   shown, prior search and category pins on the map hide, the map stays on the results (including

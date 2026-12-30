@@ -140,10 +140,7 @@ internal fun rememberGuidance(
             alongRouteSearch?.let { AlongRouteController(it, directions::detourSeconds, scope) }
         }
     val alongState = alongController?.state?.collectAsStateWithLifecycle()?.value
-    val vehicleLength by directions.vehicleLengthMeters.collectAsStateWithLifecycle()
-    LaunchedEffect(alongController, vehicleLength) {
-        alongController?.onVehicleChanged()
-    }
+    AlongRouteVehicleSyncEffect(alongController, directions)
     // The speech engine only while guiding: it starts with Start and stops with End.
     val speaker = if (guiding) rememberSpeaker() else null
     val currentSpeaker by rememberUpdatedState(speaker)
@@ -631,6 +628,19 @@ internal fun alongRouteFocusPadding(
         val bottomReserve = (h * 0.36f).coerceIn(220.dp, 340.dp).coerceAtMost(h * 0.50f)
         DpPadding(left = horizontal, top = topReserve, right = horizontal, bottom = bottomReserve)
     }
+
+/** Re-runs or re-orders open along-route results when the saved vehicle dimensions or fuel change. */
+@Composable
+fun AlongRouteVehicleSyncEffect(
+    alongController: AlongRouteController?,
+    directions: DirectionsController,
+) {
+    val vehicleLength by directions.vehicleLengthMeters.collectAsStateWithLifecycle()
+    val vehicleFuel by directions.vehicleFuelKey.collectAsStateWithLifecycle()
+    LaunchedEffect(alongController, vehicleLength, vehicleFuel) {
+        alongController?.onVehicleChanged()
+    }
+}
 
 /**
  * Closes active along-route search on arrival, transit switch, or guidance end, and re-runs an

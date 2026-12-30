@@ -2546,6 +2546,505 @@ class PrivateRoutesTest {
         }
 
     @Test
+    fun keepTapWhilePrivateTrackDecodesDoesNotSaveTwiceOrDelete() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var holdDecode = true
+            val heldDecode = ArrayDeque<Runnable>()
+            val gatedProcessing =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        if (holdDecode) {
+                            heldDecode += Runnable { dispatcher.dispatch(context, block) }
+                        } else {
+                            dispatcher.dispatch(context, block)
+                        }
+                    }
+                }
+            val draft =
+                assertNotNull(
+                    toPrivateRouteDraft(hikeTrack()) { it },
+                )
+            val rec =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/r_decode_1",
+                    path = "/priv/maps/v1/posts/r_decode_1/e1.json",
+                    id = "r_decode_1",
+                    editId = "e1",
+                    createdAtMs = 1L,
+                    draft = draft,
+                    // Saved on another phone, so no local original file hash is known.
+                    gpxHash = null,
+                )
+            val openedText = assertNotNull(privateRouteOpenedGpx(rec))
+            val openedThere =
+                OpenTrack(
+                    track = assertNotNull(Gpx.read(openedText)),
+                    title = "Hike",
+                    openedAt = 2L,
+                    gpxHash = gpxSha256(openedText),
+                )
+            val remoteFlow = MutableStateFlow(listOf(OwnPrivateRoute(rec)))
+            val saves = mutableListOf<PrivateRouteDraft>()
+            val deletes = mutableListOf<String>()
+            val controller =
+                SavedRoutesController(
+                    store = InMemoryRoutesStore(),
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = gatedProcessing,
+                    privateRoutes =
+                        object : PrivateRoutesBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> = remoteFlow
+                            override val account: StateFlow<String?> = MutableStateFlow(me)
+
+                            override fun canSavePrivate(): Boolean = true
+
+                            override fun save(
+                                draft: PrivateRouteDraft,
+                                expectedAccount: String,
+                                routeSignature: String?,
+                                gpxHash: String?,
+                                onQueued: (SavedRoute?) -> Unit,
+                            ) {
+                                saves += draft
+                            }
+
+                            override fun rename(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) {
+                                deletes += uri
+                            }
+
+                            override fun refresh() {}
+                        },
+                )
+            val mapMsgs = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { controller.mapMessages.collect { mapMsgs += it } }
+
+            controller.load()
+            runCurrent()
+            assertFalse(heldDecode.isEmpty(), "remote decode should be suspended on processing")
+            assertFalse(controller.isTrackSaved(openedThere))
+
+            // Keep tapped in the start-up decode window while the track still looks unkept.
+            controller.toggleSaveTrack(openedThere) { openedText }
+            runCurrent()
+            assertEquals(1, heldDecode.size, "Keep tap must wait for remote decode before dispatching save prep")
+            assertTrue(saves.isEmpty(), "Keep tap must wait for remote decode before writing")
+
+            holdDecode = false
+            while (heldDecode.isNotEmpty()) heldDecode.removeLast().run()
+            runCurrent()
+
+            assertTrue(saves.isEmpty(), "Keep tap while decoding must not write a duplicate post")
+            assertTrue(deletes.isEmpty(), "Keep tap while the track looked unkept must not delete it")
+            assertTrue(controller.isTrackSaved(openedThere))
+            assertEquals(1, controller.state.value.routes.size)
+            assertEquals(listOf("Kept “Hike”"), mapMsgs.map { it.text })
+
+            // Tapping Keep again once it shows as kept removes it normally.
+            controller.toggleSaveTrack(openedThere) { openedText }
+            runCurrent()
+            assertEquals(listOf(rec.uri), deletes)
+        }
+
+    @Test
+    fun keepTapOnPlannedRouteWhileRemoteListDecodesDoesNotSaveTwiceOrDelete() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var holdDecode = true
+            val heldDecode = ArrayDeque<Runnable>()
+            val gatedProcessing =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        if (holdDecode) {
+                            heldDecode += Runnable { dispatcher.dispatch(context, block) }
+                        } else {
+                            dispatcher.dispatch(context, block)
+                        }
+                    }
+                }
+            val dir =
+                Directions(
+                    placeUri = "https://www.openstreetmap.org/node/42",
+                    place = GeoPoint(47.3820, 8.5400),
+                    mode = TravelMode.Bike,
+                    position = GeoPoint(47.3700, 8.5400),
+                    status = RouteStatus.Found(Route(listOf(GeoPoint(47.3700, 8.5400), GeoPoint(47.3820, 8.5400)), 300.0, 1400.0), "s"),
+                )
+            val draft = assertNotNull(toPrivateRouteDraft("Kunsthaus", dir) { it })
+            val rec =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/r_decode_plan",
+                    path = "/priv/maps/v1/posts/r_decode_plan/e1.json",
+                    id = "r_decode_plan",
+                    editId = "e1",
+                    createdAtMs = 1L,
+                    draft = draft,
+                    routeSignature = plannedRouteSignature("Kunsthaus", dir),
+                )
+            val remoteFlow = MutableStateFlow(listOf(OwnPrivateRoute(rec)))
+            val saves = mutableListOf<PrivateRouteDraft>()
+            val deletes = mutableListOf<String>()
+            val controller =
+                SavedRoutesController(
+                    store = InMemoryRoutesStore(),
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = gatedProcessing,
+                    privateRoutes =
+                        object : PrivateRoutesBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> = remoteFlow
+                            override val account: StateFlow<String?> = MutableStateFlow(me)
+
+                            override fun canSavePrivate(): Boolean = true
+
+                            override fun save(
+                                draft: PrivateRouteDraft,
+                                expectedAccount: String,
+                                routeSignature: String?,
+                                gpxHash: String?,
+                                onQueued: (SavedRoute?) -> Unit,
+                            ) {
+                                saves += draft
+                            }
+
+                            override fun rename(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) {
+                                deletes += uri
+                            }
+
+                            override fun refresh() {}
+                        },
+                )
+            val mapMsgs = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { controller.mapMessages.collect { mapMsgs += it } }
+
+            controller.load()
+            runCurrent()
+            assertFalse(heldDecode.isEmpty())
+            assertFalse(controller.isPlannedRouteSaved("Kunsthaus", dir))
+
+            controller.toggleSavePlannedRoute("Kunsthaus", dir)
+            runCurrent()
+            assertEquals(1, heldDecode.size, "Keep tap must wait for remote decode before dispatching save prep")
+            assertTrue(saves.isEmpty())
+
+            holdDecode = false
+            while (heldDecode.isNotEmpty()) heldDecode.removeLast().run()
+            runCurrent()
+
+            assertTrue(saves.isEmpty(), "Keep tap while decoding planned route must not save twice")
+            assertTrue(deletes.isEmpty(), "Keep tap while planned route looked unkept must not delete it")
+            assertTrue(controller.isPlannedRouteSaved("Kunsthaus", dir))
+            assertEquals(listOf("Kept “To Kunsthaus by bike”"), mapMsgs.map { it.text })
+
+            controller.toggleSavePlannedRoute("Kunsthaus", dir)
+            runCurrent()
+            assertEquals(listOf(rec.uri), deletes)
+        }
+
+    @Test
+    fun keepTapOnNewTrackWhileOtherRemoteRouteDecodesSavesOnceAndMidPrepareSyncDedupes() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var holdProcessing = true
+            val held = ArrayDeque<Runnable>()
+            val gatedProcessing =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        if (holdProcessing) {
+                            held += Runnable { dispatcher.dispatch(context, block) }
+                        } else {
+                            dispatcher.dispatch(context, block)
+                        }
+                    }
+                }
+            val otherDraft =
+                PrivateRouteDraft(
+                    name = "Other trail",
+                    activity = PrivateRouteActivity.Hiking,
+                    waypoints = listOf(PrivateRouteWaypoint("geo:47.10,8.10"), PrivateRouteWaypoint("geo:47.11,8.10")),
+                    line = Polyline5.encode(listOf(GeoPoint(47.10, 8.10), GeoPoint(47.11, 8.10))),
+                    recorded = true,
+                )
+            val otherRec =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/r_other",
+                    path = "/priv/maps/v1/posts/r_other/e1.json",
+                    id = "r_other",
+                    editId = "e1",
+                    createdAtMs = 1L,
+                    draft = otherDraft,
+                )
+            val remoteFlow = MutableStateFlow(listOf(OwnPrivateRoute(otherRec)))
+            val saves = mutableListOf<PrivateRouteDraft>()
+            val controller =
+                SavedRoutesController(
+                    store = InMemoryRoutesStore(),
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = gatedProcessing,
+                    privateRoutes =
+                        object : PrivateRoutesBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> = remoteFlow
+                            override val account: StateFlow<String?> = MutableStateFlow(me)
+
+                            override fun canSavePrivate(): Boolean = true
+
+                            override fun save(
+                                draft: PrivateRouteDraft,
+                                expectedAccount: String,
+                                routeSignature: String?,
+                                gpxHash: String?,
+                                onQueued: (SavedRoute?) -> Unit,
+                            ) {
+                                saves += draft
+                            }
+
+                            override fun rename(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun refresh() {}
+                        },
+                )
+            controller.load()
+            runCurrent()
+            assertFalse(held.isEmpty())
+
+            // Two quick Keep taps while another remote route decodes must still save the new track once.
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+
+            holdProcessing = false
+            while (held.isNotEmpty()) held.removeFirst().run()
+            runCurrent()
+            assertEquals(1, saves.size)
+
+            // Also verify a matching route arriving mid-prepare (while toggleSaveTrack prepares draft) dedupes.
+            val hikeDraft = assertNotNull(toPrivateRouteDraft(hikeTrack()) { it })
+            val hikeRec =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/r_hike_sync",
+                    path = "/priv/maps/v1/posts/r_hike_sync/e1.json",
+                    id = "r_hike_sync",
+                    editId = "e1",
+                    createdAtMs = 2L,
+                    draft = hikeDraft,
+                    gpxHash = null,
+                )
+            val openedHikeText = assertNotNull(privateRouteOpenedGpx(hikeRec))
+            val openedHikeTrack =
+                OpenTrack(
+                    track = assertNotNull(Gpx.read(openedHikeText)),
+                    title = "Hike",
+                    openedAt = 3L,
+                    gpxHash = gpxSha256(openedHikeText),
+                )
+            holdProcessing = true
+            controller.toggleSaveTrack(openedHikeTrack) { openedHikeText }
+            runCurrent()
+            assertEquals(1, held.size, "toggleSaveTrack should be suspended preparing its draft")
+            remoteFlow.value = listOf(OwnPrivateRoute(otherRec), OwnPrivateRoute(hikeRec))
+            runCurrent()
+            assertEquals(2, held.size, "remote decode for hikeRec should also be suspended")
+            // Run toggleSaveTrack's prepare block FIRST (held[0]) before remote decode finishes (held[1]).
+            holdProcessing = false
+            held.removeFirst().run()
+            runCurrent()
+            assertEquals(1, saves.size, "toggleSaveTrack must wait for mid-prepare remote decode before saving")
+            while (held.isNotEmpty()) held.removeFirst().run()
+            runCurrent()
+            assertEquals(1, saves.size, "mid-prepare synced route must prevent duplicate save")
+            assertTrue(controller.isTrackSaved(openedHikeTrack))
+        }
+
+    @Test
+    fun accountSwitchOrExperimentalOffDuringSuspendedDecodeAbortsKeepTapWithoutDeletingOrPhoneFallback() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var holdDecode = false
+            val heldDecode = ArrayDeque<Runnable>()
+            val gatedProcessing =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        if (holdDecode) {
+                            heldDecode += Runnable { dispatcher.dispatch(context, block) }
+                        } else {
+                            dispatcher.dispatch(context, block)
+                        }
+                    }
+                }
+            val accountB = "o3fmowhpmn7nifmt6cfaebex3nmuirmhf7smbzwfmbqrhbmy8hgy"
+            val accountFlow = MutableStateFlow<String?>(me)
+            var experimentalOn = true
+            val draft = assertNotNull(toPrivateRouteDraft(hikeTrack()) { it })
+            val recA =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/r_sw_a",
+                    path = "/priv/maps/v1/posts/r_sw_a/e1.json",
+                    id = "r_sw_a",
+                    editId = "e1",
+                    createdAtMs = 1L,
+                    draft = draft,
+                )
+            val recB =
+                PrivateRouteRecord(
+                    uri = "pubky://$accountB/priv/maps/v1/posts/r_sw_b",
+                    path = "/priv/maps/v1/posts/r_sw_b/e1.json",
+                    id = "r_sw_b",
+                    editId = "e1",
+                    createdAtMs = 2L,
+                    draft = draft,
+                )
+            val otherDraft = draft.copy(name = "Other trail")
+            val otherRecB =
+                PrivateRouteRecord(
+                    uri = "pubky://$accountB/priv/maps/v1/posts/r_sw_other",
+                    path = "/priv/maps/v1/posts/r_sw_other/e1.json",
+                    id = "r_sw_other",
+                    editId = "e1",
+                    createdAtMs = 3L,
+                    draft = otherDraft,
+                )
+            val openedText = assertNotNull(privateRouteOpenedGpx(recA))
+            val openedTrack =
+                OpenTrack(
+                    track = assertNotNull(Gpx.read(openedText)),
+                    title = "Hike",
+                    openedAt = 4L,
+                    gpxHash = gpxSha256(openedText),
+                )
+            val remoteFlow = MutableStateFlow(listOf(OwnPrivateRoute(recA), OwnPrivateRoute(recB)))
+            val store = InMemoryRoutesStore()
+            val saves = mutableListOf<Pair<String, PrivateRouteDraft>>()
+            val deletes = mutableListOf<String>()
+            val controller =
+                SavedRoutesController(
+                    store = store,
+                    scope = backgroundScope,
+                    clock = FixedClock(1_795_608_000_000L),
+                    processing = gatedProcessing,
+                    privateRoutes =
+                        object : PrivateRoutesBridge {
+                            override val routes: StateFlow<List<OwnPrivateRoute>> = remoteFlow
+                            override val account: StateFlow<String?> = accountFlow
+
+                            override fun canSavePrivate(): Boolean = experimentalOn
+
+                            override fun save(
+                                draft: PrivateRouteDraft,
+                                expectedAccount: String,
+                                routeSignature: String?,
+                                gpxHash: String?,
+                                onQueued: (SavedRoute?) -> Unit,
+                            ) {
+                                saves += expectedAccount to draft
+                            }
+
+                            override fun rename(
+                                uri: String,
+                                name: String,
+                            ) {}
+
+                            override fun delete(
+                                uri: String,
+                                name: String,
+                            ) {
+                                deletes += uri
+                            }
+
+                            override fun refresh() {}
+                        },
+                )
+            val mapMsgs = mutableListOf<SavedRouteMessage>()
+            backgroundScope.launch { controller.mapMessages.collect { mapMsgs += it } }
+
+            controller.load()
+            runCurrent()
+            assertTrue(controller.isTrackSaved(openedTrack), "account A initially shows recA as kept")
+
+            // 1. Tap Keep on A while a new decode for A is suspended, then switch A -> B.
+            // B also owns recB with the same track, so A's tap must NOT delete B's route or save into B.
+            val otherRecA =
+                PrivateRouteRecord(
+                    uri = "pubky://$me/priv/maps/v1/posts/r_sw_a2",
+                    path = "/priv/maps/v1/posts/r_sw_a2/e1.json",
+                    id = "r_sw_a2",
+                    editId = "e1",
+                    createdAtMs = 4L,
+                    draft = otherDraft,
+                )
+            holdDecode = true
+            remoteFlow.value = listOf(OwnPrivateRoute(recA), OwnPrivateRoute(otherRecA), OwnPrivateRoute(recB))
+            runCurrent()
+            assertFalse(heldDecode.isEmpty())
+
+            controller.toggleSaveTrack(openedTrack) { openedText }
+            runCurrent()
+            accountFlow.value = accountB
+            holdDecode = false
+            while (heldDecode.isNotEmpty()) heldDecode.removeFirst().run()
+            runCurrent()
+
+            // The tap on A's route shown as kept removes that route of A at once; B's route is never touched.
+            assertEquals(listOf(recA.uri), deletes, "A -> B after the tap must never delete B's route")
+            assertTrue(saves.isEmpty(), "A -> B after the tap must never save A's route into B")
+            assertTrue(store.list().isEmpty(), "A -> B after the tap must never fall back to phone routes")
+            assertEquals(listOf("Removed “Hike”"), mapMsgs.map { it.text })
+            mapMsgs.clear()
+
+            // 2. Experimental turned off while remote decode for B is suspended: aborts with SAVE_FAILED, no phone fallback.
+            holdDecode = true
+            remoteFlow.value = listOf(OwnPrivateRoute(otherRecB))
+            runCurrent()
+            controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            experimentalOn = false
+            holdDecode = false
+            while (heldDecode.isNotEmpty()) heldDecode.removeFirst().run()
+            runCurrent()
+
+            assertTrue(saves.isEmpty())
+            assertTrue(store.list().isEmpty(), "Experimental turned off during Keep wait must not fall back to phone")
+            assertEquals(listOf(SavedRoutesController.SAVE_FAILED), mapMsgs.map { it.text })
+        }
+
+    @Test
     fun twoPrivateRoutesWithSameLineAndDifferentNamesMatchByTitleAndRemoveOlderWhenOpened() =
         runTest(StandardTestDispatcher()) {
             val dispatcher = StandardTestDispatcher(testScheduler)
@@ -2939,6 +3438,219 @@ class PrivateRoutesTest {
             runCurrent()
             assertEquals(3, saves.size, "a Keep tap after a save the outbox no longer lists saves again")
         }
+
+    @Test
+    fun doubleKeepTapOnKeptPrivateRouteWhileListDecodesRemovesItOnceAndNeverSavesItAgain() =
+        runTest(StandardTestDispatcher()) {
+            val rig = KeepTapRig(this, me)
+            val rec = rig.record(me, "r_tap_1")
+            val opened = rig.openedFrom(rec)
+            rig.remote.value = listOf(OwnPrivateRoute(rec))
+            rig.controller.load()
+            runCurrent()
+            assertTrue(rig.controller.isTrackSaved(opened))
+
+            // A sync brings another route whose decode is still running while Keep is tapped twice.
+            rig.hold = true
+            rig.remote.value = listOf(OwnPrivateRoute(rec), OwnPrivateRoute(rig.record(me, "r_tap_2", "Other trail")))
+            runCurrent()
+            rig.controller.toggleSaveTrack(opened) { null }
+            rig.controller.toggleSaveTrack(opened) { null }
+            runCurrent()
+            rig.release()
+            runCurrent()
+
+            assertEquals(listOf(rec.uri), rig.deletes, "both taps were made on a kept route: one removal")
+            assertTrue(rig.saves.isEmpty(), "a tap on a route shown as kept never saves it again")
+            assertEquals(listOf("Removed “Hike”"), rig.messages.map { it.text }, "the first removal's Undo stays on screen")
+            assertNotNull(rig.messages.single().undo)
+            assertTrue(
+                rig.controller.state.value.routes
+                    .none { it.uri == rec.uri },
+            )
+        }
+
+    @Test
+    fun keepTapOnCachedPrivateRouteRemovesThatOwnersRouteAndNeverTheNextAccounts() =
+        runTest(StandardTestDispatcher()) {
+            val accountB = "o3fmowhpmn7nifmt6cfaebex3nmuirmhf7smbzwfmbqrhbmy8hgy"
+            val rig = KeepTapRig(this, me)
+            // Cached private routes show while the restored grant is still unknown (no private saves yet).
+            rig.canSave = false
+            val recA = rig.record(me, "r_own_a")
+            val recB = rig.record(accountB, "r_own_b")
+            val opened = rig.openedFrom(recA)
+            rig.remote.value = listOf(OwnPrivateRoute(recA), OwnPrivateRoute(recB))
+            rig.controller.load()
+            runCurrent()
+            assertTrue(rig.controller.isTrackSaved(opened))
+
+            rig.hold = true
+            rig.remote.value =
+                listOf(OwnPrivateRoute(recA), OwnPrivateRoute(recB), OwnPrivateRoute(rig.record(me, "r_own_a2", "Other trail")))
+            runCurrent()
+            rig.controller.toggleSaveTrack(opened) { null }
+            runCurrent()
+            rig.account.value = accountB
+            rig.release()
+            runCurrent()
+
+            assertEquals(listOf(recA.uri), rig.deletes, "the tap removes A's route, never B's route of the same track")
+            assertTrue(rig.controller.isTrackSaved(opened), "B's route stays kept")
+
+            // A tap on B's route, and A is back before it runs: nothing is removed, nothing said on A's screen.
+            rig.messages.clear()
+            rig.controller.toggleSaveTrack(opened) { null }
+            rig.account.value = me
+            runCurrent()
+            assertEquals(listOf(recA.uri), rig.deletes)
+            assertTrue(rig.messages.isEmpty())
+        }
+
+    @Test
+    fun keepTapBeforeThePrivateRouteListKnowsTheSignedInAccountSavesForThatAccount() =
+        runTest(StandardTestDispatcher()) {
+            // Signed in with private saves on, while the private route list has not read its account yet.
+            val rig = KeepTapRig(this, null, live = me)
+            rig.controller.load()
+            runCurrent()
+
+            rig.controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            assertTrue(rig.saves.isEmpty(), "waits for the account")
+            assertTrue(rig.messages.isEmpty())
+
+            rig.account.value = me
+            runCurrent()
+            assertEquals(listOf(me), rig.saves, "the same account arrived: the tap saves for it")
+            assertTrue(rig.messages.isEmpty())
+            assertTrue(rig.store.list().isEmpty())
+        }
+
+    @Test
+    fun keepTapOnPhoneRouteRemovesItWhenExperimentalTurnsOffDuringTheDecode() =
+        runTest(StandardTestDispatcher()) {
+            val rig = KeepTapRig(this, me)
+            rig.canSave = false
+            rig.remote.value = listOf(OwnPrivateRoute(rig.record(me, "r_phone_1", "Other trail")))
+            rig.controller.load()
+            runCurrent()
+            rig.controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            assertEquals(1, rig.store.list().size, "kept on the phone while private saves are off")
+
+            rig.canSave = true
+            rig.hold = true
+            rig.remote.value = rig.remote.value + OwnPrivateRoute(rig.record(me, "r_phone_2", "Third trail"))
+            runCurrent()
+            rig.controller.toggleSaveTrack(hikeTrack()) { HIKE_GPX }
+            runCurrent()
+            rig.canSave = false
+            rig.release()
+            runCurrent()
+
+            assertTrue(rig.store.list().isEmpty(), "a phone route is removed whatever Experimental says")
+            assertEquals("Removed “Hike”", rig.messages.last().text)
+            assertTrue(rig.deletes.isEmpty() && rig.saves.isEmpty())
+        }
+
+    /** A private-route bridge with a held decode, a switchable account and Experimental, recording what it is asked. */
+    private class KeepTapRig(
+        scope: kotlinx.coroutines.test.TestScope,
+        account: String?,
+        private val live: String? = null,
+    ) {
+        private val dispatcher = StandardTestDispatcher(scope.testScheduler)
+        private val held = ArrayDeque<Runnable>()
+        var hold = false
+        var canSave = true
+        val account = MutableStateFlow(account)
+        val remote = MutableStateFlow<List<OwnPrivateRoute>>(emptyList())
+        val store = InMemoryRoutesStore()
+        val saves = mutableListOf<String>()
+        val deletes = mutableListOf<String>()
+        val messages = mutableListOf<SavedRouteMessage>()
+        private val processing =
+            object : CoroutineDispatcher() {
+                override fun dispatch(
+                    context: CoroutineContext,
+                    block: Runnable,
+                ) {
+                    if (hold) held += Runnable { dispatcher.dispatch(context, block) } else dispatcher.dispatch(context, block)
+                }
+            }
+        val controller =
+            SavedRoutesController(
+                store = store,
+                scope = scope.backgroundScope,
+                clock = FixedClock(1_795_608_000_000L),
+                processing = processing,
+                privateRoutes =
+                    object : PrivateRoutesBridge {
+                        override val routes: StateFlow<List<OwnPrivateRoute>> = remote
+                        override val account: StateFlow<String?> = this@KeepTapRig.account
+
+                        override fun canSavePrivate(): Boolean = canSave
+
+                        override fun liveAccount(): String? = live ?: this@KeepTapRig.account.value
+
+                        override fun save(
+                            draft: PrivateRouteDraft,
+                            expectedAccount: String,
+                            routeSignature: String?,
+                            gpxHash: String?,
+                            onQueued: (SavedRoute?) -> Unit,
+                        ) {
+                            saves += expectedAccount
+                        }
+
+                        override fun rename(
+                            uri: String,
+                            name: String,
+                        ) {}
+
+                        override fun delete(
+                            uri: String,
+                            name: String,
+                        ) {
+                            deletes += uri
+                        }
+
+                        override fun refresh() {}
+                    },
+            )
+
+        init {
+            scope.backgroundScope.launch { controller.mapMessages.collect { messages += it } }
+        }
+
+        fun release() {
+            hold = false
+            while (held.isNotEmpty()) held.removeFirst().run()
+        }
+
+        fun record(
+            owner: String,
+            id: String,
+            name: String = "Hike",
+        ): PrivateRouteRecord =
+            PrivateRouteRecord(
+                uri = "pubky://$owner/priv/maps/v1/posts/$id",
+                path = "/priv/maps/v1/posts/$id/e1.json",
+                id = id,
+                editId = "e1",
+                createdAtMs = 1L,
+                draft =
+                    assertNotNull(
+                        toPrivateRouteDraft(OpenTrack(assertNotNull(Gpx.read(HIKE_GPX)), name, 5L, gpxSha256(HIKE_GPX))) { it },
+                    ),
+            )
+
+        fun openedFrom(rec: PrivateRouteRecord): OpenTrack {
+            val text = assertNotNull(privateRouteOpenedGpx(rec))
+            return OpenTrack(assertNotNull(Gpx.read(text)), rec.draft.name, 4L, gpxSha256(text))
+        }
+    }
 
     private fun hikeSavedPlaceholder(): SavedRoute =
         SavedRoute("tmp", "Tmp", SavedRouteKind.Track, null, 1.0, null, null, null, 0, emptyList(), emptyList(), 0L)

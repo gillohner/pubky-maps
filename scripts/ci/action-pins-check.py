@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks that every workflow in .github/workflows and every composite action in .github/actions
 pins external actions and reusable workflows to full 40-character commit SHAs (and Docker actions
-to sha256 digests), and that .github/workflows/android.yml runs this check in its build job.
+to sha256 digests), that each action uses the same pin everywhere, and that
+.github/workflows/android.yml runs this check in its build job.
 CI: android.yml, build job.
 
 Usage: action-pins-check.py [path ...]   (default: .github/workflows/*.yml|yaml and .github/actions/**/action.yml|yaml)
@@ -231,16 +232,26 @@ def check_uses_ref(where, uses_val, repo_root=None, local_actions=None):
 def check_files(workflows, actions, *, repo_root=None, local_actions=None):
     """Returns a list of pinning problems across {path: text} workflows and {path: text} composite actions."""
     problems = []
-    for path, text in sorted(workflows.items()):
-        for context, line_no, uses_val in extract_uses(text, "workflow"):
-            err = check_uses_ref(f"{path}:{line_no} ({context})", uses_val, repo_root=repo_root, local_actions=local_actions)
+    pins_by_target = {}
+    display_names = {}
+    entries = [(path, text, "workflow") for path, text in sorted(workflows.items())] + [
+        (path, text, "action") for path, text in sorted(actions.items())
+    ]
+    for path, text, kind in entries:
+        for context, line_no, uses_val in extract_uses(text, kind):
+            where = f"{path}:{line_no} ({context})"
+            err = check_uses_ref(where, uses_val, repo_root=repo_root, local_actions=local_actions)
             if err:
                 problems.append(err)
-    for path, text in sorted(actions.items()):
-        for context, line_no, uses_val in extract_uses(text, "action"):
-            err = check_uses_ref(f"{path}:{line_no} ({context})", uses_val, repo_root=repo_root, local_actions=local_actions)
-            if err:
-                problems.append(err)
+            elif not (uses_val.startswith("./") or uses_val.startswith("../")):
+                target, ref = uses_val.rsplit("@", 1)
+                key = target.lower()
+                display_names.setdefault(key, target)
+                pins_by_target.setdefault(key, {}).setdefault(ref, []).append(f"{path}:{line_no}")
+    for key, refs in sorted(pins_by_target.items()):
+        if len(refs) > 1:
+            details = ", ".join(f"{ref} at {', '.join(locs)}" for ref, locs in sorted(refs.items()))
+            problems.append(f"{display_names[key]!r} has {len(refs)} different pins: {details}")
     return problems
 
 
@@ -283,7 +294,7 @@ def check_android_wiring(android_text):
 
 
 def self_check():
-    """Tests tag/branch/short-SHA/docker/local-action rejection, block scalars, heredocs, and android.yml wiring."""
+    """Tests tag/branch/short-SHA/docker/local-action rejection, pin drift across files, block scalars, heredocs, and android.yml wiring."""
     bad_workflow = """name: bad
 on: push
 jobs:
@@ -383,12 +394,56 @@ runs:
     - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 """
     wrong = check_files(
-        {".github/workflows/good.yml": good_workflow},
+        {
+            ".github/workflows/good.yml": good_workflow,
+            ".github/workflows/other.yml": (
+                "name: other\non: push\njobs:\n  b:\n    steps:\n"
+                "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+                "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n"
+            ),
+        },
         {".github/actions/rust-android/action.yml": good_action},
         local_actions={".github/actions/rust-android"},
     )
     if wrong:
         failures.append(f"self-check: valid workflow/action refused: {wrong}")
+
+    drift = check_files(
+        {
+            ".github/workflows/a.yml": (
+                "name: a\non: push\njobs:\n  j:\n    steps:\n"
+                "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\n"
+                "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+                "      - uses: docker://alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+            ),
+            ".github/workflows/b.yml": (
+                "name: b\non: push\njobs:\n  j:\n    steps:\n"
+                "      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7ea1c646434b22de86\n"
+                "      - uses: docker://alpine@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\n"
+            ),
+        },
+        {
+            ".github/actions/x/action.yml": (
+                "name: x\nruns:\n  using: composite\n  steps:\n"
+                "    - uses: Actions/checkout@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+            ),
+        },
+    )
+    for expected_drift in (
+        "'actions/upload-artifact' has 2 different pins: "
+        "043fb46d1a93c77aae656e7ea1c646434b22de86 at .github/workflows/b.yml:6, "
+        "cf430e030ddbb5b0abf93d22962f4752f3646cd9 at .github/workflows/a.yml:6",
+        "'actions/checkout' has 2 different pins: "
+        "3d3c42e5aac5ba805825da76410c181273ba90b1 at .github/workflows/a.yml:7, "
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa at .github/actions/x/action.yml:5",
+        "'docker://alpine' has 2 different pins: "
+        "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef at .github/workflows/a.yml:8, "
+        "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 at .github/workflows/b.yml:7",
+    ):
+        if expected_drift not in drift:
+            failures.append(f"self-check: expected drift {expected_drift!r}, got {drift}")
+    if len(drift) != 3:
+        failures.append(f"self-check: expected 3 drift problems, got {len(drift)}: {drift}")
 
     for bad_wiring in (
         "jobs: # top of file\n  build:\n    steps:\n      - run: echo ok\n",

@@ -345,6 +345,18 @@ data class FuelStationPrices(
 ) {
     fun bestPriceFor(grade: FuelGrade): FuelPriceEntry? = station.bestPriceFor(grade)
 
+    /**
+     * Returns the lowest fresh station-level pump price for [grade] at [nowEpochSec], returning `null`
+     * for country-wide legal maximums (`isCountryMax`) or entries older than [meta]'s rhythm.
+     */
+    fun freshPriceFor(
+        grade: FuelGrade,
+        nowEpochSec: Long,
+    ): FuelPriceEntry? {
+        if (isCountryMax) return null
+        return bestPriceFor(grade)?.takeUnless { it.isOld(meta, nowEpochSec) }
+    }
+
     /** Most recent timestamp among [station]'s prices (falling back to the feed timestamp). */
     fun latestTimestampEpochSec(): Long? =
         station.prices.mapNotNull { it.updatedAtEpochSec }.maxOrNull() ?: meta.sourceUpdatedAt ?: meta.fetchedAt

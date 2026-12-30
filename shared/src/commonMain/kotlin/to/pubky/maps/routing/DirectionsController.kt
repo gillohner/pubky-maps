@@ -455,6 +455,9 @@ class DirectionsController(
     private val vehicleLengthFlow = MutableStateFlow<Double?>(null)
     internal val vehicleLengthMeters: StateFlow<Double?> = vehicleLengthFlow.asStateFlow()
 
+    private val vehicleFuelFlow = MutableStateFlow(vehicle().fuelKey())
+    internal val vehicleFuelKey: StateFlow<String?> = vehicleFuelFlow.asStateFlow()
+
     init {
         health?.whenTriedAgain(ServicePart.Routing) { retryMissing() }
     }
@@ -1416,6 +1419,10 @@ class DirectionsController(
         if (!current.rerouting && current.status != RouteStatus.Unreachable) {
             health?.recovered(ServicePart.Routing)
         }
+        if (current.rerouting) {
+            tollJob?.cancel()
+            tollJob = null
+        }
         val endedStatus = if (current.rerouting) RouteStatus.Finding else current.status
         val endedFound = endedStatus as? RouteStatus.Found
         val activeVehicle = current.vehicle
@@ -1448,6 +1455,10 @@ class DirectionsController(
                 routeFitted = current.routeFitted && !current.rerouting,
                 rerouting = false,
                 noNewRoute = null,
+                tollsPending = if (current.rerouting) false else current.tollsPending,
+                routeCountries = if (current.rerouting) emptySet() else current.routeCountries,
+                tolledCountries = if (current.rerouting) emptySet() else current.tolledCountries,
+                nonVignetteTollSteps = if (current.rerouting) null else current.nonVignetteTollSteps,
                 avoidBaselineSeconds = cachedBaseline,
             )
         if (endedFound != null &&
@@ -1901,6 +1912,7 @@ class DirectionsController(
     /** Re-asks an open Car route when routing options change, or re-evaluates LEZs locally when only emissions/stickers/fuel change. */
     fun onVehicleChanged(next: VehicleProfile) {
         vehicleLengthFlow.value = next.lengthMeters
+        vehicleFuelFlow.value = next.fuelKey()
         val current = state.value ?: return
         if (current.mode != TravelMode.Car || current.origin == null) return
         val expected = next.routingOnly().takeIf { it.hasRoutingOptions }
@@ -2104,6 +2116,8 @@ class DirectionsController(
         allowBaseline: Boolean,
     ) {
         if (directions.mode != TravelMode.Car) {
+            tollJob?.cancel()
+            tollJob = null
             baselineJob?.cancel()
             baselineJob = null
             lezJob?.cancel()
@@ -2263,6 +2277,8 @@ class DirectionsController(
         val position = directions.position ?: return
         request?.cancel()
         if (!directions.guiding) {
+            tollJob?.cancel()
+            tollJob = null
             baselineJob?.cancel()
             baselineJob = null
         }
@@ -2400,6 +2416,8 @@ class DirectionsController(
                         allowBaseline = !now.guiding,
                     )
                 } else if (!now.guiding) {
+                    tollJob?.cancel()
+                    tollJob = null
                     baselineJob?.cancel()
                     baselineJob = null
                 }
