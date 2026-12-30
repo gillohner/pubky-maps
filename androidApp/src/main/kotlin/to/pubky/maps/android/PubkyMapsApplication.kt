@@ -165,6 +165,13 @@ class PubkyMapsApplication : Application() {
             hasNetwork = { PhoneConnection.connected(this).value },
         )
 
+    /** The fuel-price servers' pauses after errors, cleared like Overpass's when the connection returns. */
+    private val fuelPriceFallback =
+        ServerFallback(
+            backOffOnFailure = true,
+            hasNetwork = { PhoneConnection.connected(this).value },
+        )
+
     /** Official European fuel-price repository shared across search, along-route search, and place pages. */
     private val fuelPrices: FuelPriceRepository by lazy {
         androidFuelPriceRepository(
@@ -173,6 +180,7 @@ class PubkyMapsApplication : Application() {
             settings = settingsRepository.settings,
             offline = offlineSources,
             overpassFallback = overpassFallback,
+            fuelPriceFallback = fuelPriceFallback,
             hasNetwork = { PhoneConnection.connected(this).value },
         )
     }
@@ -486,7 +494,7 @@ class PubkyMapsApplication : Application() {
         followRegionDownloads(this, regions.downloads.state, scope)
         // Writes and notes that wait for a connection are sent as soon as the phone has one: the
         // homeserver is tried again first (writes wait for it), then the outbox, and the notes;
-        // transient Overpass error cooldowns from the outage clear at the same time.
+        // transient Overpass and fuel-price error cooldowns from the outage clear at the same time.
         getSystemService(ConnectivityManager::class.java)?.let {
             registerNetworkReturns(it) {
                 onNetworkReturn(
@@ -495,7 +503,7 @@ class PubkyMapsApplication : Application() {
                     writes = writes,
                     notes = places.notes,
                     osmEdits = places.osmEdits,
-                    overpassFallback = overpassFallback,
+                    errorCooldowns = listOf(overpassFallback, fuelPriceFallback),
                     linkedPlaces = linkedPlaces,
                     pinakesServers = {
                         (settingsRepository.storedState.value ?: settingsRepository.settings.value)
@@ -549,7 +557,8 @@ internal suspend fun collectSettingsForProcess(
 }
 
 /**
- * Flushes queued writes/notes/edits, clears transient Overpass error cooldowns, and retries any
+ * Flushes queued writes/notes/edits, clears the transient error cooldowns of [errorCooldowns] (Overpass,
+ * fuel prices; a `429 Retry-After` stays), and retries any
  * still-open unfollowed short map link when a network becomes available or validated.
  */
 internal fun onNetworkReturn(
@@ -558,13 +567,13 @@ internal fun onNetworkReturn(
     writes: WriteController,
     notes: NoteController?,
     osmEdits: OsmEditController?,
-    overpassFallback: ServerFallback,
+    errorCooldowns: List<ServerFallback>,
     linkedPlaces: LinkedPlaces,
     pinakesServers: () -> List<String>?,
 ) {
     sendWaitingNow(account, writes, notes, osmEdits)
     scope.launch {
-        overpassFallback.clearErrorCooldowns()
+        errorCooldowns.forEach { it.clearErrorCooldowns() }
         linkedPlaces.retryUnfollowed(pinakesServers())
     }
 }

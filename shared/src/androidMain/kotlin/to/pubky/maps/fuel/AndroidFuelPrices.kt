@@ -51,6 +51,8 @@ fun androidFuelPriceRepository(
     context: Context,
     appVersion: String,
     settings: StateFlow<AppSettings?>,
+    // The fuel-price servers' pauses; the caller clears their error pauses when the connection returns.
+    fuelPriceFallback: ServerFallback,
     offline: OfflinePlaceSearch? = null,
     overpassFallback: ServerFallback? = null,
     hasNetwork: () -> Boolean = { true },
@@ -67,7 +69,7 @@ fun androidFuelPriceRepository(
             )
         }
     return FuelPriceRepository(
-        source = HttpFuelPriceSource(client, ServerFallback(backOffOnFailure = true, hasNetwork = hasNetwork)),
+        source = HttpFuelPriceSource(client, fuelPriceFallback),
         cache = FileFuelPriceDiskCache(FileSystem.SYSTEM, context.noBackupFilesDir.toOkioPath() / "fuel-prices"),
         servers = { (settings.value ?: AppSettings()).servers[Service.FuelPrices].map { it.url } },
         gunzip = ::inflateZlibOrGzip,

@@ -16,11 +16,14 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okio.ByteString.Companion.toByteString
+import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.SourceAnswer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /** How often the fuel price repository asks its servers when the map asks on every move. */
 class FuelPriceRequestPacingTest {
@@ -54,7 +57,19 @@ class FuelPriceRequestPacingTest {
         clockMs: () -> Long = { now * 1000L },
         hasNetwork: () -> Boolean = { true },
     ) = FuelPriceRepository(
-        source = HttpFuelPriceSource(HttpClient(engine)),
+        // The server's pauses run on the same clock as the repository's.
+        source =
+            HttpFuelPriceSource(
+                HttpClient(engine),
+                ServerFallback(
+                    clock =
+                        object : Clock {
+                            override fun now(): Instant = Instant.fromEpochMilliseconds(clockMs())
+                        },
+                    backOffOnFailure = true,
+                    hasNetwork = hasNetwork,
+                ),
+            ),
         cache = null,
         servers = { listOf(server) },
         gunzip = { b, _ -> b },
@@ -93,11 +108,79 @@ class FuelPriceRequestPacingTest {
                         respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "120"))
                     }
                 }
-            val repo = repo(engine)
-            repo.loadCountries(listOf("it"))
+            var clockMs = now * 1000L
+            val repo = repo(engine, clockMs = { clockMs })
             repo.loadCountries(listOf("it"))
             assertEquals(1, asked.count { it == itMeta.file })
+            // Past the 60 s a 429 without Retry-After would wait, not past the 120 s it asked for.
+            clockMs += 90_000L
+            repo.loadCountries(listOf("it"))
+            assertEquals(1, asked.count { it == itMeta.file })
+            // After its Retry-After the file is asked again, long before the 5 minutes a bad file waits.
+            clockMs += 31_000L
+            repo.loadCountries(listOf("it"))
+            assertEquals(2, asked.count { it == itMeta.file })
             assertEquals(1, asked.count { it == "fuel-manifest.json" })
+        }
+
+    @Test
+    fun aServerErrorOnTheCountryFileWaitsOnlyForTheServersPause() =
+        runTest {
+            val asked = ArrayList<String>()
+            var fileUp = false
+            val engine =
+                MockEngine { request ->
+                    val path = request.url.encodedPath.trimStart('/')
+                    asked += path
+                    when {
+                        path == "fuel-manifest.json" -> respond(manifestJson, HttpStatusCode.OK)
+                        fileUp -> respond(itBundle, HttpStatusCode.OK)
+                        else -> respond("", HttpStatusCode.ServiceUnavailable)
+                    }
+                }
+            var clockMs = now * 1000L
+            val repo = repo(engine, clockMs = { clockMs })
+            assertTrue(repo.loadCountries(listOf("it")).countries.isEmpty())
+            // Within the server's first 30 s pause nothing is asked.
+            clockMs += 10_000L
+            assertTrue(repo.loadCountries(listOf("it")).countries.isEmpty())
+            assertEquals(1, asked.count { it == itMeta.file })
+            // The server is back: the prices are there after its pause, not 5 minutes later.
+            fileUp = true
+            clockMs += 21_000L
+            assertNotNull(repo.loadCountries(listOf("it")).countries["it"])
+            assertEquals(2, asked.count { it == itMeta.file })
+        }
+
+    @Test
+    fun aRenamedFileTheServerCouldNotSendIsAskedAgainAfterTheServersPause() =
+        runTest {
+            val renamed = itMeta.copy(file = "it-22222222.json.gz")
+            val renamedManifest =
+                Json.encodeToString(FuelManifest.serializer(), FuelManifest(version = 1, builtAt = now, countries = listOf(renamed)))
+            val asked = ArrayList<String>()
+            var manifests = 0
+            var serverUp = false
+            val engine =
+                MockEngine { request ->
+                    val path = request.url.encodedPath.trimStart('/')
+                    asked += path
+                    when {
+                        path == "fuel-manifest.json" -> respond(if (manifests++ == 0) manifestJson else renamedManifest, HttpStatusCode.OK)
+                        path == itMeta.file -> respond("", HttpStatusCode.NotFound)
+                        serverUp -> respond(itBundle, HttpStatusCode.OK)
+                        else -> respond("", HttpStatusCode.ServiceUnavailable)
+                    }
+                }
+            var clockMs = now * 1000L
+            val repo = repo(engine, clockMs = { clockMs })
+            // The old file is gone, the re-read manifest names a new one, and the server fails to send it.
+            assertTrue(repo.loadCountries(listOf("it")).countries.isEmpty())
+            assertEquals(1, asked.count { it == renamed.file })
+            serverUp = true
+            clockMs += 31_000L
+            assertNotNull(repo.loadCountries(listOf("it")).countries["it"])
+            assertEquals(2, asked.count { it == renamed.file })
         }
 
     @Test
@@ -228,5 +311,81 @@ class FuelPriceRequestPacingTest {
             connected = true
             assertNotNull(repo.loadCountries(listOf("it")).countries["it"])
             assertEquals(2, fileAsks)
+        }
+
+    @Test
+    fun anOfflineCallerReadsThePhonesCopyWithoutWaitingForARunningDownload() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            var offline = false
+            var fileAsks = 0
+            val older = itMeta.copy(fetchedAt = now - 3600, file = "it-00000000.json.gz")
+            var meta = older
+            val source =
+                object : FuelPriceSource {
+                    override suspend fun manifest(servers: List<String>): SourceAnswer<FuelManifest> =
+                        SourceAnswer.Answered(FuelManifest(version = 1, builtAt = now, countries = listOf(meta)), server)
+
+                    override suspend fun countryFile(
+                        servers: List<String>,
+                        file: String,
+                        expectedSha256: String,
+                    ): SourceAnswer<ByteArray> {
+                        fileAsks++
+                        if (fileAsks > 1) gate.await()
+                        return SourceAnswer.Answered(itBundle, server)
+                    }
+                }
+            var clockMs = now * 1000L
+            val repo =
+                FuelPriceRepository(
+                    source = source,
+                    cache = null,
+                    servers = { listOf(server) },
+                    gunzip = { b, _ -> b },
+                    nowMillis = { clockMs },
+                    offlineMode = { offline },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            // The phone keeps the older file; a newer one is out and its download stalls.
+            assertNotNull(repo.loadCountries(listOf("it")).countries["it"])
+            meta = itMeta
+            clockMs += 31L * 60L * 1000L
+            val download = async { repo.loadCountries(listOf("it")) }
+            advanceUntilIdle()
+            assertEquals(2, fileAsks)
+
+            // Offline mode goes on: the kept prices answer at once, not after the download.
+            offline = true
+            val offlineAnswer = async { repo.loadCountries(listOf("it")) }
+            advanceUntilIdle()
+            assertTrue(offlineAnswer.isCompleted)
+            assertEquals(
+                older.fetchedAt,
+                offlineAnswer
+                    .await()
+                    .countries["it"]
+                    ?.meta
+                    ?.fetchedAt,
+            )
+
+            // The download is not ended by the offline read, and its newer copy answers from then on.
+            gate.complete(Unit)
+            assertEquals(
+                itMeta.fetchedAt,
+                download
+                    .await()
+                    .countries["it"]
+                    ?.meta
+                    ?.fetchedAt,
+            )
+            assertEquals(
+                itMeta.fetchedAt,
+                repo
+                    .loadCountries(listOf("it"))
+                    .countries["it"]
+                    ?.meta
+                    ?.fetchedAt,
+            )
         }
 }

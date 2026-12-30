@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -564,6 +565,10 @@ class NetworkReturnsTest {
                     }
                 val linkedPlaces = LinkedPlaces(shortLinks, backgroundScope, connected = { shortLinkConnected })
                 val fallback = ServerFallback()
+                // The fuel-price server paused after an error on the dead connection is asked again once it returns.
+                val fuelPriceFallback = ServerFallback(backOffOnFailure = true)
+                fuelPriceFallback.first(listOf("https://fuel")) { throw IllegalStateException("dead connection") }
+                assertNotNull(fuelPriceFallback.nextAttemptAt(listOf("https://fuel")))
                 val fullCallback =
                     registerNetworkReturns(connectivity) {
                         onNetworkReturn(
@@ -572,7 +577,7 @@ class NetworkReturnsTest {
                             writes = writes,
                             notes = notes,
                             osmEdits = null,
-                            overpassFallback = fallback,
+                            errorCooldowns = listOf(fallback, fuelPriceFallback),
                             linkedPlaces = linkedPlaces,
                             pinakesServers = { listOf("https://p1") },
                         )
@@ -591,6 +596,7 @@ class NetworkReturnsTest {
                 assertNotNull(retriedPlace)
                 assertFalse(retriedPlace!!.shortLinkUnfollowed)
                 assertEquals("Bellevue", retriedPlace.name)
+                assertNull(fuelPriceFallback.nextAttemptAt(listOf("https://fuel")))
 
                 shortLinkConnected = false
                 fullCallback.onLost(wifi)

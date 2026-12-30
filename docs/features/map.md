@@ -94,11 +94,14 @@ stations holding a fresh price draw a pump-icon price pill (`€1.679` or `13.49
 - Nothing is asked for while the map shows typed coordinates, a dropped pin or an opened `geo:`
   point you have not moved from yet, as for the other layers; Luxembourg and Belgium (legal
   maximums only) are never asked for by the map, nor anything when **My vehicle** is electric.
-- A country file that is loading keeps loading when you pan on, and every view shares it. After a
-  failed try (no answer, a server error, `429`, a missing file or a bad checksum) that file is not
-  asked for again for 5 minutes; after no answer, a server error or a `429` the server also backs
-  off (a `429`'s `Retry-After` is kept). Moving the map never sends a request per move. A fuel search or a station's page then shows the
-  station without prices, as when the feed cannot be reached.
+- A country file that is loading keeps loading when you pan on, and every view shares it; with
+  Offline mode on or no connection, a search or a station's page shows the phone's copy at once
+  instead of waiting for it. A missing file, a bad checksum or a file that cannot be read is not
+  asked for again for 5 minutes. After no answer or a server error the server backs off (from
+  30 seconds, longer after more failures) and is asked again after that, or as soon as the
+  connection returns; after a `429` it waits for its `Retry-After` (60 seconds without one, at
+  most 10 minutes), connection or not. Moving the map never sends a request per move. A fuel search or a
+  station's page meanwhile shows the station without prices, as when the feed cannot be reached.
 
 ## Pubky places on the map
 

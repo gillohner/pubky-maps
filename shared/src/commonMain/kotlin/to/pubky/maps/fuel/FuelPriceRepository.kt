@@ -370,7 +370,9 @@ class FuelPriceRepository(
 
     // Downloads run here, not in the caller: a map move that cancels its caller does not end a download.
     private val downloads = CoroutineScope(SupervisorJob() + io)
-    private val countryJobs = HashMap<String, CountryJob>()
+
+    // The running load per country and way of reading (true: only the phone).
+    private val countryJobs = HashMap<Pair<String, Boolean>, Deferred<LoadedFuelCountry?>>()
     private val failedFileUntilMs = HashMap<String, Long>()
     private var cachedManifest: FuelManifest? = null
     private var previousDiskManifest: FuelManifest? = null
@@ -456,30 +458,27 @@ class FuelPriceRepository(
         return FuelCountriesAnswer(out)
     }
 
-    private class CountryJob(
-        val offline: Boolean,
-        val load: Deferred<LoadedFuelCountry?>,
-    )
-
     /**
-     * The one running load of [country], shared by every caller; a new one starts when none runs, or
-     * when the running one reads only the phone ([offline]) and this caller may ask the server.
+     * The one running load of [country], shared by every caller that reads the same way ([offline]:
+     * only the phone). An offline caller never waits for a running download: it reads the phone's copy
+     * at once, beside the download.
      */
     private suspend fun sharedCountryJob(
         country: String,
         offline: Boolean,
     ): Deferred<LoadedFuelCountry?> {
+        val key = country to offline
         val job =
             mutex.withLock {
                 // Not yet started (LAZY) counts as running too.
-                countryJobs[country]?.takeIf { !it.load.isCompleted && (offline || !it.offline) }?.load
+                countryJobs[key]?.takeIf { !it.isCompleted }
                     ?: downloads
                         .async(start = CoroutineStart.LAZY) {
                             val manifest = loadManifest(offline, forceRefresh = false)
                             val currentManifest = mutex.withLock { cachedManifest } ?: manifest
                             val meta = currentManifest?.countries?.firstOrNull { it.country.equals(country, ignoreCase = true) }
                             loadOneCountry(country, meta, offline)
-                        }.also { countryJobs[country] = CountryJob(offline, it) }
+                        }.also { countryJobs[key] = it }
             }
         // Started outside the lock, so a dispatcher that runs it at once does not wait for the lock.
         job.start()
@@ -657,13 +656,10 @@ class FuelPriceRepository(
             val cachedBytes = diskMutex.withLock { withContext(io) { cache?.readCountryGz(country, meta.sha256) } }
             if (cachedBytes != null) {
                 val parsed = decodeCountryBytes(country, meta, cachedBytes)
-                if (parsed != null) {
-                    mutex.withLock { inMemory[country] = parsed }
-                    return parsed
-                }
+                if (parsed != null) return keepInMemory(country, parsed, replace = !offline)
             }
         }
-        val fallbackDisk = readAnyKeptCountryFromDisk(country, fallbackMeta = meta)
+        val fallbackDisk = readAnyKeptCountryFromDisk(country, fallbackMeta = meta, replace = !offline)
         val kept = current ?: fallbackDisk
         if (offline || meta == null) return kept
 
@@ -695,7 +691,8 @@ class FuelPriceRepository(
                         if (retry is FuelFileFetch.Downloaded) {
                             saveAndDecodeCountry(country, newMeta, retry.bytes)?.let { return it }
                         }
-                        rememberFailedFile(newMeta.file)
+                        // An unreachable server is no fault of the file: the server's own pause covers it.
+                        if (retry != FuelFileFetch.Unreachable) rememberFailedFile(newMeta.file)
                     }
                 }
                 rememberFailedFile(meta.file)
@@ -703,8 +700,8 @@ class FuelPriceRepository(
             }
 
             FuelFileFetch.Unreachable -> {
-                // Offline mode or a lost connection is no fault of the file.
-                if (!offlineMode() && hasNetwork()) rememberFailedFile(meta.file)
+                // No fault of the file (an error, a 429, no connection): the server's own pause, which
+                // keeps a 429's Retry-After and clears when the connection returns, decides when to ask again.
                 return kept
             }
         }
@@ -726,9 +723,23 @@ class FuelPriceRepository(
         return parsed
     }
 
+    /**
+     * Keeps [loaded] as the country's copy in memory; without [replace] (a read of the phone's copy
+     * only, which may run beside a download) a copy already there, perhaps just downloaded, stays.
+     */
+    private suspend fun keepInMemory(
+        country: String,
+        loaded: LoadedFuelCountry,
+        replace: Boolean,
+    ): LoadedFuelCountry =
+        mutex.withLock {
+            if (replace) loaded.also { inMemory[country] = it } else inMemory.getOrPut(country) { loaded }
+        }
+
     private suspend fun readAnyKeptCountryFromDisk(
         country: String,
         fallbackMeta: FuelCountryMeta?,
+        replace: Boolean,
     ): LoadedFuelCountry? {
         val (bytes, diskMeta) =
             diskMutex.withLock {
@@ -748,9 +759,7 @@ class FuelPriceRepository(
                 }
             }
         if (bytes == null || diskMeta == null) return null
-        return decodeCountryBytes(country, diskMeta, bytes)?.also {
-            mutex.withLock { inMemory[country] = it }
-        }
+        return decodeCountryBytes(country, diskMeta, bytes)?.let { keepInMemory(country, it, replace) }
     }
 
     private suspend fun decodeCountryBytes(
