@@ -1,3 +1,5 @@
+@file:OptIn(TestOnlyReset::class)
+
 package to.pubky.maps.search
 
 import io.ktor.client.HttpClient
@@ -16,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType

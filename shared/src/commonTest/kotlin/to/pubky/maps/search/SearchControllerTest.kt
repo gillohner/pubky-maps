@@ -1,3 +1,5 @@
+@file:OptIn(TestOnlyReset::class)
+
 package to.pubky.maps.search
 
 import kotlinx.coroutines.CompletableDeferred
@@ -17,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.fuel.FuelCountriesAnswer
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade

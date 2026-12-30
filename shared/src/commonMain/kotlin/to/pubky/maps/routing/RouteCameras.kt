@@ -6,6 +6,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.config.hasBundledAssets
 import to.pubky.maps.config.readBundledAssetLines
 import to.pubky.maps.links.GeoPoint
@@ -458,6 +459,7 @@ object FixedCameraStore {
         }
     }
 
+    @TestOnlyReset
     internal fun clearForTest() {
         loaded = null
         loadAttempted = false

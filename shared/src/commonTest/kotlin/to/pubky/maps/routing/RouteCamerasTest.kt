@@ -1,3 +1,5 @@
+@file:OptIn(TestOnlyReset::class)
+
 package to.pubky.maps.routing
 
 import kotlinx.coroutines.CompletableDeferred
@@ -7,6 +9,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.config.readBundledAssetText
 import to.pubky.maps.config.registerBundledAssets

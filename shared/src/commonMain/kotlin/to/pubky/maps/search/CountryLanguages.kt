@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.StateFlow
 import to.pubky.maps.config.BundledAssetLoader
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.BoundaryPolygon
 import to.pubky.maps.place.BoundaryRing
@@ -74,6 +75,7 @@ object CountryLanguages {
     internal fun isLoaded(): Boolean = loader.isLoaded
 
     /** Clears cached country polygons; intended for tests verifying lazy/off-main loading. */
+    @TestOnlyReset
     fun clearLoadedForTest() = loader.clearForTest()
 
     /**
