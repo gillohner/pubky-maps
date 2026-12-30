@@ -477,6 +477,21 @@ and formats warning distances in the active [Distance](settings-and-servers.md#m
   guidance"). The choice is kept for the next route.
 - A phone without a speech engine or an English voice shows no button.
 
+### Vibration
+
+Guidance also vibrates, with the voice on or off, so a turn is felt with the phone in a pocket or
+on a bike mount.
+
+- One short vibration at each turn itself: about 2 s before the point at the pace of the stretch,
+  at least 30 m by car, 15 m by bike, 10 m on foot. A straight step gives none, and a turn already
+  passed is not felt late.
+- One longer vibration at each stop of the route and on arrival. On a transit trip, one short
+  vibration as you should get off and one longer on arrival.
+- Each is felt once per route; off the route there is none.
+- The phone's own setting decides: guidance vibrates as notifications do, so Android's notification
+  vibration setting turns it off or down, a phone set to silent does not vibrate, and Battery Saver
+  may hold it back as it does for notifications. The app has no switch of its own.
+
 ## Code
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
@@ -496,6 +511,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
   `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`, `map/GuidancePosition.kt`,
   `map/GuidanceOverlay.kt`, `map/AlongRoutePins.kt`: guidance and along-route stop pins.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
+- `routing/GuidanceCues.kt`, `androidMain/.../routing/GuidanceCues.android.kt`: vibration.
 - `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route (and its stops as `<wpt>`) as a GPX file;
   `androidApp/src/main/kotlin/to/pubky/maps/android/tracks/SharedFiles.kt` writes and shares it.
 - `routing/LastRoute.kt`, `androidMain/.../routing/AndroidLastRoute.kt`: persists the last route and

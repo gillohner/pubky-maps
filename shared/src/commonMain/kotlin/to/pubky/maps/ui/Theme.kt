@@ -112,9 +112,57 @@ internal val DarkColors =
         surfaceContainerHighest = Color(0xFF323534),
     )
 
+/**
+ * The higher-contrast sets, for a phone that asks for more contrast (Android's contrast setting above
+ * Standard, or high contrast text): the same surfaces, so the app keeps its look, with darker text,
+ * links and lines in light and lighter ones in dark. Every text role is at least 7:1 (AAA) on each
+ * surface it is used on, every "on" colour on its container, and `outline` at least 4.5:1
+ * (ThemeContrastTest computes the pairs).
+ */
+internal val HighContrastLightColors =
+    LightColors.copy(
+        primary = Color(0xFF00463E),
+        inversePrimary = Color(0xFFA0F0E2),
+        secondary = Color(0xFF2F4743),
+        tertiary = Color(0xFF2A455C),
+        onBackground = Color(0xFF0E1110),
+        onSurface = Color(0xFF0E1110),
+        onSurfaceVariant = Color(0xFF252E2B),
+        surfaceTint = Color(0xFF00463E),
+        error = Color(0xFF8C0009),
+        outline = Color(0xFF4B5552),
+        outlineVariant = Color(0xFF8E9895),
+    )
+
+internal val HighContrastDarkColors =
+    DarkColors.copy(
+        primary = Color(0xFFA0F0E2),
+        onPrimary = Color(0xFF00201C),
+        onPrimaryContainer = Color(0xFFD6F8F0),
+        inversePrimary = Color(0xFF00463E),
+        secondary = Color(0xFFC8E3DD),
+        onSecondary = Color(0xFF06201C),
+        onSecondaryContainer = Color(0xFFE2F6F1),
+        tertiary = Color(0xFFC6E0FA),
+        onTertiary = Color(0xFF001E31),
+        onTertiaryContainer = Color(0xFFE3F1FF),
+        onBackground = Color(0xFFF4F7F5),
+        onSurface = Color(0xFFF4F7F5),
+        onSurfaceVariant = Color(0xFFDDE8E4),
+        surfaceTint = Color(0xFFA0F0E2),
+        inverseOnSurface = Color(0xFF191C1B),
+        error = Color(0xFFFFD2CC),
+        onError = Color(0xFF410002),
+        onErrorContainer = Color(0xFFFFEDEA),
+        outline = Color(0xFFB8C3BF),
+        outlineVariant = Color(0xFF6F7976),
+    )
+
 /** The app's own "it is fine" colour ("Open"), which Material's scheme has no role for. */
 internal val SuccessLight = Color(0xFF066026)
 internal val SuccessDark = Color(0xFF88D990)
+internal val SuccessHighContrastLight = Color(0xFF004A1A)
+internal val SuccessHighContrastDark = Color(0xFFA6F0AC)
 
 /**
  * The scrims behind the navigation bar of 3-button navigation, light and dark: those of
@@ -200,6 +248,8 @@ val MapSurfaces: MapSurfaceStyle
 
 private val LocalDarkTheme = staticCompositionLocalOf { false }
 
+private val LocalHighContrast = staticCompositionLocalOf { false }
+
 private val LocalDistanceUnit = staticCompositionLocalOf { DistanceUnit.Kilometres }
 
 /**
@@ -211,6 +261,12 @@ val isAppDark: Boolean
     @ReadOnlyComposable
     get() = LocalDarkTheme.current
 
+/** Whether the app draws its higher-contrast colours: the phone asks for more contrast ([rememberPhoneHighContrast]). */
+val isAppHighContrast: Boolean
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalHighContrast.current
+
 /** Active distance unit from Settings → Distance (and the phone's region when Automatic). */
 val currentDistanceUnit: DistanceUnit
     @Composable
@@ -221,7 +277,12 @@ val currentDistanceUnit: DistanceUnit
 val successColor: Color
     @Composable
     @ReadOnlyComposable
-    get() = if (isAppDark) SuccessDark else SuccessLight
+    get() =
+        when {
+            isAppHighContrast -> if (isAppDark) SuccessHighContrastDark else SuccessHighContrastLight
+            isAppDark -> SuccessDark
+            else -> SuccessLight
+        }
 
 private val DefaultTypography = Typography()
 
@@ -254,22 +315,36 @@ private fun Typography.withDirection(rtl: Boolean): Typography {
 private val LtrTypography = DefaultTypography.withDirection(rtl = false)
 private val RtlTypography = DefaultTypography.withDirection(rtl = true)
 
+/** The colour set for [dark] or light, in its higher-contrast form when the phone asks for more contrast ([highContrast]). */
+internal fun appColorScheme(
+    dark: Boolean,
+    highContrast: Boolean,
+): ColorScheme =
+    when {
+        highContrast -> if (dark) HighContrastDarkColors else HighContrastLightColors
+        dark -> DarkColors
+        else -> LightColors
+    }
+
 /**
- * The app's Material 3 theme; light or dark as [darkTheme]. Production code enters through
- * `AppTheme` so Settings > Theme applies everywhere (enforced by `ThemeLiteralsTest`); tests may
- * rely on the system-theme default.
+ * The app's Material 3 theme; light or dark as [darkTheme], with the higher-contrast colours when
+ * [highContrast]. Production code enters through `AppTheme` so Settings > Theme and the phone's
+ * contrast apply everywhere (enforced by `ThemeLiteralsTest`); tests may rely on the system-theme
+ * default.
  */
 @Composable
 fun PubkyMapsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     distanceUnit: DistanceUnit = DistanceUnit.Kilometres,
+    highContrast: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val scheme = if (darkTheme) DarkColors else LightColors
+    val scheme = appColorScheme(darkTheme, highContrast)
     val typography = if (LocalLayoutDirection.current == LayoutDirection.Rtl) RtlTypography else LtrTypography
     CompositionLocalProvider(
         LocalMapSurfaceStyle provides mapSurfaceStyle(scheme, darkTheme),
         LocalDarkTheme provides darkTheme,
+        LocalHighContrast provides highContrast,
         LocalDistanceUnit provides distanceUnit,
     ) {
         // The type scale is Material 3's in the system font: no font file, every script covered.

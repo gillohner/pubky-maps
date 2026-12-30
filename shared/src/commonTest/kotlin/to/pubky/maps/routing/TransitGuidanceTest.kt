@@ -364,6 +364,33 @@ class TransitGuidanceTest {
     }
 
     @Test
+    fun guidanceVibratesOnceAsTheRiderShouldGetOffAndOnceOnArrival() {
+        val trip = sampleItinerary(withMidStop = true, withSecondLeg = true)
+        val cues = GuidanceCues()
+        val found = RouteStatus.TransitFound(TransitPlan(listOf(trip), server = "https://api.transitous.org"), tripPageOpen = true)
+        val base = Directions("osm:node/1", destination, TravelMode.Transit, origin, found, guiding = true)
+
+        fun at(
+            pos: GeoPoint?,
+            iso: String,
+            prevLeg: Int = 0,
+        ): Directions {
+            val prog = computeTransitProgress(trip, destination, pos, Instant.parse(iso), prevLeg)
+            return base.copy(position = pos, transitProgress = prog)
+        }
+
+        assertNull(cues.next(at(stopBoard, "2026-12-25T10:04:00Z")))
+        assertNull(cues.next(at(GeoPoint(35.6915, 139.7671), "2026-12-25T10:09:30Z", prevLeg = 1)))
+        val getOffNow = at(stopAlight, "2026-12-25T10:12:00Z", prevLeg = 1)
+        assertEquals(GuidanceCue.Turn, cues.next(getOffNow))
+        assertNull(cues.next(getOffNow))
+        assertNull(cues.next(at(stopTransfer, "2026-12-25T10:15:30Z", prevLeg = 1)))
+        val arrived = at(destination, "2026-12-25T10:22:00Z", prevLeg = 2)
+        assertEquals(GuidanceCue.Arrival, cues.next(arrived))
+        assertNull(cues.next(arrived))
+    }
+
+    @Test
     fun approachesPreviousStopDoesNotTriggerGetOffNextAndTrailingWalkPropagatesDelay() {
         val trip = sampleItinerary(withMidStop = true, withSecondLeg = false)
         // 30 m BEFORE intermediate stop Kanda -> still Ride ("Next stop: Kanda"), NOT GetOffNextStop

@@ -470,6 +470,9 @@ class DirectionsController(
     /** What guidance has said aloud, kept with it for the process: a recreated screen does not say it again. */
     val voicePrompts = VoicePrompts()
 
+    /** What guidance has vibrated for, kept with it for the process as [voicePrompts]. */
+    val guidanceCues = GuidanceCues()
+
     /** The mode of the next directions: the one the user picked last, by car at first. */
     private var lastMode = TravelMode.Car
     private var request: Job? = null
