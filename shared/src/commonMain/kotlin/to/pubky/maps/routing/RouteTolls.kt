@@ -184,6 +184,108 @@ private fun appendVehicleTollNotices(
     }
 }
 
+private const val TOLLED_SLICE_PADDING_POINTS = 2
+private const val MAX_MERGE_GAP_POINTS = 8
+private const val MAX_MERGE_GAP_METERS = 3_000.0
+
+/**
+ * Builds `/trace_attributes` polyline slices covering only the tolled step stretches for light
+ * vehicles (falling back to full legs when [vehicle] is over 3.5 t or `hasToll` has no per-step flags).
+ */
+internal fun buildTraceTollSlices(
+    route: Route,
+    vehicle: VehicleProfile?,
+    maxPoints: Int = MAX_TRACE_POINTS,
+    maxMeters: Double = MAX_TRACE_METERS,
+): List<TraceTollSlice> {
+    val points = route.points
+    if (points.size < 2) return emptyList()
+    val legSpans = legPointRanges(route)
+    val heavy = (vehicle?.weightTonnes ?: 0.0) > HEAVY_TONNES_THRESHOLD
+    val hasTolledSteps = route.steps.any { it.toll }
+    val rawRanges =
+        if (heavy || !hasTolledSteps) {
+            legSpans
+        } else {
+            collectTolledStepRanges(route, legSpans).ifEmpty { legSpans }
+        }
+    val slices = ArrayList<TraceTollSlice>(rawRanges.size)
+    for (range in rawRanges) {
+        for (chunk in splitTraceRange(points, range.first, range.last, maxPoints, maxMeters)) {
+            slices += TraceTollSlice(chunk, encodePolyline6(points.subList(chunk.first, chunk.last + 1)))
+        }
+    }
+    return slices
+}
+
+private fun collectTolledStepRanges(
+    route: Route,
+    legSpans: List<IntRange>,
+): List<IntRange> {
+    val points = route.points
+    val legs = route.legs
+    val spansByLeg =
+        if (legs.isNotEmpty() && legs.size == legSpans.size) {
+            legs.indices.map { legIdx ->
+                collectStepsInRange(route.steps, legs[legIdx].stepRange, legSpans[legIdx])
+            }
+        } else {
+            listOf(collectStepsInRange(route.steps, route.steps.indices, 0..points.lastIndex))
+        }
+    val merged = ArrayList<IntRange>()
+    for (legSteps in spansByLeg) {
+        var current: IntRange? = null
+        for (stepSpan in legSteps) {
+            val prev = current
+            if (prev == null) {
+                current = stepSpan
+            } else if (shouldMergeTollSpans(points, prev, stepSpan)) {
+                current = prev.first..maxOf(prev.last, stepSpan.last)
+            } else {
+                merged += prev
+                current = stepSpan
+            }
+        }
+        current?.let { merged += it }
+    }
+    return merged
+}
+
+private fun collectStepsInRange(
+    steps: List<RouteStep>,
+    stepIndices: IntRange,
+    pointBounds: IntRange,
+): List<IntRange> {
+    val out = ArrayList<IntRange>()
+    for (i in stepIndices) {
+        val step = steps.getOrNull(i) ?: continue
+        if (!step.toll) continue
+        val rawStart = step.shapeIndex.coerceIn(pointBounds.first, pointBounds.last)
+        val rawNext = if (i + 1 in stepIndices) steps[i + 1].shapeIndex else pointBounds.last
+        val rawEnd = rawNext.coerceIn(rawStart, pointBounds.last)
+        if (rawEnd <= rawStart) continue
+        val start = (rawStart - TOLLED_SLICE_PADDING_POINTS).coerceAtLeast(pointBounds.first)
+        val end = (rawEnd + TOLLED_SLICE_PADDING_POINTS).coerceAtMost(pointBounds.last)
+        out += start..end
+    }
+    return out
+}
+
+private fun shouldMergeTollSpans(
+    points: List<GeoPoint>,
+    first: IntRange,
+    second: IntRange,
+): Boolean {
+    if (second.first <= first.last) return true
+    if (second.first - first.last > MAX_MERGE_GAP_POINTS) return false
+    var gapMeters = 0.0
+    for (i in first.last until second.first) {
+        gapMeters += metersBetween(points[i], points[i + 1])
+        if (gapMeters > MAX_MERGE_GAP_METERS) return false
+    }
+    return true
+}
+
 internal fun legPointRanges(route: Route): List<IntRange> {
     val lastIdx = route.points.lastIndex
     if (lastIdx < 1) return emptyList()

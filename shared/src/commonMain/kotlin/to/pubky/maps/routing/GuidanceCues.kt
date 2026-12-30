@@ -35,6 +35,7 @@ internal expect fun rememberGuidanceVibrator(): GuidanceVibrator?
 class GuidanceCues {
     private var route: Route? = null
     private val felt = HashSet<Int>()
+    private val estimatedFelt = HashSet<Int>()
     private var arrived = false
     private var transitTripId: String? = null
     private val feltTransit = HashSet<String>()
@@ -50,17 +51,34 @@ class GuidanceCues {
         val progress = directions.progress ?: return null
         if (found.route !== route) reset(found.route)
         if (progress.offRoute) return null
+        val steps = found.route.steps
+        if (!directions.positionEstimated && estimatedFelt.isNotEmpty()) {
+            val curN = progress.nextStep ?: steps.size
+            val curDist = progress.toNextStep
+            val curCueDist = turnCueDistance(directions.mode, steps.getOrNull(curN - 1))
+            val it = estimatedFelt.iterator()
+            while (it.hasNext()) {
+                val k = it.next()
+                if (k > curN || (k == curN && curDist > curCueDist)) {
+                    felt.remove(k)
+                }
+                it.remove()
+            }
+        }
         if (progress.arrived) {
-            if (arrived) return null
+            if (directions.positionEstimated || arrived) return null
             arrived = true
             return GuidanceCue.Arrival
         }
-        val steps = found.route.steps
         val n = progress.nextStep ?: return null
         val step = steps.getOrNull(n) ?: return null
-        if (progress.toNextStep > turnCueDistance(directions.mode, steps.getOrNull(n - 1)) || !felt.add(n)) return null
+        if (progress.toNextStep > turnCueDistance(directions.mode, steps.getOrNull(n - 1))) return null
+        val intermediateStop = intermediateStopForStep(directions, found.route, n)
+        if (directions.positionEstimated && (step.turn == Turn.Arrive || intermediateStop != null)) return null
+        if (!felt.add(n)) return null
+        if (directions.positionEstimated) estimatedFelt += n
         return when {
-            intermediateStopForStep(directions, found.route, n) != null -> GuidanceCue.Arrival
+            intermediateStop != null -> GuidanceCue.Arrival
 
             // The end has its own cue on arrival; a straight step is no turn.
             step.turn in QUIET_STEPS -> null
@@ -94,6 +112,7 @@ class GuidanceCues {
     private fun reset(route: Route?) {
         this.route = route
         felt.clear()
+        estimatedFelt.clear()
         arrived = false
         transitTripId = null
         feltTransit.clear()

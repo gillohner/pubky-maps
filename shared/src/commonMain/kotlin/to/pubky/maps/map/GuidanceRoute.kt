@@ -38,7 +38,9 @@ import org.maplibre.compose.camera.CameraFit
 import org.maplibre.compose.camera.CameraMoveReason
 import org.maplibre.compose.camera.CameraUpdate
 import org.maplibre.compose.location.LocationMeasurement
+import org.maplibre.compose.location.LocationPermission
 import org.maplibre.compose.location.LocationState
+import org.maplibre.compose.location.LocationTrackingStatus
 import org.maplibre.compose.location.rememberSystemSettingsLauncher
 import org.maplibre.compose.map.MapState
 import org.maplibre.compose.util.DpPadding
@@ -372,13 +374,21 @@ internal fun rememberGuidance(
         KeepScreenOn()
         SystemBack { directions.endGuidance() }
     }
-    LaunchedEffect(directions, guiding, bgLocationActive) {
-        if (!guiding || bgLocationActive) return@LaunchedEffect
+    val locationAvailable =
+        locationState.permission !is LocationPermission.NotGranted &&
+            locationState.status !is LocationTrackingStatus.Unavailable
+    LaunchedEffect(directions, guiding, isTransit, locationAvailable) {
+        if (guiding && !isTransit && !locationAvailable) {
+            directions.stopEstimation()
+        }
+    }
+    LaunchedEffect(directions, guiding, bgLocationActive, locationAvailable) {
+        if (!guiding || bgLocationActive || !locationAvailable) return@LaunchedEffect
         snapshotFlow { locationState.lastLocation }
             .mapNotNull { loc -> loc?.point?.let { it to loc } }
             .collect { (pt, loc) -> directions.guide(pt, loc.accuracyMeters, loc.measuredAt) }
     }
-    GuidanceEstimationTickEffect(directions, active = guiding && !isTransit && !arrived && !bgLocationActive)
+    GuidanceEstimationTickEffect(directions, active = guiding && !isTransit && !arrived && !bgLocationActive && locationAvailable)
     LaunchedEffect(directions, followingState.followsNow) {
         if (!followingState.followsNow) return@LaunchedEffect
         directions.directions

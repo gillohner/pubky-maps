@@ -172,4 +172,45 @@ class GuidanceCuesTest {
             vibrateGuidance(flowOf(guiding(4, 15.0), guiding(5, 20.0)), cues) { vibrator }
             assertEquals(listOf(GuidanceCue.Turn, GuidanceCue.Turn, GuidanceCue.Turn), felt)
         }
+
+    @Test
+    fun estimatedTurnAndStopArrivalRepeatOnceWhenRealPositionIsBehindOrArrives() {
+        val start = GeoPoint(47.3779, 8.5403)
+        val stop = GeoPoint(47.3748, 8.5435)
+        val twoLegs =
+            Route(
+                points = listOf(start, stop, kunsthaus),
+                seconds = 500.0,
+                meters = 2_200.0,
+                steps =
+                    listOf(
+                        RouteStep("Drive south.", Turn.Depart, 400.0, start, 0, seconds = 90.0),
+                        RouteStep("Turn right.", Turn.Right, 400.0, start, 0, seconds = 90.0),
+                        RouteStep("Your destination is on the left.", Turn.Arrive, 0.0, stop, 1),
+                        RouteStep("Head east.", Turn.Depart, 1_400.0, stop, 1, seconds = 320.0),
+                        RouteStep("Your destination is on the right.", Turn.Arrive, 0.0, kunsthaus, 2),
+                    ),
+                legs =
+                    listOf(
+                        RouteLeg(seconds = 180.0, meters = 800.0, stepRange = 0 until 3, endPointIndex = 1),
+                        RouteLeg(seconds = 320.0, meters = 1_400.0, stepRange = 3 until 5, endPointIndex = 2),
+                    ),
+            )
+        val central = RouteStop("osm:node/21", stop, "Central")
+        val cues = GuidanceCues()
+
+        // Estimated position triggers Turn 1 early, then real fix arrives behind it (100 m away).
+        assertEquals(GuidanceCue.Turn, cues.next(guiding(1, 20.0, on = twoLegs).copy(positionEstimated = true)))
+        assertNull(cues.next(guiding(1, 100.0, on = twoLegs).copy(positionEstimated = false)))
+        assertEquals(GuidanceCue.Turn, cues.next(guiding(1, 20.0, on = twoLegs).copy(positionEstimated = false)))
+        assertNull(cues.next(guiding(1, 10.0, on = twoLegs).copy(positionEstimated = false)))
+
+        // Estimated position reaches intermediate stop 2: no Arrival cue while estimated; vibrates once on real fix.
+        assertNull(cues.next(guiding(2, 20.0, on = twoLegs).copy(stops = listOf(central), positionEstimated = true)))
+        assertEquals(
+            GuidanceCue.Arrival,
+            cues.next(guiding(2, 20.0, on = twoLegs).copy(stops = listOf(central), positionEstimated = false)),
+        )
+        assertNull(cues.next(guiding(2, 10.0, on = twoLegs).copy(stops = listOf(central), positionEstimated = false)))
+    }
 }

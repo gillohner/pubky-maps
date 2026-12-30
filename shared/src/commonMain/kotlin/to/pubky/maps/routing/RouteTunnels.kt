@@ -2,6 +2,7 @@ package to.pubky.maps.routing
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import kotlin.math.abs
 
@@ -62,6 +63,7 @@ data class RouteTunnels(
 internal data class RouteTraceResult(
     val tollGeo: RouteTollGeo?,
     val tunnels: RouteTunnels,
+    val allSlicesSucceeded: Boolean = true,
 )
 
 /**
@@ -94,8 +96,10 @@ internal fun extractRouteTunnels(
     val lastIdx = along.lastIndex
     val rawTunnels = ArrayList<RouteTunnel>()
     val rawSpeeds = ArrayList<RouteSpeedSpan>()
+    val sortedEdges =
+        edges.sortedWith(compareBy<ValhallaTraceEdge> { it.beginShapeIndex }.thenBy { it.endShapeIndex })
 
-    for (edge in edges) {
+    for (edge in sortedEdges) {
         val sIdx = edge.beginShapeIndex.coerceIn(0, lastIdx)
         val eIdx = edge.endShapeIndex.coerceIn(sIdx, lastIdx)
         val startAlong = along[sIdx]
@@ -110,8 +114,11 @@ internal fun extractRouteTunnels(
                 abs(prev.speedMps - speedMps) <= SPEED_MERGE_EPSILON_MPS
             ) {
                 rawSpeeds[rawSpeeds.lastIndex] = prev.copy(endAlong = maxOf(prev.endAlong, endAlong))
-            } else {
-                rawSpeeds += RouteSpeedSpan(startAlong, endAlong, speedMps)
+            } else if (prev == null || endAlong > prev.endAlong) {
+                val clippedStart = if (prev != null) maxOf(startAlong, prev.endAlong) else startAlong
+                if (endAlong > clippedStart) {
+                    rawSpeeds += RouteSpeedSpan(clippedStart, endAlong, speedMps)
+                }
             }
         }
 
@@ -245,6 +252,9 @@ private fun fallbackRouteSpeedMps(route: Route): Double? =
 /**
  * Slices [route], queries `/trace_attributes` once per slice sequentially on [server], and
  * computes toll metadata (when [includeTolls]) plus tunnel spans and road speeds off-thread on [work].
+ * For [TravelMode.Walk], if `walk_or_snap` answers with a different number of points than sent, no
+ * tunnels are taken from it. If a slice fails on a tolled Car route, toll notices fall back to
+ * tracing only the tolled stretches so existing toll rules are preserved.
  */
 internal suspend fun computeRouteTraceAttributes(
     route: Route,
@@ -253,28 +263,99 @@ internal suspend fun computeRouteTraceAttributes(
     includeTolls: Boolean,
     traceClient: TollTraceRouting,
     work: CoroutineDispatcher,
+    vehicle: VehicleProfile? = null,
 ): RouteTraceResult? {
     val slices = withContext(work) { buildTraceRouteSlices(route) }
     if (slices.isEmpty()) return null
     val allEdges = ArrayList<ValhallaTraceEdge>()
+    val succeededRanges = ArrayList<IntRange>(slices.size)
+    var anySliceFailed = false
     for (slice in slices) {
-        val json = traceClient.traceAttributes(server, slice.encodedPolyline, mode) ?: return null
-        val mapped =
-            withContext(work) {
-                runCatching { parseValhallaTraceAttributes(json) }.getOrNull()?.edges?.map { edge ->
-                    edge.copy(
-                        beginShapeIndex = slice.range.first + edge.beginShapeIndex,
-                        endShapeIndex = slice.range.first + edge.endShapeIndex,
-                    )
-                }
-            } ?: return null
-        allEdges += mapped
+        val json = traceClient.traceAttributes(server, slice.encodedPolyline, mode)
+        if (json == null) {
+            anySliceFailed = true
+            continue
+        }
+        val parsed = withContext(work) { runCatching { parseValhallaTraceAttributes(json) }.getOrNull() }
+        if (parsed == null) {
+            anySliceFailed = true
+            continue
+        }
+        val sentCount = slice.range.last - slice.range.first + 1
+        val localLast = sentCount - 1
+        if (mode == TravelMode.Walk) {
+            val mismatchedWalkCount =
+                (parsed.shapePointCount != null && parsed.shapePointCount != sentCount) ||
+                    (parsed.shapePointCount == null && parsed.edges.any { it.endShapeIndex > localLast })
+            if (mismatchedWalkCount) {
+                return RouteTraceResult(tollGeo = null, tunnels = RouteTunnels(), allSlicesSucceeded = true)
+            }
+        }
+        allEdges += mapSliceEdges(parsed.edges, slice.range)
+        succeededRanges += slice.range
     }
-    return withContext(work) {
-        val tollGeo = if (includeTolls) analyzeTraceTolls(route, allEdges) else null
-        val tunnels = extractRouteTunnels(route, allEdges)
-        RouteTraceResult(tollGeo = tollGeo, tunnels = tunnels)
+
+    val tollGeo =
+        if (!includeTolls) {
+            null
+        } else if (!anySliceFailed) {
+            withContext(work) { analyzeTraceTolls(route, allEdges) }
+        } else {
+            resolvePartialTollGeo(route, mode, server, traceClient, work, vehicle, allEdges, succeededRanges)
+        }
+
+    if (tollGeo == null && allEdges.isEmpty()) return null
+    val tunnels = withContext(work) { extractRouteTunnels(route, allEdges) }
+    return RouteTraceResult(
+        tollGeo = tollGeo,
+        tunnels = tunnels,
+        allSlicesSucceeded = !anySliceFailed,
+    )
+}
+
+private fun mapSliceEdges(
+    edges: List<ValhallaTraceEdge>,
+    range: IntRange,
+): List<ValhallaTraceEdge> =
+    edges.map { edge ->
+        val begin = (range.first + edge.beginShapeIndex).coerceIn(range.first, range.last)
+        val end = (range.first + edge.endShapeIndex).coerceIn(begin, range.last)
+        edge.copy(beginShapeIndex = begin, endShapeIndex = end)
     }
+
+private suspend fun resolvePartialTollGeo(
+    route: Route,
+    mode: TravelMode,
+    server: String,
+    traceClient: TollTraceRouting,
+    work: CoroutineDispatcher,
+    vehicle: VehicleProfile?,
+    allEdges: List<ValhallaTraceEdge>,
+    succeededRanges: List<IntRange>,
+): RouteTollGeo? {
+    val tollSlices = withContext(work) { buildTraceTollSlices(route, vehicle) }
+    if (tollSlices.isEmpty()) return null
+    val allCovered =
+        tollSlices.all { ts ->
+            succeededRanges.any { s -> ts.range.first >= s.first && ts.range.last <= s.last }
+        }
+    if (allCovered) {
+        return withContext(work) { analyzeTraceTolls(route, allEdges) }
+    }
+    val heavy = (vehicle?.weightTonnes ?: 0.0) > HEAVY_TONNES_THRESHOLD
+    if (heavy || !route.steps.any { it.toll }) return null
+    val fallbackEdges = ArrayList<ValhallaTraceEdge>()
+    for (ts in tollSlices) {
+        val covered = succeededRanges.any { s -> ts.range.first >= s.first && ts.range.last <= s.last }
+        if (covered) {
+            fallbackEdges += allEdges.filter { it.endShapeIndex > ts.range.first && it.beginShapeIndex < ts.range.last }
+            continue
+        }
+        val json = traceClient.traceAttributes(server, ts.encodedPolyline, mode) ?: return null
+        val parsed = withContext(work) { runCatching { parseValhallaTraceAttributes(json) }.getOrNull() } ?: return null
+        fallbackEdges += mapSliceEdges(parsed.edges, ts.range)
+    }
+    return withContext(work) { analyzeTraceTolls(route, fallbackEdges) }
 }
 
 /** Distance-weighted geo helper exposed for tests and offline/cache helpers. */

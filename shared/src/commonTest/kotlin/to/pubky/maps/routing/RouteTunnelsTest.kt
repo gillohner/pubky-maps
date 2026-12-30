@@ -1,5 +1,7 @@
 package to.pubky.maps.routing
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.test.runTest
 import to.pubky.maps.links.GeoPoint
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -128,4 +130,71 @@ class RouteTunnelsTest {
         assertEquals(1.609344, edge.lengthKm, 0.001)
         assertEquals(80.4672, edge.speedKmh, 0.01)
     }
+
+    @Test
+    fun walkTraceWithMismatchedPointCountYieldsNoTunnels() =
+        runTest {
+            val points = List(11) { i -> GeoPoint(47.0 + i * 0.0005, 8.5) }
+            val route = Route(points = points, seconds = 400.0, meters = 550.0)
+            val snappedShape = encodePolyline6(List(6) { i -> GeoPoint(47.0 + i * 0.001, 8.5) })
+            val workDispatcher = kotlin.coroutines.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher
+            val traceClient =
+                TollTraceRouting { _, _ ->
+                    """{"units":"kilometers","shape":"$snappedShape","edges":[{"tunnel":true,"length":0.5,"speed":5.0,"begin_shape_index":0,"end_shape_index":5}]}"""
+                }
+            val result =
+                computeRouteTraceAttributes(
+                    route = route,
+                    mode = TravelMode.Walk,
+                    server = "https://v.test",
+                    includeTolls = false,
+                    traceClient = traceClient,
+                    work = workDispatcher,
+                )
+            assertEquals(emptyList(), result?.tunnels?.tunnels)
+            assertEquals(emptyList(), result?.tunnels?.speedSpans)
+        }
+
+    @Test
+    fun multiSliceTraceClampsOutOfRangeIndicesToSliceBoundsAndKeepsSpeedSpansSorted() =
+        runTest {
+            val points = List(121) { i -> GeoPoint(45.0, 0.0 + i * 0.14) }
+            val along = cumulativeMeters(points)
+            val route = Route(points = points, seconds = 40_000.0, meters = along.last())
+            val workDispatcher = kotlin.coroutines.coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher
+            var sliceCall = 0
+            val traceClient =
+                TollTraceRouting { _, _ ->
+                    sliceCall += 1
+                    if (sliceCall == 1) {
+                        // Intentionally return end_shape_index far beyond slice 1's point count.
+                        """{"units":"kilometers","edges":[{"tunnel":true,"length":500.0,"speed":90.0,"begin_shape_index":0,"end_shape_index":999}]}"""
+                    } else {
+                        """{"units":"kilometers","edges":[{"tunnel":false,"length":500.0,"speed":54.0,"begin_shape_index":0,"end_shape_index":999}]}"""
+                    }
+                }
+            val result =
+                computeRouteTraceAttributes(
+                    route = route,
+                    mode = TravelMode.Car,
+                    server = "https://v.test",
+                    includeTolls = false,
+                    traceClient = traceClient,
+                    work = workDispatcher,
+                )!!
+            val sliceBoundary = splitTraceRange(points, 0, points.lastIndex).first().last
+            assertEquals(1, result.tunnels.tunnels.size)
+            assertEquals(
+                along[sliceBoundary],
+                result.tunnels.tunnels
+                    .single()
+                    .endAlong,
+                1.0,
+            )
+            val spans = result.tunnels.speedSpans
+            assertEquals(2, spans.size)
+            assertTrue(spans[0].endAlong <= spans[1].startAlong + 0.01)
+            assertEquals(25.0, result.tunnels.speedAt(along[10])!!, 0.05)
+            assertEquals(15.0, result.tunnels.speedAt(along[sliceBoundary + 5])!!, 0.05)
+        }
 }

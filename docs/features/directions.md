@@ -423,7 +423,9 @@ planning fades out under them; when it ends they slide out again and route plann
   reaches a tunnel's end without a real fix. A trip by public transport and a route you have arrived
   on say none of it.
 - Each found Car, Bike, and Walk route asks the routing server's `/trace_attributes` once per leg
-  slice (`edge_walk` for Car and Bike, `walk_or_snap` on foot) for edge tunnel flags and road speeds
+  slice (`edge_walk` for Car and Bike, `walk_or_snap` on foot — taking no tunnels when `walk_or_snap`
+  answers with a different point count, and falling back to tracing tolled stretches on Car if
+  another slice fails) for edge tunnel flags and road speeds
   (sharing the same request as Car toll and weight checks) and keeps those tunnels with the route
   when connectivity later drops. When GPS fixes stop inside or up to 250 m / 10 s before a tunnel
   for ~2.5 s while moving, guidance keeps advancing the dot (drawn hollow and paler without an
@@ -431,9 +433,14 @@ planning fades out under them; when it ends they slide out again and route plann
   just before (capped at the road's mapped speed, or at the road speed when restarting inside a
   tunnel on a single fix), announcing exits and forks inside the tunnel and stopping at the tunnel's
   exit until a real fix returns. Outside tunnels, gaps without GPS advance for at most 10 s without
-  showing the tunnel chip, then stand still and show "Waiting for a GPS signal" at 15 s. Inside a
+  showing the tunnel chip, then stand still and show "Waiting for a GPS signal" at 15 s. Switching
+  location off or revoking location access stops estimation at once and restores the last real
+  position. Only real fixes advance stops or `through` points, trigger arrival announcements or
+  vibrations, start reroutes or along-route searches, or replace older cached fixes; if a real fix
+  lands behind an estimate, turns spoken or felt early repeat once when reached again. Inside a
   tunnel, coarse fixes over 150 m are ignored; when a real fix returns it replaces the estimate at
-  once, and automatic reroutes wait for three agreeing fixes within 35 m accuracy over the next 20 s.
+  once, and automatic reroutes wait for three agreeing fixes within 35 m accuracy over the next 20 s
+  before resuming normal rerouting.
   No estimated position is ever written into recorded tracks, reports, or posts, and ending
   guidance restores the last real position.
 - The screen stays on while the map is open, and when you turn the screen off or switch to another

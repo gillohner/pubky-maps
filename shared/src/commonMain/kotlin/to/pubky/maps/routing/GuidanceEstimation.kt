@@ -103,18 +103,32 @@ internal class TunnelGuidanceEstimator {
     private var recovery: PostTunnelRecovery? = null
 
     fun reset(keepCarriedSpeed: Boolean = false) {
-        if (!keepCarriedSpeed) carriedSpeedMps = null
+        if (!keepCarriedSpeed) {
+            carriedSpeedMps = null
+            lastRealFixMark = null
+        }
         speedSamples.clear()
         sessionStartMark = null
         lastRouteRef = null
-        lastRealFixMark = null
         lastRealProgress = null
         lastTickQuiet = Duration.ZERO
         estimatedAlong = null
         activeTunnelEstimated = false
         activeWaitingAtTunnelEnd = false
         activeEstimatingOutside = false
-        if (!keepCarriedSpeed) recovery = null
+        recovery = null
+    }
+
+    /** Stops active dead-reckoning immediately (e.g. when location is switched off or revoked). */
+    fun stopEstimation() {
+        speedSamples.clear()
+        carriedSpeedMps = null
+        lastRealFixMark = null
+        lastTickQuiet = Duration.ZERO
+        estimatedAlong = null
+        activeTunnelEstimated = false
+        activeWaitingAtTunnelEnd = false
+        activeEstimatingOutside = false
     }
 
     /** Anchors [route] and its [progress] after a reroute or stop change without faking a new GPS fix. */
@@ -141,6 +155,7 @@ internal class TunnelGuidanceEstimator {
             activeWaitingAtTunnelEnd = false
             activeEstimatingOutside = false
             lastRealProgress = null
+            recovery = null
         }
         val inOrWaitingTunnel = activeTunnelEstimated || activeWaitingAtTunnelEnd
         if (inOrWaitingTunnel && accuracyMeters != null && accuracyMeters > MAX_TUNNEL_INTERRUPT_ACCURACY_METERS) {
@@ -152,6 +167,11 @@ internal class TunnelGuidanceEstimator {
 
         if (inOrWaitingTunnel) {
             recovery = PostTunnelRecovery(startedMark = nowMark)
+        } else {
+            val active = recovery
+            if (active != null && active.startedMark.elapsedNow() >= POST_TUNNEL_RECOVERY_WINDOW) {
+                recovery = null
+            }
         }
 
         val anchor = sessionStartMark ?: nowMark.also { sessionStartMark = it }
@@ -281,7 +301,7 @@ internal class TunnelGuidanceEstimator {
         if (currentTunnel != null) {
             val limit = minOf(currentTunnel.endAlong, maxNonArrivedAlong)
             val advanced = advanceAlongRoute(route, startAlong, dt, userSpeed, routeTunnels, limit)
-            val hitEnd = advanced >= currentTunnel.endAlong - 0.5
+            val hitEnd = advanced >= limit - 0.5
             nextAlong = if (hitEnd) limit else advanced
             nowTunnelEstimated = !hitEnd
             nowWaitingAtTunnelEnd = hitEnd
@@ -297,7 +317,7 @@ internal class TunnelGuidanceEstimator {
                     val remDt = (dt - timeToPortal).coerceAtLeast(0.0)
                     val tunnelLimit = minOf(nextTunnel.endAlong, maxNonArrivedAlong)
                     val insideAdvanced = advanceAlongRoute(route, nextTunnel.startAlong, remDt, userSpeed, routeTunnels, tunnelLimit)
-                    val hitEnd = insideAdvanced >= nextTunnel.endAlong - 0.5
+                    val hitEnd = insideAdvanced >= tunnelLimit - 0.5
                     nextAlong = if (hitEnd) tunnelLimit else insideAdvanced
                     nowTunnelEstimated = !hitEnd
                     nowWaitingAtTunnelEnd = hitEnd
@@ -345,6 +365,7 @@ internal class TunnelGuidanceEstimator {
         val last = speedSamples.lastOrNull()
         if (last != null && along < last.along - 5.0) {
             speedSamples.clear()
+            carriedSpeedMps = null
         }
         speedSamples += SpeedSample(along, elapsed, measuredAt)
         while (speedSamples.size > 2 && (elapsed - speedSamples.first().elapsed) > FALLBACK_SPEED_WINDOW) {
