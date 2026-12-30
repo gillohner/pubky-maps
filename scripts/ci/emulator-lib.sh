@@ -221,12 +221,11 @@ open_layers() {
 # when it is below the edge or in the navigation bar; returns 1 when the panel has no such row. Not for
 # `$(...)`: it runs in the main shell.
 layer_row() {
-    local dump
-    for _ in 1 2 3 4; do
+    local dump step
+    for step in 1 2 3 4; do
         dump=$(dump_ui "layers") || exit 1
         if layer_xy=$(centre_of "$dump" "$1") && [ "${layer_xy#* }" -lt 2270 ]; then return 0; fi
-        adb shell input swipe 540 1900 540 1300 600
-        sleep 1
+        [ "$step" = 4 ] || { adb shell input swipe 540 1900 540 1300 600; sleep 1; }
     done
     return 1
 }
