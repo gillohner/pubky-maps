@@ -806,8 +806,13 @@ class SqlWriteStoreTest {
         assertEquals(false, store.hasPrivateRoutes())
         store.setHasPrivateRoutes(true)
         assertEquals(true, store.hasPrivateRoutes())
+        assertEquals(false, store.privateRoutesCheckDue())
+        store.setPrivateRoutesCheckDue(true)
+        assertEquals(true, store.privateRoutesCheckDue())
+        assertEquals(true, store.hasPrivateRoutes(), "the check is a flag of its own")
         SqlAccountCache(driver).clear()
         assertEquals(false, store.hasPrivateRoutes(), "sign-out clears account flags")
+        assertEquals(false, store.privateRoutesCheckDue(), "sign-out clears the due check too")
         driver.close()
     }
 }

@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -4174,7 +4175,7 @@ class PrivateRoutesTest {
     private class FailedScanSetup(
         me: String,
         scope: CoroutineScope,
-        io: CoroutineDispatcher,
+        private val io: CoroutineDispatcher,
         onHomeserver: List<String>,
         cached: List<String>,
     ) {
@@ -4243,7 +4244,9 @@ class PrivateRoutesTest {
             FilePrivateRouteCache(FakeFileSystem()) { "/cache/private-routes.json".toPath() }.also { cache ->
                 cached.forEach { cache.put(fakeWrites.stored.getValue(uris.getValue(it))) }
             }
-        val writes =
+
+        /** A controller on this phone's disk and homeserver: [writes] at the start, another one after a restart. */
+        fun start(scope: CoroutineScope): WriteController =
             WriteController(
                 writes = { fakeWrites },
                 store = writeStore,
@@ -4260,6 +4263,8 @@ class PrivateRoutesTest {
                 privateRouteCache = cache,
                 privateRoutesEnabled = { typedPostsOn },
             )
+
+        val writes = start(scope)
 
         fun names() = writes.privateRoutes.value.map { it.record.draft.name }
     }
@@ -4350,6 +4355,59 @@ class PrivateRoutesTest {
             assertEquals(1, setup.fakeWrites.lastLimit)
             assertFalse(setup.writeStore.hasPrivateRoutes(), "the check found no route: the flag clears")
             assertFalse(setup.writes.privateRoutesHidden.value, "the note about hidden routes goes")
+        }
+
+    @Test
+    fun aOneItemCheckLeftDueWhenTheAppStopsRunsAtTheNextStart() =
+        runTest {
+            // As above, but the 1-item check fails too, and then the app stops with Experimental off.
+            val firstRun = Job(backgroundScope.coroutineContext[Job])
+            val setup =
+                FailedScanSetup(
+                    me,
+                    CoroutineScope(backgroundScope.coroutineContext + firstRun),
+                    StandardTestDispatcher(testScheduler),
+                    listOf("Ridge"),
+                    listOf("Ridge"),
+                )
+            setup.failScans = 3
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "the scan after the delete and the 1-item check failed")
+            assertTrue(setup.writes.privateRoutesHidden.value, "unsure whether a route is left: the note stays for now")
+            firstRun.cancel()
+
+            val afterRestart = setup.start(backgroundScope)
+            runCurrent()
+            assertEquals(4, setup.fakeWrites.listCalls, "the next start runs the check that was still due")
+            assertEquals(1, setup.fakeWrites.lastLimit)
+            assertFalse(setup.writeStore.hasPrivateRoutes(), "the check found no route: the flag clears")
+            assertFalse(afterRestart.privateRoutesHidden.value, "the note about hidden routes goes")
+            assertFalse(setup.writeStore.privateRoutesCheckDue(), "nothing is due any more")
+
+            // And no start after that asks again.
+            val again = setup.start(backgroundScope)
+            runCurrent()
+            assertEquals(4, setup.fakeWrites.listCalls)
+            assertFalse(again.privateRoutesHidden.value)
+        }
+
+    @Test
+    fun aCheckDueWithNoRoutesStoredIsDroppedAtTheStart() =
+        runTest {
+            // A write between the two flags failed: the disk says no routes, but a check still due.
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), emptyList())
+            setup.typedPostsOn = false
+            setup.writeStore.setHasPrivateRoutes(false)
+            setup.writeStore.setPrivateRoutesCheckDue(true)
+            runCurrent()
+            assertEquals(0, setup.fakeWrites.listCalls, "no routes stored: nothing to check")
+            assertFalse(setup.writeStore.privateRoutesCheckDue(), "so a route saved later does not find it due")
         }
 
     @Test

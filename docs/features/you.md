@@ -99,8 +99,9 @@ Sections appear in this order:
    met a route this version cannot read or stopped at its 500-route limit, the phone scans again
    (when it is next online, if the connection just dropped), lists what is left and keeps the
    notice while any route remains. If that scan fails, or Experimental is turned off before it
-   ends, the 1-item check runs once Experimental is off and the phone is online, while the app keeps
-   running; after a restart the notice stays until a scan with Experimental on.
+   ends, the 1-item check runs once Experimental is off and the phone is online; the phone keeps
+   that check due across a restart, so it also runs after the next start, once the phone is online
+   (with Experimental on, the scan decides instead).
 6. **Tags (`N`):** your tags as a wrapping cloud, ordered by how many places carry each tag (with
    pending tags highlighted with a clock and higher-count tags emphasised); up to 12 tags show
    before **Show all `N` tags** expands inline. Tapping a tag opens a page of every place carrying

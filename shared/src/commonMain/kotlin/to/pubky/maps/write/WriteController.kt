@@ -2073,6 +2073,7 @@ class WriteController(
                 if (previousViewer != null) {
                     ioOrNull { privateRouteCache?.clear() }
                     ioOrNull { store.setHasPrivateRoutes(false) }
+                    ioOrNull { store.setPrivateRoutesCheckDue(false) }
                 }
                 readAccount(user)
             } else {
@@ -2088,7 +2089,7 @@ class WriteController(
             ioOrNull { privateRouteCache?.clear() }
             cachedPrivateRoutes = emptyList()
             hasStoredPrivateRoutes = false
-            privateRoutesFlagNeedsReconcile = false
+            setPrivateRoutesCheckDue(false)
         }
     }
 
@@ -2112,6 +2113,12 @@ class WriteController(
             cachedPosts = io { store.posts() }
             ratings = io { store.ratings() }
             hasStoredPrivateRoutes = ioOrNull { store.hasPrivateRoutes() } == true
+            // A check a delete left due before the app stopped still runs (accountLoaded), so its note can go.
+            val checkDue = ioOrNull { store.privateRoutesCheckDue() } == true
+            privateRoutesFlagNeedsReconcile = hasStoredPrivateRoutes && checkDue
+            // Due with no routes stored (a write between the two flags failed): nothing to check, and a
+            // route saved later must not find it still due.
+            if (checkDue && !hasStoredPrivateRoutes) ioOrNull { store.setPrivateRoutesCheckDue(false) }
             if (privateRoutesEnabled()) loadCachedPrivateRoutes(user) else cachedPrivateRoutes = emptyList()
             labels = io { store.labels() }
             points = io { store.points() }
@@ -2682,14 +2689,14 @@ class WriteController(
                         if (!privateRoutesLoading && privateRoutesScanWhole) {
                             hasStoredPrivateRoutes = false
                             ioOrNull { store.setHasPrivateRoutes(false) }
-                            privateRoutesFlagNeedsReconcile = false
+                            setPrivateRoutesCheckDue(false)
                         } else {
                             // No scan read every route since the cache was last read (one failed, met a
                             // route it could not read or stopped at its limit), or one is running: a scan
                             // says whether any is left; until then the flag stays. Should that scan fail or
                             // be cancelled by Experimental going off, the 1-item check asks instead; a scan
                             // that succeeds clears this.
-                            privateRoutesFlagNeedsReconcile = true
+                            setPrivateRoutesCheckDue(true)
                             if (!privateRoutesLoading) {
                                 // Offline now: the scan goes out when the account is back online.
                                 privateRoutesTried = false
@@ -2701,7 +2708,7 @@ class WriteController(
                     hasStoredPrivateRoutes &&
                     queue.none { it.seq != inFlight && (it.op is WriteOp.SavePrivateRoute || it.op is WriteOp.DeletePrivateRoute) }
                 ) {
-                    privateRoutesFlagNeedsReconcile = true
+                    setPrivateRoutesCheckDue(true)
                     reconcilePrivateRoutesFlag()
                 }
             }
@@ -2918,7 +2925,7 @@ class WriteController(
             val merged = byUri.values.sortedByDescending { it.createdAtMs }
             val nowHasPrivate =
                 merged.isNotEmpty() || scan.unreadable > 0 || queue.any { it.op is WriteOp.SavePrivateRoute }
-            privateRoutesFlagNeedsReconcile = false
+            setPrivateRoutesCheckDue(false)
             privateRoutesScanWhole = scan.unreadable == 0 && scan.routes.size + scan.unchangedIds.size < MAX_SAVED_ROUTES
             if (hasStoredPrivateRoutes != nowHasPrivate) {
                 hasStoredPrivateRoutes = nowHasPrivate
@@ -2951,7 +2958,7 @@ class WriteController(
                     privateRoutesReconcileJob = null
                     val scan = scanned.getOrNull() ?: return@enqueue
                     if (privateRoutesEnabled()) return@enqueue
-                    privateRoutesFlagNeedsReconcile = false
+                    setPrivateRoutesCheckDue(false)
                     if (
                         hasStoredPrivateRoutes &&
                         scan.routes.isEmpty() &&
@@ -3289,7 +3296,7 @@ class WriteController(
     /** [place] spelled as the core stores places, to compare it with the user's own data ([OwnData.forPlace]). */
     fun normalize(place: String): String = core?.normalize(place) ?: place
 
-    private fun clearPrivateRoutesState(clearReconcilePending: Boolean = false) {
+    private suspend fun clearPrivateRoutesState(clearReconcilePending: Boolean = false) {
         privateRoutesScanGen++
         privateRoutesJob?.cancel()
         privateRoutesJob = null
@@ -3302,11 +3309,21 @@ class WriteController(
         cancelPrivateRoutesReconcile(clearPending = clearReconcilePending)
     }
 
-    private fun cancelPrivateRoutesReconcile(clearPending: Boolean = false) {
+    /**
+     * Sets whether the 1-item check of [reconcilePrivateRoutesFlag] is due and keeps it on disk with
+     * [hasStoredPrivateRoutes], so a restart with Experimental off still runs it and its note can go.
+     */
+    private suspend fun setPrivateRoutesCheckDue(due: Boolean) {
+        if (privateRoutesFlagNeedsReconcile == due) return
+        privateRoutesFlagNeedsReconcile = due
+        ioOrNull { store.setPrivateRoutesCheckDue(due) }
+    }
+
+    private suspend fun cancelPrivateRoutesReconcile(clearPending: Boolean = false) {
         privateRoutesReconcileGen++
         privateRoutesReconcileJob?.cancel()
         privateRoutesReconcileJob = null
-        if (clearPending) privateRoutesFlagNeedsReconcile = false
+        if (clearPending) setPrivateRoutesCheckDue(false)
     }
 
     private suspend fun loadCachedPrivateRoutes(owner: String) {
