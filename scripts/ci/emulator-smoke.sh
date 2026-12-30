@@ -608,10 +608,29 @@ check_reopened_view() {
     echo "back: lift to destroy ${lift_ms:-unknown} ms"
     expect_view panned $(south_of "$last") || fail "the view at Back right after a pan was not stored; see map-view-panned.json"
 }
+check_release_activity_recreation() {
+    local night_state
+    for night_state in yes no; do
+        adb shell cmd uimode night "$night_state"
+        sleep 2
+        wait_for "Show my location" 60 > /dev/null || fail "the map did not come back after theme switch ($night_state)"
+        check_alive "theme switch ($night_state)"
+    done
+    adb shell am force-stop "$pkg"
+    started=$(adb shell am start -W -a android.intent.action.VIEW -d "'geo:47.37,8.54?z=14'" -p "$pkg" 2>&1) || true
+    if grep -q "Error" <<< "$started"; then fail "the map link did not reach the release app: $started"; fi
+    wait_for "Drag handle" 20 > /dev/null || fail "the map link opened no page on the release app"
+    adb shell input keyevent KEYCODE_BACK
+    wait_gone "Drag handle" 5 || fail "Back did not close the page on the release app"
+    adb shell input keyevent KEYCODE_BACK
+    sleep 2
+    check_no_crash "back on the release app"
+}
 if adb shell run-as "$pkg" true > /dev/null 2>&1; then
     check_reopened_view
 else
-    echo "not a debug APK (no run-as): the reopened map view is not checked"
+    echo "not a debug APK (no run-as): checking release activity recreation and Back without stored view"
+    check_release_activity_recreation
 fi
 
 check_strict_mode "smoke test"

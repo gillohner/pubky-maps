@@ -132,7 +132,19 @@ class GuidanceVibrationAndContrastTest {
 
     @Test
     fun unmountingPhoneHighContrastDisposesListenersCleanly() {
-        val shadowUiMode: ShadowUIModeManager = shadowOf(context.getSystemService(UiModeManager::class.java))
+        val uiModeManager = context.getSystemService(UiModeManager::class.java)
+        val shadowUiMode: ShadowUIModeManager = shadowOf(uiModeManager)
+        val globals =
+            UiModeManager::class.java
+                .getDeclaredField("sGlobals")
+                .apply { isAccessible = true }
+                .get(uiModeManager)
+        val listeners =
+            globals.javaClass
+                .getDeclaredField("mContrastChangeListeners")
+                .apply { isAccessible = true }
+                .get(globals) as Map<*, *>
+        val beforeCount = listeners.size
         shadowUiMode.setContrast(0f)
         var mounted by mutableStateOf(true)
         var high: Boolean? = null
@@ -143,9 +155,11 @@ class GuidanceVibrationAndContrastTest {
         }
         compose.waitForIdle()
         assertEquals(false, high)
+        assertEquals(beforeCount + 1, listeners.size)
 
         mounted = false
         compose.waitForIdle()
+        assertEquals(beforeCount, listeners.size)
         shadowUiMode.setContrast(1f)
         compose.waitForIdle()
         assertEquals(false, high)

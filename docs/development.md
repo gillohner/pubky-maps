@@ -239,7 +239,10 @@ check them against a fake adb).
   800 px fling's finger has lifted (requiring >0.012° south read immediately on write, beyond an
   800 px drag's ~0.0092° max), and Back right after a pan still store the new view. For both theme
   switches, the view must be first written within 1 s of MainActivity's destroy, so it was stored on
-  leaving and not by the new map's 1 s rest.
+  leaving and not by the new map's 1 s rest. On non-debug (release) APKs where `run-as` cannot
+  inspect `no_backup/map-view.json`, `check_release_activity_recreation` still switches the system
+  theme to dark and back and presses Back after opening a `geo:` intent so `MainActivity` recreation
+  and destruction are exercised on the minified build too.
 - Start time: the app calls `reportFullyDrawn` once the map has drawn its first whole view (MapLibre
   idle with a style from the list). The test reads Android's "Displayed" and "Fully drawn" times of
   the first start and of a restart (`scripts/ci/start_time.py`), and fails when the map took longer
