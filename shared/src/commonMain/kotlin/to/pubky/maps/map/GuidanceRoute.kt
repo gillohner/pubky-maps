@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +38,9 @@ import org.maplibre.compose.camera.CameraFit
 import org.maplibre.compose.camera.CameraMoveReason
 import org.maplibre.compose.camera.CameraUpdate
 import org.maplibre.compose.location.LocationMeasurement
+import org.maplibre.compose.location.LocationPermission
 import org.maplibre.compose.location.LocationState
+import org.maplibre.compose.location.LocationTrackingStatus
 import org.maplibre.compose.location.rememberSystemSettingsLauncher
 import org.maplibre.compose.map.MapState
 import org.maplibre.compose.util.DpPadding
@@ -83,6 +86,7 @@ import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.sidePanelWidth
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -371,12 +375,14 @@ internal fun rememberGuidance(
         KeepScreenOn()
         SystemBack { directions.endGuidance() }
     }
-    LaunchedEffect(directions, guiding, bgLocationActive) {
-        if (!guiding || bgLocationActive) return@LaunchedEffect
-        snapshotFlow { locationState.lastLocation }
-            .mapNotNull { loc -> loc?.point?.let { it to loc } }
-            .collect { (pt, loc) -> directions.guide(pt, loc.accuracyMeters, loc.measuredAt) }
-    }
+    GuidanceLocationCollectionEffect(
+        directions = directions,
+        locationState = locationState,
+        guiding = guiding,
+        isTransit = isTransit,
+        arrived = arrived,
+        bgLocationActive = bgLocationActive,
+    )
     LaunchedEffect(directions, followingState.followsNow) {
         if (!followingState.followsNow) return@LaunchedEffect
         directions.directions
@@ -424,7 +430,17 @@ internal fun rememberGuidance(
     val now = rememberTransitArrivalNow(directions, guiding)
     if (open == null || !open.guiding) return null
     // A trip by public transport goes by the timetable, also in a tunnel, and who has arrived needs no position.
-    val trouble = if (isTransit || open.progress?.arrived == true) null else rememberPositionTrouble()
+    val trouble =
+        if (isTransit || open.progress?.arrived == true) {
+            null
+        } else {
+            rememberPositionTrouble(
+                tunnelEstimated = open.tunnelEstimated,
+                waitingAtTunnelEnd = open.waitingAtTunnelEnd,
+                estimatingOutside = open.estimatingOutside,
+                signalQuietFor = open.signalQuietFor,
+            )
+        }
     val settings = rememberSystemSettingsLauncher()
     val transitFound = open.status as? RouteStatus.TransitFound
     val arrival =
@@ -514,18 +530,18 @@ internal fun rememberGuidance(
                     if (settings.canOpenLocationServicesSettings) ({ settings.openLocationServicesSettings() }) else null
                 }
 
-                PositionTrouble.NoSignal, null -> {
+                PositionTrouble.TunnelEstimated, PositionTrouble.NoSignal, null -> {
                     null
                 }
             },
     )
 }
 
-/** Chooses the current position for **Find a new route**, preferring the background service's latest fix. */
+/** Chooses the current position for **Find a new route**, preferring the background service's latest real fix. */
 internal fun guidanceRouteAgainPosition(
     open: Directions,
     uiLastLocation: GeoPoint?,
-): GeoPoint? = open.position ?: uiLastLocation
+): GeoPoint? = (if (open.positionEstimated) open.realPosition else open.position) ?: uiLastLocation
 
 /**
  * The time guidance names in its bar: at the route's end, when the user first came there
@@ -1174,4 +1190,79 @@ fun GuidanceSpeechEffect(
         speakGuidance(directions.directions, directions.voicePrompts, { currentSpeaker }, { currentVoice }, { currentUnit })
     }
     LaunchedEffect(speaker, voice) { if (!voice) speaker?.stop() }
+}
+
+/**
+ * Keeps [locationState] recovering from [LocationTrackingStatus.Unavailable] during guidance, stops
+ * foreground estimation on location loss when [GuidanceService] is not active, and feeds real
+ * fixes plus 1 Hz ticks to [directions] when on-screen guidance owns location.
+ */
+@Composable
+fun GuidanceLocationCollectionEffect(
+    directions: DirectionsController,
+    locationState: LocationState,
+    guiding: Boolean,
+    isTransit: Boolean,
+    arrived: Boolean,
+    bgLocationActive: Boolean,
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val retryActive = guiding && !arrived && !bgLocationActive && locationState.permission !is LocationPermission.NotGranted
+    LaunchedEffect(locationState, retryActive, lifecycle) {
+        if (!retryActive) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var wait = 1.seconds
+            snapshotFlow { locationState.status }
+                .collectLatest { status ->
+                    if (status is LocationTrackingStatus.Unavailable) {
+                        while (true) {
+                            delay(wait)
+                            // Unavailable stays until retried, also once location services are switched back on.
+                            if (locationState.status is LocationTrackingStatus.Unavailable) {
+                                wait = minOf(wait * 2, 10.seconds)
+                                locationState.retry()
+                            }
+                        }
+                    } else if (status is LocationTrackingStatus.Tracking) {
+                        wait = 1.seconds
+                    }
+                }
+        }
+    }
+    val locationAvailable =
+        locationState.permission !is LocationPermission.NotGranted &&
+            locationState.status !is LocationTrackingStatus.Unavailable
+    LaunchedEffect(directions, guiding, isTransit, bgLocationActive, locationAvailable) {
+        if (guiding && !isTransit && !bgLocationActive && !locationAvailable) {
+            directions.stopEstimation()
+        }
+    }
+    LaunchedEffect(directions, guiding, bgLocationActive, locationAvailable) {
+        if (!guiding || bgLocationActive || !locationAvailable) return@LaunchedEffect
+        snapshotFlow { locationState.lastLocation?.let { it to locationState.lastLocationMeasurementMark } }
+            .mapNotNull { pair -> pair?.let { (loc, mark) -> loc.point?.let { Triple(it, loc, mark) } } }
+            .collect { (pt, loc, mark) ->
+                val age = mark?.elapsedNow()?.coerceAtLeast(Duration.ZERO) ?: Duration.ZERO
+                directions.guide(pt, loc.accuracyMeters, loc.measuredAt, age = age)
+            }
+    }
+    GuidanceEstimationTickEffect(directions, active = guiding && !isTransit && !arrived && !bgLocationActive && locationAvailable)
+}
+
+/** Ticks tunnel/gap dead-reckoning once a second while guiding on screen without [GuidanceService]. */
+@Composable
+internal fun GuidanceEstimationTickEffect(
+    directions: DirectionsController,
+    active: Boolean,
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(directions, active, lifecycle) {
+        if (!active) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(1.seconds)
+                directions.tickGuidance()
+            }
+        }
+    }
 }

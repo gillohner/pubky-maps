@@ -119,6 +119,12 @@ fun interface TollTraceRouting {
         server: String,
         encodedPolyline: String,
     ): String?
+
+    suspend fun traceAttributes(
+        server: String,
+        encodedPolyline: String,
+        mode: TravelMode,
+    ): String? = traceAttributes(server, encodedPolyline)
 }
 
 /**
@@ -534,8 +540,14 @@ class HttpRouting(
     override suspend fun traceAttributes(
         server: String,
         encodedPolyline: String,
+    ): String? = traceAttributes(server, encodedPolyline, TravelMode.Car)
+
+    override suspend fun traceAttributes(
+        server: String,
+        encodedPolyline: String,
+        mode: TravelMode,
     ): String? {
-        val body = valhallaTraceAttributesBody(encodedPolyline)
+        val body = valhallaTraceAttributesBody(encodedPolyline, mode)
         return try {
             waitTurn(server)
             client.postLimited(valhallaTraceAttributesUrl(server), ResponseLimits.ROUTE_BYTES, block = {

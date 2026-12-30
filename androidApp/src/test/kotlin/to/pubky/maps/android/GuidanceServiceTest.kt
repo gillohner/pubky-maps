@@ -10,6 +10,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -44,6 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowTextToSpeech
 import org.w3c.dom.Element
 import to.pubky.maps.config.AppSettings
@@ -149,6 +151,7 @@ class GuidanceServiceTest {
         GuidanceService.testRuntime = null
         GuidanceService.serviceDispatcher = null
         GuidanceService.startForegroundForTest = null
+        GuidanceService.requestLocationUpdatesForTest = null
         askedFile.delete()
         testScope.cancel()
     }
@@ -323,7 +326,11 @@ class GuidanceServiceTest {
         shadowOf(context).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
 
         val fixes = mutableListOf<GeoPoint>()
-        val monitor = GuidanceLocationMonitor(context) { pt, _, _ -> fixes += pt }
+        val monitor =
+            GuidanceLocationMonitor(context) { pt, _, _, _ ->
+                fixes += pt
+                true
+            }
         assertTrue(monitor.start())
         shadowLm.simulateLocation(
             Location(LocationManager.FUSED_PROVIDER).apply {
@@ -373,7 +380,11 @@ class GuidanceServiceTest {
         val fixes = mutableListOf<GeoPoint>()
         // Approximate-only location (no FINE): must register network/fused without touching GPS or throwing.
         shadowOf(context).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
-        val coarseMonitor = GuidanceLocationMonitor(context) { pt, _, _ -> fixes += pt }
+        val coarseMonitor =
+            GuidanceLocationMonitor(context) { pt, _, _, _ ->
+                fixes += pt
+                true
+            }
         assertTrue(coarseMonitor.start())
         shadowLm.simulateLocation(
             Location(coarseProvider).apply {
@@ -391,7 +402,11 @@ class GuidanceServiceTest {
         // Fine location: registers GPS provider directly via Android LocationManager (works on GrapheneOS).
         fixes.clear()
         shadowOf(context).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
-        val fineMonitor = GuidanceLocationMonitor(context) { pt, _, _ -> fixes += pt }
+        val fineMonitor =
+            GuidanceLocationMonitor(context) { pt, _, _, _ ->
+                fixes += pt
+                true
+            }
         assertTrue(fineMonitor.start())
         shadowLm.simulateLocation(
             Location(LocationManager.GPS_PROVIDER).apply {
@@ -659,7 +674,7 @@ class GuidanceServiceTest {
         shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
 
         shadowOf(context).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
-        val fineMonitor = GuidanceLocationMonitor(context) { _, _, _ -> }
+        val fineMonitor = GuidanceLocationMonitor(context) { _, _, _, _ -> true }
         assertTrue(fineMonitor.start())
         val fineListeners = shadowLm.locationUpdateListeners
         assertTrue(fineListeners.isNotEmpty())
@@ -673,7 +688,7 @@ class GuidanceServiceTest {
 
         shadowOf(context).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
         shadowOf(context).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
-        val coarseMonitor = GuidanceLocationMonitor(context) { _, _, _ -> }
+        val coarseMonitor = GuidanceLocationMonitor(context) { _, _, _, _ -> true }
         assertTrue(coarseMonitor.start())
         val coarseListeners = shadowLm.locationUpdateListeners
         assertTrue(coarseListeners.isNotEmpty())
@@ -1415,7 +1430,7 @@ class GuidanceServiceTest {
                     }
                     manager.requestLocationUpdates(provider, minTimeMs, minDistanceM, listener, Looper.getMainLooper())
                 },
-            ) { _, _, _ -> }
+            ) { _, _, _, _ -> true }
 
         assertTrue("Must fall back to next candidate when first throws", monitor.start())
         assertEquals(listOf(LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER), attempted)
@@ -1509,6 +1524,766 @@ class GuidanceServiceTest {
                 )
             } finally {
                 controller.destroy()
+            }
+        }
+
+    @Test
+    fun screenOffGuidanceServiceEstimatesThroughTunnelAndSpeaksFork() =
+        runTest {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val lm = context.getSystemService(LocationManager::class.java)
+            shadowOf(lm).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            val tunnelPoints = List(21) { i -> GeoPoint(47.0 + i * 0.0009, 8.5) }
+            val legMeters = 1000.0
+            val forkPoint = tunnelPoints[10]
+            val endPoint = tunnelPoints.last()
+            val tunnelRoute =
+                Route(
+                    seconds = 100.0,
+                    meters = 2000.0,
+                    points = tunnelPoints,
+                    steps =
+                        listOf(
+                            RouteStep(
+                                instruction = "Drive north.",
+                                turn = Turn.Depart,
+                                meters = legMeters,
+                                at = tunnelPoints.first(),
+                                shapeIndex = 0,
+                                seconds = 50.0,
+                            ),
+                            RouteStep(
+                                instruction = "Keep left at the fork onto A2.",
+                                turn = Turn.KeepLeft,
+                                meters = legMeters,
+                                at = forkPoint,
+                                shapeIndex = 10,
+                                seconds = 50.0,
+                            ),
+                            RouteStep(
+                                instruction = "Arrive at Destination.",
+                                turn = Turn.Arrive,
+                                meters = 0.0,
+                                at = endPoint,
+                                shapeIndex = 20,
+                                seconds = 0.0,
+                            ),
+                        ),
+                )
+            val traceJson =
+                """{"units":"kilometers","edges":[{"tunnel":true,"toll":false,"length":2.0,"speed":72.0,"begin_shape_index":0,"end_shape_index":20}]}"""
+            val routing =
+                object : Routing, to.pubky.maps.routing.TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(tunnelRoute, "https://v.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJson
+                }
+
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = dispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = dispatcher, timeSource = testScheduler.timeSource)
+            directions.start("osm:node/1", endPoint, tunnelPoints.first(), mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(tunnelPoints.first(), 5.0, placeName = "Gotthard")
+            advanceTimeBy(10_000)
+            directions.guide(tunnelPoints[2], 5.0)
+            runCurrent()
+
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(AppSettings(voiceGuidance = true)),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
+            GuidanceService.testRuntime = runtime
+
+            val controller =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            val service = controller.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+                ShadowTextToSpeech.addLanguageAvailability(Locale.US)
+                val tts = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+                tts.onInitListener.onInit(TextToSpeech.SUCCESS)
+                runCurrent()
+                val spokenBeforeLoss = tts.spokenTextList.size
+
+                // Advance virtual clock while screen is off and no GPS fixes arrive:
+                // GuidanceService's 1 s ticker drives progress through the tunnel and speaks the fork!
+                repeat(42) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+
+                val state = directions.directions.value!!
+                assertTrue("Expected tunnel estimation while screen off", state.tunnelEstimated)
+                assertTrue(
+                    "Expected progress past 900 m without GPS (was ${state.progress?.along})",
+                    (state.progress?.along ?: 0.0) > 900.0,
+                )
+                val newSpoken = tts.spokenTextList.drop(spokenBeforeLoss)
+                assertTrue(
+                    "Expected fork announcement spoken inside tunnel (got $newSpoken)",
+                    newSpoken.any { it.contains("Keep left at the fork onto A2.") },
+                )
+                val nm = context.getSystemService(NotificationManager::class.java)
+                assertTrue(nm.activeNotifications.any { it.id == GuidanceService.NOTIFICATION_ID })
+
+                service.onStartCommand(Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_END), 0, 1)
+                runCurrent()
+                assertTrue(shadowOf(service).isStoppedBySelf)
+            } finally {
+                controller.destroy()
+            }
+        }
+
+    @Suppress("DEPRECATION") // Robolectric ShadowLocationManager exposes registered listeners via a deprecated property.
+    @Test
+    fun locationSwitchedOffOrPermissionRevokedInTunnelStopsEstimationAndRestoresRealPosition() =
+        runTest {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val lm = context.getSystemService(LocationManager::class.java)
+            val shadowLm = shadowOf(lm)
+            shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            val tunnelPoints = List(21) { i -> GeoPoint(47.0 + i * 0.0009, 8.5) }
+            val endPoint = tunnelPoints.last()
+            val tunnelRoute =
+                Route(
+                    seconds = 100.0,
+                    meters = 2000.0,
+                    points = tunnelPoints,
+                    steps =
+                        listOf(
+                            RouteStep("Drive north.", Turn.Depart, 2000.0, tunnelPoints.first(), shapeIndex = 0, seconds = 100.0),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, endPoint, shapeIndex = 20, seconds = 0.0),
+                        ),
+                )
+            val traceJson =
+                """{"units":"kilometers","edges":[{"tunnel":true,"toll":false,"length":2.0,"speed":72.0,"begin_shape_index":0,"end_shape_index":20}]}"""
+            val routing =
+                object : Routing, to.pubky.maps.routing.TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(tunnelRoute, "https://v.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJson
+                }
+
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = dispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = dispatcher, timeSource = testScheduler.timeSource)
+            directions.start("osm:node/1", endPoint, tunnelPoints.first(), mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(tunnelPoints.first(), 5.0, placeName = "Gotthard")
+            advanceTimeBy(10_000)
+            val lastRealPos = tunnelPoints[2]
+            directions.guide(lastRealPos, 5.0)
+            runCurrent()
+
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(AppSettings(voiceGuidance = true)),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
+            GuidanceService.testRuntime = runtime
+
+            val controller =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            controller.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+                repeat(10) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                val estimated = directions.directions.value!!
+                assertTrue("Expected tunnel estimation before location loss", estimated.tunnelEstimated)
+                assertTrue(estimated.positionEstimated)
+                assertTrue((estimated.progress?.along ?: 0.0) > 300.0)
+
+                // User turns off Location while driving in tunnel.
+                shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, false)
+                shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, false)
+                shadowLm.setProviderEnabled(LocationManager.FUSED_PROVIDER, false)
+                for (listener in shadowLm.locationUpdateListeners) {
+                    listener.onProviderDisabled(LocationManager.GPS_PROVIDER)
+                }
+                runCurrent()
+
+                val stopped = directions.directions.value!!
+                assertFalse("Estimation must stop when location is turned off", stopped.positionEstimated)
+                assertFalse(stopped.tunnelEstimated)
+                assertEquals(lastRealPos, stopped.position)
+
+                // Further ticker cycles with location off must not resume advancing.
+                repeat(5) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                assertFalse(directions.directions.value!!.positionEstimated)
+                assertEquals(lastRealPos, directions.directions.value!!.position)
+
+                // Re-enable provider, receive a real fix, re-enter estimation, then revoke location permission.
+                shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+                for (listener in shadowLm.locationUpdateListeners) {
+                    listener.onProviderEnabled(LocationManager.GPS_PROVIDER)
+                }
+                advanceTimeBy(5_000)
+                val secondRealPos = tunnelPoints[4]
+                directions.guide(secondRealPos, 5.0)
+                runCurrent()
+                repeat(5) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                assertTrue(directions.directions.value!!.tunnelEstimated)
+
+                shadowOf(context).denyPermissions(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                )
+                repeat(3) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                val afterRevoke = directions.directions.value!!
+                assertFalse("Estimation must stop when location permission is revoked", afterRevoke.positionEstimated)
+                assertFalse(afterRevoke.tunnelEstimated)
+                assertEquals(secondRealPos, afterRevoke.position)
+            } finally {
+                controller.destroy()
+            }
+        }
+
+    @Test
+    fun clockSetBackAndNetworkAheadByThirtySecondsKeepAcceptingGpsFixesByElapsedRealtime() =
+        runTest {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val lm = context.getSystemService(LocationManager::class.java)
+            val shadowLm = shadowOf(lm)
+            shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+
+            val points = List(21) { i -> GeoPoint(47.0 + i * 0.0009, 8.5) }
+            val route =
+                Route(
+                    seconds = 100.0,
+                    meters = 2000.0,
+                    points = points,
+                    steps =
+                        listOf(
+                            RouteStep("Drive north.", Turn.Depart, 2000.0, points.first(), shapeIndex = 0, seconds = 100.0),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, points.last(), shapeIndex = 20, seconds = 0.0),
+                        ),
+                )
+            val routing = Routing { _, _ -> RouteAnswer.Found(route, "https://v.test") }
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = dispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = dispatcher, timeSource = testScheduler.timeSource)
+            directions.start("osm:node/1", points.last(), points.first(), mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(points.first(), 5.0, placeName = "Gotthard")
+
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
+            GuidanceService.testRuntime = runtime
+            val controller =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            controller.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+                // 1. Network position with clock 30 s ahead of GPS.
+                shadowLm.simulateLocation(
+                    Location(LocationManager.NETWORK_PROVIDER).apply {
+                        latitude = points[2].lat
+                        longitude = points[2].lon
+                        accuracy = 20f
+                        time = 10_030_000L
+                        elapsedRealtimeNanos = 10_000_000_000L
+                    },
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+                runCurrent()
+                assertEquals(points[2], directions.directions.value?.realPosition)
+
+                // 2. GPS position arrives 2 s later with real UTC clock (28 s behind network time).
+                shadowLm.simulateLocation(
+                    Location(LocationManager.GPS_PROVIDER).apply {
+                        latitude = points[4].lat
+                        longitude = points[4].lon
+                        accuracy = 5f
+                        time = 10_002_000L
+                        elapsedRealtimeNanos = 12_000_000_000L
+                    },
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+                runCurrent()
+                assertEquals(
+                    "GPS fix must not be blocked by 30 s ahead network clock",
+                    points[4],
+                    directions.directions.value?.realPosition,
+                )
+
+                // 3. Phone clock set back 1 hour while driving; GPS elapsedRealtimeNanos keeps advancing.
+                shadowLm.simulateLocation(
+                    Location(LocationManager.GPS_PROVIDER).apply {
+                        latitude = points[6].lat
+                        longitude = points[6].lon
+                        accuracy = 5f
+                        time = 6_404_000L
+                        elapsedRealtimeNanos = 14_000_000_000L
+                    },
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+                runCurrent()
+                assertEquals(
+                    "GPS fix must still be accepted after 1 hour wall-clock rollback",
+                    points[6],
+                    directions.directions.value?.realPosition,
+                )
+            } finally {
+                controller.destroy()
+            }
+        }
+
+    @Test
+    fun cachedPreTunnelFixIsIgnoredByElapsedRealtimeAndDroppedGpsDoesNotSuppressFallback() =
+        runTest {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val lm = context.getSystemService(LocationManager::class.java)
+            val shadowLm = shadowOf(lm)
+            shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+
+            val points = List(21) { i -> GeoPoint(47.0 + i * 0.0009, 8.5) }
+            val route =
+                Route(
+                    seconds = 100.0,
+                    meters = 2000.0,
+                    points = points,
+                    steps =
+                        listOf(
+                            RouteStep("Drive north.", Turn.Depart, 2000.0, points.first(), shapeIndex = 0, seconds = 100.0),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, points.last(), shapeIndex = 20, seconds = 0.0),
+                        ),
+                )
+            val traceJson =
+                """{"units":"kilometers","edges":[{"tunnel":true,"toll":false,"length":2.0,"speed":72.0,"begin_shape_index":0,"end_shape_index":20}]}"""
+            val routing =
+                object : Routing, to.pubky.maps.routing.TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(route, "https://v.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJson
+                }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = dispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = dispatcher, timeSource = testScheduler.timeSource)
+            directions.start("osm:node/1", points.last(), points.first(), mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(points.first(), 5.0, placeName = "Gotthard")
+
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
+            GuidanceService.testRuntime = runtime
+            val controller =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            controller.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+                ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(70))
+                // Initial real GPS fix inside tunnel at elapsed 70 s.
+                advanceTimeBy(10_000)
+                shadowLm.simulateLocation(
+                    Location(LocationManager.GPS_PROVIDER).apply {
+                        latitude = points[2].lat
+                        longitude = points[2].lon
+                        accuracy = 5f
+                        time = 20_000_000L
+                        elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos()
+                    },
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+                runCurrent()
+                assertEquals(points[2], directions.directions.value?.realPosition)
+
+                // Enter tunnel dead-reckoning for 5 s.
+                repeat(5) {
+                    ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1))
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                assertTrue(directions.directions.value!!.tunnelEstimated)
+                val estAlong =
+                    directions.directions.value!!
+                        .progress!!
+                        .along
+
+                // Cached 65 s old GPS fix from before tunnel (elapsed 10 s vs now 75 s), even with a newer wall clock.
+                shadowLm.simulateLocation(
+                    Location(LocationManager.GPS_PROVIDER).apply {
+                        latitude = points[0].lat
+                        longitude = points[0].lon
+                        accuracy = 5f
+                        time = 30_000_000L
+                        elapsedRealtimeNanos = 10_000_000_000L
+                    },
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+                runCurrent()
+                assertTrue("Cached pre-tunnel fix must not interrupt tunnel estimation", directions.directions.value!!.tunnelEstimated)
+                assertEquals(points[2], directions.directions.value?.realPosition)
+                assertEquals(
+                    estAlong,
+                    directions.directions.value!!
+                        .progress!!
+                        .along,
+                    0.01,
+                )
+
+                // Future elapsedRealtimeNanos (> now) clamps to age 0, and subsequent normal fixes are accepted too.
+                controller.destroy()
+                val monitorResults = mutableListOf<Pair<kotlin.time.Duration, Boolean>>()
+                var fakeNowNanos = 75_000_000_000L
+                var networkListener: LocationListener? = null
+                val ageMonitor =
+                    GuidanceLocationMonitor(
+                        context = context,
+                        requestUpdates = { manager, provider, minTimeMs, minDistanceM, listener ->
+                            if (provider == LocationManager.NETWORK_PROVIDER) networkListener = listener
+                            @Suppress("MissingPermission")
+                            manager.requestLocationUpdates(provider, minTimeMs, minDistanceM, listener, Looper.getMainLooper())
+                        },
+                        nowElapsedNanos = { fakeNowNanos },
+                    ) { pt, acc, measuredAt, age ->
+                        val accepted = directions.guide(pt, acc, measuredAt, age)
+                        monitorResults += age to accepted
+                        accepted
+                    }
+                assertTrue(ageMonitor.start())
+                try {
+                    shadowLm.simulateLocation(
+                        Location(LocationManager.GPS_PROVIDER).apply {
+                            latitude = points[3].lat
+                            longitude = points[3].lon
+                            accuracy = 5f
+                            time = 32_000_000L
+                            elapsedRealtimeNanos = 135_000_000_000L
+                        },
+                    )
+                    shadowOf(Looper.getMainLooper()).idle()
+                    runCurrent()
+                    assertEquals(points[3], directions.directions.value?.realPosition)
+                    ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(11))
+                    fakeNowNanos = 86_000_000_000L
+                    shadowLm.simulateLocation(
+                        Location(LocationManager.NETWORK_PROVIDER).apply {
+                            latitude = points[4].lat
+                            longitude = points[4].lon
+                            accuracy = 20f
+                            time = 43_000_000L
+                            elapsedRealtimeNanos = 86_000_000_000L
+                        },
+                    )
+                    shadowOf(Looper.getMainLooper()).idle()
+                    runCurrent()
+                    assertEquals(points[4], directions.directions.value?.realPosition)
+                    // Absent boot time (elapsedRealtimeNanos = 0) gets age 0; exact duplicate (point, time) is ignored.
+                    val acceptedBeforeDup = directions.directions.value?.realPosition
+                    networkListener!!.onLocationChanged(
+                        Location(LocationManager.NETWORK_PROVIDER).apply {
+                            latitude = points[4].lat
+                            longitude = points[4].lon
+                            accuracy = 20f
+                            time = 43_000_000L
+                            elapsedRealtimeNanos = 0L
+                        },
+                    )
+                    runCurrent()
+                    assertEquals(acceptedBeforeDup, directions.directions.value?.realPosition)
+                    assertEquals(
+                        listOf(
+                            kotlin.time.Duration.ZERO to true,
+                            kotlin.time.Duration.ZERO to true,
+                            kotlin.time.Duration.ZERO to false,
+                        ),
+                        monitorResults,
+                    )
+                } finally {
+                    ageMonitor.stop()
+                }
+
+                // Dropped GPS fixes (invalid coordinates or rejected by onFix) must not mark GPS alive and suppress fallback.
+                val forwarded = mutableListOf<GeoPoint>()
+                var rejectNextGps = false
+                val monitor =
+                    GuidanceLocationMonitor(context) { pt, _, _, _ ->
+                        if (rejectNextGps) {
+                            rejectNextGps = false
+                            false
+                        } else {
+                            forwarded += pt
+                            true
+                        }
+                    }
+                assertTrue(monitor.start())
+                shadowLm.simulateLocation(
+                    Location(LocationManager.GPS_PROVIDER).apply {
+                        latitude = Double.NaN
+                        longitude = 8.5
+                        accuracy = 5f
+                        time = 40_000_000L
+                        elapsedRealtimeNanos = 25_000_000_000L
+                    },
+                )
+                rejectNextGps = true
+                shadowLm.simulateLocation(
+                    Location(LocationManager.GPS_PROVIDER).apply {
+                        latitude = points[2].lat
+                        longitude = points[2].lon
+                        accuracy = 500f
+                        time = 42_000_000L
+                        elapsedRealtimeNanos = 27_000_000_000L
+                    },
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+                assertFalse("GPS fix must reach onFix so rejection is exercised", rejectNextGps)
+                shadowLm.simulateLocation(
+                    Location(LocationManager.NETWORK_PROVIDER).apply {
+                        latitude = points[3].lat
+                        longitude = points[3].lon
+                        accuracy = 20f
+                        time = 44_000_000L
+                        elapsedRealtimeNanos = 29_000_000_000L
+                    },
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(
+                    "Invalid/dropped GPS fix must not suppress fallback NETWORK_PROVIDER",
+                    listOf(points[3]),
+                    forwarded,
+                )
+                monitor.stop()
+            } finally {
+                controller.destroy()
+            }
+        }
+
+    @Suppress("DEPRECATION") // Robolectric ShadowLocationManager exposes registered listeners via a deprecated property.
+    @Test
+    fun locationOffAndOnResumesServiceGuidanceAndServiceWithoutMonitorStopsEstimationWhenLocationOff() =
+        runTest {
+            shadowOf(context).grantPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+            val lm = context.getSystemService(LocationManager::class.java)
+            val shadowLm = shadowOf(lm)
+            shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+            val points = List(21) { i -> GeoPoint(47.0 + i * 0.0009, 8.5) }
+            val route =
+                Route(
+                    seconds = 100.0,
+                    meters = 2000.0,
+                    points = points,
+                    steps =
+                        listOf(
+                            RouteStep("Drive north.", Turn.Depart, 2000.0, points.first(), shapeIndex = 0, seconds = 100.0),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, points.last(), shapeIndex = 20, seconds = 0.0),
+                        ),
+                )
+            val traceJson =
+                """{"units":"kilometers","edges":[{"tunnel":true,"toll":false,"length":2.0,"speed":72.0,"begin_shape_index":0,"end_shape_index":20}]}"""
+            val routing =
+                object : Routing, to.pubky.maps.routing.TollTraceRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(route, "https://v.test")
+
+                    override suspend fun traceAttributes(
+                        server: String,
+                        encodedPolyline: String,
+                    ): String = traceJson
+                }
+
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            GuidanceService.serviceDispatcher = dispatcher
+            val directions = DirectionsController(routing, backgroundScope, work = dispatcher, timeSource = testScheduler.timeSource)
+            directions.start("osm:node/1", points.last(), points.first(), mode = TravelMode.Car)
+            runCurrent()
+            directions.startGuidance(points.first(), 5.0, placeName = "Gotthard")
+            advanceTimeBy(10_000)
+            directions.guide(points[2], 5.0)
+            runCurrent()
+
+            val runtime =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions,
+                    FakeSettingsRepository(),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
+            GuidanceService.testRuntime = runtime
+            val controller =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            controller.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+                repeat(5) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                assertTrue(directions.directions.value!!.tunnelEstimated)
+
+                // Turn location off, then back on, and send a real fix -> tunnel estimation resumes.
+                shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, false)
+                shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, false)
+                shadowLm.setProviderEnabled(LocationManager.FUSED_PROVIDER, false)
+                for (listener in shadowLm.locationUpdateListeners) {
+                    listener.onProviderDisabled(LocationManager.GPS_PROVIDER)
+                }
+                runCurrent()
+                assertFalse(directions.directions.value!!.positionEstimated)
+
+                shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+                for (listener in shadowLm.locationUpdateListeners) {
+                    listener.onProviderEnabled(LocationManager.GPS_PROVIDER)
+                }
+                advanceTimeBy(5_000)
+                shadowLm.simulateLocation(
+                    Location(LocationManager.GPS_PROVIDER).apply {
+                        latitude = points[4].lat
+                        longitude = points[4].lon
+                        accuracy = 5f
+                        time = 25_000_000L
+                        elapsedRealtimeNanos = 25_000_000_000L
+                    },
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+                runCurrent()
+                repeat(5) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                assertTrue("Tunnel estimation must resume after location returns", directions.directions.value!!.tunnelEstimated)
+                assertEquals(points[4], directions.directions.value!!.realPosition)
+            } finally {
+                controller.destroy()
+            }
+
+            // Now test service WITHOUT a monitor (requestLocationUpdates refuses -> locationMonitor == null) while permission is still held:
+            // tickerJob must NOT treat permission alone as location-on and call tickGuidance().
+            shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, false)
+            shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, false)
+            shadowLm.setProviderEnabled(LocationManager.FUSED_PROVIDER, false)
+            shadowLm.setLocationEnabled(false)
+            GuidanceService.requestLocationUpdatesForTest = { _, _, _, _, _ ->
+                throw SecurityException("simulated monitor refusal")
+            }
+            val directions2 = DirectionsController(routing, backgroundScope, work = dispatcher, timeSource = testScheduler.timeSource)
+            directions2.start("osm:node/1", points.last(), points.first(), mode = TravelMode.Car)
+            runCurrent()
+            directions2.startGuidance(points.first(), 5.0, placeName = "Gotthard")
+            advanceTimeBy(10_000)
+            directions2.guide(points[2], 5.0)
+            runCurrent()
+            val runtime2 =
+                AndroidGuidanceRuntime(
+                    context,
+                    directions2,
+                    FakeSettingsRepository(),
+                    backgroundScope,
+                    backgroundScope,
+                    isAppForeground = background,
+                )
+            GuidanceService.testRuntime = runtime2
+            val controller2 =
+                Robolectric.buildService(
+                    GuidanceService::class.java,
+                    Intent(context, GuidanceService::class.java).setAction(GuidanceService.ACTION_START),
+                )
+            controller2.create().startCommand(0, 0).get()
+            try {
+                runCurrent()
+                assertFalse("Monitor must not be active when all providers fail/disabled", runtime2.locationActive.value)
+                repeat(5) {
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                }
+                assertFalse(
+                    "Service without monitor must not tick estimation when location is off even with permission granted",
+                    directions2.directions.value!!.tunnelEstimated,
+                )
+                assertFalse(directions2.directions.value!!.positionEstimated)
+            } finally {
+                controller2.destroy()
             }
         }
 }

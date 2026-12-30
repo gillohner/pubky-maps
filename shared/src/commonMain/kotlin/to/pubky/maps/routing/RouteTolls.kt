@@ -1,7 +1,5 @@
 package to.pubky.maps.routing
 
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.withContext
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
@@ -12,9 +10,6 @@ internal const val CLASS_3_HEIGHT_METERS = 3.0
 internal const val MIN_TOLLED_COUNTRY_KM = 0.5
 internal const val MIN_ALL_ROADS_COUNTRY_KM = 0.5
 internal const val MIN_STEP_NON_VIGNETTE_KM = 0.5
-private const val MAX_MERGE_GAP_POINTS = 100
-private const val MAX_MERGE_GAP_METERS = 5_000.0
-private const val TOLLED_SLICE_PADDING_POINTS = 2
 private const val UNKNOWN_COUNTRY_KEY = "?"
 
 /** Countries whose motorway tolls for vehicles up to 3.5 t mean `"Motorway vignette needed"` (no `"Toll"` on steps). */
@@ -189,10 +184,13 @@ private fun appendVehicleTollNotices(
     }
 }
 
+private const val TOLLED_SLICE_PADDING_POINTS = 2
+private const val MAX_MERGE_GAP_POINTS = 8
+private const val MAX_MERGE_GAP_METERS = 3_000.0
+
 /**
- * Builds the `/trace_attributes` polyline slices for [route]: full legs when [vehicle] is over 3.5 t
- * or when `hasToll` has no per-step flags, otherwise only the tolled steps' stretches, each split
- * within [MAX_TRACE_POINTS] and [MAX_TRACE_METERS].
+ * Builds `/trace_attributes` polyline slices covering only the tolled step stretches for light
+ * vehicles (falling back to full legs when [vehicle] is over 3.5 t or `hasToll` has no per-step flags).
  */
 internal fun buildTraceTollSlices(
     route: Route,
@@ -209,8 +207,7 @@ internal fun buildTraceTollSlices(
         if (heavy || !hasTolledSteps) {
             legSpans
         } else {
-            val tolled = collectTolledStepRanges(route, legSpans)
-            tolled.ifEmpty { legSpans }
+            collectTolledStepRanges(route, legSpans).ifEmpty { legSpans }
         }
     val slices = ArrayList<TraceTollSlice>(rawRanges.size)
     for (range in rawRanges) {
@@ -219,20 +216,6 @@ internal fun buildTraceTollSlices(
         }
     }
     return slices
-}
-
-private fun legPointRanges(route: Route): List<IntRange> {
-    val lastIdx = route.points.lastIndex
-    if (lastIdx < 1) return emptyList()
-    if (route.legs.isEmpty()) return listOf(0..lastIdx)
-    val ranges = ArrayList<IntRange>(route.legs.size)
-    var start = 0
-    for (leg in route.legs) {
-        val end = leg.endPointIndex.coerceIn(start, lastIdx)
-        if (end > start) ranges += start..end
-        start = end
-    }
-    return ranges.ifEmpty { listOf(0..lastIdx) }
 }
 
 private fun collectTolledStepRanges(
@@ -244,9 +227,7 @@ private fun collectTolledStepRanges(
     val spansByLeg =
         if (legs.isNotEmpty() && legs.size == legSpans.size) {
             legs.indices.map { legIdx ->
-                val legRange = legSpans[legIdx]
-                val stepRange = legs[legIdx].stepRange
-                collectStepsInRange(route.steps, stepRange, legRange)
+                collectStepsInRange(route.steps, legs[legIdx].stepRange, legSpans[legIdx])
             }
         } else {
             listOf(collectStepsInRange(route.steps, route.steps.indices, 0..points.lastIndex))
@@ -279,8 +260,6 @@ private fun collectStepsInRange(
     for (i in stepIndices) {
         val step = steps.getOrNull(i) ?: continue
         if (!step.toll) continue
-        // Include a couple of leading/trailing points so edge_walk has incoming direction context
-        // at motorway ramp/fork maneuvers rather than starting on an ambiguous split vertex.
         val rawStart = step.shapeIndex.coerceIn(pointBounds.first, pointBounds.last)
         val rawNext = if (i + 1 in stepIndices) steps[i + 1].shapeIndex else pointBounds.last
         val rawEnd = rawNext.coerceIn(rawStart, pointBounds.last)
@@ -305,6 +284,20 @@ private fun shouldMergeTollSpans(
         if (gapMeters > MAX_MERGE_GAP_METERS) return false
     }
     return true
+}
+
+internal fun legPointRanges(route: Route): List<IntRange> {
+    val lastIdx = route.points.lastIndex
+    if (lastIdx < 1) return emptyList()
+    if (route.legs.isEmpty()) return listOf(0..lastIdx)
+    val ranges = ArrayList<IntRange>(route.legs.size)
+    var start = 0
+    for (leg in route.legs) {
+        val end = leg.endPointIndex.coerceIn(start, lastIdx)
+        if (end > start) ranges += start..end
+        start = end
+    }
+    return ranges.ifEmpty { listOf(0..lastIdx) }
 }
 
 /** Splits [start]..[end] into overlapping sub-ranges within [maxPoints] and [maxMeters]. */
@@ -432,34 +425,4 @@ internal fun analyzeTraceTolls(
         tolledCountries = qualifiedTolled,
         nonVignetteTollSteps = nonVignetteSteps,
     )
-}
-
-/**
- * Slices [route], queries `/trace_attributes` sequentially on the same [server] via [traceClient],
- * and parses/aggregates edge toll attributes off the caller's thread on [work].
- */
-internal suspend fun computeTraceTolls(
-    route: Route,
-    server: String,
-    vehicle: VehicleProfile?,
-    traceClient: TollTraceRouting,
-    work: CoroutineDispatcher,
-): RouteTollGeo? {
-    val slices = withContext(work) { buildTraceTollSlices(route, vehicle) }
-    if (slices.isEmpty()) return null
-    val allEdges = ArrayList<ValhallaTraceEdge>()
-    for (slice in slices) {
-        val json = traceClient.traceAttributes(server, slice.encodedPolyline) ?: return null
-        val mapped =
-            withContext(work) {
-                runCatching { parseValhallaTraceAttributes(json) }.getOrNull()?.edges?.map { edge ->
-                    edge.copy(
-                        beginShapeIndex = slice.range.first + edge.beginShapeIndex,
-                        endShapeIndex = slice.range.first + edge.endShapeIndex,
-                    )
-                }
-            } ?: return null
-        allEdges += mapped
-    }
-    return withContext(work) { analyzeTraceTolls(route, allEdges) }
 }

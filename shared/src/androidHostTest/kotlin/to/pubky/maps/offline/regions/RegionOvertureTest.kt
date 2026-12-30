@@ -771,4 +771,62 @@ class RegionOvertureTest {
         phone.value = RegionsState(loaded = true, installed = listOf(pack("fiji-west", westDb)))
         assertEquals("+679 222", overture.detailsOfOverture("ov-fiji-west", GeoPoint(-16.8, 179.998))?.facts?.get("phone"))
     }
+
+    @Test
+    fun emptyOrBeyondThePoleBoxesHoldNoPlaces() {
+        val dbFile =
+            buildOvertureDb(
+                "empty-boxes.overture.db",
+                listOf(
+                    OvertureFixture(ovId = "ov-row", name = "Kava Row", category = "cafe", lat = -16.8, lon = 179.0),
+                    OvertureFixture(ovId = "ov-north", name = "Kava North", category = "cafe", lat = 90.0, lon = 10.0),
+                    OvertureFixture(ovId = "ov-south", name = "Kava South", category = "cafe", lat = -90.0, lon = 10.0),
+                ),
+            )
+        val file = RegionOvertureFile.open(JdbcSqliteReader(dbFile.toOkioPath()))
+        try {
+            // Inverted (north below south, as two boxes that do not meet give), wholly beyond a pole, and NaN latitudes:
+            // none of them is a row at the clamped latitude.
+            val empty =
+                listOf(
+                    GeoBox(west = 178.0, south = -16.8, east = 180.0, north = -17.0),
+                    GeoBox(west = 178.5, south = -16.8, east = -179.5, north = -17.0),
+                    GeoBox(west = 9.0, south = 95.0, east = 11.0, north = 100.0),
+                    GeoBox(west = 9.0, south = -100.0, east = 11.0, north = -95.0),
+                    GeoBox(west = 9.0, south = Double.NaN, east = 11.0, north = 95.0),
+                )
+            for (box in empty) {
+                val at = GeoPoint(-16.8, 179.0)
+                assertEquals(0L, file.countIn(box), "countIn $box")
+                assertEquals(emptyList(), file.fromIn("kava", box, at, limit = 5).map { it.overtureId }, "fromIn $box")
+                assertEquals(emptyList(), file.exactIn("cafe", box, at, limit = 5).map { it.overtureId }, "exactIn $box")
+                assertEquals(emptyList(), file.fromWithin("kava", box, at, limit = 5).map { it.overtureId }, "fromWithin $box")
+            }
+
+            // A box reaching over a pole still holds what lies on its globe side.
+            val overNorth = GeoBox(west = 9.0, south = 89.0, east = 11.0, north = 95.0)
+            assertEquals(1L, file.countIn(overNorth))
+            assertEquals(listOf("ov-north"), file.fromIn("kava", overNorth, GeoPoint(90.0, 10.0), limit = 5).map { it.overtureId })
+            assertEquals(listOf("ov-north"), file.fromWithin("kava", overNorth, GeoPoint(90.0, 10.0), limit = 5).map { it.overtureId })
+            assertEquals(listOf("ov-north"), file.exactIn("cafe", overNorth, GeoPoint(90.0, 10.0), limit = 5).map { it.overtureId })
+            val overSouth = GeoBox(west = 9.0, south = -95.0, east = 11.0, north = -89.0)
+            assertEquals(1L, file.countIn(overSouth))
+            assertEquals(listOf("ov-south"), file.fromIn("kava", overSouth, GeoPoint(-90.0, 10.0), limit = 5).map { it.overtureId })
+            // A box of one latitude, the poles' rows included, is a row and not empty.
+            val rows =
+                mapOf(
+                    GeoBox(west = 178.0, south = -16.8, east = 180.0, north = -16.8) to "ov-row",
+                    GeoBox(west = 9.0, south = 90.0, east = 11.0, north = 90.0) to "ov-north",
+                    GeoBox(west = 9.0, south = -90.0, east = 11.0, north = -90.0) to "ov-south",
+                )
+            for ((row, id) in rows) {
+                val at = GeoPoint(row.south, 10.0)
+                assertEquals(1L, file.countIn(row), "countIn $row")
+                assertEquals(listOf(id), file.fromIn("kava", row, at, limit = 5).map { it.overtureId }, "fromIn $row")
+                assertEquals(listOf(id), file.fromWithin("kava", row, at, limit = 5).map { it.overtureId }, "fromWithin $row")
+            }
+        } finally {
+            file.close()
+        }
+    }
 }

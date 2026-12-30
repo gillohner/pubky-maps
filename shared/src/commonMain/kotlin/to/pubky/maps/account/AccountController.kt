@@ -109,6 +109,19 @@ private const val SESSION_ENDED = "Your sign-in has ended. Please sign in again.
 private const val NOT_REVOKED =
     "Signed out on this phone. The sign-in could not be revoked now; Pubky Ring still lists it, and you can revoke it there."
 
+/** After a sign-in Ring approved that ended without being kept: it is dropped on the phone only. */
+private const val RING_MAY_LIST = "Pubky Ring may still list this sign-in; you can revoke it there."
+
+/** A sign-out's mark the storage keeps: no new sign-in starts under it. */
+private const val STORAGE_REFUSES =
+    "This phone's storage refuses to delete the last sign-in, so a new one cannot start. Restarting the app may help."
+
+/** What a [AccountController] clean-up could not delete: [secrets] when the session or the sign-in is left. */
+private class Left(
+    val failure: Exception,
+    val secrets: Boolean,
+)
+
 /**
  * The account: Pubky Ring sign-in, the stored session, the user's cached data and sign-out.
  *
@@ -158,7 +171,6 @@ class AccountController(
     /** Raised by each [updateCached] (the user's writes). */
     private var edits = 0
     private var retryJob: Job? = null
-    private var revokeJob: Job? = null
     private var retries = 0
 
     /**
@@ -231,7 +243,10 @@ class AccountController(
         }
 
     /** An action failed outside the core (storage on this phone): end what it was doing, keep the rest. */
-    private fun failed(e: Exception) {
+    private suspend fun failed(
+        e: Exception,
+        approved: Boolean = false,
+    ) {
         val what = e::class.simpleName ?: "error"
         when (state.value) {
             AccountState.Loading -> {
@@ -242,12 +257,16 @@ class AccountController(
             }
 
             is AccountState.SigningIn, is AccountState.SignedOut -> {
-                waitJob?.cancel()
-                waitJob = null
                 link = null
                 core?.cancelSignIn()
-                mutableState.value =
-                    AccountState.SignedOut(notice = "The sign-in could not be stored on this phone ($what). Please try again.")
+                waitJob?.cancelAndJoin()
+                waitJob = null
+                // On the phone only: nothing of this sign-in stays, so a restart finds it signed out.
+                core?.forgetSession()
+                markSignedOut()
+                cleanUp()
+                val notice = "The sign-in could not be stored on this phone ($what). Please try again."
+                mutableState.value = AccountState.SignedOut(notice = if (approved) "$notice $RING_MAY_LIST" else notice)
             }
 
             is AccountState.SignedIn -> {
@@ -345,7 +364,8 @@ class AccountController(
     fun onBackground() =
         enqueue {
             foreground = false
-            waitJob?.cancel()
+            // Joined: a wait cancelled as the core hands an approval out installs it there first.
+            waitJob?.cancelAndJoin()
             waitJob = null
             retryJob?.cancel()
             retryJob = null
@@ -405,6 +425,8 @@ class AccountController(
             stopSessionJobs()
             val signingOut = ++session
             mutableState.value = signedIn.copy(signingOut = true, refreshing = false)
+            // Before the revoke, which can take long: an app that ends meanwhile starts signed out.
+            markSignedOut()
             val installed = sessionInstalled
             scope.launch(guard) {
                 val revoked =
@@ -500,6 +522,8 @@ class AccountController(
             stopSessionJobs()
             val signingOut = ++session
             mutableState.value = signedIn.copy(signingOut = true, refreshing = false)
+            // Before the revoke, which can take long: an app that ends meanwhile starts signed out.
+            markSignedOut()
             val installed = sessionInstalled
             scope.launch(guard) {
                 val revoked =
@@ -548,6 +572,13 @@ class AccountController(
     }
 
     private suspend fun startNow() {
+        if (secrets.has(SecretStore.SIGNED_OUT)) {
+            // A sign-out that did not finish: finish it, and read no other secret (never restore that session).
+            val left = cleanUp()
+            mutableState.value =
+                AccountState.SignedOut(notice = listOfNotNull(RING_MAY_LIST, left?.let { incomplete(it, marked = true) }).joinToString(" "))
+            return
+        }
         val secret = secrets.read(SecretStore.SESSION)
         val pending = secrets.read(SecretStore.PENDING_SIGN_IN)
         if (secret == null && pending == null) {
@@ -561,7 +592,7 @@ class AccountController(
         val created = builtCore() ?: return
         if (secret != null) {
             // A sign-in can only start while signed out; a leftover one is stale.
-            if (pending != null) secrets.delete(SecretStore.PENDING_SIGN_IN)
+            if (pending != null) attempt { secrets.delete(SecretStore.PENDING_SIGN_IN) }
             val (cached, avatar) =
                 io {
                     val c = cache.read()
@@ -585,7 +616,7 @@ class AccountController(
             try {
                 showLink(created.resumeSignIn(pending))
             } catch (_: CoreFailure) {
-                secrets.delete(SecretStore.PENDING_SIGN_IN)
+                attempt { secrets.delete(SecretStore.PENDING_SIGN_IN) }
                 mutableState.value = AccountState.SignedOut(notice = "The sign-in could not continue. Please start again.")
             }
         }
@@ -604,10 +635,14 @@ class AccountController(
 
             else -> {}
         }
+        // A sign-out's mark (or a session a failed clean-up left) never meets a new sign-in on the phone.
+        if (!secretsGone()) {
+            mutableState.value = AccountState.SignedOut(notice = STORAGE_REFUSES)
+            return null
+        }
         val core = builtCore() ?: return null
-        // A session left from a sign-in whose result came too late is being revoked: wait for that,
-        // so the new sign-in cannot pick it up.
-        revokeJob?.join()
+        // No session is valid while signed out: a late approval the core installed is not taken over.
+        core.forgetSession()
         val started =
             try {
                 core.startSignIn(typedPosts(), signer)
@@ -646,19 +681,12 @@ class AccountController(
                         enqueue { if (waitEnded(wait, flow)) signInFailed(e) }
                         return@launch
                     }
+                // A result for a sign-in no longer running is dropped: its cancel joined this wait, then forgot it.
                 enqueue {
-                    when {
-                        waitEnded(wait, flow) -> {
-                            when (step) {
-                                is SignInStep.SignedIn -> signedIn(step)
-                                is SignInStep.RelayChanged -> relayChanged(step.link)
-                            }
-                        }
-
-                        // The result of a sign-in that is no longer running (cancelled just as Ring
-                        // approved it): its session is in the core; revoke it.
-                        step is SignInStep.SignedIn && link !== flow -> {
-                            revokeStale(core)
+                    if (waitEnded(wait, flow)) {
+                        when (step) {
+                            is SignInStep.SignedIn -> signedIn(step)
+                            is SignInStep.RelayChanged -> relayChanged(step.link)
                         }
                     }
                 }
@@ -677,18 +705,6 @@ class AccountController(
         if (waitJob !== wait) waitJob?.cancel()
         waitJob = null
         return true
-    }
-
-    private fun revokeStale(core: PubkyCore) {
-        if (state.value is AccountState.SignedIn) return
-        revokeJob =
-            scope.launch(guard) {
-                try {
-                    call { core.signOut() }
-                } catch (_: CoreFailure) {
-                    core.forgetSession()
-                }
-            }
     }
 
     private suspend fun relayChanged(next: SignInLink) {
@@ -719,12 +735,25 @@ class AccountController(
 
     private suspend fun endSignIn(notice: String?) {
         if (link == null) return
+        val returned = (state.value as? AccountState.SigningIn)?.returned == true
         core?.cancelSignIn()
-        waitJob?.cancel()
+        // Joined: a wait cancelled as the core hands an approval out installs it there first.
+        waitJob?.cancelAndJoin()
         waitJob = null
         link = null
-        secrets.delete(SecretStore.PENDING_SIGN_IN)
-        mutableState.value = AccountState.SignedOut(notice = notice)
+        val approved =
+            returned ||
+                try {
+                    core?.installedSession() != null
+                } catch (_: CoreFailure) {
+                    false
+                }
+        // On the phone only, no network: the next sign-in must not take this one's session over.
+        core?.forgetSession()
+        // A sign-in that stays on the phone is not resumed at the next start.
+        if (!secretsGone()) markSignedOut()
+        mutableState.value =
+            AccountState.SignedOut(notice = listOfNotNull(notice, RING_MAY_LIST.takeIf { approved }).joinToString(" ").ifEmpty { null })
     }
 
     private suspend fun signInFailed(failure: CoreFailure) {
@@ -742,16 +771,26 @@ class AccountController(
         link = null
         session++
         val publicKey = step.session.publicKey
-        // The account's row first: a stored session always has a cached user to show.
-        io { cache.begin(publicKey) }
-        secrets.write(SecretStore.SESSION, step.secret)
-        secrets.delete(SecretStore.PENDING_SIGN_IN)
-        sessionInstalled = true
         val (cached, avatar) =
-            io {
-                val c = cache.read() ?: CachedAccount(publicKey, null, null, emptyList(), emptyList())
-                c to avatars.uri(publicKey)
+            try {
+                // The account's row first: a stored session always has a cached user to show.
+                io { cache.begin(publicKey) }
+                secrets.write(SecretStore.SESSION, step.secret)
+                secrets.delete(SecretStore.PENDING_SIGN_IN)
+                io {
+                    val c = cache.read() ?: CachedAccount(publicKey, null, null, emptyList(), emptyList())
+                    c to avatars.uri(publicKey)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (
+                @Suppress("TooGenericExceptionCaught") e: Exception,
+            ) {
+                // Ring approved, but this phone cannot keep the sign-in.
+                failed(e, approved = true)
+                return
             }
+        sessionInstalled = true
         mutableState.value =
             AccountState.SignedIn(
                 AccountUser(publicKey, cached.name, avatar),
@@ -997,6 +1036,7 @@ class AccountController(
         mutableState.value = signedIn.copy(connection = Connection.Online, refreshing = refreshRuns())
     }
 
+    /** Signs out on this phone; when something is left, the Account page says what. */
     private suspend fun signedOut(notice: String?) {
         stopSessionJobs()
         session++
@@ -1005,13 +1045,56 @@ class AccountController(
         sessionInstalled = false
         // Before the steps that can fail: once signed out, no homeserver is missing.
         health.recovered(ServicePart.Homeserver)
-        secrets.delete(SecretStore.SESSION)
-        io {
-            cache.clear()
-            avatars.clear()
-        }
-        // Also the answers of the collections' checks still running.
-        webPages.forget()
-        mutableState.value = AccountState.SignedOut(notice = notice)
+        // The mark first, so a start finishes what an ended app or a failed step left; written or not, all steps run.
+        val marked = markSignedOut()
+        val left = cleanUp()
+        mutableState.value =
+            AccountState.SignedOut(notice = listOfNotNull(notice, left?.let { incomplete(it, marked) }).joinToString(" ").ifEmpty { null })
     }
+
+    /** Writes the sign-out's mark (see [SecretStore.SIGNED_OUT]); false when the storage refused it. */
+    private suspend fun markSignedOut(): Boolean = attempt { secrets.write(SecretStore.SIGNED_OUT, "") } == null
+
+    /**
+     * Deletes the account from this phone, each step also after one failed: as [secretsGone], then the
+     * cache, the avatar and the web pages' answers (also those of checks still running). Null when all went.
+     */
+    private suspend fun cleanUp(): Left? {
+        val secretsLeft = deleteSecrets()
+        val mark = if (secretsLeft.isEmpty()) attempt { secrets.delete(SecretStore.SIGNED_OUT) } else null
+        val others = listOfNotNull(attempt { io { cache.clear() } }, attempt { io { avatars.clear() } }, attempt { webPages.forget() })
+        val failure = (secretsLeft + listOfNotNull(mark) + others).firstOrNull() ?: return null
+        return Left(failure, secrets = secretsLeft.isNotEmpty())
+    }
+
+    private suspend fun deleteSecrets(): List<Exception> =
+        listOf(SecretStore.SESSION, SecretStore.PENDING_SIGN_IN).mapNotNull { attempt { secrets.delete(it) } }
+
+    /** Deletes the session and a running sign-in, then the mark once both went: false when one is left. */
+    private suspend fun secretsGone(): Boolean = deleteSecrets().isEmpty() && attempt { secrets.delete(SecretStore.SIGNED_OUT) } == null
+
+    private fun incomplete(
+        left: Left,
+        marked: Boolean,
+    ): String {
+        val what = left.failure::class.simpleName ?: "error"
+        return if (left.secrets && !marked) {
+            "Signed out, but this phone could not delete the sign-in ($what). If the app signs you in at its next start, sign out again."
+        } else {
+            "Signed out, but this phone could not delete everything yet ($what); it tries again at the next start."
+        }
+    }
+
+    /** Runs [block]; the storage failure it threw, or null. */
+    private suspend fun attempt(block: suspend () -> Unit): Exception? =
+        try {
+            block()
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+            e
+        }
 }

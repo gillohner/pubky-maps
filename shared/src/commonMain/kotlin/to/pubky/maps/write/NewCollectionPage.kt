@@ -45,11 +45,15 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -61,6 +65,7 @@ import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
+import kotlin.math.roundToInt
 
 /** Whether [name] and [description] are valid for creating a collection. */
 internal fun canCreateCollection(
@@ -160,18 +165,42 @@ private class NoFocusInTouchMode(
 }
 
 /**
- * Title, optional description and storage choices shared between [ListPage]'s inline form and
- * [NewCollectionPage].
+ * Material 3 reserves 8 dp above an [OutlinedTextField]'s top border, centered on its floating
+ * label. At large fonts or narrow widths where the floating label grows or wraps, half of its
+ * height reaches above the composable's top bounds and collides with a counter or heading above it.
+ * Measuring the label at its notch width adds only the overflow above 8 dp (0 dp at 1x).
  */
 @Composable
-internal fun CollectionFormFields(
+private fun Modifier.floatingLabelClearance(label: String): Modifier {
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.bodySmall
+    return layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        val availableWidth = (placeable.width - 32.dp.roundToPx()).coerceAtLeast(1)
+        val labelHeight =
+            measurer
+                .measure(
+                    text = label,
+                    style = labelStyle,
+                    constraints = Constraints(maxWidth = availableWidth),
+                ).size.height
+        val extraTop = (labelHeight / 2f - 8.dp.toPx()).roundToInt().coerceAtLeast(0)
+        layout(placeable.width, constraints.constrainHeight(placeable.height + extraTop)) {
+            placeable.placeRelative(0, extraTop)
+        }
+    }
+}
+
+/**
+ * Title and optional description fields shared across [CollectionFormFields] ([ListPage],
+ * [NewCollectionPage]) and [EditCollectionPage].
+ */
+@Composable
+internal fun CollectionTextFields(
     name: String,
     description: String,
-    kept: Kept,
-    keptChoices: List<Kept>,
     onNameChange: (String) -> Unit,
     onDescriptionChange: (String) -> Unit,
-    onKeptChange: (Kept) -> Unit,
     titleFocusRequester: FocusRequester? = null,
     onFieldFocusChanged: ((FocusState) -> Unit)? = null,
 ) {
@@ -188,6 +217,7 @@ internal fun CollectionFormFields(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .floatingLabelClearance("Title")
                 .let { if (titleFocusRequester != null) it.focusRequester(titleFocusRequester) else it }
                 .let { if (onFieldFocusChanged != null) it.onFocusChanged(onFieldFocusChanged) else it },
     )
@@ -205,7 +235,34 @@ internal fun CollectionFormFields(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .floatingLabelClearance("Description (optional)")
                 .let { if (onFieldFocusChanged != null) it.onFocusChanged(onFieldFocusChanged) else it },
+    )
+}
+
+/**
+ * Title, optional description and storage choices shared between [ListPage]'s inline form and
+ * [NewCollectionPage].
+ */
+@Composable
+internal fun CollectionFormFields(
+    name: String,
+    description: String,
+    kept: Kept,
+    keptChoices: List<Kept>,
+    onNameChange: (String) -> Unit,
+    onDescriptionChange: (String) -> Unit,
+    onKeptChange: (Kept) -> Unit,
+    titleFocusRequester: FocusRequester? = null,
+    onFieldFocusChanged: ((FocusState) -> Unit)? = null,
+) {
+    CollectionTextFields(
+        name = name,
+        description = description,
+        onNameChange = onNameChange,
+        onDescriptionChange = onDescriptionChange,
+        titleFocusRequester = titleFocusRequester,
+        onFieldFocusChanged = onFieldFocusChanged,
     )
     Column(Modifier.selectableGroup()) {
         keptChoices.forEach { choice ->

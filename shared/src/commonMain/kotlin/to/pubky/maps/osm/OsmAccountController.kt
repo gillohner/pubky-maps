@@ -69,8 +69,10 @@ data class OsmNoteAuth(
 }
 
 private const val OSM_SESSION_ENDED = "Your OpenStreetMap sign-in ended. Please sign in again."
-private const val OSM_NOT_REVOKED =
-    "Signed out on this phone. The sign-in could not be revoked on OpenStreetMap; you can revoke it in your OpenStreetMap account settings."
+private const val OSM_NOT_REVOKED_ON_SERVER =
+    "The sign-in could not be revoked on OpenStreetMap; you can revoke it in your OpenStreetMap account settings."
+private const val OSM_NOT_REVOKED = "Signed out on this phone. $OSM_NOT_REVOKED_ON_SERVER"
+private const val OSM_NOT_DELETED = "Signed out, but this phone could not delete the OpenStreetMap sign-in"
 private const val OSM_FALLBACK_NAME = "OpenStreetMap user"
 
 /**
@@ -137,7 +139,7 @@ class OsmAccountController(
                         }
                     credentials = session
                     pending = null
-                    io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+                    deleteSecret(SecretStore.OSM_PENDING_SIGN_IN)
                     mutableState.value = session.toSignedInState()
                     restored.complete(Unit)
                     if (session.user == null) {
@@ -193,7 +195,7 @@ class OsmAccountController(
     fun cancelSignIn() {
         enqueue {
             pending = null
-            io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+            deleteSecret(SecretStore.OSM_PENDING_SIGN_IN)
             if (credentials == null) mutableState.value = OsmAccountState.SignedOut()
         }
     }
@@ -217,7 +219,7 @@ class OsmAccountController(
                     if (parsed.state != flow.state) return@enqueue
                     onMatched()
                     pending = null
-                    io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+                    deleteSecret(SecretStore.OSM_PENDING_SIGN_IN)
                     val message =
                         if (parsed.error == "access_denied") {
                             "Sign-in was cancelled."
@@ -233,7 +235,7 @@ class OsmAccountController(
                     if (parsed.state != flow.state) return@enqueue
                     onMatched()
                     pending = null
-                    io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+                    deleteSecret(SecretStore.OSM_PENDING_SIGN_IN)
                     val tokenResult =
                         withContext(io) {
                             authClient.exchangeCode(flow.serverUrl, flow.clientId, parsed.code, flow.codeVerifier)
@@ -302,7 +304,7 @@ class OsmAccountController(
             val current = credentials
             if (current == null) {
                 pending = null
-                io { secrets.delete(SecretStore.OSM_PENDING_SIGN_IN) }
+                deleteSecret(SecretStore.OSM_PENDING_SIGN_IN)
                 afterSignedOut(null)
                 mutableState.value = OsmAccountState.SignedOut()
                 return@enqueue
@@ -315,12 +317,20 @@ class OsmAccountController(
                 }
             credentials = null
             pending = null
-            io {
-                secrets.delete(SecretStore.OSM_SESSION)
-                secrets.delete(SecretStore.OSM_PENDING_SIGN_IN)
-            }
+            // The rest of the sign-out runs when a file stays, and the page says so; a running sign-in that stays is ignored.
+            val left = deleteSecret(SecretStore.OSM_SESSION)
+            deleteSecret(SecretStore.OSM_PENDING_SIGN_IN)
             afterSignedOut(signedOutAccount)
-            mutableState.value = OsmAccountState.SignedOut(notice = if (revoked) null else OSM_NOT_REVOKED)
+            mutableState.value =
+                OsmAccountState.SignedOut(
+                    notice =
+                        when {
+                            left != null && !revoked -> "${notDeleted(left)} $OSM_NOT_REVOKED_ON_SERVER"
+                            left != null -> notDeleted(left)
+                            revoked -> null
+                            else -> OSM_NOT_REVOKED
+                        },
+                )
         }
     }
 
@@ -339,8 +349,7 @@ class OsmAccountController(
             val current = credentials ?: return@enqueue
             if (current.accessToken != rejectedToken) return@enqueue
             credentials = null
-            io { secrets.delete(SecretStore.OSM_SESSION) }
-            mutableState.value = OsmAccountState.SignedOut(OSM_SESSION_ENDED)
+            mutableState.value = sessionEnded(deleteSecret(SecretStore.OSM_SESSION))
         }
     }
 
@@ -357,8 +366,7 @@ class OsmAccountController(
 
             OsmUserResult.Unauthorized -> {
                 credentials = null
-                io { secrets.delete(SecretStore.OSM_SESSION) }
-                mutableState.value = OsmAccountState.SignedOut(OSM_SESSION_ENDED)
+                mutableState.value = sessionEnded(deleteSecret(SecretStore.OSM_SESSION))
             }
 
             OsmUserResult.Failed, OsmUserResult.Unreachable -> {
@@ -366,6 +374,29 @@ class OsmAccountController(
             }
         }
     }
+
+    /**
+     * Deletes the secret [name] and returns the failure (a delete throws when its file stays), or null.
+     * So a secret left on the phone never stops a restore, a callback, a cancel or a sign-out; only a
+     * session that stays is worth a notice.
+     */
+    private suspend fun deleteSecret(name: String): Exception? =
+        try {
+            io { secrets.delete(name) }
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+            e
+        }
+
+    private fun notDeleted(e: Exception): String =
+        "$OSM_NOT_DELETED (${e::class.simpleName}). If it is back after a restart, sign out again."
+
+    private fun sessionEnded(left: Exception?): OsmAccountState.SignedOut =
+        OsmAccountState.SignedOut(if (left == null) OSM_SESSION_ENDED else "$OSM_SESSION_ENDED ${notDeleted(left)}")
 
     private fun handleFailure(e: Exception) {
         val what = e::class.simpleName ?: "error"

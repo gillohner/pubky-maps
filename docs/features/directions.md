@@ -229,8 +229,9 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   **More** at the top, the steps under them.
 - When the route has intermediate stops, the raised sheet (and side panel) adds a **Stops** section
   listing each stop and the destination with its arrival time and leg summary (`<duration> · <distance>`),
-  and groups the turn steps under each leg ("To <stop or destination> · <leg summary>"). Tapping a
-  stop in **Stops** jumps to and marks its arrival on the map.
+  and groups the turn steps under each leg ("To <stop or destination> · <leg summary>"). Both the
+  **Stops** rows and the leg step rows share the same leading icon slot width so their text columns
+  align at every font size. Tapping a stop in **Stops** jumps to and marks its arrival on the map.
 
 ### Steps
 
@@ -421,8 +422,34 @@ planning fades out under them; when it ends they slide out again and route plann
   over it: "The map can't follow you: only approximate location is allowed" or "… location access is
   off" (a tap on **Allow** opens the app's settings), "… location is off" (**Turn on** opens the phone's
   location setting; **Allow** and **Turn on** drop underneath the message when it wraps, as on
-  [Map](map.md#notices)), and "Waiting for a GPS signal" after 15 seconds without a position, as in a tunnel.
-  A trip by public transport and a route you have arrived on say none of it.
+  [Map](map.md#notices)), "In a tunnel, position estimated" while estimating through a tunnel, and
+  "Waiting for a GPS signal" after 15 seconds without a position outside tunnels or once an estimate
+  reaches a tunnel's end without a real fix. A trip by public transport and a route you have arrived
+  on say none of it.
+- Each found Car, Bike, and Walk route asks the routing server's `/trace_attributes` once per leg
+  slice (`edge_walk` for Car and Bike, `walk_or_snap` on foot — taking no tunnels when `walk_or_snap`
+  answers with a different point count, and falling back to tracing tolled stretches on Car if
+  another slice fails) for edge tunnel flags and road speeds
+  (sharing the same request as Car toll and weight checks) and keeps those tunnels with the route
+  when connectivity later drops. When GPS fixes stop inside or up to 250 m / 10 s before a tunnel
+  for ~2.5 s while moving, guidance keeps advancing the dot (drawn hollow and paler without an
+  accuracy ring), camera, distance, time left, arrival time, and spoken turns at the speed driven
+  just before (capped at the road's mapped speed, or at the road speed when restarting inside a
+  tunnel on a single fix), announcing exits and forks inside the tunnel and stopping at the tunnel's
+  exit until a real fix returns. Outside tunnels, gaps without GPS advance for at most 10 s without
+  showing the tunnel chip, then stand still and show "Waiting for a GPS signal" at 15 s. Switching
+  location off or revoking location access stops estimation at once and restores the last real
+  position (resuming once location returns; road fixes up to 5 s old by boot time are always
+  accepted regardless of wall-clock jumps or provider offsets, while older cached fixes and exact
+  duplicates of the last accepted position and timestamp are ignored, and an older initial position
+  on **Start** shows on the route without starting estimation until a fresh fix arrives). Only real
+  fixes advance stops or `through` points, trigger arrival announcements or vibrations, or start
+  reroutes or along-route searches; if a real fix lands behind an estimate, turns spoken or felt
+  early repeat once when reached again. Inside a tunnel, coarse fixes over 150 m are ignored; when a
+  fix returns it replaces the estimate at once, and automatic reroutes wait for three agreeing
+  fixes within 35 m accuracy over the next 20 s before resuming normal rerouting.
+  No estimated position is ever written into recorded tracks, reports, or posts, and ending
+  guidance restores the last real position.
 - The screen stays on while the map is open, and when you turn the screen off or switch to another
   app, an Android location foreground service (`GuidanceService`) keeps GPS fixes, progress,
   reroutes, and voice instructions running. It starts only after you tap **Start** while the app
@@ -593,19 +620,21 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`,
   `search/AlongRouteSearch.kt`: along-route fuel prices and **Cheapest** / grade sorting.
 - `routing/DirectionsViews.kt`, `routing/RouteOptions.kt`, `routing/RouteTexts.kt`,
-  `routing/RouteTolls.kt`, `routing/RouteCameras.kt`: the route panel, its Car options, the route
-  sheet's header, toll, camera and vehicle-weight/height notices, steps, and their texts.
+  `routing/RouteTolls.kt`, `routing/RouteCameras.kt`, `routing/RouteTunnels.kt`: the route
+  panel, its Car options, the route sheet's header, toll, camera, tunnel/speed spans, and
+  vehicle-weight/height notices, steps, and their texts.
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.
 - `map/RouteDrag.kt`: press-and-hold route shaping (`through` points), live finger dot, and **Remove** pill.
 - `routing/Valhalla.kt`, `routing/RouteAlternatives.kt`, `routing/Routing.kt`: the Valhalla client,
   alternative route filtering/callouts, and server list.
-- `routing/Guidance.kt`, `routing/GuidanceViews.kt`, `routing/GuidanceSearchViews.kt`,
-  `routing/GuidanceNotification.kt`, `map/GuidanceRoute.kt`, `map/GuidanceFollow.kt`,
-  `map/GuidancePosition.kt`, `map/GuidanceOverlay.kt`, `map/AlongRoutePins.kt`,
-  `androidApp/src/main/kotlin/to/pubky/maps/android/GuidanceService.kt`: guidance, background
-  foreground service, notification state, and along-route stop pins.
+- `routing/Guidance.kt`, `routing/GuidanceEstimation.kt`, `routing/GuidanceViews.kt`,
+  `routing/GuidanceSearchViews.kt`, `routing/GuidanceNotification.kt`, `map/GuidanceRoute.kt`,
+  `map/GuidanceFollow.kt`, `map/GuidancePosition.kt`, `map/GuidanceOverlay.kt`,
+  `map/AlongRoutePins.kt`, `androidApp/src/main/kotlin/to/pubky/maps/android/GuidanceService.kt`:
+  guidance, tunnel dead reckoning, background foreground service, notification state, and
+  along-route stop pins.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
 - `routing/GuidanceCues.kt`, `androidMain/.../routing/GuidanceCues.android.kt`: vibration.
 - `routing/RouteGpx.kt`, `tracks/GpxWriter.kt`: a route (and its stops as `<wpt>`) as a GPX file;

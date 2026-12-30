@@ -298,6 +298,7 @@ private val PositionTrouble.text: String
             PositionTrouble.Approximate -> "The map can't follow you: only approximate location is allowed"
             PositionTrouble.AccessOff -> "The map can't follow you: location access is off"
             PositionTrouble.LocationOff -> "The map can't follow you: location is off"
+            PositionTrouble.TunnelEstimated -> "In a tunnel, position estimated"
             PositionTrouble.NoSignal -> "Waiting for a GPS signal"
         }
 
@@ -307,7 +308,7 @@ private val PositionTrouble.fix: String?
         when (this) {
             PositionTrouble.Approximate, PositionTrouble.AccessOff -> "Allow"
             PositionTrouble.LocationOff -> "Turn on"
-            PositionTrouble.NoSignal -> null
+            PositionTrouble.TunnelEstimated, PositionTrouble.NoSignal -> null
         }
 
 private val MapNotice.NoPosition.fix: String? get() = trouble.fix?.takeIf { fixable }
@@ -609,7 +610,9 @@ private fun NoticeIcon(notice: MapNotice) {
         }
 
         is MapNotice.NoPosition -> {
-            LabelIcon(AppIcons.WrongLocation)
+            LabelIcon(
+                if (notice.trouble == PositionTrouble.TunnelEstimated) AppIcons.Navigation else AppIcons.WrongLocation,
+            )
         }
 
         MapNotice.SearchThisArea -> {

@@ -468,4 +468,169 @@ class OsmAccountControllerTest {
             runCurrent()
             assertEquals(listOf(OsmAccountKey(devServer.url, userId = 202L, signInId = "signin-b"), null), passed)
         }
+
+    @Test
+    fun aSessionThatCannotBeDeletedStillEndsTheSignOutAndSaysSo() =
+        runTest {
+            val secrets = MemorySecretStore()
+            secrets.values[SecretStore.OSM_SESSION] = storedSession()
+            val controller =
+                OsmAccountController(
+                    authClient = FakeOsmAuthClient(),
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                ).apply { start() }
+            runCurrent()
+            secrets.deleteFailure = Exception("storage refuses")
+            secrets.failOnly = setOf(SecretStore.OSM_SESSION)
+
+            val passed = mutableListOf<OsmAccountKey?>()
+            controller.signOutAccount { passed += it }
+            runCurrent()
+
+            assertEquals(1, passed.size, "the account's data on the phone still goes")
+            val notice = assertIs<OsmAccountState.SignedOut>(controller.state.value).notice.orEmpty()
+            assertTrue(notice.contains("could not delete the OpenStreetMap sign-in"), notice)
+        }
+
+    private fun storedSession(token: String = "tok-b") =
+        encodeOsmCredentials(
+            OsmCredentials(
+                serverUrl = devServer.url,
+                serverName = devServer.name,
+                clientId = devServer.oauthClientId!!,
+                accessToken = token,
+                user = OsmUser(202L, "MapperB"),
+                signInId = "signin-b",
+            ),
+        )
+
+    private fun storedPending() =
+        encodePendingOsmSignIn(PendingOsmSignIn(devServer.url, devServer.name, "client", "old-state", "old-verifier"))
+
+    @Test
+    fun aStaleRunningSignInThatCannotBeDeletedNeverStopsTheRestore() =
+        runTest {
+            val secrets = MemorySecretStore()
+            secrets.values[SecretStore.OSM_SESSION] = storedSession()
+            secrets.values[SecretStore.OSM_PENDING_SIGN_IN] = storedPending()
+            secrets.deleteFailure = Exception("storage refuses")
+            secrets.failOnly = setOf(SecretStore.OSM_PENDING_SIGN_IN)
+            val controller =
+                OsmAccountController(
+                    authClient = FakeOsmAuthClient(),
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                ).apply { start() }
+            runCurrent()
+
+            val signedIn = assertIs<OsmAccountState.SignedIn>(controller.state.value)
+            assertEquals("MapperB", signedIn.user.displayName)
+            assertEquals(OsmNoteAuth(devServer.url, "tok-b", userId = 202L, signInId = "signin-b"), controller.currentAuth())
+        }
+
+    @Test
+    fun aRunningSignInThatCannotBeDeletedNeverStopsTheCallbackOrACancel() =
+        runTest {
+            val secrets = MemorySecretStore()
+            val auth = FakeOsmAuthClient()
+            val controller =
+                OsmAccountController(
+                    authClient = auth,
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    createState = { "state-abc" },
+                ).apply { start() }
+            runCurrent()
+            secrets.deleteFailure = Exception("storage refuses")
+            secrets.failOnly = setOf(SecretStore.OSM_PENDING_SIGN_IN)
+
+            controller.signIn(devServer)
+            controller.onCallback("pubkymaps://osm?code=code-123&state=state-abc")
+            runCurrent()
+            assertEquals(1, auth.exchanges)
+            assertEquals("TestMapper", assertIs<OsmAccountState.SignedIn>(controller.state.value).user.displayName)
+            assertEquals("tok-dev", controller.currentAuth()?.accessToken)
+
+            // Signed out again, a cancelled sign-in ends signed out, and a sign-out with no session still runs its clean-up.
+            controller.signOut()
+            runCurrent()
+            controller.signIn(devServer)
+            runCurrent()
+            controller.cancelSignIn()
+            runCurrent()
+            assertEquals(OsmAccountState.SignedOut(), controller.state.value)
+            controller.signIn(devServer)
+            runCurrent()
+            val passed = mutableListOf<OsmAccountKey?>()
+            controller.signOutAccount { passed += it }
+            runCurrent()
+            assertEquals(listOf<OsmAccountKey?>(null), passed)
+            assertEquals(OsmAccountState.SignedOut(), controller.state.value)
+        }
+
+    @Test
+    fun aRejectedSessionThatCannotBeDeletedSaysBoth() =
+        runTest {
+            for (byRefresh in listOf(true, false)) {
+                val secrets = MemorySecretStore()
+                secrets.values[SecretStore.OSM_SESSION] = storedSession()
+                val auth = FakeOsmAuthClient()
+                val controller =
+                    OsmAccountController(
+                        authClient = auth,
+                        secrets = secrets,
+                        scope = backgroundScope,
+                        io = StandardTestDispatcher(testScheduler),
+                    ).apply { start() }
+                runCurrent()
+                secrets.deleteFailure = Exception("storage refuses")
+                secrets.failOnly = setOf(SecretStore.OSM_SESSION)
+
+                if (byRefresh) {
+                    auth.userResult = OsmUserResult.Unauthorized
+                    controller.refresh()
+                } else {
+                    controller.onTokenRejected("tok-b")
+                }
+                runCurrent()
+
+                val notice = assertIs<OsmAccountState.SignedOut>(controller.state.value).notice.orEmpty()
+                assertTrue(notice.startsWith("Your OpenStreetMap sign-in ended."), notice)
+                assertTrue(notice.contains("could not delete the OpenStreetMap sign-in"), notice)
+                assertNull(controller.currentAuth())
+            }
+        }
+
+    @Test
+    fun aSignOutWithNothingDeletableTriesBothAndSaysBoth() =
+        runTest {
+            val secrets = MemorySecretStore()
+            secrets.values[SecretStore.OSM_SESSION] = storedSession()
+            secrets.values[SecretStore.OSM_PENDING_SIGN_IN] = storedPending()
+            val auth = FakeOsmAuthClient().apply { revokeResult = false }
+            val controller =
+                OsmAccountController(
+                    authClient = auth,
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                ).apply { start() }
+            runCurrent()
+            val tried = mutableListOf<String>()
+            secrets.beforeDelete = { tried += it }
+            secrets.deleteFailure = Exception("storage refuses")
+
+            controller.signOut()
+            runCurrent()
+
+            assertEquals(listOf(SecretStore.OSM_SESSION, SecretStore.OSM_PENDING_SIGN_IN), tried)
+            val notice = assertIs<OsmAccountState.SignedOut>(controller.state.value).notice.orEmpty()
+            assertTrue(notice.contains("could not delete the OpenStreetMap sign-in"), notice)
+            assertTrue(notice.contains("could not be revoked on OpenStreetMap"), notice)
+            assertNull(controller.currentAuth())
+        }
 }

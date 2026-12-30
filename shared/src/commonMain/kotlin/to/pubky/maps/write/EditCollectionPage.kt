@@ -411,26 +411,11 @@ internal fun EditCollectionPage(
                         modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
                         verticalArrangement = Arrangement.spacedBy(Space.md),
                     ) {
-                        val nameChars = nameLength(name)
-                        OutlinedTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            label = { Text("Title") },
-                            singleLine = true,
-                            isError = nameChars > LIST_NAME_MAX,
-                            supportingText = { Text(countText(nameChars, LIST_NAME_MAX)) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        val descriptionChars = descriptionLength(description)
-                        OutlinedTextField(
-                            value = description,
-                            onValueChange = { description = it },
-                            label = { Text("Description (optional)") },
-                            minLines = 2,
-                            maxLines = 4,
-                            isError = descriptionChars > LIST_DESCRIPTION_MAX,
-                            supportingText = { Text(countText(descriptionChars, LIST_DESCRIPTION_MAX)) },
-                            modifier = Modifier.fillMaxWidth(),
+                        CollectionTextFields(
+                            name = name,
+                            description = description,
+                            onNameChange = { name = it },
+                            onDescriptionChange = { description = it },
                         )
                         KeptLine(list.kept) {
                             Text(

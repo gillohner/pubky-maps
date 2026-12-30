@@ -571,30 +571,47 @@ data class ValhallaTraceEdge(
     val beginShapeIndex: Int,
     val endShapeIndex: Int,
     val countryCode: String?,
+    val tunnel: Boolean = false,
+    val speedKmh: Double = 0.0,
 )
 
 /** Decoded edges from one Valhalla `/trace_attributes` response, with shape indices relative to its slice. */
 data class ValhallaTraceAttributes(
     val edges: List<ValhallaTraceEdge>,
+    val shapePointCount: Int? = null,
 )
 
-/** Valhalla's `/trace_attributes` request (`edge_walk`) for edge-level toll flags and country codes. */
-fun valhallaTraceAttributesBody(encodedPolyline: String): String =
+/**
+ * Valhalla's `/trace_attributes` request for edge-level tunnel flags, road speeds, and (for Car)
+ * toll flags and country codes. Uses `walk_or_snap` for [TravelMode.Walk] where `edge_walk` can
+ * reject pedestrian shortcuts, and `edge_walk` for Car and Bike.
+ */
+fun valhallaTraceAttributesBody(
+    encodedPolyline: String,
+    mode: TravelMode = TravelMode.Car,
+): String =
     buildJsonObject {
         put("encoded_polyline", encodedPolyline)
-        put("costing", TravelMode.Car.costing)
-        put("shape_match", "edge_walk")
+        put("costing", mode.costing)
+        put("shape_match", if (mode == TravelMode.Walk) "walk_or_snap" else "edge_walk")
         put("units", "kilometers")
         putJsonObject("filters") {
             put("action", "include")
             putJsonArray("attributes") {
-                add("edge.toll")
+                if (mode == TravelMode.Car) {
+                    add("edge.toll")
+                    add("edge.end_node.admin_index")
+                    add("node.admin_index")
+                    add("admin.country_code")
+                }
+                add("edge.tunnel")
                 add("edge.length")
+                add("edge.speed")
                 add("edge.begin_shape_index")
                 add("edge.end_shape_index")
-                add("edge.end_node.admin_index")
-                add("node.admin_index")
-                add("admin.country_code")
+                if (mode == TravelMode.Walk) {
+                    add("shape")
+                }
             }
         }
     }.toString()
@@ -613,15 +630,19 @@ fun parseValhallaTraceAttributes(json: String): ValhallaTraceAttributes {
                     ?.trim()
                     ?.uppercase()
                     ?.takeIf { it.isNotEmpty() }
+            val speedKmh = (edge.speed.takeIf { it.isFinite() } ?: 0.0).coerceAtLeast(0.0) * kmPerUnit
             ValhallaTraceEdge(
                 toll = edge.toll,
                 lengthKm = edge.length.coerceAtLeast(0.0) * kmPerUnit,
                 beginShapeIndex = edge.beginShapeIndex.coerceAtLeast(0),
                 endShapeIndex = edge.endShapeIndex.coerceAtLeast(edge.beginShapeIndex.coerceAtLeast(0)),
                 countryCode = country,
+                tunnel = edge.tunnel,
+                speedKmh = speedKmh,
             )
         }
-    return ValhallaTraceAttributes(edges)
+    val shapePointCount = response.shape?.let { decodePolyline6(it).size }
+    return ValhallaTraceAttributes(edges, shapePointCount)
 }
 
 private val ValhallaJson = Json { ignoreUnknownKeys = true }
@@ -629,6 +650,7 @@ private val ValhallaJson = Json { ignoreUnknownKeys = true }
 @Serializable
 private data class ValhallaTraceResponse(
     val units: String? = null,
+    val shape: String? = null,
     val admins: List<ValhallaTraceAdmin> = emptyList(),
     val edges: List<ValhallaTraceEdgeDto>? = null,
 )
@@ -641,7 +663,9 @@ private data class ValhallaTraceAdmin(
 @Serializable
 private data class ValhallaTraceEdgeDto(
     val toll: Boolean = false,
+    val tunnel: Boolean = false,
     val length: Double = 0.0,
+    val speed: Double = 0.0,
     @SerialName("begin_shape_index") val beginShapeIndex: Int = 0,
     @SerialName("end_shape_index") val endShapeIndex: Int = 0,
     @SerialName("end_node") val endNode: ValhallaTraceNodeDto? = null,

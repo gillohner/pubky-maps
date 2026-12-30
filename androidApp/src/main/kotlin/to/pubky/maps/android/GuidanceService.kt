@@ -64,6 +64,8 @@ import to.pubky.maps.routing.processGuidancePrompt
 import to.pubky.maps.routing.resolvedPlaceName
 import java.io.File
 import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Instant
 
 /**
@@ -486,11 +488,23 @@ class GuidanceService : Service() {
         tickerJob =
             serviceScope.launch {
                 while (isActive) {
-                    delay(NOTIFICATION_TICK_MS)
+                    val activeMode =
+                        runtime.directions.directions.value
+                            ?.mode
+                    val tickMs = if (activeMode == TravelMode.Transit || activeMode == null) NOTIFICATION_TICK_MS else ROAD_TICK_MS
+                    delay(tickMs)
                     val directions = runtime.directions.directions.value ?: continue
                     if (!directions.guiding || directions.hasArrived) continue
                     if (directions.mode == TravelMode.Transit) {
                         runtime.directions.tickTransit()
+                    } else {
+                        val monitor = locationMonitor
+                        val available = monitor?.isLocationAvailable() ?: isGuidanceLocationAvailable(applicationContext)
+                        if (!available) {
+                            runtime.directions.stopEstimation()
+                        } else if (monitor != null) {
+                            runtime.directions.tickGuidance()
+                        }
                     }
                     val current = runtime.directions.directions.value ?: continue
                     if (!current.guiding || current.hasArrived) continue
@@ -541,8 +555,26 @@ class GuidanceService : Service() {
     ) {
         if (locationMonitor != null) return
         val monitor =
-            GuidanceLocationMonitor(applicationContext) { pt, accuracy, measuredAt ->
-                runtime.directions.guide(pt, accuracy, measuredAt)
+            GuidanceLocationMonitor(
+                context = applicationContext,
+                requestUpdates =
+                    requestLocationUpdatesForTest
+                        ?: { manager, provider, minTimeMs, minDistanceM, listener ->
+                            @SuppressLint("MissingPermission")
+                            manager.requestLocationUpdates(provider, minTimeMs, minDistanceM, listener, Looper.getMainLooper())
+                        },
+                onAvailabilityChanged = { available ->
+                    if (!available) {
+                        runtime.directions.stopEstimation()
+                        val current = runtime.directions.directions.value
+                        if (current != null && current.guiding && !current.hasArrived) {
+                            val settings = runtime.settings.settings.value ?: AppSettings()
+                            updateNotificationIfChanged(contentFor(current, runtime, settings))
+                        }
+                    }
+                },
+            ) { pt, accuracy, measuredAt, age ->
+                runtime.directions.guide(pt, accuracy, measuredAt, age)
             }
         val registered = monitor.start()
         if (registered) {
@@ -645,6 +677,7 @@ class GuidanceService : Service() {
         internal var testRuntime: AndroidGuidanceRuntime? = null
         internal var serviceDispatcher: CoroutineDispatcher? = null
         internal var startForegroundForTest: ((Notification) -> Unit)? = null
+        internal var requestLocationUpdatesForTest: ((LocationManager, String, Long, Float, LocationListener) -> Unit)? = null
         internal const val CHANNEL_ID = "guidance"
         internal const val NOTIFICATION_ID = 1001
         internal const val ACTION_START = "to.pubky.maps.android.guidance.START"
@@ -652,6 +685,7 @@ class GuidanceService : Service() {
         internal const val ACTION_OPEN_GUIDANCE = "to.pubky.maps.android.guidance.OPEN"
         private const val REQUEST_OPEN = 1001
         private const val REQUEST_END = 1002
+        private const val ROAD_TICK_MS = 1_000L
         private const val NOTIFICATION_TICK_MS = 15_000L
         private const val SPEAKER_INIT_WAIT_MS = 1_500L
         private const val ARRIVAL_SPEECH_WAIT_MS = 8_000L
@@ -747,6 +781,29 @@ internal fun hasCoarseLocationPermission(context: Context): Boolean =
 internal fun hasAnyLocationPermission(context: Context): Boolean =
     hasFineLocationPermission(context) || hasCoarseLocationPermission(context)
 
+/**
+ * Checks permission, global location toggle, and at least one enabled permitted provider so
+ * [GuidanceService] never treats held permissions alone as active location when no monitor runs.
+ */
+internal fun isGuidanceLocationAvailable(context: Context): Boolean {
+    val manager = context.getSystemService(LocationManager::class.java) ?: return false
+    val hasFine = hasFineLocationPermission(context)
+    val hasCoarse = hasCoarseLocationPermission(context)
+    if (!hasFine && !hasCoarse) return false
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+        !runCatching { manager.isLocationEnabled }.getOrDefault(false)
+    ) {
+        return false
+    }
+    val providers =
+        if (hasFine) {
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        } else {
+            listOf(LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER)
+        }
+    return providers.any { provider -> runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false) }
+}
+
 /** Converts an Android [Location] into a guidance fix, ignoring non-finite or out-of-range coordinates. */
 internal fun locationToGuidanceFix(location: Location): Triple<GeoPoint, Double?, Instant>? {
     val lat = location.latitude
@@ -769,7 +826,10 @@ internal class GuidanceLocationMonitor(
             @SuppressLint("MissingPermission")
             manager.requestLocationUpdates(provider, minTimeMs, minDistanceM, listener, Looper.getMainLooper())
         },
-    private val onFix: (GeoPoint, Double?, Instant) -> Unit,
+    private val onAvailabilityChanged: (Boolean) -> Unit = {},
+    private val nowElapsedNanos: () -> Long = { SystemClock.elapsedRealtimeNanos() },
+    private val nowElapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val onFix: (GeoPoint, Double?, Instant, Duration) -> Boolean,
 ) {
     private val locationManager = context.getSystemService(LocationManager::class.java)
     private var gpsListener: LocationListener? = null
@@ -786,11 +846,7 @@ internal class GuidanceLocationMonitor(
         var registered = false
         if (hasFine) {
             if (LocationManager.GPS_PROVIDER in available) {
-                val listener =
-                    locationListener { location ->
-                        lastGpsFixElapsedMs = SystemClock.elapsedRealtime()
-                        locationToGuidanceFix(location)?.let { (pt, acc, ts) -> onFix(pt, acc, ts) }
-                    }
+                val listener = locationListener { location -> handleLocation(location, isGps = true) }
                 if (tryRequest(manager, LocationManager.GPS_PROVIDER, listener)) {
                     gpsListener = listener
                     registered = true
@@ -805,13 +861,7 @@ internal class GuidanceLocationMonitor(
                     add(LocationManager.NETWORK_PROVIDER)
                     if (!preferFused && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
                 }
-            val listener =
-                locationListener { location ->
-                    val gpsAge = SystemClock.elapsedRealtime() - lastGpsFixElapsedMs
-                    if (lastGpsFixElapsedMs == 0L || gpsAge > GPS_PREFERENCE_WINDOW_MS) {
-                        locationToGuidanceFix(location)?.let { (pt, acc, ts) -> onFix(pt, acc, ts) }
-                    }
-                }
+            val listener = locationListener { location -> handleLocation(location, isGps = false) }
             val minTime = if (gpsListener == null) UPDATE_INTERVAL_MS else FALLBACK_INTERVAL_MS
             val minDist = if (gpsListener == null) 0f else FALLBACK_MIN_DISTANCE_METERS
             if (requestFirstProvider(manager, available, fallbackCandidates, listener, minTime, minDist)) {
@@ -824,16 +874,33 @@ internal class GuidanceLocationMonitor(
                     add(LocationManager.NETWORK_PROVIDER)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
                 }
-            val listener =
-                locationListener { location ->
-                    locationToGuidanceFix(location)?.let { (pt, acc, ts) -> onFix(pt, acc, ts) }
-                }
+            val listener = locationListener { location -> handleLocation(location, isGps = false) }
             if (requestFirstProvider(manager, available, coarseCandidates, listener)) {
                 fallbackListener = listener
                 registered = true
             }
         }
         return registered
+    }
+
+    private fun handleLocation(
+        location: Location,
+        isGps: Boolean,
+    ) {
+        val (pt, acc, ts) = locationToGuidanceFix(location) ?: return
+        val nowMs = nowElapsedMs()
+        if (!isGps && lastGpsFixElapsedMs != 0L && nowMs - lastGpsFixElapsedMs <= GPS_PREFERENCE_WINDOW_MS) {
+            return
+        }
+        val fixNanos = location.elapsedRealtimeNanos
+        val age =
+            if (fixNanos > 0L) {
+                (nowElapsedNanos() - fixNanos).coerceAtLeast(0L).nanoseconds
+            } else {
+                Duration.ZERO
+            }
+        if (!onFix(pt, acc, ts, age)) return
+        if (isGps) lastGpsFixElapsedMs = nowMs
     }
 
     fun stop() {
@@ -844,6 +911,8 @@ internal class GuidanceLocationMonitor(
         fallbackListener = null
         lastGpsFixElapsedMs = 0L
     }
+
+    fun isLocationAvailable(): Boolean = isGuidanceLocationAvailable(context)
 
     private fun locationListener(onLocation: (Location) -> Unit): LocationListener =
         object : LocationListener {
@@ -857,9 +926,13 @@ internal class GuidanceLocationMonitor(
             ) = Unit
 
             // Abstract on Android 8-9 (API 26-28); keep explicit overrides alongside minSdk 26.
-            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderEnabled(provider: String) {
+                onAvailabilityChanged(isLocationAvailable())
+            }
 
-            override fun onProviderDisabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) {
+                onAvailabilityChanged(isLocationAvailable())
+            }
         }
 
     private fun isProviderEnabled(

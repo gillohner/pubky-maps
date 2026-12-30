@@ -9,6 +9,7 @@ import javax.crypto.SecretKey
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -79,5 +80,29 @@ class EncryptedFileSecretStoreTest {
 
             assertNull(store.read(SecretStore.PENDING_SIGN_IN))
             assertTrue(dir.listFiles()!!.isEmpty())
+        }
+
+    @Test
+    fun aSecretThatCannotBeDeletedThrowsAndAMissingOneDoesNot() =
+        runBlocking<Unit> {
+            store.delete(SecretStore.SESSION)
+            // A file the system refuses to delete: a folder with something in it, under the secret's file name.
+            val stuck = File(dir, "session.bin").apply { mkdirs() }
+            File(stuck, "inside").writeText("x")
+
+            assertFailsWith<java.io.IOException> { store.delete(SecretStore.SESSION) }
+            assertTrue(stuck.exists())
+        }
+
+    @Test
+    fun aMarkThatCannotBeDecryptedStillCounts() =
+        runBlocking<Unit> {
+            assertFalse(store.has(SecretStore.SIGNED_OUT))
+            store.write(SecretStore.SIGNED_OUT, "")
+            assertTrue(store.has(SecretStore.SIGNED_OUT))
+            val otherKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+            // No Keystore needed: a damaged file or a lost key leaves it there.
+            assertTrue(EncryptedFileSecretStore(dir, { otherKey }, Dispatchers.IO).has(SecretStore.SIGNED_OUT))
         }
 }

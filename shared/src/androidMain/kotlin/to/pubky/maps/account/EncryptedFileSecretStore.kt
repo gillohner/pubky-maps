@@ -68,9 +68,15 @@ class EncryptedFileSecretStore(
         }
     }
 
+    /** Throws when the file is still there: a sign-out must not take a session it could not delete for gone. */
     override suspend fun delete(name: String) {
-        withContext(io) { fileOf(name).delete() }
+        withContext(io) {
+            val file = fileOf(name)
+            if (!file.delete() && file.exists()) throw java.io.IOException("could not delete the secret $name")
+        }
     }
+
+    override suspend fun has(name: String): Boolean = withContext(io) { fileOf(name).exists() }
 
     private fun fileOf(name: String): File {
         require(name.matches(Regex("[a-z-]+"))) { "bad secret name" }

@@ -52,6 +52,7 @@ Format and how to add one: [README](README.md).
 - 2026-12-15 **With no search server answering, the line says to check the connection only when the phone has none; with a connection it points at the server lists in Settings, and in Offline mode it says that Offline mode is on.** "Check your connection" blamed a working connection when every server of both lists failed, where the lists are what the user can change.
 - 2026-11-30 **The one-time fit of new results frames the in-view ones when there are any.** Zooming out to far results would leave the area you searched.
 - 2026-12-26 **Search result framing observes `resultsToFit` while current results are open instead of keying its effect on `shownResults`.** Keying on `shownResults` cancelled the camera fit animation mid-flight whenever a slower source added results (while `resultsFitted` had already marked the search fitted), and skipped framing when a deferred source (`overpass`) finished without changing `results`.
+- 2026-12-30 **On the results (`SearchMode.Results`), the status line under the list is a polite live region (`LiveRegionMode.Polite`), keeping the same merged node whether clickable or not, while typing (`SearchMode.Editing`) and the recent-searches list leave it off.** Otherwise TalkBack gave no spoken confirmation when tapping "zoom in to see any on the map" switched the line to "the map marks any in view", whereas making it live while typing would interrupt the user on each keystroke.
 
 ## This area, Everywhere and Search this area
 

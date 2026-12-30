@@ -262,7 +262,13 @@ internal class RegionOvertureFile private constructor(
         return places(found.distinctBy { it.id }.sortedBy(near::of).take(limit.toInt()))
     }
 
+    /**
+     * [box] on the globe as one or two boxes, none when it holds no point of it: north below south,
+     * wholly beyond a pole, or a latitude that is not a number. Clamping such a box would leave a
+     * row at one latitude, and its places would count and show.
+     */
     private fun splitNormalized(box: GeoBox): List<GeoBox> {
+        if (!(box.south <= box.north) || box.south > 90.0 || box.north < -90.0) return emptyList()
         val s = box.south.coerceIn(-90.0, 90.0)
         val n = box.north.coerceIn(s, 90.0)
         return if (box.west in -180.0..180.0 && box.east in -180.0..180.0 && box.west <= box.east) {

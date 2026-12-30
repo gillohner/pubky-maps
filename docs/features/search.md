@@ -170,7 +170,9 @@ Results show in the list and as pins with an icon of their kind.
 
 With Android's "Remove animations" each of these shows its end state at once. TalkBack announces
 the search page ("Search") and the results ("Search results") as panes; the sheet's handle says
-"Collapsed", "Half open" or "Open" and has the actions Expand and Collapse.
+"Collapsed", "Half open" or "Open" and has the actions Expand and Collapse. On the results, the status
+line under the list is a polite live region, so TalkBack reads updates such as zooming in to see
+marks on the map without interrupting while you type.
 
 ### This area, Everywhere and filter chips
 

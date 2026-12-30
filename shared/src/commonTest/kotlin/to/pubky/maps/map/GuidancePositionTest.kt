@@ -43,4 +43,34 @@ class GuidancePositionTest {
         assertEquals(PositionTrouble.LocationOff, trouble(unavailable = true, quietFor = NO_SIGNAL_AFTER))
         assertEquals(PositionTrouble.NoSignal, trouble(quietFor = NO_SIGNAL_AFTER))
     }
+
+    @Test
+    fun tunnelEstimatedShowsAboveNoSignalAndOutsideGapStaysQuietUntilTimeout() {
+        assertEquals(
+            PositionTrouble.TunnelEstimated,
+            positionTrouble(
+                precise,
+                unavailable = false,
+                quietFor = 45.seconds,
+                tunnelEstimated = true,
+            ),
+        )
+        assertNull(
+            positionTrouble(
+                precise,
+                unavailable = false,
+                quietFor = 8.seconds,
+                estimatingOutside = true,
+            ),
+        )
+        assertEquals(
+            PositionTrouble.NoSignal,
+            positionTrouble(
+                precise,
+                unavailable = false,
+                quietFor = NO_SIGNAL_AFTER,
+                waitingAtTunnelEnd = true,
+            ),
+        )
+    }
 }

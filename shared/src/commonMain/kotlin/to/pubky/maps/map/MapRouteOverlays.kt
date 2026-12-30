@@ -255,6 +255,7 @@ internal class MapStyleRouteState(
     val visibleStops: Pair<List<RouteStop>, Int>,
     val throughPoints: List<GeoPoint> = emptyList(),
     val markedStep: GeoPoint?,
+    val estimatedLocation: EstimatedLocation? = null,
     val transitVectorActive: Boolean = false,
     val transitOverpassCollections: TransitOverpassCollections? = null,
     val transitReloadToken: Int = 0,
@@ -422,7 +423,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         throughPoints = routes.throughPoints,
         onSelectStop = if (input.guiding) null else openTapped,
         markedStep = routes.markedStep,
-        locationIndicator = { UserLocationIndicator(input.locationState) },
+        locationIndicator = { UserLocationIndicator(input.locationState, routes.estimatedLocation) },
         savedPins = if (pins.collectionData == null) pins.savedPins else emptyList(),
         onSelectSavedPin = select@{ entry ->
             if (mapTapBlocked(input.transitGuiding, input.pickingArea)) return@select

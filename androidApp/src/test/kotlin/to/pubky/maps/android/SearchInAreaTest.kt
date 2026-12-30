@@ -1,7 +1,11 @@
 package to.pubky.maps.android
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -33,6 +37,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchList
 import to.pubky.maps.search.SearchMode
@@ -260,6 +265,118 @@ class SearchInAreaTest {
         )
         compose.onNodeWithText("Nothing to list for “cafe”: zoom in to see any on the map").assert(hasNoClickAction())
         compose.onNodeWithText("Zoom in").assertDoesNotExist()
+    }
+
+    @Test
+    fun statusLineIsPoliteLiveRegionOnResultsAndKeepsItAfterZoomIn() {
+        val initial =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "cafe",
+                resultsQuery = "cafe",
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                scope = SearchScope.ThisArea,
+                resultsViewKnown = true,
+                mapTooFarForMarks = true,
+            )
+        var state by mutableStateOf(initial)
+        compose.setContent {
+            PubkyMapsTheme {
+                SearchList(
+                    state,
+                    recents = emptyList(),
+                    userLocation = null,
+                    actions = SearchActions(onZoomInForMarks = { zoomIns++ }),
+                )
+            }
+        }
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        val zoomLine = compose.onNodeWithText("Nothing to list for “cafe”: zoom in to see any on the map")
+        zoomLine.assert(polite)
+        val zoomNodeId = zoomLine.fetchSemanticsNode().id
+        zoomLine.performClick()
+        assertEquals(1, zoomIns)
+
+        state = state.copy(mapTooFarForMarks = false)
+        compose.waitForIdle()
+        val marksLine =
+            compose
+                .onNodeWithText("Nothing to list for “cafe”: the map marks any in view")
+                .assert(polite)
+                .assert(hasNoClickAction())
+        assertEquals(zoomNodeId, marksLine.fetchSemanticsNode().id)
+
+        state =
+            state.copy(
+                query = "cafe odeon",
+                resultsQuery = "cafe odeon",
+                photon = SourceState.Unreachable,
+                pinakes = SourceState.Unreachable,
+            )
+        compose.waitForIdle()
+        compose
+            .onNodeWithText("Search is offline. Check the server lists in Settings.")
+            .assert(polite)
+            .assert(hasNoClickAction())
+    }
+
+    @Test
+    fun statusLineIsNotALiveRegionWhileTypingOrOnRecentSearches() {
+        val initial =
+            SearchState(
+                mode = SearchMode.Editing,
+                query = "cafe",
+                resultsQuery = "cafe",
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                scope = SearchScope.ThisArea,
+                resultsViewKnown = true,
+                mapTooFarForMarks = true,
+            )
+        var state by mutableStateOf(initial)
+        compose.setContent {
+            PubkyMapsTheme {
+                SearchList(
+                    state,
+                    recents = listOf(RecentSearch("4711")),
+                    userLocation = null,
+                    actions = SearchActions(onZoomInForMarks = { zoomIns++ }),
+                )
+            }
+        }
+        val notLive = SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion)
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        compose.onNodeWithText("Nothing to list for “cafe”: zoom in to see any on the map").assert(notLive)
+
+        state = state.copy(query = "cafe odeon", resultsQuery = "cafe odeon", mapTooFarForMarks = false)
+        compose.waitForIdle()
+        compose.onNodeWithText("Nothing in this area matches “cafe odeon”").assert(notLive)
+
+        // Submitting on the wide panel turns the same line into a polite live region on Results.
+        state = state.copy(mode = SearchMode.Results)
+        compose.waitForIdle()
+        compose.onNodeWithText("Nothing in this area matches “cafe odeon”").assert(polite)
+
+        state =
+            SearchState(
+                mode = SearchMode.Editing,
+                query = "47",
+                waitsForSearch = true,
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("4711").assertExists()
+        compose.onNodeWithText("Press Search to look up “47”").assert(notLive)
+
+        state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "47",
+                waitsForSearch = true,
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("4711").assertExists()
+        compose.onNodeWithText("Press Search to look up “47”").assert(notLive)
     }
 
     @Test

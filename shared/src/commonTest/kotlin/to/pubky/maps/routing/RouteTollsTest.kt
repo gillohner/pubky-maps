@@ -250,7 +250,7 @@ class RouteTollsTest {
             assertTrue(chunkMeters <= MAX_TRACE_METERS, "Chunk $chunk exceeded 800 km: $chunkMeters")
         }
 
-        // Non-heavy car route with tolled steps traces ONLY tolled stretches, whereas heavy routes trace full legs.
+        // Multi-leg route slices cover each leg within MAX_TRACE_POINTS and MAX_TRACE_METERS.
         val pts = List(300) { i -> GeoPoint(47.0 + i * 0.001, 8.0) }
         val route =
             Route(
@@ -266,14 +266,12 @@ class RouteTollsTest {
                 legs = listOf(RouteLeg(1_800.0, 30_000.0, 0..2, pts.lastIndex, hasToll = true)),
                 hasToll = true,
             )
-        val lightSlices = buildTraceTollSlices(route, VehicleProfile.Default)
-        assertEquals(listOf(248..272), lightSlices.map { it.range })
-        val heavySlices = buildTraceTollSlices(route, VehicleProfile(weightTonnes = 4.2))
-        assertEquals(listOf(0..299), heavySlices.map { it.range })
+        val slices = buildTraceRouteSlices(route)
+        assertEquals(listOf(0..299), slices.map { it.range })
     }
 
     @Test
-    fun computeTraceTollsReassemblesSequentialChunksAndAbortsOnFailure() =
+    fun computeRouteTraceAttributesReassemblesSequentialChunksAndAbortsOnFailure() =
         runTest {
             val pts = List(121) { i -> GeoPoint(45.0, 0.0 + i * 0.14) }
             val route =
@@ -305,12 +303,20 @@ class RouteTollsTest {
                             """"edges":[{"toll":true,"length":500.0,"begin_shape_index":0,"end_shape_index":$end,"end_node":{"admin_index":0}}]}"""
                     }
                 }
-            val geo = computeTraceTolls(route, "https://trace.example", VehicleProfile(weightTonnes = 4.2), twoSliceTrace, workDispatcher)
+            val result =
+                computeRouteTraceAttributes(
+                    route = route,
+                    mode = TravelMode.Car,
+                    server = "https://trace.example",
+                    includeTolls = true,
+                    traceClient = twoSliceTrace,
+                    work = workDispatcher,
+                )
             assertEquals(2, seenPolylines.size)
-            assertEquals(setOf("AT", "IT"), geo?.tolledCountries)
-            assertEquals(setOf(1), geo?.nonVignetteTollSteps)
+            assertEquals(setOf("AT", "IT"), result?.tollGeo?.tolledCountries)
+            assertEquals(setOf(1), result?.tollGeo?.nonVignetteTollSteps)
 
-            // Failure on any chunk immediately aborts and returns null.
+            // Failure on a tolled chunk clears tollGeo while preserving partial tunnels if any.
             var calls = 0
             val partialFailTrace =
                 TollTraceRouting { _, encoded ->
@@ -318,14 +324,64 @@ class RouteTollsTest {
                     if (calls == 1) {
                         val end = decodePolyline6(encoded).lastIndex
                         """{"units":"kilometers","admins":[{"country_code":"AT"}],""" +
-                            """"edges":[{"toll":true,"length":500.0,"begin_shape_index":0,"end_shape_index":$end,"end_node":{"admin_index":0}}]}"""
+                            """"edges":[{"toll":true,"tunnel":true,"length":500.0,"speed":80.0,""" +
+                            """"begin_shape_index":0,"end_shape_index":$end,"end_node":{"admin_index":0}}]}"""
                     } else {
                         null
                     }
                 }
-            assertNull(
-                computeTraceTolls(route, "https://trace.example", VehicleProfile(weightTonnes = 4.2), partialFailTrace, workDispatcher),
-            )
+            val partialResult =
+                computeRouteTraceAttributes(
+                    route = route,
+                    mode = TravelMode.Car,
+                    server = "https://trace.example",
+                    includeTolls = true,
+                    traceClient = partialFailTrace,
+                    work = workDispatcher,
+                )
+            assertNull(partialResult?.tollGeo)
+            assertEquals(1, partialResult?.tunnels?.tunnels?.size)
+
+            // Failing on a non-tolled stretch of a light-car route falls back to tolled stretches alone
+            // so vignette and step toll notices are never lost.
+            val legPts = List(20) { i -> GeoPoint(47.0 + i * 0.001, 8.0) }
+            val lightRoute =
+                Route(
+                    points = legPts,
+                    seconds = 300.0,
+                    meters = 2_000.0,
+                    steps =
+                        listOf(
+                            RouteStep("Free city street.", Turn.Depart, 1_000.0, legPts[0], shapeIndex = 0, toll = false),
+                            RouteStep("French motorway.", Turn.Merge, 1_000.0, legPts[10], shapeIndex = 10, toll = true),
+                            RouteStep("Arrive.", Turn.Arrive, 0.0, legPts.last(), shapeIndex = 19, toll = false),
+                        ),
+                    hasToll = true,
+                )
+            val fallbackTrace =
+                TollTraceRouting { _, encoded ->
+                    val decodedCount = decodePolyline6(encoded).size
+                    if (decodedCount == 20) {
+                        // Full-leg slice fails edge_walk on an untolled bridge.
+                        null
+                    } else {
+                        // Fallback tolled-stretch slice (points 8..19) succeeds.
+                        val end = decodedCount - 1
+                        """{"units":"kilometers","admins":[{"country_code":"FR"}],""" +
+                            """"edges":[{"toll":true,"length":1.0,"begin_shape_index":0,"end_shape_index":$end,"end_node":{"admin_index":0}}]}"""
+                    }
+                }
+            val fallbackResult =
+                computeRouteTraceAttributes(
+                    route = lightRoute,
+                    mode = TravelMode.Car,
+                    server = "https://trace.example",
+                    includeTolls = true,
+                    traceClient = fallbackTrace,
+                    work = workDispatcher,
+                )
+            assertEquals(setOf("FR"), fallbackResult?.tollGeo?.tolledCountries)
+            assertEquals(setOf(1), fallbackResult?.tollGeo?.nonVignetteTollSteps)
         }
 
     private fun readRoutingFixture(fileName: String): String =
