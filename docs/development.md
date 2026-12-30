@@ -105,6 +105,10 @@ the build, including the generated SQLDelight code and core bindings. Warnings i
 (`build.gradle.kts`). On Linux this covers the Android code; the iOS compiles have the same rule but
 run only on macOS.
 
+Test code opts in to kotlinx-coroutines' experimental API in every file (`build.gradle.kts`): the
+test clock (`runCurrent`, `advanceUntilIdle`, `StandardTestDispatcher`) is marked experimental, so a
+test needs no `@OptIn(ExperimentalCoroutinesApi::class)` of its own.
+
 The iOS targets compile only on macOS; on Linux Gradle skips them.
 
 ## Run

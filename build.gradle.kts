@@ -35,8 +35,15 @@ subprojects {
     }
     // A warning in the app's own code fails the build (a deprecated call, a check that is always
     // true), so none piles up unseen; test code is left out, its warnings fail nothing.
+    // Test code opts in to kotlinx-coroutines' experimental API once here: the test clock
+    // (runCurrent, advanceUntilIdle, StandardTestDispatcher, ...) is marked experimental and nearly
+    // every test uses it, so per-file opt-ins were missed and buried the other test warnings.
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach {
-        if (!name.contains("Test")) compilerOptions.allWarningsAsErrors.set(true)
+        if (!name.contains("Test")) {
+            compilerOptions.allWarningsAsErrors.set(true)
+        } else {
+            compilerOptions.optIn.add("kotlinx.coroutines.ExperimentalCoroutinesApi")
+        }
     }
 }
 
