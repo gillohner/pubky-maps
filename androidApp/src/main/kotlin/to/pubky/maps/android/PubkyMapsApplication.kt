@@ -226,56 +226,80 @@ class PubkyMapsApplication : Application() {
     private val offlinePubky: SqlOfflinePubkyStore by lazy { androidOfflinePubkyStore(this) }
 
     /** Place pages and the map's Pubky places layer, with the place cache in the no-backup folder. */
-    val places: PlaceServices by lazy {
-        androidPlaceServices(
-            context = this,
-            scope = scope,
-            settings = settingsRepository,
-            appVersion = BuildConfig.VERSION_NAME,
-            viewer = { signedInKey() },
-            health = serviceHealth,
-            offline = offlinePubky,
-            localities = offlineSources,
-            details = offlineSources,
-            // The account is made in onCreate; its state is followed from the first collection on.
-            typed =
-                TypedPostsInputs(
-                    core::get,
-                    flow { emitAll(account.controller.state) },
-                    flow { emitAll(writes.own.map { it.sentTypedPostDeletes }.distinctUntilChanged()) },
-                ),
-            localMapFiles = { regions.mapFiles },
-            readablePinakes = pinakesShapes::readable,
-            pinakesLimits = pinakesShapes::limitsOf,
-            pinakesResolves = pinakesShapes::resolvesOf,
-            wheelchairOffline = offlineSources,
-            bitcoinOffline = offlineSources,
-            veganOffline = offlineSources,
-            motorhomeOffline = offlineSources,
-            core = core::get,
-            findOverturePlace = offlineSources::overturePlace,
-            tileUrlRewrite = benchmarkSatelliteRewrite(this),
-            osmAuth = { osmAccount.controller.currentAuth() },
-            onOsmUnauthorized = { token -> osmAccount.controller.onTokenRejected(token) },
-            overpassFallback = overpassFallback,
-            fuelPrices = fuelPrices,
-            chargerStatus = chargerStatusRepository,
-        )
-    }
+    private val placesLazy =
+        lazy {
+            androidPlaceServices(
+                context = this,
+                scope = scope,
+                settings = settingsRepository,
+                appVersion = BuildConfig.VERSION_NAME,
+                viewer = { signedInKey() },
+                health = serviceHealth,
+                offline = offlinePubky,
+                localities = offlineSources,
+                details = offlineSources,
+                // The account is made in onCreate; its state is followed from the first collection on.
+                typed =
+                    TypedPostsInputs(
+                        core::get,
+                        flow { emitAll(account.controller.state) },
+                        flow { emitAll(writes.own.map { it.sentTypedPostDeletes }.distinctUntilChanged()) },
+                    ),
+                localMapFiles = { regions.mapFiles },
+                readablePinakes = pinakesShapes::readable,
+                pinakesLimits = pinakesShapes::limitsOf,
+                pinakesResolves = pinakesShapes::resolvesOf,
+                wheelchairOffline = offlineSources,
+                bitcoinOffline = offlineSources,
+                veganOffline = offlineSources,
+                motorhomeOffline = offlineSources,
+                core = core::get,
+                findOverturePlace = offlineSources::overturePlace,
+                tileUrlRewrite = benchmarkSatelliteRewrite(this),
+                osmAuth = { osmAccount.controller.currentAuth() },
+                onOsmUnauthorized = { token -> osmAccount.controller.onTokenRejected(token) },
+                overpassFallback = overpassFallback,
+                fuelPrices = fuelPrices,
+                chargerStatus = chargerStatusRepository,
+            )
+        }
+
+    val places: PlaceServices by placesLazy
+
+    /** Active [DirectionsController] without initializing [placesLazy] during a cold restore. */
+    internal val activeDirectionsOrNull
+        get() = if (placesLazy.isInitialized()) placesLazy.value.directions else null
 
     /** Whether an activity is visible; registered first in [onCreate], before any activity starts. */
     private lateinit var appForeground: AppForeground
 
+    private val guidanceRuntimeLazy =
+        lazy {
+            AndroidGuidanceRuntime(
+                application = this,
+                directions = checkNotNull(places.directions),
+                settings = settingsRepository,
+                mainScope = mainScope,
+                ioScope = scope,
+                isAppForeground = appForeground.inForeground,
+            ).also { it.start() }
+        }
+
     /** Keeps guidance location updates, voice prompts, and ongoing notification alive off screen. */
-    val guidanceRuntime: AndroidGuidanceRuntime by lazy {
-        AndroidGuidanceRuntime(
+    val guidanceRuntime: AndroidGuidanceRuntime by guidanceRuntimeLazy
+
+    /** Active [AndroidGuidanceRuntime] without initializing [placesLazy] during a cold restore. */
+    internal val activeGuidanceRuntimeOrNull
+        get() = if (guidanceRuntimeLazy.isInitialized()) guidanceRuntimeLazy.value else null
+
+    /** Launches [LockedGuidanceActivity] when the screen sleeps during active pre-arrival guidance on the map. */
+    val lockScreenGuidance: AndroidLockScreenGuidance by lazy {
+        AndroidLockScreenGuidance(
             application = this,
-            directions = checkNotNull(places.directions),
-            settings = settingsRepository,
-            mainScope = mainScope,
-            ioScope = scope,
-            isAppForeground = appForeground.inForeground,
-        ).also { it.start() }
+            directions = { activeDirectionsOrNull },
+            settings = { settingsRepository.settings.value },
+            serviceRunning = { activeGuidanceRuntimeOrNull?.speechOwned?.value == true },
+        )
     }
 
     private fun signedInKey(): String? =

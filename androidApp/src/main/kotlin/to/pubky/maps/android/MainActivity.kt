@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
                 osmAccount = app.osmAccount,
                 guidanceBackground = app.guidanceRuntime,
                 openMapFromNotification = openMapFromNotification.receiveAsFlow(),
+                onMapDestinationChange = app.lockScreenGuidance::onMapDestinationChanged,
             )
         }
     }
@@ -111,6 +112,7 @@ class MainActivity : ComponentActivity() {
     // network); the core keeps an approval that arrives meanwhile.
     override fun onStart() {
         super.onStart()
+        app.lockScreenGuidance.onMainStarted()
         app.account.controller.onForeground()
         // Writes, notes, and OSM place edits that waited for a connection are tried again.
         app.writes.flush()
@@ -118,9 +120,27 @@ class MainActivity : ComponentActivity() {
         app.places.osmEdits?.flush()
     }
 
+    override fun onResume() {
+        super.onResume()
+        app.lockScreenGuidance.onMainResumed()
+    }
+
+    override fun onPause() {
+        app.lockScreenGuidance.onMainPaused(this)
+        super.onPause()
+    }
+
     override fun onStop() {
+        app.lockScreenGuidance.onMainStopped()
         app.account.controller.onBackground()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) {
+            app.lockScreenGuidance.onMainStopped(force = true)
+        }
+        super.onDestroy()
     }
 
     /** Pubky Ring's return link, a map link another app sent (a link or shared text), or a GPX file. */

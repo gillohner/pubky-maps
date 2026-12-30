@@ -3242,7 +3242,7 @@ internal class SatelliteImageryState(
 
 /** Dead-reckoned guidance position and heading drawn instead of the live GPS dot when estimated. */
 @Immutable
-internal data class EstimatedLocation(
+data class EstimatedLocation(
     val point: GeoPoint,
     val bearingDegrees: Double,
 )

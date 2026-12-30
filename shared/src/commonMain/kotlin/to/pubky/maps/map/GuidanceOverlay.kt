@@ -73,6 +73,8 @@ fun GuidanceOverlay(
     snackbarHostState: SnackbarHostState,
     onOpenMapData: () -> Unit,
     snackbars: Boolean = true,
+    showStops: Boolean = true,
+    creditsEnabled: Boolean = true,
     notice: @Composable () -> Unit,
 ) {
     // What guidance last showed, for the banner and the bar while they leave.
@@ -84,7 +86,7 @@ fun GuidanceOverlay(
     val searchOpen = searchUi?.state?.open == true
     val activeResultsUi = searchUi?.takeIf { searchOpen && it.state.showingResults }
     val searchShowingResults = activeResultsUi != null
-    val stopsAhead = if (ui.directions.mode == TravelMode.Transit) emptyList() else ui.directions.stopsAhead
+    val stopsAhead = if (!showStops || ui.directions.mode == TravelMode.Transit) emptyList() else ui.directions.stopsAhead
     var wasGuiding by rememberSaveable { mutableStateOf(guiding) }
     var stopsExpanded by rememberSaveable { mutableStateOf(false) }
     if (guiding && !wasGuiding) stopsExpanded = false
@@ -166,7 +168,7 @@ fun GuidanceOverlay(
                         }
                     }
                 }
-                val credits: @Composable () -> Unit = { CreditsChip(attribution, onClick = onOpenMapData) }
+                val credits: @Composable () -> Unit = { CreditsChip(attribution, onClick = onOpenMapData, enabled = creditsEnabled) }
                 AlongRouteResultsBottomLayout(
                     wide = wide,
                     aboveCard = {
@@ -191,10 +193,10 @@ fun GuidanceOverlay(
                             GuidanceBar(
                                 ui = ui,
                                 modifier = (if (wide) width else Modifier).heightIn(max = resultsSheetMaxHeight),
-                                showStops = !searchOpen && ui.guidedPlace == null,
+                                showStops = showStops && !searchOpen && ui.guidedPlace == null,
                                 stopsExpanded = stopsExpanded,
                                 onStopsExpandedChange = { stopsExpanded = it },
-                                renderStops = !sideOverlayAtTopEnd,
+                                renderStops = showStops && !sideOverlayAtTopEnd,
                             )
                         }
                     },

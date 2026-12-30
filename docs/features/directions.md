@@ -409,6 +409,36 @@ planning fades out under them; when it ends they slide out again and route plann
   **Add stop** when both fit on one row), and stop rows wrap up to two lines instead of cutting off
   after one. The round buttons keep the size of the map's others.
 
+### On the lock screen
+
+- While Settings → Privacy → **Show guidance on the lock screen** is on (the default), pre-arrival
+  guidance is running, `GuidanceService` owns the session (`GuidanceBackground.speechOwned`),
+  `MainActivity` is in front with the map open, and the phone has a secure
+  lock (`PIN`, pattern, or password), turning the screen off opens a separate non-exported
+  `singleInstance` activity (`LockedGuidanceActivity`, empty task affinity, excluded from Recents,
+  `setShowWhenLocked(true)`, never `setTurnScreenOn`) from `MainActivity.onPause()` while the screen
+  is non-interactive (falling back to `ACTION_SCREEN_OFF` only if the page was not created yet) so
+  waking the phone shows active guidance without unlocking first. `MainActivity` never uses
+  `showWhenLocked` and stays untouched in its own task behind the OS lock screen.
+- `LockedGuidancePage` shows only the live map, active route line, next turn banner (including **Find
+  a new route** when off route), remaining time/distance and arrival time, **End**, voice switch,
+  **Re-centre**, passive map attribution, and passive GPS/tunnel notices. It never speaks, never
+  vibrates, and never collects positions on its own (`GuidanceService` owns speech and location,
+  and `GuidanceRoute` handles vibration once). Tapping the map or attribution opens nothing,
+  **Search**, stop editing, place cards, dialogs, links, account, and settings are absent, the
+  screen is not forced awake (`KeepScreenOn` is omitted), and there is no Unlock button: swiping
+  up or pressing Back shows the phone's lock screen (PIN, pattern, or password) without ending
+  guidance.
+- `LockedGuidanceActivity` ignores anything in its intent and finishes on unlock
+  (`ACTION_USER_PRESENT` or resuming while unlocked), **End**, arrival, when the setting turns off,
+  when `GuidanceService` stops owning the session, or if created without active pre-arrival guidance
+  and an active service.
+- Turning **Show guidance on the lock screen** off, running without `GuidanceService` (such as public
+  transport without location permission or a refused service start), locking without a secure screen
+  lock, leaving the map or app before screen off, or a system refusal of the background activity
+  start leaves only the OS lock screen and the private ongoing notification, with no crash or retry
+  loop.
+
 ### Following you
 
 - Each position is put on the route's line. Of two parts about as near (as on a street the route
@@ -631,10 +661,13 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `routing/Valhalla.kt`, `routing/RouteAlternatives.kt`, `routing/Routing.kt`: the Valhalla client,
   alternative route filtering/callouts, and server list.
 - `routing/Guidance.kt`, `routing/GuidanceEstimation.kt`, `routing/GuidanceViews.kt`,
-  `routing/GuidanceSearchViews.kt`, `routing/GuidanceNotification.kt`, `map/GuidanceRoute.kt`,
+  `routing/GuidanceSearchViews.kt`, `routing/GuidanceNotification.kt`,
+  `routing/LockScreenGuidance.kt`, `map/LockedGuidancePage.kt`, `map/GuidanceRoute.kt`,
   `map/GuidanceFollow.kt`, `map/GuidancePosition.kt`, `map/GuidanceOverlay.kt`,
-  `map/AlongRoutePins.kt`, `androidApp/src/main/kotlin/to/pubky/maps/android/GuidanceService.kt`:
-  guidance, tunnel dead reckoning, background foreground service, notification state, and
+  `map/AlongRoutePins.kt`, `androidApp/src/main/kotlin/to/pubky/maps/android/GuidanceService.kt`,
+  `androidApp/src/main/kotlin/to/pubky/maps/android/LockedGuidanceActivity.kt`,
+  `androidApp/src/main/kotlin/to/pubky/maps/android/LockScreenGuidanceHost.kt`: guidance, tunnel
+  dead reckoning, lock-screen activity, background foreground service, notification state, and
   along-route stop pins.
 - `routing/VoicePrompts.kt`, `routing/Speaker.kt`: voice.
 - `routing/GuidanceCues.kt`, `androidMain/.../routing/GuidanceCues.android.kt`: vibration.

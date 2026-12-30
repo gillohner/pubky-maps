@@ -44,6 +44,7 @@ internal fun settingsToReset(
             add("Open in other apps")
         }
         storedOnlineToReset(settings)?.let(::add)
+        if (!settings.guidanceOnLockScreen) add("Show guidance on the lock screen")
         if (!settings.mushroomPickingBans) add("Mushroom picking bans")
         if (!settings.cameraRulesByCountry) add("Camera rules by country")
         if (!settings.voiceGuidance) add("Voice guidance")

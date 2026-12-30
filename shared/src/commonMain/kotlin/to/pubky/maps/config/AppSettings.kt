@@ -212,6 +212,12 @@ data class AppSettings(
      * photos, kept in [streetPhotosLayer]); read through [isDetailOn].
      */
     val mapDetails: Map<MapDetail, Boolean> = emptyMap(),
+    /**
+     * While guiding, turning the screen off opens [LockedGuidanceActivity] over the secure lock
+     * screen without unlocking first (Settings → Privacy → Show guidance on the lock screen); on by
+     * default.
+     */
+    val guidanceOnLockScreen: Boolean = true,
 ) {
     companion object {
         /**
