@@ -1,21 +1,38 @@
 package to.pubky.maps.android
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -29,8 +46,10 @@ import to.pubky.maps.map.TransitVectorStop
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.ui.PubkyMapsTheme
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TransitVectorRouteSheetTest {
     @get:Rule
     val compose = createComposeRule()
@@ -317,5 +336,199 @@ class TransitVectorRouteSheetTest {
         assertEquals(1, retried)
         compose.onNodeWithText("Stops need a connection.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("No stops listed for this line.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun phoneHeaderMatchesBodyEndMarginAndWrapsLongTitleAndStopsAtLargeFont() {
+        val longTitle = "Zürich Flughafen, Fracht → Schaffhausen, Bahnhofplatz Süd"
+        val longStop = "Zürich Flughafen, Terminal 2 / Check-in Ost und Fernbusbahnhof"
+        val longRoute =
+            s2.copy(
+                from = "Zürich Flughafen, Fracht",
+                to = "Schaffhausen, Bahnhofplatz Süd",
+                corridorRoutes = emptyList(),
+            )
+        val longDetails =
+            details.copy(
+                stops =
+                    listOf(
+                        details.stops.first().copy(name = longStop),
+                        details.stops.last(),
+                    ),
+            )
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                PubkyMapsTheme(darkTheme = false) {
+                    Column(Modifier.testTag("sheet-col").width(412.dp).verticalScroll(rememberScrollState())) {
+                        TransitVectorRouteHeader(route = longRoute, onBack = null, onClose = null)
+                        TransitVectorRouteBody(
+                            route = longRoute,
+                            details = longDetails,
+                            focusedStop = null,
+                            onSelectCorridorRoute = {},
+                            onFocusStop = {},
+                            onOpenStop = {},
+                            onOpenOsmRelation = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        val containerBounds = compose.onNodeWithTag("sheet-col").fetchSemanticsNode().boundsInRoot
+        val titleNode = compose.onNodeWithText(longTitle).assertIsDisplayed()
+        val titleBounds = titleNode.fetchSemanticsNode().boundsInRoot
+        val pxPerDp = compose.density.density
+        assertTrue(
+            "Expected >= 16 dp end margin on phone header, got ${(containerBounds.right - titleBounds.right) / pxPerDp} dp",
+            containerBounds.right - titleBounds.right >= 15.5f * pxPerDp,
+        )
+        assertNotEllipsized(longTitle, minLines = 3)
+        compose.onNodeWithText(longStop).performScrollTo().assertIsDisplayed()
+        assertNotEllipsized(longStop, minLines = 3)
+        val osmBounds =
+            compose
+                .onNodeWithText("Open route on OpenStreetMap")
+                .performScrollTo()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue("Expected OSM link height >= 48 dp, got ${osmBounds.height / pxPerDp}", osmBounds.height >= 47.5f * pxPerDp)
+    }
+
+    @Test
+    fun shortCorridorChipMeetsMinimumTouchTargetAndRetryAlignsWithText() {
+        val shortLineRoute =
+            TappedTransitRoute(
+                relId = 1L,
+                modeRaw = "bus",
+                mode = TransitLegMode.Bus,
+                ref = "1",
+                refs = listOf("1", "4"),
+                colourHex = "#6A1B9A",
+                name = "Bus 1",
+                from = "Ebikon",
+                to = "Obernau",
+                operatorName = "VBL",
+                corridorRoutes =
+                    listOf(
+                        CorridorTransitRoute(1L, "1", "Ebikon", "Obernau", "#6A1B9A"),
+                        CorridorTransitRoute(4L, "4", "Hubelmatt", "Bahnhof", "#1565C0"),
+                    ),
+            )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                Column(Modifier.width(412.dp).verticalScroll(rememberScrollState())) {
+                    TransitVectorRouteBody(
+                        route = shortLineRoute,
+                        details =
+                            TransitVectorRouteDetails(
+                                emptyList(),
+                                emptyList(),
+                                allLineStops = true,
+                                stopsStatus = TransitRouteStopsStatus.Failed,
+                            ),
+                        focusedStop = null,
+                        onSelectCorridorRoute = {},
+                        onFocusStop = {},
+                        onOpenStop = {},
+                        onOpenOsmRelation = {},
+                        onRetryStops = {},
+                    )
+                }
+            }
+        }
+
+        val pxPerDp = compose.density.density
+        val chipBounds = compose.onNode(hasText("4") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected chip width >= 48 dp, got ${chipBounds.width / pxPerDp}", chipBounds.width >= 47.5f * pxPerDp)
+        assertTrue("Expected chip height >= 48 dp, got ${chipBounds.height / pxPerDp}", chipBounds.height >= 47.5f * pxPerDp)
+
+        val failedBounds = compose.onNodeWithText("Stops could not be loaded.").fetchSemanticsNode().boundsInRoot
+        val retryButtonBounds = compose.onNode(hasText("Try again") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val retryTextBounds = compose.onNodeWithText("Try again", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected Try again button height >= 48 dp, got ${retryButtonBounds.height / pxPerDp}",
+            retryButtonBounds.height >= 47.5f * pxPerDp,
+        )
+        assertTrue(
+            "Expected Try again text left (${retryTextBounds.left}) aligned with message (${failedBounds.left})",
+            abs(retryTextBounds.left - failedBounds.left) <= 1f * pxPerDp,
+        )
+    }
+
+    @Test
+    fun rtlAndHeaderActionsPreserveMarginsAndCallbacks() {
+        var backed = 0
+        var closed = 0
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+                LocalDensity provides Density(base.density, fontScale = 2f),
+            ) {
+                PubkyMapsTheme(darkTheme = false) {
+                    Column(Modifier.testTag("rtl-col").width(360.dp).verticalScroll(rememberScrollState())) {
+                        TransitVectorRouteHeader(
+                            route = s2.copy(from = "Zürich Flughafen, Fracht", to = "Schaffhausen, Bahnhofplatz"),
+                            onBack = { backed++ },
+                            onClose = { closed++ },
+                        )
+                        TransitVectorRouteBody(
+                            route = s2.copy(corridorRoutes = emptyList()),
+                            details =
+                                TransitVectorRouteDetails(
+                                    emptyList(),
+                                    emptyList(),
+                                    allLineStops = true,
+                                    stopsStatus = TransitRouteStopsStatus.Failed,
+                                ),
+                            focusedStop = null,
+                            onSelectCorridorRoute = {},
+                            onFocusStop = {},
+                            onOpenStop = {},
+                            onOpenOsmRelation = {},
+                            onRetryStops = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        val pxPerDp = compose.density.density
+        val failedBounds = compose.onNodeWithText("Stops could not be loaded.").fetchSemanticsNode().boundsInRoot
+        val retryTextBounds = compose.onNodeWithText("Try again", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected RTL Try again text right (${retryTextBounds.right}) aligned with message (${failedBounds.right})",
+            abs(retryTextBounds.right - failedBounds.right) <= 1f * pxPerDp,
+        )
+        val osmBounds =
+            compose
+                .onNodeWithText("Open route on OpenStreetMap")
+                .performScrollTo()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue("Expected RTL OSM link height >= 48 dp, got ${osmBounds.height / pxPerDp}", osmBounds.height >= 47.5f * pxPerDp)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Close").performClick()
+        assertEquals(1, backed)
+        assertEquals(1, closed)
+    }
+
+    private fun assertNotEllipsized(
+        text: String,
+        minLines: Int = 1,
+    ) {
+        val matcher = SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult) and hasText(text)
+        val node = compose.onNode(matcher).fetchSemanticsNode()
+        val results = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        assertTrue("Expected text layout for $text", results.isNotEmpty())
+        val layout = results.first()
+        assertTrue("Expected >= $minLines lines for '$text', got ${layout.lineCount}", layout.lineCount >= minLines)
+        assertFalse("'$text' overflowed height", layout.didOverflowHeight)
+        for (line in 0 until layout.lineCount) {
+            assertFalse("Line $line of '$text' was ellipsized", layout.isLineEllipsized(line))
+        }
     }
 }
