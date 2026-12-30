@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.place.OpeningSchedule
 import to.pubky.maps.place.Wheelchair
+import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
@@ -410,41 +411,43 @@ internal fun OsmPlaceDetailSections(
         OsmPaymentKind.entries.forEach { kind ->
             val current = form.payments[kind]
             val unknownPayment = unmappedChipOsmValue(baseTags, kind.osmKey)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            NoteWithAction(
                 modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
-            ) {
-                Column(Modifier.weight(1f).padding(end = Space.sm)) {
-                    Text(kind.label, style = MaterialTheme.typography.bodyLarge)
-                    if (unknownPayment != null) {
-                        Text(
-                            "On OpenStreetMap: $unknownPayment",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                note = {
+                    Column(Modifier.padding(end = Space.sm)) {
+                        Text(kind.label, style = MaterialTheme.typography.bodyLarge)
+                        if (unknownPayment != null) {
+                            Text(
+                                "On OpenStreetMap: $unknownPayment",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                action = {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        FilterChip(
+                            selected = current == true,
+                            onClick = {
+                                val next = if (current == true) null else true
+                                onFormChange(form.copy(payments = form.payments + (kind to next)))
+                            },
+                            enabled = fieldsEnabled,
+                            label = { Text("Yes") },
+                        )
+                        FilterChip(
+                            selected = current == false,
+                            onClick = {
+                                val next = if (current == false) null else false
+                                onFormChange(form.copy(payments = form.payments + (kind to next)))
+                            },
+                            enabled = fieldsEnabled,
+                            label = { Text("No") },
                         )
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                    FilterChip(
-                        selected = current == true,
-                        onClick = {
-                            val next = if (current == true) null else true
-                            onFormChange(form.copy(payments = form.payments + (kind to next)))
-                        },
-                        enabled = fieldsEnabled,
-                        label = { Text("Yes") },
-                    )
-                    FilterChip(
-                        selected = current == false,
-                        onClick = {
-                            val next = if (current == false) null else false
-                            onFormChange(form.copy(payments = form.payments + (kind to next)))
-                        },
-                        enabled = fieldsEnabled,
-                        label = { Text("No") },
-                    )
-                }
-            }
+                },
+            )
         }
     }
 
