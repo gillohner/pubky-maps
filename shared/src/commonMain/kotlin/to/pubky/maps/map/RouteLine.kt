@@ -59,6 +59,7 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.routing.label
 import to.pubky.maps.routing.pickTappedAlternative
 import to.pubky.maps.routing.wrapLongitude
 import to.pubky.maps.ui.MapColors
@@ -514,7 +515,7 @@ internal fun RouteAlternativeLabels(
     alternatives.forEach { option ->
         key(option.routeIndex) {
             val spec =
-                remember(option.timeText, option.noMotorway, dark, clampedFontScale, textMeasurer, density) {
+                remember(option.timeText, option.noMotorway, option.emissionNote, dark, clampedFontScale, textMeasurer, density) {
                     buildAlternativeLabelSpec(option, dark, textMeasurer, density, clampedFontScale)
                 }
             SymbolLayer(
@@ -555,8 +556,13 @@ private fun buildAlternativeLabelSpec(
     val secondaryColor = if (dark) MapColors.RouteAlternativeLabelSubtextDark else MapColors.RouteAlternativeLabelSubtextLight
     val fillColor = if (dark) MapColors.RouteAlternativeLabelDark else MapColors.RouteAlternativeLabelLight
     val borderColor = if (dark) MapColors.RouteAlternativeLabelBorderDark else MapColors.RouteAlternativeLabelBorderLight
-    val primaryText = option.timeText.ifEmpty { if (option.noMotorway) "No motorway" else "" }
-    val secondaryText = if (option.timeText.isNotEmpty() && option.noMotorway) "No motorway" else null
+    val secondaryTags =
+        listOfNotNull(
+            if (option.noMotorway) "No motorway" else null,
+            option.emissionNote?.label(),
+        ).joinToString(" · ")
+    val primaryText = option.timeText.ifEmpty { secondaryTags }
+    val secondaryText = if (option.timeText.isNotEmpty() && secondaryTags.isNotEmpty()) secondaryTags else null
     val primarySize = with(density) { (12.dp * fontScale).toSp() }
     val secondarySize = with(density) { (10.5.dp * fontScale).toSp() }
     val line1 =

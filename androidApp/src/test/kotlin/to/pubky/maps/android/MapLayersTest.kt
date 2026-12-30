@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -81,6 +82,14 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.SpeciesForecast
+import to.pubky.maps.routing.EmissionZone
+import to.pubky.maps.routing.EmissionZoneMapCompliance
+import to.pubky.maps.routing.EmissionZoneSeverity
+import to.pubky.maps.routing.LocalRouteOptions
+import to.pubky.maps.routing.MapEmissionZoneDetail
+import to.pubky.maps.routing.RouteEmissionZoneDetail
+import to.pubky.maps.routing.RouteOptions
+import to.pubky.maps.routing.ZoneCrossing
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchState
@@ -108,6 +117,9 @@ class MapLayersTest {
     private var details by mutableStateOf(MapLayerChoice.DEFAULT_DETAILS)
     private var usable by mutableStateOf(true)
     private var foragingInSeason by mutableStateOf(false)
+    private var hasEmissionClass by mutableStateOf(false)
+    private var emissionZone by mutableStateOf<MapEmissionZoneDetail?>(null)
+    private var openedMyVehicle = 0
     private var unreachable by mutableStateOf(emptyList<String>())
     private var bitcoinNeedsList by mutableStateOf(false)
     private val changes = mutableListOf<String>()
@@ -127,40 +139,52 @@ class MapLayersTest {
 
     private fun show(layers: Boolean = true) {
         compose.setContent {
-            PubkyMapsTheme {
-                PlaceholderMap(
-                    mapModifier = Modifier.pointerInput(Unit) { detectDragGestures { _, drag -> mapDragged += drag.getDistance() } },
-                    snackbarHostState = snackbars,
-                    foragingCell = foragingCell,
-                    foragingRegion = foragingRegion,
-                    mushroomPickingBans = mushroomPickingBans,
-                    onOpenMushroomPickingBans = { openedMushroomPickingBans++ },
-                    foragingNow = foragingNow,
-                    onCloseForagingCell = { foragingCell = null },
-                    placePage = placePage,
-                    mapDataShown = mapDataShown,
-                    search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
-                    layers =
-                        if (layers) {
-                            MapLayersUi(
-                                choice = MapLayerChoice(type, details, usable),
-                                onMapTypeChange = {
-                                    changes += "type ${it.key}"
-                                    type = it
-                                },
-                                onDetailChange = { detail, on ->
-                                    changes += "${detail.key} $on"
-                                    details = if (on) details + detail else details - detail
-                                },
-                                unreachable = unreachable,
-                                onRetry = { retries++ },
-                                bitcoinNeedsList = bitcoinNeedsList,
-                                foragingInSeason = foragingInSeason,
-                            )
-                        } else {
-                            null
-                        },
-                )
+            CompositionLocalProvider(
+                LocalRouteOptions provides
+                    RouteOptions(
+                        vehicle = to.pubky.maps.config.VehicleProfile.Default,
+                        onVehicleChange = {},
+                        onOpenMyVehicle = { openedMyVehicle++ },
+                    ),
+            ) {
+                PubkyMapsTheme {
+                    PlaceholderMap(
+                        mapModifier = Modifier.pointerInput(Unit) { detectDragGestures { _, drag -> mapDragged += drag.getDistance() } },
+                        snackbarHostState = snackbars,
+                        foragingCell = foragingCell,
+                        foragingRegion = foragingRegion,
+                        mushroomPickingBans = mushroomPickingBans,
+                        onOpenMushroomPickingBans = { openedMushroomPickingBans++ },
+                        foragingNow = foragingNow,
+                        onCloseForagingCell = { foragingCell = null },
+                        emissionZone = emissionZone,
+                        onCloseEmissionZone = { emissionZone = null },
+                        placePage = placePage,
+                        mapDataShown = mapDataShown,
+                        search = MapSearch(searchState, recents = emptyList(), userLocation = null, actions = SearchActions()),
+                        layers =
+                            if (layers) {
+                                MapLayersUi(
+                                    choice = MapLayerChoice(type, details, usable),
+                                    onMapTypeChange = {
+                                        changes += "type ${it.key}"
+                                        type = it
+                                    },
+                                    onDetailChange = { detail, on ->
+                                        changes += "${detail.key} $on"
+                                        details = if (on) details + detail else details - detail
+                                    },
+                                    unreachable = unreachable,
+                                    onRetry = { retries++ },
+                                    bitcoinNeedsList = bitcoinNeedsList,
+                                    foragingInSeason = foragingInSeason,
+                                    hasEmissionClass = hasEmissionClass,
+                                )
+                            } else {
+                                null
+                            },
+                    )
+                }
             }
         }
     }
@@ -202,7 +226,8 @@ class MapLayersTest {
         compose.onNodeWithText("Offline mode").assertDoesNotExist()
         compose.onNodeWithText("Trail conditions").assertDoesNotExist()
         compose.onNodeWithText("Foraging").assertDoesNotExist()
-        val visibleDetails = MapDetail.entries.filter { it != MapDetail.Foraging }
+        compose.onNodeWithText("Emission zones").assertDoesNotExist()
+        val visibleDetails = MapDetail.entries.filter { it != MapDetail.Foraging && it != MapDetail.EmissionZones }
         assertEquals(
             // The handle steps the panel between half the screen and its top.
             listOf(SHEET_HANDLE, "Default", "Terrain", "Satellite") + visibleDetails.map { it.title },
@@ -238,6 +263,99 @@ class MapLayersTest {
         closeByTheHandle()
         openLayers()
         detail("Foraging").assertDoesNotExist()
+    }
+
+    @Test
+    fun emissionZonesShowsOnlyWhenVehicleHasEmissionClassOrAlreadyOn() {
+        show()
+        openLayers()
+        detail("Emission zones").assertDoesNotExist()
+
+        hasEmissionClass = true
+        compose.waitForIdle()
+        detail("Emission zones").performScrollTo().assertIsDisplayed().assertIsOff()
+
+        hasEmissionClass = false
+        compose.waitForIdle()
+        detail("Emission zones").assertDoesNotExist()
+
+        closeByTheHandle()
+        details = details + MapDetail.EmissionZones
+        openLayers()
+        detail("Emission zones").performScrollTo().assertIsDisplayed().assertIsOn()
+
+        // Turning Emission zones off while no emission class is set keeps the tile until closed.
+        detail("Emission zones").performClick()
+        detail("Emission zones").assertIsDisplayed().assertIsOff()
+        closeByTheHandle()
+        openLayers()
+        detail("Emission zones").assertDoesNotExist()
+    }
+
+    @Test
+    fun emissionZonesTileScreenshotsLight() {
+        hasEmissionClass = true
+        details = details + MapDetail.EmissionZones
+        show()
+        openLayers()
+        detail("Emission zones").performScrollTo().assertIsDisplayed().assertIsOn()
+        captureScreenRoboImage("screenshots/map-layers-emission-zones-phone-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun emissionZonesTileScreenshotsDark() {
+        hasEmissionClass = true
+        details = details + MapDetail.EmissionZones
+        show()
+        openLayers()
+        detail("Emission zones").performScrollTo().assertIsDisplayed().assertIsOn()
+        captureScreenRoboImage("screenshots/map-layers-emission-zones-phone-dark.png")
+    }
+
+    @Test
+    fun tappingEmissionZoneOnMapOpensRuleDialogWithoutRouteCrossingSentence() {
+        val munich =
+            EmissionZone(
+                id = "osm:r4016166",
+                country = "DE",
+                name = "Umweltzone München",
+                dieselMinEuro = 5,
+                sticker = "de_green",
+                hours = "24/7",
+                source = "Umweltbundesamt + OpenStreetMap",
+                checkedDate = "2026-12-29",
+                url = "https://stadt.muenchen.de/infos/umweltzone-muenchen.html",
+                ruleNote = "Green sticker required; diesel Euro 5 or better",
+            )
+        show()
+        emissionZone =
+            MapEmissionZoneDetail(
+                zone = munich,
+                compliance = EmissionZoneMapCompliance.Blocked,
+                detail =
+                    RouteEmissionZoneDetail(
+                        zone = munich,
+                        shortName = "Munich",
+                        crossing = ZoneCrossing.Crosses,
+                        severity = EmissionZoneSeverity.Blocked,
+                        ruleText = "Diesel below Euro 5 not allowed",
+                        hoursText = "24/7",
+                        outOfHours = false,
+                        needsEmissionClassAction = true,
+                    ),
+            )
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Umweltzone München").assertIsDisplayed()
+        compose.onNodeWithText("Diesel below Euro 5 not allowed").assertIsDisplayed()
+        compose.onNodeWithText("Route crosses this zone.").assertDoesNotExist()
+        compose.onNodeWithText("Active hours: 24/7").assertIsDisplayed()
+        compose.onNodeWithText("Source: Umweltbundesamt + OpenStreetMap · checked 2026-12-29").assertIsDisplayed()
+        captureScreenRoboImage("screenshots/map-emission-zone-dialog-phone-light.png")
+        compose.onNodeWithText("My vehicle").performClick()
+        assertEquals(1, openedMyVehicle)
+        assertEquals(null, emissionZone)
     }
 
     @Test
@@ -715,7 +833,11 @@ class MapLayersTest {
         unreachable = listOf("the hiking layer")
         show()
         openLayers()
-        for (layer in MapDetail.entries.filter { it != MapDetail.Foraging }) detail(layer.title).assertExists()
+        for (layer in MapDetail.entries.filter { it != MapDetail.Foraging && it != MapDetail.EmissionZones }) {
+            detail(
+                layer.title,
+            ).assertExists()
+        }
         captureScreenRoboImage("screenshots/map-layers-large-font-phone-light.png")
         // No text of the panel is cut or ellipsized: each wraps to the lines it needs and every line fits its box.
         val texts =

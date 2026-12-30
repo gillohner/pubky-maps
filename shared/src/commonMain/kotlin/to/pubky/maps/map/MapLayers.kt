@@ -101,6 +101,8 @@ data class MapLayersUi(
     val bitcoinNeedsList: Boolean = false,
     /** Whether [MapDetail.Foraging] is currently in season (shown in the panel only in season until Nature exists). */
     val foragingInSeason: Boolean = false,
+    /** Whether Settings → My vehicle sets an emission class (gates [MapDetail.EmissionZones] in the panel). */
+    val hasEmissionClass: Boolean = false,
 )
 
 /**
@@ -139,16 +141,21 @@ internal fun MapLayersPanel(
         SectionTitle("Map type")
         MapTypeRow(ui.choice, ui.onMapTypeChange)
         var keepForagingWhileOpen by remember { mutableStateOf(false) }
+        var keepEmissionZonesWhileOpen by remember { mutableStateOf(false) }
         var wasVisible by remember { mutableStateOf(false) }
         if (visible != wasVisible) {
-            if (visible) keepForagingWhileOpen = MapDetail.Foraging in ui.choice.details
+            if (visible) {
+                keepForagingWhileOpen = MapDetail.Foraging in ui.choice.details
+                keepEmissionZonesWhileOpen = MapDetail.EmissionZones in ui.choice.details
+            }
             wasVisible = visible
         }
         val onTheMapDetails = MapDetail.entries.filter { it.section == MapDetailSection.OnTheMap }
         val highlightDetails =
             MapDetail.entries.filter {
                 it.section == MapDetailSection.HighlightPlaces &&
-                    (it != MapDetail.Foraging || ui.foragingInSeason || it in ui.choice.details || keepForagingWhileOpen)
+                    (it != MapDetail.Foraging || ui.foragingInSeason || it in ui.choice.details || keepForagingWhileOpen) &&
+                    (it != MapDetail.EmissionZones || ui.hasEmissionClass || it in ui.choice.details || keepEmissionZonesWhileOpen)
             }
         SectionTitle(MapDetailSection.OnTheMap.title)
         DetailGrid(onTheMapDetails, ui.choice, ui.statuses, ui.onDetailChange)
@@ -456,6 +463,7 @@ internal val MapDetail.look: DetailLook
             MapDetail.Wheelchair -> DetailLook(AppIcons.Accessible, MapColors.WheelchairLayer)
             MapDetail.Vegan -> DetailLook(AppIcons.Eco, MapColors.VeganLayer)
             MapDetail.Motorhomes -> DetailLook(AppIcons.RvHookup, MapColors.MotorhomesLayer)
+            MapDetail.EmissionZones -> DetailLook(AppIcons.Shield, MapColors.EmissionZonesLayer)
             MapDetail.Foraging -> DetailLook(AppIcons.Forest, MapColors.ForagingLayer)
         }
 

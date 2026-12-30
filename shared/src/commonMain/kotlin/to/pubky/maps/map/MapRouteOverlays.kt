@@ -98,6 +98,7 @@ import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.LastRouteStore
+import to.pubky.maps.routing.MapEmissionZoneDetail
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitItinerary
@@ -287,6 +288,7 @@ internal class MapStyleLayersInput(
     val pickingArea: Boolean,
     val locationState: LocationState,
     val foraging: ForagingMapState,
+    val emissionZoneMapData: EmissionZoneMapData = EmptyEmissionZoneMapData,
     val places: PlaceServices?,
     val writes: MapWriteConfig,
     val scope: CoroutineScope,
@@ -369,6 +371,14 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             shown,
             under = poiBase?.overlayAnchor,
             onSelect = { trail, at -> openTapped(trail.toPlaceRef(at)) },
+        )
+    }
+    if (input.emissionZoneMapData.features.features
+            .isNotEmpty()
+    ) {
+        EmissionZoneMapLayers(
+            mapData = input.emissionZoneMapData,
+            under = poiBase?.overlayAnchor,
         )
     }
     val pins = input.pins
@@ -752,6 +762,7 @@ class MapRouteUiState(
     val transitRouteSheetStopState: MutableState<SheetStop?> = mutableStateOf(null),
     val focusedTransitVectorStopState: MutableState<GeoPoint?> = mutableStateOf(null),
     val mapFuelOverlayState: MutableState<MapFuelOverlayState> = mutableStateOf(MapFuelOverlayState()),
+    val selectedEmissionZoneState: MutableState<MapEmissionZoneDetail?> = mutableStateOf(null),
 ) {
     val pickingArea: Boolean get() = pickingAreaState.value
 
@@ -806,6 +817,7 @@ fun rememberMapRouteUiState(): MapRouteUiState {
     val tappedTransitRouteDetailsState = remember { mutableStateOf<TransitVectorRouteDetails?>(null) }
     val transitRouteSheetStopState = remember { mutableStateOf<SheetStop?>(null) }
     val focusedTransitVectorStopState = remember { mutableStateOf<GeoPoint?>(null) }
+    val selectedEmissionZoneState = remember { mutableStateOf<MapEmissionZoneDetail?>(null) }
     return remember(
         tappedState,
         routeHostPlaceState,
@@ -844,6 +856,7 @@ fun rememberMapRouteUiState(): MapRouteUiState {
         tappedTransitRouteDetailsState,
         transitRouteSheetStopState,
         focusedTransitVectorStopState,
+        selectedEmissionZoneState,
     ) {
         MapRouteUiState(
             tappedState = tappedState,
@@ -883,6 +896,7 @@ fun rememberMapRouteUiState(): MapRouteUiState {
             tappedTransitRouteDetailsState = tappedTransitRouteDetailsState,
             transitRouteSheetStopState = transitRouteSheetStopState,
             focusedTransitVectorStopState = focusedTransitVectorStopState,
+            selectedEmissionZoneState = selectedEmissionZoneState,
         )
     }
 }
@@ -947,6 +961,7 @@ internal class MapRouteMapState(
     val heldDetailsPendingMove: MutableState<Set<MapDetail>>,
     val poiTiles: PoiTiles,
     val satelliteWindow: MutableState<SatelliteLayerWindow?>,
+    val emissionZoneMapData: EmissionZoneMapData = EmptyEmissionZoneMapData,
 )
 
 @Stable
@@ -1186,6 +1201,7 @@ internal fun MapRouteOverlaysAndScreen(
         search?.controller?.close()
         links.onClosePlace()
         ui.tappedState.value = null
+        ui.selectedEmissionZoneState.value = null
         foraging.clearSelection()
     }
     val pickedForagingCell =
@@ -1548,6 +1564,7 @@ private fun MapRouteScreen(
     val currentSession by rememberUpdatedState(session)
     val currentShown by rememberUpdatedState(session.shown)
     val currentRouteUri by rememberUpdatedState(session.directionsState?.placeUri)
+    val currentEmissionZoneDetails by rememberUpdatedState(map.emissionZoneMapData.detailsById)
     val haptics = LocalHapticFeedback.current
     val foraging = map.foraging
     val servers = context.servers
@@ -1608,6 +1625,8 @@ private fun MapRouteScreen(
         onOpenMushroomPickingBans = context.onOpenMushroomPickingBans,
         foragingCredits = servers[Service.OpenMeteo].flatMap { it.attribution }.distinct(),
         onCloseForagingCell = foraging.closeSheets,
+        emissionZone = ui.selectedEmissionZoneState.value,
+        onCloseEmissionZone = { ui.selectedEmissionZoneState.value = null },
         imageryNote = NO_SHARPER_IMAGERY_TEXT.takeIf { slots.satellite.noSharperImagery },
         update = slots.update,
         snackbarHostState = map.snackbarHostState,
@@ -1745,6 +1764,14 @@ private fun MapRouteScreen(
                                                                 ui.tappedTransitRouteDetailsState.value = null
                                                                 ui.focusedTransitVectorStopState.value = null
                                                                 ui.transitRouteSheetStopState.value = null
+                                                            } else if (currentEmissionZoneDetails.isNotEmpty()) {
+                                                                mapState
+                                                                    .emissionZoneAt(
+                                                                        event.screenOffset,
+                                                                        currentEmissionZoneDetails,
+                                                                    )?.let { zone ->
+                                                                        ui.selectedEmissionZoneState.value = zone
+                                                                    }
                                                             }
                                                         }
                                                     }
@@ -1920,6 +1947,8 @@ private fun rememberLayerStatusPresentation(
                 transitCatalogPending = currentMap.detailLayers.transitCatalogPending,
                 transitOverpass = transitOverpassState,
                 transitOverpassViewCheck = transitViewMemo.get(transitOverpassCells, view),
+                emissionZonesLoaded = currentMap.detailLayers.emissionZonesLoaded,
+                emissionZones = currentMap.detailLayers.emissionZones,
                 held = currentMap.layerHeld.value,
                 heldDetails = currentMap.heldDetailsPendingMove.value,
             )

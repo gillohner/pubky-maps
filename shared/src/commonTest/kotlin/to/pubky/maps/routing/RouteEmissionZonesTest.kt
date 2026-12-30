@@ -807,4 +807,135 @@ class RouteEmissionZonesTest {
         assertTrue(actual.getValue("Madrid/crit3Petrol/Mon14").all { it.startsWith("Check:") })
         assertTrue(actual.getValue("Madrid/euro4Diesel/Mon14").all { it.startsWith("Check:") })
     }
+
+    @Test
+    fun directionsControllerAutoSelectsNonBlockedAlternativeWhenPrimaryCrossesBlockedLez() =
+        runTest {
+            val munichThrough =
+                Route(
+                    listOf(GeoPoint(48.248, 11.651), GeoPoint(48.137, 11.575), GeoPoint(48.066, 11.615)),
+                    seconds = 1_476.0, // ~25 min
+                    meters = 25_800.0,
+                )
+            val munichBypass =
+                Route(
+                    listOf(GeoPoint(48.248, 11.651), GeoPoint(48.160, 11.810), GeoPoint(48.066, 11.615)),
+                    seconds = 1_728.0, // ~29 min (+4 min)
+                    meters = 40_600.0,
+                )
+            val fakeRouting =
+                object : Routing, AlternativeRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(munichThrough, "https://v.test")
+
+                    override suspend fun routeWithAlternatives(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                        maxAlternatives: Int,
+                    ): RouteAnswer = RouteAnswer.Found(munichThrough, "https://v.test", alternatives = listOf(munichBypass))
+                }
+            var activeVehicle = euro4Diesel
+            val euro6DieselWithGreen =
+                VehicleProfile(
+                    kind = VehicleKind.Car,
+                    fuelOrPlug = "fuel:diesel",
+                    emissionClass = EmissionClass.Euro6,
+                    stickers = setOf(VehicleSticker.GermanGreen),
+                )
+            val controller =
+                DirectionsController(
+                    routing = fakeRouting,
+                    scope = this,
+                    vehicle = { activeVehicle },
+                    work = coroutineContext[kotlin.coroutines.ContinuationInterceptor] as kotlinx.coroutines.CoroutineDispatcher,
+                    emissionZonesProvider = { bundledZones },
+                    nowAtPoint = { weekdayMorning },
+                )
+            controller.start("osm:node/1", munichThrough.points.last(), munichThrough.points.first())
+            advanceUntilIdle()
+
+            val dir = controller.directions.value!!
+            val found = dir.status as RouteStatus.Found
+            assertEquals(1, found.selectedIndex)
+            assertEquals(munichBypass, found.route)
+            assertTrue(dir.emissionZones.isEmpty())
+            assertEquals(AlternativeEmissionNote.BlockedZone, found.alternativeOptions.single().emissionNote)
+            assertEquals(0, found.alternativeOptions.single().routeIndex)
+
+            // Tapping the faster blocked route selects it and marks the bypass pill as Avoids zone.
+            controller.selectAlternative(0)
+            advanceUntilIdle()
+            val afterPick = controller.directions.value!!
+            val foundAfterPick = afterPick.status as RouteStatus.Found
+            assertEquals(0, foundAfterPick.selectedIndex)
+            assertTrue(afterPick.emissionZones.any { it.severity == EmissionZoneSeverity.Blocked && "Munich" in it.line })
+            assertEquals(AlternativeEmissionNote.AvoidsBlockedZone, foundAfterPick.alternativeOptions.single().emissionNote)
+
+            // Clearing restrictions via My vehicle updates alternative pill notes without re-routing.
+            activeVehicle = euro6DieselWithGreen
+            controller.onVehicleChanged(activeVehicle)
+            advanceUntilIdle()
+            val afterClear = controller.directions.value!!
+            assertTrue(afterClear.emissionZones.isEmpty())
+            assertEquals(null, (afterClear.status as RouteStatus.Found).alternativeOptions.single().emissionNote)
+        }
+
+    @Test
+    fun selectPreferredCarRouteIndexKeepsPrimaryWhenAllRoutesAreBlocked() {
+        val blocked =
+            listOf(
+                RouteEmissionZoneWarning(
+                    severity = EmissionZoneSeverity.Blocked,
+                    line = "Berlin: green sticker needed",
+                    details = emptyList(),
+                    needsEmissionClassAction = false,
+                ),
+            )
+        val noteOnly =
+            listOf(
+                RouteEmissionZoneWarning(
+                    severity = EmissionZoneSeverity.Note,
+                    line = "London: charge applies",
+                    details = emptyList(),
+                    needsEmissionClassAction = false,
+                ),
+            )
+        assertEquals(0, selectPreferredCarRouteIndex(listOf(noteOnly, emptyList())))
+        assertEquals(0, selectPreferredCarRouteIndex(listOf(blocked, blocked)))
+        assertEquals(2, selectPreferredCarRouteIndex(listOf(blocked, blocked, noteOnly)))
+    }
+
+    @Test
+    fun evaluateMapEmissionZoneDistinguishesComplianceAndFiltersInactivePhases() {
+        val munich = bundledZones.first { it.id == "osm:r4016166" }
+        val berlin = bundledZones.first { it.id == "osm:r14980" }
+        val strasbourgPhases = bundledZones.filter { "Strasbourg" in it.name }
+        assertTrue(strasbourgPhases.size >= 2, "Expected current and future Strasbourg phases")
+
+        val munichBlocked = evaluateMapEmissionZone(munich, euro4Diesel) { weekdayMorning }
+        assertEquals(EmissionZoneMapCompliance.Blocked, munichBlocked?.compliance)
+
+        val euro6DieselWithGreen =
+            VehicleProfile(
+                kind = VehicleKind.Car,
+                fuelOrPlug = "fuel:diesel",
+                emissionClass = EmissionClass.Euro6,
+                stickers = setOf(VehicleSticker.GermanGreen),
+            )
+        val munichAllowed = evaluateMapEmissionZone(munich, euro6DieselWithGreen) { weekdayMorning }
+        assertEquals(EmissionZoneMapCompliance.Allowed, munichAllowed?.compliance)
+
+        val berlinNote =
+            evaluateMapEmissionZone(
+                berlin,
+                VehicleProfile(kind = VehicleKind.Car, fuelOrPlug = "fuel:octane_95", emissionClass = EmissionClass.Euro5),
+            ) { weekdayMorning }
+        assertEquals(EmissionZoneMapCompliance.CheckOrNote, berlinNote?.compliance)
+
+        val activeStrasbourg = strasbourgPhases.mapNotNull { evaluateMapEmissionZone(it, euro4Diesel) { weekdayMorning } }
+        assertEquals(1, activeStrasbourg.size, "Future 2027 Strasbourg phase must not show in Dec 2026: $activeStrasbourg")
+    }
 }

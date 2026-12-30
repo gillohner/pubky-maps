@@ -82,6 +82,7 @@ class MapLayersGridTest {
                                     choice = MapLayerChoice(MapType.Default, MapLayerChoice.DEFAULT_DETAILS, usable = true),
                                     statuses = mapOf(MapDetail.Wheelchair to MapDetailStatus.TooFarOut(14.0)),
                                     foragingInSeason = true,
+                                    hasEmissionClass = true,
                                 ),
                         )
                     }

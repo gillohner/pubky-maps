@@ -41,6 +41,7 @@ import to.pubky.maps.place.ForagingForest
 import to.pubky.maps.place.ForestSummary
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.MapEmissionZoneDetail
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.isAppDark
 import kotlin.time.Instant
@@ -127,6 +128,8 @@ internal fun PlaceholderMap(
     foragingNow: Instant? = null,
     foragingCredits: List<AttributionLink> = emptyList(),
     onCloseForagingCell: () -> Unit = {},
+    emissionZone: MapEmissionZoneDetail? = null,
+    onCloseEmissionZone: () -> Unit = {},
     imageryNote: String? = null,
     layerNotice: MapNotice.LayerStatus? = null,
     onTapLayerNotice: (MapNotice.LayerStatus) -> Unit = {},
@@ -183,6 +186,8 @@ internal fun PlaceholderMap(
         foragingNow = foragingNow,
         foragingCredits = foragingCredits,
         onCloseForagingCell = onCloseForagingCell,
+        emissionZone = emissionZone,
+        onCloseEmissionZone = onCloseEmissionZone,
         imageryNote = imageryNote,
         layerNotice = layerNotice,
         onTapLayerNotice = onTapLayerNotice,

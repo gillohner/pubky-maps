@@ -69,6 +69,7 @@ class MapLayerStatusUiTest {
         ),
     )
     private var usable by mutableStateOf(true)
+    private var hasEmissionClass by mutableStateOf(false)
     private var statuses by mutableStateOf<Map<MapDetail, MapDetailStatus>>(emptyMap())
     private var layerNotice by mutableStateOf<MapNotice.LayerStatus?>(null)
     private var tappedNotices = mutableListOf<MapNotice.LayerStatus>()
@@ -88,6 +89,7 @@ class MapLayerStatusUiTest {
                             MapLayersUi(
                                 choice = MapLayerChoice(MapType.Default, details, usable),
                                 statuses = statuses,
+                                hasEmissionClass = hasEmissionClass,
                             ),
                         layerNotice = layerNotice,
                         onTapLayerNotice = { tappedNotices += it },
@@ -190,6 +192,7 @@ class MapLayerStatusUiTest {
 
     @Test
     fun everyMapDetailStatusRendersInPanel() {
+        hasEmissionClass = true
         show()
         compose.onNodeWithContentDescription("Map layers").performClick()
         compose.waitForIdle()

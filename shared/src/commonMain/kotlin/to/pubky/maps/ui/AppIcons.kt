@@ -442,6 +442,15 @@ object AppIcons {
         )
     }
 
+    /** Material Symbols Rounded "shield" (weight 400; Apache-2.0), used by the Emission zones layer tile. */
+    val Shield: ImageVector by lazy {
+        icon(
+            "Shield",
+            "M480-80q-139-35-229.5-159.5T160-516v-244q0-24 14-44.5t37-29.5l240-90q14-5 29-5t29 5l240 90q23 9 37 29.5t14 44.5v244" +
+                "q0 152-90.5 276.5T480-80Zm0-84q104-33 172-132t68-220v-230l-240-90-240 90v230q0 121 68 220t172 132Zm0-316Z",
+        )
+    }
+
     val Restaurant: ImageVector by lazy {
         icon(
             "Restaurant",

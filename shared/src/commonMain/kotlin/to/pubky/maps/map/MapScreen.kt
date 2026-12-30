@@ -95,7 +95,11 @@ import to.pubky.maps.account.ProfileAvatar
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.routing.EmissionZoneDetailDialog
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.LocalRouteOptions
+import to.pubky.maps.routing.MapEmissionZoneDetail
+import to.pubky.maps.routing.RouteEmissionZoneWarning
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SEARCH_HINT
 import to.pubky.maps.search.SEARCH_OFFLINE_HINT
@@ -128,6 +132,7 @@ import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.TransitionScopes
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberAssistiveService
+import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.sharedBoundsOf
 import to.pubky.maps.ui.sidePanelWidth
 
@@ -301,6 +306,9 @@ fun MapScreen(
     foragingNow: kotlin.time.Instant? = null,
     foragingCredits: List<AttributionLink> = emptyList(),
     onCloseForagingCell: () -> Unit = {},
+    /** Selected emission zone tapped on the map when the optional Emission zones layer is active. */
+    emissionZone: MapEmissionZoneDetail? = null,
+    onCloseEmissionZone: () -> Unit = {},
     /** A small passive note shown above the credits chip (e.g. "No sharper imagery here" past zoom 14 on Sentinel-2). */
     imageryNote: String? = null,
     /** Status notice for the detail layer switched on last while it draws nothing. */
@@ -1094,6 +1102,30 @@ fun MapScreen(
             credits = foragingCredits,
             snackbars = { if (snackbarOwner == SnackbarOwner.Foraging) PanelSnackbars(snackbarHostState) },
         )
+        if (emissionZone != null) {
+            val openLink = rememberSafeLinkOpener()
+            val routeOptions = LocalRouteOptions.current
+            SystemBack { onCloseEmissionZone() }
+            EmissionZoneDetailDialog(
+                warning =
+                    RouteEmissionZoneWarning(
+                        severity = emissionZone.detail.severity,
+                        line = emissionZone.zone.name,
+                        details = listOf(emissionZone.detail),
+                        needsEmissionClassAction = emissionZone.detail.needsEmissionClassAction,
+                    ),
+                onOpenUrl = openLink,
+                onOpenMyVehicle =
+                    routeOptions?.onOpenMyVehicle?.let { open ->
+                        {
+                            onCloseEmissionZone()
+                            open()
+                        }
+                    },
+                onDismiss = onCloseEmissionZone,
+                showCrossing = false,
+            )
+        }
     }
 }
 

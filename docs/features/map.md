@@ -322,7 +322,9 @@ post composer:
    off until you turn them on.
 3. **Highlight places**: **Bitcoin** (places that take bitcoin), **Vegan**, **Wheelchair access**,
    **Outdoor essentials** (drinking water, toilets, shelters and picnic sites), and **Motorhomes**
-   (caravan sites, campsites, dump stations and water points), off until you turn them on. Until the
+   (caravan sites, campsites, dump stations and water points), off until you turn them on.
+   **Emission zones** appears here when Settings → **My vehicle** sets an **Emission class** (or
+   while it is switched on). Until the
    Nature theme exists, **Foraging** (mushroom fruiting forecast) also appears here when foraging
    is in season at the map's hemisphere (March–November in the Northern Hemisphere, September–May in
    the Southern Hemisphere) or while it is switched on. Offline mode is in Settings → Offline maps
@@ -342,6 +344,7 @@ post composer:
 | Wheelchair access | Green, yellow and red dots from zoom 14, badges from zoom 16 ([below](#wheelchair-access)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
 | Motorhomes | Small slate-teal, pine and brown dots from zoom 11, badges from zoom 14 ([below](#motorhomes)) | Place details and map layers: Overpass online, and your regions and areas offline |
+| Emission zones | Bundled low emission and urban-toll polygons from zoom 9, coloured red (blocked), amber (check/sticker/hours/toll) or green (allowed) for your vehicle; tap a zone for rules, hours, official link and **My vehicle** | Bundled offline boundaries (`routing/lez.tsv.gz`: UBA, BNZFE, NDW, OpenStreetMap) |
 | Foraging (in season) | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
 
 - The choice is kept in the settings, and the map opens with it the next time (an older saved

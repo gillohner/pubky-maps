@@ -76,6 +76,8 @@ import to.pubky.maps.place.WheelchairLayer
 import to.pubky.maps.place.WheelchairPlace
 import to.pubky.maps.place.gridCellOf
 import to.pubky.maps.place.osmBitcoinPlace
+import to.pubky.maps.routing.EmissionZone
+import to.pubky.maps.routing.EmissionZoneStore
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
@@ -1376,6 +1378,23 @@ class MapLayerStatusTest {
             watchJob.cancel()
         }
 
+    @Test
+    fun emissionZonesStatusExcludesFutureAndExpiredPhases() {
+        val futureAndExpired =
+            EmissionZoneStore.parse(
+                "Z\tfuture:1\tNL\tFuture 2099 Zone\tlez\t\t6\t\t\t\t\t\t24/7\t2099-01-01\t\tNDW\t2026-12-30\t\t\t\n" +
+                    "P\t8.30,47.04,8.32,47.06\t8.30,47.04;8.32,47.04;8.32,47.06;8.30,47.06;8.30,47.04\n" +
+                    "Z\texpired:1\tDE\tExpired 2020 Zone\tlez\t\t4\t\t\t\t\t\t24/7\t\t2020-01-01\tUBA\t2026-12-30\t\t\t\n" +
+                    "P\t9.0,48.0,9.1,48.1\t9.0,48.0;9.1,48.0;9.1,48.1;9.0,48.1;9.0,48.0\n",
+            )
+        val status =
+            detailStatus(
+                MapDetail.EmissionZones,
+                emptySignalsFor(MapDetail.EmissionZones, lucerneView).copy(emissionZones = futureAndExpired),
+            )
+        assertEquals(MapDetailStatus.Empty(null), status)
+    }
+
     private fun minZoomOf(detail: MapDetail): Double =
         when (detail) {
             MapDetail.PubkyPlaces -> MapPlacesLayer.MIN_ZOOM
@@ -1384,6 +1403,7 @@ class MapLayerStatusTest {
             MapDetail.Wheelchair -> WheelchairLayer.MIN_ZOOM
             MapDetail.Vegan -> VeganLayer.MIN_ZOOM
             MapDetail.Motorhomes -> MotorhomeLayer.MIN_ZOOM
+            MapDetail.EmissionZones -> EMISSION_ZONE_MIN_ZOOM
             MapDetail.Foraging -> ForagingLayer.MIN_ZOOM
             MapDetail.Transit -> TransitOverpassLayer.MIN_ZOOM
             MapDetail.Bookmarks, MapDetail.Cycling, MapDetail.Hiking, MapDetail.Bitcoin -> 0.0
@@ -1408,6 +1428,7 @@ class MapLayerStatusTest {
             vegan = CellLayerState(zoomedOut = false, loading = true),
             motorhomes = CellLayerState(zoomedOut = false, loading = true),
             trailConditions = CellLayerState(zoomedOut = false, loading = true),
+            emissionZonesLoaded = false,
             foraging = ForagingLayerState(zoomedOut = false, loading = true),
         )
     }
@@ -1466,6 +1487,8 @@ class MapLayerStatusTest {
                     places = listOf(MotorhomePlace(OsmId(OsmType.Node, 1), point.lat, point.lon, "M", MotorhomeKind.CaravanSite)),
                     zoomedOut = false,
                 ),
+            emissionZonesLoaded = true,
+            emissionZones = syntheticZonesAt(point),
             trailConditions =
                 CellLayerState(
                     places =
@@ -1546,7 +1569,20 @@ class MapLayerStatusTest {
             motorhomes = CellLayerState(places = emptyList(), zoomedOut = false),
             trailConditions = CellLayerState(places = emptyList(), zoomedOut = false),
             transitOverpass = CellLayerState(places = emptyList(), zoomedOut = false),
+            emissionZonesLoaded = true,
+            emissionZones = emptyList(),
             foraging = ForagingLayerState(cells = emptyList(), zoomedOut = false),
+        )
+    }
+
+    private fun syntheticZonesAt(point: GeoPoint): List<EmissionZone> {
+        val w = point.lon - 0.005
+        val s = point.lat - 0.005
+        val e = point.lon + 0.005
+        val n = point.lat + 0.005
+        return EmissionZoneStore.parse(
+            "Z\ttest:1\tCH\tTest Zone\tlez\t\t5\t\t\t\t\t\t24/7\t\t\tOpenStreetMap\t2026-12-30\t\t\t\n" +
+                "P\t$w,$s,$e,$n\t$w,$s;$e,$s;$e,$n;$w,$n;$w,$s\n",
         )
     }
 

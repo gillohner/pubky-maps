@@ -181,7 +181,12 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     a ban. Tapping any zone line shows whether the route crosses or ends inside the zone, the rule,
     active hours, official link, source, check date and a road-sign disclaimer. Changing only fuel,
     emission class or stickers re-evaluates the route locally without asking the routing server
-    again. The app never says a route is allowed or clear of zones.
+    again. For two-point **Car** routes, when the primary route crosses a blocked zone and one of
+    the routing server's returned alternatives clears all blocked zones, the app picks the first
+    clear alternative automatically (with no extra routing request) and labels blocked
+    (`Emission zone`) or clearing (`Avoids zone`) pills on the map; when no returned alternative
+    clears the zone (including destinations inside a zone or metro-spanning zones), the app warns
+    only. The app never says a route is allowed or clear of zones.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps

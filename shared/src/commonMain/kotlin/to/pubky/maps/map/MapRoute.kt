@@ -100,6 +100,7 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.ServerLists
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.config.fallbackSatelliteViewBox
 import to.pubky.maps.config.nextSatelliteLayerWindow
 import to.pubky.maps.config.reaches
@@ -187,9 +188,13 @@ import to.pubky.maps.routes.SavedRouteMessage
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.EmissionZone
+import to.pubky.maps.routing.EmissionZoneStore
 import to.pubky.maps.routing.KeptRoute
 import to.pubky.maps.routing.KeptRouteState
 import to.pubky.maps.routing.LastRouteStore
+import to.pubky.maps.routing.LocalRouteOptions
+import to.pubky.maps.routing.MapEmissionZoneDetail
 import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.RouteStart
 import to.pubky.maps.routing.RouteStatus
@@ -775,6 +780,21 @@ fun MapRoute(
             transitReloadTokenState = ui.transitReloadTokenState,
         )
     val transitOn = MapDetail.Transit in shownDetails
+    val vehicle = LocalRouteOptions.current?.vehicle ?: VehicleProfile.Default
+    val hasEmissionClass = vehicle.emissionClass != null
+    val emissionZonesOn = MapDetail.EmissionZones in shownDetails
+    LaunchedEffect(emissionZonesOn) {
+        if (emissionZonesOn) {
+            launch { EmissionZoneStore.ensureLoaded() }
+            launch { PlaceTimeZones.ensureLoaded() }
+        }
+    }
+    val emissionZonesVersion by EmissionZoneStore.version.collectAsStateWithLifecycle()
+    val timeZonesVersion by PlaceTimeZones.version.collectAsStateWithLifecycle()
+    val emissionZonesLoaded = remember(emissionZonesVersion) { EmissionZoneStore.isLoaded }
+    val emissionZones =
+        remember(emissionZonesVersion, emissionZonesOn) { if (emissionZonesOn) EmissionZoneStore.currentZones() else emptyList() }
+    val emissionZoneMapData = rememberEmissionZoneMapData(emissionZones, vehicle, timeZonesVersion)
     val detailLayers =
         rememberMapDetailLayers(
             places = places,
@@ -783,6 +803,9 @@ fun MapRoute(
             currentStyleUrl = fallback.current?.url,
             foraging = foraging,
             foragingInSeason = isForagingSeason(rest?.lat ?: startView?.lat ?: 0.0),
+            hasEmissionClass = hasEmissionClass,
+            emissionZonesLoaded = emissionZonesLoaded,
+            emissionZones = emissionZones,
             layers = layers,
             transitVectorActive = transitVector.active,
             customTransitServer = transitVector.customTransitServer,
@@ -832,6 +855,7 @@ fun MapRoute(
             pickingArea = pickingArea,
             locationState = locationState,
             foraging = foraging,
+            emissionZoneMapData = emissionZoneMapData,
             places = places,
             writes = writes,
             scope = scope,
@@ -1050,6 +1074,7 @@ fun MapRoute(
             heldDetailsPendingMove = heldDetailsPendingMove,
             poiTiles = poiTiles,
             satelliteWindow = satelliteWindow,
+            emissionZoneMapData = emissionZoneMapData,
         )
     MapRouteSessionAndOverlays(
         context = context,
@@ -1163,6 +1188,13 @@ private fun MapRouteSessionAndOverlays(
             clearDepartureRunNavigation(ui, places?.departures)
         }
         previousSearchMode = mode
+    }
+    LaunchedEffect(searchOpen, linkOpening, linkedShownPlace, tapped, guiding, MapDetail.EmissionZones in shownDetails) {
+        if (searchOpen || linkOpening || linkedShownPlace != null || tapped != null || guiding ||
+            MapDetail.EmissionZones !in shownDetails
+        ) {
+            ui.selectedEmissionZoneState.value = null
+        }
     }
     LaunchedEffect(searchOpen, linkOpening, linkedShownPlace, tapped, guiding) {
         if (searchOpen || linkOpening || linkedShownPlace != null || tapped != null || guiding) {
@@ -3381,6 +3413,8 @@ internal class MapDetailLayers(
     val customTransitServer: Boolean,
     val transitCatalogPending: Boolean,
     val transitVectorDrawn: State<Boolean>,
+    val emissionZonesLoaded: Boolean = false,
+    val emissionZones: List<EmissionZone> = emptyList(),
     val onRetryDetail: (MapDetail) -> Unit,
 ) {
     val satelliteActive: Boolean get() = typeTiles.value?.first == MapType.Satellite
@@ -3391,7 +3425,8 @@ internal class MapDetailLayers(
                 motorhomePlaces.value != null ||
                 trailWays.value != null ||
                 transitVectorDrawn.value ||
-                transitOverpassCollections.value?.isEmpty == false
+                transitOverpassCollections.value?.isEmpty == false ||
+                emissionZones.isNotEmpty()
 
     fun creditLayers(satelliteCredits: List<AttributionLink>): List<AttributionLink> =
         (
@@ -3417,6 +3452,9 @@ private fun rememberMapDetailLayers(
     currentStyleUrl: String?,
     foraging: ForagingMapState,
     foragingInSeason: Boolean,
+    hasEmissionClass: Boolean,
+    emissionZonesLoaded: Boolean,
+    emissionZones: List<EmissionZone>,
     layers: MapLayerConfig,
     transitVectorActive: Boolean = false,
     customTransitServer: Boolean = false,
@@ -3627,6 +3665,7 @@ private fun rememberMapDetailLayers(
                 },
                 bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),
                 foragingInSeason = foragingInSeason,
+                hasEmissionClass = hasEmissionClass,
             )
         } else {
             null
@@ -3668,6 +3707,8 @@ private fun rememberMapDetailLayers(
         customTransitServer = customTransitServer,
         transitCatalogPending = transitCatalogPending,
         transitVectorDrawn = transitVectorDrawnHolder,
+        emissionZonesLoaded = emissionZonesLoaded,
+        emissionZones = emissionZones,
         onRetryDetail = { detail ->
             when (detail) {
                 MapDetail.PubkyPlaces -> {
@@ -3715,7 +3756,7 @@ private fun rememberMapDetailLayers(
                     foraging.retryAll()
                 }
 
-                MapDetail.Bookmarks, MapDetail.Outdoor -> {}
+                MapDetail.Bookmarks, MapDetail.Outdoor, MapDetail.EmissionZones -> {}
             }
         },
     )

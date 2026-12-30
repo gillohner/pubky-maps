@@ -1,5 +1,7 @@
 package to.pubky.maps.map
 
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.ServerEntry
@@ -19,6 +21,7 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.MotorhomeLayer
 import to.pubky.maps.place.MotorhomeLayerState
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.TrailConditionsLayer
 import to.pubky.maps.place.TrailConditionsLayerState
@@ -30,10 +33,13 @@ import to.pubky.maps.place.VeganLayer
 import to.pubky.maps.place.VeganLayerState
 import to.pubky.maps.place.WheelchairLayer
 import to.pubky.maps.place.WheelchairLayerState
+import to.pubky.maps.routing.EmissionZone
+import to.pubky.maps.routing.emissionZoneActiveLocalTime
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.write.SavedEntry
 import kotlin.math.max
+import kotlin.time.Clock
 
 /** What one enabled [MapDetail] layer is doing on the map right now. */
 sealed interface MapDetailStatus {
@@ -141,6 +147,8 @@ data class MapDetailStatusSignals(
     val transitCatalogPending: Boolean = false,
     val transitOverpass: TransitOverpassLayerState? = null,
     val transitOverpassViewCheck: TransitOverpassViewCheck? = null,
+    val emissionZonesLoaded: Boolean = false,
+    val emissionZones: List<EmissionZone> = emptyList(),
     val held: Boolean = false,
     val heldDetails: Set<MapDetail> = emptySet(),
 ) {
@@ -241,6 +249,15 @@ fun detailStatus(
                 state = signals.motorhomes,
                 held = signals.isHeld(detail),
             ) { GeoPoint(it.lat, it.lon) }
+        }
+
+        MapDetail.EmissionZones -> {
+            emissionZonesStatus(
+                zoom = zoom,
+                view = view,
+                loaded = signals.emissionZonesLoaded,
+                zones = signals.emissionZones,
+            )
         }
 
         MapDetail.Foraging -> {
@@ -502,6 +519,39 @@ private inline fun <T> nearestGeoPoint(
         .minByOrNull { distanceMeters(center, it) }
 }
 
+private fun emissionZonesStatus(
+    zoom: Double,
+    view: GeoBox?,
+    loaded: Boolean,
+    zones: List<EmissionZone>,
+    nowAtPoint: (GeoPoint) -> LocalDateTime = { pt ->
+        PlaceClock(Clock.System.now(), TimeZone.currentSystemDefault()).at(pt)
+    },
+): MapDetailStatus {
+    if (!(zoom reaches EMISSION_ZONE_MIN_ZOOM)) return MapDetailStatus.TooFarOut(EMISSION_ZONE_MIN_ZOOM)
+    if (!loaded) return MapDetailStatus.Loading
+    val activeZones =
+        zones.filter { zone ->
+            emissionZoneActiveLocalTime(zone, nowAtPoint) != null && zone.polygons.any { it.outer.count >= 3 }
+        }
+    val inView =
+        if (view == null) {
+            activeZones
+        } else {
+            activeZones.filter { zone ->
+                zone.polygons.any { poly ->
+                    poly.outer.count >= 3 &&
+                        view.east >= poly.west &&
+                        view.west <= poly.east &&
+                        view.north >= poly.south &&
+                        view.south <= poly.north
+                }
+            }
+        }
+    if (inView.isNotEmpty()) return MapDetailStatus.Drawn
+    return MapDetailStatus.Empty(nearestGeoPoint(view, activeZones) { it.center })
+}
+
 /** Short 1-2 word status shown under a layer's tile in the Layers panel when it is on and draws nothing. */
 internal fun tileStatusLabel(status: MapDetailStatus): String? =
     when (status) {
@@ -567,6 +617,7 @@ internal fun MapDetail.nearestTargetZoom(currentZoom: Double): Double =
         MapDetail.Wheelchair -> max(currentZoom, WheelchairLayer.MIN_ZOOM + 0.1)
         MapDetail.Vegan -> max(currentZoom, VeganLayer.MIN_ZOOM + 0.1)
         MapDetail.Motorhomes -> max(currentZoom, MotorhomeLayer.MIN_ZOOM + 0.1)
+        MapDetail.EmissionZones -> max(currentZoom, EMISSION_ZONE_MIN_ZOOM + 0.5)
         MapDetail.Outdoor -> max(currentZoom, OUTDOOR_MIN_ZOOM + 0.1)
         MapDetail.Foraging -> max(currentZoom, ForagingLayer.MIN_ZOOM + 0.1)
         MapDetail.StreetPhotos -> max(currentZoom, STREET_PHOTO_LINES_ZOOM.toDouble())
@@ -586,6 +637,7 @@ internal val MapDetail.servicePart: ServicePart?
             MapDetail.Wheelchair -> ServicePart.Wheelchair
             MapDetail.Vegan -> ServicePart.Vegan
             MapDetail.Motorhomes -> ServicePart.Motorhomes
+            MapDetail.EmissionZones -> null
             MapDetail.Foraging -> ServicePart.Foraging
         }
 
@@ -608,5 +660,6 @@ private fun MapDetail.phrase(): String =
         MapDetail.Wheelchair -> "wheelchair access"
         MapDetail.Vegan -> "vegan places"
         MapDetail.Motorhomes -> "motorhome places"
+        MapDetail.EmissionZones -> "emission zones"
         MapDetail.Foraging -> "foraging forecast"
     }
