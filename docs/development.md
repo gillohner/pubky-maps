@@ -404,9 +404,12 @@ Runs in the `region-pack` job after the region pack, on the same emulator:
    search must be logged and find a place. The same 15 are then typed once more: the first time a
    search also runs code the debug build has not run yet. The median and the 90th percentile of
    the first and of the second time go into `timings.txt`. The median of the first time must stay
-   under 600 ms: three runs measured 159, 181 and 280 ms, the last two for the same code on two
-   runners, so the bound is twice the slowest of them. A search that misses its index fails the
-   test; a slow runner does not.
+   under a base limit of 600 ms scaled up to 1.5x by the runner's speed in the same job
+   (`scripts/ci/region_search_timing.py`, checked by `scripts/ci/region-search-timing-check.py` in
+   the build job): the minimum of the repeated searches' median over 275 ms and the zoom-14 offline
+   map draw over 8300 ms, clamped to 1.0–1.5x (or 1.0x when the draw time is missing). So a
+   search that slows down on a normal runner or misses its index on any runner fails, while a slow
+   runner does not.
 8. The map is opened on Berlin, far outside both regions, and "str" is typed: there a common
    word's places are all read, because no box around the map holds any. Its time goes into
    `timings.txt` and is held to nothing.

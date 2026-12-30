@@ -160,6 +160,7 @@ jobs:
           python3 -I scripts/ci/tile-failures-check.py
           python3 -I scripts/ci/png-spots-check.py
           python3 -I scripts/ci/region-pack-check.py
+          python3 -I scripts/ci/region-search-timing-check.py
           python3 -I scripts/ci/regions-fixture-check.py
           python3 -I scripts/regions/regions_style.py --check androidApp/src/main/assets/regions
           python3 -I scripts/ci/screenshot-references-check.py
@@ -774,7 +775,7 @@ jobs:
           # (MapLibre's own PMTiles reader comes with maplibre-compose).
           region_paths='^(shared/src/[A-Za-z]+/kotlin/to/pubky/maps/offline/(regions/|LocalMapFiles\.kt$|OfflineMapResources\.kt$|AndroidOfflineMaps\.kt$|AndroidOfflinePlaces\.kt$|WordSearch\.kt$|OfflinePlaceIndex\.kt$|OfflinePlaces\.kt$)'
           region_paths+='|androidApp/src/[A-Za-z]+/kotlin/to/pubky/maps/android/(RegionPackProbe[A-Za-z]*\.kt|PubkyMapsApplication\.kt)$'
-          region_paths+='|scripts/ci/(region_pack\.py|emulator-region-pack\.sh|regions_fixture\.py|emulator-regions\.sh|png_same\.py|png_stats\.py|anr-lib\.sh|emulator-lib\.sh|strict_mode\.py)$'
+          region_paths+='|scripts/ci/(region_pack\.py|region_search_timing\.py|emulator-region-pack\.sh|regions_fixture\.py|emulator-regions\.sh|png_same\.py|png_stats\.py|anr-lib\.sh|emulator-lib\.sh|strict_mode\.py)$'
           region_paths+='|shared/src/commonMain/kotlin/to/pubky/maps/(map/(MapRoute|MapScreen|MapRegions)\.kt|search/(SearchController|SearchViews|SearchRanking)\.kt|net/)|androidApp/src/main/assets/regions/'
           region_paths+='|androidApp/src/[A-Za-z]+/kotlin/to/pubky/maps/android/RegionsTestKey\.kt$'
           region_paths+='|gradle/libs\.versions\.toml$|\.github/workflows/android\.yml$)'
