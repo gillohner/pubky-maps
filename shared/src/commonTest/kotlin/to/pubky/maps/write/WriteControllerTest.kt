@@ -466,6 +466,7 @@ class WriteControllerTest {
             assertEquals(listOf(UNREAD_OUTBOX), messages, "a failed read again is not told again")
 
             failReads = false
+            clock += 5_000L // a later return to the front, not the same moment
             writer.flush()
             runCurrent()
             assertEquals(listOf("tag($OSM, cake)"), sent)
@@ -496,6 +497,7 @@ class WriteControllerTest {
             runCurrent()
             assertEquals(1, reads, "a state that is still offline reads nothing at once")
 
+            clock += 5_000L // the homeserver is reached a while after the start, not with it
             signedIn(Connection.Online)
             runCurrent()
             assertEquals(2, reads, "the homeserver reached again reads the outbox at once, not at the 15 s retry")
@@ -506,12 +508,77 @@ class WriteControllerTest {
             assertEquals(listOf(UNREAD_OUTBOX), messages, "a failed read again is not told again")
 
             failReads = false
+            clock += 5_000L // the homeserver lost and reached again later, not the same moment
             signedIn(Connection.Offline)
             runCurrent()
             signedIn(Connection.Online)
             runCurrent()
             assertEquals(3, reads)
             assertEquals(listOf("tag($OSM, cake)"), sent)
+            assertEquals(false, writer.waiting.value)
+        }
+
+    @Test
+    fun aFailingDiskIsReadOnceForTwoTriggersThatComeTogether() =
+        runTest {
+            var failReads = true
+            var reads = 0
+            val flaky =
+                object : MemoryWriteStore() {
+                    override fun queue(): List<QueuedOp> {
+                        reads++
+                        check(!failReads) { "disk I/O error" }
+                        return super.queue()
+                    }
+                }
+            flaky.enqueue(WriteOp.Tag(OSM, "cake"))
+            signedIn(Connection.Offline)
+            val writer = controller(writeStore = flaky)
+            runCurrent()
+            assertEquals(1, reads, "the read at start fails; the next retry is due in 15 s")
+            clock += 300L
+            writer.flush()
+            runCurrent()
+            assertEquals(1, reads, "the app coming to the front right after the start does not read the failing disk again")
+
+            // The phone comes online: flush reads at once, then the account turns Online once the homeserver answered.
+            clock += 10_000L
+            advanceTimeBy(10.seconds)
+            writer.flush()
+            runCurrent()
+            assertEquals(2, reads, "flush reads at once, and fails again: the next retry is due in 30 s")
+            clock += 4_000L
+            advanceTimeBy(4.seconds)
+            signedIn(Connection.Online)
+            runCurrent()
+            assertEquals(2, reads, "turning Online 4 s after flush does not read the failing disk again")
+            advanceTimeBy(25.seconds)
+            runCurrent()
+            assertEquals(2, reads)
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            assertEquals(3, reads, "the retry stays one step on (30 s after flush), not two (1 min)")
+
+            // The other order: Online first, flush right after it.
+            clock += 60_000L
+            signedIn(Connection.Offline)
+            runCurrent()
+            signedIn(Connection.Online)
+            runCurrent()
+            assertEquals(4, reads, "turning Online reads at once")
+            clock += 400L
+            writer.flush()
+            runCurrent()
+            assertEquals(4, reads, "flush right after turning Online does not read the failing disk again")
+
+            // Later the disk works: the next flush reads and sends.
+            failReads = false
+            clock += 5_000L
+            writer.flush()
+            runCurrent()
+            assertEquals(5, reads)
+            assertEquals(listOf("tag($OSM, cake)"), sent)
+            assertEquals(listOf(UNREAD_OUTBOX), messages, "the failing disk is told once")
             assertEquals(false, writer.waiting.value)
         }
 
@@ -785,6 +852,7 @@ class WriteControllerTest {
             assertNull(writer.waiting.value)
 
             failQueue = false
+            clock += 5_000L // the app comes to the front later, not with the start
             writer.flush()
             runCurrent()
 
@@ -837,6 +905,7 @@ class WriteControllerTest {
             assertNull(writer.waiting.value)
 
             failQueue = false
+            clock += 5_000L // the app comes to the front later, not with the start
             writer.flush()
             runCurrent()
             assertEquals(false, writer.waiting.value, "empty outbox read on half-failed retry must publish false")

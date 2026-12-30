@@ -76,6 +76,12 @@ interface OutboxFiles {
     fun deleteAllBut(keep: Set<String>)
 }
 
+/**
+ * A read at once this soon after a failed one is skipped: long enough for the homeserver's answer that turns
+ * the account Online after the phone came online, short against the first retry's 15 s.
+ */
+private const val ACCOUNT_RETRY_GAP_MS = 5_000L
+
 internal const val OFFLINE_MESSAGE = "You're offline. Your changes will be sent when you're back online."
 internal const val BUSY_MESSAGE = "Your homeserver is busy. Your changes will be sent a little later."
 
@@ -242,6 +248,14 @@ class WriteController(
 
     /** Whether the last account state seen said the homeserver is reached: coming back reads unread data at once. */
     private var accountOnline = false
+
+    /**
+     * When the last read of the account's data failed ([readAccount]). Triggers come in pairs (the account
+     * state at start and the app coming to the front; [flush] as the phone comes online and the account
+     * turning Online after the homeserver answered): the second does not read the failing disk again, which
+     * would only push the next retry a step further away ([readAccountLater]).
+     */
+    private var accountReadFailedAt: Long? = null
 
     private val actions = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -1813,7 +1827,7 @@ class WriteController(
             // The app came to the front: an account whose data could not be read is read again now.
             val user = unreadAccountToRead()
             if (user != null) {
-                finishAccountRead(retryAccountReadNow(user))
+                retryAccountReadNow(user)?.let { finishAccountRead(it) }
                 return@enqueue
             }
             send()
@@ -2024,6 +2038,7 @@ class WriteController(
             accountReadJob = null
             accountReadRetries = 0
             accountReadAttempt++
+            accountReadFailedAt = null
             // The earlier account's data goes before the disk is read, so a read that fails sends,
             // shows and edits nothing of it under the new account.
             queue = emptyList()
@@ -2095,6 +2110,7 @@ class WriteController(
             syncAccountCovers(prune = false)
             accountRead = true
             accountReadRetries = 0
+            accountReadFailedAt = null
             return true
         } catch (e: CancellationException) {
             throw e
@@ -2108,6 +2124,7 @@ class WriteController(
                         "It tries again soon; until then nothing is sent.",
                 )
             }
+            accountReadFailedAt = now()
             readAccountLater(user)
             return false
         }
@@ -2123,7 +2140,16 @@ class WriteController(
         return user
     }
 
-    private suspend fun retryAccountReadNow(user: String): Boolean {
+    /**
+     * Reads [user]'s data at once, in place of the retry that is due; null, reading nothing, when a read
+     * failed less than [ACCOUNT_RETRY_GAP_MS] ago and its retry is still due (it then stays as it is).
+     */
+    private suspend fun retryAccountReadNow(user: String): Boolean? {
+        val failedAt = accountReadFailedAt
+        // A clock set back counts as a new moment, so a skipped read never waits for the clock to catch up.
+        if (failedAt != null && now() - failedAt in 0 until ACCOUNT_RETRY_GAP_MS && accountReadJob?.isActive == true) {
+            return null
+        }
         accountReadJob?.cancel()
         accountReadJob = null
         accountReadAttempt++
