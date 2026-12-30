@@ -21,6 +21,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -52,13 +55,16 @@ import to.pubky.maps.map.rememberAlongRouteSearchUi
 import to.pubky.maps.map.rememberGuidanceFollowingState
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteAnswer
+import to.pubky.maps.routing.RouteLeg
 import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.Routing
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.AlongRouteController
@@ -1355,6 +1361,279 @@ class AlongRouteGuidanceEffectsTest {
         }
         assertEquals(
             listOf("Coffee", "Daytime Stop", "Camp 20:00", "Late Stop"),
+            directions.directions.value
+                ?.stops
+                ?.map { it.name },
+        )
+    }
+
+    @Test
+    fun searchNearEveningDriveOnAndPickInsertsBeforeLaterStop() {
+        val p0 = GeoPoint(46.0, 8.0) // 0 km
+        val pos50 = GeoPoint(46.45, 8.0) // ~50 km
+        val pos60 = GeoPoint(46.54, 8.0) // ~60 km
+        val pCamp = GeoPoint(49.4, 8.0) // ~378 km
+        val pLateStop = GeoPoint(49.45, 8.0) // ~383.6 km (5.6 km past pCamp)
+        val pDest = GeoPoint(50.0, 8.0) // ~444.8 km
+        val line = listOf(p0, pCamp, pLateStop, pDest)
+        val lateStop = RouteStop("osm:node/40", pLateStop, "Late Stop")
+        val initialRoute =
+            Route(
+                line,
+                seconds = 14_400.0,
+                meters = 444_800.0,
+                legs =
+                    listOf(
+                        RouteLeg(12_420.0, 383_600.0, endPointIndex = 2),
+                        RouteLeg(1_980.0, 61_200.0, endPointIndex = 3),
+                    ),
+            )
+        val campOffline =
+            OfflinePlace(
+                osm = OsmId(OsmType.Node, 20),
+                name = "Camp 20:00",
+                point = pCamp,
+                category = "Campsite",
+                key = "tourism",
+                value = "camp_site",
+            )
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+
+                override suspend fun overpassCorridor(
+                    category: SearchCategory,
+                    bands: List<CorridorBand>,
+                    box: GeoBox,
+                    centre: GeoPoint,
+                ) = SourceAnswer.Answered(listOf(campOffline), "overpass")
+            }
+        val zurich = TimeZone.of("Europe/Zurich")
+        val fixedNow = LocalDateTime(2026, 12, 29, 17, 0).toInstant(zurich)
+        lateinit var directions: DirectionsController
+        lateinit var alongController: AlongRouteController
+        lateinit var searchUi: to.pubky.maps.routing.GuidanceSearchUi
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            directions =
+                remember {
+                    DirectionsController(
+                        Routing { _, _ -> RouteAnswer.Found(initialRoute, "https://v.test") },
+                        scope,
+                    )
+                }
+            alongController =
+                remember {
+                    AlongRouteController(
+                        AlongRouteSearch(
+                            search,
+                            io = Dispatchers.Unconfined,
+                            clock = { PlaceClock(fixedNow, zurich, zonesVersion = 1) },
+                            ensureTimeZonesLoaded = {},
+                        ),
+                        { pts -> pts.map { 60.0 } },
+                        scope,
+                        detourSecondsFrom = { pts, _ -> pts.map { 60.0 } },
+                    )
+                }
+            val alongState by alongController.state.collectAsState()
+            LaunchedEffect(Unit) {
+                directions.start("osm:node/99", pDest, p0, mode = TravelMode.Car)
+            }
+            searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongState,
+                    directions = directions,
+                    voiceInput = null,
+                    now = fixedNow,
+                )
+        }
+        compose.waitUntil(5_000) { directions.directions.value?.status is RouteStatus.Found }
+        compose.runOnIdle { directions.addStop(lateStop) }
+        compose.waitUntil(5_000) {
+            directions.directions.value
+                ?.stops
+                ?.size == 1
+        }
+        compose.runOnIdle {
+            directions.startGuidance(p0)
+            directions.guide(pos50)
+            alongController.open()
+            alongController.pickTile(AlongRouteTile.Overnight, directions.directions.value!!)
+        }
+        compose.waitUntil(5_000) {
+            val s = alongController.state.value
+            !s.loading && s.eveningWindow != null
+        }
+        compose.runOnIdle {
+            alongController.toggleNearEvening(directions.directions.value!!)
+        }
+        compose.waitUntil(5_000) {
+            val s = alongController.state.value
+            s.nearEvening && !s.loading && s.results.isNotEmpty()
+        }
+        // Drive 10 km past the search point before tapping Add stop.
+        compose.runOnIdle {
+            directions.guide(pos60)
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            searchUi.onPickPlace(
+                alongController.state.value.results
+                    .single(),
+            )
+        }
+        compose.waitUntil(5_000) {
+            directions.directions.value
+                ?.stops
+                ?.size == 2
+        }
+        assertEquals(
+            listOf("Camp 20:00", "Late Stop"),
+            directions.directions.value
+                ?.stops
+                ?.map { it.name },
+        )
+    }
+
+    @Test
+    fun pickingStaleNearEveningResultAfterRerouteProjectsOntoNewRoute() {
+        val p0 = GeoPoint(46.0, 8.0) // 0 km
+        val pos50 = GeoPoint(46.45, 8.0) // ~50 km
+        val pCamp = GeoPoint(49.4, 8.0) // ~378 km on initialRoute, ~328 km on reroutedRoute
+        val pLateStop = GeoPoint(49.45, 8.0) // ~383.6 km on initialRoute, ~333.6 km on reroutedRoute
+        val pDest = GeoPoint(50.0, 8.0) // ~444.8 km
+        val initialLine = listOf(p0, pCamp, pLateStop, pDest)
+        val reroutedLine = listOf(pos50, pCamp, pLateStop, pDest)
+        val lateStop = RouteStop("osm:node/40", pLateStop, "Late Stop")
+        val initialRoute =
+            Route(
+                initialLine,
+                seconds = 14_400.0,
+                meters = 444_800.0,
+                legs =
+                    listOf(
+                        RouteLeg(12_420.0, 383_600.0, endPointIndex = 2),
+                        RouteLeg(1_980.0, 61_200.0, endPointIndex = 3),
+                    ),
+            )
+        val reroutedRoute =
+            Route(
+                reroutedLine,
+                seconds = 12_780.0,
+                meters = 394_800.0,
+                legs =
+                    listOf(
+                        RouteLeg(10_800.0, 333_600.0, endPointIndex = 2),
+                        RouteLeg(1_980.0, 61_200.0, endPointIndex = 3),
+                    ),
+            )
+        var currentRoute = initialRoute
+        lateinit var directions: DirectionsController
+        lateinit var searchUi: to.pubky.maps.routing.GuidanceSearchUi
+        val alongState =
+            mutableStateOf(
+                AlongRouteState(
+                    open = true,
+                    query = "Overnight",
+                    activeTile = AlongRouteTile.Overnight,
+                    nearEvening = true,
+                    searchedRoute = initialRoute,
+                ),
+            )
+        val emptySearch =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+            }
+
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            directions =
+                remember {
+                    DirectionsController(
+                        Routing { _, _ -> RouteAnswer.Found(currentRoute, "https://v.test") },
+                        scope,
+                    )
+                }
+            val alongController =
+                remember {
+                    AlongRouteController(AlongRouteSearch(emptySearch, io = Dispatchers.Unconfined), { pts -> pts.map { null } }, scope)
+                }
+            LaunchedEffect(Unit) {
+                directions.start("osm:node/99", pDest, p0, mode = TravelMode.Car)
+            }
+            searchUi =
+                rememberAlongRouteSearchUi(
+                    alongController = alongController,
+                    alongState = alongState.value,
+                    directions = directions,
+                    voiceInput = null,
+                    now = Instant.fromEpochSeconds(1_797_000_000L),
+                )
+        }
+        compose.waitUntil(5_000) { directions.directions.value?.status is RouteStatus.Found }
+        compose.runOnIdle { directions.addStop(lateStop) }
+        compose.waitUntil(5_000) {
+            directions.directions.value
+                ?.stops
+                ?.size == 1
+        }
+        compose.runOnIdle {
+            directions.startGuidance(p0)
+            currentRoute = reroutedRoute
+            directions.routeAgainFrom(pos50)
+        }
+        compose.waitUntil(5_000) {
+            (directions.directions.value?.status as? RouteStatus.Found)?.route == reroutedRoute
+        }
+        compose.runOnIdle {
+            // Pick a stale AlongRoutePlace from initialRoute (routeAlongMeters ~378 km > rerouted Late Stop ~333.6 km).
+            searchUi.onPickPlace(
+                AlongRoutePlace(
+                    result =
+                        SearchResult(
+                            place = PlaceRef("osm:node/20", "Camp 20:00", pCamp, OsmId(OsmType.Node, 20), PlaceSource.Map),
+                            kind = PlaceKind.CampSite,
+                        ),
+                    detourMeters = 40.0,
+                    alongMeters = 378_000.0,
+                    routeAlongMeters = 378_000.0,
+                ),
+            )
+        }
+        compose.waitUntil(5_000) {
+            directions.directions.value
+                ?.stops
+                ?.size == 2
+        }
+        assertEquals(
+            listOf("Camp 20:00", "Late Stop"),
             directions.directions.value
                 ?.stops
                 ?.map { it.name },

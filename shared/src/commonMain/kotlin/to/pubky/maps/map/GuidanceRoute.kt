@@ -874,20 +874,19 @@ fun rememberAlongRouteSearchUi(
             }
         }
     val onPickPlace =
-        remember(alongController, directions, alongState.nearEvening) {
+        remember(alongController, directions, alongState.nearEvening, alongState.searchedRoute) {
             { picked: to.pubky.maps.search.AlongRoutePlace ->
                 val p = picked.result.place
                 val pt = p.point
                 if (pt != null) {
-                    val afterAlong =
-                        if (alongState.nearEvening || alongController.state.value.nearEvening) {
-                            picked.alongMeters
-                        } else {
-                            null
-                        }
+                    val liveState = alongController.state.value
+                    val nearEvening = alongState.nearEvening || liveState.nearEvening
+                    val searchedRoute = alongState.searchedRoute ?: liveState.searchedRoute
                     directions.addNextStop(
                         RouteStop(p.uri, pt, alongRoutePlaceTitle(picked.result), p.osm),
-                        afterAlongMeters = afterAlong,
+                        insertAfterEarlierStops = nearEvening,
+                        routeAlongMeters = picked.routeAlongMeters,
+                        searchedRoute = searchedRoute,
                     )
                 }
                 alongController.close()

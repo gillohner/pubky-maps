@@ -596,4 +596,116 @@ class EveningWindowTest {
             assertEquals(listOf("Hudson RV Park"), afterExpired.results.map { it.result.place.title })
             assertEquals(1, overpassCalls, "expired Near 20:00 must clear in place without re-querying")
         }
+
+    @Test
+    fun clearsComputingDetoursWhenExpiredNearEveningCancelsPendingDetours() =
+        runTest {
+            val nyZone = TimeZone.of("America/New_York")
+            val madridZone = TimeZone.of("Europe/Madrid")
+            val nyStart = GeoPoint(40.70, -74.00)
+            val nyEnd = GeoPoint(44.70, -74.00)
+            val nyRoute = Route(listOf(nyStart, nyEnd), seconds = 14_400.0, meters = 444_800.0)
+            val nyTotal = cumulativeMeters(nyRoute.points).last()
+            val nySite =
+                OfflinePlace(
+                    name = "Hudson RV Park",
+                    osm = OsmId(OsmType.Node, 20),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = null,
+                    point = GeoPoint(40.75, -74.001),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(nySite), "overpass")
+                }
+            val fakeZonesVersion = MutableStateFlow(0)
+            // First search succeeds at 18:00 NY; then Near 20:00 starts at 18:00 NY before time zones load,
+            // and flips to 24:00 (expired) once they load.
+            var useLoadedZone = false
+            val currentNow = LocalDateTime(2026, 12, 29, 18, 0).toInstant(nyZone)
+            val detourGate = CompletableDeferred<Unit>()
+            val directions =
+                Directions(
+                    placeUri = "osm:node/99",
+                    place = nyEnd,
+                    mode = TravelMode.Car,
+                    position = nyStart,
+                    status = RouteStatus.Found(nyRoute, "https://valhalla.test"),
+                    guiding = true,
+                    progress =
+                        RouteProgress(
+                            segment = 0,
+                            along = 0.0,
+                            offBy = 0.0,
+                            offRoute = false,
+                            arrived = false,
+                            nextStep = null,
+                            toNextStep = nyTotal,
+                            metersLeft = nyTotal,
+                            secondsLeft = 14_400.0,
+                            ahead = 0.0,
+                        ),
+                )
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            clock = {
+                                PlaceClock(currentNow, nyZone, zonesVersion = fakeZonesVersion.value).apply {
+                                    zoneLookup = { if (useLoadedZone) madridZone else nyZone }
+                                }
+                            },
+                            zonesVersion = fakeZonesVersion,
+                            ensureTimeZonesLoaded = {
+                                if (fakeZonesVersion.value == 0) {
+                                    fakeZonesVersion.value = 1
+                                } else {
+                                    useLoadedZone = true
+                                }
+                            },
+                        ),
+                    detourSeconds = { points ->
+                        detourGate.await()
+                        points.map { 60.0 }
+                    },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, directions)
+            runCurrent()
+            assertTrue(controller.state.value.computingDetours)
+            assertNotNull(controller.state.value.eveningWindow)
+
+            controller.toggleNearEvening(directions)
+            runCurrent()
+            detourGate.complete(Unit)
+            advanceUntilIdle()
+
+            val afterExpired = controller.state.value
+            assertFalse(afterExpired.nearEvening)
+            assertNull(afterExpired.eveningWindow)
+            assertFalse(afterExpired.computingDetours)
+        }
 }

@@ -3467,7 +3467,12 @@ class DirectionsControllerTest {
             c.startGuidance(p0)
 
             val camp = RouteStop("osm:node/20", p2, "Camp 20:00")
-            c.addNextStop(camp, afterAlongMeters = along[2])
+            c.addNextStop(
+                camp,
+                insertAfterEarlierStops = true,
+                routeAlongMeters = along[2],
+                searchedRoute = routeWithStops,
+            )
             advanceUntilIdle()
             assertEquals(
                 listOf("Daytime Stop", "Camp 20:00", "Late Stop"),
@@ -3482,7 +3487,7 @@ class DirectionsControllerTest {
                     ?.text,
             )
 
-            // Ordinary along-route pick (afterAlongMeters = null) still prepends in front of all stops.
+            // Ordinary along-route pick (insertAfterEarlierStops = false) still prepends in front of all stops.
             val coffee = RouteStop("osm:node/5", GeoPoint(46.2, 8.0), "Coffee")
             c.addNextStop(coffee)
             advanceUntilIdle()
@@ -3497,6 +3502,99 @@ class DirectionsControllerTest {
                 c.directions.value
                     ?.announcement
                     ?.text,
+            )
+        }
+
+    @Test
+    fun addNextStopNearEveningKeepsPlaceBeforeCloserStopAfterDrivingAndProjectsOnNewRoute() =
+        runTest {
+            val p0 = GeoPoint(46.0, 8.0) // 0 km
+            val pos50 = GeoPoint(46.45, 8.0) // ~50 km
+            val pos60 = GeoPoint(46.54, 8.0) // ~60 km
+            val pCamp = GeoPoint(49.4, 8.0) // ~378 km
+            val pLateStop = GeoPoint(49.45, 8.0) // ~383.6 km (5.6 km past pCamp)
+            val pDest = GeoPoint(50.0, 8.0) // ~444.8 km
+            val line = listOf(p0, pCamp, pLateStop, pDest)
+            val along = cumulativeMeters(line)
+            val routeWithStop =
+                Route(
+                    line,
+                    seconds = 14_400.0,
+                    meters = along.last(),
+                    legs =
+                        listOf(
+                            RouteLeg(12_420.0, along[2], endPointIndex = 2),
+                            RouteLeg(1_980.0, along[3] - along[2], endPointIndex = 3),
+                        ),
+                )
+            val lateStop = RouteStop("osm:node/40", pLateStop, "Late Stop")
+            var activeRoute = routeWithStop
+            val routing = FakeRouting { RouteAnswer.Found(activeRoute, "https://v.test") }
+            val c = controller(routing)
+            c.start("osm:node/1", pDest, p0)
+            advanceUntilIdle()
+            c.addStop(lateStop)
+            advanceUntilIdle()
+            c.startGuidance(p0)
+
+            // Search happened at 50 km, then the driver kept driving 10 km to 60 km before tapping Add stop.
+            val campRouteAlongAtSearch = along[1]
+            c.guide(pos60)
+            val camp = RouteStop("osm:node/20", pCamp, "Camp 20:00")
+            c.addNextStop(
+                camp,
+                insertAfterEarlierStops = true,
+                routeAlongMeters = campRouteAlongAtSearch,
+                searchedRoute = routeWithStop,
+            )
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Camp 20:00", "Late Stop"),
+                c.directions.value
+                    ?.stops
+                    ?.map { it.name },
+            )
+
+            // Now reset to [lateStop], recalculate the route from pos50 (shifting all route-start distances by -50 km),
+            // and pick using the stale routeAlongMeters from routeWithStop: must project onto the new route instead.
+            val c2 = controller(FakeRouting { RouteAnswer.Found(activeRoute, "https://v.test") })
+            c2.start("osm:node/1", pDest, p0)
+            advanceUntilIdle()
+            c2.addStop(lateStop)
+            advanceUntilIdle()
+            c2.startGuidance(p0)
+
+            val reroutedLine = listOf(pos50, pCamp, pLateStop, pDest)
+            val reroutedAlong = cumulativeMeters(reroutedLine)
+            activeRoute =
+                Route(
+                    reroutedLine,
+                    seconds = 12_780.0,
+                    meters = reroutedAlong.last(),
+                    legs =
+                        listOf(
+                            RouteLeg(10_800.0, reroutedAlong[2], endPointIndex = 2),
+                            RouteLeg(1_980.0, reroutedAlong[3] - reroutedAlong[2], endPointIndex = 3),
+                        ),
+                )
+            c2.routeAgainFrom(pos50)
+            advanceUntilIdle()
+            assertEquals(activeRoute, (c2.directions.value?.status as? RouteStatus.Found)?.route)
+
+            // On activeRoute, Late Stop is at ~333.6 km, whereas stale routeWithStop's campRouteAlongAtSearch is ~378 km.
+            // Detecting searchedRoute != activeRoute avoids inserting Camp 20:00 after Late Stop.
+            c2.addNextStop(
+                camp,
+                insertAfterEarlierStops = true,
+                routeAlongMeters = campRouteAlongAtSearch,
+                searchedRoute = routeWithStop,
+            )
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Camp 20:00", "Late Stop"),
+                c2.directions.value
+                    ?.stops
+                    ?.map { it.name },
             )
         }
 }

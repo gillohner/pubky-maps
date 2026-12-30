@@ -158,6 +158,8 @@ data class AlongRoutePlace(
     val alongMeters: Double,
     val detourSeconds: Double? = null,
     val fuelPrices: FuelStationPrices? = null,
+    /** Distance from the start of [AlongRouteState.searchedRoute] when searched, or null when unknown. */
+    val routeAlongMeters: Double? = null,
 ) {
     /**
      * True only when this stop is past the route start, within [ON_ROUTE_MAX_DETOUR_METERS] of the
@@ -192,6 +194,8 @@ data class AlongRouteState(
     val offersNoCampsitesFilter: Boolean = false,
     val eveningWindow: EveningWindow? = null,
     val nearEvening: Boolean = false,
+    /** Route on which [results] were searched, so stop placement knows if a new route came since. */
+    val searchedRoute: Route? = null,
 ) {
     /** True when the user has picked a category tile or submitted a query (results sheet active). */
     val showingResults: Boolean
@@ -663,7 +667,7 @@ class AlongRouteController(
                         null
                     }
                 if (nearEvening == true && evening == null && priorState.showingResults && !priorState.nearEvening) {
-                    _state.value = priorState.copy(eveningWindow = null, nearEvening = false)
+                    _state.value = priorState.copy(eveningWindow = null, nearEvening = false, computingDetours = false)
                     return@launch
                 }
                 val eveningPoints =
@@ -673,6 +677,32 @@ class AlongRouteController(
                 val startHeading = if (useEvening) polylineStartHeading(ahead) else routeStartHeading(route, progress)
                 // Rows of the evening's stretch show how far they are from the driver, not from the stretch's start.
                 val alongOffset = if (useEvening && evening != null && progress != null) evening.startAlong - progress.along else 0.0
+                val searchStartAlong =
+                    when {
+                        route == null || route.points.size < 2 -> {
+                            null
+                        }
+
+                        useEvening && evening != null -> {
+                            evening.startAlong
+                        }
+
+                        progress != null -> {
+                            val seg = progress.segment.coerceIn(0, route.points.lastIndex - 1)
+                            val routeAlong = cumulativeMeters(route.points)
+                            val t =
+                                if (position != null) {
+                                    distanceToSegmentMeters(position, route.points[seg], route.points[seg + 1]).second
+                                } else {
+                                    0.0
+                                }
+                            routeAlong[seg] + t * (routeAlong[seg + 1] - routeAlong[seg])
+                        }
+
+                        else -> {
+                            0.0
+                        }
+                    }
                 detourFromAlong = if (useEvening) evening?.startAlong else null
                 val bands = corridorBands(ahead)
                 val centre = ahead.first()
@@ -794,23 +824,23 @@ class AlongRouteController(
                     }
                 val fuelAnswer = fuelTask?.await()
                 val fuelCountries = fuelAnswer?.countries.orEmpty()
-                val (availableGrades, unfilteredHits) =
+                val (availableGrades, rawHits) =
                     if (fuelCountries.isNotEmpty()) {
                         withContext(sources.io) {
                             val withFuel = attachCorridorFuelPrices(withLiveStatus, fuelCountries, ahead)
                             val grades = availableFuelGrades(withFuel.mapNotNull { it.fuelPrices })
-                            val hits =
-                                rankCorridorCandidates(withFuel, ahead, startHeading).map {
-                                    it.copy(fuelPrices = it.result.fuelPrices, alongMeters = it.alongMeters + alongOffset)
-                                }
-                            grades to hits
+                            grades to rankCorridorCandidates(withFuel, ahead, startHeading)
                         }
                     } else {
-                        val hits =
-                            rankCorridorCandidates(withLiveStatus, ahead, startHeading).map {
-                                it.copy(fuelPrices = it.result.fuelPrices, alongMeters = it.alongMeters + alongOffset)
-                            }
-                        emptyList<FuelGrade>() to hits
+                        emptyList<FuelGrade>() to rankCorridorCandidates(withLiveStatus, ahead, startHeading)
+                    }
+                val unfilteredHits =
+                    rawHits.map {
+                        it.copy(
+                            fuelPrices = it.result.fuelPrices,
+                            alongMeters = it.alongMeters + alongOffset,
+                            routeAlongMeters = searchStartAlong?.plus(it.alongMeters),
+                        )
                     }
                 val currentPreferredFuel = sources.preferredFuel()
                 resolvedPreferredFuel = currentPreferredFuel
@@ -879,6 +909,7 @@ class AlongRouteController(
                         offersNoCampsitesFilter = offersNoCampsites,
                         eveningWindow = evening,
                         nearEvening = useEvening,
+                        searchedRoute = route,
                     )
                 if (needsDetours.isEmpty()) return@launch
                 val candidatePoints = needsDetours.mapNotNull { it.result.place.point }

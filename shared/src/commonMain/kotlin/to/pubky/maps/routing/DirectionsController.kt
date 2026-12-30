@@ -1291,13 +1291,17 @@ class DirectionsController(
     /**
      * Inserts [stop] into the upcoming stops during guidance and rebuilds the route from the
      * user's current position, speaking a confirmation once the updated route arrives. When
-     * [afterAlongMeters] is null (the default), [stop] becomes the immediate next stop; otherwise it
-     * is inserted after any stops already earlier along the route (used when picking a stop near
-     * 20:00 hours ahead).
+     * [insertAfterEarlierStops] is false (the default), [stop] becomes the immediate next stop;
+     * otherwise it is inserted after any stops already earlier along the route (used when picking
+     * a stop near 20:00 hours ahead), comparing against [routeAlongMeters] from the start of
+     * [searchedRoute] when it matches the active route, or projecting [stop] onto the active route
+     * if it was calculated anew since the search.
      */
     fun addNextStop(
         stop: RouteStop,
-        afterAlongMeters: Double? = null,
+        insertAfterEarlierStops: Boolean = false,
+        routeAlongMeters: Double? = null,
+        searchedRoute: Route? = null,
     ) {
         val current = state.value ?: return
         val baseStops = pendingStops ?: current.stopsAhead
@@ -1307,10 +1311,10 @@ class DirectionsController(
             return
         }
         val insertIndex =
-            if (afterAlongMeters == null) {
+            if (!insertAfterEarlierStops) {
                 0
             } else {
-                stopInsertIndexAlong(current, baseStops, afterAlongMeters)
+                stopInsertIndexAlong(current, baseStops, stop, routeAlongMeters, searchedRoute)
             }
         val target = baseStops.toMutableList().apply { add(insertIndex, stop) }
         pendingStops = target
@@ -1334,15 +1338,20 @@ class DirectionsController(
     private fun stopInsertIndexAlong(
         current: Directions,
         baseStops: List<RouteStop>,
-        afterAlongMeters: Double,
+        stop: RouteStop,
+        routeAlongMeters: Double?,
+        searchedRoute: Route?,
     ): Int {
         if (baseStops.isEmpty()) return 0
         val route = (current.status as? RouteStatus.Found)?.route ?: return 0
-        val position = current.position ?: return 0
         if (route.points.size < 2) return 0
         val along = cumulativeMeters(route.points)
-        val progress = current.progress ?: routeProgress(route, position)
-        val targetAlong = progress.along + afterAlongMeters
+        val targetAlong =
+            if (routeAlongMeters != null && searchedRoute == route) {
+                routeAlongMeters
+            } else {
+                distanceToPolylineMeters(stop.point, route.points).second
+            }
         val legsMatch = pendingStops == null && route.legs.size == current.stops.size + 1
         var index = 0
         for (i in baseStops.indices) {
