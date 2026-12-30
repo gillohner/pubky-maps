@@ -330,12 +330,12 @@ sheet:
   **Transit** waits for the region catalog when online before falling back from zoom 14 to
   [Place details and map layers](settings-and-servers.md#server-lists)
   (Overpass per 1/64° grid cell via `foreach.r`, serialized with Overpass badge and trail layers,
-  cached 7 days in up to 128 memory cells and 256 shared disk cells, refusing Overpass `remark` responses and normalizing hex and CSS
+  cached 7 days in up to 128 memory cells and 256 shared disk cells, requiring the probe and end markers and normalizing hex and CSS
   named colours) without contacting OpenRailwayMap; the layer keeps showing "Loading transit" until
   every cell in view has arrived, and tapping a line opens its sheet immediately and asks Overpass
   once for that relation's `stop*` (or `platform*` when fewer `stop*` nodes exist) node members in
   exact order (cached 7 days on the phone, showing "Loading stops…", "Stops could not be loaded."
-  with **Try again** when a server omits `elements`, fails, or doesn't know the line, or "Stops need a connection." when unavailable without guessing). Offline
+  with **Try again** when a server omits `elements`, includes a `remark`, fails, or doesn't know the line, or "Stops need a connection." when unavailable without guessing). Offline
   outside packs, any cached 7-day Overpass cells draw or the notice says "Transit needs a
   connection". A user-replaced **Transit layer** tile list continues to draw custom raster tiles. Bitcoin draws from the phone, Outdoor essentials from the base map's tiles,
   Wheelchair access, Vegan and Motorhomes from Overpass online or from your regions and areas offline (below),

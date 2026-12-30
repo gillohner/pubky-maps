@@ -738,14 +738,32 @@ class TransitOverpassTest {
     }
 
     @Test
-    fun parseOverpassTransitRefusesRemarkAndRelationRejectsMissingElementsOrUnknownLine() =
+    fun parseOverpassTransitAcceptsCompleteRemarkAndRelationRejectsMissingElementsOrUnknownLine() =
         runTest {
-            val remarkResponse =
+            // A complete Overpass response with probe + end markers must be accepted even when a benign remark is present.
+            val completeWithRemark =
                 """{"elements":[
+                    {"type":"node","id":9002,"lat":35.658,"lon":139.701,"tags":{"railway":"station","name":"渋谷"}},
                     {"type":"probe","id":1,"tags":{"name":"250"}},
                     {"type":"end","id":2}
+                ],"remark":"notice: query used cached geometry"}"""
+            val acceptedCell = assertNotNull(parseOverpassTransit(shibuyaWest, completeWithRemark)).places.single()
+            assertEquals(listOf("渋谷"), acceptedCell.stops.map { it.name })
+
+            // A truncated response with a remark and no probe/end markers must still be refused as null.
+            val truncatedWithRemark =
+                """{"elements":[
+                    {"type":"node","id":9002,"lat":35.658,"lon":139.701,"tags":{"railway":"station","name":"渋谷"}}
                 ],"remark":"runtime error: Query timed out"}"""
-            assertNull(parseOverpassTransit(shibuyaWest, remarkResponse))
+            assertNull(parseOverpassTransit(shibuyaWest, truncatedWithRemark))
+
+            // Tapped relation queries have no end marker and continue to refuse Overpass remark errors even with elements.
+            assertNull(
+                parseOverpassTransitRelation(
+                    1972920L,
+                    """{"elements":[{"type":"relation","id":1972920,"tags":{"route":"train"}}],"remark":"runtime error: Query timed out"}""",
+                ),
+            )
 
             // A public_transport=station node with ferry=yes (and no railway/bus_station tag) maps to mode="ferry".
             val ferryStationResponse =
@@ -846,6 +864,58 @@ class TransitOverpassTest {
         val railWayBus = byRel.first { it.relId == 4L }
         assertEquals("82", railWayBus.ref)
         assertEquals("bus", railWayBus.modeRaw)
+    }
+
+    @Test
+    fun corridorPrefersNumberedAndNamedRoutesOverUnlabelledRoutesOnSharedStreets() {
+        val box = gridCellOf(52.362, 4.892)
+        val nightBusWay = 2001L
+        val ferryWay = 2002L
+        val dayBusWay = 2003L
+        val cell =
+            TransitOverpassCell(
+                cell = box,
+                routes =
+                    listOf(
+                        TransitOverpassRoute(
+                            10L,
+                            "bus",
+                            ref = null,
+                            colourHex = "#FF0000",
+                            name = "Shuttle",
+                            wayIds = listOf(nightBusWay, dayBusWay),
+                        ),
+                        TransitOverpassRoute(11L, "bus", ref = "N82", colourHex = null, wayIds = listOf(nightBusWay)),
+                        TransitOverpassRoute(12L, "ferry", ref = "F1", name = null, wayIds = listOf(ferryWay)),
+                        TransitOverpassRoute(13L, "ferry", ref = null, name = "IJveer", wayIds = listOf(ferryWay)),
+                        TransitOverpassRoute(14L, "bus", ref = "18", colourHex = null, wayIds = listOf(dayBusWay)),
+                    ),
+                ways =
+                    mapOf(
+                        nightBusWay to listOf(GeoPoint(52.360, 4.890), GeoPoint(52.364, 4.894)),
+                        ferryWay to listOf(GeoPoint(52.378, 4.900), GeoPoint(52.382, 4.905)),
+                        dayBusWay to listOf(GeoPoint(52.365, 4.895), GeoPoint(52.368, 4.898)),
+                    ),
+                stops = emptyList(),
+            )
+        val collections = buildTransitOverpassCollections(listOf(cell))
+        val byRel = collections.routeFeatures.features.mapNotNull { parseTransitRouteFeature(it.properties) }
+
+        // On nightBusWay, night bus N82 must beat unnumbered bus Shuttle so the corridor keeps a ref label.
+        val busCorridor = byRel.first { it.relId == 10L || it.relId == 11L }
+        assertEquals(11L, busCorridor.relId)
+        assertEquals("N82", busCorridor.ref)
+        assertEquals(listOf("N82"), busCorridor.refs)
+
+        // On dayBusWay, day bus 18 must also beat unnumbered bus Shuttle despite Shuttle's colour.
+        val dayCorridor = byRel.first { it.relId == 14L }
+        assertEquals("18", dayCorridor.ref)
+        assertEquals(listOf("18"), dayCorridor.refs)
+
+        // On ferryWay, named ferry IJveer must beat unnamed ferry F1 because ferry labels display name.
+        val ferryCorridor = byRel.first { it.relId == 12L || it.relId == 13L }
+        assertEquals(13L, ferryCorridor.relId)
+        assertEquals("IJveer", ferryCorridor.name)
     }
 
     @Test

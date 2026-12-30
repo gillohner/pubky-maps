@@ -1007,7 +1007,7 @@ internal fun TransitCorridorAndStopLayers(
             source = stopsSource,
             sourceLayer = stopsSourceLayer,
             minZoom = stops1MinZoom,
-            filter = feature["mode"].asString() eq const("ferry"),
+            filter = feature["mode"].asString(const("")) eq const("ferry"),
             iconImage = image(style.ferryPainter, StationBadgeSize),
             textField = style.stationTextField,
             textFont = const(style.fontStack),
