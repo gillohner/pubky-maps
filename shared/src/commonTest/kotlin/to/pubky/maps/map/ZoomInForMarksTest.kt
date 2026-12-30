@@ -1,6 +1,7 @@
 package to.pubky.maps.map
 
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -171,5 +172,106 @@ class ZoomInForMarksTest {
                 moves = moves,
             )
             assertTrue(map.updates.isEmpty())
+        }
+
+    @Test
+    fun phoneZoomInWithLowestSheetKeepsScreenMiddleAndFollowingMyLocation() =
+        runTest {
+            val size = DpSize(412.dp, 915.dp)
+            val map = RecordingMap(size, zoom = 11.0)
+            val moves = CameraMoves(map)
+            moves.toUser(Position(8.54, 47.37), 11.0)
+            assertTrue(moves.following)
+            map.updates.clear()
+
+            zoomInForMarks(
+                from = 11.0,
+                viewportSize = size,
+                direction = LayoutDirection.Ltr,
+                screenToPosition = { error("screen middle is in view above Lowest sheet") },
+                moves = moves,
+                phoneRoom = DpRect(0.dp, 112.dp, 412.dp, 650.dp),
+            )
+            assertTrue(moves.following)
+            val update = map.updates.single()
+            assertNull(update.center)
+            assertEquals(CATEGORY_MARKS_MIN_ZOOM + LAYER_ZOOM_TARGET_EPS, assertNotNull(update.zoom), 1e-9)
+        }
+
+    @Test
+    fun phoneZoomInWithHalfSheetAnchorsInUncoveredMapAboveSheet() =
+        runTest {
+            val size = DpSize(412.dp, 915.dp)
+            val room = DpRect(0.dp, 112.dp, 412.dp, 388.dp)
+            val targetZoom = CATEGORY_MARKS_MIN_ZOOM + LAYER_ZOOM_TARGET_EPS
+            var pickedOffset: DpOffset? = null
+            val map = RecordingMap(size, zoom = 11.0)
+            val moves = CameraMoves(map)
+            moves.toUser(Position(8.54, 47.37), 11.0)
+            assertTrue(moves.following)
+            map.updates.clear()
+
+            zoomInForMarks(
+                from = 11.0,
+                viewportSize = size,
+                direction = LayoutDirection.Ltr,
+                screenToPosition = { offset ->
+                    pickedOffset = offset
+                    Position(8.54, 47.38)
+                },
+                moves = moves,
+                phoneRoom = room,
+            )
+            val anchor = DpOffset((room.left + room.right) / 2, (room.top + room.bottom) / 2)
+            assertNear(anchor, afterZoom(anchor, assertNotNull(pickedOffset), size, levels = targetZoom - 11.0))
+            assertFalse(moves.following)
+            val update = map.updates.single()
+            assertEquals(Position(8.54, 47.38), update.center)
+            assertEquals(targetZoom, assertNotNull(update.zoom), 1e-9)
+        }
+
+    @Test
+    fun phoneZoomInWithFullSheetDoesNotPanAboveTheSearchBar() =
+        runTest {
+            val size = DpSize(412.dp, 915.dp)
+            val map = RecordingMap(size, zoom = 11.0)
+            val moves = CameraMoves(map)
+            moves.toUser(Position(8.54, 47.37), 11.0)
+            map.updates.clear()
+
+            for (room in listOf(
+                DpRect(0.dp, 112.dp, 412.dp, 100.dp),
+                DpRect(0.dp, 112.dp, 412.dp, 160.dp),
+            )) {
+                map.zoom = 11.0
+                map.updates.clear()
+                zoomInForMarks(
+                    from = 11.0,
+                    viewportSize = size,
+                    direction = LayoutDirection.Ltr,
+                    screenToPosition = { error("Full sheet leaves no room to anchor: $room") },
+                    moves = moves,
+                    phoneRoom = room,
+                )
+                assertTrue(moves.following)
+                val update = map.updates.single()
+                assertNull(update.center)
+                assertEquals(CATEGORY_MARKS_MIN_ZOOM + LAYER_ZOOM_TARGET_EPS, assertNotNull(update.zoom), 1e-9)
+            }
+
+            map.zoom = 11.0
+            map.updates.clear()
+            zoomInForMarks(
+                from = 11.0,
+                viewportSize = size,
+                direction = LayoutDirection.Ltr,
+                screenToPosition = { null },
+                moves = moves,
+                phoneRoom = DpRect(0.dp, 112.dp, 412.dp, 388.dp),
+            )
+            assertTrue(moves.following)
+            val fallbackUpdate = map.updates.single()
+            assertNull(fallbackUpdate.center)
+            assertEquals(CATEGORY_MARKS_MIN_ZOOM + LAYER_ZOOM_TARGET_EPS, assertNotNull(fallbackUpdate.zoom), 1e-9)
         }
 }

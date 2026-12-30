@@ -1197,6 +1197,11 @@ private fun MapRouteSessionAndOverlays(
                 writes.onOpenSaved,
                 map.poiTiles.base?.hasCategorySources()
                     ?: if (mapState.style.baseStyle == BaseStyle.Empty) false else null,
+                resultsRoom = {
+                    ui.uncoveredMapState.value
+                        ?.takeIf { it.first == RESULTS_UNCOVERED_KEY }
+                        ?.second
+                },
             ).copy(
                 // Places from the offline maps are the map's own data: its credits name them.
                 credits = searchCredits(servers, searchState),
@@ -1826,8 +1831,10 @@ private fun rememberMapSearch(
     onCloseLinkedPlace: () -> Unit,
     onOpenSaved: (() -> Unit)?,
     hasPoiSources: Boolean? = null,
+    resultsRoom: () -> DpRect? = { null },
 ): MapSearch {
     val controller = search.controller
+    val currentResultsRoom by rememberUpdatedState(resultsRoom)
 
     SystemBack(enabled = state.mode != SearchMode.Idle) { controller.back() }
 
@@ -1904,7 +1911,7 @@ private fun rememberMapSearch(
                     if (hasPoiSources == false) {
                         null
                     } else {
-                        { scope.launch { mapState.zoomInForMarks(moves, layoutDirection) } }
+                        { scope.launch { mapState.zoomInForMarks(moves, layoutDirection, currentResultsRoom()) } }
                     },
             )
         }
@@ -1992,18 +1999,21 @@ internal fun resultsFitPadding(
  * Tapping the "zoom in to see any on the map" line under a kind of place's empty results: the map
  * zooms slightly past [CATEGORY_MARKS_MIN_ZOOM] so floor-based tiles and [reaches] settle inside the
  * band where its tiles hold every place. On a wide screen it keeps the middle of the map beside the
- * panel ([resultsFitPadding]) in place; on a phone it zooms in place around the screen's middle,
- * keeping My location follow mode active.
+ * panel ([resultsFitPadding]) in place; on a phone it zooms in place around the screen's middle while
+ * that middle stays in view (keeping My location follow mode active), or anchors in the middle of
+ * [phoneRoom] when a raised sheet covers the middle and still leaves room above it.
  */
 private suspend fun MapState.zoomInForMarks(
     moves: CameraMoves,
     direction: LayoutDirection,
+    phoneRoom: DpRect?,
 ) = zoomInForMarks(
     from = cameraPosition.zoom,
     viewportSize = viewport?.size,
     direction = direction,
     screenToPosition = ::positionFromScreenLocation,
     moves = moves,
+    phoneRoom = phoneRoom,
 )
 
 internal suspend fun zoomInForMarks(
@@ -2012,16 +2022,35 @@ internal suspend fun zoomInForMarks(
     direction: LayoutDirection,
     screenToPosition: (DpOffset) -> Position?,
     moves: CameraMoves,
+    phoneRoom: DpRect? = null,
 ) {
     if (from reaches CATEGORY_MARKS_MIN_ZOOM) return
     val to = CATEGORY_MARKS_MIN_ZOOM + LAYER_ZOOM_TARGET_EPS
-    val besidePanel =
-        viewportSize?.takeIf { it.width >= SidePanelMinWidth }?.let {
-            val room = resultsFitPadding(it, direction)
-            screenToPosition(zoomInCentre(it, room.left, room.top, room.right, room.bottom, from, to))
+    val anchor =
+        viewportSize?.let { size ->
+            if (size.width >= SidePanelMinWidth) {
+                val room = resultsFitPadding(size, direction)
+                screenToPosition(zoomInCentre(size, room.left, room.top, room.right, room.bottom, from, to))
+            } else {
+                phoneRoom
+                    ?.takeIf { panIntoView(DpOffset(size.width / 2, size.height / 2), it) != null }
+                    ?.let { room ->
+                        screenToPosition(
+                            zoomInCentre(
+                                size = size,
+                                left = room.left,
+                                top = room.top,
+                                right = (size.width - room.right).coerceAtLeast(0.dp),
+                                bottom = (size.height - room.bottom).coerceAtLeast(0.dp),
+                                fromZoom = from,
+                                toZoom = to,
+                            ),
+                        )
+                    }
+            }
         }
-    if (besidePanel != null) {
-        moves.step(CameraUpdate(center = besidePanel, zoom = to))
+    if (anchor != null) {
+        moves.step(CameraUpdate(center = anchor, zoom = to))
     } else {
         moves.zoomBy(to - from)
     }

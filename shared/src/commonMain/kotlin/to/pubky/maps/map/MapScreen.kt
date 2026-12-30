@@ -232,9 +232,10 @@ data class RoutePickPrompt(
  * a phone and a panel beside the map on a wide screen; results show as pins and in a list (a sheet
  * at the bottom on a phone, the panel on a wide screen). [search] is null where search is not
  * available. While [areaPicker] is set, the map shows only the area picker over it. While a place
- * page shows, [onUncoveredMap] is given the part of the map it leaves in view (under the search bar
- * and the notices under it, above the sheet and the controls riding on it, or beside the panel and
- * above the credits), in the map's dp; null while none shows. [onSheetAtTop] is told whether the
+ * page or a phone's search results sheet shows, [onUncoveredMap] is given the part of the map it
+ * leaves in view (under the search bar and the notices under it, above the sheet and the controls
+ * riding on it, or beside the panel and above the credits), in the map's dp; null while none shows.
+ * [onSheetAtTop] is told whether the
  * phone sheet is at its top stop. While a track's sheet shows, [onCardCover] is given how high it and
  * the controls riding on it (my location, the credits) cover the map from its bottom edge where it
  * rests, as they are laid out at the font size the phone uses; null while none shows.
@@ -468,7 +469,7 @@ fun MapScreen(
             } else {
                 null
             }
-        if (!pageSheet || pickingMode) SideEffect { report(panelRoom) }
+        if ((!pageSheet && !sheetShown) || pickingMode) SideEffect { report(panelRoom) }
         val sheetAtTop = pageSheet && !pickingMode && page.full
         // A phone's results or place sheet raised over a notice under the search bar or the "Search this
         // area" pill covers it: TalkBack skips each one while the sheet's top edge is at or above its own
@@ -946,6 +947,11 @@ fun MapScreen(
                                                             ride = ride,
                                                             snackbars = { sheetSnackbars(staying) },
                                                             snackbarSpace = insets.calculateBottomPadding() + Space.sm,
+                                                            onMapBottom = { bottom ->
+                                                                if (staying && guidance == null) {
+                                                                    report(DpRect(0.dp, roomTop, screenWidth, bottom))
+                                                                }
+                                                            },
                                                         ),
                                                 ) { list, onFirstRowEnd ->
                                                     SearchList(
