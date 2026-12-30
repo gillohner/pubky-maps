@@ -51,6 +51,8 @@ private val BRAND_STRIP_SUFFIXES =
         "d",
         "e.s.",
         "b.p.",
+        "ehf",
+        "hf",
     )
 
 private val UNBRANDED_VALUES =
@@ -66,6 +68,7 @@ private val UNBRANDED_VALUES =
         "no brand",
         "none",
         "unknown",
+        "bensinstod",
         "-",
     )
 
@@ -117,6 +120,17 @@ private val BRAND_ALIASES: Map<String, String> =
         "ok" to "ok",
         "ok plus" to "ok",
         "ok benzin" to "ok",
+        "atlantsolia" to "atlantsolia",
+        "costco" to "costco",
+        "costco iceland" to "costco",
+        "n1" to "n1",
+        "olis" to "olis",
+        "oliuverzlun islands" to "olis",
+        "oliuverslun islands" to "olis",
+        "ob" to "ob",
+        "orkan" to "orkan",
+        "orkan x" to "orkan",
+        "skeljungur" to "orkan",
         "repsol" to "repsol",
         "galp" to "galp",
         "tamoil" to "tamoil",
@@ -347,7 +361,9 @@ private fun stripAccents(text: String): String =
                     'ù', 'ú', 'û', 'ü' -> 'u'
                     'ý', 'ÿ' -> 'y'
                     'ž' -> 'z'
-                    'đ' -> 'd'
+                    'đ', 'ð' -> 'd'
+                    'þ' -> "th"
+                    'æ' -> "ae"
                     else -> ch
                 },
             )

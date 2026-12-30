@@ -75,8 +75,8 @@ greys:
 ## Fuel prices on the map
 
 From zoom 15 (`Double.reaches(15)`), when the map rests in a country with station-level official
-fuel price feeds (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, up to 60 nearest stations in view),
-stations holding a fresh price draw a pump-icon price pill (`€1.679` or `13.49 kr`, scaled up to
+fuel price feeds (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `is`, up to 60 nearest stations in view),
+stations holding a fresh price draw a pump-icon price pill (`€1.679`, `13.49 kr` or `232.1 ISK`, scaled up to
 `1.3x` font scale) over the map, while tapping a pill opens the station's page.
 
 - The shown grade comes from **Settings → My vehicle**, else the fuel grade last picked in Search or

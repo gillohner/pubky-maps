@@ -32,11 +32,13 @@ MIN_PLAUSIBLE_PRICE = 0.05
 MIN_PLAUSIBLE_PRICE_BY_CURRENCY = {
     "EUR": MIN_PLAUSIBLE_PRICE,
     "DKK": 3.0,
+    "ISK": 50.0,
 }
 MAX_PLAUSIBLE_PRICE = 10.0
 MAX_PLAUSIBLE_PRICE_BY_CURRENCY = {
     "EUR": MAX_PLAUSIBLE_PRICE,
     "DKK": 100.0,
+    "ISK": 1000.0,
 }
 Q8_RETRY_INTERVAL_SECONDS = 86400
 Q8_MAX_DETAIL_REQUESTS = 600
@@ -115,6 +117,13 @@ SOURCES = {
         "rhythmHours": 24,
         "priceRhythmHours": 720,
     },
+    "is": {
+        "sourceName": "Gasvaktin",
+        "sourceUrl": "https://gasvaktin.is/",
+        "currency": "ISK",
+        "rhythmHours": 96,
+        "priceRhythmHours": 168,
+    },
 }
 
 COUNTRY_BOUNDS = {
@@ -126,6 +135,7 @@ COUNTRY_BOUNDS = {
     "si": (45.2, 47.0, 13.2, 16.7),
     "hr": (42.2, 46.7, 13.3, 19.6),
     "dk": (54.4, 57.9, 7.9, 15.3),
+    "is": (63.0, 67.0, -25.0, -13.0),
 }
 
 
@@ -1904,6 +1914,94 @@ def fetch_be(fetched_at: int) -> dict[str, object]:
     return parse_be_payload(json.loads(decode_text(raw)), fetched_at)
 
 
+def _parse_atom_updated(atom_raw: bytes, fetched_at: int) -> int | None:
+    m = re.search(rb"<updated>\s*([^<\s]+)\s*</updated>", atom_raw)
+    if not m:
+        return None
+    try:
+        text = m.group(1).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    at = parse_iso_dt(text)
+    if at is None or at <= 0 or at > fetched_at:
+        return None
+    return at
+
+
+def parse_is_payload(
+    payload: object,
+    fetched_at: int,
+    source_updated_at: int | None = None,
+) -> dict[str, object]:
+    if not isinstance(payload, dict):
+        raise ValueError("Iceland response must be a JSON object")
+    rows = payload.get("stations")
+    if not isinstance(rows, list):
+        raise ValueError("Iceland response missing stations list")
+    at = (
+        source_updated_at
+        if (source_updated_at is not None and 0 < source_updated_at <= fetched_at)
+        else fetched_at
+    )
+    stations: list[dict[str, object]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        sid = clean_text(row.get("key"))
+        geo = row.get("geo")
+        if not sid or not isinstance(geo, dict):
+            continue
+        try:
+            lat = float(geo.get("lat"))  # type: ignore[arg-type]
+            lon = float(geo.get("lon"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        coords = valid_coords("is", lat, lon)
+        if not coords:
+            continue
+        prices: list[dict[str, object]] = []
+        for field, grade in (("bensin95", "petrol95"), ("diesel", "diesel")):
+            val = parse_decimal(row.get(field), currency="ISK")
+            if val is not None:
+                prices.append(make_price(grade, val, at=at, unit="L"))
+        if not prices:
+            continue
+        stations.append(
+            make_station(
+                sid,
+                coords[0],
+                coords[1],
+                clean_text(row.get("company")),
+                clean_text(row.get("name")),
+                None,
+                prices,
+            )
+        )
+    return {
+        "country": "is",
+        "currency": "ISK",
+        "fetchedAt": fetched_at,
+        "sourceUpdatedAt": at,
+        "stations": stations,
+    }
+
+
+def fetch_is(fetched_at: int) -> dict[str, object]:
+    url = "https://raw.githubusercontent.com/gasvaktin/gasvaktin/master/vaktin/gas.min.json"
+    _, raw = http_get(url)
+    source_updated_at: int | None = None
+    try:
+        _, atom_raw = http_get(
+            "https://github.com/gasvaktin/gasvaktin/commits/master/vaktin/gas.min.json.atom",
+            timeout=15,
+            retries=1,
+        )
+        source_updated_at = _parse_atom_updated(atom_raw, fetched_at)
+    except (urllib.error.URLError, TimeoutError, OSError, EOFError, ValueError, _PayloadTooLargeError):
+        source_updated_at = None
+    return parse_is_payload(json.loads(decode_text(raw)), fetched_at, source_updated_at=source_updated_at)
+
+
 FETCHERS = {
     "fr": fetch_fr,
     "es": fetch_es,
@@ -1915,6 +2013,7 @@ FETCHERS = {
     "dk": fetch_dk,
     "lu": fetch_lu,
     "be": fetch_be,
+    "is": fetch_is,
 }
 
 

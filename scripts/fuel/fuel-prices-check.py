@@ -1500,6 +1500,119 @@ class BuildFuelPricesTest(unittest.TestCase):
             finally:
                 MOD.http_get = orig_get
 
+    def test_is_parses_gasvaktin_isk_prices_and_skips_discounts_and_invalid_rows(self):
+        fetched_at = 1_798_600_000
+        atom_updated = 1_798_538_414
+        payload = {
+            "stations": [
+                {
+                    "key": "ao_000",
+                    "name": "Baldursnes Akureyri",
+                    "company": "Atlantsolía",
+                    "geo": {"lat": 65.69913, "lon": -18.135231},
+                    "bensin95": 232.1,
+                    "bensin95_discount": 229.1,
+                    "diesel": 300.9,
+                    "diesel_discount": 297.9,
+                },
+                {
+                    "key": "co_001",
+                    "name": "Kauptún",
+                    "company": "Costco Iceland",
+                    "geo": {"lat": 64.07545, "lon": -21.91518},
+                    "bensin95": 215.0,
+                    "bensin95_discount": None,
+                    "diesel": 1001.0,
+                    "diesel_discount": None,
+                },
+                {
+                    "key": "bad_bounds",
+                    "name": "Oslo",
+                    "company": "N1",
+                    "geo": {"lat": 59.91, "lon": 10.75},
+                    "bensin95": 230.0,
+                    "diesel": 290.0,
+                },
+                {
+                    "key": "bad_price",
+                    "name": "Zero",
+                    "company": "ÓB",
+                    "geo": {"lat": 64.12, "lon": -21.90},
+                    "bensin95": 1.99,
+                    "diesel": True,
+                },
+            ]
+        }
+        out = MOD.parse_is_payload(payload, fetched_at=fetched_at, source_updated_at=atom_updated)
+        self.assertEqual("is", out["country"])
+        self.assertEqual("ISK", out["currency"])
+        self.assertEqual(atom_updated, out["sourceUpdatedAt"])
+        stations = out["stations"]
+        self.assertEqual(2, len(stations))
+        by_id = {s["id"]: s for s in stations}
+        self.assertEqual("Atlantsolía", by_id["ao_000"]["brand"])
+        self.assertEqual("Baldursnes Akureyri", by_id["ao_000"]["name"])
+        self.assertEqual(
+            [
+                {"grade": "petrol95", "price": 232.1, "at": atom_updated},
+                {"grade": "diesel", "price": 300.9, "at": atom_updated},
+            ],
+            by_id["ao_000"]["prices"],
+        )
+        self.assertEqual(
+            [{"grade": "petrol95", "price": 215.0, "at": atom_updated}],
+            by_id["co_001"]["prices"],
+        )
+
+    def test_is_atom_timestamp_and_fetch_fallback_and_build_round_trip(self):
+        fetched_at = 1_798_600_000
+        atom_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b"<feed><updated>2026-12-29T10:00:14Z</updated></feed>"
+        )
+        self.assertEqual(1_798_538_414, MOD._parse_atom_updated(atom_xml, fetched_at=fetched_at))
+        future_atom = b"<feed><updated>2030-01-01T00:00:00Z</updated></feed>"
+        self.assertIsNone(MOD._parse_atom_updated(future_atom, fetched_at=fetched_at))
+
+        sample_json = json.dumps(
+            {
+                "stations": [
+                    {
+                        "key": "n1_001",
+                        "name": "Ártúnshöfði",
+                        "company": "N1",
+                        "geo": {"lat": 64.1275, "lon": -21.8256},
+                        "bensin95": 249.4,
+                        "diesel": 312.8,
+                    }
+                ]
+            }
+        ).encode("utf-8")
+
+        orig_get = MOD.http_get
+
+        def fake_get(url, **kwargs):
+            if url.endswith("gas.min.json"):
+                return {}, sample_json
+            if url.endswith("gas.min.json.atom"):
+                raise OSError("atom unavailable")
+            raise AssertionError(f"unexpected url: {url}")
+
+        MOD.http_get = fake_get
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out_dir = Path(tmp)
+                manifest = MOD.build(["is"], out_dir, None, now_epoch=fetched_at)
+                entry = manifest["countries"][0]
+                self.assertEqual("is", entry["country"])
+                self.assertEqual("ISK", entry["currency"])
+                self.assertEqual(96, entry["rhythmHours"])
+                self.assertEqual(168, entry["priceRhythmHours"])
+                self.assertEqual(1, entry["stationCount"])
+                self.assertEqual(fetched_at, entry["sourceUpdatedAt"])
+        finally:
+            MOD.http_get = orig_get
+
 
 if __name__ == "__main__":
     unittest.main()

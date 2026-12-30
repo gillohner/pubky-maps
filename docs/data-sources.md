@@ -112,7 +112,7 @@ The app uses only public sources that need no key. Each one is credited where it
   temperature per 0.1° grid cell while the Foraging layer is on, credited in Map data and on the
   forecast sheet.
 - Fuel prices: whole-country open official feeds built into gzipped JSON per country (`fr`, `es`,
-  `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`) and credited on each station's place page:
+  `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`) and credited on each station's place page:
   France [data.economie.gouv.fr / Prix des carburants](https://www.prix-carburants.gouv.fr/)
   (Etalab Licence Ouverte 2.0), Spain
   [Ministerio para la Transición Ecológica / Geoportal Gasolineras](https://geoportalgasolineras.es/),
@@ -126,9 +126,9 @@ The app uses only public sources that need no key. Each one is credited where it
   [Q8/F24](https://beta.q8.dk/Station/GetStationPrices?page=1&pageSize=2000) under
   [BEK 1351/2025](https://www.retsinformation.dk/eli/lta/2025/1351), Luxembourg
   [STATEC Prix maxima des carburants](https://data.public.lu/fr/datasets/economie-totale-et-prix-prix-prix-de-lenergie/)
-  (CC0 1.0, legal maximum prices), and Belgium
+  (CC0 1.0, legal maximum prices), Belgium
   [Statbel / FPS Economy](https://statbel.fgov.be/en/themes/energy/official-rate-petroleum-products)
-  (CC0, legal maximum prices).
+  (CC0, legal maximum prices), and Iceland [Gasvaktin](https://gasvaktin.is/) (MIT).
 - Live EV charger status (Netherlands): [NDW Open Data](https://opendata.ndw.nu) (CC0 1.0),
   credited on the live availability section and in the place page's Map data credit.
 - Icons: [Material icons](https://github.com/google/material-design-icons) (Apache-2.0).

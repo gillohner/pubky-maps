@@ -22,7 +22,7 @@ import kotlin.math.roundToLong
 import kotlin.time.Instant
 
 /** Supported keyless European countries whose fuel-price feeds are built into per-country files. */
-val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk", "lu", "be")
+val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk", "lu", "be", "is")
 
 /** Supported countries whose feed holds only the legal maximum price, no station's own price. */
 val COUNTRY_MAX_ONLY_FUEL_COUNTRIES: Set<String> = setOf("lu", "be")
@@ -33,29 +33,52 @@ internal const val MIN_PLAUSIBLE_FUEL_PRICE = 0.05
 /** Minimum plausible fuel price in DKK/unit. */
 internal const val MIN_PLAUSIBLE_DKK_FUEL_PRICE = 3.0
 
+/** Minimum plausible fuel price in ISK/unit. */
+internal const val MIN_PLAUSIBLE_ISK_FUEL_PRICE = 50.0
+
 /** Maximum plausible fuel price in EUR/unit. */
 internal const val MAX_PLAUSIBLE_FUEL_PRICE = 10.0
 
 /** Maximum plausible fuel price in DKK/unit. */
 internal const val MAX_PLAUSIBLE_DKK_FUEL_PRICE = 100.0
 
+/** Maximum plausible fuel price in ISK/unit. */
+internal const val MAX_PLAUSIBLE_ISK_FUEL_PRICE = 1000.0
+
 /** Fixed DKK-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
 internal const val DKK_PER_EUR_FOR_SORT = 7.46
 
+/** Fixed ISK-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
+internal const val ISK_PER_EUR_FOR_SORT = 145.0
+
 /** Returns the default ISO 4217 currency code for a supported fuel-price [country]. */
-fun defaultCurrencyForCountry(country: String): String = if (country.equals("dk", ignoreCase = true)) "DKK" else "EUR"
+fun defaultCurrencyForCountry(country: String): String =
+    when (country.lowercase()) {
+        "dk" -> "DKK"
+        "is" -> "ISK"
+        else -> "EUR"
+    }
 
 internal fun minPlausibleFuelPrice(currency: String): Double =
-    if (currency.equals("DKK", ignoreCase = true)) MIN_PLAUSIBLE_DKK_FUEL_PRICE else MIN_PLAUSIBLE_FUEL_PRICE
+    when (currency.trim().uppercase()) {
+        "DKK" -> MIN_PLAUSIBLE_DKK_FUEL_PRICE
+        "ISK" -> MIN_PLAUSIBLE_ISK_FUEL_PRICE
+        else -> MIN_PLAUSIBLE_FUEL_PRICE
+    }
 
 internal fun maxPlausibleFuelPrice(currency: String): Double =
-    if (currency.equals("DKK", ignoreCase = true)) MAX_PLAUSIBLE_DKK_FUEL_PRICE else MAX_PLAUSIBLE_FUEL_PRICE
+    when (currency.trim().uppercase()) {
+        "DKK" -> MAX_PLAUSIBLE_DKK_FUEL_PRICE
+        "ISK" -> MAX_PLAUSIBLE_ISK_FUEL_PRICE
+        else -> MAX_PLAUSIBLE_FUEL_PRICE
+    }
 
 /** Euro-equivalent price for cheapest-fuel sorting only; never displayed. */
 internal fun FuelPriceEntry.euroPriceForSort(): Double =
     when (currency.trim().uppercase()) {
         "EUR" -> price
         "DKK" -> price / DKK_PER_EUR_FOR_SORT
+        "ISK" -> price / ISK_PER_EUR_FOR_SORT
         else -> Double.POSITIVE_INFINITY
     }
 
@@ -641,7 +664,10 @@ internal fun normalizeFuelUnit(
         else -> defaultUnit
     }
 
-/** Formats a fuel price in [currency] (`EUR` 3 decimals with `€`, `DKK` 2 decimals with `kr`, others with ISO code). */
+/**
+ * Formats a fuel price in [currency] (`EUR` 3 decimals with `€`, `DKK` 2 decimals with `kr`,
+ * `ISK` 1 decimal with `ISK`, others 2 decimals with ISO code).
+ */
 fun formatFuelPrice(
     price: Double,
     unit: String = "L",
@@ -656,6 +682,12 @@ fun formatFuelPrice(
         val whole = millis / 1000L
         val frac = (millis % 1000L).toString().padStart(3, '0')
         return "€$whole.$frac$suffix"
+    }
+    if (code == "ISK") {
+        val tenths = (price * 10.0).roundToLong().coerceAtLeast(0L)
+        val whole = tenths / 10L
+        val frac = tenths % 10L
+        return "$whole.$frac ISK$suffix"
     }
     val cents = (price * 100.0).roundToLong().coerceAtLeast(0L)
     val whole = cents / 100L
@@ -746,6 +778,8 @@ fun availableFuelGrades(pricesList: List<FuelStationPrices>): List<FuelGrade> {
     return FuelGrade.entries.filter { it in present }
 }
 
+private val ICELANDIC_PETROL_QUERY_REGEX = Regex("""\bbens[ií]n\b""")
+
 /**
  * Picks the best default [FuelGrade] for a fuel query (`"lpg"`, `"petrol 95"`, etc.), consulting
  * [preferredFuel] (from My vehicle) only when neither [requiredFactKeys] nor [query] names a fuel.
@@ -783,6 +817,8 @@ fun preferredFuelGradeForQuery(
             "fuel:diesel" in requiredFactKeys ||
                 "fuel:HGV_diesel" in requiredFactKeys ||
                 q.contains("diesel") ||
+                q.contains("dísel") ||
+                q.contains("disel") ||
                 q.contains("gazole") ||
                 q.contains("gasolio") ||
                 q.contains("gasoleo") ||
@@ -831,7 +867,13 @@ fun preferredFuelGradeForQuery(
                 q.contains("e5") ||
                 (
                     !q.contains("petrol station") &&
-                        (q.contains("petrol") || q.contains("benzin") || q.contains("benzina") || q.contains("gasolina"))
+                        (
+                            q.contains("petrol") ||
+                                q.contains("benzin") ||
+                                ICELANDIC_PETROL_QUERY_REGEX.containsMatchIn(q) ||
+                                q.contains("benzina") ||
+                                q.contains("gasolina")
+                        )
                 ) -> {
                 listOf(FuelGrade.Petrol95, FuelGrade.E10)
             }

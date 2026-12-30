@@ -298,6 +298,7 @@ object ServerDefaults {
                 "Statbel / FPS Economy (CC0)",
                 "https://statbel.fgov.be/en/themes/energy/official-rate-petroleum-products",
             ),
+            AttributionLink("Gasvaktin", "https://gasvaktin.is/"),
         )
     val ndwChargers =
         AttributionLink("NDW Open Data (CC0 1.0)", "https://opendata.ndw.nu", chipLabel = "NDW Open Data")

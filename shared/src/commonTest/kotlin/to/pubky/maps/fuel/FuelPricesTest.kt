@@ -17,6 +17,7 @@ import okio.fakefilesystem.FakeFileSystem
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.searchFuelPins
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
@@ -49,6 +50,7 @@ import to.pubky.maps.search.SearchCategory
 import to.pubky.maps.search.SearchController
 import to.pubky.maps.search.SearchFilters
 import to.pubky.maps.search.SearchRanking
+import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchTypeFilter
 import to.pubky.maps.search.SourceAnswer
@@ -4068,5 +4070,114 @@ class FuelPricesTest {
         assertEquals("L", parsed.maxPrices[1].unit)
         assertEquals("EUR", parsed.maxPrices[0].currency)
         assertEquals("€1.745", formatFuelPrice(1.745, unit = "bad\nunit", includeLiterUnit = false))
+    }
+
+    @Test
+    fun formatsIskPricesEnforcesBoundsAndMatchesIcelandicQueries() {
+        assertTrue("is" in SUPPORTED_FUEL_COUNTRIES)
+        assertEquals("ISK", defaultCurrencyForCountry("is"))
+        assertEquals("232.1 ISK", formatFuelPrice(232.1, "L", includeLiterUnit = false, currency = "ISK"))
+        assertEquals("232.1 ISK/L", formatFuelPrice(232.1, "L", includeLiterUnit = true, currency = "ISK"))
+        assertEquals("215.0 ISK", formatFuelPrice(215.0, "L", includeLiterUnit = false, currency = "ISK"))
+
+        val raw =
+            """
+            {
+              "country": "is",
+              "currency": "ISK",
+              "fetchedAt": 1798620122,
+              "sourceUpdatedAt": 1798538414,
+              "stations": [
+                {
+                  "id": "ao_000",
+                  "lat": 65.69913,
+                  "lon": -18.13523,
+                  "brand": "Atlantsolía",
+                  "name": "Baldursnes Akureyri",
+                  "prices": [
+                    {"grade": "petrol95", "price": 49.9, "at": 1798538414},
+                    {"grade": "e10", "price": 50.0, "at": 1798538414},
+                    {"grade": "diesel", "price": 300.9, "at": 1798538414}
+                  ]
+                },
+                {
+                  "id": "co_001",
+                  "lat": 64.07545,
+                  "lon": -21.91518,
+                  "brand": "Costco Iceland",
+                  "name": "Kauptún",
+                  "prices": [
+                    {"grade": "petrol95", "price": 215.0, "at": 1798538414},
+                    {"grade": "e10", "price": 1000.0, "at": 1798538414},
+                    {"grade": "diesel", "price": 1000.1, "at": 1798538414}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val parsed = parseFuelCountryBundle(raw, expectedCountry = "is")
+        assertEquals(2, parsed.stations.size)
+        assertEquals(listOf(FuelGrade.E10, FuelGrade.Diesel), parsed.stations[0].prices.map { it.grade })
+        assertEquals(listOf(FuelGrade.Petrol95, FuelGrade.E10), parsed.stations[1].prices.map { it.grade })
+
+        val iskEntry = parsed.stations[1].prices.first()
+        assertEquals("ISK", iskEntry.currency)
+        assertEquals(215.0 / 145.0, iskEntry.euroPriceForSort(), 1e-9)
+
+        val available = listOf(FuelGrade.Diesel, FuelGrade.Petrol95)
+        assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("bensín", available))
+        assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("bensin", available))
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("dísel", available))
+        // Icelandic category name "Bensínstöð" must not override the user's Diesel preference.
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("Bensínstöð", available, preferredFuel = "diesel"))
+
+        val isMeta =
+            FuelCountryMeta(
+                country = "is",
+                sourceName = "Gasvaktin",
+                sourceUrl = "https://gasvaktin.is/",
+                currency = "ISK",
+                rhythmHours = 96,
+                priceRhythmHours = 168,
+                fetchedAt = 1_798_620_122L,
+                sourceUpdatedAt = 1_798_538_414L,
+                file = "is.json.gz",
+            )
+        val pins =
+            searchFuelPins(
+                results =
+                    listOf(
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    uri = "osm:node/1",
+                                    name = "Atlantsolía",
+                                    point = GeoPoint(65.699, -18.135),
+                                    osm = OsmId(OsmType.Node, 1),
+                                    source = PlaceSource.Map,
+                                ),
+                            kind = PlaceKind.Fuel,
+                            inView = true,
+                            fuelPrices = FuelStationPrices(parsed.stations[0], isMeta),
+                        ),
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    uri = "osm:node/2",
+                                    name = "Costco",
+                                    point = GeoPoint(64.075, -21.915),
+                                    osm = OsmId(OsmType.Node, 2),
+                                    source = PlaceSource.Map,
+                                ),
+                            kind = PlaceKind.Fuel,
+                            inView = true,
+                            fuelPrices = FuelStationPrices(parsed.stations[1], isMeta),
+                        ),
+                    ),
+                preferredGrade = FuelGrade.E10,
+                nowEpochSec = 1_798_620_200L,
+            )
+        assertEquals(listOf("50.0 ISK", "1000.0 ISK"), pins.map { it.label })
+        assertEquals(listOf(true, false), pins.map { it.isCheapest })
     }
 }
