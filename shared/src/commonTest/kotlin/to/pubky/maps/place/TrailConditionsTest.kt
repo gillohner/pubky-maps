@@ -22,7 +22,6 @@ import kotlinx.serialization.json.contentOrNull
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import okio.SYSTEM
-import org.maplibre.spatialk.geojson.LineString
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
@@ -295,7 +294,7 @@ class TrailConditionsTest {
         val features = trailLineFeatures(trails)
         assertEquals(14, features.features.size)
         val firstFeature = features.features.first()
-        assertTrue(firstFeature.geometry is LineString)
+        assertEquals(trails.first().points.size, firstFeature.geometry.coordinates.size)
         assertEquals(
             trails
                 .first()

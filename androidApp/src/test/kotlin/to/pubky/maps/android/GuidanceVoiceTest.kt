@@ -1,8 +1,8 @@
 package to.pubky.maps.android
 
+import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.ActivityInfo
-import android.content.pm.ResolveInfo
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -153,16 +153,14 @@ class GuidanceVoiceTest {
     @Test
     fun androidVoiceQueryInputIgnoresActivityNotFoundWhenLaunching() {
         val pm = shadowOf(context.packageManager)
-        val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        val info =
-            ResolveInfo().apply {
-                activityInfo =
-                    ActivityInfo().apply {
-                        packageName = "com.example.speech"
-                        name = "com.example.speech.RecognizerActivity"
-                    }
-            }
-        pm.addResolveInfoForIntent(recognizerIntent, info)
+        val component = ComponentName("com.example.speech", "com.example.speech.RecognizerActivity")
+        pm.addActivityIfNotPresent(component)
+        pm.addIntentFilterForActivity(
+            component,
+            IntentFilter(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+            },
+        )
         var voiceInput: VoiceQueryInput? = null
         compose.setContent {
             voiceInput = rememberAndroidVoiceQueryInput()
@@ -172,7 +170,7 @@ class GuidanceVoiceTest {
         val input = voiceInput!!
         // Enable activity checking and drop the recognizer after resolution so launch throws ActivityNotFoundException.
         shadowOf(context).checkActivities(true)
-        pm.removeResolveInfosForIntent(recognizerIntent, "com.example.speech")
+        pm.removeActivity(component)
         var called = false
         input.launch { called = true }
         assertEquals(false, called)

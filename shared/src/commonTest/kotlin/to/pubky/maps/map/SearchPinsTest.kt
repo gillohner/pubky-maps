@@ -205,15 +205,13 @@ class SearchPinsTest {
         assertEquals(
             "true",
             collection.features[0]
-                .properties
-                ?.get("p")
+                .properties["p"]
                 ?.toString(),
         )
         assertEquals(
             "false",
             collection.features[1]
-                .properties
-                ?.get("p")
+                .properties["p"]
                 ?.toString(),
         )
 

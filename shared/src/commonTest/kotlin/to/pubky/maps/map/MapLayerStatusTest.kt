@@ -1504,7 +1504,7 @@ class MapLayerStatusTest {
                 if (detail.service != null &&
                     server != null
                 ) {
-                    mapOf(detail.service!! to TileLayerState.Shown(server))
+                    mapOf(detail.service to TileLayerState.Shown(server))
                 } else {
                     emptyMap()
                 },

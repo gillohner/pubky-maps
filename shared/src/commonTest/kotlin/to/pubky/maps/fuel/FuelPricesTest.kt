@@ -3643,7 +3643,7 @@ class FuelPricesTest {
             advanceUntilIdle()
             val pageFuel = placeController.state.value?.fuelPrices
             assertTrue(pageFuel?.isCountryMax == true)
-            assertEquals(listOf(FuelGrade.Diesel), pageFuel?.orderedPrices()?.map { it.grade })
+            assertEquals(listOf(FuelGrade.Diesel), pageFuel.orderedPrices().map { it.grade })
 
             // An isolated fuel:e10=no in LU must not hide Petrol 95 unless 95/E5 itself is marked no.
             val luLoaded =

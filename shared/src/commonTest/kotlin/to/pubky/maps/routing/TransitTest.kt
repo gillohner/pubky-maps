@@ -434,7 +434,7 @@ class TransitTest {
         assertNotNull(hanzomonLeg.tripId)
         assertEquals("東京メトロ半蔵門線 Tokyo Metro Hanzōmon Line", hanzomonLeg.lineDetailName)
 
-        val run = parseMotisTrip(tokyoTrip, hanzomonLeg.tripId!!, "https://api.transitous.org")
+        val run = parseMotisTrip(tokyoTrip, hanzomonLeg.tripId, "https://api.transitous.org")
         assertNotNull(run)
         val fullLeg = run.leg!!
         val stops = fullLeg.allStops()

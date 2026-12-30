@@ -308,16 +308,14 @@ class TrackLineTest {
         assertEquals(
             "Uto Kulm",
             features[0]
-                .properties
-                ?.get("name")
+                .properties["name"]
                 ?.jsonPrimitive
                 ?.content,
         )
         assertEquals(
             "",
             features[1]
-                .properties
-                ?.get("name")
+                .properties["name"]
                 ?.jsonPrimitive
                 ?.content,
         )

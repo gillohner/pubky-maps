@@ -217,7 +217,7 @@ class DirectionsRouteTest {
         assertEquals(DirectionsToOpen(zoo.uri, zoo.point!!, zoo.osm, reversed = false), directionsForPickedPlace(zoo, open))
         // Swapped, the route starts at the place: it starts at the pick, still swapped.
         assertEquals(
-            DirectionsToOpen(zoo.uri, zoo.point!!, zoo.osm, reversed = true),
+            DirectionsToOpen(zoo.uri, zoo.point, zoo.osm, reversed = true),
             directionsForPickedPlace(zoo, open.copy(reversed = true)),
         )
         // The directions closed meanwhile: to the pick.
@@ -436,7 +436,7 @@ class DirectionsRouteTest {
                 ServerDefaults.openStreetMap,
                 ServerDefaults.fixTheMap,
             ),
-            routeCredits((withOwn as AppSettings.AddServerResult.Added).settings.servers, own.url),
+            routeCredits(withOwn.settings.servers, own.url),
         )
     }
 

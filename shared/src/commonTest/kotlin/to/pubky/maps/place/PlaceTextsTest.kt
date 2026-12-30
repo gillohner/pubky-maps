@@ -1195,23 +1195,24 @@ class PlaceTextsTest {
                     ),
             )
         assertEquals("Luzernerstrasse 22", bareCardWithFacts.title)
+        val bareCard = requireNotNull(bareCardWithFacts.card)
 
         val bareCardWithAddressOnly =
             bareCardWithFacts.copy(
-                card = bareCardWithFacts.card!!.copy(address = "Seestrasse 22, 6402 Merlischachen", facts = emptyMap()),
+                card = bareCard.copy(address = "Seestrasse 22, 6402 Merlischachen", facts = emptyMap()),
             )
         assertEquals("Seestrasse 22", bareCardWithAddressOnly.title)
 
         val photonStreetWithBareCard =
             PlacePageState(
                 place = bareRefWithAddress.copy(name = "Dorfstrasse 22", address = null),
-                card = bareCardWithFacts.card!!.copy(facts = emptyMap()),
+                card = bareCard.copy(facts = emptyMap()),
             )
         assertEquals("Dorfstrasse 22", photonStreetWithBareCard.title)
 
         val realNamedNumber =
             bareCardWithFacts.copy(
-                card = bareCardWithFacts.card!!.copy(name = "Café 1842"),
+                card = bareCard.copy(name = "Café 1842"),
             )
         assertEquals("Café 1842", realNamedNumber.title)
 
@@ -1244,7 +1245,7 @@ class PlaceTextsTest {
                         address = "Bahnhofstrasse 5, 8001 Zürich",
                     ),
                 card =
-                    bareCardWithFacts.card!!.copy(
+                    bareCard.copy(
                         uri = "https://www.openstreetmap.org/node/9001",
                         name = "22",
                         type = "Restaurant",
@@ -1269,7 +1270,7 @@ class PlaceTextsTest {
                         address = "Bahnhofstrasse 4, 8001 Zürich",
                     ),
                 card =
-                    bareCardWithFacts.card!!.copy(
+                    bareCard.copy(
                         uri = "https://www.openstreetmap.org/node/9002",
                         name = "4",
                         type = "BusStop",
@@ -1285,7 +1286,7 @@ class PlaceTextsTest {
         val building22AtNumber5 =
             bareCardWithFacts.copy(
                 card =
-                    bareCardWithFacts.card!!.copy(
+                    bareCard.copy(
                         facts = mapOf("addr:street" to "Bahnhofstrasse", "addr:housenumber" to "5"),
                     ),
             )

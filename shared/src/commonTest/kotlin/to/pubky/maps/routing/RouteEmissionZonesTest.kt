@@ -1073,17 +1073,15 @@ class RouteEmissionZonesTest {
             assertTrue(mhMap?.detail?.needsEmissionClassAction == true)
             assertTrue(
                 "weight" in
-                    mhMap
-                        ?.detail
-                        ?.ruleText
+                    mhMap.detail
+                        .ruleText
                         .orEmpty()
                         .lowercase(),
             )
             assertTrue(
                 "my vehicle" in
-                    mhMap
-                        ?.detail
-                        ?.ruleText
+                    mhMap.detail
+                        .ruleText
                         .orEmpty()
                         .lowercase(),
             )
