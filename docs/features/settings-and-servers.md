@@ -218,9 +218,11 @@ row opening its page, and Avoid tolls, Avoid ferries and Avoid motorways switche
 only. The avoid switches are also under **Route options** while planning a car route, whose **My vehicle**
 row opens this page. Car routing checks the active sizes and avoids against mapped OpenStreetMap limits
 (`costing_options.auto`), low emission zones are checked offline on this phone using fuel, emissions,
-plates, stickers, vehicle kind, weight and city registrations (without sending them to Valhalla), an EV
-plug pre-selects the matching **Plug** filter on charging station searches, and a fuel preference ranks
-stations offering that fuel higher without hiding others.
+plates, stickers, vehicle kind, weight and city registrations (without sending them to Valhalla, routing
+around blocked zones via `through` coordinates when start and destination lie outside and warning with
+Park &amp; Ride outside the zone when the destination is inside), an EV plug pre-selects the matching **Plug**
+filter on charging station searches, and a fuel preference ranks stations offering that fuel higher without
+hiding others.
 
 **Emissions and stickers** (inside **My vehicle**): **Emission class** (`Euro 1`–`6`, `Euro 6d`, or
 `Not known`), **First registration** year (`1900`–`2035`), **Particle filter**, **Country of

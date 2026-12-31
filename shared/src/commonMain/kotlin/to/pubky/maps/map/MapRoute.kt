@@ -218,6 +218,10 @@ import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitMapFocus
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.VoiceQueryInput
+import to.pubky.maps.routing.blockedDestinationZones
+import to.pubky.maps.routing.hasBlockedDestinationZone
+import to.pubky.maps.routing.isPointInsideZones
+import to.pubky.maps.routing.parkAndRideSearchArea
 import to.pubky.maps.routing.reversedThroughPoints
 import to.pubky.maps.routing.throughPointsForNewPlace
 import to.pubky.maps.search.AlongRouteState
@@ -4404,6 +4408,22 @@ private fun rememberMapDirections(
                         startNow()
                     }
                 },
+                onUseDirectRoute = directions::useDirectRoute.takeIf { directionsState.emissionBypass?.taken == true },
+                onUseEmissionBypass = directions::useEmissionBypass.takeIf { directionsState.emissionBypass?.taken == false },
+                onParkAndRide =
+                    if (startController != null && directionsState.hasBlockedDestinationZone() && foundRoute != null) {
+                        {
+                            val blockedZones = blockedDestinationZones(directionsState)
+                            val area = parkAndRideSearchArea(directionsState, foundRoute.route, blockedZones)
+                            startController.close()
+                            startController.searchOutsideZones("Park and ride", area) { pt ->
+                                isPointInsideZones(pt, blockedZones)
+                            }
+                            onChooseEnd(if (directionsState.reversed) RouteEndChoice.Other else RouteEndChoice.Place)
+                        }
+                    } else {
+                        null
+                    },
             )
         } else {
             null

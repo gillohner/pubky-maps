@@ -317,9 +317,15 @@ internal fun extraDetailKeysFor(category: SearchCategory): List<String> {
     val hasCharger = category.tags.any { it.key == "amenity" && it.value == "charging_station" }
     val hasFuel = category.tags.any { it.key == "amenity" && it.value == "fuel" }
     val hasMotorhome = category.tags.any { (it.key to it.value) in MOTORHOME_SEARCH_TAGS }
+    val isParkingOnly = category.tags == listOf(OsmTag("amenity", "parking"))
     val ruleKeys = category.tagFacts.values.flatMap { it.keys }
-    if (!hasCharger && !hasFuel && !hasMotorhome) return ruleKeys.distinct()
+    if (!hasCharger && !hasFuel && !hasMotorhome && !isParkingOnly) return ruleKeys.distinct()
     return buildList {
+        if (isParkingOnly) {
+            add("park_ride")
+            addAll(ruleKeys)
+            return@buildList
+        }
         add("fee")
         add("charge")
         if (hasCharger || hasFuel) {

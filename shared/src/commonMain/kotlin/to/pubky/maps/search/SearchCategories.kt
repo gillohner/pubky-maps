@@ -451,6 +451,10 @@ private val OTHER_WORDS: Map<String, List<OsmTag>> =
         "charging" to listOf(OsmTag("amenity", "charging_station")),
         "charging station" to listOf(OsmTag("amenity", "charging_station")),
         "ev charging" to listOf(OsmTag("amenity", "charging_station")),
+        "park and ride" to listOf(PARKING_TAG),
+        "park & ride" to listOf(PARKING_TAG),
+        "park+ride" to listOf(PARKING_TAG),
+        "p+r" to listOf(PARKING_TAG),
     )
 
 private val LPG_WORDS: List<String> =

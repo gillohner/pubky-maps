@@ -45,6 +45,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -218,6 +219,12 @@ data class DirectionsUi(
     val isRouteSaved: (placeName: String) -> Boolean = { false },
     /** Saves or removes the found route for [placeName] on this phone; null hides Save. */
     val onSaveRoute: ((placeName: String) -> Unit)? = null,
+    /** Switches back to the direct route when an LEZ bypass detour is active. */
+    val onUseDirectRoute: (() -> Unit)? = null,
+    /** Switches from a blocked direct route to an offered LEZ bypass detour. */
+    val onUseEmissionBypass: (() -> Unit)? = null,
+    /** Opens Park & Ride search outside the blocked destination emission zone. */
+    val onParkAndRide: (() -> Unit)? = null,
 )
 
 /** Test tag of a stop row's drag handle in the multi-stop route panel. */
@@ -1317,13 +1324,16 @@ private fun RouteSummary(
     val gpx = ui.onShareGpx?.takeIf { directions.hasGpxLine }
     val more = gpx != null || ui.openIn.isNotEmpty() || ui.onOpenMapData != null || ui.onReportMapError != null
     var openedZoneWarning by remember { mutableStateOf<RouteEmissionZoneWarning?>(null) }
+    var confirmBlockedDestinationStart by rememberSaveable(directions.opening, directions.request) { mutableStateOf(false) }
     val openUrl = rememberSafeLinkOpener()
     val routeOptions = LocalRouteOptions.current
     val isCar = directions.mode == TravelMode.Car
     // RouteOptionsRow in the top panel already displays active avoids only when they match this route's.
     val hasAvoidsButton = isCar && routeOptions?.vehicle?.let { it.hasAvoids && it.sameAvoidsAs(directions.vehicle) } == true
     val tollLine = if (isCar) routeTollLine(directions, route) else null
+    val emissionBypass = if (isCar) directions.emissionBypass else null
     val emissionZones = if (isCar) directions.emissionZones else emptyList()
+    val hasBlockedDestination = isCar && directions.hasBlockedDestinationZone()
     val cameraLine = if (isCar) routeCameraLine(directions.cameras) else null
     val avoidCostLine = if (isCar) routeAvoidCostLine(directions, route) else null
     val vehicleSummary =
@@ -1339,7 +1349,9 @@ private fun RouteSummary(
     val limitsNote = VEHICLE_LIMITS_NOTE.takeIf { isCar && directions.vehicle?.hasDimensions == true }
     val hasSecondaryLines =
         tollLine != null ||
+            emissionBypass != null ||
             emissionZones.isNotEmpty() ||
+            (hasBlockedDestination && ui.onParkAndRide != null) ||
             cameraLine != null ||
             avoidCostLine != null ||
             vehicleSummary != null ||
@@ -1370,7 +1382,15 @@ private fun RouteSummary(
                     {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (start != null) {
-                                Button(onClick = start) {
+                                Button(
+                                    onClick = {
+                                        if (hasBlockedDestination) {
+                                            confirmBlockedDestinationStart = true
+                                        } else {
+                                            start()
+                                        }
+                                    },
+                                ) {
                                     LabelIcon(AppIcons.Navigation)
                                     Spacer(Modifier.width(Space.sm))
                                     Text("Start")
@@ -1409,6 +1429,24 @@ private fun RouteSummary(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                emissionBypass?.let { bypass ->
+                    val actionLabel = if (bypass.taken) "Use the direct route" else "Use detour"
+                    val onAction = if (bypass.taken) ui.onUseDirectRoute else ui.onUseEmissionBypass
+                    NoteWithAction(
+                        note = {
+                            Text(
+                                emissionBypassSummaryText(bypass),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = Space.sm),
+                            )
+                        },
+                        action =
+                            onAction?.let { act ->
+                                { TextButton(onClick = act) { Text(actionLabel) } }
+                            },
+                    )
+                }
                 for (warning in emissionZones) {
                     val color =
                         if (warning.severity == EmissionZoneSeverity.Blocked) {
@@ -1426,6 +1464,21 @@ private fun RouteSummary(
                                 .heightIn(min = TouchTarget)
                                 .clickable(role = Role.Button, onClickLabel = "Details") { openedZoneWarning = warning }
                                 .padding(vertical = Space.sm),
+                    )
+                }
+                if (hasBlockedDestination && ui.onParkAndRide != null) {
+                    NoteWithAction(
+                        note = {
+                            Text(
+                                "Destination is inside an emission zone",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = Space.sm),
+                            )
+                        },
+                        action = {
+                            TextButton(onClick = ui.onParkAndRide) { Text("Park and ride") }
+                        },
                     )
                 }
                 cameraLine?.let { line ->
@@ -1465,6 +1518,82 @@ private fun RouteSummary(
             onDismiss = { openedZoneWarning = null },
         )
     }
+    if (confirmBlockedDestinationStart && start != null) {
+        DestinationEmissionZoneDialog(
+            warnings = emissionZones,
+            onParkAndRide =
+                ui.onParkAndRide?.let { parkAndRide ->
+                    {
+                        confirmBlockedDestinationStart = false
+                        parkAndRide()
+                    }
+                },
+            onStartAnyway = {
+                confirmBlockedDestinationStart = false
+                start()
+            },
+            onDismiss = { confirmBlockedDestinationStart = false },
+        )
+    }
+}
+
+@Composable
+internal fun DestinationEmissionZoneDialog(
+    warnings: List<RouteEmissionZoneWarning>,
+    onParkAndRide: (() -> Unit)?,
+    onStartAnyway: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val details =
+        warnings
+            .asSequence()
+            .filter { it.severity == EmissionZoneSeverity.Blocked }
+            .flatMap { it.details.asSequence() }
+            .filter { it.crossing == ZoneCrossing.EndsInZone }
+            .distinctBy { it.zone.id }
+            .toList()
+    val title =
+        if (details.size == 1) {
+            val name = details.single().shortName
+            val zoneWord = if (name.endsWith("zone", ignoreCase = true)) name else "$name zone"
+            "Destination in $zoneWord"
+        } else {
+            "Destination in emission zone"
+        }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Space.md),
+            ) {
+                for (detail in details) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        if (details.size > 1) {
+                            Text(detail.zone.name, style = MaterialTheme.typography.titleSmall)
+                        }
+                        Text(detail.ruleText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Text(
+                    "Your destination is inside this zone. Warn only — always follow local road signs.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                onParkAndRide?.let { parkAndRide ->
+                    OutlinedButton(
+                        onClick = parkAndRide,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
+                    ) {
+                        Text("Park and ride outside zone")
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onStartAnyway) { Text("Start anyway") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

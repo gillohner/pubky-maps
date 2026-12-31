@@ -515,6 +515,7 @@ class SearchController(
      */
     private var placedWithoutPhoton: String? = null
     private var plugFilterTouched: Boolean = false
+    private var excludedGeoFilter: ((GeoPoint) -> Boolean)? = null
 
     private fun cancelSearch() {
         submitJob?.cancel()
@@ -539,6 +540,7 @@ class SearchController(
         }
         cancelSearch()
         plugFilterTouched = false
+        excludedGeoFilter = null
         _state.update {
             it.copy(
                 query = text,
@@ -614,12 +616,24 @@ class SearchController(
      */
     fun searchEvents(area: SearchArea) = searchPreset(EVENTS_QUERY, area)
 
+    /**
+     * Searches [query] around [area] while excluding results whose coordinates match [isExcluded]
+     * (used to offer Park & Ride parking outside a blocked low emission zone).
+     */
+    fun searchOutsideZones(
+        query: String,
+        area: SearchArea,
+        isExcluded: (GeoPoint) -> Boolean,
+    ) = searchPreset(query, area, isExcluded)
+
     private fun searchPreset(
         query: String,
         area: SearchArea,
+        isExcluded: ((GeoPoint) -> Boolean)? = null,
     ) {
         cancelSearch()
         plugFilterTouched = false
+        excludedGeoFilter = isExcluded
         _state.update {
             it.copy(
                 query = query,
@@ -1311,6 +1325,7 @@ class SearchController(
     fun clearQuery() {
         cancelSearch()
         plugFilterTouched = false
+        excludedGeoFilter = null
         shown = null
         _state.update {
             SearchState(
@@ -1329,6 +1344,7 @@ class SearchController(
     fun close() {
         cancelSearch()
         plugFilterTouched = false
+        excludedGeoFilter = null
         shown = null
         health?.recovered(ServicePart.Search)
         _state.update {
@@ -1784,32 +1800,76 @@ class SearchController(
         precomputedCharger: SearchRanking.PrecomputedChargerMatches? = null,
         vehicleLengthMeters: Double? = currentVehicleLengthMeters(),
     ): SearchRanking.RankedResults {
+        val exclude = excludedGeoFilter
+        val filtered =
+            if (exclude == null) {
+                a
+            } else {
+                a.copy(
+                    photon =
+                        a.photon.copy(
+                            near = a.photon.near.filter { !exclude(it.point) },
+                            inView = a.photon.inView.filter { !exclude(it.point) },
+                        ),
+                    pinakes =
+                        a.pinakes.copy(
+                            near = a.pinakes.near.filter { p -> !exclude(p.point) },
+                            inView = a.pinakes.inView.filter { p -> !exclude(p.point) },
+                        ),
+                    overpass = a.overpass.filter { !exclude(it.point) },
+                    offline = a.offline.filter { !exclude(it.point) },
+                )
+            }
         val resolvedFuel =
-            precomputedFuel ?: if (a.fuelCountries.isNotEmpty()) precomputeFuelForAnswers(a, filters, area, category) else null
+            precomputedFuel
+                ?: if (filtered.fuelCountries.isNotEmpty()) precomputeFuelForAnswers(filtered, filters, area, category) else null
         val resolvedCharger =
-            precomputedCharger ?: if (a.chargerIndex != null) precomputeChargerForAnswers(a, filters, area, category) else null
-        return SearchRanking.rankWithMeta(
-            text,
-            area,
-            mergePhotonAnswers(a.photon.inView, a.photon.near),
-            mergePinakesAnswers(a.pinakes.inView, a.pinakes.near),
-            a.offline,
-            scope,
-            filters,
-            category = category,
-            overpass = a.overpass,
-            keptFacts = a.facts,
-            keptHours = a.hours,
-            keptAskedPlugs = a.askedPlugs,
-            showUnknownChargers = showUnknownChargers,
-            preferredFuel = preferredFuel(),
-            fuelCountries = a.fuelCountries,
-            precomputedFuel = resolvedFuel,
-            chargerIndex = a.chargerIndex,
-            precomputedCharger = resolvedCharger,
-            vehicleLengthMeters = vehicleLengthMeters,
-            clock = clock(),
-        )
+            precomputedCharger
+                ?: if (filtered.chargerIndex != null) precomputeChargerForAnswers(filtered, filters, area, category) else null
+        val rankedResults =
+            SearchRanking.rankWithMeta(
+                text,
+                area,
+                mergePhotonAnswers(filtered.photon.inView, filtered.photon.near),
+                mergePinakesAnswers(filtered.pinakes.inView, filtered.pinakes.near),
+                filtered.offline,
+                scope,
+                filters,
+                category = category,
+                overpass = filtered.overpass,
+                keptFacts = filtered.facts,
+                keptHours = filtered.hours,
+                keptAskedPlugs = filtered.askedPlugs,
+                showUnknownChargers = showUnknownChargers,
+                preferredFuel = preferredFuel(),
+                fuelCountries = filtered.fuelCountries,
+                precomputedFuel = resolvedFuel,
+                chargerIndex = filtered.chargerIndex,
+                precomputedCharger = resolvedCharger,
+                vehicleLengthMeters = vehicleLengthMeters,
+                clock = clock(),
+            )
+        if (!isParkAndRideQuery(text) || rankedResults.results.size <= 1) return rankedResults
+        val prioritized =
+            rankedResults.results.sortedWith(
+                compareBy<SearchResult> { it.inView == false }.thenBy { !isParkAndRideResult(it) },
+            )
+        return rankedResults.copy(results = prioritized)
+    }
+
+    private fun isParkAndRideQuery(text: String): Boolean {
+        val norm = normalizeForMatch(text)
+        return norm == "park and ride" || norm == "park ride" || norm == "p r"
+    }
+
+    private fun isParkAndRideResult(result: SearchResult): Boolean {
+        val pr =
+            result.place.facts["park_ride"]
+                ?.trim()
+                ?.lowercase()
+        if (pr != null && pr != "no") return true
+        val title = result.place.title.lowercase()
+        return "p+r" in title || "park & ride" in title || "park and ride" in title || "park+ride" in title
     }
 
     private class ReconciledMarks(
@@ -1828,10 +1888,15 @@ class SearchController(
         hidesTooShort: Boolean,
         vehicleLength: Double?,
     ): ReconciledMarks {
+        val exclude = excludedGeoFilter
+        val visibleCurrentMarked =
+            if (exclude == null) currentMarked else currentMarked.filter { m -> m.place.point?.let(exclude) != true }
+        val visibleTooShort =
+            if (exclude == null) currentMarkedTooShort else currentMarkedTooShort.filter { m -> m.place.point?.let(exclude) != true }
         val rankedUris = ranked.results.map { it.place.uri }.toSet()
         val rankedOsmIds = ranked.results.mapNotNull { it.place.osm }.toSet()
         val allMarks =
-            (currentMarkedTooShort + currentMarked)
+            (visibleTooShort + visibleCurrentMarked)
                 .distinctBy { it.place.uri }
                 .filter { it.place.uri !in rankedUris && (it.place.osm == null || it.place.osm !in rankedOsmIds) }
         val shortMarks =

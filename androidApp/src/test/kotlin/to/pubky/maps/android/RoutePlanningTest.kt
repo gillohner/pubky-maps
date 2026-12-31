@@ -68,6 +68,7 @@ import to.pubky.maps.routing.LocalRouteOptions
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
 import to.pubky.maps.routing.ROUTE_STEPS_LOADING
+import to.pubky.maps.routing.RouteEmissionBypass
 import to.pubky.maps.routing.RouteEmissionZoneDetail
 import to.pubky.maps.routing.RouteEmissionZoneWarning
 import to.pubky.maps.routing.RouteOptions
@@ -1431,6 +1432,90 @@ class RoutePlanningWithoutAnimationsTest {
         compose.onNodeWithText("Official rules").assertIsDisplayed()
         compose.onNodeWithText("My vehicle").performClick()
         assertTrue(openedMyVehicle)
+    }
+
+    @Test
+    fun emissionBypassSummaryOffersUseDirectRouteAndDestinationInsideWarnsBeforeStart() {
+        var usedDirect = false
+        var started = false
+        var parkAndRideTapped = false
+        val bypassUi =
+            RouteFixtures
+                .ui(
+                    RouteFixtures.directions(mode = TravelMode.Car).copy(
+                        emissionBypass =
+                            RouteEmissionBypass(
+                                avoidedZoneNames = listOf("Berlin"),
+                                extraSeconds = 900.0,
+                                taken = true,
+                                directRouteIndex = 0,
+                                bypassRouteIndex = 1,
+                            ),
+                    ),
+                ).copy(
+                    onUseDirectRoute = { usedDirect = true },
+                    onStart = { started = true },
+                )
+        var activeUi by mutableStateOf(bypassUi)
+        compose.setContent {
+            PubkyMapsTheme { RouteScreen(activeUi, SheetStop.Lowest, {}, startSearch = null) }
+        }
+        compose.onNodeWithText("Avoids Berlin zone, +15 min").assertIsDisplayed()
+        compose.onNodeWithText("Use the direct route").performClick()
+        assertTrue(usedDirect)
+
+        val blockedDestZone =
+            EmissionZone(
+                id = "osm:r4016166",
+                country = "DE",
+                name = "Umweltzone München",
+                dieselMinEuro = 5,
+                hours = "24/7",
+                source = "Umweltbundesamt",
+                checkedDate = "2026-12-29",
+                ruleNote = "Diesel Euro 5+ required",
+            )
+        val blockedWarning =
+            RouteEmissionZoneWarning(
+                severity = EmissionZoneSeverity.Blocked,
+                line = "Munich: diesel below Euro 5 not allowed",
+                details =
+                    listOf(
+                        RouteEmissionZoneDetail(
+                            zone = blockedDestZone,
+                            shortName = "Munich",
+                            crossing = ZoneCrossing.EndsInZone,
+                            severity = EmissionZoneSeverity.Blocked,
+                            ruleText = "Diesel Euro 5+ required",
+                            hoursText = "24/7",
+                            outOfHours = false,
+                            needsEmissionClassAction = false,
+                        ),
+                    ),
+                needsEmissionClassAction = false,
+            )
+        val blockedDestUi =
+            RouteFixtures
+                .ui(
+                    RouteFixtures.directions(mode = TravelMode.Car).copy(
+                        emissionZones = listOf(blockedWarning),
+                    ),
+                ).copy(
+                    onStart = { started = true },
+                    onParkAndRide = { parkAndRideTapped = true },
+                )
+        activeUi = blockedDestUi
+        compose.onNodeWithText("Destination is inside an emission zone").assertIsDisplayed()
+        // Tapping Start warns before starting guidance.
+        compose.onNodeWithText("Start").performClick()
+        assertFalse(started)
+        compose.onNodeWithText("Destination in Munich zone").assertIsDisplayed()
+        compose.onNodeWithText("Park and ride outside zone").performClick()
+        assertTrue(parkAndRideTapped)
+
+        compose.onNodeWithText("Start").performClick()
+        compose.onNodeWithText("Start anyway").performClick()
+        assertTrue(started)
     }
 }
 
