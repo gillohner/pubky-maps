@@ -309,7 +309,7 @@ class SavedRouteGuidanceTest {
             assertTrue(dir.guiding)
             assertTrue(dir.savedRoute!!.lineOnly)
             val onLineText = guidanceText(dir, "Off-road ridge", unit = DistanceUnit.Kilometres)
-            assertEquals("Couldn't match to roads · following the line", onLineText.detail)
+            assertEquals("Couldn't match to roads\u00A0· following the line", onLineText.detail)
             assertEquals(GuidanceIcon.Other, onLineText.icon)
 
             // Leave the line -> off-route warning; no new route, the line is taken up again from here.
@@ -346,7 +346,7 @@ class SavedRouteGuidanceTest {
                 runCurrent()
                 val offLineDir = assertNotNull(offlineCtrl.directions.value)
                 assertTrue(offLineDir.savedRoute!!.lineOnly)
-                assertEquals("Offline · following the line without turns", guidanceText(offLineDir, "Off-road ridge").detail)
+                assertEquals("Offline\u00A0· following the line without turns", guidanceText(offLineDir, "Off-road ridge").detail)
                 assertTrue(offlineFake.traceCalls.isEmpty())
             } finally {
                 OfflineMode.set(false)
@@ -1005,7 +1005,7 @@ class SavedRouteGuidanceTest {
             val dir = assertNotNull(ctrl.directions.value)
             val found = assertIs<RouteStatus.Found>(dir.status)
             assertTrue(dir.savedRoute!!.lineOnly)
-            assertEquals("Couldn't match to roads · following the line", dir.savedRoute.lineOnlyNote)
+            assertEquals("Couldn't match to roads\u00A0· following the line", dir.savedRoute.lineOnlyNote)
             assertEquals(emptySet(), health.missing.value)
             assertTrue(found.route.meters > 2_250.0, "expected full ~2308 m track length, got ${found.route.meters}")
 
@@ -1036,7 +1036,7 @@ class SavedRouteGuidanceTest {
             runCurrent()
             val halfDir = assertNotNull(ctrlHalf.directions.value)
             assertTrue(halfDir.savedRoute!!.lineOnly, "route ending > 100 m before track end must fall back to line-only")
-            assertEquals("Couldn't match to roads · following the line", halfDir.savedRoute.lineOnlyNote)
+            assertEquals("Couldn't match to roads\u00A0· following the line", halfDir.savedRoute.lineOnlyNote)
             assertTrue((halfDir.status as RouteStatus.Found).route.meters > 1_050.0)
 
             // Ends at line.last(), but length differs by > 25% (half the length).

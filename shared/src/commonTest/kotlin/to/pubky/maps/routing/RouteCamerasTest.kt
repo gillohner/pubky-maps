@@ -1984,4 +1984,23 @@ class RouteCamerasTest {
             assertFalse(joinedOnLine.progress?.offRoute == true)
             assertNotNull(joinedOnLine.cameraWarning, "getting onto the line after offline Continue from here must warn")
         }
+
+    @Test
+    fun theWarningKeepsTheDotWithTheCameraAndTheDistanceWithItsUnit() {
+        // A wrapped warning at 200 % font ends a line with "camera ·" and keeps "350 m" whole.
+        assertEquals(
+            "Speed and red light camera\u00A0· 350\u00A0m",
+            cameraWarningText(CameraWarning("c", CameraKind.SpeedAndRedLight, metersAhead = 350.0, maxSpeed = 50)),
+        )
+        assertEquals("Speed camera\u00A0· 250\u00A0m", cameraWarningText(CameraWarning("c", CameraKind.Speed, metersAhead = 250.0)))
+        assertEquals("Red light camera\u00A0· 80\u00A0m", cameraWarningText(CameraWarning("c", CameraKind.RedLight, metersAhead = 80.0)))
+        assertEquals(
+            "Average speed zone\u00A0· 1.2\u00A0km left",
+            cameraWarningText(CameraWarning("c", CameraKind.AverageSpeed, metersAhead = 1_200.0, inZone = true)),
+        )
+        assertEquals(
+            "Average speed zone\u00A0· 1.2\u00A0km",
+            cameraWarningText(CameraWarning("c", CameraKind.AverageSpeed, metersAhead = 1_200.0)),
+        )
+    }
 }

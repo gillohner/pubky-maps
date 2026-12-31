@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -49,10 +50,25 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.CameraKind
+import to.pubky.maps.routing.CameraWarning
+import to.pubky.maps.routing.CameraWarningStrip
+import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.RouteStatus
+import to.pubky.maps.routing.TransitItinerary
+import to.pubky.maps.routing.TransitLeg
+import to.pubky.maps.routing.TransitLegMode
+import to.pubky.maps.routing.TransitPlan
+import to.pubky.maps.routing.TransitStopPoint
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SheetStop
+import kotlin.time.Instant
 
 /**
- * The facts on the route sheet, the offline maps page and the place page ("Arrive at 12:03 · 3 min · 820 m",
+ * The facts on the route sheet, a public transport trip, the camera warning, the offline maps page and the
+ * place page ("Arrive at 12:03 · 3 min · 820 m", "Missed connection · arrives 21:32, next leaves 21:30 · Walk 3 min",
  * "Germany · 0.1 MB · October 2026", "Museum · 1.2 km · Open · Closes 18:00") wrap at 200 % font on split screens and phones; a wrapped line
  * ends with the dot after its fact, and no line starts with it as a list mark would. Native graphics, so
  * text is measured with real fonts.
@@ -123,6 +139,38 @@ class FactsWrapLargeFontTest {
             }
         }
         return wrapped
+    }
+
+    /** At every width, no line of the text starting with [startingWith] ends with [number] alone. */
+    private fun assertTheNumberStaysWithItsUnit(
+        startingWith: String,
+        number: String,
+    ) {
+        for (w in 200..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            val results = mutableListOf<TextLayoutResult>()
+            compose
+                .onAllNodes(
+                    SemanticsMatcher("the text starting with $startingWith") { node ->
+                        node.config
+                            .getOrNull(SemanticsProperties.Text)
+                            .orEmpty()
+                            .any { it.text.startsWith(startingWith) }
+                    },
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+                .single()
+                .config[SemanticsActions.GetTextLayoutResult]
+                .action
+                ?.invoke(results)
+            val layout = results.single()
+            val text = layout.layoutInput.text.text
+            for (line in 0 until layout.lineCount) {
+                val shown = text.substring(layout.getLineStart(line), layout.getLineEnd(line)).trimEnd()
+                assertTrue("at $w dp a line of '$text' ends with the number alone: '$shown'", !shown.endsWith(number))
+            }
+        }
     }
 
     @Test
@@ -221,30 +269,119 @@ class FactsWrapLargeFontTest {
         val wrapped = assertNoLineStartsWithTheDotAtAnyWidth()
         assertTrue("the header line and the address line wrap at 200 % ($wrapped wrapped)", wrapped >= 100)
         // The distance's number stays with its unit, now that "km ·" is held together as one word.
-        for (w in 200..412 step 2) {
-            compose.runOnUiThread { width = w }
-            compose.waitForIdle()
-            val results = mutableListOf<TextLayoutResult>()
-            compose
-                .onAllNodes(
-                    SemanticsMatcher("the line under the name") { node ->
-                        node.config
-                            .getOrNull(SemanticsProperties.Text)
-                            .orEmpty()
-                            .any { it.text.startsWith("Museum") }
-                    },
-                    useUnmergedTree = true,
-                ).fetchSemanticsNodes()
-                .single()
-                .config[SemanticsActions.GetTextLayoutResult]
-                .action
-                ?.invoke(results)
-            val layout = results.single()
-            val text = layout.layoutInput.text.text
-            for (line in 0 until layout.lineCount) {
-                val shown = text.substring(layout.getLineStart(line), layout.getLineEnd(line)).trimEnd()
-                assertTrue("at $w dp a line of '$text' ends with the number alone: '$shown'", !shown.endsWith("1.2"))
+        assertTheNumberStaysWithItsUnit(startingWith = "Museum", number = "1.2")
+    }
+
+    @Test
+    fun aTransitTripsAndTheCameraWarningsFactsNeverStartALineWithTheDot() {
+        val luzern = GeoPoint(47.0502, 8.3093)
+        val zug = GeoPoint(47.1744, 8.5155)
+        val zurich = GeoPoint(47.3769, 8.5417)
+
+        fun stop(
+            name: String,
+            point: GeoPoint,
+            track: String?,
+            at: String,
+        ) = TransitStopPoint(
+            name,
+            point,
+            track = track,
+            time = Instant.parse(at),
+            scheduledTime = Instant.parse(at),
+            timeZoneId = "Europe/Zurich",
+        )
+
+        fun leg(
+            mode: TransitLegMode,
+            line: String?,
+            from: TransitStopPoint,
+            to: TransitStopPoint,
+            seconds: Long,
+        ) = TransitLeg(
+            mode = mode,
+            routeShortName = line,
+            routeLongName = null,
+            routeColorHex = null,
+            routeTextColorHex = null,
+            headsign = to.name.takeIf { line != null },
+            agencyName = "SBB".takeIf { line != null },
+            from = from,
+            to = to,
+            durationSeconds = seconds,
+            distanceMeters = if (line == null) 180.0 else null,
+            points = listOfNotNull(from.point, to.point),
+            intermediateStops = emptyList(),
+            realTime = false,
+            cancelled = false,
+            tripId = line?.let { "trip-$it" },
+        )
+        // Arrives in Zug at 21:32 and the S5 leaves at 21:30: a missed connection with a walk between.
+        val ir70 =
+            leg(
+                TransitLegMode.RegionalRail,
+                "IR70",
+                stop("Luzern", luzern, "5", "2026-12-25T20:09:00Z"),
+                stop("Zug", zug, "4", "2026-12-25T20:32:00Z"),
+                1380,
+            )
+        val walk =
+            leg(
+                TransitLegMode.Walk,
+                null,
+                stop("Zug", zug, null, "2026-12-25T20:32:00Z"),
+                stop("Zug Bahnhofplatz", zug, null, "2026-12-25T20:35:00Z"),
+                180,
+            )
+        val s5 =
+            leg(
+                TransitLegMode.Subway,
+                "S5",
+                stop("Zug Bahnhofplatz", zug, "1", "2026-12-25T20:30:00Z"),
+                stop("Zürich HB", zurich, "41", "2026-12-25T20:55:00Z"),
+                1500,
+            )
+        val trip =
+            TransitItinerary(
+                id = "missed",
+                startTime = Instant.parse("2026-12-25T20:09:00Z"),
+                endTime = Instant.parse("2026-12-25T20:55:00Z"),
+                durationSeconds = 2760,
+                transfers = 1,
+                legs = listOf(ir70, walk, s5),
+            )
+        val later = trip.copy(id = "later", startTime = Instant.parse("2026-12-25T20:35:00Z"))
+        val plan = TransitPlan(listOf(trip, later), server = "https://api.transitous.org")
+        val ui =
+            DirectionsUi(
+                directions =
+                    Directions(
+                        RouteFixtures.place.uri,
+                        RouteFixtures.kunsthaus,
+                        TravelMode.Transit,
+                        RouteFixtures.hb,
+                        RouteStatus.TransitFound(plan, selectedIndex = 0, tripPageOpen = true),
+                    ),
+                onMode = {},
+                onStep = {},
+                onClose = {},
+                onSwap = {},
+                onRetry = {},
+                onOpenSettings = {},
+                transitNow = Instant.parse("2026-12-25T20:00:00Z"),
+            )
+        show {
+            Column {
+                CameraWarningStrip(
+                    CameraWarning("cam:SpeedAndRedLight:100", CameraKind.SpeedAndRedLight, metersAhead = 350.0, maxSpeed = 50),
+                )
+                RouteScreen(ui, stop = SheetStop.Full)
             }
         }
+        compose.onNodeWithText("next leaves 21:30", substring = true).assertExists()
+        val wrapped = assertNoLineStartsWithTheDotAtAnyWidth()
+        assertTrue("the missed connection and the camera warning wrap at 200 % ($wrapped wrapped)", wrapped >= 100)
+        // Once "camera ·" holds together, the distance after it keeps its unit: never "· 350" over "m".
+        assertTheNumberStaysWithItsUnit(startingWith = "Speed and red light camera", number = "350")
     }
 }

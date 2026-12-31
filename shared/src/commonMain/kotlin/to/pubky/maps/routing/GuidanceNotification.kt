@@ -7,6 +7,8 @@ import to.pubky.maps.map.arrivalText
 import to.pubky.maps.map.destinationPoint
 import to.pubky.maps.map.guidanceArrival
 import to.pubky.maps.map.routeArrivalZone
+import to.pubky.maps.ui.FACT_SEPARATOR
+import to.pubky.maps.ui.factsLine
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -101,7 +103,7 @@ fun guidanceNotificationContent(
     val (barPrimary, barSecondary) = guidanceBarText(directions, arrival, unit)
     val title =
         if (gt.titleIsDistance && gt.detail != null) {
-            "${gt.title} · ${gt.detail}"
+            factsLine(gt.title, gt.detail)
         } else {
             gt.title
         }
@@ -111,6 +113,6 @@ fun guidanceNotificationContent(
         } else {
             listOfNotNull(gt.detail, barSecondary, barPrimary)
         }.distinct()
-    val body = bodyParts.joinToString(" · ").ifEmpty { placeName }
+    val body = bodyParts.joinToString(FACT_SEPARATOR).ifEmpty { placeName }
     return GuidanceNotificationContent(title = title, body = body)
 }

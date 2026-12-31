@@ -46,6 +46,7 @@ import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.SidePanel
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.isAppDark
 
 /**
@@ -250,7 +251,7 @@ fun TransitVectorRouteBody(
             null
         }
     val operatorText = (details?.operatorName ?: route.operatorName)?.takeIf { it.isNotBlank() }
-    val summary = listOfNotNull(operatorText, stopCountLabel).joinToString(" · ")
+    val summary = factsLine(operatorText, stopCountLabel)
     val corridorChips = uniqueCorridorRoutes(route)
     Column(
         modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),

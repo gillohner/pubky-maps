@@ -231,7 +231,7 @@ class GuidanceViewsTest {
         guiding()
         compose.onNodeWithText("150 m").assertIsDisplayed()
         compose.onNodeWithText("Turn left onto Rudolf-Brun-Brücke.").assertIsDisplayed()
-        compose.onNodeWithText("3 min · 870 m").assertIsDisplayed()
+        compose.onNodeWithText("3 min\u00A0· 870 m").assertIsDisplayed()
         compose.onNodeWithText("Arrive at 12:05").assertIsDisplayed()
         compose.onNodeWithContentDescription("Re-centre").assertDoesNotExist()
         compose.onNodeWithText("Find a new route").assertDoesNotExist()
@@ -327,7 +327,7 @@ class GuidanceViewsTest {
         compose.onNodeWithText("Finding a new route…").assertIsDisplayed()
         compose.onNodeWithText("You're about 120 m off the route").assertIsDisplayed()
         compose.onNodeWithText("Find a new route").assertDoesNotExist()
-        compose.onNodeWithText("3 min · 870 m").assertIsDisplayed()
+        compose.onNodeWithText("3 min\u00A0· 870 m").assertIsDisplayed()
     }
 
     @Test
@@ -346,7 +346,7 @@ class GuidanceViewsTest {
         assertEquals(1, compose.onAllNodes(hasText("Can't reach routing")).fetchSemanticsNodes().size)
         compose.onNodeWithText("Find a new route").performClick()
         assertEquals(listOf("new route"), tapped)
-        compose.onNodeWithText("3 min · 870 m").assertIsDisplayed()
+        compose.onNodeWithText("3 min\u00A0· 870 m").assertIsDisplayed()
         // Another missing part is still named under the banner.
         missing = setOf(ServicePart.Routing, ServicePart.Homeserver)
         compose.waitForIdle()
@@ -389,7 +389,7 @@ class GuidanceViewsTest {
         // The bar says when, not a minute and metres left under "You have arrived".
         compose.onNodeWithText("Arrived at 12:05").assertIsDisplayed()
         compose.onNodeWithText("Arrive at 12:05").assertDoesNotExist()
-        compose.onNodeWithText(" min · ", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(" min\u00A0· ", substring = true).assertDoesNotExist()
         compose.onNodeWithText("End").assertIsDisplayed()
     }
 
@@ -416,7 +416,7 @@ class GuidanceViewsTest {
                 }
         guiding(multiStopUi)
         compose.onNodeWithText("You have arrived at Central.").assertIsDisplayed()
-        compose.onNodeWithText("6 min · 1.6 km").assertIsDisplayed()
+        compose.onNodeWithText("6 min\u00A0· 1.6 km").assertIsDisplayed()
         compose.onNodeWithText("destination", substring = true, ignoreCase = true).assertDoesNotExist()
     }
 
@@ -2169,13 +2169,13 @@ class GuidanceOverlaySystemBarsTest {
         }
         compose.waitForIdle()
         compose.onNodeWithTag("camera-warning-strip").assertIsDisplayed()
-        compose.onNodeWithTag("camera-warning-strip").assert(hasText("Speed camera · 250 m") and hasText("50 km/h"))
-        compose.onNodeWithText("Speed camera · 250 m").assertIsDisplayed()
+        compose.onNodeWithTag("camera-warning-strip").assert(hasText("Speed camera\u00A0· 250\u00A0m") and hasText("50 km/h"))
+        compose.onNodeWithText("Speed camera\u00A0· 250\u00A0m").assertIsDisplayed()
         compose.onNodeWithText("50 km/h").assertIsDisplayed()
 
         warning = CameraWarning("cam:AverageSpeed:900", CameraKind.AverageSpeed, metersAhead = 1_200.0, maxSpeed = 80, inZone = true)
         compose.waitForIdle()
-        compose.onNodeWithText("Average speed zone · 1.2 km left").assertIsDisplayed()
+        compose.onNodeWithText("Average speed zone\u00A0· 1.2\u00A0km left").assertIsDisplayed()
         compose.onNodeWithText("80 km/h").assertIsDisplayed()
 
         warning = CameraWarning("zone:1200", kind = null, metersAhead = null, inZone = true)
@@ -2200,8 +2200,31 @@ class GuidanceOverlaySystemBarsTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Speed and red light camera · 350 m").assertIsDisplayed()
-        compose.onNodeWithText("50 km/h").assertIsDisplayed()
+        val words =
+            compose
+                .onNodeWithText(
+                    "Speed and red light camera\u00A0· 350\u00A0m",
+                    useUnmergedTree = true,
+                ).assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+        val limit = compose.onNodeWithText("50 km/h", useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        // The limit sits under the words, so they keep the row's width instead of a few letters a line.
+        assertTrue("the limit ${limit.top} is under the words ${words.bottom}", limit.top >= words.bottom)
+        // The pill starts where the words do; its text sits inside the pill's 8 dp padding.
+        assertEquals(words.left.value + 8f, limit.left.value, 0.5f)
+    }
+
+    @Test
+    fun cameraWarningStripKeepsTheLimitBesideTheWordsAtTheNormalFont() {
+        compose.setContent {
+            PubkyMapsTheme {
+                CameraWarningStrip(CameraWarning("cam:Speed:1", CameraKind.Speed, metersAhead = 250.0, maxSpeed = 50))
+            }
+        }
+        compose.waitForIdle()
+        val words = compose.onNodeWithText("Speed camera\u00A0· 250\u00A0m", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val limit = compose.onNodeWithText("50 km/h", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("the limit ${limit.left} is beside the words ${words.right}", limit.left >= words.right)
     }
 
     @Test

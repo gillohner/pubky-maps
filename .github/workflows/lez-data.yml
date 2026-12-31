@@ -1,7 +1,7 @@
 name: lez-data
 # Rebuilds the bundled offline low emission zone dataset (androidApp/src/main/assets/routing/lez.tsv.gz)
-# from UBA (DE), transport.data.gouv.fr (FR), NDW (NL), and OpenStreetMap (Overpass) and fails
-# loudly if any official source changes shape or drops expected anchor zones.
+# from UBA (DE), transport.data.gouv.fr (FR), NDW (NL), Atlas ZBE/DGT (ES), London Datastore (GB),
+# and OpenStreetMap (Overpass) and fails loudly if any official source changes shape or drops expected anchor zones.
 on:
   push:
     branches: [main]

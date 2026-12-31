@@ -97,12 +97,14 @@ import to.pubky.maps.place.DepartureRunState
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -616,7 +618,7 @@ private fun TransitTripCardContent(
     val depText = formatTransitClock(depInstant, zone, reference = null)
     val arrText = formatTransitClock(arrInstant, zone, reference = depInstant)
     val errorColor = MaterialTheme.colorScheme.error
-    val summaryText = "${durationText(itinerary.durationSeconds.toDouble())} · ${transitChangesText(itinerary.transfers)}"
+    val summaryText = factsLine(durationText(itinerary.durationSeconds.toDouble()), transitChangesText(itinerary.transfers))
     val largeFont = LocalDensity.current.fontScale >= 1.3f
 
     Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
@@ -724,7 +726,7 @@ private fun TransitTripCardContent(
                 if (boardingName != null) {
                     val text =
                         if (platform != null) {
-                            "From $boardingName · ${formatPlatformLabel(platform, firstTransit.mode)}"
+                            factsLine("From $boardingName", formatPlatformLabel(platform, firstTransit.mode))
                         } else {
                             "From $boardingName"
                         }
@@ -1072,10 +1074,10 @@ internal fun TransitTripPageHeader(
             explicitTime = ui.directions.transitTime.at != null,
         )
     val summary =
-        listOf(
+        factsLine(
             durationText(itinerary.durationSeconds.toDouble()),
             transitChangesText(itinerary.transfers),
-        ).joinToString(" · ")
+        )
     val start = ui.onStart?.takeIf { ui.directions.canFollowTransit }
     val hasMore = ui.onOpenMapData != null || ui.onReportMapError != null
 
@@ -1592,7 +1594,7 @@ private fun TransitDisruptionBanner(
                     modifier = Modifier.heightIn(min = TouchTarget),
                 ) {
                     Text(
-                        "Next option · $nextDep",
+                        factsLine("Next option", nextDep),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -1712,11 +1714,11 @@ private fun TransitTimelineTransferRow(
                 val depTime = nextLeg.from.expectedTime?.let { formatTransitClock(it, zone, now) }
                 val detail =
                     if (arrTime != null && depTime != null) {
-                        "Missed connection · arrives $arrTime, next leaves $depTime"
+                        factsLine("Missed connection", "arrives $arrTime, next leaves $depTime")
                     } else {
                         "Missed connection"
                     }
-                if (walk != null) "$detail · Walk ${walkText(walk, unit)}" else detail
+                if (walk != null) factsLine(detail, "Walk ${walkText(walk, unit)}") else detail
             }
 
             transfer.tightConnection -> {
@@ -1730,7 +1732,7 @@ private fun TransitTimelineTransferRow(
                         ?.let { " (${formatDistance(it, unit)})" }
                         .orEmpty()
                 val walkMins = transfer.walkMinutes ?: (walk.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
-                "${mins.coerceAtLeast(0)} min change · $walkMins min walk$dist"
+                factsLine("${mins.coerceAtLeast(0)} min change", "$walkMins min walk$dist")
             }
 
             walk != null -> {
@@ -1810,7 +1812,7 @@ private fun TransitTimelineTransferRow(
                     modifier = Modifier.heightIn(min = TouchTarget),
                 ) {
                     Text(
-                        "Next safer trip · ${saferTripOption.second}",
+                        factsLine("Next safer trip", saferTripOption.second),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -1861,7 +1863,7 @@ private fun TransitLegTimeline(
 
     // Line badge + direction + ride duration + plain-text stops fold on the solid vertical line
     val durLabel = durationText(leg.durationSeconds.toDouble())
-    val rideText = if (leg.intermediateStops.isEmpty()) "$durLabel · Non-stop" else durLabel
+    val rideText = if (leg.intermediateStops.isEmpty()) factsLine(durLabel, "Non-stop") else durLabel
     val showOccupancy = leg.mode in RAIL_MODES && legOccupancy?.hasMediumOrHigh == true
     val canFocusLeg = leg.boundingBox() != null
     val largeFont = LocalDensity.current.fontScale >= 1.3f
@@ -2203,7 +2205,7 @@ private fun TransitTimelineStopRow(
                 }
             if (subParts.isNotEmpty()) {
                 Text(
-                    subParts.joinToString(" · "),
+                    subParts.joinToString(FACT_SEPARATOR),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (stop.cancelled || stop.platformChanged) errorColor else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -2341,11 +2343,11 @@ internal fun TransitTripRunView(
                 val timeColWidth = transitTimeColWidth()
                 val focusedPoint = ui.directions.focusedTransitStop
                 val summary =
-                    listOfNotNull(
+                    factsLine(
                         "${stops.size} stops",
                         fullLeg.agencyName?.takeIf { it.isNotBlank() },
                         if (fullLeg.points.size < 2) "Stops only" else null,
-                    ).joinToString(" · ")
+                    )
                 Text(
                     summary,
                     style = MaterialTheme.typography.bodySmall,
@@ -2461,12 +2463,12 @@ internal fun DepartureRunBody(
     val focusedPoint = run.focusedStop?.point
     val cancelledRun = fullLeg.cancelled || (stops.isNotEmpty() && stops.all { it.cancelled })
     val summary =
-        listOfNotNull(
+        factsLine(
             "${stops.size} stops",
             fullLeg.agencyName?.takeIf { it.isNotBlank() },
             if (!run.hasShape) "Stops only" else null,
             if (run.notUpdated) "Not updated" else null,
-        ).joinToString(" · ")
+        )
 
     Column(
         modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.xs),

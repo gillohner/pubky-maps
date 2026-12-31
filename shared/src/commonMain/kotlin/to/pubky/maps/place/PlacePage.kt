@@ -161,6 +161,7 @@ import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.successColor
+import to.pubky.maps.ui.unbrokenFact
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.inlineTagDone
 import to.pubky.maps.write.inlineTagFeedback
@@ -422,7 +423,7 @@ private fun EventPlaceLine(
  * The distance as [PlaceLine] shows it, a no-break space holding its number to its unit: with the
  * dot kept after it, "km ·" is one word, and a plain space let a narrow line end with "1.2" alone.
  */
-private val PlacePageContext.lineDistance: String? get() = distance?.replace(' ', '\u00A0')
+private val PlacePageContext.lineDistance: String? get() = distance?.let(::unbrokenFact)
 
 /**
  * The room of the opening-hours line while the card that may bring it loads: a grey bar, as the
