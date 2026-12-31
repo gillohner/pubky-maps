@@ -301,6 +301,34 @@ class WordSearchTest {
     }
 
     @Test
+    fun anUmlautsSpellingFindsThePlacesInViewBeyondTheNearestBesideIt() {
+        // A tall, narrow view, 300 m wide and 4.4 km tall: 450 bakeries just east of it, all nearer
+        // the centre than those in view 1.7 km up; the nearest 400 read for "backerei" lie beside it.
+        val bakery = { id: Long, name: String, point: GeoPoint ->
+            OfflinePlace(name, OsmId(OsmType.Node, id), "shop", "bakery", "Bakery", point, "Zürich")
+        }
+        val beside =
+            (0 until 450).map {
+                bakery(8_000L + it, "Bäckerei $it", GeoPoint(47.3769 + (it % 30) * 0.0003, 8.5442 + (it / 30) * 0.0003))
+            }
+        val up = GeoPoint(47.3919, 8.5417)
+        val inView = (0 until 3).map { bakery(9_000L + it, "Bäckerei Hoch $it", GeoPoint(up.lat + it * 0.0002, up.lon)) }
+        val area = zurich.copy(view = GeoBox(west = 8.5397, south = 47.3569, east = 8.5437, north = 47.3969))
+        val found = WordSearch(Places(beside + inView)).search("baeckerei", area)
+        // The view's own first, read through the spelling's look-up in view, then the nearest beside it.
+        assertEquals(listOf(9_000L, 9_001L, 9_002L), found.take(3).map { it.osm?.id })
+        assertEquals(3 + WordSearch.RESULTS, found.size)
+        // A place in view written with "ae" is found by the word as typed, and one written without the
+        // umlaut is read by the spelling's look-up but has no "ä" where "ae" was typed.
+        val written = bakery(9_100L, "Baeckerei Alt", GeoPoint(up.lat - 0.0002, up.lon))
+        val plain = bakery(9_101L, "Backerei Neu", GeoPoint(up.lat - 0.0004, up.lon))
+        val both = WordSearch(Places(beside + inView + written + plain)).search("baeckerei", area)
+        assertEquals(listOf(9_100L, 9_000L, 9_001L, 9_002L), both.take(4).map { it.osm?.id })
+        assertEquals(4 + WordSearch.RESULTS, both.size)
+        assertTrue(both.none { it.osm?.id == 9_101L })
+    }
+
+    @Test
     fun aWordWithItsOwnPlacesDoesNotReadEveryPlaceOfACommonSpelling() {
         // 5,001 places start a word with "cour", more than a word beside another may look up.
         val courts =
