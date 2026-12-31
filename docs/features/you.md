@@ -97,8 +97,9 @@ Sections appear in this order:
    on **You** and **Routes** when the account has private routes; if a queued delete completes while
    typed posts are off, a 1-item check of `/priv/maps/v1/posts/` clears that notice once no
    homeserver routes remain. Deleting the last route shown clears the account's private routes only when
-   a scan of `/priv/maps/v1/posts/` since the cache was read listed every route; when it failed,
-   met a route this version cannot read or stopped at its 500-route limit, the phone scans again
+   a scan of `/priv/maps/v1/posts/` in the last five minutes, since the cache was read, listed every
+   route; when it is older (a route may have been saved from another phone since), failed, met a
+   route this version cannot read or stopped at its 500-route limit, the phone scans again
    (when it is next online, if the connection just dropped), lists what is left and keeps the
    notice while any route remains. If that scan fails, or Experimental is turned off before it
    ends, the 1-item check runs once Experimental is off and the phone is online; the phone keeps

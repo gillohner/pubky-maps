@@ -4183,6 +4183,9 @@ class PrivateRoutesTest {
         var unreadableScans = 0
         var typedPostsOn = true
 
+        /** The controller's clock ([WriteController]'s `now`). */
+        var clock = 1_795_608_000_000L
+
         /** When set, the next scan waits for it, so a test can act while that scan runs. */
         var scanGate: CompletableDeferred<Unit>? = null
 
@@ -4262,7 +4265,7 @@ class PrivateRoutesTest {
                 settings = { AppSettings(typedPosts = typedPostsOn) },
                 scope = scope,
                 io = io,
-                now = { 1_795_608_000_000L },
+                now = { clock },
                 webPages = NoWebPages,
                 privateRouteCache = cache,
                 privateRoutesEnabled = { typedPostsOn },
@@ -4305,6 +4308,71 @@ class PrivateRoutesTest {
             runCurrent()
             assertEquals(calls, setup.fakeWrites.listCalls, "after a whole scan the last delete needs no other")
             assertFalse(setup.writeStore.hasPrivateRoutes(), "the scan read every route: deleting the last one clears the flag")
+        }
+
+    @Test
+    fun deletingTheLastCachedRouteLongAfterAWholeScanScansAgainForRoutesSavedElsewhere() =
+        runTest {
+            // A scan lists the account's only route; later another phone saves one more.
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 0
+            val writes = setup.writes
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls, "the scan at start read every route")
+            assertEquals(listOf("Ridge"), setup.names())
+            val harbour =
+                setup.fakeWrites.buildPrivateRoute(
+                    me,
+                    PrivateRouteDraft(
+                        name = "Harbour",
+                        activity = PrivateRouteActivity.Hiking,
+                        waypoints = listOf(PrivateRouteWaypoint("geo:-33.85,151.24"), PrivateRouteWaypoint("geo:-33.86,151.25")),
+                        line = Polyline5.encode(listOf(GeoPoint(-33.85, 151.24), GeoPoint(-33.86, 151.25))),
+                    ),
+                )
+            setup.fakeWrites.storeNow(harbour.path, harbour.json)
+            setup.clock += 10 * 60_000L
+
+            writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertFalse(setup.uris.getValue("Ridge") in setup.fakeWrites.stored)
+            assertEquals(2, setup.fakeWrites.listCalls, "the whole scan is ten minutes old: the delete scans again")
+            assertEquals(listOf("Harbour"), setup.names(), "the route saved on the other phone is listed")
+            assertTrue(setup.writeStore.hasPrivateRoutes(), "a route is still stored: the flag stays")
+            setup.typedPostsOn = false
+            writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertTrue(writes.privateRoutesHidden.value, "the note about hidden routes stays")
+        }
+
+    @Test
+    fun deletingTheLastCachedRouteSoonAfterAWholeScanClearsTheStoredFlagWithoutAnother() =
+        runTest {
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 0
+            runCurrent()
+            // Four minutes later the scan still answers.
+            setup.clock += 4 * 60_000L
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls, "a recent whole scan needs no other")
+            assertFalse(setup.writeStore.hasPrivateRoutes())
+        }
+
+    @Test
+    fun aWholeScanTheClockWasSetBackFromIsNotTrusted() =
+        runTest {
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 0
+            runCurrent()
+            setup.clock -= 10 * 60_000L
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertEquals(2, setup.fakeWrites.listCalls, "the clock went back ten minutes: the scan's age is unknown")
+            assertFalse(setup.writeStore.hasPrivateRoutes(), "the new scan found no route: the flag clears")
         }
 
     @Test
