@@ -634,9 +634,11 @@ server-list entries, as one chip: "© OpenMapTiles © OpenStreetMap" on the defa
 ("contributors" is left out), joined by the short credit of each active map type or overlay
 ("© Mapterhorn", "Terrain Tiles", "© swisstopo", "USGS", "Sentinel-2 by EOX", "OpenRailwayMap",
 "Waymarked Trails", "Panoramax", "BTC Map", "Open-Meteo", or a custom overlay server's name), or
-every credit when none is a copyright or named chip credit. Its words stay whole, a © with its name: where
-one is wider than the chip can grow (the largest font on a split screen), the chip's text gets just
-small enough for it, never smaller than at the normal font size. TalkBack reads it as "Map data" with
+every credit when none is a copyright or named chip credit. Each credit stays on one line whenever it
+fits at the normal font size, while a longer custom credit wraps between its words instead of breaking
+mid-word: where a credit is wider than the chip can grow (the largest font on a split screen), the
+chip's text gets just small enough for it, never smaller than at the normal font size, and both the
+credits chip and any wrapped "No sharper imagery here" pill hug their longest wrapped line. TalkBack reads it as "Map data" with
 its credits. A tap opens **Map data**, a panel at the bottom with every credit of what the map
 shows in full, each a link: the map's style and layers, search's sources while results are on the
 map, the routing server's while a route is on it, and last **Report a map error**; at large fonts on

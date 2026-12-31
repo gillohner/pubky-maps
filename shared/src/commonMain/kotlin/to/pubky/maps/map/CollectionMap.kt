@@ -90,6 +90,7 @@ import to.pubky.maps.search.formatDistance
 import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.LazySidePanel
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSheet
@@ -101,6 +102,7 @@ import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.sidePanelWidth
 import to.pubky.maps.write.BOOKMARKED_PLACES
 import to.pubky.maps.write.BookmarkSort
@@ -354,7 +356,7 @@ internal fun shownBookmarksOf(
                 } else {
                     null
                 }
-            val details = listOfNotNull(distance, savedLine(row.summary, where)).joinToString(" · ").ifEmpty { null }
+            val details = factsLine(distance, savedLine(row.summary, where)).ifEmpty { null }
             CollectionMapPlace(
                 place = row.place,
                 name = row.name ?: placeText(row.place),
@@ -398,7 +400,7 @@ internal fun bookmarksMapCountText(shown: ShownBookmarks): String {
                 .takeIf { it != BookmarkSort.Newest }
                 ?.label,
         )
-    return if (filters.isEmpty()) count else (listOf(count) + filters).joinToString(" · ")
+    return if (filters.isEmpty()) count else (listOf(count) + filters).joinToString(FACT_SEPARATOR)
 }
 
 /** The map's bookmark badge features for [places] that have a location. */

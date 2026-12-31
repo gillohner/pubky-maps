@@ -31,7 +31,7 @@ class KeptMarksTest {
     @Test
     fun aRowSaysItsFactsAndWhetherItWaits() {
         assertEquals("2 places", rowFactsText("2 places", pending = false))
-        assertEquals("2 places · not sent yet", rowFactsText("2 places", pending = true))
+        assertEquals("2 places\u00A0· not sent yet", rowFactsText("2 places", pending = true))
         assertEquals("Not sent yet", rowFactsText(null, pending = true))
     }
 }

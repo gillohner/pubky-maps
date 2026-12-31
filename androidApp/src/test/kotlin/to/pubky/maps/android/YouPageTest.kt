@@ -548,8 +548,8 @@ class YouPageTest {
             )
         val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
         show(account = AccountState.SignedIn(user, cached, Connection.Online), own = own, settings = AppSettings(typedPosts = true))
-        scrollTo("Paid here · Paid with Lightning")
-        compose.onNodeWithText("Paid here · Paid with Lightning", substring = true).assertIsDisplayed()
+        scrollTo("Paid here\u00A0· Paid with Lightning")
+        compose.onNodeWithText("Paid here\u00A0· Paid with Lightning", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -574,9 +574,9 @@ class YouPageTest {
             settings = AppSettings(typedPosts = false),
             onDeletePost = { deleted += it },
         )
-        scrollTo("Rating · ★ 4.5 · Great coffee")
-        compose.onNodeWithText("Rating · ★ 4.5 · Great coffee", substring = true).assertIsDisplayed()
-        compose.onAllNodesWithText("Paid here · Paid with Lightning", substring = true).assertCountEquals(0)
+        scrollTo("Rating\u00A0· ★ 4.5 · Great coffee")
+        compose.onNodeWithText("Rating\u00A0· ★ 4.5 · Great coffee", substring = true).assertIsDisplayed()
+        compose.onAllNodesWithText("Paid here\u00A0· Paid with Lightning", substring = true).assertCountEquals(0)
         compose.onNodeWithContentDescription("Delete rating").performClick()
         compose.onNodeWithText("Delete this rating?").assertIsDisplayed()
         compose.onNodeWithText("Delete").performClick()
@@ -818,7 +818,7 @@ class YouPageTest {
         compose.onNodeWithContentDescription("coffee, 3 places").performClick()
         compose.onNodeWithText("coffee").assertIsDisplayed()
         compose.onNodeWithText("3 places").assertIsDisplayed()
-        compose.onNodeWithText("Café · Niederdorfstrasse 1, Zürich").assertIsDisplayed()
+        compose.onNodeWithText("Café\u00A0· Niederdorfstrasse 1, Zürich").assertIsDisplayed()
         compose.onNodeWithText("47.3711, 8.5411").assertIsDisplayed()
         compose.onNodeWithText("47.3822, 8.5522").assertIsDisplayed()
         val headings =

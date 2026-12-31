@@ -122,7 +122,7 @@ class BookmarkedPlacesPageTest {
     fun theRowOpensTheBookmarksAsTheirOwnPageAndBackReturns() {
         var backs = 0
         show(onBack = { backs++ })
-        compose.onNodeWithText("5 places · 1 not sent yet").assertExists()
+        compose.onNodeWithText("5 places\u00A0· 1 not sent yet").assertExists()
         compose.onAllNodesWithText("Conditorei Schober").assertCountEquals(0)
 
         compose.onNodeWithText("Bookmarked places").performClick()

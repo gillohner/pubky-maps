@@ -67,11 +67,119 @@ out geom;"""
 
 SIMPLIFY_TOLERANCE_DEG = 0.0005
 FINE_TOLERANCE_DEG = 0.0001
+CUT_TOLERANCE_DEG = 0.00002
 FINE_AREA_THRESHOLD_DEG2 = 0.002
 MIN_RING_AREA_DEG2 = 1e-8
 STREET_BUFFER_DEG = 0.00018
+DEFAULT_MOTORWAY_HALF_WIDTH_M = 9.0
+DEFAULT_LINK_HALF_WIDTH_M = 6.0
+FREE_MOTORWAY_CAP_SIMPLIFY_DEG = 0.00002
+DEFAULT_CUTS_PATH = pathlib.Path(__file__).resolve().parent / "excluded-motorway-cuts.tsv"
 
 MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class ExcludedMotorwaysRule:
+    """Official exclusion of roads (`highway=motorway`/`trunk`/`primary` and free-to-free links) inside a zone shape."""
+
+    official_url: str
+    quote: str
+    quote_date: str
+    note: str
+    refs: tuple[str, ...] = ()
+    highway_types: tuple[str, ...] = ("motorway", "motorway_link")
+
+    def matches_ref(self, ref_token: str) -> bool:
+        norm = re.sub(r"\s+", "", ref_token).upper()
+        return bool(norm) and norm in self.refs
+
+
+# Reviewed per-zone table of roads that official sources explicitly exclude from a zone even where
+# the zone polygon crosses them. Every row carries the official URL, the verbatim quote in the
+# original language, and the date read. Unproven zones stay untouched.
+EXCLUDED_MOTORWAYS_BY_ZONE: tuple[tuple[str, ExcludedMotorwaysRule], ...] = (
+    (
+        "osm:r14980",
+        ExcludedMotorwaysRule(
+            refs=("A100",),
+            official_url="https://www.berlin.de/sen/uvk/umwelt/luft/luftreinhaltung/umweltzone/gebiet/",
+            quote=(
+                "Dies sind insbesondere der südliche Teil der Stadtautobahn mit den zugehörigen "
+                "Zufahrten sowie die Elsenbrücke über die Spree mit zuführenden Straßen."
+            ),
+            quote_date="2026-12-31",
+            note="Berlin: southern Stadtautobahn A 100 inside the S-Bahnring is free.",
+        ),
+    ),
+    (
+        "fr:243300316-",
+        ExcludedMotorwaysRule(
+            refs=("A630",),
+            official_url="https://sedeplacer.bordeaux-metropole.fr/en-voiture/zfe-ce-quil-faut-savoir",
+            quote=(
+                "Cette zone correspond à l’intra-rocade. La rocade est en dehors du périmètre "
+                "et reste accessible à tous."
+            ),
+            quote_date="2026-12-31",
+            note="Bordeaux: A 630 rocade is outside the ZFE perimeter.",
+        ),
+    ),
+    (
+        "fr:244200770-",
+        ExcludedMotorwaysRule(
+            refs=("M201", "N88", "A47", "A72"),
+            highway_types=("motorway", "motorway_link", "trunk", "trunk_link", "primary"),
+            official_url="https://www.saint-etienne-metropole.fr/preserver-recycler/qualite-de-lair/zone-faibles-emissions-mobilite",
+            quote=(
+                "À noter : les grands axes que sont la M 201, la N 88, l’A 47 et l’A72 "
+                "ne sont pas inclus dans cette ZFE."
+            ),
+            quote_date="2026-12-31",
+            note="Saint-Étienne: M 201, N 88, A 47, and A 72 are excluded from the ZFE.",
+        ),
+    ),
+    (
+        "osm:r9979634",
+        ExcludedMotorwaysRule(
+            refs=("A86",),
+            official_url="https://www.paris.fr/pages/la-zone-a-faibles-emissions-zfe-pour-lutter-contre-la-pollution-de-l-air-16799",
+            quote="Son périmètre est délimité par l'autoroute A86 (A86 exclue).",
+            quote_date="2026-12-31",
+            note="Grand Paris: A 86 perimeter motorway is excluded.",
+        ),
+    ),
+    (
+        "osm:r3937563",
+        ExcludedMotorwaysRule(
+            refs=("M25",),
+            official_url="https://tfl.gov.uk/modes/driving/low-emission-zone/about-the-lez",
+            quote=(
+                "All roads within Greater London, those at Heathrow and parts of the M1 and M4 "
+                "are included. However, the M25 is not included (even where it passes within the "
+                "GLA boundary)."
+            ),
+            quote_date="2026-12-31",
+            note="London LEZ: M25 is excluded; M1 and M4 inside GLA stay included.",
+        ),
+    ),
+)
+
+
+def _zone_matches_key(zone_id: str, key: str) -> bool:
+    return zone_id.startswith(key) if key.endswith("-") else zone_id == key
+
+
+def excluded_motorways_match(zone_id: str) -> tuple[str, ExcludedMotorwaysRule] | None:
+    for prefix, rule in EXCLUDED_MOTORWAYS_BY_ZONE:
+        if _zone_matches_key(zone_id, prefix):
+            return prefix, rule
+    return None
+
+
+def excluded_motorways_rule_for(zone_id: str) -> ExcludedMotorwaysRule | None:
+    matched = excluded_motorways_match(zone_id)
+    return None if matched is None else matched[1]
 
 FR_SIREN_FALLBACK_NAMES: dict[str, str] = {
     "1": "ZFE Grand Annecy",
@@ -1419,6 +1527,810 @@ def merge_official_and_osm(
     return merged
 
 
+def _signed_ring_area(ring: list[tuple[float, float]]) -> float:
+    total = 0.0
+    n = len(ring)
+    for i in range(n):
+        x1, y1 = ring[i]
+        x2, y2 = ring[(i + 1) % n]
+        total += x1 * y2 - x2 * y1
+    return 0.5 * total
+
+
+def _ensure_ccw(ring: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    return list(ring) if _signed_ring_area(ring) >= 0.0 else list(reversed(ring))
+
+
+def _ensure_cw(ring: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    return list(ring) if _signed_ring_area(ring) <= 0.0 else list(reversed(ring))
+
+
+def _bboxes_overlap(
+    b1: tuple[float, float, float, float],
+    b2: tuple[float, float, float, float],
+    pad: float = 1e-9,
+) -> bool:
+    return not (
+        b1[2] + pad < b2[0]
+        or b2[2] + pad < b1[0]
+        or b1[3] + pad < b2[1]
+        or b2[3] + pad < b1[1]
+    )
+
+
+def _simplify_open_line(
+    pts: list[tuple[float, float]],
+    tol: float = FREE_MOTORWAY_CAP_SIMPLIFY_DEG,
+) -> list[tuple[float, float]]:
+    if len(pts) <= 2:
+        return list(pts)
+    return douglas_peucker(pts, tol)
+
+
+def _chain_way_polylines(way_pts_list: list[list[tuple[float, float]]]) -> list[list[tuple[float, float]]]:
+    open_lines = [list(pts) for pts in way_pts_list if len(pts) >= 2]
+    if not open_lines:
+        return []
+
+    def pk(pt: tuple[float, float]) -> tuple[int, int]:
+        return (round(pt[0] * 1_000_000), round(pt[1] * 1_000_000))
+
+    by_end: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for idx, line in enumerate(open_lines):
+        by_end.setdefault(pk(line[0]), []).append((idx, 0))
+        by_end.setdefault(pk(line[-1]), []).append((idx, 1))
+
+    used = [False] * len(open_lines)
+    merged: list[list[tuple[float, float]]] = []
+    for idx in range(len(open_lines)):
+        if used[idx]:
+            continue
+        used[idx] = True
+        cur = list(open_lines[idx])
+        for side in (1, 0):
+            while True:
+                end_pt = cur[-1] if side == 1 else cur[0]
+                cands = [(j, end) for j, end in by_end.get(pk(end_pt), ()) if not used[j]]
+                if not cands:
+                    break
+                j, end = cands[0]
+                used[j] = True
+                seg = open_lines[j]
+                if side == 1:
+                    cur.extend(seg[1:] if end == 0 else list(reversed(seg[:-1])))
+                else:
+                    cur = (seg[:-1] if end == 1 else list(reversed(seg[1:]))) + cur
+        merged.append(cur)
+    return merged
+
+
+def _segment_capsules(
+    pts: list[tuple[float, float]],
+    radius_m: float = DEFAULT_MOTORWAY_HALF_WIDTH_M,
+) -> list[list[tuple[float, float]]]:
+    spts = _simplify_open_line(pts)
+    caps: list[list[tuple[float, float]]] = []
+    for a, b in zip(spts, spts[1:]):
+        cos_lat = max(0.2, math.cos(math.radians(0.5 * (a[1] + b[1]))))
+        dx_m = (b[0] - a[0]) * 111_320.0 * cos_lat
+        dy_m = (b[1] - a[1]) * 111_320.0
+        length = math.hypot(dx_m, dy_m)
+        if length < 1e-3:
+            continue
+        ux, uy = dx_m / length, dy_m / length
+        nx, ny = -uy, ux
+
+        def off(p: tuple[float, float], ax_m: float, ay_m: float) -> tuple[float, float]:
+            return (p[0] + ax_m / (111_320.0 * cos_lat), p[1] + ay_m / 111_320.0)
+
+        caps.append(
+            [
+                off(a, -ux * radius_m, -uy * radius_m),
+                off(a, -nx * radius_m, -ny * radius_m),
+                off(b, -nx * radius_m, -ny * radius_m),
+                off(b, ux * radius_m, uy * radius_m),
+                off(b, nx * radius_m, ny * radius_m),
+                off(a, nx * radius_m, ny * radius_m),
+            ]
+        )
+    return caps
+
+
+def _pt_seg_dist(px: float, py: float, a: tuple[float, float], b: tuple[float, float]) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    l2 = dx * dx + dy * dy
+    if l2 == 0.0:
+        return math.hypot(px - a[0], py - a[1])
+    t = max(0.0, min(1.0, ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+    return math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy))
+
+
+def _simplify_cut_ring(
+    raw_pts: list[tuple[float, float]],
+    tol: float = CUT_TOLERANCE_DEG,
+    decimals: int | None = 5,
+) -> list[tuple[float, float]] | None:
+    if len(raw_pts) < 3:
+        return None
+    pts = raw_pts[:-1] if len(raw_pts) > 1 and raw_pts[0] == raw_pts[-1] else list(raw_pts)
+    if len(pts) < 3:
+        return None
+    simplified = douglas_peucker(pts + [pts[0]], tol) if tol > 0.0 else pts
+    if len(simplified) >= 2 and simplified[0] == simplified[-1]:
+        simplified = simplified[:-1]
+    deduped: list[tuple[float, float]] = []
+    for x, y in simplified:
+        rx = round(x, decimals) if decimals is not None else x
+        ry = round(y, decimals) if decimals is not None else y
+        if not deduped or deduped[-1] != (rx, ry):
+            deduped.append((rx, ry))
+    if len(deduped) > 1 and deduped[0] == deduped[-1]:
+        deduped.pop()
+    if len(deduped) < 3 or ring_area(deduped) < MIN_RING_AREA_DEG2:
+        return None
+    return deduped
+
+
+def _subtract_raw_single_pass(
+    subj_polys: list[RingPolygon],
+    relevant: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]],
+    intermediate: bool = False,
+) -> list[RingPolygon]:
+    """Subtracts pre-filtered CCW cutter rings from subj_polys in one planar arrangement."""
+    cell = 0.005
+    c_grid: dict[tuple[int, int], list[int]] = {}
+    for c_idx, (cb, _) in enumerate(relevant):
+        for gx in range(math.floor(cb[0] / cell), math.floor(cb[2] / cell) + 1):
+            for gy in range(math.floor(cb[1] / cell), math.floor(cb[3] / cell) + 1):
+                c_grid.setdefault((gx, gy), []).append(c_idx)
+
+    raw_segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    for p in subj_polys:
+        r = _ensure_ccw(p.outer)
+        for i in range(len(r)):
+            raw_segs.append((r[i], r[(i + 1) % len(r)]))
+        for h in p.holes:
+            rh = _ensure_cw(h)
+            for i in range(len(rh)):
+                raw_segs.append((rh[i], rh[(i + 1) % len(rh)]))
+    for _, cr in relevant:
+        for i in range(len(cr)):
+            raw_segs.append((cr[i], cr[(i + 1) % len(cr)]))
+
+    s_bboxes = [
+        (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
+        for a, b in raw_segs
+    ]
+    splits: list[list[tuple[float, tuple[float, float]]]] = [[] for _ in raw_segs]
+    seg_grid: dict[tuple[int, int], list[int]] = {}
+    for idx, (sw, ss, se, sn) in enumerate(s_bboxes):
+        for gx in range(math.floor(sw / cell), math.floor(se / cell) + 1):
+            for gy in range(math.floor(ss / cell), math.floor(sn / cell) + 1):
+                seg_grid.setdefault((gx, gy), []).append(idx)
+
+    seen_pairs: set[tuple[int, int]] = set()
+    for idxs in seg_grid.values():
+        m = len(idxs)
+        if m < 2:
+            continue
+        for i_pos in range(m):
+            i = idxs[i_pos]
+            bi = s_bboxes[i]
+            a1, a2 = raw_segs[i]
+            ax, ay = a2[0] - a1[0], a2[1] - a1[1]
+            al2 = ax * ax + ay * ay
+            for j_pos in range(i_pos + 1, m):
+                j = idxs[j_pos]
+                pair = (i, j) if i < j else (j, i)
+                if pair in seen_pairs:
+                    continue
+                seen_pairs.add(pair)
+                if not _bboxes_overlap(bi, s_bboxes[j], 1e-9):
+                    continue
+                b1, b2 = raw_segs[j]
+                bx, by = b2[0] - b1[0], b2[1] - b1[1]
+                bl2 = bx * bx + by * by
+                den = ax * by - ay * bx
+                if abs(den) <= 1e-18:
+                    if al2 > 0.0:
+                        la = math.sqrt(al2)
+                        for pt in (b1, b2):
+                            if abs((pt[0] - a1[0]) * ay - (pt[1] - a1[1]) * ax) <= 1e-10 * la:
+                                t = ((pt[0] - a1[0]) * ax + (pt[1] - a1[1]) * ay) / al2
+                                if 0.0 < t < 1.0:
+                                    splits[i].append((t, pt))
+                    if bl2 > 0.0:
+                        lb = math.sqrt(bl2)
+                        for pt in (a1, a2):
+                            if abs((pt[0] - b1[0]) * by - (pt[1] - b1[1]) * bx) <= 1e-10 * lb:
+                                u = ((pt[0] - b1[0]) * bx + (pt[1] - b1[1]) * by) / bl2
+                                if 0.0 < u < 1.0:
+                                    splits[j].append((u, pt))
+                    continue
+                dx, dy = b1[0] - a1[0], b1[1] - a1[1]
+                t = (dx * by - dy * bx) / den
+                u = (dx * ay - dy * ax) / den
+                if -1e-10 <= t <= 1.0 + 1e-10 and -1e-10 <= u <= 1.0 + 1e-10:
+                    t = max(0.0, min(1.0, t))
+                    u = max(0.0, min(1.0, u))
+                    cand = (a1[0] + t * ax, a1[1] + t * ay)
+                    pt = cand
+                    for anchor in (a1, a2, b1, b2):
+                        if abs(cand[0] - anchor[0]) <= 1e-10 and abs(cand[1] - anchor[1]) <= 1e-10:
+                            pt = anchor
+                            break
+                    splits[i].append((t, pt))
+                    splits[j].append((u, pt))
+
+    def in_subject(x: float, y: float) -> bool:
+        for p in subj_polys:
+            if not (p.west <= x <= p.east and p.south <= y <= p.north):
+                continue
+            if point_in_ring(x, y, p.outer) and not any(point_in_ring(x, y, h) for h in p.holes):
+                return True
+        return False
+
+    def in_diff(x: float, y: float) -> bool:
+        if not in_subject(x, y):
+            return False
+        for c_idx in c_grid.get((math.floor(x / cell), math.floor(y / cell)), ()):
+            cb, cr = relevant[c_idx]
+            if cb[0] <= x <= cb[2] and cb[1] <= y <= cb[3] and point_in_ring(x, y, cr):
+                return False
+        return True
+
+    directed: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    seen_edges: set[tuple[tuple[float, float], tuple[float, float]]] = set()
+    for idx, (p0, p1) in enumerate(raw_segs):
+        pts_list = [(0.0, p0)] + sorted(splits[idx], key=lambda item: item[0]) + [(1.0, p1)]
+        clean = [pts_list[0][1]]
+        for _, pt in pts_list[1:]:
+            if pt != clean[-1]:
+                clean.append(pt)
+        for k in range(len(clean) - 1):
+            a, b = clean[k], clean[k + 1]
+            ek = (a, b) if a < b else (b, a)
+            if ek in seen_edges:
+                continue
+            seen_edges.add(ek)
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            length = math.hypot(dx, dy)
+            if length < 1e-10:
+                continue
+            mx, my = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5
+            d_min = 1e-6
+            for j in seg_grid.get((math.floor(mx / cell), math.floor(my / cell)), ()):
+                if j == idx:
+                    continue
+                ja, jb = raw_segs[j]
+                if max(ja[0], jb[0]) + 1e-5 < mx or min(ja[0], jb[0]) - 1e-5 > mx:
+                    continue
+                if max(ja[1], jb[1]) + 1e-5 < my or min(ja[1], jb[1]) - 1e-5 > my:
+                    continue
+                d = _pt_seg_dist(mx, my, ja, jb)
+                if 1e-11 < d < d_min:
+                    d_min = d
+            eps = max(1e-11, min(1e-7, 0.1 * length, 0.25 * d_min))
+            nx, ny = (-dy / length) * eps, (dx / length) * eps
+            in_l = in_diff(mx + nx, my + ny)
+            in_r = in_diff(mx - nx, my - ny)
+            if in_l and not in_r:
+                directed.append((a, b))
+            elif in_r and not in_l:
+                directed.append((b, a))
+
+    out_edges: dict[tuple[float, float], list[tuple[int, tuple[float, float]]]] = {}
+    for e_idx, (a, b) in enumerate(directed):
+        out_edges.setdefault(a, []).append((e_idx, b))
+
+    used = [False] * len(directed)
+    loops: list[list[tuple[float, float]]] = []
+    dropped_open = 0
+    for start_idx, (start_a, start_b) in enumerate(directed):
+        if used[start_idx]:
+            continue
+        used[start_idx] = True
+        ring = [start_a, start_b]
+        prev_pt = start_a
+        cur_pt = start_b
+        closed = True
+        while cur_pt != start_a:
+            cands = [c for c in out_edges.get(cur_pt, ()) if not used[c[0]]]
+            if not cands:
+                closed = False
+                dropped_open += 1
+                break
+            if len(cands) == 1:
+                nxt = cands[0]
+            else:
+                in_ang = math.atan2(cur_pt[1] - prev_pt[1], cur_pt[0] - prev_pt[0])
+
+                def _left_turn(cand: tuple[int, tuple[float, float]]) -> float:
+                    out_ang = math.atan2(cand[1][1] - cur_pt[1], cand[1][0] - cur_pt[0])
+                    return (in_ang + math.pi - out_ang) % (2.0 * math.pi)
+
+                nxt = min(cands, key=_left_turn)
+            used[nxt[0]] = True
+            prev_pt = cur_pt
+            cur_pt = nxt[1]
+            if cur_pt != start_a:
+                ring.append(cur_pt)
+        if closed and len(ring) >= 3:
+            loops.append(ring)
+
+    if dropped_open > 0:
+        raise RuntimeError(f"Polygon difference left {dropped_open} open edge chain(s)")
+
+    tol = 0.0 if intermediate else CUT_TOLERANCE_DEG
+    decimals = 7 if intermediate else 5
+    outers: list[tuple[float, list[tuple[float, float]]]] = []
+    holes: list[list[tuple[float, float]]] = []
+    for lp in loops:
+        area = _signed_ring_area(lp)
+        cleaned = _simplify_cut_ring(lp, tol=tol, decimals=decimals)
+        if cleaned is None:
+            continue
+        if area > 0.0:
+            outers.append((area, cleaned))
+        else:
+            holes.append(cleaned)
+
+    outers.sort(key=lambda item: item[0])
+    built: list[RingPolygon] = []
+    for _, outer in outers:
+        xs = [pt[0] for pt in outer]
+        ys = [pt[1] for pt in outer]
+        built.append(
+            RingPolygon(
+                west=min(xs),
+                south=min(ys),
+                east=max(xs),
+                north=max(ys),
+                outer=outer,
+                holes=[],
+            )
+        )
+    for h_ring in holes:
+        hx, hy = h_ring[0]
+        for poly in built:
+            if (
+                poly.west <= hx <= poly.east
+                and poly.south <= hy <= poly.north
+                and point_in_ring(hx, hy, poly.outer)
+            ):
+                poly.holes.append(h_ring)
+                break
+    return built
+
+
+def _subtract_adaptive(
+    polys: list[RingPolygon],
+    batch: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]],
+) -> list[RingPolygon]:
+    if not polys or not batch:
+        return polys
+    try:
+        return _subtract_raw_single_pass(polys, batch, intermediate=True)
+    except RuntimeError:
+        if len(batch) <= 1:
+            raise
+        mid = len(batch) // 2
+        left = _subtract_adaptive(polys, batch[:mid])
+        return _subtract_adaptive(left, batch[mid:])
+
+
+def subtract_cutters_from_polygons(
+    subj_polys: list[RingPolygon],
+    cutter_rings: list[list[tuple[float, float]]],
+) -> list[RingPolygon]:
+    """Subtracts union(cutter_rings) from subj_polys per outer polygon via an exact planar arrangement."""
+    if not subj_polys or not cutter_rings:
+        return subj_polys
+    parsed_cutters: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]] = []
+    for cr in cutter_rings:
+        if len(cr) < 3:
+            continue
+        xs = [pt[0] for pt in cr]
+        ys = [pt[1] for pt in cr]
+        parsed_cutters.append(((min(xs), min(ys), max(xs), max(ys)), _ensure_ccw(cr)))
+    if not parsed_cutters:
+        return subj_polys
+
+    out: list[RingPolygon] = []
+    for p in subj_polys:
+        pb = (p.west, p.south, p.east, p.north)
+        rel = [item for item in parsed_cutters if _bboxes_overlap(item[0], pb, 1e-6)]
+        if not rel:
+            out.append(p)
+            continue
+        if len(rel) <= 50:
+            try:
+                out.extend(_subtract_raw_single_pass([p], rel, intermediate=False))
+                continue
+            except RuntimeError:
+                pass
+        cur = [p]
+        for k in range(0, len(rel), 50):
+            cur = _subtract_adaptive(cur, rel[k : k + 50])
+        for cp in cur:
+            so = _simplify_cut_ring(cp.outer, tol=CUT_TOLERANCE_DEG, decimals=5)
+            if so is None:
+                continue
+            sh = [
+                h2
+                for h in cp.holes
+                if (h2 := _simplify_cut_ring(h, tol=CUT_TOLERANCE_DEG, decimals=5)) is not None
+            ]
+            xs = [pt[0] for pt in so]
+            ys = [pt[1] for pt in so]
+            out.append(
+                RingPolygon(
+                    west=min(xs),
+                    south=min(ys),
+                    east=max(xs),
+                    north=max(ys),
+                    outer=so,
+                    holes=sh,
+                )
+            )
+    return out
+
+
+def motorway_half_width_m(highway: str, lanes_raw: str | None = None, width_raw: str | None = None) -> float:
+    """Computes a narrow per-road half-width (in metres) from OSM width/lanes or road class."""
+    is_link = highway.endswith("_link")
+    if width_raw:
+        m = re.match(r"^\s*(\d+(?:\.\d+)?)", width_raw)
+        if m:
+            w = float(m.group(1))
+            if is_link:
+                return max(5.5, min(10.0, 0.5 * w + 2.5))
+            return max(6.5, min(16.0, 0.5 * w + 3.5))
+    if lanes_raw:
+        try:
+            lanes = float(lanes_raw.split(";")[0])
+            if lanes > 0:
+                if is_link:
+                    return max(5.5, min(9.0, lanes * 1.625 + 2.5))
+                return max(7.0, min(14.0, lanes * 1.75 + 3.5))
+        except ValueError:
+            pass
+    return DEFAULT_LINK_HALF_WIDTH_M if is_link else DEFAULT_MOTORWAY_HALF_WIDTH_M
+
+
+@dataclass
+class MotorwayWay:
+    way_id: int
+    highway: str
+    way_refs: tuple[str, ...]
+    rel_refs: tuple[str, ...]
+    half_width_m: float
+    pts: list[tuple[float, float]]
+    bbox: tuple[float, float, float, float]
+
+
+def parse_motorway_network(motorways_json: dict) -> list[MotorwayWay]:
+    elems = motorways_json.get("elements") or []
+    way_rel_refs: dict[int, set[str]] = {}
+    for el in elems:
+        if el.get("type") != "relation":
+            continue
+        tags = el.get("tags") or {}
+        if tags.get("route") != "road":
+            continue
+        raw_ref = clean_tsv(tags.get("ref"))
+        if not raw_ref:
+            continue
+        tokens = [t.strip() for t in raw_ref.split(";") if t.strip()]
+        if not tokens:
+            continue
+        for m in el.get("members") or []:
+            if m.get("type") == "way" and isinstance(m.get("ref"), int):
+                way_rel_refs.setdefault(m["ref"], set()).update(tokens)
+
+    ways: list[MotorwayWay] = []
+    for el in elems:
+        if el.get("type") != "way":
+            continue
+        tags = el.get("tags") or {}
+        hw = tags.get("highway") or ""
+        if hw not in ("motorway", "motorway_link", "trunk", "trunk_link", "primary"):
+            continue
+        pts = [(float(p["lon"]), float(p["lat"])) for p in (el.get("geometry") or [])]
+        if len(pts) < 2:
+            continue
+        wid = int(el["id"])
+        raw_ref = clean_tsv(tags.get("ref"))
+        way_refs = tuple(t.strip() for t in raw_ref.split(";") if t.strip())
+        rel_refs = tuple(sorted(way_rel_refs.get(wid, ())))
+        xs = [pt[0] for pt in pts]
+        ys = [pt[1] for pt in pts]
+        ways.append(
+            MotorwayWay(
+                way_id=wid,
+                highway=hw,
+                way_refs=way_refs,
+                rel_refs=rel_refs,
+                half_width_m=motorway_half_width_m(hw, tags.get("lanes"), tags.get("width")),
+                pts=pts,
+                bbox=(min(xs), min(ys), max(xs), max(ys)),
+            )
+        )
+    return ways
+
+
+def select_excluded_road_lines(
+    rule: ExcludedMotorwaysRule,
+    polys: list[RingPolygon],
+    network: list[MotorwayWay],
+) -> list[tuple[float, list[tuple[float, float]]]]:
+    """Selects excluded roads and free-to-free slip roads, returning (half_width_m, polyline) pairs."""
+    z_boxes = [(p.west - 0.002, p.south - 0.002, p.east + 0.002, p.north + 0.002) for p in polys]
+    local_ways = [
+        w
+        for w in network
+        if w.highway in rule.highway_types and any(_bboxes_overlap(w.bbox, zb, 0.0) for zb in z_boxes)
+    ]
+    if not local_ways:
+        return []
+
+    def way_state(w: MotorwayWay) -> str:
+        if w.way_refs:
+            return "match" if any(rule.matches_ref(r) for r in w.way_refs) else "conflict"
+        if w.rel_refs:
+            return "match" if any(rule.matches_ref(r) for r in w.rel_refs) else "conflict"
+        return "empty"
+
+    states = [way_state(w) for w in local_ways]
+
+    def pt_key(pt: tuple[float, float]) -> tuple[int, int]:
+        return (round(pt[0] * 1_000_000), round(pt[1] * 1_000_000))
+
+    adj: dict[tuple[int, int], list[int]] = {}
+    for idx, w in enumerate(local_ways):
+        for end_pt in (w.pts[0], w.pts[-1]):
+            adj.setdefault(pt_key(end_pt), []).append(idx)
+
+    matched_main: set[int] = {
+        idx
+        for idx, st in enumerate(states)
+        if st == "match" and not local_ways[idx].highway.endswith("_link")
+    }
+    queue = list(matched_main)
+    while queue:
+        cur = queue.pop()
+        w = local_ways[cur]
+        for end_pt in (w.pts[0], w.pts[-1]):
+            for nb in adj.get(pt_key(end_pt), ()):
+                if nb not in matched_main and states[nb] == "empty" and local_ways[nb].highway == w.highway:
+                    matched_main.add(nb)
+                    queue.append(nb)
+
+    # Only cut slip roads (*_link) whose BOTH ends connect into the excluded network (free-to-free),
+    # never slip roads terminating on a city street or non-excluded motorway.
+    cand_links: set[int] = {
+        idx
+        for idx, w in enumerate(local_ways)
+        if w.highway.endswith("_link") and states[idx] != "conflict"
+    }
+    valid_links = set(cand_links)
+    changed = True
+    while changed:
+        changed = False
+        allowed = matched_main | valid_links
+        for idx in list(valid_links):
+            w = local_ways[idx]
+            s_ok = any(nb in allowed and nb != idx for nb in adj.get(pt_key(w.pts[0]), ()))
+            e_ok = any(nb in allowed and nb != idx for nb in adj.get(pt_key(w.pts[-1]), ()))
+            if not (s_ok and e_ok):
+                valid_links.remove(idx)
+                changed = True
+
+    kept_links: set[int] = set()
+    lq = list(matched_main)
+    seen = set(matched_main)
+    while lq:
+        cur = lq.pop()
+        w = local_ways[cur]
+        for end_pt in (w.pts[0], w.pts[-1]):
+            for nb in adj.get(pt_key(end_pt), ()):
+                if nb in valid_links and nb not in seen:
+                    seen.add(nb)
+                    kept_links.add(nb)
+                    lq.append(nb)
+
+    by_width: dict[float, list[list[tuple[float, float]]]] = {}
+    for idx in sorted(matched_main | kept_links):
+        by_width.setdefault(round(local_ways[idx].half_width_m, 1), []).append(local_ways[idx].pts)
+    out: list[tuple[float, list[tuple[float, float]]]] = []
+    for rad, lines in sorted(by_width.items()):
+        for ch in _chain_way_polylines(lines):
+            out.append((rad, ch))
+    return out
+
+
+def parse_excluded_cuts_tsv(text: str) -> dict[str, list[tuple[float, list[tuple[float, float]]]]]:
+    """Parses and validates checked-in excluded motorway cut corridors."""
+    sources: dict[str, tuple[str, str, str]] = {}
+    cuts_by_prefix: dict[str, list[tuple[float, list[tuple[float, float]]]]] = {}
+    known_prefixes = {prefix for prefix, _ in EXCLUDED_MOTORWAYS_BY_ZONE}
+    for lineno, raw_line in enumerate(text.splitlines(), 1):
+        if not raw_line.strip() or raw_line.startswith("#"):
+            continue
+        f = raw_line.split("\t")
+        kind = f[0]
+        if kind == "S":
+            if len(f) < 5:
+                raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: malformed S row")
+            prefix, url, qdate, quote = f[1], f[2], f[3], f[4]
+            if prefix not in known_prefixes:
+                raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: unknown prefix {prefix}")
+            if not re.match(r"^https://", url) or not re.match(r"^\d{4}-\d{2}-\d{2}$", qdate) or not quote.strip():
+                raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: missing url/date/quote")
+            sources[prefix] = (url, qdate, quote)
+        elif kind == "W":
+            if len(f) < 4:
+                raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: malformed W row")
+            prefix = f[1]
+            if prefix not in known_prefixes:
+                raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: unknown prefix {prefix}")
+            rad = float(f[2])
+            if not (4.0 <= rad <= 25.0):
+                raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: invalid half-width {rad}")
+            pts = [tuple(map(float, p.split(","))) for p in f[3].split(";") if p]
+            if len(pts) < 2:
+                raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: < 2 points")
+            cuts_by_prefix.setdefault(prefix, []).append((rad, pts))
+        else:
+            raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: unknown record kind {kind!r}")
+
+    for prefix, rule in EXCLUDED_MOTORWAYS_BY_ZONE:
+        if prefix not in sources:
+            raise RuntimeError(f"excluded-motorway-cuts.tsv missing S source row for {prefix}")
+        url, qdate, quote = sources[prefix]
+        if url != rule.official_url or qdate != rule.quote_date or quote != rule.quote:
+            raise RuntimeError(f"excluded-motorway-cuts.tsv source/quote mismatch for {prefix}")
+        if not cuts_by_prefix.get(prefix):
+            raise RuntimeError(f"excluded-motorway-cuts.tsv missing W cut lines for {prefix}")
+    return cuts_by_prefix
+
+
+def _cut_zone_with_road_lines(
+    zone: ZoneRecord,
+    road_lines: list[tuple[float, list[tuple[float, float]]]],
+) -> None:
+    if not road_lines or not zone.polygons:
+        return
+    cutters: list[list[tuple[float, float]]] = []
+    for rad, line in road_lines:
+        cutters.extend(_segment_capsules(line, rad))
+    if not cutters:
+        return
+    area_before = polygon_area_km2(zone.polygons)
+    cut_polys = subtract_cutters_from_polygons(zone.polygons, cutters)
+    if not cut_polys:
+        raise RuntimeError(f"Motorway cut emptied zone {zone.zone_id}")
+    area_after = polygon_area_km2(cut_polys)
+    if area_before > 0.0 and area_after < 0.90 * area_before:
+        raise RuntimeError(
+            f"Motorway cut reduced {zone.zone_id} area too much: {area_before:.3f} -> {area_after:.3f} km2"
+        )
+    zone.polygons = cut_polys
+
+
+def apply_excluded_motorways(
+    zones: list[ZoneRecord],
+    cuts_by_prefix: dict[str, list[tuple[float, list[tuple[float, float]]]]],
+) -> list[ZoneRecord]:
+    """Cuts officially excluded road corridors out of matching zones in place with area validation."""
+    if not cuts_by_prefix:
+        return zones
+    for z in zones:
+        matched = excluded_motorways_match(z.zone_id)
+        if matched is None or not z.polygons:
+            continue
+        prefix, _ = matched
+        _cut_zone_with_road_lines(z, cuts_by_prefix.get(prefix) or [])
+    return zones
+
+
+def apply_excluded_motorways_from_network(zones: list[ZoneRecord], motorways_json: dict) -> list[ZoneRecord]:
+    """Selects and cuts excluded roads directly from an OSM/Overpass JSON network."""
+    network = parse_motorway_network(motorways_json)
+    if not network:
+        return zones
+    for z in zones:
+        rule = excluded_motorways_rule_for(z.zone_id)
+        if rule is None or not z.polygons:
+            continue
+        _cut_zone_with_road_lines(z, select_excluded_road_lines(rule, z.polygons, network))
+    return zones
+
+
+def serialize_excluded_cuts_tsv(
+    zones: list[ZoneRecord],
+    motorways_json: dict,
+    checked_date: str,
+    source_note: str = "OSM Overpass/QLever + official LEZ pages",
+) -> str:
+    """Builds `excluded-motorway-cuts.tsv` rows from official zone boundaries and OSM road JSON."""
+    network = parse_motorway_network(motorways_json)
+    polys_by_prefix: dict[str, list[RingPolygon]] = {}
+    rules_by_prefix = dict(EXCLUDED_MOTORWAYS_BY_ZONE)
+    for z in zones:
+        matched = excluded_motorways_match(z.zone_id)
+        if matched is None or not z.polygons:
+            continue
+        prefix, _ = matched
+        polys_by_prefix.setdefault(prefix, []).extend(z.polygons)
+
+    lines = [f"#\t{checked_date}\t{source_note}"]
+    for prefix, rule in EXCLUDED_MOTORWAYS_BY_ZONE:
+        lines.append(f"S\t{prefix}\t{rule.official_url}\t{rule.quote_date}\t{rule.quote}")
+    for prefix, _ in EXCLUDED_MOTORWAYS_BY_ZONE:
+        polys = polys_by_prefix.get(prefix) or []
+        if not polys:
+            continue
+        for rad, pts in select_excluded_road_lines(rules_by_prefix[prefix], polys, network):
+            pts_str = ";".join(f"{format_coord(lon)},{format_coord(lat)}" for lon, lat in pts)
+            lines.append(f"W\t{prefix}\t{rad:.1f}\t{pts_str}")
+    return "\n".join(lines) + "\n"
+
+
+def _zone_contains(zone: ZoneRecord, lon: float, lat: float) -> bool:
+    return any(
+        p.west <= lon <= p.east
+        and p.south <= lat <= p.north
+        and point_in_ring(lon, lat, p.outer)
+        and not any(point_in_ring(lon, lat, h) for h in p.holes)
+        for p in zone.polygons
+    )
+
+
+def validate_built_zones(zones: list[ZoneRecord]) -> None:
+    """Validates expected motorway exclusions and adjacent city streets before publishing."""
+    checks: list[tuple[str, list[tuple[float, float]], list[tuple[float, float]]]] = [
+        (
+            "osm:r14980",
+            # A 100 Schmargendorf & AS Kaiserdamm must be outside
+            [(13.3092, 52.4824), (13.2848, 52.5100)],
+            # Berlin center + parallel streets right beside A 100 (Kalkhorster Str, Rudolstädter Str, Wexstr) stay inside
+            [(13.4132, 52.5219), (13.3077, 52.4848), (13.3065, 52.4848), (13.3380, 52.4795)],
+        ),
+        (
+            "fr:243300316-",
+            [(-0.662115, 44.8564)],
+            [(-0.5792, 44.8378)],
+        ),
+        (
+            "fr:244200770-",
+            [(4.412355, 45.455285)],
+            [(4.3872, 45.4397)],
+        ),
+        (
+            "osm:r9979634",
+            [(2.35587, 48.92249)],
+            [(2.3522, 48.8566)],
+        ),
+        (
+            "osm:r3937563",
+            [(-0.495215, 51.474425)],
+            [(-0.1276, 51.5074), (-0.4200, 51.4905)],
+        ),
+    ]
+    for key, outside_pts, inside_pts in checks:
+        matching = [z for z in zones if _zone_matches_key(z.zone_id, key)]
+        if not matching:
+            raise RuntimeError(f"Built LEZ dataset missing expected cut zone '{key}'")
+        for z in matching:
+            for lon, lat in outside_pts:
+                if _zone_contains(z, lon, lat):
+                    raise RuntimeError(f"Zone '{z.zone_id}' failed cut validation: ({lon}, {lat}) is still inside")
+            for lon, lat in inside_pts:
+                if not _zone_contains(z, lon, lat):
+                    raise RuntimeError(f"Zone '{z.zone_id}' failed interior validation: ({lon}, {lat}) fell outside")
+
+
 def format_coord(v: float) -> str:
     s = f"{v:.5f}".rstrip("0").rstrip(".")
     return "0" if s == "-0" else s
@@ -1473,12 +2385,28 @@ def write_gzip_utf8(path: pathlib.Path, content: str) -> None:
     path.write_bytes(buf.getvalue())
 
 
+def validate_overpass_response(data: object) -> dict:
+    """Rejects incomplete, timed-out, or empty Overpass JSON responses."""
+    if not isinstance(data, dict):
+        raise RuntimeError("Overpass response is not a JSON object")
+    remark = str(data.get("remark") or "").strip()
+    if remark:
+        low = remark.lower()
+        if any(w in low for w in ("error", "timed out", "timeout", "runtime", "memory", "out of")):
+            raise RuntimeError(f"Overpass returned incomplete response remark: {remark}")
+    elems = data.get("elements")
+    if not isinstance(elems, list) or not elems:
+        raise RuntimeError("Overpass returned no elements")
+    return data
+
+
 def fetch_overpass(query: str) -> dict:
     body = urllib.parse.urlencode({"data": query}).encode("utf-8")
     last_err: Exception | None = None
     for url in OVERPASS_URLS:
         try:
-            return json.loads(http_get(url, data=body, timeout=110))
+            data = json.loads(http_get(url, data=body, timeout=110))
+            return validate_overpass_response(data)
         except Exception as exc:
             last_err = exc
     raise RuntimeError(f"All Overpass endpoints failed: {last_err}")
@@ -1511,7 +2439,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ndw", type=pathlib.Path)
     parser.add_argument("--overpass", type=pathlib.Path)
     parser.add_argument("--darmstadt", type=pathlib.Path)
+    parser.add_argument("--cuts", type=pathlib.Path, default=DEFAULT_CUTS_PATH)
+    parser.add_argument("--motorways", type=pathlib.Path)
+    parser.add_argument("--write-cuts", type=pathlib.Path)
     args = parser.parse_args(argv)
+
+    if args.write_cuts:
+        if not args.motorways:
+            raise RuntimeError("--write-cuts requires --motorways <osm-json>")
+        motorways_json = validate_overpass_response(json.loads(args.motorways.read_text("utf-8")))
+        cuts_by_prefix = None
+    else:
+        if not args.cuts.exists():
+            raise RuntimeError(f"Missing checked-in motorway cuts file: {args.cuts}")
+        cuts_by_prefix = parse_excluded_cuts_tsv(args.cuts.read_text("utf-8"))
 
     uba_html = (
         args.uba.read_text("utf-8")
@@ -1532,18 +2473,31 @@ def main(argv: list[str] | None = None) -> int:
     nl_zones = parse_ndw_xml(ndw_xml, args.date)
 
     overpass_json = (
-        json.loads(args.overpass.read_text("utf-8"))
+        validate_overpass_response(json.loads(args.overpass.read_text("utf-8")))
         if args.overpass
         else fetch_overpass(OVERPASS_LEZ_QUERY)
     )
     darmstadt_json = (
-        json.loads(args.darmstadt.read_text("utf-8"))
+        validate_overpass_response(json.loads(args.darmstadt.read_text("utf-8")))
         if args.darmstadt
         else fetch_overpass(OVERPASS_DARMSTADT_QUERY)
     )
     osm_zones = parse_overpass_zones(overpass_json, uba, args.date, darmstadt_json)
 
     merged = merge_official_and_osm(osm_zones, fr_zones, nl_zones)
+    if args.write_cuts:
+        cuts_tsv = serialize_excluded_cuts_tsv(merged, motorways_json, args.date)
+        cuts_by_prefix = parse_excluded_cuts_tsv(cuts_tsv)
+        merged = apply_excluded_motorways(merged, cuts_by_prefix)
+        validate_built_zones(merged)
+        args.write_cuts.parent.mkdir(parents=True, exist_ok=True)
+        args.write_cuts.write_text(cuts_tsv, encoding="utf-8")
+        print(f"Wrote excluded motorway cuts table to {args.write_cuts}")
+        return 0
+    assert cuts_by_prefix is not None
+    merged = apply_excluded_motorways(merged, cuts_by_prefix)
+    validate_built_zones(merged)
+
     tsv = serialize_lez_tsv(merged, args.date)
     write_gzip_utf8(args.out, tsv)
     print(

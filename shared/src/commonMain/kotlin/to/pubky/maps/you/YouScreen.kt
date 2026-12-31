@@ -4,12 +4,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -45,7 +42,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
@@ -86,13 +82,11 @@ import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
-import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.write.COLLECTION_THUMBNAIL_SIZE
 import to.pubky.maps.write.CollectionCoverThumbnail
 import to.pubky.maps.write.Kept
-import to.pubky.maps.write.KeptBadge
-import to.pubky.maps.write.KeptLine
 import to.pubky.maps.write.NewCollectionPage
 import to.pubky.maps.write.NewCollectionRow
 import to.pubky.maps.write.OwnData
@@ -100,6 +94,7 @@ import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.PhotoInput
 import to.pubky.maps.write.ROW_LINES
+import to.pubky.maps.write.RowFacts
 import to.pubky.maps.write.RowText
 import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.write.TypedKind
@@ -144,7 +139,6 @@ private const val COLLECTIONS_EMPTY_HOMESERVER =
 private val ACCOUNT_AVATAR_SIZE = 48.dp
 private val ROUTE_PREVIEW_SIZE = 48.dp
 private val POST_PREVIEW_THUMB_SIZE = 48.dp
-internal val PENDING_ICON_SIZE = 16.sp
 internal const val SUPPORTING_MAX_LINES = 3
 
 /** One bookmarked place shown on the You page. */
@@ -1016,7 +1010,7 @@ private fun BookmarkPreviewRow(
                     Column {
                         item.supporting?.let { Text(it, maxLines = SUPPORTING_MAX_LINES, overflow = TextOverflow.Ellipsis) }
                         if (showPhoneBadge || item.pending) {
-                            KeptAndPendingRow(
+                            RowFacts(
                                 facts = null,
                                 kept = if (showPhoneBadge) item.kept else null,
                                 pending = item.pending,
@@ -1059,7 +1053,7 @@ private fun CollectionPreviewRow(
         supporting = {
             Column {
                 collection.description?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                KeptAndPendingRow(facts = collection.placesText, kept = collection.kept, pending = collection.pending)
+                RowFacts(facts = collection.placesText, kept = collection.kept, pending = collection.pending)
             }
         },
     )
@@ -1075,7 +1069,7 @@ private fun PostPreviewRow(
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
 ) {
-    val line = item.typedKindTitle?.takeUnless { it == item.text }?.let { "$it · ${item.text}" } ?: item.text
+    val line = item.typedKindTitle?.takeUnless { it == item.text }?.let { factsLine(it, item.text) } ?: item.text
     val dateLine = postAgeText(item.at, nowMillis, timeZone)
     val firstAttachment = item.photoAttachments.firstOrNull()
     val localThumb = (firstAttachment?.let { item.localFiles[it] } ?: item.photoFiles.firstOrNull())?.let { "file://$it" }
@@ -1092,7 +1086,7 @@ private fun PostPreviewRow(
                     )
                 }
                 Text(line, maxLines = SUPPORTING_MAX_LINES, overflow = TextOverflow.Ellipsis)
-                if (item.pending) KeptAndPendingRow(facts = null, kept = null, pending = true)
+                if (item.pending) RowFacts(facts = null, kept = null, pending = true)
             }
         },
         leadingContent = {
@@ -1195,7 +1189,7 @@ private fun RoutePreviewRow(
                     modifier = Modifier.semantics { contentDescription = spokenFacts },
                 )
                 if (showStorageBadges || route.pending) {
-                    KeptAndPendingRow(
+                    RowFacts(
                         facts = null,
                         kept = if (showStorageBadges) route.kept else null,
                         pending = route.pending,
@@ -1213,28 +1207,6 @@ private fun RoutePreviewRow(
         },
         modifier = if (onClick != null) Modifier.clickable(onClickLabel = "Open route", onClick = onClick) else Modifier,
     )
-}
-
-@Composable
-internal fun KeptAndPendingRow(
-    facts: String?,
-    kept: Kept?,
-    pending: Boolean,
-) {
-    val text: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (pending) {
-                TextIcon(AppIcons.Schedule, contentDescription = null, size = PENDING_ICON_SIZE)
-                Spacer(Modifier.width(Space.xs))
-            }
-            Text(rowFactsText(facts, pending))
-        }
-    }
-    when {
-        kept != null && (facts != null || pending) -> KeptLine(kept, text = text)
-        kept != null -> KeptBadge(kept)
-        else -> text()
-    }
 }
 
 @Composable

@@ -1,0 +1,18 @@
+package to.pubky.maps.ui
+
+/**
+ * The dot between the facts of one line ("Car · 1.4 km · 5 min"). The space before the dot does not
+ * break, so a line that wraps ends with the dot after the fact it follows: at 200 % font on a narrow
+ * screen a plain " · " let the next line start with it ("0 places / · not sent yet"), where it reads
+ * as a list mark before a new item instead of a link between two facts.
+ */
+const val FACT_SEPARATOR = "\u00A0· "
+
+/** The [parts] that are there, as one line of facts joined with [FACT_SEPARATOR]; "" when none is. */
+fun factsLine(vararg parts: String?): String = parts.filterNotNull().joinToString(FACT_SEPARATOR)
+
+/**
+ * [text] with each plain " · " written as [FACT_SEPARATOR]: for facts joined elsewhere before they
+ * reach a row, such as a place's stored summary ("Café · Napfgasse 4, 8001 Zürich").
+ */
+fun keepFactSeparators(text: String): String = text.replace(" · ", FACT_SEPARATOR)

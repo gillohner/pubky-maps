@@ -5,12 +5,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,9 +33,13 @@ import to.pubky.maps.map.MapSearch
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.Space
+import kotlin.math.ceil
 
 private const val PHONE_LIGHT = "w412dp-h915dp-notnight-mdpi"
 private const val PHONE_DARK = "w412dp-h915dp-night-mdpi"
+private const val SPLIT_PHONE_LIGHT = "w280dp-h915dp-notnight-mdpi"
+private const val SPLIT_PHONE_DARK = "w280dp-h915dp-night-mdpi"
 private const val TABLET_LIGHT = "w1280dp-h800dp-notnight-mdpi"
 private const val TABLET_DARK = "w1280dp-h800dp-night-mdpi"
 
@@ -57,11 +67,15 @@ class ImageryNoteTest {
     private fun show(
         note: String? = NO_SHARPER_IMAGERY_TEXT,
         fontScale: Float = 1f,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
     ) {
         compose.setContent {
             PubkyMapsTheme {
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density.density, fontScale),
+                    LocalLayoutDirection provides layoutDirection,
+                ) {
                     PlaceholderMap(
                         attribution = satelliteCredits,
                         search = MapSearch(SearchState(), recents = emptyList(), userLocation = null, actions = SearchActions()),
@@ -112,6 +126,61 @@ class ImageryNoteTest {
         show(fontScale = 2f)
         compose.onNodeWithText(NO_SHARPER_IMAGERY_TEXT).assertIsDisplayed()
         captureScreenRoboImage("screenshots/map-imagery-note-large-font-phone-light.png")
+    }
+
+    private fun assertNoteHugsLongestLine(expectedWrapped: Boolean = true) {
+        val node = compose.onNodeWithText(NO_SHARPER_IMAGERY_TEXT)
+        node.assertIsDisplayed()
+        val bounds = node.getUnclippedBoundsInRoot()
+        val results = mutableListOf<TextLayoutResult>()
+        node
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(results)
+        val layout = results.single()
+        if (expectedWrapped) {
+            assertTrue("expected wrapped imagery note on split screen", layout.lineCount > 1)
+        } else {
+            assertTrue("expected single-line imagery note at 100 % font", layout.lineCount == 1)
+        }
+        val longestLinePx = (0 until layout.lineCount).maxOf { ceil(layout.getLineRight(it) - layout.getLineLeft(it)) }
+        val expectedWidthPx = longestLinePx + with(compose.density) { Space.sm.roundToPx() * 2 }
+        val pillWidthPx = with(compose.density) { (bounds.right - bounds.left).toPx() }
+        assertTrue(
+            "imagery note pill ($pillWidthPx px) should hug its longest line ($expectedWidthPx px)",
+            pillWidthPx in (expectedWidthPx - 4f)..(expectedWidthPx + 4f),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_LIGHT)
+    fun normalFontPhoneHugsSingleLine() {
+        show(fontScale = 1f)
+        assertNoteHugsLongestLine(expectedWrapped = false)
+    }
+
+    @Test
+    @Config(qualifiers = SPLIT_PHONE_LIGHT)
+    fun largeFontSplitPhoneLight() {
+        show(fontScale = 2f)
+        captureScreenRoboImage("screenshots/map-imagery-note-large-font-splitphone-light.png")
+        assertNoteHugsLongestLine()
+    }
+
+    @Test
+    @Config(qualifiers = SPLIT_PHONE_DARK)
+    fun largeFontSplitPhoneDark() {
+        show(fontScale = 2f)
+        captureScreenRoboImage("screenshots/map-imagery-note-large-font-splitphone-dark.png")
+        assertNoteHugsLongestLine()
+    }
+
+    @Test
+    @Config(qualifiers = SPLIT_PHONE_LIGHT)
+    fun largeFontSplitPhoneRtl() {
+        show(fontScale = 2f, layoutDirection = LayoutDirection.Rtl)
+        assertNoteHugsLongestLine()
     }
 
     @Test

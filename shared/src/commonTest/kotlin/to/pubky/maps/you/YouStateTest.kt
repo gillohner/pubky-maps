@@ -240,7 +240,7 @@ class YouStateTest {
         assertEquals(listOf("Coop", "Coop", "Café Henrici"), groceries.places.map { it.placeName })
         assertEquals("47.3711, 8.5411", groceries.places[0].supporting)
         assertEquals("47.3822, 8.5522", groceries.places[1].supporting)
-        assertEquals("Café · Niederdorfstrasse 1, Zürich", groceries.places[2].supporting)
+        assertEquals("Café\u00A0· Niederdorfstrasse 1, Zürich", groceries.places[2].supporting)
 
         val coffee = state.tagCloud[1]
         assertEquals(listOf(coop1, cafe), coffee.places.map { it.place })

@@ -50,7 +50,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -79,20 +78,19 @@ import to.pubky.maps.ui.PageColumnBox
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.Space
-import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.factsLine
+import to.pubky.maps.write.FactsText
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.PhotoInput
 import to.pubky.maps.write.TypedKind
 import to.pubky.maps.write.WriteMessage
 import to.pubky.maps.write.WriteUi
-import to.pubky.maps.write.rowFactsText
 import to.pubky.maps.write.showWriteMessage
 import kotlin.time.Clock
 import kotlin.time.Instant
 
 private val POST_GRID_PHOTO_SIZE = 96.dp
-private val POST_PENDING_ICON_SIZE = 16.sp
 
 /** Filter options on [MyPostsScreen] for regular posts, ratings, and maps typed kinds. */
 enum class PostsFilter(
@@ -454,7 +452,7 @@ private fun MyPostRow(
     timeZone: TimeZone,
 ) {
     val dateLine = postAgeText(item.at, nowMillis, timeZone)
-    val bodyLine = item.typedKindTitle?.takeUnless { it == item.text }?.let { "$it · ${item.text}" } ?: item.text
+    val bodyLine = item.typedKindTitle?.takeUnless { it == item.text }?.let { factsLine(it, item.text) } ?: item.text
     val hasPhotoSources = item.photo && (item.photoFiles.isNotEmpty() || item.photoAttachments.isNotEmpty())
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = Space.md)) {
         Row(
@@ -527,18 +525,13 @@ private fun MyPostRow(
                 val retryAction = onRetryWrites?.takeIf { showRetry }
                 NoteWithAction(
                     note = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FactsText(
+                            facts = null,
+                            pending = true,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(end = if (retryAction != null) Space.sm else 0.dp),
-                        ) {
-                            TextIcon(AppIcons.Schedule, contentDescription = null, size = POST_PENDING_ICON_SIZE)
-                            Spacer(Modifier.width(Space.xs))
-                            Text(
-                                rowFactsText(facts = null, pending = true),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        )
                     },
                     action =
                         retryAction?.let { retry ->

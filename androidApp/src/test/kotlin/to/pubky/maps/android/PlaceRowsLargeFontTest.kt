@@ -45,6 +45,7 @@ import to.pubky.maps.routes.SavedRouteKind
 import to.pubky.maps.routes.savedRouteFactsText
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.ListChoice
 import to.pubky.maps.write.ListPage
@@ -333,7 +334,7 @@ class PlaceRowsLargeFontTest {
         compose.onNodeWithText("Bookmarked places").performClick()
         compose.waitForIdle()
         assertWholeOnMoreLines(RELATION_TEXT)
-        assertWholeOnMoreLines(COOP_LINE)
+        assertWholeOnMoreLines(keepFactSeparators(COOP_LINE))
     }
 
     @Test
@@ -342,7 +343,7 @@ class PlaceRowsLargeFontTest {
         compose.onNodeWithText(LONG_COLLECTION).performClick()
         compose.waitForIdle()
         assertWholeOnMoreLines(RELATION_TEXT)
-        assertWholeOnMoreLines(COOP_LINE)
+        assertWholeOnMoreLines(keepFactSeparators(COOP_LINE))
     }
 
     @Test

@@ -22,6 +22,7 @@ import to.pubky.maps.tracks.cutEnd
 import to.pubky.maps.tracks.gpxFileName
 import to.pubky.maps.tracks.showsClimb
 import to.pubky.maps.tracks.spokenDuration
+import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.write.Kept
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
@@ -283,7 +284,7 @@ fun savedRouteFactsText(
     unit: DistanceUnit = DistanceUnit.Kilometres,
     spoken: Boolean = false,
 ): String {
-    val sep = if (spoken) ", " else " · "
+    val sep = if (spoken) ", " else FACT_SEPARATOR
     val parts = mutableListOf<String>()
     when (route.kind) {
         SavedRouteKind.Planned -> {

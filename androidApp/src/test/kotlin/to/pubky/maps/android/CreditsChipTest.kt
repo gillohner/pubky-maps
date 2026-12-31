@@ -369,4 +369,102 @@ class CreditsChipTest {
         showMap(fontScale = 2f)
         assertEquals(5.5.sp, chipTextLayout().layoutInput.style.fontSize)
     }
+
+    private val satelliteUsgsCredits =
+        defaultCredits +
+            AttributionLink(
+                "USGS The National Map",
+                "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer",
+                chipLabel = "USGS",
+            ) +
+            AttributionLink(
+                "Sentinel-2 cloudless 2016 by EOX (modified Copernicus Sentinel data 2016 & 2017)",
+                "https://s2maps.eu",
+                chipLabel = "Sentinel-2 by EOX",
+            )
+
+    private fun lineTexts(layout: TextLayoutResult): List<String> {
+        val raw = layout.layoutInput.text.text
+        return (0 until layout.lineCount).map { line ->
+            raw.substring(layout.getLineStart(line), layout.getLineEnd(line)).trim().replace('\u00A0', ' ')
+        }
+    }
+
+    private fun assertEachCreditOnOneLine(
+        credits: List<AttributionLink>,
+        layout: TextLayoutResult,
+    ) {
+        val shown = credits.filter { it.label.startsWith("©") || it.chipLabel != null }.ifEmpty { credits }
+        val lines = lineTexts(layout)
+        for (credit in shown) {
+            val expected = (credit.chipLabel ?: credit.label).removeSuffix(" contributors")
+            assertTrue(
+                "expected \"$expected\" intact on a single line, got $lines",
+                lines.any { expected in it },
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun onASplitScreenAtLargestFontMultiWordCreditsStayOnOneLineEach() {
+        showMap(attribution = satelliteUsgsCredits, fontScale = 2f)
+        compose.onRoot().captureRoboImage("screenshots/map-credits-satellite-large-font-splitphone-light.png")
+        val layout = assertCreditsWhole()
+        assertEachCreditOnOneLine(satelliteUsgsCredits, layout)
+        assertChipHugsLongestLine(expectedLines = 4)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-night-mdpi")
+    fun onASplitScreenAtLargestFontInTheDarkMultiWordCreditsStayOnOneLineEach() {
+        showMap(attribution = satelliteUsgsCredits, fontScale = 2f)
+        compose.onRoot().captureRoboImage("screenshots/map-credits-satellite-large-font-splitphone-dark.png")
+        val layout = assertCreditsWhole()
+        assertEachCreditOnOneLine(satelliteUsgsCredits, layout)
+        assertChipHugsLongestLine(expectedLines = 4)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun onASplitScreenAtLargestFontWaymarkedTrailsStaysOnOneLine() {
+        val nswHiking =
+            defaultCredits +
+                AttributionLink("© NSW Spatial Services (CC BY 4.0)", "https://www.spatial.nsw.gov.au", chipLabel = "© NSW") +
+                AttributionLink("Waymarked Trails", "https://waymarkedtrails.org", chipLabel = "Waymarked Trails")
+        showMap(attribution = nswHiking, fontScale = 2f)
+        val layout = assertCreditsWhole()
+        assertEachCreditOnOneLine(nswHiking, layout)
+        assertChipHugsLongestLine(expectedLines = 4)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun onASplitScreenAtLargestFontALongCustomCreditWrapsAtSpacesAboveNormalFloor() {
+        val longCustom =
+            listOf(AttributionLink("Department of Geodesy and Spatial Mapping Data", "https://example.org"))
+        showMap(attribution = longCustom, fontScale = 2f)
+        val layout = assertCreditsWhole()
+        assertTrue("expected long custom credit to wrap across lines", layout.lineCount > 1)
+        assertTrue("never smaller than 100 % normal font", layout.layoutInput.style.fontSize >= 5.5.sp)
+        assertChipHugsLongestLine(expectedLines = layout.lineCount)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun onASplitScreenAtLargestFontShortMultiWordCreditsStayIntactBesideALongCopyrightCredit() {
+        val mixed =
+            listOf(
+                AttributionLink("© NSW Spatial Services (CC BY 4.0)", "https://www.spatial.nsw.gov.au", chipLabel = "© NSW"),
+                AttributionLink("Sentinel-2", "https://s2maps.eu", chipLabel = "Sentinel-2 by EOX"),
+                AttributionLink("© Department of Geodesy and Spatial Mapping Data", "https://example.org"),
+            )
+        showMap(attribution = mixed, fontScale = 2f)
+        val layout = assertCreditsWhole()
+        val lines = lineTexts(layout)
+        assertTrue("short multi-word credit stays on one line: $lines", lines.any { "Sentinel-2 by EOX" in it })
+        assertTrue("long credit wraps at spaces instead of shrinking below 100 %: $lines", layout.lineCount >= 4)
+        assertTrue("never smaller than 100 % normal font", layout.layoutInput.style.fontSize >= 5.5.sp)
+        assertChipHugsLongestLine(expectedLines = layout.lineCount)
+    }
 }

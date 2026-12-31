@@ -326,7 +326,7 @@ private fun ListRow(
     ListItem(
         headlineContent = { Text(list.name) },
         supportingContent = {
-            KeptLine(list.kept) { Text(detail + if (list.pending) " · not sent yet" else "") }
+            KeptLine(list.kept) { FactsText(detail, list.pending) }
         },
         leadingContent = { Checkbox(checked = choice.holds, onCheckedChange = null, enabled = enabled) },
         modifier =

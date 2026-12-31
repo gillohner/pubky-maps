@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -17,20 +18,33 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
@@ -43,6 +57,9 @@ import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.TextIcon
+import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.keepFactSeparators
+import kotlin.math.roundToInt
 
 /**
  * Write pages are capped at this width and centred on wide screens, as the settings pages are;
@@ -98,6 +115,94 @@ internal fun pendingText(
         waiting -> "Waiting for a connection"
         else -> "Sending…"
     }
+
+/**
+ * A row's facts in words ([rowFactsText]: "2 places · not sent yet"), with the clock of what waits to
+ * be sent ([pending]) before its first word. The clock sits on the first line and the lines after it
+ * start under it, on the whole width, as Google Maps draws a fact's icon; a clock beside the text
+ * would leave it a column 34 dp narrower at 200 % font. The clock is decoration: the words say it to
+ * TalkBack. It is placed in the text's own coordinates, so the text is measured at its content's
+ * width: a caller gives it no minimum width.
+ */
+@Composable
+internal fun FactsText(
+    facts: String?,
+    pending: Boolean,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current,
+    color: Color = Color.Unspecified,
+) {
+    val text = rowFactsText(facts, pending)
+    if (!pending) {
+        Text(text, modifier = modifier, style = style, color = color)
+        return
+    }
+    val density = LocalDensity.current
+    val iconPx = with(density) { PendingIconSize.toPx() }
+    val roomPx = with(density) { PendingClockRoom.toPx() }
+    // Where the clock goes, from the text's layout and read only while placing it: a new layout moves
+    // the clock without composing again. It stands just before the first glyph on the paragraph's own
+    // start side: English in a right-to-left layout is a left-to-right paragraph aligned to the right,
+    // so the layout's start would put the clock over the words.
+    var clockAt by remember { mutableStateOf(IntOffset.Zero) }
+    Box(modifier) {
+        Text(
+            text,
+            style = style.merge(TextStyle(textIndent = TextIndent(firstLine = PendingClockRoom))),
+            color = color,
+            onTextLayout = { layout ->
+                val first = layout.getBoundingBox(0)
+                val x =
+                    if (layout.getParagraphDirection(0) == ResolvedTextDirection.Ltr) {
+                        first.left - roomPx
+                    } else {
+                        first.right + roomPx - iconPx
+                    }
+                val y = (layout.getLineTop(0) + layout.getLineBottom(0) - iconPx) / 2
+                clockAt = IntOffset(x.roundToInt(), y.roundToInt())
+            },
+        )
+        TextIcon(
+            AppIcons.Schedule,
+            contentDescription = null,
+            size = PendingIconSize,
+            modifier = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { clockAt }.testTag(PENDING_CLOCK_TAG),
+        )
+    }
+}
+
+/**
+ * A row's facts and marks: [facts] ("2 places"), the badge of where it is kept when that differs
+ * from the page ([kept] not null), and the clock of what waits to be sent ([pending]), on Bookmarks,
+ * You, Routes and a tag's places.
+ */
+@Composable
+internal fun RowFacts(
+    facts: String?,
+    kept: Kept?,
+    pending: Boolean,
+) {
+    when {
+        kept != null && (facts != null || pending) -> KeptLine(kept) { FactsText(facts, pending) }
+        kept != null -> KeptBadge(kept)
+        else -> FactsText(facts, pending)
+    }
+}
+
+/** A row's facts in words: "2 places", "2 places · not sent yet", "Not sent yet". */
+internal fun rowFactsText(
+    facts: String?,
+    pending: Boolean,
+): String = factsLine(facts?.let(::keepFactSeparators), "not sent yet".takeIf { pending }).replaceFirstChar { it.uppercase() }
+
+/** The test tag of the clock before "Not sent yet" ([FactsText]). */
+const val PENDING_CLOCK_TAG = "pending-clock"
+
+/** The clock before "Not sent yet", in sp so it grows with the text. */
+private val PendingIconSize = 16.sp
+
+/** The room the clock takes before the first word: the clock and a 4 sp gap, which grow with the text. */
+private val PendingClockRoom = 20.sp
 
 /** A small label saying where something is kept, with its icon. Public stands out in the badge's public tone. */
 @Composable

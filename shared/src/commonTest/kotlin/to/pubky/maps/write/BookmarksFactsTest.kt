@@ -15,7 +15,7 @@ class BookmarksFactsTest {
 
     @Test
     fun placesWaitingToBeSentAreCounted() {
-        assertEquals("1 place · 1 not sent yet", bookmarksFacts(listOf(row.copy(pending = true))))
-        assertEquals("3 places · 2 not sent yet", bookmarksFacts(listOf(row, row.copy(pending = true), row.copy(pending = true))))
+        assertEquals("1 place\u00A0· 1 not sent yet", bookmarksFacts(listOf(row.copy(pending = true))))
+        assertEquals("3 places\u00A0· 2 not sent yet", bookmarksFacts(listOf(row, row.copy(pending = true), row.copy(pending = true))))
     }
 }

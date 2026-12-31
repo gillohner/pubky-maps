@@ -279,6 +279,7 @@ class WriteController(
     private var privateRoutesJob: Job? = null
     private var privateRoutesScanGen = 0L
     private var privateRoutesTried = false
+    private var privateRoutesRetryOnOnline = false
     private var privateRoutesLoading = false
 
     /**
@@ -296,6 +297,7 @@ class WriteController(
     private var privateRoutesReconcileJob: Job? = null
     private var privateRoutesReconcileGen = 0L
     private var privateRoutesFlagNeedsReconcile = false
+    private var privateRoutesReconcileTried = false
     private var phoneData = PhoneData()
     private var labels: Map<String, String> = emptyMap()
     private var points: Map<String, GeoPoint> = emptyMap()
@@ -1865,6 +1867,7 @@ class WriteController(
                 return@enqueue
             }
             send()
+            if (privateRoutesEnabled() && privateRoutesRetryOnOnline && canSend()) loadPrivateRoutes()
             if (!privateRoutesEnabled() && privateRoutesFlagNeedsReconcile && canSend()) reconcilePrivateRoutesFlag()
         }
 
@@ -1995,17 +1998,21 @@ class WriteController(
                 accountKnown = state != AccountState.Loading
             }
         }
-        accountLoaded()
+        accountLoaded(cameOnline)
     }
 
     /** Once the account's data is read and it is online: what waits goes out and its data is fetched. */
-    private suspend fun accountLoaded() {
+    private suspend fun accountLoaded(cameOnline: Boolean = false) {
         publish()
         if (canSend()) {
             send()
             if (!listsTried) loadLists()
-            if (privateRoutesEnabled() && !privateRoutesTried) loadPrivateRoutes()
-            if (!privateRoutesEnabled() && privateRoutesFlagNeedsReconcile) reconcilePrivateRoutesFlag()
+            if (privateRoutesEnabled() && (!privateRoutesTried || (cameOnline && privateRoutesRetryOnOnline))) {
+                loadPrivateRoutes()
+            }
+            if (!privateRoutesEnabled() && privateRoutesFlagNeedsReconcile && (!privateRoutesReconcileTried || cameOnline)) {
+                reconcilePrivateRoutesFlag()
+            }
             nameMissing()
             syncAccountCovers(prune = false)
         } else {
@@ -2131,6 +2138,7 @@ class WriteController(
             // A check a delete left due before the app stopped still runs (accountLoaded), so its note can go.
             val checkDue = ioOrNull { store.privateRoutesCheckDue() } == true
             privateRoutesFlagNeedsReconcile = hasStoredPrivateRoutes && checkDue
+            privateRoutesReconcileTried = false
             // Due with no routes stored (a write between the two flags failed): nothing to check, and a
             // route saved later must not find it still due.
             if (checkDue && !hasStoredPrivateRoutes) ioOrNull { store.setPrivateRoutesCheckDue(false) }
@@ -2884,6 +2892,7 @@ class WriteController(
         val scanGen = privateRoutesScanGen
         val knownEditIds = if (useKnownEditIds) cachedPrivateRoutes.associate { it.id to it.editId } else emptyMap()
         privateRoutesTried = true
+        privateRoutesRetryOnOnline = false
         privateRoutesLoading = true
         privateRoutesScanWhole = false
         privateRoutesSinceScan = emptyMap()
@@ -2913,7 +2922,7 @@ class WriteController(
                 if (usedKnownEditIds && canSend()) {
                     loadPrivateRoutes(useKnownEditIds = false)
                 } else {
-                    privateRoutesTried = false
+                    privateRoutesRetryOnOnline = usedKnownEditIds
                     publish()
                 }
                 return
@@ -2955,7 +2964,7 @@ class WriteController(
             cachedPrivateRoutes = merged
             publish()
         } else if (scan == null && privateRoutesEnabled()) {
-            privateRoutesTried = false
+            privateRoutesRetryOnOnline = scanned.exceptionOrNull() is CoreFailure.Network
         }
     }
 
@@ -2970,14 +2979,21 @@ class WriteController(
         if (queue.any { it.op is WriteOp.SavePrivateRoute || it.op is WriteOp.DeletePrivateRoute }) return
         val made = generation
         val reconcileGen = ++privateRoutesReconcileGen
+        privateRoutesReconcileTried = true
         privateRoutesReconcileJob =
             scope.launch {
                 val scanned = attempt { coreWrites().privateRoutes(1, emptyMap()) }
                 enqueue {
                     if (made != generation || reconcileGen != privateRoutesReconcileGen) return@enqueue
                     privateRoutesReconcileJob = null
-                    val scan = scanned.getOrNull() ?: return@enqueue
                     if (privateRoutesEnabled()) return@enqueue
+                    val scan = scanned.getOrNull()
+                    if (scan == null) {
+                        if (scanned.exceptionOrNull() !is CoreFailure.Network) {
+                            setPrivateRoutesCheckDue(false)
+                        }
+                        return@enqueue
+                    }
                     setPrivateRoutesCheckDue(false)
                     if (
                         hasStoredPrivateRoutes &&
@@ -3325,6 +3341,7 @@ class WriteController(
         privateRoutesJob = null
         privateRoutesLoading = false
         privateRoutesTried = false
+        privateRoutesRetryOnOnline = false
         privateRoutesScanWhole = false
         privateRoutesSinceScan = emptyMap()
         privateRouteDeletesSinceScan = emptySet()
@@ -3337,6 +3354,7 @@ class WriteController(
      * [hasStoredPrivateRoutes], so a restart with Experimental off still runs it and its note can go.
      */
     private suspend fun setPrivateRoutesCheckDue(due: Boolean) {
+        if (due) privateRoutesReconcileTried = false
         if (privateRoutesFlagNeedsReconcile == due) return
         privateRoutesFlagNeedsReconcile = due
         ioOrNull { store.setPrivateRoutesCheckDue(due) }
@@ -3346,6 +3364,7 @@ class WriteController(
         privateRoutesReconcileGen++
         privateRoutesReconcileJob?.cancel()
         privateRoutesReconcileJob = null
+        privateRoutesReconcileTried = false
         if (clearPending) setPrivateRoutesCheckDue(false)
     }
 
