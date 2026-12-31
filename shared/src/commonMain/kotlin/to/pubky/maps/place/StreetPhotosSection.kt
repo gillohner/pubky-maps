@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import to.pubky.maps.ui.LinkLabelText
 import to.pubky.maps.ui.Space
 
 /**
@@ -80,7 +81,8 @@ internal fun LicenceLine(
             .then(link?.let { Modifier.clickable(onClickLabel = "Open the licence") { onOpenLink(it) } } ?: Modifier),
         contentAlignment = Alignment.CenterStart,
     ) {
-        SmallText(text)
+        // A timetable's credit may be a host name ("opentransportdata.swiss"): it breaks after its dot.
+        LinkLabelText(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

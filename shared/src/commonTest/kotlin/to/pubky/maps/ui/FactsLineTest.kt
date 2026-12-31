@@ -23,4 +23,17 @@ class FactsLineTest {
         assertEquals("Café\u00A0· Zürich", keepFactSeparators("Café\u00A0· Zürich"))
         assertEquals("Napfgasse 4", keepFactSeparators("Napfgasse 4"))
     }
+
+    @Test
+    fun aHostNameMayBreakOnlyAfterItsDot() {
+        assertEquals("Occupancy: opentransportdata.\u200Bswiss", breakableAfterDots("Occupancy: opentransportdata.swiss"))
+        assertEquals("api.\u200Btransitous.\u200Borg", breakableAfterDots("api.transitous.org"))
+    }
+
+    @Test
+    fun numbersAndSentenceEndsKeepTheirDots() {
+        assertEquals("Photos: Panoramax, CC BY-SA 4.0", breakableAfterDots("Photos: Panoramax, CC BY-SA 4.0"))
+        assertEquals("Timetable: Transitous sources", breakableAfterDots("Timetable: Transitous sources"))
+        assertEquals("Open. Closes 18:00.", breakableAfterDots("Open. Closes 18:00."))
+    }
 }

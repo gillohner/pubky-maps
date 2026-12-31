@@ -100,6 +100,7 @@ import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.LinkLabelText
 import to.pubky.maps.ui.SkeletonBar
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
@@ -541,7 +542,7 @@ internal fun TransitTripList(
 private fun TransitAttributionFooter(enrichedBySwiss: Boolean) {
     val openLink = rememberSafeLinkOpener()
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-        Text(
+        LinkLabelText(
             ServerDefaults.transitous.label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
@@ -552,7 +553,7 @@ private fun TransitAttributionFooter(enrichedBySwiss: Boolean) {
                     .padding(vertical = Space.xs),
         )
         if (enrichedBySwiss) {
-            Text(
+            LinkLabelText(
                 "Occupancy: opentransportdata.swiss",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,

@@ -287,11 +287,14 @@ class FactsWrapLargeFontTest {
 
     /**
      * Luzern to Zürich HB with a missed connection and a walk in Zug, its trip page open; with
-     * [stopWithoutATime], the S5 also calls at Kilchberg, for which the timetable gives no time.
+     * [stopWithoutATime], the S5 also calls at Kilchberg, for which the timetable gives no time; with
+     * [swissOccupancy], the occupancy came from opentransportdata.swiss, which the list then credits.
      */
     private fun missedConnectionTrip(
         stopWithoutATime: Boolean = false,
         s5RunOpen: Boolean = false,
+        tripPageOpen: Boolean = true,
+        swissOccupancy: Boolean = false,
     ): DirectionsUi {
         val luzern = GeoPoint(47.0502, 8.3093)
         val zug = GeoPoint(47.1744, 8.5155)
@@ -384,7 +387,7 @@ class FactsWrapLargeFontTest {
                 legs = listOf(ir70, walk, s5),
             )
         val later = trip.copy(id = "later", startTime = Instant.parse("2026-12-25T20:35:00Z"))
-        val plan = TransitPlan(listOf(trip, later), server = "https://api.transitous.org")
+        val plan = TransitPlan(listOf(trip, later), server = "https://api.transitous.org", enrichedBySwiss = swissOccupancy)
         return DirectionsUi(
             directions =
                 Directions(
@@ -395,7 +398,7 @@ class FactsWrapLargeFontTest {
                     RouteStatus.TransitFound(
                         plan,
                         selectedIndex = 0,
-                        tripPageOpen = true,
+                        tripPageOpen = tripPageOpen,
                         // The S5's whole run, from Zug Bahnhofplatz on, as its line page shows it.
                         tripRun =
                             if (s5RunOpen) {
@@ -576,6 +579,47 @@ class FactsWrapLargeFontTest {
                     },
             ).assertHasClickAction()
         assertEquals("at 280 dp the line", trackLeft("transit-run-track-0"), trackLeft("transit-run-track-1"), 0.5f)
+    }
+
+    @Test
+    fun theTripListsCreditsBreakOnlyBetweenWordsAndAfterADot() {
+        show { RouteScreen(missedConnectionTrip(tripPageOpen = false, swissOccupancy = true), stop = SheetStop.Full) }
+        val credits = listOf("Timetable: Transitous sources", "Occupancy: opentransportdata.swiss")
+        for (w in 238..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            for (credit in credits) {
+                // "opentransportdata.s" / "wiss" at 280 dp before: a host name breaks only after its dot,
+                // unless a piece (up to a space or the break after a dot) is wider than a whole line, as
+                // "opentransportdata." is below about 270 dp.
+                val layout = layoutOf(credit)
+                val shown = layout.layoutInput.text.text
+                for (line in 0 until layout.lineCount - 1) {
+                    val end = layout.getLineEnd(line)
+                    val pieceStart =
+                        (end - 1 downTo 0).firstOrNull { shown[it] == ' ' || shown[it] == '\u200B' || shown[it] == '.' }?.plus(1) ?: 0
+                    if (pieceStart == layout.getLineStart(line)) continue
+                    assertTrue(
+                        "at $w dp '$credit' breaks inside a word: '${shown.substring(layout.getLineStart(line), end)}' / " +
+                            "'${shown.substring(end, layout.getLineEnd(line + 1))}'",
+                        shown.getOrNull(end - 1)?.isLetterOrDigit() != true || shown.getOrNull(end)?.isLetterOrDigit() != true,
+                    )
+                }
+            }
+        }
+        // TalkBack reads the credit as written, and it still opens its page.
+        for (credit in credits) compose.onNodeWithText(credit).assertHasClickAction()
+    }
+
+    private fun layoutOf(text: String): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        compose
+            .onNodeWithText(text, useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(results)
+        return results.single()
     }
 
     private fun assertWhole(
