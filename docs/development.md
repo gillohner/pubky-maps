@@ -422,6 +422,12 @@ Runs in the `region-pack` job after the region pack, on the same emulator:
    word's places are all read, because no box around the map holds any. Its time goes into
    `timings.txt` and is held to nothing.
 
+The test counts the app's lines in logcat (each start's "Fully drawn", each search of the regions),
+so every clear of the log before a start or a round of searches is checked: `clear_logcat` in
+`scripts/ci/emulator-lib.sh` clears up to 3 times, 1 s apart, until none of those lines is left, and
+the test fails otherwise, instead of taking an earlier start's or round's lines as the next one's
+(checked by `scripts/ci/emulator-lib-check.py`).
+
 The search files are those of the pipeline's test build `2026-12-15-europe-test`; when the search
 file's format changes, build them again there and pin the new files in `regions_fixture.py`.
 

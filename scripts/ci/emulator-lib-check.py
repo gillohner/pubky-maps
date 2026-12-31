@@ -72,7 +72,9 @@ WAIT_CENTRE = "540 1359"
 # A fake adb: "shell uiautomator dump" moves to the next screen (screens/1, 2, ...; the last one
 # stays), "exec-out cat" prints it ("" stands for a failed dump: cat's error, which exec-out passes on
 # as output), "shell input tap" is logged, "logcat -d" and its system buffer print the run's log
-# (ActivityManager's lines are there), everything else does nothing; every call is logged. A fake sleep logs its seconds.
+# (ActivityManager's lines are there), as does "logcat -d -s" (unfiltered), "logcat -c" empties the log
+# unless state/clears_ignored still counts down, everything else does nothing; every call is logged.
+# A fake sleep logs its seconds.
 FAKE_ADB = r"""#!/usr/bin/env bash
 state="$FAKE_ADB_STATE"
 echo "$*" >> "$state/calls"
@@ -84,7 +86,10 @@ if [ -e "$state/no_device" ]; then
     exit 0
 fi
 case "$*" in
-    "logcat -d" | "logcat -d -b system") cat "$state/logcat" ;;
+    "logcat -d" | "logcat -d -b system" | "logcat -d -s "*) cat "$state/logcat" ;;
+    "logcat -c")
+        ignored=$(cat "$state/clears_ignored")
+        if [ "$ignored" -gt 0 ]; then echo $((ignored - 1)) > "$state/clears_ignored"; else : > "$state/logcat"; fi ;;
     "shell uiautomator dump"*)
         n=$(( $(cat "$state/at") + 1 ))
         [ -e "$state/screens/$n" ] && echo "$n" > "$state/at"
@@ -102,9 +107,9 @@ FAKE_SLEEP = '#!/usr/bin/env bash\necho "$1" >> "$FAKE_ADB_STATE/sleeps"\n'
 calls = []  # the adb calls of the last run
 
 
-def run(screens, script, logcat="", no_device=False):
+def run(screens, script, logcat="", no_device=False, clears_ignored=0):
     """Runs bash script (with emulator-lib.sh sourced) against adb serving screens in turn and logcat
-    as its log; returns (exit status, stdout, stderr, the number of dumps taken, the taps, the sleeps)."""
+    as its log, the first clears_ignored `logcat -c` leaving it as it was; returns (exit status, stdout, stderr, the number of dumps taken, the taps, the sleeps)."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "bin").mkdir()
@@ -119,6 +124,7 @@ def run(screens, script, logcat="", no_device=False):
             (state / "screens" / str(i)).write_text(screen)
         (state / "at").write_text("0")
         (state / "logcat").write_text(logcat)
+        (state / "clears_ignored").write_text(str(clears_ignored))
         if no_device:
             (state / "no_device").write_text("1")
         (tmp / "out").mkdir()
@@ -709,6 +715,29 @@ status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], 'check_strict_mode
 expect(status == 1 and "::error::could not read logcat (end)" in stdout and "went on" not in stdout
        and "get-state" in calls and not any(c.startswith("logcat -d") for c in calls),
        f"check_strict_mode without device: exit {status}, out={stdout!r}, calls={calls}")
+
+# clear_logcat: a clear that left the earlier lines is tried again, 1 s apart, 3 times; then it fails,
+# so a count of log lines never takes an earlier step's lines as the next one's.
+SEARCHED = "12-31 01:00:00.000  4242  4300 D PubkyMapsRegionSearch: searched the regions in 7 ms: 12 places\n"
+CLEAR = 'clear_logcat "searched the regions in" -s PubkyMapsRegionSearch:D && echo cleared'
+for ignored, want_status, want_clears, want_sleeps in ((0, 0, 1, []), (1, 0, 2, ["1"]), (2, 0, 3, ["1", "1"]), (3, 1, 3, ["1", "1"])):
+    status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], CLEAR, logcat=SEARCHED * 2, clears_ignored=ignored)
+    clears = calls.count("logcat -c")
+    expect((status, stdout == "cleared", clears, sleeps) == (want_status, want_status == 0, want_clears, want_sleeps),
+           f"clear_logcat with {ignored} clears ignored: exit {status}, out {stdout!r}, {clears} clears, sleeps {sleeps}, "
+           f"not exit {want_status} after {want_clears} clears and sleeps {want_sleeps}; {stderr}")
+    expect(any(c == "logcat -d -s PubkyMapsRegionSearch:D" for c in calls), f"clear_logcat did not read the filtered log: {calls}")
+expect("logcat still holds 2 earlier lines with 'searched the regions in' after clearing it (try 3 of 3)" in stderr,
+       f"clear_logcat that stays full: not said on stderr: {stderr!r}")
+# Other lines left after a clear do not count: the phone logs all the time.
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], CLEAR, logcat=ANR_LINE + "\n", clears_ignored=3)
+expect((status, stdout, calls.count("logcat -c")) == (0, "cleared", 1), f"clear_logcat with only other lines left: exit {status}, out {stdout!r}, calls {calls}")
+status, stdout, stderr, dumps, taps, sleeps = run([SETTINGS], CLEAR, no_device=True)
+expect(status != 0 and stdout == "", f"clear_logcat without device: exit {status}, out {stdout!r}, not a failure")
+# The regions test counts searches and start times from the log: every clear there is checked.
+regions = LIB.with_name("emulator-regions.sh").read_text()
+expect("adb logcat -c" not in regions, "emulator-regions.sh clears logcat without clear_logcat: an earlier step's lines could count as the next one's")
+expect(regions.count("clear_logcat ") == 2, "emulator-regions.sh: open_map and run_zurich_searches each clear with clear_logcat")
 
 
 ADB_LOGCAT_D = re.compile(r"\badb\b(?:\s+-[A-Za-z]\s+\S+|\s+-\S+)*\s+logcat\b[^\n;|&]*\s-d(?:\s|$)")
