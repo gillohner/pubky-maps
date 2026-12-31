@@ -109,6 +109,7 @@ import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
+import to.pubky.maps.ui.unbrokenFact
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -750,7 +751,7 @@ private fun TransitTripCardContent(
                     val walkLabel =
                         walk.distanceMeters
                             ?.takeIf { it >= 10.0 }
-                            ?.let { "Walk ${durationText(walk.durationSeconds.toDouble())} (${formatDistance(it, unit)})" }
+                            ?.let { "Walk ${durationText(walk.durationSeconds.toDouble())} (${unbrokenFact(formatDistance(it, unit))})" }
                             ?: "Walk ${durationText(walk.durationSeconds.toDouble())}"
                     Text(
                         walkLabel,
@@ -1369,7 +1370,7 @@ private fun tightChangeText(
         transfer.walkLeg
             ?.distanceMeters
             ?.takeIf { it >= 10.0 }
-            ?.let { formatDistance(it, unit) }
+            ?.let { unbrokenFact(formatDistance(it, unit)) }
     return when {
         mins != null && dist != null -> "Tight: $mins min for $dist"
         mins != null -> "Tight: $mins min to change"
@@ -1753,7 +1754,7 @@ private fun TransitTimelineTransferRow(
                 val dist =
                     walk.distanceMeters
                         ?.takeIf { it >= 10.0 }
-                        ?.let { " (${formatDistance(it, unit)})" }
+                        ?.let { " (${unbrokenFact(formatDistance(it, unit))})" }
                         .orEmpty()
                 val walkMins = transfer.walkMinutes ?: (walk.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
                 factsLine("${mins.coerceAtLeast(0)} min change", "$walkMins min walk$dist")
@@ -2177,6 +2178,9 @@ private fun TransitTimelineStopRow(
     // Above the name when the times leave their column: its own row, the line passing beside it, and
     // the button that shows the stop on the map (the dot is that button only without a time).
     val timeRowAbove = timesInline && (dwellText.isNotEmpty() || delay != null)
+    // Without a time column or a time row, the dot alone would be a 20 dp button: it takes the gap
+    // after it and as much more as a finger needs, so this one name starts a little further in.
+    val dotIsTheButton = timesInline && !timeRowAbove && hasPoint
     Column(Modifier.fillMaxWidth().background(rowBg)) {
         if (timeRowAbove) {
             Row(
@@ -2207,6 +2211,7 @@ private fun TransitTimelineStopRow(
             Row(
                 Modifier
                     .fillMaxHeight()
+                    .then(if (dotIsTheButton) Modifier.width(TouchTarget) else Modifier)
                     .then(if (timeRowAbove) Modifier else focusStop),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -2225,7 +2230,7 @@ private fun TransitTimelineStopRow(
                     modifier = if (trackTag != null) Modifier.testTag(trackTag) else Modifier,
                 )
             }
-            Spacer(Modifier.width(Space.sm))
+            if (!dotIsTheButton) Spacer(Modifier.width(Space.sm))
             Column(
                 Modifier
                     .weight(1f)
@@ -2622,7 +2627,7 @@ private fun walkText(
     val dist =
         leg.distanceMeters
             ?.takeIf { it >= 10.0 }
-            ?.let { " (${formatDistance(it, unit)})" }
+            ?.let { " (${unbrokenFact(formatDistance(it, unit))})" }
             .orEmpty()
     return "$dur$dist"
 }

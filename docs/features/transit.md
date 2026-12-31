@@ -81,8 +81,13 @@ a chosen start to any place.
   255 dp at 130 %, as a split screen), the trip page's times go on their own line above each stop
   and walk instead of in a column beside the line, so the stops, rides and changes use that width
   and keep their words whole ("Missed connection", "23 min · Non-stop"); an intermediate stop's
-  times read `21:12–21:14`, and tapping a time still focuses its stop on the map. A phone 360 dp
-  or wider keeps the time column at every font size.
+  times read `21:12–21:14`, and tapping a time still focuses its stop on the map. A stop the
+  timetable gives no time for has no time line: its dot is then the map button, a full finger
+  wide, and its name starts a little further in. A phone 360 dp or wider keeps the time column at
+  every font size.
+- A walk's distance never splits from its unit when its line wraps: "3 min walk (190 m)" moves
+  "(190 m)" to the next line whole, never "(190" over "m)"; the same holds for "Walk 3 min (180 m)"
+  and "Tight: 4 min for 330 m".
 
 ## Following a trip
 

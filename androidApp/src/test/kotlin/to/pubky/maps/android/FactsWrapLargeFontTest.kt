@@ -18,6 +18,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
@@ -28,6 +29,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -144,34 +146,40 @@ class FactsWrapLargeFontTest {
         return wrapped
     }
 
-    /** At every width, no line of the text starting with [startingWith] ends with [number] alone. */
+    /**
+     * At every width, no line of the texts starting with [startingWith] (else of every text holding
+     * [number]) ends with [number] alone, as "(180" over "m)" would.
+     */
     private fun assertTheNumberStaysWithItsUnit(
-        startingWith: String,
         number: String,
+        startingWith: String? = null,
     ) {
         for (w in 200..412 step 2) {
             compose.runOnUiThread { width = w }
             compose.waitForIdle()
-            val results = mutableListOf<TextLayoutResult>()
-            compose
-                .onAllNodes(
-                    SemanticsMatcher("the text starting with $startingWith") { node ->
-                        node.config
-                            .getOrNull(SemanticsProperties.Text)
-                            .orEmpty()
-                            .any { it.text.startsWith(startingWith) }
-                    },
-                    useUnmergedTree = true,
-                ).fetchSemanticsNodes()
-                .single()
-                .config[SemanticsActions.GetTextLayoutResult]
-                .action
-                ?.invoke(results)
-            val layout = results.single()
-            val text = layout.layoutInput.text.text
-            for (line in 0 until layout.lineCount) {
-                val shown = text.substring(layout.getLineStart(line), layout.getLineEnd(line)).trimEnd()
-                assertTrue("at $w dp a line of '$text' ends with the number alone: '$shown'", !shown.endsWith(number))
+            val nodes =
+                compose
+                    .onAllNodes(
+                        SemanticsMatcher("the text with $number") { node ->
+                            node.config
+                                .getOrNull(SemanticsProperties.Text)
+                                .orEmpty()
+                                .any { if (startingWith != null) it.text.startsWith(startingWith) else number in it.text }
+                        },
+                        useUnmergedTree = true,
+                    ).fetchSemanticsNodes()
+            assertTrue("at $w dp a text with $number is shown", nodes.isNotEmpty())
+            for (node in nodes) {
+                val results = mutableListOf<TextLayoutResult>()
+                node.config[SemanticsActions.GetTextLayoutResult]
+                    .action
+                    ?.invoke(results)
+                val layout = results.single()
+                val text = layout.layoutInput.text.text
+                for (line in 0 until layout.lineCount) {
+                    val shown = text.substring(layout.getLineStart(line), layout.getLineEnd(line)).trimEnd()
+                    assertTrue("at $w dp a line of '$text' ends with the number alone: '$shown'", !shown.endsWith(number))
+                }
             }
         }
     }
@@ -272,11 +280,14 @@ class FactsWrapLargeFontTest {
         val wrapped = assertNoLineStartsWithTheDotAtAnyWidth()
         assertTrue("the header line and the address line wrap at 200 % ($wrapped wrapped)", wrapped >= 100)
         // The distance's number stays with its unit, now that "km ·" is held together as one word.
-        assertTheNumberStaysWithItsUnit(startingWith = "Museum", number = "1.2")
+        assertTheNumberStaysWithItsUnit("1.2", startingWith = "Museum")
     }
 
-    /** Luzern to Zürich HB with a missed connection and a walk in Zug, its trip page open. */
-    private fun missedConnectionTrip(): DirectionsUi {
+    /**
+     * Luzern to Zürich HB with a missed connection and a walk in Zug, its trip page open; with
+     * [stopWithoutATime], the S5 also calls at Kilchberg, for which the timetable gives no time.
+     */
+    private fun missedConnectionTrip(stopWithoutATime: Boolean = false): DirectionsUi {
         val luzern = GeoPoint(47.0502, 8.3093)
         val zug = GeoPoint(47.1744, 8.5155)
         val zurich = GeoPoint(47.3769, 8.5417)
@@ -352,7 +363,11 @@ class FactsWrapLargeFontTest {
                             arrivalTime = Instant.parse("2026-12-25T20:45:00Z"),
                             scheduledArrivalTime = Instant.parse("2026-12-25T20:45:00Z"),
                         ),
-                    ),
+                    ) +
+                        listOfNotNull(
+                            TransitStopPoint("Kilchberg", GeoPoint(47.3236, 8.5466), timeZoneId = "Europe/Zurich")
+                                .takeIf { stopWithoutATime },
+                        ),
             )
         val trip =
             TransitItinerary(
@@ -399,7 +414,7 @@ class FactsWrapLargeFontTest {
         val wrapped = assertNoLineStartsWithTheDotAtAnyWidth()
         assertTrue("the missed connection and the camera warning wrap at 200 % ($wrapped wrapped)", wrapped >= 100)
         // Once "camera ·" holds together, the distance after it keeps its unit: never "· 350" over "m".
-        assertTheNumberStaysWithItsUnit(startingWith = "Speed and red light camera", number = "350")
+        assertTheNumberStaysWithItsUnit("350", startingWith = "Speed and red light camera")
     }
 
     /**
@@ -470,6 +485,53 @@ class FactsWrapLargeFontTest {
                     },
             ).assertHasClickAction()
     }
+
+    @Test
+    fun aNarrowTripPagesStopWithoutATimeKeepsAFullSizeMapButton() {
+        show { RouteScreen(missedConnectionTrip(stopWithoutATime = true), stop = SheetStop.Full) }
+        compose.onNodeWithText("2 stops", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        val showKilchberg =
+            SemanticsMatcher("shows Kilchberg on the map") {
+                it.config.getOrNull(SemanticsActions.OnClick)?.label == "Show Kilchberg on map"
+            }
+        for (w in listOf(238, 280, 412)) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            // Without a time above it, the line's dot is the button: never narrower than a finger.
+            val button = compose.onNode(showKilchberg).fetchSemanticsNode().boundsInRoot
+            val dp = compose.density.density
+            assertTrue("at $w dp the map button of Kilchberg is ${button.width / dp} dp wide", button.width / dp >= 47.5f)
+            assertTrue("at $w dp it is ${button.height / dp} dp high", button.height / dp >= 47.5f)
+            // It shows the stop on the map; its name still opens the stop.
+            compose.onNode(showKilchberg).assertHasClickAction()
+            compose
+                .onNode(
+                    SemanticsMatcher("opens Kilchberg") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open Kilchberg" },
+                ).assertHasClickAction()
+            // The line passes Kilchberg where it passes Thalwil: only the name moves in.
+            assertEquals(
+                "at $w dp the line at Kilchberg",
+                trackLeft("transit-track-2-mid-0"),
+                trackLeft("transit-track-2-mid-1"),
+                0.5f,
+            )
+        }
+    }
+
+    @Test
+    fun aTripsWalkKeepsItsDistanceWhole() {
+        show { RouteScreen(missedConnectionTrip(), stop = SheetStop.Full) }
+        compose.onNodeWithText("next leaves 21:30", substring = true).assertExists()
+        // The missed connection's "Walk 3 min (180 m)": never "(180" over "m)".
+        assertTheNumberStaysWithItsUnit("180")
+    }
+
+    private fun trackLeft(tag: String) =
+        compose
+            .onNodeWithTag(tag, useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot.left
 
     private fun top(text: String) = bounds(text).top
 
