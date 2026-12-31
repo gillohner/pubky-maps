@@ -22,6 +22,8 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.MapControlsUi
+import to.pubky.maps.map.MapRegionsUi
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.map.StartSearch
@@ -29,6 +31,7 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.regions.AndroidSqliteReader
 import to.pubky.maps.offline.regions.Lock
 import to.pubky.maps.offline.regions.PackFile
+import to.pubky.maps.offline.regions.RegionNotice
 import to.pubky.maps.offline.regions.RegionPack
 import to.pubky.maps.offline.regions.RegionSearch
 import to.pubky.maps.offline.regions.RegionsState
@@ -72,6 +75,8 @@ class SearchScreenshotTest {
         val heightDp: Int,
     ) {
         Phone(412, 915),
+        SmallPhone(320, 640),
+        SplitPhone(280, 640),
         Tablet(1280, 800),
     }
 
@@ -219,15 +224,20 @@ class SearchScreenshotTest {
         now: PlaceClock? = null,
         userLocation: GeoPoint = here,
         start: SearchState? = null,
+        startHint: String = "Choose start",
         placePage: PlacePageSlot? = null,
+        controls: MapControlsUi = MapControlsUi(),
+        regions: MapRegionsUi? = null,
     ) {
         PlaceholderMap(
             placePage = placePage,
+            controls = controls,
+            regions = regions,
             startSearch =
                 start?.let {
                     StartSearch(
                         MapSearch(it, recents, userLocation = userLocation, actions = SearchActions(), credits = credits),
-                        hint = "Choose start",
+                        hint = startHint,
                     )
                 },
             search =
@@ -296,6 +306,26 @@ class SearchScreenshotTest {
 
     @Test
     fun startRecentTabletDark() = capture("search-start", Device.Tablet, dark = true) { Map(SearchState(), start = emptyBar) }
+
+    @Test
+    fun startDestinationLargeFontSplitPhoneLight() =
+        capture("search-start-destination", Device.SplitPhone, dark = false, largeFont = true) {
+            Map(SearchState(), start = emptyBar, startHint = "Choose destination")
+        }
+
+    @Test
+    fun offlineSearchBarLargeFontSmallPhoneLight() =
+        capture("search-offline-bar", Device.SmallPhone, dark = false, largeFont = true) {
+            Map(
+                SearchState(),
+                controls = MapControlsUi(connected = false),
+                regions =
+                    MapRegionsUi(
+                        offlineMode = true,
+                        notice = RegionNotice.Download("zurich", "Zürich", 180_000_000),
+                    ),
+            )
+        }
 
     @Test
     fun startTypingPhoneLight() = capture("search-start-typing", Device.Phone, dark = false) { Map(SearchState(), start = typing) }

@@ -48,6 +48,9 @@ With an empty field the page shows, in this order:
   has the same page without the grid, **Events** and **Bookmarks**: an end is a place, not a kind of place or an event.
 - Under the page nothing of the map is in reach, for a finger or for TalkBack. The page's field has
   the focus, so the keyboard stays up while the bar grows into the page.
+- An empty search bar's hint ("Search", "Search offline", "Choose start", "Choose destination",
+  "Add stop", "Choose stop") wraps up to three lines at large font sizes or narrow widths instead
+  of clipping, and notices, the wide side panel, and full result sheets sit below the grown bar.
 
 ## How a search runs
 
