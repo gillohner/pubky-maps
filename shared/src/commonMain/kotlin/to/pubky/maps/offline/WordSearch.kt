@@ -123,12 +123,25 @@ internal class WordSearch(
         val labels = nearCentre.filter { it.key == "place" && Localities.names(it.value) }.distinct()
         val wholeCandidates = labels.map { it to Town.byName(it, words) }
         val whole = wholeCandidates.mapNotNull { it.second }.minByOrNull { distanceMeters(it.label.point, centre) }
-        // Skip other whole-name matches once a city or town matched in full so identical town names do not run twice.
+        // Once a city or town matched in full, identical town names do not run twice, and a city or
+        // town beside it named only by words of the one typed in full counts only by a whole part
+        // of its name or a word of its other names: "coop bern" does not look around Muri bei Bern
+        // too, while "coop bern muri" does, Biel/Bienne still counts beside a city named Biel, and
+        // Landsberg am Lech when the Landsberg typed in full lies far away ([NEIGHBOUR_METERS]).
+        val wholeTown = whole?.takeIf { it.label.value in TOWNS }
         val byPart =
             wholeCandidates
-                .filter { (label, asWhole) -> label != whole?.label && (whole?.label?.value !in TOWNS || asWhole == null) }
-                .mapNotNull { (label, _) -> Town.byPart(label, words) }
-                .minWithOrNull(compareByDescending<Town> { it.typed.size }.thenBy { distanceMeters(it.label.point, centre) })
+                .filter { (label, asWhole) -> label != whole?.label && (wholeTown == null || asWhole == null) }
+                .mapNotNull { (label, _) ->
+                    // Kind and words first: the distance only for a town the typed one could hide.
+                    val town = Town.byPart(label, words, wholeNamesOnly = false)
+                    val hidden =
+                        town != null &&
+                            wholeTown != null &&
+                            wholeTown.typed.containsAll(town.typed) &&
+                            distanceMeters(label.point, wholeTown.label.point) <= NEIGHBOUR_METERS
+                    if (hidden) Town.byPart(label, words, wholeNamesOnly = true) else town
+                }.minWithOrNull(compareByDescending<Town> { it.typed.size }.thenBy { distanceMeters(it.label.point, centre) })
         val aroundTown = words.filter { it in asked || it.length >= MIN_COMMON_LETTERS }
         val nearTown =
             listOfNotNull(whole, byPart).flatMap { town ->
@@ -259,17 +272,32 @@ internal class WordSearch(
              * [label] as the city or town [words] name by a whole word of its name ("biel" for
              * Biel/Bienne, "yverdon" for Yverdon-les-Bains) or of its other names ("genf" for Genève),
              * of [MIN_TOWN_LETTERS] letters or more; null for other labels and when every typed word
-             * is such a word.
+             * is such a word. With [wholeNamesOnly], a word of its name counts only as all of one of
+             * its names: "biel" of Biel/Bienne, not "bern" of Muri bei Bern.
              */
             fun byPart(
                 label: OfflinePlace,
                 words: List<String>,
+                wholeNamesOnly: Boolean,
             ): Town? {
                 if (label.value !in TOWNS) return null
-                val known = nameWordsOf(label) + label.otherWords.orEmpty().split(' ')
+                val names = if (wholeNamesOnly) namesTypedWhole(label, words) else nameWordsOf(label)
+                val known = names + label.otherWords.orEmpty().split(' ')
                 val typed = words.filter { it.length >= MIN_TOWN_LETTERS && it in known }.toSet()
                 return if (typed.isEmpty() || typed.size == words.size) null else Town(label, typed)
             }
+
+            /** The words of those of [label]'s names (Biel/Bienne has two) all of whose words are among [words]. */
+            private fun namesTypedWhole(
+                label: OfflinePlace,
+                words: List<String>,
+            ): Set<String> =
+                label.name
+                    .split('/')
+                    .map { name -> normalizeForMatch(name).split(' ').filter { it.isNotEmpty() } }
+                    .filter { words.containsAll(it) }
+                    .flatten()
+                    .toSet()
         }
     }
 
@@ -370,6 +398,14 @@ internal class WordSearch(
 
         /** A common word shorter than this is not looked up around a town either. */
         const val MIN_COMMON_LETTERS = 3
+
+        /**
+         * How far from a city or town named in full another one lies beside it: a town that close
+         * and named after it (Muri bei Bern, 3 km from Bern) is not the place meant unless another
+         * word of its name is typed ("coop bern muri"), so it is not looked around too; one farther
+         * away (Landsberg am Lech, 400 km from Landsberg) still is.
+         */
+        const val NEIGHBOUR_METERS = 10_000.0
 
         /** The labels one word of several names ("biel", "genf"), and how long that word is at least. */
         val TOWNS = setOf("city", "town")
