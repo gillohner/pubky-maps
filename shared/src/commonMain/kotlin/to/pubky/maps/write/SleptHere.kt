@@ -3,9 +3,13 @@ package to.pubky.maps.write
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlacePost
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.geoUri
+import kotlin.math.round
 
 private const val SLEPT_HERE_PREFIX = "Slept here · "
 private const val STAR_PREFIX = "★ "
@@ -63,6 +67,41 @@ enum class SleptNightChoice(
     Earlier("Earlier"),
 }
 
+/**
+ * Where a stay on a point of its own (a dropped pin, typed coordinates, a saved point, a GPX
+ * waypoint) is written: the point rounded to three decimals of a degree, at most about 80 m from it,
+ * or the point itself. Rounded comes first, as the default: two people's stays at one lay-by then
+ * mostly share one link, and the stay does not tell to the metre where someone sleeps.
+ */
+enum class SleptSpot(
+    val label: String,
+) {
+    Rounded("Within about 100 m"),
+    Exact("Exact point"),
+}
+
+/**
+ * [point] rounded to three decimals of a degree, where a [SleptSpot.Rounded] stay is written. The
+ * antimeridian is one line, so a longitude rounded to 180 is written as -180.
+ */
+fun roundedSpot(point: GeoPoint): GeoPoint {
+    val lon = round(point.lon * 1000) / 1000
+    return GeoPoint(round(point.lat * 1000) / 1000, if (lon == 180.0) -180.0 else lon)
+}
+
+/** The `geo:` link of [roundedSpot]. */
+fun roundedSpotUri(point: GeoPoint): String = geoUri(roundedSpot(point))
+
+/**
+ * True when [text] is a stay written on a point of its own ([place] is a `geo:` link). A photo added
+ * to it while editing never keeps its GPS spot: its link does not tell for sure whether the stay was
+ * rounded to about 100 m ([SleptSpot.Rounded]) or exact.
+ */
+fun isStayOnPoint(
+    place: String,
+    text: String,
+): Boolean = place.startsWith("geo:", ignoreCase = true) && parseSleptHerePost(text) != null
+
 /** Parsed fields of a published or pending `"Slept here"` post. */
 data class SleptHerePost(
     val nightDate: LocalDate,
@@ -75,10 +114,15 @@ data class SleptHerePost(
 )
 
 /**
- * Returns true when [PlacePageState] is a motorhome site, campsite or car park. A stay post alone does
- * not make one: anyone can write "Slept here" on a café, and the row would then show there for all.
+ * Returns true when [PlacePageState] is a motorhome site, campsite or car park, or a point of its own
+ * (a dropped pin, typed coordinates, a saved point, a GPX waypoint): a spot to sleep that no map has, such as a quiet lay-by, is
+ * written as a stay on its `geo:` point. A stay post alone does not make a place one: anyone can
+ * write "Slept here" on a café, and the row would then show there for all.
  */
-fun PlacePageState.isOvernightStayPlace(): Boolean {
+fun PlacePageState.isOvernightStayPlace(): Boolean = place.source == PlaceSource.Coordinates || isOvernightSite()
+
+/** Returns true when [PlacePageState] is a motorhome site, campsite or car park of a map or a card. */
+fun PlacePageState.isOvernightSite(): Boolean {
     val facts = osmFacts
     if (facts != null) {
         val tourism = facts["tourism"]?.trim()?.lowercase()

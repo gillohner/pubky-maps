@@ -18,6 +18,7 @@ import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.droppedPin
 import to.pubky.maps.osm.LocalCreatedOsmPlace
 import to.pubky.maps.osm.LocalOsmEdit
 import to.pubky.maps.osm.OsmEditPatch
@@ -28,6 +29,7 @@ import to.pubky.maps.write.MemoryPhoneStore
 import to.pubky.maps.write.MemoryWriteStore
 import to.pubky.maps.write.NoWebPages
 import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.WriteTarget
@@ -383,6 +385,44 @@ class PlaceWritesTest {
                 listOf("tag($OSM_URI, coffee)", "untag($OSM_URI, coffee)"),
                 pubkyWrites.calls.filter { it.startsWith("tag(") || it.startsWith("untag(") },
             )
+        }
+
+    @Test
+    fun aPinShowsTheUsersStaysOnItsRoundedPointAndNothingElseOfIt() =
+        runTest {
+            val writes = controller()
+            runCurrent()
+            val pin = PlacePageState(place = droppedPin(13.75633, 100.50177), loading = emptySet())
+            val rounded = "geo:13.756,100.502"
+            val stay = OwnPost(rounded, "Slept here · 2026-12-30\nQuiet", 3L, "pubky://$ME/pub/pubky.app/posts/3")
+            val roundedPhotoStay = OwnPost(rounded, "Slept here · 2026-12-29", 2L, null, photoFiles = listOf("/outbox/1.jpg"))
+            val onPin = OwnPost(pin.place.uri, "Shade until noon", 1L, "pubky://$ME/pub/pubky.app/posts/1")
+            val roundedNote = OwnPost(rounded, "Someone else's view", 4L, "pubky://$ME/pub/pubky.app/posts/4")
+            val own = OwnData(viewer = ME, posts = listOf(stay, roundedPhotoStay, onPin, roundedNote))
+
+            val actions = placeWriteActions(page = pin, own = own, writes = writes, onWrite = { _, _ -> }, onOpenSleptHere = {})
+            assertEquals(listOf(stay, onPin), actions.own.posts)
+            assertEquals(listOf(roundedPhotoStay), actions.own.photos)
+            assertNotNull(actions.onSleptHere)
+
+            // A pin already on a rounded point lists each stay once.
+            val roundPin = PlacePageState(place = droppedPin(13.756, 100.502), loading = emptySet())
+            assertEquals(
+                listOf(stay),
+                placeWriteActions(page = roundPin, own = OwnData(viewer = ME, posts = listOf(stay)), writes = writes, onWrite = {
+                    _,
+                    _,
+                    ->
+                }).own.posts,
+            )
+
+            // A place of a map keeps only what is written on its own links.
+            val site =
+                PlacePageState(
+                    place = PlaceRef(OSM_URI, "Site", GeoPoint(13.75633, 100.50177), OsmId(OsmType.Node, 1), PlaceSource.Map),
+                    loading = emptySet(),
+                )
+            assertTrue(placeWriteActions(page = site, own = own, writes = writes, onWrite = { _, _ -> }).own.posts.isEmpty())
         }
 
     @Test

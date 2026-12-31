@@ -11,7 +11,7 @@ on Pubky. It opens from search, from the map, and from links of other apps.
 - Get [directions](directions.md) to it, or start directions from it (**Start here**).
 - Share it or open it in another map app (**Open in**).
 - Signed in: Bookmark it, Tag it, log an overnight stay (**Slept here** on any motorhome site,
-  campsite or car park), write a Post, add a photo, add it to a collection (see
+  campsite or car park, and on a point of its own for a spot no map has), write a Post, add a photo, add it to a collection (see
   [Pubky social](pubky-social.md)).
 - [Correct this place](osm-account.md#correcting-a-place) (for OpenStreetMap places) or
   [Report a map problem](map-notes.md) to OpenStreetMap's mappers (for OpenStreetMap places,
@@ -237,8 +237,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    Stations present only in the live feed open as standalone live-charger pins (`Live charger status:
    NDW Open Data` in Map data) without OpenStreetMap edits, map-problem reports, Pinakes resolve,
    or Nexus lookups.
-9. **Posts**: a single section holding a **Slept here** row on any motorhome site, campsite or car
-   park (when signed in, opening the stay sheet for night date, quietness, levelness, legal signs
+9. **Posts**: a single section holding a **Slept here** row on any motorhome site, campsite, car
+   park or point of its own (see [Dropped pins](#dropped-pins); when signed in, opening the stay sheet for night date, quietness, levelness, legal signs
    seen, half-star rating, photos and optional note), followed by a borderless **Share your
    experience** prompt row at the top (opening the composer bottom sheet when signed in, or sign-in
    when signed out) and the posts about the place from Nexus and your own posts written here, with
@@ -337,6 +337,17 @@ to the account that saw them.
 A long-press anywhere on the map drops a pin there, also on a point of interest. It does nothing
 while an area is picked for download. The pin's page is named by its coordinates and says
 "Dropped pin".
+
+A spot to sleep that no map has, such as a quiet lay-by, is logged from its pin: **Slept here**
+under **Posts** writes a public stay Post on a `geo:` point. Its sheet asks where the stay goes:
+**Within about 100 m** (the default: the point rounded to three decimals of a degree, at most
+about 80 m away, named under the choice as "Posted at …") or **Exact point**. A rounded stay's
+photos go without their GPS spot, even with Photo locations set to Public. A rounded stay shows
+on the pin's page too; the rounded point's other Tags, Posts and Bookmarks do not. Typed
+coordinates, a saved point and a GPX waypoint offer the same. The page of a point of its own asks
+no server, so it shows only your own stays, not other people's; the Post is public for any Pubky
+app to read. Posts on a point of its own show their relative time
+("2 h ago") unless a stay is among them.
 
 ## Overture Maps places
 

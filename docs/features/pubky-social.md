@@ -155,7 +155,9 @@ composer bottom sheet over the place page, so the place stays visible above the 
 motorhome sites, campsites and car parks, **Slept here** opens the same composer sheet in stay
 mode to record the night date (`Last night`, `Tonight` or `Earlier`, by the phone's date), noise (`Quiet`, `Moderate`
 or `Noisy`), ground (`Level` or `Sloped`), legal signs seen (`Overnight allowed`, `No overnight
-signs` or `No signs seen`), half-star rating, photos and optional note as one public stay post;
+signs` or `No signs seen`), half-star rating, photos and optional note as one public stay post. On a
+dropped pin, typed coordinates, saved point or GPX waypoint it also asks the spot: `Within about
+100 m` (default) or `Exact point` (see [Dropped pins](places.md#dropped-pins));
 its stars are in the post's text, so editing or deleting it in **You** changes or removes the whole
 stay. Under the night's date the sheet always says "Public: anyone can see this place and date."
 (TalkBack reads it on the globe beside **Post**, before **Post**); the first-time note about public
@@ -185,7 +187,9 @@ re-attached after an activity restart.
   a camera. At 10 photos, **Add photos** disables with a note; any extra photos a picker returns are
   dropped with a message. Each photo is re-encoded on the phone as JPEG (HEIC too), stripping camera
   and phone details and, unless Photo locations is Public, its GPS spot (when a camera photo keeps
-  its location, the composer says so).
+  its location, the composer says so). A **Slept here** stay **Within about 100 m** on a point of
+  its own sends its photos without their spot whatever Photo locations says, and so does a photo
+  added later to a stay on a `geo:` point while editing it.
 - Each attached photo shows as a thumbnail with an **×** button to remove it and a small **Alt**
   pill (with a check mark when filled, scaling with the font size) that opens an optional
   description field (up to 1000 characters, counter from 800 on) for people who cannot see the

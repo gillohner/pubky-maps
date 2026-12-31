@@ -24,6 +24,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.PlacePageSlot
+import to.pubky.maps.map.droppedPin
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlacePageActions
@@ -48,11 +49,14 @@ import to.pubky.maps.write.SleptLegalSigns
 import to.pubky.maps.write.SleptLevel
 import to.pubky.maps.write.SleptNightChoice
 import to.pubky.maps.write.SleptQuiet
+import to.pubky.maps.write.SleptSpot
 import to.pubky.maps.write.formatSleptHerePost
+import to.pubky.maps.write.roundedSpot
 
 /**
  * Screenshots for `"Slept here"` on a site or car park: the Slept here composer sheet and the
- * car park place page with followed-first stay posts (phone & tablet, light & dark, large font).
+ * car park place page with followed-first stay posts, and a stay on a dropped pin with its spot
+ * rounded to about 100 m (phone & tablet, light & dark, large font).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -265,6 +269,68 @@ class SleptHereScreenshotTest {
             )
         PlaceholderMap(placePage = slot)
     }
+
+    /** A spot no map has, here a dropped pin outside Sydney: the stay sheet offers to round its point. */
+    @Composable
+    private fun PinStayComposerScreen() {
+        val pinPage = PlacePageState(place = droppedPin(-33.71052, 150.31183), viewer = me, loading = emptySet())
+        val draft =
+            PlaceComposerDraft(
+                mode = ComposerMode.SleptHere,
+                nightChoice = SleptNightChoice.Tonight,
+                quiet = SleptQuiet.Quiet,
+                legalSigns = SleptLegalSigns.NoneSeen,
+                spot = SleptSpot.Rounded,
+            )
+        val slot =
+            PlacePageSlot(
+                full = false,
+                sheet = { frame ->
+                    PlaceSheet(pinPage, context, actions, SheetStop.Half, {}, frame)
+                },
+                panel = { modifier ->
+                    PlacePanel(pinPage, context, actions, modifier)
+                },
+                composerOpen = true,
+                composer = { snackbars ->
+                    PlaceComposerSheet(
+                        visible = true,
+                        placeName = pinPage.place.title,
+                        draft = draft,
+                        onTextChange = {},
+                        onRatingChange = {},
+                        onChoosePhotos = {},
+                        onTakePhoto = {},
+                        onRemovePhoto = {},
+                        onAltChange = { _, _ -> },
+                        onPost = {},
+                        onClose = {},
+                        publicExplained = true,
+                        snackbars = snackbars,
+                        today = today,
+                        onSpotChange = {},
+                        roundedPoint = pinPage.place.point?.let(::roundedSpot),
+                    )
+                },
+            )
+        PlaceholderMap(placePage = slot)
+    }
+
+    @Test
+    fun pinStayComposerPhoneLight() = capture("slept-here-pin-composer", Device.Phone, dark = false) { PinStayComposerScreen() }
+
+    @Test
+    fun pinStayComposerPhoneDark() = capture("slept-here-pin-composer", Device.Phone, dark = true) { PinStayComposerScreen() }
+
+    @Test
+    fun pinStayComposerTabletLight() = capture("slept-here-pin-composer", Device.Tablet, dark = false) { PinStayComposerScreen() }
+
+    @Test
+    fun pinStayComposerTabletDark() = capture("slept-here-pin-composer", Device.Tablet, dark = true) { PinStayComposerScreen() }
+
+    @Test
+    fun pinStayComposerLargeFontPhoneLight() =
+        capture("slept-here-pin-composer", Device.Phone, dark = false, largeFont = true) { PinStayComposerScreen() }
 
     @Test
     fun placeSleptHerePhoneLight() = capture("place-slept-here", Device.Phone, dark = false) { CarParkScreen() }

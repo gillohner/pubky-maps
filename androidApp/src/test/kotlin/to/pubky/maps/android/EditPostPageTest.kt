@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.datetime.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -61,6 +62,7 @@ import to.pubky.maps.write.PhotoInput
 import to.pubky.maps.write.PhotoLaunchers
 import to.pubky.maps.write.PhotoResult
 import to.pubky.maps.write.PreparedPhoto
+import to.pubky.maps.write.formatSleptHerePost
 import to.pubky.maps.you.EditPostPage
 import to.pubky.maps.you.EditPostSubmission
 import to.pubky.maps.you.MyPostsScreen
@@ -533,5 +535,72 @@ class EditPostPageTest {
             "expected Alt label ($altLabelTop) below thumbnail ($thumbBottom)",
             altLabelTop >= thumbBottom + Space.xs,
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun aPhotoAddedToAStayOnAPointNeverKeepsItsSpot() {
+        val pin = "geo:13.756,100.502"
+        val stay = formatSleptHerePost(LocalDate(2026, 12, 31), rating = 8)
+        val base = photoItem(caption = stay, attachments = listOf(file1), alts = listOf(null))
+        val stayItem = base.copy(place = pin, rawPost = base.rawPost?.copy(place = pin))
+
+        fun keptWhenAdding(item: YouPostItem): List<Boolean> {
+            val kept = mutableListOf<Boolean>()
+            val photoInput =
+                PhotoInput(
+                    rememberLaunchers = { _ ->
+                        PhotoLaunchers(choose = { keep, _ -> kept += keep }, take = { keep -> kept += keep })
+                    },
+                )
+            compose.setContent {
+                CompositionLocalProvider(LocalRemoteImage provides fakeImages) {
+                    PubkyMapsTheme {
+                        EditPostPage(
+                            item = item,
+                            nexusServers = emptyList(),
+                            onSave = {},
+                            onClose = {},
+                            photos = photoInput,
+                            maxPhotoAttachments = 4,
+                            photoLocationsPublic = true,
+                        )
+                    }
+                }
+            }
+            compose.onNodeWithText("Add photos").performClick()
+            compose.onNodeWithText("Choose photos").performClick()
+            compose.onNodeWithText("Add photos").performClick()
+            compose.onNodeWithText("Take a photo").performClick()
+            return kept
+        }
+
+        // Photo locations is Public, but the stay may be rounded to about 100 m.
+        assertEquals(listOf(false, false), keptWhenAdding(stayItem))
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun aPhotoAddedToAnOrdinaryPostKeepsItsSpotWhenPhotoLocationsIsPublic() {
+        val kept = mutableListOf<Boolean>()
+        val photoInput =
+            PhotoInput(rememberLaunchers = { _ -> PhotoLaunchers(choose = { keep, _ -> kept += keep }, take = null) })
+        compose.setContent {
+            CompositionLocalProvider(LocalRemoteImage provides fakeImages) {
+                PubkyMapsTheme {
+                    EditPostPage(
+                        item = photoItem(caption = "Counter", attachments = listOf(file1), alts = listOf(null)),
+                        nexusServers = emptyList(),
+                        onSave = {},
+                        onClose = {},
+                        photos = photoInput,
+                        maxPhotoAttachments = 4,
+                        photoLocationsPublic = true,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Add photos").performClick()
+        assertEquals(listOf(true), kept)
     }
 }

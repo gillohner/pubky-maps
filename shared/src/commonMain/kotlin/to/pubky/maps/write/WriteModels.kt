@@ -484,4 +484,58 @@ class PreparedPhoto(
     val keptLocation: Boolean,
     /** The photo had a GPS spot and it was removed. */
     val removedLocation: Boolean,
-)
+) {
+    /**
+     * This photo without its GPS spot, for a post that must not say where it was taken to the metre
+     * (a stay "Within about 100 m"): a prepared photo keeps its spot in its Exif (APP1) segment, so
+     * dropping the JPEG's location-bearing segments removes it; the picture and its colour profile are
+     * copied unchanged. Null when the bytes are not a JPEG laid out as expected, so the caller never
+     * sends a photo it could not clean.
+     */
+    fun withoutLocation(): PreparedPhoto? {
+        if (!keptLocation) return this
+        val cleaned = jpegWithoutMetadata(bytes) ?: return null
+        return PreparedPhoto(cleaned, mimeType, width, height, keptLocation = false, removedLocation = true)
+    }
+}
+
+/** APP1 (Exif, XMP), APP13 (IPTC) and comment markers: the segments that can say where a photo was taken. */
+private val LOCATION_SEGMENTS = setOf(0xE1, 0xED, 0xFE)
+
+/**
+ * [jpeg] without the segments that can say where it was taken: APP1 (Exif and XMP), APP13 (IPTC) and
+ * comments; or null when it is not a well-formed JPEG up to its image data. The rest is kept as it is:
+ * JFIF, the colour profile (APP2, which a wide-colour photo needs to keep its colours) and
+ * everything from the start of the image data on.
+ */
+internal fun jpegWithoutMetadata(jpeg: ByteArray): ByteArray? {
+    fun byteAt(i: Int) = jpeg[i].toInt() and 0xFF
+    if (jpeg.size < 4 || byteAt(0) != 0xFF || byteAt(1) != 0xD8) return null
+    // What is kept is never longer than the input.
+    val out = ByteArray(jpeg.size)
+    var size = 0
+
+    fun keep(
+        from: Int,
+        to: Int,
+    ) {
+        jpeg.copyInto(out, size, from, to)
+        size += to - from
+    }
+    keep(0, 2)
+    var i = 2
+    while (true) {
+        if (i + 4 > jpeg.size || byteAt(i) != 0xFF) return null
+        val marker = byteAt(i + 1)
+        // Start of scan: the image data follows, with no more metadata segments to look for.
+        if (marker == 0xDA) {
+            keep(i, jpeg.size)
+            return out.copyOf(size)
+        }
+        val length = (byteAt(i + 2) shl 8) or byteAt(i + 3)
+        val end = i + 2 + length
+        if (length < 2 || end > jpeg.size) return null
+        if (marker !in LOCATION_SEGMENTS) keep(i, end)
+        i = end
+    }
+}

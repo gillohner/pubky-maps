@@ -56,12 +56,15 @@ import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.ComposerMode
 import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.PhotoResult
 import to.pubky.maps.write.PlaceComposerSheet
 import to.pubky.maps.write.PlaceComposerState
+import to.pubky.maps.write.PreparedPhoto
 import to.pubky.maps.write.SleptLegalSigns
 import to.pubky.maps.write.SleptLevel
 import to.pubky.maps.write.SleptNightChoice
 import to.pubky.maps.write.SleptQuiet
+import to.pubky.maps.write.SleptSpot
 import to.pubky.maps.write.formatSleptHerePost
 import to.pubky.maps.write.rememberPlaceComposerState
 
@@ -459,6 +462,53 @@ class SleptHereUiTest {
         compose.waitForIdle()
         compose.onNodeWithText(line).assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("Anyone can read it and see that it is yours.").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun aRoundedStayOnAPinDoesNotSayItsPhotoKeepsItsLocation() {
+        lateinit var state: PlaceComposerState
+        compose.setContent {
+            state = rememberPlaceComposerState("geo:40.71277,-74.00597")
+            PubkyMapsTheme {
+                PlaceComposerSheet(
+                    visible = state.open,
+                    placeName = "40.71277, -74.00597",
+                    draft = state.activeDraft(),
+                    onTextChange = state::updateText,
+                    onRatingChange = state::updateRating,
+                    onChoosePhotos = {},
+                    onTakePhoto = null,
+                    onRemovePhoto = state::removePhoto,
+                    onAltChange = state::updateAlt,
+                    onPost = {},
+                    onClose = state::close,
+                    today = today,
+                    onSpotChange = state::updateSpot,
+                    roundedPoint = GeoPoint(40.713, -74.006),
+                )
+            }
+        }
+        val kept = "Camera photo keeps its location (Photo locations: Public)."
+        val photo = PreparedPhoto(byteArrayOf(1), "image/jpeg", 4, 3, keptLocation = true, removedLocation = false)
+        compose.runOnIdle {
+            state.openSleptHere()
+            state.onPhotoResult(PhotoResult.Ready(photo))
+        }
+        compose.waitForIdle()
+        // Within about 100 m (the default): the photo goes without its spot, so the line would be wrong.
+        assertTrue(compose.onAllNodesWithText(kept).fetchSemanticsNodes().isEmpty())
+
+        compose.runOnIdle { state.updateSpot(SleptSpot.Exact) }
+        compose.waitForIdle()
+        compose.onNodeWithText(kept).assertExists()
+
+        compose.runOnIdle {
+            state.updateSpot(SleptSpot.Rounded)
+            state.open()
+        }
+        compose.waitForIdle()
+        // An ordinary post on the pin keeps the photo's spot, as before.
+        compose.onNodeWithText(kept).assertExists()
     }
 
     @Test

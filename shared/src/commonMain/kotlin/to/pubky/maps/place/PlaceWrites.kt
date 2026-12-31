@@ -1,10 +1,14 @@
 package to.pubky.maps.place
 
 import to.pubky.maps.write.OwnData
+import to.pubky.maps.write.OwnPlace
+import to.pubky.maps.write.OwnPost
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.isOvernightStayPlace
+import to.pubky.maps.write.parseSleptHerePost
+import to.pubky.maps.write.roundedSpotUri
 
 /**
  * The page's place as the user's writes name it: its link, its resolved name (null when unnamed),
@@ -33,6 +37,34 @@ internal fun ownLinks(
     writes: WriteController,
 ): Set<String> = PlacePageController.placeLinks(page.place, page.card).map(writes::normalize).toSet()
 
+/**
+ * What the user has about [page]'s place, plus, on a point of its own, the stays they wrote on its
+ * point rounded to about 100 m ([to.pubky.maps.write.SleptSpot.Rounded]), so a stay posted from the
+ * pin shows on it. Only stays: the rounded point's other Tags, Posts and Bookmarks are not this pin's.
+ */
+internal fun ownPlaceOf(
+    page: PlacePageState,
+    own: OwnData,
+    links: Set<String>,
+    writes: WriteController,
+): OwnPlace {
+    val ownPlace = own.forPlace(links)
+    val point = page.place.point
+    if (page.place.source != PlaceSource.Coordinates || point == null) return ownPlace
+    val rounded = writes.normalize(roundedSpotUri(point))
+    if (rounded in links) return ownPlace
+    val roundedPlace = own.forPlace(setOf(rounded))
+
+    fun withStays(
+        mine: List<OwnPost>,
+        there: List<OwnPost>,
+    ) = (mine + there.filter { parseSleptHerePost(it.text) != null }).sortedByDescending { it.at }
+    return ownPlace.copy(
+        posts = withStays(ownPlace.posts, roundedPlace.posts),
+        photos = withStays(ownPlace.photos, roundedPlace.photos),
+    )
+}
+
 /** The place page's writes: what the user has about [page]'s place (by every link of it) and what they can do. */
 internal fun placeWriteActions(
     page: PlacePageState,
@@ -45,7 +77,7 @@ internal fun placeWriteActions(
     onOpenSleptHere: (() -> Unit)? = null,
 ): PlaceWriteActions {
     val links = ownLinks(page, writes)
-    val ownPlace = own.forPlace(links)
+    val ownPlace = ownPlaceOf(page, own, links, writes)
     val target = page.writeTarget(departures)
     val signInToTag = writes.needsSignIn(WriteIntent.Tag)
 

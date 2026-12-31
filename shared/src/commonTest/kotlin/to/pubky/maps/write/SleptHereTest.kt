@@ -88,6 +88,34 @@ class SleptHereTest {
     }
 
     @Test
+    fun aPointOfItsOwnIsAStayPlace() {
+        // A dropped pin or typed coordinates: a spot to sleep that no map has, such as a quiet lay-by.
+        val pin =
+            pageWith().let {
+                it.copy(
+                    place = it.place.copy(uri = "geo:51.50735,-0.12776", osm = null, source = PlaceSource.Coordinates),
+                )
+            }
+        assertTrue(pin.isOvernightStayPlace())
+        // Its posts keep relative times: only a site, or a page with a stay, dates every post.
+        assertFalse(pin.isOvernightSite())
+        // A geo: link from another app is read as its link is, not as the user's own point.
+        assertFalse(pin.copy(place = pin.place.copy(source = PlaceSource.LinkText)).isOvernightStayPlace())
+    }
+
+    @Test
+    fun roundedSpotUriRoundsToThreeDecimalsOnEveryContinent() {
+        assertEquals("geo:51.507,-0.128", roundedSpotUri(GeoPoint(51.50735, -0.12776)))
+        assertEquals("geo:-33.868,151.207", roundedSpotUri(GeoPoint(-33.86785, 151.20732)))
+        assertEquals("geo:35.681,139.767", roundedSpotUri(GeoPoint(35.68123, 139.76712)))
+        assertEquals("geo:-23.55,-46.633", roundedSpotUri(GeoPoint(-23.55031, -46.63331)))
+        assertEquals("geo:0,0", roundedSpotUri(GeoPoint(-0.0004, 0.0004)))
+        // One line, one link: east and west of the antimeridian round to the same point.
+        assertEquals("geo:-16.5,-180", roundedSpotUri(GeoPoint(-16.5, 179.9997)))
+        assertEquals("geo:-16.5,-180", roundedSpotUri(GeoPoint(-16.5, -179.9997)))
+    }
+
+    @Test
     fun formatAndParseRoundTripsStayFieldsAndNotes() {
         val formatted =
             formatSleptHerePost(
