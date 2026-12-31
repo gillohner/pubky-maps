@@ -20,6 +20,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.osm.LocalCreatedOsmPlace
 import to.pubky.maps.osm.LocalOsmEdit
+import to.pubky.maps.search.OvernightSpotExtras
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.distanceMeters
 import kotlin.time.Clock
@@ -867,6 +868,49 @@ class PlacePageController(
 
             SourceAnswer.Unreachable -> {}
         }
+    }
+
+    /**
+     * Reads cached Overnight card photo and Mangrove rating preview for [uri] from local storage
+     * without making network calls.
+     */
+    suspend fun cachedOvernightPreview(uri: String): OvernightSpotExtras? {
+        val snapshot =
+            cache?.let {
+                withContext(io) { runCatching { it.read(uri) }.getOrNull() }
+            } ?: return null
+        val photoUrl = snapshot.photos.firstOrNull()?.url ?: snapshot.card?.image ?: snapshot.websitePreview?.imageUrl
+        val summary = mangroveStarSummary(snapshot.mangroveReviews)
+        if (photoUrl == null && summary == null) return null
+        return OvernightSpotExtras(
+            photoUrl = photoUrl,
+            stars = summary?.second,
+            reviewCount = summary?.first ?: 0,
+        )
+    }
+
+    /**
+     * Fetches the 1.0–5.0 Mangrove star rating and review count for [place] on [io], distinguishing
+     * a reachable answer with no rated reviews ([SourceAnswer.Answered] with `null`) from an
+     * unreachable server ([SourceAnswer.Unreachable]).
+     */
+    suspend fun fetchMangroveRating(
+        place: PlaceRef,
+        card: PlaceCardInfo? = null,
+    ): SourceAnswer<Pair<Int, Double>?> {
+        val subject = mangroveSubjectFor(place, card) ?: return SourceAnswer.Answered(null, "")
+        val source = mangrove ?: return SourceAnswer.Answered(null, "")
+        return when (val answer = withContext(io) { source.reviews(subject, place.osm) }) {
+            is SourceAnswer.Answered -> SourceAnswer.Answered(mangroveStarSummary(answer.value), answer.server)
+            SourceAnswer.Unreachable -> SourceAnswer.Unreachable
+        }
+    }
+
+    private fun mangroveStarSummary(reviews: List<MangroveReview>): Pair<Int, Double>? {
+        val rated = reviews.mapNotNull { it.rating }
+        if (rated.isEmpty()) return null
+        val stars = rated.average().coerceIn(0.0, 100.0) / 25.0 + 1.0
+        return rated.size to stars
     }
 
     /** Tags and counts of every link of the place, then its posts and photos, then the people in them. */

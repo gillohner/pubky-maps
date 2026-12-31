@@ -40,6 +40,9 @@ import to.pubky.maps.write.tagLabel
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
+/** What the search page's Overnight entry calls itself and opens the Overnight view for. */
+const val OVERNIGHT_QUERY = "Overnight"
+
 /** What the search shows. */
 enum class SearchMode {
     /** The bar on the map, empty. */
@@ -180,6 +183,10 @@ data class SearchState(
     internal val rankedHiddenTooShortCount: Int = 0,
     internal val rankedHiddenTooShortOsmIds: Set<OsmId> = emptySet(),
     internal val markedTooShort: List<SearchResult> = emptyList(),
+    /** Dedicated park4night-style Overnight map view (price/kind pins, icon filter bar, swipeable bottom card). */
+    val overnightView: Boolean = false,
+    /** URI of the spot currently focused in the Overnight view's swipeable card. */
+    val focusedOvernightUri: String? = null,
 ) {
     /**
      * Which places the results list: the user's pick ([scope]), but a search for a kind of place
@@ -297,6 +304,24 @@ data class SearchState(
                     r.any { it.place.point != null } &&
                     !waitingOnCategory(includeDefaultArea = true)
             }
+
+    /** The spot currently focused in the Overnight view's bottom card, defaulting to the first listed spot. */
+    val focusedOvernightResult: SearchResult?
+        get() {
+            if (!overnightView || mode != SearchMode.Results || listed.isEmpty()) return null
+            return focusedOvernightUri?.let { uri -> listed.firstOrNull { it.place.uri == uri } } ?: listed.firstOrNull()
+        }
+
+    /**
+     * The Overnight spot explicitly swiped or tapped to by the user, or null while showing the
+     * initial unchosen first card.
+     */
+    val chosenOvernightResult: SearchResult?
+        get() {
+            if (!overnightView || mode != SearchMode.Results) return null
+            val uri = focusedOvernightUri ?: return null
+            return listed.firstOrNull { it.place.uri == uri }
+        }
 
     val searching: Boolean
         get() =
@@ -557,6 +582,8 @@ class SearchController(
                 markedTooShort = emptyList(),
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
+                overnightView = false,
+                focusedOvernightUri = null,
             )
         }
         val geoLink = trimmed.startsWith("geo:", ignoreCase = true)
@@ -624,12 +651,30 @@ class SearchController(
         query: String,
         area: SearchArea,
         isExcluded: (GeoPoint) -> Boolean,
-    ) = searchPreset(query, area, isExcluded)
+    ) = searchPreset(query, area, isExcluded = isExcluded)
+
+    /**
+     * The search page's Overnight entry was tapped: opens the dedicated Overnight map view with
+     * price/kind pins, icon filters, and a swipeable bottom card. It is no recent search.
+     */
+    fun searchOvernight(area: SearchArea) = searchPreset(OVERNIGHT_QUERY, area, overnightView = true)
+
+    /** Focuses [result] in the Overnight view's swipeable card and map pin without leaving the Overnight view. */
+    fun focusOvernightResult(result: SearchResult) {
+        _state.update {
+            if (it.overnightView && it.mode == SearchMode.Results) {
+                it.copy(focusedOvernightUri = result.place.uri)
+            } else {
+                it
+            }
+        }
+    }
 
     private fun searchPreset(
         query: String,
         area: SearchArea,
         isExcluded: ((GeoPoint) -> Boolean)? = null,
+        overnightView: Boolean = false,
     ) {
         cancelSearch()
         plugFilterTouched = false
@@ -650,6 +695,8 @@ class SearchController(
                 markedTooShort = emptyList(),
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
+                overnightView = overnightView,
+                focusedOvernightUri = null,
             )
         }
         submit(area, remember = false)
@@ -739,7 +786,14 @@ class SearchController(
         }
         // The map moves to the pick: its marks are no longer those of the area searched.
         _state.update {
-            it.copy(mode = SearchMode.Selected, selected = result, picks = it.picks + 1, markedArea = null, marksRead = false)
+            it.copy(
+                mode = SearchMode.Selected,
+                selected = result,
+                picks = it.picks + 1,
+                markedArea = null,
+                marksRead = false,
+                focusedOvernightUri = if (it.overnightView) result.place.uri else it.focusedOvernightUri,
+            )
         }
     }
 
@@ -1030,6 +1084,14 @@ class SearchController(
         updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = false)
     }
 
+    /** Clears all active overnight/motorhome/camping filters without re-asking servers. */
+    fun clearOvernightFilters() {
+        val current = state.value
+        if (!current.filters.hasOvernightFilter) return
+        val next = current.filters.copy(overnight = OvernightFilters())
+        updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = current.showUnknownChargers)
+    }
+
     /** Toggles an overnight/motorhome/camping filter chip without re-asking servers. */
     fun toggleOvernightFilter(filter: OvernightFilter) {
         val current = state.value
@@ -1178,6 +1240,12 @@ class SearchController(
                 next.copy(
                     tagFacets = activeFacets(from.answers, next.listedScope),
                     pinakesItemCount = activePinakesCount(from.answers, next.listedScope),
+                    focusedOvernightUri =
+                        if (next.overnightView) {
+                            s.focusedOvernightUri?.takeIf { uri -> next.listed.any { it.place.uri == uri } }
+                        } else {
+                            null
+                        },
                 )
             }
         }
@@ -1260,6 +1328,8 @@ class SearchController(
                     query = entry.query,
                     mode = SearchMode.Editing,
                     selected = null,
+                    overnightView = false,
+                    focusedOvernightUri = null,
                     textSetBySearch = it.textSetBySearch + 1,
                     filters = SearchFilters(),
                     showUnknownChargers = false,

@@ -8,10 +8,12 @@ import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.ui.MapColors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -334,6 +336,83 @@ class SearchPinsTest {
                 pricesOf = { it.second },
             )
         assertTrue(stale.isEmpty())
+    }
+
+    @Test
+    fun searchOvernightPinsFormatPricesAndAssignKindColors() {
+        val bern = GeoPoint(46.948, 7.447)
+        val freeFacts = mapOf("tourism" to "caravan_site", "fee" to "no")
+        val freeSite =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = OsmId(OsmType.Node, 901).url,
+                        name = "Free Site",
+                        point = bern,
+                        osm = OsmId(OsmType.Node, 901),
+                        source = PlaceSource.Map,
+                        facts = freeFacts,
+                    ),
+                osmDetails = OsmDetails.from(freeFacts),
+                kind = PlaceKind.CaravanSite,
+            )
+        val chargedFacts = mapOf("tourism" to "camp_site", "fee" to "yes", "charge" to "15 EUR")
+        val chargedCamp =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = OsmId(OsmType.Node, 902).url,
+                        name = "River Camp",
+                        point = GeoPoint(46.949, 7.449),
+                        osm = OsmId(OsmType.Node, 902),
+                        source = PlaceSource.Map,
+                        facts = chargedFacts,
+                    ),
+                osmDetails = OsmDetails.from(chargedFacts),
+                kind = PlaceKind.CampSite,
+            )
+        val parkingFacts = mapOf("amenity" to "parking", "motorhome" to "designated")
+        val plainParking =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = OsmId(OsmType.Node, 903).url,
+                        name = "Station Parking",
+                        point = GeoPoint(46.950, 7.450),
+                        osm = OsmId(OsmType.Node, 903),
+                        source = PlaceSource.Map,
+                        facts = parkingFacts,
+                    ),
+                osmDetails = OsmDetails.from(parkingFacts),
+                kind = PlaceKind.Parking,
+            )
+        val noPoint =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = OsmId(OsmType.Node, 904).url,
+                        name = "Nowhere",
+                        point = null,
+                        osm = null,
+                        source = PlaceSource.Map,
+                    ),
+                kind = PlaceKind.CaravanSite,
+            )
+
+        val pins = searchOvernightPins(listOf(freeSite, chargedCamp, plainParking, noPoint)).associateBy { it.result.place.uri }
+        assertEquals(2, pins.size)
+        assertNull(pins[plainParking.place.uri])
+        assertNull(pins[noPoint.place.uri])
+
+        assertEquals("Free", pins.getValue(freeSite.place.uri).priceLabel)
+        assertEquals(MapColors.MotorhomeCamp, pins.getValue(freeSite.place.uri).accentColor)
+
+        assertEquals("15 EUR", pins.getValue(chargedCamp.place.uri).priceLabel)
+        assertEquals(MapColors.MotorhomeCamp, pins.getValue(chargedCamp.place.uri).accentColor)
+
+        assertEquals(MapColors.MotorhomeSite, overnightPinColor(PlaceKind.CaravanSite))
+        assertEquals(MapColors.MotorhomeCamp, overnightPinColor(PlaceKind.CampSite))
+        assertEquals(MapColors.MotorhomeService, overnightPinColor(PlaceKind.Parking))
     }
 
     private fun Int.toDpForTest() =

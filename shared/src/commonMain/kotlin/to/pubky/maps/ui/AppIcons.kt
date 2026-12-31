@@ -683,6 +683,9 @@ object AppIcons {
     /** The Layers panel's Motorhomes, and motorhome detail rows (Material Icons "rv_hookup"). */
     val RvHookup: ImageVector by lazy { icon("RvHookup", RV_HOOKUP_GLYPH) }
 
+    /** Campsite tent icon (Material Symbols Rounded "camping"). */
+    val Camping: ImageVector by lazy { icon("Camping", CAMPING_GLYPH) }
+
     /** Sanitary dump station indicator on overnight result rows (Material Symbols Rounded "valve"). */
     val Valve: ImageVector by lazy { icon("Valve", VALVE_GLYPH) }
 

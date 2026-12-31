@@ -1197,6 +1197,13 @@ private fun MapRouteSessionAndOverlays(
         layerHeld = map.layerHeld,
     )
 
+    val overnightExtras =
+        rememberOvernightSpotExtras(
+            searchState = searchState,
+            places = places,
+            writes = writes,
+            offlineMode = regions.offlineMode,
+        )
     val mapSearch =
         if (search != null && searchState != null) {
             rememberMapSearch(
@@ -1215,9 +1222,11 @@ private fun MapRouteSessionAndOverlays(
                         ?.takeIf { it.first == RESULTS_UNCOVERED_KEY }
                         ?.second
                 },
+                onDirections = { result -> ui.onOvernightDirectionsState.value(result) },
             ).copy(
                 // Places from the offline maps are the map's own data: its credits name them.
                 credits = searchCredits(servers, searchState),
+                overnightExtras = overnightExtras,
             )
         } else {
             null
@@ -1414,6 +1423,14 @@ private fun MapRouteSessionAndOverlays(
             scope = scope,
         )
     val startDirections = mapDirections.startDirections
+    SideEffect {
+        ui.onOvernightDirectionsState.value = { result ->
+            search?.controller?.select(result)
+            startDirections?.let { start ->
+                directionsAction(start, result.place, result.place.point)?.invoke()
+            }
+        }
+    }
     val tracks = context.tracks
     val directionsUi =
         mapDirections.directionsUi?.let { uiModel ->
@@ -1847,6 +1864,7 @@ private fun rememberMapSearch(
     onOpenSaved: (() -> Unit)?,
     hasPoiSources: Boolean? = null,
     resultsRoom: () -> DpRect? = { null },
+    onDirections: (SearchResult) -> Unit = {},
 ): MapSearch {
     val controller = search.controller
     val currentResultsRoom by rememberUpdatedState(resultsRoom)
@@ -1857,6 +1875,7 @@ private fun rememberMapSearch(
     val searching = state.mode != SearchMode.Idle
     LaunchedEffect(searching) { if (searching) onCloseLinkedPlace() }
     val layoutDirection = LocalLayoutDirection.current
+    var fittingOvernightResults by remember { mutableStateOf(false) }
     // The results of a search: the map shows those near the area searched, once per search
     // (SearchState.resultsToFit: not again when a slower source adds results, back from a place or
     // from Settings, after the user moved the map).
@@ -1866,11 +1885,29 @@ private fun rememberMapSearch(
         searchArea = { mapState.searchArea() },
         viewportSize = { mapState.viewport?.size },
         fitBounds = { box, size ->
+            val room =
+                if (state.overnightView) {
+                    fittingOvernightResults = true
+                    try {
+                        openedRoom(snapshotFlow { currentResultsRoom() })
+                    } finally {
+                        fittingOvernightResults = false
+                    }
+                } else {
+                    null
+                }
             moves.toFit(
                 BoundingBox(west = box.west, south = box.south, east = box.east, north = box.north),
-                CameraFit(fitPadding = resultsFitPadding(size, layoutDirection)),
+                CameraFit(fitPadding = resultsFitPadding(size, layoutDirection, overnightView = state.overnightView, room = room)),
             )
         },
+    )
+    OvernightFocusCameraEffect(
+        state = state,
+        mapState = mapState,
+        moves = moves,
+        resultsRoom = currentResultsRoom,
+        fittingResults = { fittingOvernightResults },
     )
 
     // A pan or zoom by the user while search is open: the results then offer "Search this area".
@@ -1922,6 +1959,10 @@ private fun rememberMapSearch(
                 onToggleTagFilter = controller::toggleTagFilter,
                 onKind = { controller.searchKind(it, mapState.searchArea()) },
                 onEvents = { controller.searchEvents(mapState.searchArea()) },
+                onOvernight = { controller.searchOvernight(mapState.searchArea()) },
+                onFocusOvernight = controller::focusOvernightResult,
+                onClearOvernightFilters = controller::clearOvernightFilters,
+                onDirections = onDirections,
                 onZoomInForMarks =
                     if (hasPoiSources == false) {
                         null
@@ -1987,28 +2028,72 @@ fun SearchResultsFitEffect(
 /** Under the search bar, plus a pin's height: pins stand above their points. */
 private val RESULTS_FIT_TOP = 136.dp
 
+/** Overnight view fallback padding before the card's measured room is reported. */
+private val OVERNIGHT_FIT_TOP = 196.dp
+private val OVERNIGHT_FIT_BOTTOM = 280.dp
+
 /** About 100 m: the box a lone result is shown in, a street's worth around it. */
 private const val LONE_RESULT_MARGIN_DEGREES = 0.001
 
 /**
  * The room around fitted results: beside the panel on a wide screen, above the half-open results
- * sheet on a phone, and under the search bar on both.
+ * sheet on a phone, and under the search bar on both. In the Overnight view, uses the measured [room]
+ * left between the filter strip and bottom card (falling back to default padding when unknown).
  */
 internal fun resultsFitPadding(
     size: DpSize?,
     direction: LayoutDirection = LayoutDirection.Ltr,
+    overnightView: Boolean = false,
+    room: DpRect? = null,
 ): DpPadding =
-    if (size != null && size.width >= SidePanelMinWidth) {
-        val panel = sidePanelWidth(size.width) + 48.dp
-        if (direction == LayoutDirection.Rtl) {
-            DpPadding(left = 48.dp, top = RESULTS_FIT_TOP, right = panel, bottom = 120.dp)
-        } else {
-            DpPadding(left = panel, top = RESULTS_FIT_TOP, right = 48.dp, bottom = 120.dp)
+    when {
+        overnightView -> {
+            overnightFitPadding(size, room)
         }
-    } else {
-        // Half the screen for the sheet, plus my location and the credits riding on its edge.
-        DpPadding(left = 48.dp, top = RESULTS_FIT_TOP, right = 48.dp, bottom = (size?.height ?: 800.dp) / 2 + 120.dp)
+
+        size != null && size.width >= SidePanelMinWidth -> {
+            val panel = sidePanelWidth(size.width) + 48.dp
+            if (direction == LayoutDirection.Rtl) {
+                DpPadding(left = 48.dp, top = RESULTS_FIT_TOP, right = panel, bottom = 120.dp)
+            } else {
+                DpPadding(left = panel, top = RESULTS_FIT_TOP, right = 48.dp, bottom = 120.dp)
+            }
+        }
+
+        else -> {
+            // Half the screen for the sheet, plus my location and the credits riding on its edge.
+            DpPadding(left = 48.dp, top = RESULTS_FIT_TOP, right = 48.dp, bottom = (size?.height ?: 800.dp) / 2 + 120.dp)
+        }
     }
+
+private fun overnightFitPadding(
+    size: DpSize?,
+    room: DpRect?,
+): DpPadding {
+    if (room == null || size == null) {
+        return DpPadding(
+            left = 48.dp,
+            top = OVERNIGHT_FIT_TOP,
+            right = 48.dp,
+            bottom = OVERNIGHT_FIT_BOTTOM,
+        )
+    }
+    val side = 48.dp
+    val left = maxOf(room.left + side, side)
+    val right = maxOf(size.width - room.right + side, side)
+    val across = if (left + right >= size.width) (size.width / 4).coerceAtLeast(0.dp) else null
+    val wantedTop = maxOf(room.top + 24.dp, RESULTS_FIT_TOP)
+    val wantedBottom = (size.height - room.bottom + 24.dp).coerceAtLeast(120.dp)
+    val available = (size.height - minOf(size.height / 2, 120.dp)).coerceAtLeast(0.dp)
+    val wanted = wantedTop + wantedBottom
+    val scale = if (wanted > available && wanted > 0.dp) available / wanted else 1f
+    return DpPadding(
+        left = across ?: left,
+        top = wantedTop * scale,
+        right = across ?: right,
+        bottom = wantedBottom * scale,
+    )
+}
 
 /**
  * Tapping the "zoom in to see any on the map" line under a kind of place's empty results: the map

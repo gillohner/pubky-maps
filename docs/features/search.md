@@ -33,19 +33,21 @@ With an empty field the page shows, in this order:
    Where the longest word ("Supermarkets") does not fit a quarter of the width, as from a font size
    of about 130 % on a phone, the grid is two tiles wide, and one where it does not fit half: no
    word is broken.
-2. **Events**, which searches at once for upcoming events around the map ([Events](#events)), without
+2. **Overnight**, which opens the Overnight view directly on the map for motorhome stops, campsites,
+   and camper-friendly car parks without adding "Overnight" to your recent searches.
+3. **Events**, which searches at once for upcoming events around the map ([Events](#events)), without
    adding "Events" to your recent searches.
-3. **Bookmarks**, which stays on the search page and opens your Bookmarks and Collections (also
+4. **Bookmarks**, which stays on the search page and opens your Bookmarks and Collections (also
    reachable directly from [You](you.md)).
-4. **Recent searches**.
+5. **Recent searches**.
 
 - A tile searches its word at once, as if you had typed it and pressed Search, and shows the results
   on the map ([A kind of place](#a-kind-of-place)). A tile's search is not added to the recent
   searches: the grid is always there.
-- Typed text takes the grid, **Events** and **Bookmarks** away. Under 3 characters the list shows the recent
+- Typed text takes the grid, **Overnight**, **Events** and **Bookmarks** away. Under 3 characters the list shows the recent
   searches that start with the text; from 3 on, the results.
 - The search for an end of a route ([Another start or destination](directions.md#another-start-or-destination))
-  has the same page without the grid, **Events** and **Bookmarks**: an end is a place, not a kind of place or an event.
+  has the same page without the grid, **Overnight**, **Events** and **Bookmarks**: an end is a place, not a kind of place or an event.
 - Under the page nothing of the map is in reach, for a finger or for TalkBack. The page's field has
   the focus, so the keyboard stays up while the bar grows into the page.
 - An empty search bar's hint ("Search", "Search offline", "Choose start", "Choose destination",
@@ -317,7 +319,18 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   back to nearby matches or reports `"Nothing in this area matches …"` / `"No overnight places
   match …"`). The map marks only the motorhome
   sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the
-  campsites and car parks too, with the same motorhome details as other motorhome results.
+  campsites and car parks too, with the same motorhome details as other motorhome results. Tapping
+  **Overnight** on the search page opens the dedicated Overnight map view directly from the map:
+  instead of a draggable results list, pins show price (`"Free"`, short fee, or `"Paid"`) or kind,
+  a single horizontal row of 48 dp filters (**Free** as a round-ended pill, plus icons for
+  **Power**, **Water**, **Dump**, **Open now**, **No campsites**) sits under the bar, and a
+  swipeable bottom card shows each spot's photo (from cached place data or Pinakes, falling back to
+  its kind icon), name, star rating (from cached reviews or saved ratings, or from Mangrove once
+  after resting for one second on a card you swiped or tapped to — never on the unchosen first
+  card), price or kind, distance, service icons, opening status, max length, and a **Directions**
+  button into route planning when the spot has coordinates (three taps from the idle map), with a
+  muted status line above the card when Pubky places, map places, or offline search sources leave
+  results incomplete. Tapping the card opens its place page, and tapping a pin focuses its card.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `caravan_site`,
   `sanitary_dump_station`, `water_point`, `shelter`,

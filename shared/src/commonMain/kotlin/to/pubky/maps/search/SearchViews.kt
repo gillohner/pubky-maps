@@ -82,6 +82,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.filterNotNull
@@ -166,6 +167,14 @@ data class SearchActions(
     val onRemoveRecent: ((RecentSearch) -> Unit)? = null,
     /** A tile of the search page's grid: its kind of place is searched at once. */
     val onKind: (SearchGridKind) -> Unit = {},
+    /** The search page's Overnight entry: opens the Overnight map view with pins, icon filters and card pager. */
+    val onOvernight: () -> Unit = {},
+    /** Focuses a spot in the Overnight view's swipeable card. */
+    val onFocusOvernight: (SearchResult) -> Unit = {},
+    /** Clears all active overnight filter icons in the Overnight view. */
+    val onClearOvernightFilters: () -> Unit = {},
+    /** Starts directions straight to a spot from its card (e.g. the Overnight view's card). */
+    val onDirections: ((SearchResult) -> Unit)? = null,
     /** The search page's Events row: upcoming events around the map are searched at once. */
     val onEvents: () -> Unit = {},
     /**
@@ -342,6 +351,7 @@ fun SearchList(
             if (state.query.isBlank()) {
                 if (grid) {
                     item(key = "grid") { KindGrid(actions.onKind, Modifier.rowMotion(this)) }
+                    item(key = "overnight") { OvernightRow(actions.onOvernight, Modifier.rowMotion(this)) }
                     item(key = "events") { EventsRow(actions.onEvents, Modifier.rowMotion(this)) }
                 }
                 actions.onOpenSaved?.let { openSaved -> item(key = "saved") { BookmarksRow(openSaved, Modifier.rowMotion(this)) } }
@@ -1266,7 +1276,7 @@ internal const val ON_PUBKY = "On Pubky"
  * badge's white ring, which stands out from a map but would ring the dot on a dark sheet.
  */
 @Composable
-private fun PubkyMark() {
+internal fun PubkyMark() {
     Box(
         Modifier.size(PubkyMarkSize).background(MapColors.PubkyPlace, CircleShape).semantics { contentDescription = ON_PUBKY },
         contentAlignment = Alignment.Center,
@@ -1394,30 +1404,39 @@ internal fun OvernightSummaryLine(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (summary.hasPower) {
-            TextIcon(
-                AppIcons.Bolt,
-                contentDescription = "Power hookup",
-                size = OVERNIGHT_ICON_SIZE,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (summary.hasWater) {
-            TextIcon(
-                AppIcons.WaterDrop,
-                contentDescription = "Fresh water",
-                size = OVERNIGHT_ICON_SIZE,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (summary.hasDump) {
-            TextIcon(
-                AppIcons.Valve,
-                contentDescription = "Dump station",
-                size = OVERNIGHT_ICON_SIZE,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        OvernightUtilityIcons(summary = summary, iconSize = OVERNIGHT_ICON_SIZE)
+    }
+}
+
+/** Shared power hookup, fresh water and dump station icons for Overnight rows and cards. */
+@Composable
+internal fun OvernightUtilityIcons(
+    summary: OvernightRowSummary,
+    iconSize: TextUnit,
+) {
+    if (summary.hasPower) {
+        TextIcon(
+            AppIcons.Bolt,
+            contentDescription = "Power hookup",
+            size = iconSize,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (summary.hasWater) {
+        TextIcon(
+            AppIcons.WaterDrop,
+            contentDescription = "Fresh water",
+            size = iconSize,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (summary.hasDump) {
+        TextIcon(
+            AppIcons.Valve,
+            contentDescription = "Dump station",
+            size = iconSize,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -1565,6 +1584,17 @@ private fun KindTile(
             maxLines = 2,
             modifier = Modifier.padding(top = Space.xs),
         )
+    }
+}
+
+/** The row that opens the dedicated Overnight map view for motorhome sites, campsites and car parks. */
+@Composable
+private fun OvernightRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ListRow(AppIcons.RvHookup, OVERNIGHT_QUERY, modifier.clickable(onClick = onClick), quiet = true) {
+        RowLine("Motorhome sites, campsites and car parks")
     }
 }
 

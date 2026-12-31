@@ -113,6 +113,7 @@ private class Shown {
     val kinds = mutableListOf<SearchGridKind>()
     val typed = mutableListOf<String>()
     var saved = 0
+    var overnight = 0
     var events = 0
 }
 
@@ -149,6 +150,7 @@ private fun SearchScreen(shown: Shown) {
                             },
                             onOpenSaved = { shown.saved++ },
                             onKind = { shown.kinds += it },
+                            onOvernight = { shown.overnight++ },
                             onEvents = { shown.events++ },
                         ),
                 ),
@@ -195,6 +197,7 @@ class SearchPageTest {
             (
                 SEARCH_GRID.map { it.label } +
                     listOf(
+                        "Overnight",
                         "Events",
                         "Bookmarks",
                         "Recent searches",
@@ -203,6 +206,8 @@ class SearchPageTest {
                     )
             ).map { tree.indexOf("'[$it]'") }
         assertTrue("$order in $tree", order.all { it >= 0 } && order == order.sorted())
+        compose.onNode(hasText("Overnight") and hasClickAction()).performClick()
+        assertEquals(1, shown.overnight)
         compose.onNode(hasText("Events") and hasClickAction()).performClick()
         assertEquals(1, shown.events)
     }
@@ -282,6 +287,7 @@ class SearchPageTest {
     fun typedTextTakesTheGridAndBookmarksAway() {
         show(editing.copy(query = "ue"))
         compose.onNodeWithText("Restaurants").assertDoesNotExist()
+        compose.onNodeWithText("Overnight").assertDoesNotExist()
         compose.onNodeWithText("Events").assertDoesNotExist()
         compose.onNodeWithText("Bookmarks").assertDoesNotExist()
         // The recent search that starts with the text stays.
@@ -296,6 +302,7 @@ class SearchPageTest {
         show(SearchState())
         compose.onNodeWithText("zoo").assertExists()
         compose.onNodeWithText("Restaurants").assertDoesNotExist()
+        compose.onNodeWithText("Overnight").assertDoesNotExist()
         compose.onNodeWithText("Events").assertDoesNotExist()
     }
 

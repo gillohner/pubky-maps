@@ -7603,4 +7603,103 @@ class SearchControllerTest {
             advanceUntilIdle()
             assertEquals(emptyList(), c.state.value.listed)
         }
+
+    @Test
+    fun searchOvernightStartsDedicatedOvernightViewTracksFocusAndClearsOnExitOrEdit() =
+        runTest {
+            val bern =
+                SearchArea(
+                    GeoPoint(46.948, 7.447),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(7.40, 46.92, 7.50, 46.97),
+                )
+            val osm1 = OsmId(OsmType.Node, 88101)
+            val osm2 = OsmId(OsmType.Node, 88102)
+            val site1 =
+                OfflinePlace(
+                    name = "Aare Stellplatz",
+                    osm = osm1,
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(46.949, 7.448),
+                    facts = mapOf("tourism" to "caravan_site", "fee" to "no"),
+                )
+            val site2 =
+                OfflinePlace(
+                    name = "Gurzelen Camp",
+                    osm = osm2,
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(46.950, 7.450),
+                    facts = mapOf("tourism" to "camp_site", "fee" to "yes", "charge" to "15 EUR"),
+                )
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Answered(listOf(site1, site2), "overpass")
+                }
+            val recents = InMemoryRecentSearchStore()
+            val c =
+                SearchController(
+                    search,
+                    recents,
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+
+            c.startEditing()
+            c.searchOvernight(bern)
+            advanceUntilIdle()
+
+            val started = c.state.value
+            assertTrue(started.overnightView)
+            assertEquals(SearchMode.Results, started.mode)
+            assertEquals(OVERNIGHT_QUERY, started.query)
+            assertTrue(recents.entries.value.isEmpty())
+
+            // Focusing a spot survives opening its card and closing it back to the Overnight view.
+            val second = started.listed.first { it.place.uri == osm2.url }
+            c.focusOvernightResult(second)
+            assertEquals(osm2.url, c.state.value.focusedOvernightUri)
+            c.select(second)
+            assertEquals(SearchMode.Selected, c.state.value.mode)
+            assertTrue(c.state.value.overnightView)
+            assertEquals(osm2.url, c.state.value.focusedOvernightUri)
+
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertTrue(c.state.value.overnightView)
+            assertEquals(osm2.url, c.state.value.focusedOvernightUri)
+
+            // Filtering and clearing overnight filters stays inside the Overnight view.
+            c.toggleOvernightFilter(OvernightFilter.Free)
+            assertEquals(
+                listOf(osm1.url),
+                c.state.value.listed
+                    .map { it.place.uri },
+            )
+            assertTrue(c.state.value.overnightView)
+            c.clearOvernightFilters()
+            assertEquals(OvernightFilters(), c.state.value.filters.overnight)
+            assertTrue(c.state.value.overnightView)
+
+            // Typing a new query leaves the dedicated Overnight view.
+            c.startEditing()
+            c.onQueryChange("overnight", bern)
+            assertFalse(c.state.value.overnightView)
+            assertNull(c.state.value.focusedOvernightUri)
+
+            // Re-entering and closing completely resets Overnight state.
+            c.searchOvernight(bern)
+            advanceUntilIdle()
+            assertTrue(c.state.value.overnightView)
+            c.close()
+            assertFalse(c.state.value.overnightView)
+            assertNull(c.state.value.focusedOvernightUri)
+        }
 }
