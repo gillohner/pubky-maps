@@ -2,13 +2,21 @@ package to.pubky.maps.android
 
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziComposeOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -24,6 +32,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.account.SecretStore
 import to.pubky.maps.config.ServerDefaults
@@ -617,4 +626,43 @@ class OsmAccountTest {
 
     @Test
     fun signedInTabletDark() = capture("osm-account-signed-in", Device.Tablet, dark = true) { Screen(signedInState) }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-notnight-mdpi")
+    fun largeFontShortLandscapeSignOutDialogScrollsToActionButtons() {
+        var signOuts = 0
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    OsmAccountScreen(
+                        state = signedInState,
+                        activeServer = defaultServer,
+                        onSignIn = {},
+                        onOpenBrowser = {},
+                        onCancelSignIn = {},
+                        onRefresh = {},
+                        onSignOut = { signOuts++ },
+                        onOpenMapNotesServers = {},
+                        onBack = {},
+                        waitingSignedInNotes = 2,
+                        waitingOsmEdits = 1,
+                        heldOtherAccountNotes = 1,
+                        heldOtherAccountEdits = 1,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Sign out").performClick()
+        compose
+            .onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+            .performScrollToNode(hasText("on this phone", substring = true))
+        compose.onNodeWithText("Keep signed in").assertIsDisplayed()
+        compose
+            .onAllNodesWithText("Sign out")
+            .onLast()
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, signOuts)
+    }
 }

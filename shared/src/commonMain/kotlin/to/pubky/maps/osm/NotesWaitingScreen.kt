@@ -1,23 +1,38 @@
 package to.pubky.maps.osm
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,7 +42,12 @@ import to.pubky.maps.place.savedText
 import to.pubky.maps.settings.SettingsPage
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.PageIntro
+import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TouchTarget
 import kotlin.time.Instant
+
+private const val LARGE_FONT_SCALE = 1.3f
+private val NARROW_STACK_WIDTH = 340.dp
 
 /** The Settings row of the notes waiting on the phone; null when none waits, so the row is not shown. */
 fun notesWaitingSummary(waiting: NotesWaiting?): String? {
@@ -168,7 +188,7 @@ fun NotesWaitingScreen(
                         OutlinedButton(
                             onClick = onTryNow,
                             enabled = !sendingNow,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
                         ) { Text(if (!sendingNow) "Try now" else "Sending…") }
                     }
                 }
@@ -211,33 +231,47 @@ fun NotesWaitingScreen(
         if (confirmingNote == null && confirmingEdit == null) deleting = null
     }
     if (confirmingNote != null) {
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("Delete this note?") },
-            text = { Text("Your note about ${confirmingNote.placeText()} is deleted from this phone and never goes to OpenStreetMap.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleting = null
-                    onDelete(confirmingNote.id)
-                }) { Text("Delete") }
+        ConfirmDeleteWaitingDialog(
+            title = "Delete this note?",
+            body = "Your note about ${confirmingNote.placeText()} is deleted from this phone and never goes to OpenStreetMap.",
+            onConfirm = {
+                deleting = null
+                onDelete(confirmingNote.id)
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+            onDismiss = { deleting = null },
         )
     } else if (confirmingEdit != null) {
         val editPlace = confirmingEdit.placeLabel
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("Delete this edit?") },
-            text = { Text("Your edit for $editPlace is deleted from this phone and never goes to OpenStreetMap.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleting = null
-                    onDeleteEdit(confirmingEdit.id)
-                }) { Text("Delete") }
+        ConfirmDeleteWaitingDialog(
+            title = "Delete this edit?",
+            body = "Your edit for $editPlace is deleted from this phone and never goes to OpenStreetMap.",
+            onConfirm = {
+                deleting = null
+                onDeleteEdit(confirmingEdit.id)
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+            onDismiss = { deleting = null },
         )
     }
+}
+
+@Composable
+private fun ConfirmDeleteWaitingDialog(
+    title: String,
+    body: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(body)
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -270,33 +304,17 @@ private fun WaitingNoteRow(
         }
     val statusColor =
         if (!sending && !note.status.autoRetry) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-    ListItem(
-        headlineContent = { Text(note.placeText(), maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            Column {
-                Text(note.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                Text(
-                    statusLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = statusColor,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-        },
-        // A note on its way may reach a server: it can no longer be called back.
-        trailingContent =
-            if (sending) {
-                null
-            } else {
-                {
-                    IconButton(onClick = onDelete) {
-                        Icon(AppIcons.Delete, contentDescription = "Delete the note about ${note.placeText()}")
-                    }
-                }
-            },
-        modifier =
+    WaitingItemRow(
+        title = note.placeText(),
+        body = note.text,
+        statusLine = statusLine,
+        statusColor = statusColor,
+        sending = sending,
+        deleteContentDescription = "Delete the note about ${note.placeText()}",
+        onDelete = onDelete,
+        rowModifier =
             if (!sending && note.status == WaitingNoteStatus.NeedsSignIn && onOpenAccount != null) {
-                Modifier.clickable(onClick = onOpenAccount)
+                Modifier.clickable(onClickLabel = "Open OpenStreetMap account", onClick = onOpenAccount)
             } else {
                 Modifier
             },
@@ -358,31 +376,98 @@ private fun WaitingOsmEditRow(
         }
     val statusColor =
         if (!sending && !edit.status.autoRetry) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-    ListItem(
-        headlineContent = { Text(placeLabel, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            Column {
-                Text(edit.comment, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                Text(
-                    statusLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = statusColor,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+    WaitingItemRow(
+        title = placeLabel,
+        body = edit.comment,
+        statusLine = statusLine,
+        statusColor = statusColor,
+        sending = sending,
+        deleteContentDescription = "Delete the edit for $placeLabel",
+        onDelete = onDelete,
+        rowModifier = Modifier.clickable(enabled = !sending, onClickLabel = "Review", onClick = onOpen),
+    )
+}
+
+/**
+ * One waiting note or place edit row. At normal font sizes it uses [ListItem]; at large fonts
+ * (`>= 1.3x`) it lifts the 2/4-line ellipsis caps so full notes and comments stay readable, and
+ * below [NARROW_STACK_WIDTH] it places the delete action beside the title above full-width body
+ * and status text so the action button does not squeeze lines into a narrow column.
+ */
+@Composable
+private fun WaitingItemRow(
+    title: String,
+    body: String,
+    statusLine: String,
+    statusColor: Color,
+    sending: Boolean,
+    deleteContentDescription: String,
+    onDelete: () -> Unit,
+    rowModifier: Modifier,
+) {
+    val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
+    val titleMaxLines = if (largeFont) Int.MAX_VALUE else 2
+    val bodyMaxLines = if (largeFont) Int.MAX_VALUE else 4
+    val headline: @Composable () -> Unit = {
+        Text(title, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
+    }
+    val supporting: @Composable () -> Unit = {
+        Column {
+            Text(body, maxLines = bodyMaxLines, overflow = TextOverflow.Ellipsis)
+            Text(
+                statusLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = statusColor,
+                modifier = Modifier.padding(top = Space.xs),
+            )
+        }
+    }
+    val trailing: (@Composable () -> Unit)? =
+        if (sending) {
+            null
+        } else {
+            {
+                IconButton(onClick = onDelete) {
+                    Icon(AppIcons.Delete, contentDescription = deleteContentDescription)
+                }
             }
-        },
-        trailingContent =
-            if (sending) {
-                null
-            } else {
-                {
-                    IconButton(onClick = onDelete) {
-                        Icon(AppIcons.Delete, contentDescription = "Delete the edit for $placeLabel")
+        }
+    BoxWithConstraints {
+        if (largeFont && maxWidth < NARROW_STACK_WIDTH) {
+            Column(
+                rowModifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Space.lg, vertical = Space.sm),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().defaultMinSize(minHeight = TouchTarget),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        ProvideTextStyle(MaterialTheme.typography.bodyLarge) {
+                            headline()
+                        }
+                    }
+                    if (trailing != null) {
+                        Spacer(Modifier.width(Space.xs))
+                        trailing()
                     }
                 }
-            },
-        modifier = Modifier.clickable(enabled = !sending, onClick = onOpen),
-    )
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                        supporting()
+                    }
+                }
+            }
+        } else {
+            ListItem(
+                headlineContent = headline,
+                supportingContent = supporting,
+                trailingContent = trailing,
+                modifier = rowModifier,
+            )
+        }
+    }
 }
 
 /** The Notes waiting page on the live [notes] and optional [osmEdits]. */
