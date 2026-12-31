@@ -428,7 +428,13 @@ class BuildFuelPricesTest(unittest.TestCase):
             self.assertEqual(["it-old00000.json.gz"], obsolete)
 
     def _run_prune_with_fake_gh(
-        self, root: Path, view_exit: int, failing_delete: str, failing_age_hours: int = 3
+        self,
+        root: Path,
+        view_exit: int,
+        failing_delete: str,
+        failing_age_hours: int = 3,
+        extra_assets: tuple[object, ...] = (),
+        assets_override: object = None,
     ) -> tuple[subprocess.CompletedProcess, list[str]]:
         """Runs prune-fuel-assets.py against a fake `gh` that lists `it-old*`/`fr-old*`/`hr-old*` and fails as told."""
         now = datetime.now(timezone.utc).timestamp()
@@ -445,8 +451,11 @@ class BuildFuelPricesTest(unittest.TestCase):
                 {"name": "fr-old00000.json.gz", "updatedAt": ago(3)},
                 {"name": "hr-old00000.json.gz", "updatedAt": ago(failing_age_hours)},
                 {"name": "it-old00000.json.gz", "updatedAt": ago(3)},
+                *extra_assets,
             ]
         }
+        if assets_override is not None:
+            assets = {"assets": assets_override}
         (root / "assets.json").write_text(json.dumps(assets), encoding="utf-8")
         deleted = root / "deleted.txt"
         bin_dir = root / "bin"
@@ -497,6 +506,26 @@ class BuildFuelPricesTest(unittest.TestCase):
     def test_prune_warns_when_the_release_cannot_be_listed(self):
         with tempfile.TemporaryDirectory() as tmp:
             result, deleted = self._run_prune_with_fake_gh(Path(tmp), view_exit=1, failing_delete="")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual([], deleted)
+            self.assertIn("::warning::could not list the fuel-prices release's files", result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_prune_skips_listed_entries_that_are_not_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, deleted = self._run_prune_with_fake_gh(
+                Path(tmp), view_exit=0, failing_delete="", extra_assets=("oops", None, ["x"], 7)
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(["fr-old00000.json.gz", "hr-old00000.json.gz", "it-old00000.json.gz"], deleted)
+            self.assertIn("::warning::skipped 4 listed fuel-prices release entries that are not objects", result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_prune_warns_when_the_listed_files_are_not_a_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, deleted = self._run_prune_with_fake_gh(
+                Path(tmp), view_exit=0, failing_delete="", assets_override={"name": "fr-old00000.json.gz"}
+            )
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual([], deleted)
             self.assertIn("::warning::could not list the fuel-prices release's files", result.stdout)
