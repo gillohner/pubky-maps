@@ -364,7 +364,11 @@ private fun SignedIn(
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("Sign out?") },
-            text = { Text("This phone forgets your Pubky data. It stays on your homeserver.") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("This phone forgets your Pubky data. It stays on your homeserver.")
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmSignOut = false

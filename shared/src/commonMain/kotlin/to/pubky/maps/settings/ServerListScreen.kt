@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -165,7 +167,11 @@ fun ServerListScreen(
         AlertDialog(
             onDismissRequest = { confirmingReset = false },
             title = { Text("Reset to the default servers?") },
-            text = { Text("Servers you added to this list are removed and the order goes back to the start.") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Servers you added to this list are removed and the order goes back to the start.")
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmingReset = false

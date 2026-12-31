@@ -83,7 +83,7 @@ See [Architecture](../architecture.md#the-rust-core) for how the Rust core does 
 
 The Account page shows sign-in with Pubky Ring or Pubky Passport and, once signed in, your Profile
 picture (or name initial), Profile name (wrapping up to two lines), shortened pubky (`8pin…mfye` without a `pubky` prefix),
-homeserver connection status, **Refresh**, and **Sign out**. When waiting with the QR code and **Get Pubky Ring**, wrapped **Google Play**, **App Store**, and **GitHub** buttons keep `8 dp` vertical spacing. Your Bookmarks, Collections, Posts,
+homeserver connection status, **Refresh**, and **Sign out** (with a scrollable confirmation dialog on short screens). When waiting with the QR code and **Get Pubky Ring**, wrapped **Google Play**, **App Store**, and **GitHub** buttons keep `8 dp` vertical spacing. Your Bookmarks, Collections, Posts,
 Routes and Tags live on the [You](you.md) page.
 
 On a screen wider than 720 dp (a tablet, a phone in landscape) the page is a 720 dp column in the
@@ -312,7 +312,7 @@ The **Bookmarks** screen opens from the search page (or from **You**).
   handle (or use **Move up** / **Move down** for TalkBack) to reorder places, and tap any place to
   add, edit or clear a note (`1–1000` characters, with extra top clearance at large fonts or narrow
   widths so the label stays clear below the bar). Closing with unsaved changes asks to discard
-  first; **Save** writes one revision (at most one new post version on your homeserver, keeping
+  first (scrolling on short screens); **Save** writes one revision (at most one new post version on your homeserver, keeping
   places added on another device and other Pubky apps' objects). Once a complete scan confirms no
   other own collection or waiting write uses an old private cover photo under
   `/priv/pubky.maps/covers/`, a replaced, removed or deleted private collection's cover file is
@@ -320,7 +320,7 @@ The **Bookmarks** screen opens from the search page (or from **You**).
   delete never undoes the edit). Public cover files under `/pub/social/v1/files/` are never deleted
   from the homeserver because `/pub/pubky.maps/` is not in the requested sign-in scopes and
   another post or Pubky app may share the same content-addressed file.
-  **Delete collection** in the top bar asks for confirmation first (noting any other Pubky apps'
+  **Delete collection** in the top bar asks for confirmation first (scrolling on short screens and noting any other Pubky apps'
   objects in it) before deleting the collection from this phone or your homeserver; bookmarked
   places stay bookmarked. Back returns to Bookmarks (or **You** when opened from **You**).
 - The screen shows each place's summary under its name, also for the places in collections. Two
