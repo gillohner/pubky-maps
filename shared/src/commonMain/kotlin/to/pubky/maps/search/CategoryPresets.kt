@@ -54,6 +54,15 @@ object CategoryPresets {
         return lookupIn(map, normalized, languages)
     }
 
+    /**
+     * Whether [normalized] is a name for [tag] in any language, only when presets are already in
+     * memory (false otherwise, without reading bundled assets).
+     */
+    internal fun namesTagInAnyLanguageIfLoaded(
+        normalized: String,
+        tag: OsmTag,
+    ): Boolean = normalized.isNotEmpty() && loader.current()?.values?.any { tag in it[normalized].orEmpty() } == true
+
     private fun lookupIn(
         map: Map<String, Map<String, List<OsmTag>>>,
         normalized: String,

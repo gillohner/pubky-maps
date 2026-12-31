@@ -7,6 +7,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -42,6 +43,7 @@ import to.pubky.maps.search.AlongRouteController
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteSearch
 import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.CategoryPresets
 import to.pubky.maps.search.InMemoryRecentSearchStore
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.PhotonPlace
@@ -4512,6 +4514,143 @@ class FuelPricesTest {
         }
         assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("station 91 Albany Hwy", wa))
     }
+
+    @Test
+    fun ninetyFiveOrNinetyEightInAPostcodeOrRoadNumberIsNoPetrolGrade() {
+        val france = listOf(FuelGrade.Diesel, FuelGrade.E10, FuelGrade.Petrol95, FuelGrade.Petrol98)
+        for (query in listOf("station 98000 Monaco", "Tankstelle A95", "station essence 95100 Argenteuil", "Shell Route 98")) {
+            assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery(query, france), query)
+        }
+        assertEquals(FuelGrade.E10, preferredFuelGradeForQuery("station 98000 Monaco", france, preferredFuel = "e10"))
+        // A road number beside a fuel word is still no grade.
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("Shell petrol station I-95", france))
+        for (
+        query in listOf(
+            "super 98",
+            "SP98",
+            "SP-98",
+            "sans plomb 98",
+            "sans-plomb 98",
+            "essence 98",
+            "98 octane",
+            "98 oktan",
+            "RON 98",
+            "Super 98 Monaco",
+            "98 E5",
+            "e5 98",
+            "super plus 98",
+            "premium 98",
+            "petrol 98",
+            "sin plomo 98",
+            "sem chumbo 98",
+            "gasolina 98",
+            "bensín 98",
+            "benzina 98",
+            "98 unleaded",
+            "98 super",
+            "98 super plus",
+            "98 benzin",
+        )
+        ) {
+            assertEquals(FuelGrade.Petrol98, preferredFuelGradeForQuery(query, france), query)
+        }
+        for (
+        query in listOf(
+            "super 95",
+            "Super-95",
+            "SP95",
+            "sp 95",
+            "Euro 95",
+            "eurosuper 95",
+            "bleifrei 95",
+            "95 octane",
+            "95-octane",
+            "95 oktan",
+            "e5",
+            "sp95-e5",
+            "95 E5",
+            "unleaded 95",
+            "sin plomo 95",
+            "sem chumbo 95",
+            "senza piombo 95",
+            "benzina 95",
+            "benzin 95",
+            "bencin 95",
+            "bensin 95",
+            "blyfri 95",
+            "gasolina 95",
+            "95 unleaded",
+            "95 gas",
+            "95 petrol",
+            "95 benzin",
+            "95 sin plomo",
+            "95 sans plomb",
+            "95 bleifrei",
+        )
+        ) {
+            assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery(query, france), query)
+        }
+        // E10 stays before Petrol 95 when both are named.
+        assertEquals(FuelGrade.E10, preferredFuelGradeForQuery("SP95-E10", france))
+        // E5 as part of another word or number is no grade either.
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("station e50 Bonn", france))
+        // After the number, SP, Euro, premium and gas before another word are a state, a price, a shop or a street,
+        // and a road number glued to a letter stays a road.
+        for (query in listOf("Posto Rua Augusta 95 SP", "98 euro", "95 Premium Outlets", "95 Gas Street", "Shell I-95 unleaded")) {
+            assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery(query, france), query)
+        }
+        val us = listOf(FuelGrade.Diesel, FuelGrade.Petrol87, FuelGrade.Petrol91)
+        assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery("gas station I-95", us, preferredFuel = "octane_87"))
+        for (query in listOf("i 95 gas", "exit 98 gas")) {
+            assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery(query, us, preferredFuel = "octane_87"), query)
+        }
+    }
+
+    @Test
+    fun aLoneNinetyFiveOrNinetyEightBesidePetrolStationOrNearMeWordsIsAGrade() =
+        runTest {
+            registerTestSearchAssets()
+            CategoryPresets.ensureLoaded(Dispatchers.Default)
+            val france = listOf(FuelGrade.Diesel, FuelGrade.E10, FuelGrade.Petrol95, FuelGrade.Petrol98)
+            for (
+            query in listOf(
+                "95 near me",
+                "95",
+                "fuel 95",
+                "95 fuel",
+                "gas 95",
+                "Tankstelle 95",
+                "gasolinera 95",
+                "nafta 95",
+                "petrol station 95",
+                "95 gas station nearby",
+                "station-service 95",
+                "95, near me",
+                "Tankstelle 95?",
+            )
+            ) {
+                assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery(query, france), query)
+            }
+            for (query in listOf("98 near me", "fuel 98", "Tankstelle 98", "98 petrol stations")) {
+                assertEquals(FuelGrade.Petrol98, preferredFuelGradeForQuery(query, france), query)
+            }
+            // A number glued to letters or digits, or beside any other word, is still a road, postcode or address.
+            for (
+            query in listOf(
+                "station 98000 Monaco",
+                "Tankstelle A95",
+                "petrol station I-95",
+                "I-95 near me",
+                "Shell Route 98",
+                "fuel Route 95",
+                "Tankstelle Hauptstrasse 95",
+                "gas station 950",
+                "ME 95",
+            )
+            ) {
+                assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery(query, france), query)
+            }
+        }
 
     @Test
     fun alongRouteShowsPetrol91BeforeLpgWhenThePreferredGradeIsMissing() {

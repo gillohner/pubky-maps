@@ -17,6 +17,7 @@ import to.pubky.maps.place.spatialCellKey
 import to.pubky.maps.place.spatialCellRangeForBox
 import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.namesFuelStations
 import kotlin.math.ceil
 import kotlin.math.roundToLong
 import kotlin.time.Instant
@@ -822,6 +823,53 @@ private val PETROL_91_QUERY_REGEX = Regex("""\bulp\b|\b(?:petrol|gasolina|unlead
 /** Petrol 87 / Magna / regular as its own fuel word, never a bare 87. */
 private val PETROL_87_QUERY_REGEX = Regex("""\bmagna\b|\bregular\b|\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*87\b""")
 
+/**
+ * Petrol 98 / 95 as their own fuel words (`super 98`, `SP-95`, `Euro 95`, `sin plomo 95`, `98 oktan`, `95 E5`), or as
+ * a number on its own beside petrol station words ([asksLoneGrade]), so a postcode (`98000 Monaco`), a road (`A95`,
+ * `I-95`) or a house number picks no grade.
+ */
+private const val PETROL_WORDS_EITHER_SIDE =
+    """super[\s-]*plus|eurosuper|super|e5|octane|oktan|ron|petrol|nafta|unleaded|essence|benzin|benzina|bencin|bens[ií]n|""" +
+        """blyfri|bleifrei|gasolina|sans[\s-]+plomb|sin[\s-]+plomo|sem[\s-]+chumbo|senza[\s-]+piombo"""
+
+// After the number, `SP` is a state (`Rua Augusta 95 SP`), `Euro` a price, `premium` a shop (`95 Premium Outlets`) and
+// `gas` beside other words a street or a road (`95 Gas Street`, `I 95 gas`), so they count only before it, and `95 gas`
+// only as the whole query.
+private const val PETROL_WORDS_BEFORE_GRADE = "sp|euro|premium|gas|$PETROL_WORDS_EITHER_SIDE"
+
+// The number after a fuel word, or followed by one but not glued to a road's letter (`I-95 unleaded`).
+private fun petrolGradeQueryRegex(grade: Int): Regex =
+    Regex(
+        """\b(?:$PETROL_WORDS_BEFORE_GRADE)[\s-]*$grade\b|""" +
+            """(?<![\p{L}\p{N}-])$grade[\s-]*(?:$PETROL_WORDS_EITHER_SIDE)\b|^$grade[\s-]*gas$""",
+    )
+
+private val PETROL_98_QUERY_REGEX = petrolGradeQueryRegex(98)
+
+/** Words that only ask for places near the phone, as in `95 near me`. */
+private val NEAR_ME_WORDS = setOf("near", "nearby", "nearest", "closest", "around", "here")
+
+private val QUERY_WORD_SPLIT = Regex("""\s+""")
+
+/**
+ * Whether [q] names [grade] as a word of its own with nothing else but words for petrol stations
+ * ([namesFuelStations]: `fuel 95`, `Tankstelle 98`, `95 gas station`) or near-me words (`95 near me`). A number glued to
+ * letters or digits (`A95`, `I-95`, `98000`) or beside any other word (`Shell Route 98`) is a road, postcode or address.
+ */
+private fun asksLoneGrade(
+    q: String,
+    grade: String,
+): Boolean {
+    // "me" only counts after "near": `ME 95` is a road in Maine.
+    val words = q.replace("near me", " ").split(QUERY_WORD_SPLIT).map { word -> word.trim { !it.isLetterOrDigit() } }
+    if (grade !in words) return false
+    val rest = words.filter { it.isNotEmpty() && it != grade && it !in NEAR_ME_WORDS }
+    return rest.isEmpty() || namesFuelStations(rest.joinToString(" "))
+}
+
+/** Petrol 95 also by `E5` alone, the European pump label for it. */
+private val PETROL_95_QUERY_REGEX = Regex("""\be5\b|${petrolGradeQueryRegex(95).pattern}""")
+
 /** Mexican Premium gasoline (`"premium"` / `"gasolina premium"`), matched only where Petrol 87 coexists. */
 private val MX_PREMIUM_QUERY_REGEX = Regex("""\b(?:gasolina\s+)?premium\b""")
 
@@ -885,7 +933,7 @@ fun preferredFuelGradeForQuery(
                 listOf(FuelGrade.Diesel, FuelGrade.DieselPlus)
             }
 
-            "fuel:octane_98" in requiredFactKeys || q.contains("98") -> {
+            "fuel:octane_98" in requiredFactKeys || PETROL_98_QUERY_REGEX.containsMatchIn(q) || asksLoneGrade(q, "98") -> {
                 listOf(FuelGrade.Petrol98)
             }
 
@@ -940,8 +988,8 @@ fun preferredFuelGradeForQuery(
 
             "fuel:octane_95" in requiredFactKeys ||
                 "fuel:e5" in requiredFactKeys ||
-                q.contains("95") ||
-                q.contains("e5") -> {
+                PETROL_95_QUERY_REGEX.containsMatchIn(q) ||
+                asksLoneGrade(q, "95") -> {
                 listOf(FuelGrade.Petrol95, FuelGrade.E10)
             }
 
