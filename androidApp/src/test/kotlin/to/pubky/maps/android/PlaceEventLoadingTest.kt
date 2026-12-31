@@ -109,14 +109,14 @@ class PlaceEventLoadingTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Tomorrow, 19:00–22:00 · 850 m").assertExists()
+        compose.onNodeWithText("Tomorrow, 19:00–22:00\u00A0· 850\u00A0m").assertExists()
         val loadingBounds = compose.onNodeWithTag("header").getUnclippedBoundsInRoot()
         val loadingHeight = loadingBounds.bottom - loadingBounds.top
 
         // If the card read fails (offline / Pinakes down), the event time stays visible.
         shown = PlacePageState(place = place, loading = emptySet(), failed = setOf(PlacePart.Card))
         compose.waitForIdle()
-        compose.onNodeWithText("Tomorrow, 19:00–22:00 · 850 m").assertExists()
+        compose.onNodeWithText("Tomorrow, 19:00–22:00\u00A0· 850\u00A0m").assertExists()
 
         // When a matching scheduled card arrives, the header height stays identical (no sheet stop jump).
         val scheduledCard =
@@ -158,7 +158,7 @@ class PlaceEventLoadingTest {
                 loading = emptySet(),
             )
         compose.waitForIdle()
-        compose.onNodeWithText("Cancelled · Tomorrow, 19:00–22:00 · 850 m").assertExists()
+        compose.onNodeWithText("Cancelled\u00A0· Tomorrow, 19:00–22:00\u00A0· 850\u00A0m").assertExists()
     }
 
     @Test
@@ -195,6 +195,6 @@ class PlaceEventLoadingTest {
         }
         compose.waitForIdle()
         // 18:00Z–21:00Z in America/New_York (EST = UTC-5) is 13:00–16:00, not Zürich 19:00–22:00.
-        compose.onNodeWithText("Tomorrow, 13:00–16:00 · 850 m").assertExists()
+        compose.onNodeWithText("Tomorrow, 13:00–16:00\u00A0· 850\u00A0m").assertExists()
     }
 }

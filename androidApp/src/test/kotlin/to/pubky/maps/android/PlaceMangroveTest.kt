@@ -134,7 +134,7 @@ class PlaceMangroveTest {
         }
 
         compose.onNodeWithText("Reviews from Mangrove").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("4.2 / 5 · 4 reviews").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("4.2 / 5\u00A0· 4 reviews").performScrollTo().assertIsDisplayed()
         compose
             .onNode(
                 SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("4.2 out of 5, 4 reviews")),

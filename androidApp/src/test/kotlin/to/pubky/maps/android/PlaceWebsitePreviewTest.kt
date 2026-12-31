@@ -378,7 +378,7 @@ class PlaceWebsitePreviewTest {
             "wikimedia_commons",
         )
 
-    private val commonsCreditText = "Photo: Ilya Hirschberg (Kreecher) · CC BY-SA 4.0 · Wikimedia Commons"
+    private val commonsCreditText = "Photo: Ilya Hirschberg (Kreecher)\u00A0· CC BY-SA 4.0\u00A0· Wikimedia Commons"
 
     /** A card photo beside a Pubky photo, so the card photo sits in the 140 dp strip. */
     private val stripPage =

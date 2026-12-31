@@ -15,6 +15,8 @@ import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.eventTimeText
 import to.pubky.maps.search.isEventType
 import to.pubky.maps.search.schemaTypeLabel
+import to.pubky.maps.ui.FACT_SEPARATOR
+import to.pubky.maps.ui.factsLine
 import kotlin.time.Instant
 
 // What the place page says, as plain functions of its state, so the wording is tested without
@@ -347,11 +349,11 @@ fun eventLine(
         }
     return when (event.status) {
         // Under way or over, its time is no use: "Cancelled · Now, until 22:00" would say it is on.
-        EventStatus.Cancelled -> EventLine(if (tone == EventTone.Plain) "Cancelled · $text" else "Cancelled", EventTone.Off)
+        EventStatus.Cancelled -> EventLine(if (tone == EventTone.Plain) factsLine("Cancelled", text) else "Cancelled", EventTone.Off)
 
         EventStatus.Postponed -> EventLine("Postponed", EventTone.Off)
 
-        EventStatus.MovedOnline -> EventLine(if (over) text else "Online · $text", tone)
+        EventStatus.MovedOnline -> EventLine(if (over) text else factsLine("Online", text), tone)
 
         EventStatus.Scheduled -> EventLine(text, tone)
     }
@@ -426,7 +428,7 @@ val PlacePageState.summaryPartial: Boolean get() = card == null && PlacePart.Car
 fun PlacePageState.detailText(provider: LinkProvider?): String? {
     val where = if (cardLoading) place.copy(address = address).detailLine() else address
     return listOfNotNull(where, provider?.let { "From ${it.withArticle} link" })
-        .joinToString(" · ")
+        .joinToString(FACT_SEPARATOR)
         .ifEmpty { null }
 }
 
@@ -734,7 +736,7 @@ fun creditText(
         "$what: " + (credit.author ?: providerName(credit.provider)),
         credit.license?.let(::licenceText),
         providerName(credit.provider).takeIf { credit.author != null },
-    ).joinToString(" · ")
+    ).joinToString(FACT_SEPARATOR)
 
 private fun providerName(provider: String): String =
     when (provider) {

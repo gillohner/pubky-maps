@@ -258,7 +258,7 @@ class PlaceAboutTest {
         }
         compose.onNodeWithText("About").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Instant Pinakes summary.").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Text: Wikidata · CC0 1.0").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Text: Wikidata\u00A0· CC0 1.0").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Wikipedia, CC BY-SA 4.0").assertCountEquals(0)
     }
 

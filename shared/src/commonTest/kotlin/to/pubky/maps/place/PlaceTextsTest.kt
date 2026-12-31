@@ -115,7 +115,7 @@ class PlaceTextsTest {
         val loading = PlacePageState(tapped)
         assertTrue(loading.cardLoading)
         assertEquals("47.37, 8.54", loading.detailText(provider = null))
-        assertEquals("47.37, 8.54 · From a Google Maps link", loading.detailText(LinkProvider.Google))
+        assertEquals("47.37, 8.54\u00A0· From a Google Maps link", loading.detailText(LinkProvider.Google))
         // An address known before the card wins, as once it is in.
         assertEquals("Napfgasse 4", PlacePageState(tapped.copy(address = "Napfgasse 4")).detailText(provider = null))
         // A dropped pin's title is its coordinates: they are not said twice.
@@ -286,7 +286,7 @@ class PlaceTextsTest {
     fun credits() {
         val credit =
             PlaceCredit("image", "Ilya Hirschberg (Kreecher)", "CC-BY-SA-4.0", null, "https://commons.wikimedia.org/x", "wikimedia_commons")
-        assertEquals("Photo: Ilya Hirschberg (Kreecher) · CC BY-SA 4.0 · Wikimedia Commons", creditText("Photo", credit))
+        assertEquals("Photo: Ilya Hirschberg (Kreecher)\u00A0· CC BY-SA 4.0\u00A0· Wikimedia Commons", creditText("Photo", credit))
         assertEquals("Text: Wikidata", creditText("Text", credit.copy(author = null, license = null, provider = "wikidata")))
     }
 
@@ -450,7 +450,7 @@ class PlaceTextsTest {
         assertEquals(EventLine("Now, until 12:30", EventTone.Now), line("2026-12-14T08:00:00Z", "2026-12-14T11:30:00Z"))
         assertEquals(EventLine("Ended", EventTone.Off), line("2026-12-14T07:00:00Z", "2026-12-14T08:00:00Z"))
         assertEquals(
-            EventLine("Cancelled · Tomorrow, 19:00", EventTone.Off),
+            EventLine("Cancelled\u00A0· Tomorrow, 19:00", EventTone.Off),
             line("2026-12-15T18:00:00Z", status = EventStatus.Cancelled),
         )
         assertEquals(
@@ -460,12 +460,12 @@ class PlaceTextsTest {
         )
         assertEquals(EventLine("Postponed", EventTone.Off), line("2026-12-15T18:00:00Z", status = EventStatus.Postponed))
         assertEquals(
-            EventLine("Online · Tomorrow, 19:00", EventTone.Plain),
+            EventLine("Online\u00A0· Tomorrow, 19:00", EventTone.Plain),
             line("2026-12-15T18:00:00Z", status = EventStatus.MovedOnline),
         )
         assertEquals(EventLine("Ended", EventTone.Off), line("2026-12-13T18:00:00Z", status = EventStatus.MovedOnline))
         assertEquals(
-            EventLine("Online · Now, until 12:30", EventTone.Now),
+            EventLine("Online\u00A0· Now, until 12:30", EventTone.Now),
             line("2026-12-14T08:00:00Z", "2026-12-14T11:30:00Z", EventStatus.MovedOnline),
         )
         assertEquals(
@@ -475,7 +475,7 @@ class PlaceTextsTest {
         )
         assertEquals(EventLine("Now", EventTone.Now), line("2026-12-14T08:00:00Z"), "started without an end stays Now")
         assertEquals(
-            EventLine("Online · Now", EventTone.Now),
+            EventLine("Online\u00A0· Now", EventTone.Now),
             line("2026-12-14T08:00:00Z", status = EventStatus.MovedOnline),
         )
         assertEquals(

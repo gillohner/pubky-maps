@@ -39,7 +39,7 @@ source "$here/emulator-lib.sh"
 nbsp=$(printf '\xc2\xa0')
 
 # Waits up to $2 seconds for a node whose text starts with $1 (the kind line carries the distance
-# once location is granted: "Café · 790 m"); prints its centre.
+# once location is granted: "Café${nbsp}· 790 m"); prints its centre.
 wait_for_start() {
     local deadline=$((SECONDS + $2)) dump
     while ((SECONDS < deadline)); do
