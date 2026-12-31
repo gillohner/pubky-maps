@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,16 +13,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
@@ -199,5 +205,33 @@ class ThemeSettingTest {
         compose.waitForIdle()
         assertFalse(appDark!!)
         assertEquals(listOf(true, false), reported)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-notnight-mdpi")
+    fun themeDialogScrollsOnShortLandscapePhoneAtLargeFont() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                AppTheme(settings, onDarkChange = { reported += it }) {
+                    SettingsScreen(
+                        appInfo = AppInfo(versionName = "0.1.0-edge.11", versionCode = 1_000_011),
+                        settings = settings,
+                        onOpenServers = {},
+                        onOpenStoredOnline = {},
+                        onOpenOpenIn = {},
+                        onThemeChange = { choice -> settings = settings.copy(theme = choice) },
+                        onOpenMushroomPickingBans = { openedBans++ },
+                        onOpenLicences = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        openThemeDialog()
+        compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog())).assertExists()
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        compose.onNode(hasText("Dark") and isSelectable()).performScrollTo().performClick()
+        assertEquals(ThemeChoice.Dark, settings.theme)
     }
 }

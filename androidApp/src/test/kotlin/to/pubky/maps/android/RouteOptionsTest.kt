@@ -6,6 +6,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
@@ -13,6 +18,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziComposeOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -176,6 +184,80 @@ class RouteOptionsTest {
         assertTrue(openedMyVehicle)
         compose.onNodeWithText("Done").assertDoesNotExist()
         compose.onNodeWithText("Size, weight and fuel").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun routeOptionToggleKeepsHorizontalGapBeforeSwitchOnNarrowLargeFontScreen() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    CompositionLocalProvider(
+                        LocalRouteOptions provides
+                            RouteOptions(
+                                vehicle = vehicle,
+                                onVehicleChange = { store(it) },
+                                onOpenMyVehicle = {},
+                            ),
+                    ) {
+                        RouteScreen(route)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Route options").performClick()
+        compose.waitForIdle()
+
+        val rowBounds =
+            compose
+                .onNode(
+                    SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch) and hasText("Avoid motorways"),
+                ).getUnclippedBoundsInRoot()
+        val textBounds =
+            compose.onNodeWithText("Avoid motorways", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        // Material 3 Switch width is 52.dp; text box must leave at least Space.md (12.dp) before it.
+        val gapToSwitch = (rowBounds.right - 52.dp) - textBounds.right
+        assertTrue("expected >= 12.dp gap before switch, got $gapToSwitch", gapToSwitch >= 12.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun routeOptionToggleKeepsHorizontalGapBeforeSwitchInRtl() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = 2f),
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+            ) {
+                PubkyMapsTheme {
+                    CompositionLocalProvider(
+                        LocalRouteOptions provides
+                            RouteOptions(
+                                vehicle = vehicle,
+                                onVehicleChange = { store(it) },
+                                onOpenMyVehicle = {},
+                            ),
+                    ) {
+                        RouteScreen(route)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Route options").performClick()
+        compose.waitForIdle()
+
+        val rowBounds =
+            compose
+                .onNode(
+                    SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch) and hasText("Avoid motorways"),
+                ).getUnclippedBoundsInRoot()
+        val textBounds =
+            compose.onNodeWithText("Avoid motorways", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val gapToSwitch = textBounds.left - (rowBounds.left + 52.dp)
+        assertTrue("expected >= 12.dp gap before switch in RTL, got $gapToSwitch", gapToSwitch >= 12.dp)
     }
 }
 

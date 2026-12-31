@@ -1,8 +1,11 @@
 package to.pubky.maps.android
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assert
@@ -11,20 +14,28 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsToggleable
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,6 +44,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routes.HIDDEN_PRIVATE_ROUTES_LINE
@@ -48,6 +60,7 @@ import to.pubky.maps.routes.toPrivateRouteDraft
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.ShareGpxDialog
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.TouchTarget
@@ -57,6 +70,7 @@ import to.pubky.maps.you.YouScreen
 import to.pubky.maps.you.youUiState
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
 class SavedRoutesUiTest {
     @get:Rule
@@ -433,5 +447,216 @@ class SavedRoutesUiTest {
         }
         compose.onNode(hasScrollAction()).performScrollToNode(hasText(HIDDEN_PRIVATE_ROUTES_LINE))
         compose.onNodeWithText(HIDDEN_PRIVATE_ROUTES_LINE).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun largeFontNarrowPhoneShowsFullRouteNameAndAllFactsWithoutEllipsis() {
+        val longRoute =
+            SavedRoute(
+                id = "r_long",
+                name = "To Kunsthaus Zürich by bike",
+                kind = SavedRouteKind.Track,
+                meters = 123_000.0,
+                seconds = 38_100.0,
+                climbUpMeters = 1468.0,
+                climbDownMeters = 1230.0,
+                waypointsCount = 4,
+                kept = Kept.Private,
+                pending = true,
+                previewLines = listOf(listOf(zurich, uetliberg)),
+                savedAt = 300L,
+            )
+        val opened = mutableListOf<String>()
+        val shared = mutableListOf<String>()
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = 2f),
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+            ) {
+                PubkyMapsTheme {
+                    SavedRoutesScreen(
+                        routes = listOf(longRoute),
+                        onBack = {},
+                        onOpen = { opened += it },
+                        onRename = { _, _ -> },
+                        onShare = { id, _ -> shared += id },
+                        onDelete = {},
+                        showStorageBadges = true,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val titleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("To Kunsthaus Zürich by bike", useUnmergedTree = true).performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult,
+        ) { it(titleLayouts) }
+        val titleLayout = titleLayouts.single()
+        assertTrue("title overflowed: lines=${titleLayout.lineCount}", !titleLayout.hasVisualOverflow && !titleLayout.didOverflowHeight)
+        assertTrue(
+            "expected Kunsthaus to stay on its line without mid-word break, got ${titleLayout.lineCount} lines",
+            titleLayout.lineCount <= 3,
+        )
+
+        val factsLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(hasText("4 waypoints", substring = true), useUnmergedTree = true).performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult,
+        ) { it(factsLayouts) }
+        val factsLayout = factsLayouts.single()
+        assertTrue(
+            "facts overflowed: lines=${factsLayout.lineCount}, hasVisualOverflow=${factsLayout.hasVisualOverflow}",
+            !factsLayout.hasVisualOverflow && !factsLayout.didOverflowHeight,
+        )
+        assertTrue("expected more than 3 wrapped lines at 280 dp 200 % font, got ${factsLayout.lineCount}", factsLayout.lineCount > 3)
+
+        // Pending row text inherits bodyMedium (14.sp, not 16.sp bodyLarge) in the stacked layout.
+        val pendingLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Not sent yet", useUnmergedTree = true).performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult,
+        ) { it(pendingLayouts) }
+        assertEquals(
+            14.sp,
+            pendingLayouts
+                .single()
+                .layoutInput.style.fontSize,
+        )
+
+        val row = compose.onNodeWithText("To Kunsthaus Zürich by bike").assertHasClickAction()
+        val actions =
+            row
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsActions.CustomActions)
+                .orEmpty()
+        assertEquals(listOf("Rename", "Share as GPX file", "Delete"), actions.map { it.label })
+        val rowBounds = row.getUnclippedBoundsInRoot()
+        assertTrue("row height ${rowBounds.bottom - rowBounds.top} < $TouchTarget", rowBounds.bottom - rowBounds.top >= TouchTarget)
+        row.performClick()
+        assertEquals(listOf("r_long"), opened)
+
+        val moreTouch =
+            compose
+                .onNodeWithContentDescription("More actions for To Kunsthaus Zürich by bike")
+                .fetchSemanticsNode()
+                .touchBoundsInRoot
+        with(compose.density) {
+            assertTrue("more width ${moreTouch.width.toDp()} < $TouchTarget", moreTouch.width.toDp() >= TouchTarget - 0.5.dp)
+            assertTrue("more height ${moreTouch.height.toDp()} < $TouchTarget", moreTouch.height.toDp() >= TouchTarget - 0.5.dp)
+        }
+        compose.onNodeWithContentDescription("More actions for To Kunsthaus Zürich by bike").performClick()
+        compose.onNodeWithText("Share as GPX file").performClick()
+        compose.onNodeWithText("Share").performClick()
+        assertEquals(listOf("r_long"), shared)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-notnight-mdpi")
+    fun shareGpxDialogScrollsOnShortLandscapePhoneAtLargeFont() {
+        val confirmed = mutableListOf<Boolean>()
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale = 2f),
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+            ) {
+                PubkyMapsTheme {
+                    ShareGpxDialog(
+                        defaultTrimEnds = true,
+                        canTrimEnds = true,
+                        onConfirm = { confirmed += it },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNode(isDialog()).assertIsDisplayed()
+        compose.onNode(hasScrollAction()).assertExists()
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        compose.onNodeWithText("Share").assertIsDisplayed()
+        compose.onNodeWithText("Hides where you started and finished.").performScrollTo().assertIsDisplayed()
+        val toggle = compose.onNodeWithText("Cut first and last 200 m").assertIsToggleable()
+        val toggleBounds = toggle.getUnclippedBoundsInRoot()
+        assertTrue(
+            "toggle height ${toggleBounds.bottom - toggleBounds.top} < $TouchTarget",
+            toggleBounds.bottom - toggleBounds.top >= TouchTarget,
+        )
+        toggle.performClick()
+        compose.onNodeWithText("Share").performClick()
+        assertEquals(listOf(false), confirmed)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-notnight-mdpi")
+    fun shareGpxDialogTooShortToTrimScrollsAndConfirmsUntrimmed() {
+        val confirmed = mutableListOf<Boolean>()
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    ShareGpxDialog(
+                        defaultTrimEnds = true,
+                        canTrimEnds = false,
+                        onConfirm = { confirmed += it },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNode(isDialog()).assertIsDisplayed()
+        compose.onNodeWithText("Too short to cut 200 m from both ends.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Cut first and last 200 m").assertIsNotEnabled()
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        compose.onNodeWithText("Share").assertIsDisplayed().performClick()
+        assertEquals(listOf(false), confirmed)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun normalFontNarrowPhoneKeepsTwoAndThreeLineCaps() {
+        val longRoute =
+            SavedRoute(
+                id = "r_norm",
+                name = "Long route title across central Switzerland and the Alps towards Lucerne",
+                kind = SavedRouteKind.Track,
+                meters = 123_000.0,
+                seconds = 38_100.0,
+                climbUpMeters = 1468.0,
+                climbDownMeters = 1230.0,
+                waypointsCount = 1234,
+                previewLines = listOf(listOf(zurich, uetliberg)),
+                savedAt = 300L,
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                SavedRoutesScreen(
+                    routes = listOf(longRoute),
+                    onBack = {},
+                    onOpen = {},
+                    onRename = { _, _ -> },
+                    onShare = { _, _ -> },
+                    onDelete = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        val titleLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(longRoute.name, useUnmergedTree = true).performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult,
+        ) { it(titleLayouts) }
+        assertEquals(2, titleLayouts.single().lineCount)
+
+        val factsLayouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(hasText("waypoints", substring = true), useUnmergedTree = true).performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult,
+        ) { it(factsLayouts) }
+        assertEquals(3, factsLayouts.single().lineCount)
     }
 }

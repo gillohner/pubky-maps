@@ -159,7 +159,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - **Share as GPX file?** asks first before sending the file, warning that anyone you share it with
   can see its path and offering **Cut first and last 200 m** (`GPX_SHARE_TRIM_METERS`, checked by
   default for every track with a line whenever trimming leaves a line outside both 200 m end circles,
-  disabled with "Too short to cut 200 m from both ends." otherwise). With trimming checked, both ends
+  disabled with "Too short to cut 200 m from both ends." otherwise; the dialog scrolls on short
+  screens at large fonts). With trimming checked, both ends
   are cut until the line is both 200 m along and more than 200 m away from the original start and end
   as the crow flies, any later parts passing back inside those two 200 m circles are omitted as gaps
   between segments, and waypoints within 200 m of the original endpoints are omitted, while the file's

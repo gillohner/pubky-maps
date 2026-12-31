@@ -459,7 +459,7 @@ private fun ThemeChoiceDialog(
         onDismissRequest = onDismiss,
         title = { Text("Theme") },
         text = {
-            Column(Modifier.selectableGroup()) {
+            Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
                 for (choice in ThemeChoice.entries) {
                     RadioRow(selected = choice == selected, title = choice.title, onSelect = { onSelect(choice) })
                 }

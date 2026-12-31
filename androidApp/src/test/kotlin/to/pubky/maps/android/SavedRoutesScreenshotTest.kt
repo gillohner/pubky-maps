@@ -33,6 +33,7 @@ class SavedRoutesScreenshotTest {
         val heightDp: Int,
     ) {
         Phone(412, 915),
+        SplitPhone(280, 915),
         Tablet(1280, 800),
     }
 
@@ -148,6 +149,29 @@ class SavedRoutesScreenshotTest {
         }
 
     @Test
+    fun savedRoutesLongLargeFontSplitPhoneLight() =
+        capture("saved-routes-long", Device.SplitPhone, dark = false, largeFont = true) {
+            SavedRoutesScreen(
+                routes =
+                    listOf(
+                        routes[1].copy(
+                            name = "To Kunsthaus Zürich by bike",
+                            meters = 123_000.0,
+                            seconds = 38_100.0,
+                            climbUpMeters = 1468.0,
+                            climbDownMeters = 1230.0,
+                            waypointsCount = 4,
+                        ),
+                    ),
+                onBack = {},
+                onOpen = {},
+                onRename = { _, _ -> },
+                onShare = { _, _ -> },
+                onDelete = {},
+            )
+        }
+
+    @Test
     fun savedRoutesEmptyPhoneLight() =
         capture("saved-routes-empty", Device.Phone, dark = false) {
             SavedRoutesScreen(routes = emptyList(), onBack = {}, onOpen = {}, onRename = { _, _ -> }, onShare = { _, _ -> }, onDelete = {})
@@ -215,6 +239,17 @@ class SavedRoutesScreenshotTest {
     @Test
     fun shareGpxDialogPhoneDark() =
         capture("share-gpx-dialog", Device.Phone, dark = true) {
+            ShareGpxDialog(
+                defaultTrimEnds = true,
+                canTrimEnds = true,
+                onConfirm = {},
+                onDismiss = {},
+            )
+        }
+
+    @Test
+    fun shareGpxDialogLargeFontPhoneLight() =
+        capture("share-gpx-dialog", Device.Phone, dark = false, largeFont = true) {
             ShareGpxDialog(
                 defaultTrimEnds = true,
                 canTrimEnds = true,
