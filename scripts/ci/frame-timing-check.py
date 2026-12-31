@@ -428,7 +428,8 @@ expect(gps.decode("_p~iF~ps|U_ulLnnqC_mqNvxq`@", 1e5) == [(38.5, -120.2), (40.7,
 
 def benchmark_distance_problem(text):
     """Returns a problem if FrameTimingBenchmark asserts metric route distances without pinning kilometres."""
-    if not re.search(r'"[^"]*\b\d+(?:\.\d+)?\s*(?:km|m)"', text):
+    # The number and its unit are joined by a no-break space the benchmark writes as \u00A0.
+    if not re.search(r'"[^"]*\b\d+(?:\.\d+)?(?:\s|\\u00A0)*(?:km|m)"', text):
         return None
     settings = re.search(r'val\s+settings\s*:\s*String\s*=\s*(.*?)\n\s*\}', text, re.DOTALL)
     if not settings:
@@ -447,7 +448,7 @@ if err := benchmark_distance_problem(benchmark_file.read_text(encoding="utf-8"))
 expect(
     benchmark_distance_problem(
         'val settings: String =\n    """{"schemaVersion": 1, "servers": {}"""\n}\n'
-        'const val ROUTE_SUMMARY = "5 min\\u00A0· 1.4 km"'
+        'const val ROUTE_SUMMARY = "5\\u00A0min\\u00A0· 1.4\\u00A0km"'
     )
     is not None,
     "benchmark_distance_problem accepted missing distance setting",
@@ -456,7 +457,7 @@ expect(
     benchmark_distance_problem(
         '// "distance": "kilometres"\n'
         'val settings: String =\n    """{"schemaVersion": 1, "servers": {}"""\n}\n'
-        'const val ROUTE_SUMMARY = "5 min\\u00A0· 1.4 km"'
+        'const val ROUTE_SUMMARY = "5\\u00A0min\\u00A0· 1.4\\u00A0km"'
     )
     is not None,
     "benchmark_distance_problem accepted comment outside Servers.settings",
@@ -464,7 +465,7 @@ expect(
 expect(
     benchmark_distance_problem(
         'val settings: String =\n    """{"schemaVersion": 1, "distance": "kilometres", "servers": {}"""\n}\n'
-        'const val ROUTE_SUMMARY = "5 min\\u00A0· 1.4 km"'
+        'const val ROUTE_SUMMARY = "5\\u00A0min\\u00A0· 1.4\\u00A0km"'
     )
     is None,
     "benchmark_distance_problem rejected pinned kilometres setting",

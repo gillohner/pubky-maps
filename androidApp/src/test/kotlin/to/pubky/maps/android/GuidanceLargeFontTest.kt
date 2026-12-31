@@ -130,7 +130,7 @@ class GuidanceLargeFontTest {
         guiding(fontScale = 2f)
         assertEquals(24f, endsWordInset().value, 0.5f)
         val end = compose.onNodeWithText("End").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val left = compose.onNodeWithText("3 min\u00A0· 870 m").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val left = compose.onNodeWithText("3\u00A0min\u00A0· 870\u00A0m").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("End is inside the 412 dp screen: $end", end.left.value >= 0f && end.right.value <= 412f)
         assertTrue("the time left is not squeezed by End: $left, $end", left.right <= end.left || end.top >= left.bottom)
     }

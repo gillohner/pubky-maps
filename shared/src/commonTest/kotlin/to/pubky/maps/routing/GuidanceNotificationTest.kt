@@ -78,7 +78,7 @@ class GuidanceNotificationTest {
         assertNotNull(content)
         assertTrue(content.title.endsWith("\u00A0· Turn right onto Museumstrasse."), "unexpected title: ${content.title}")
         assertTrue(content.body.contains("Arrive at 10:05") || content.body.contains("Arrive at 11:05"), "unexpected body: ${content.body}")
-        assertTrue(content.body.contains("5 min\u00A0· "), "unexpected body: ${content.body}")
+        assertTrue(content.body.contains("5\u00A0min\u00A0· 790\u00A0m"), "unexpected body: ${content.body}")
     }
 
     @Test

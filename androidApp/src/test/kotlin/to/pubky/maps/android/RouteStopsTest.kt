@@ -212,16 +212,16 @@ class RouteStopsTest {
         compose.waitForIdle()
 
         // Total in header.
-        compose.onNodeWithText("9 min\u00A0· 2.5 km").assertIsDisplayed()
+        compose.onNodeWithText("9\u00A0min\u00A0· 2.5\u00A0km").assertIsDisplayed()
         compose.onNodeWithText("Arrive at 12:09").assertIsDisplayed()
         // Per-stop arrival and leg summary in sheet body.
         compose.onNodeWithText("Stops").assertIsDisplayed()
-        compose.onNodeWithText("Arrive at 12:03\u00A0· 3 min\u00A0· 820 m").assertIsDisplayed()
-        compose.onNodeWithText("Arrive at 12:07\u00A0· 4 min\u00A0· 950 m").assertIsDisplayed()
-        compose.onNodeWithText("Arrive at 12:09\u00A0· 3 min\u00A0· 680 m").assertIsDisplayed()
+        compose.onNodeWithText("Arrive at 12:03\u00A0· 3\u00A0min\u00A0· 820\u00A0m").assertIsDisplayed()
+        compose.onNodeWithText("Arrive at 12:07\u00A0· 4\u00A0min\u00A0· 950\u00A0m").assertIsDisplayed()
+        compose.onNodeWithText("Arrive at 12:09\u00A0· 3\u00A0min\u00A0· 680\u00A0m").assertIsDisplayed()
         // Steps grouped by leg, and tapping a step in leg 2 reports its global index.
-        compose.onNodeWithText("To Central\u00A0· 3 min\u00A0· 820 m").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("To Conditorei Schober\u00A0· 4 min\u00A0· 950 m").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("To Central\u00A0· 3\u00A0min\u00A0· 820\u00A0m").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("To Conditorei Schober\u00A0· 4\u00A0min\u00A0· 950\u00A0m").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Head east onto Münstergasse.").performScrollTo().performClick()
         assertEquals(listOf("step 3"), tapped)
     }
@@ -504,7 +504,7 @@ class RouteStopsTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("9 min\u00A0· 2.5 km").assertIsDisplayed()
+        compose.onNodeWithText("9\u00A0min\u00A0· 2.5\u00A0km").assertIsDisplayed()
         val startBounds = compose.onNode(hasText("Start") and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("Start button bottom ${startBounds.bottom} must fit within 360 dp height", startBounds.bottom.value <= 360f)
         assertTrue(

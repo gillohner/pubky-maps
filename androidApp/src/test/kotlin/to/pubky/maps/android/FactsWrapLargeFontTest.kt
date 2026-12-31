@@ -60,6 +60,9 @@ import to.pubky.maps.routing.CameraWarning
 import to.pubky.maps.routing.CameraWarningStrip
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
+import to.pubky.maps.routing.GuidanceBar
+import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TransitItinerary
 import to.pubky.maps.routing.TransitLeg
@@ -204,6 +207,88 @@ class FactsWrapLargeFontTest {
         show { RouteScreen(RouteFixtures.ui(directions, arrival = "12:09", legArrivals = listOf("12:03", "12:07", "12:09"))) }
         val wrapped = assertNoLineStartsWithTheDotAtAnyWidth()
         assertTrue("the stops' arrivals and the vehicle line wrap at 200 % ($wrapped wrapped)", wrapped >= 100)
+    }
+
+    /**
+     * From a 200 dp split screen to a 412 dp phone in 2 dp steps: no shown text ends a line with a
+     * number whose unit starts the next one ("1.4" over "km", "5" over "min"). Returns how many texts
+     * with a number and a unit wrapped at any width, so a test can check it measured a wrap at all.
+     */
+    private fun assertNoNumberLeavesItsUnitAtAnyWidth(): Int {
+        val unitAfterNumber = Regex("""^[\u00A0 ]*(km|m|mi|ft|min|h)\b""")
+        val numberWithUnit = Regex("""\d[\u00A0 ](km|m|mi|ft|min|h)\b""")
+        var wrapped = 0
+        for (w in 200..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            val texts =
+                SemanticsMatcher("has a number with its unit") { node ->
+                    node.config
+                        .getOrNull(SemanticsProperties.Text)
+                        .orEmpty()
+                        .any { numberWithUnit.containsMatchIn(it.text) }
+                }
+            for (node in compose.onAllNodes(texts, useUnmergedTree = true).fetchSemanticsNodes()) {
+                val results = mutableListOf<TextLayoutResult>()
+                node.config
+                    .getOrNull(SemanticsActions.GetTextLayoutResult)
+                    ?.action
+                    ?.invoke(results) ?: continue
+                val layout = results.singleOrNull() ?: continue
+                val text = layout.layoutInput.text.text
+                if (layout.lineCount > 1) wrapped++
+                for (line in 0 until layout.lineCount - 1) {
+                    val shown = text.substring(layout.getLineStart(line), layout.getLineEnd(line)).trimEnd('\u00A0', ' ')
+                    val next = text.substring(layout.getLineStart(line + 1), layout.getLineEnd(line + 1))
+                    assertTrue(
+                        "at $w dp '$text' leaves a number without its unit: '$shown' / '$next'",
+                        !(shown.lastOrNull()?.isDigit() == true && unitAfterNumber.containsMatchIn(next)),
+                    )
+                }
+            }
+        }
+        return wrapped
+    }
+
+    @Test
+    fun theRouteSheetsTimesAndLengthsKeepTheirUnits() {
+        val directions =
+            RouteFixtures.directions(status = RouteFixtures.multiStopFound, stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2))
+        show {
+            RouteScreen(
+                RouteFixtures.ui(directions, arrival = "12:09", legArrivals = listOf("12:03", "12:07", "12:09")),
+                stop = SheetStop.Full,
+            )
+        }
+        compose.onNodeWithText("Arrive at 12:03", substring = true).assertExists()
+        val wrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("the route's time and length and the stops' lines wrap at 200 % ($wrapped wrapped)", wrapped >= 100)
+    }
+
+    @Test
+    fun aShownStepsPositionKeepsItsLengthWhole() {
+        show { RouteScreen(RouteFixtures.ui(RouteFixtures.directions(shownStep = 3))) }
+        compose.onNodeWithText("Step 4 of 9", substring = true).assertExists()
+        assertTheNumberStaysWithItsUnit("410", startingWith = "Step 4 of 9")
+    }
+
+    @Test
+    fun theGuidanceBarsTimeAndWayLeftKeepTheirUnits() {
+        val progress = RouteProgress(0, 530.0, 3.0, false, false, 1, 150.0, 1_401.0, 289.0, 289.0)
+        val guidance =
+            GuidanceUi(
+                RouteFixtures.directions().copy(guiding = true, progress = progress),
+                placeName = RouteFixtures.PLACE_NAME,
+                arrival = "12:05",
+                following = true,
+                onRecenter = {},
+                onRouteAgain = {},
+                onEnd = {},
+            )
+        show { GuidanceBar(guidance) }
+        compose.onNodeWithText("Arrive at 12:05").assertExists()
+        val wrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("the time and way left wrap at 200 % ($wrapped wrapped)", wrapped >= 10)
     }
 
     @Test

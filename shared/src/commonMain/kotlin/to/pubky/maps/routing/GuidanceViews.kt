@@ -522,7 +522,7 @@ fun guidanceLeftText(
 ): String? {
     val progress = directions.progress ?: return null
     if (directions.status !is RouteStatus.Found) return null
-    return factsLine(durationText(progress.secondsLeft), formatDistance(progress.metersLeft, unit))
+    return factsLine(durationFact(progress.secondsLeft), lengthFact(progress.metersLeft, unit))
 }
 
 /**
@@ -542,11 +542,11 @@ fun guidanceBarText(
             return (arrival?.let(::arrivedLine) ?: "Transit") to null
         }
         if (tProg != null) {
-            val left = "${durationText(tProg.secondsLeft)} left"
+            val left = "${durationFact(tProg.secondsLeft)} left"
             val delay =
                 tProg.expectedDelayMinutes
                     ?.takeIf { it > 0 }
-                    ?.let { " (+$it min)" }
+                    ?.let { " (+$it\u00A0min)" }
                     .orEmpty()
             return left to arrival?.let { "${arrivalLine(it)}$delay" }
         }
