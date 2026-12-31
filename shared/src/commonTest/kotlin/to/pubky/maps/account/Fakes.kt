@@ -88,12 +88,16 @@ class FakePubkyCore : PubkyCore {
     /** What approves each sign-in started. */
     val signInsSigners = mutableListOf<Signer>()
 
+    /** Thrown by [startSignIn] when set, before minting a flow. */
+    var startSignInFailure: CoreFailure? = null
+
     override fun startSignIn(
         typedPosts: Boolean,
         signer: Signer,
     ): SignInLink {
         signInsTypedPosts += typedPosts
         signInsSigners += signer
+        startSignInFailure?.let { throw it }
         return link(++flows, signer).also { current = it }
     }
 

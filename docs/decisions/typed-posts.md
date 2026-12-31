@@ -26,6 +26,7 @@ Format and how to add one: [README](README.md).
 - 2026-12-04 **The sign-in asks for `/pub/maps/v1/posts/:rw` only while the switch is on; off, the app calls the same core function as before typed posts, and a waiting sign-in's stored state is byte for byte as before.** A permission the user did not ask for would show in Pubky Ring for every user.
 - 2026-12-04 **Turning the switch on while signed in without that permission asks once to sign in again, and Experimental keeps a "Sign in again" row; signing in again is a sign-out and a new sign-in, done only when the account queue finds no write waiting, and it stops signed out with the usual note when the old sign-in cannot be revoked.** Pubky Ring has no way to add a permission to a grant, a sign-out clears the outbox with the account's data, and the user must learn that Ring still lists an old sign-in.
 - 2026-12-04 **The core checks the grant before it writes a typed post and refuses with a message, instead of letting the homeserver answer 403.** A 403 reads as an ended sign-in, which would sign the user out over one experimental post.
+- 2026-12-31 **When signing in again has signed the user out and starting the new sign-in then fails, `signInAgain` returns `SignedOutOnly` instead of `NotSignedIn`.** The user is already signed out and the failure notice lives on the Account page, so returning `NotSignedIn` left the Experimental page silently signed out with the error hidden.
 
 ## Writing
 

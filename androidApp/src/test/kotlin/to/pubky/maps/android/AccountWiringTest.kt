@@ -45,6 +45,7 @@ import to.pubky.maps.AppNavigation
 import to.pubky.maps.account.AccountController
 import to.pubky.maps.account.AccountSession
 import to.pubky.maps.account.AccountUi
+import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.account.Page
 import to.pubky.maps.account.PageAnswer
 import to.pubky.maps.account.PubkyCore
@@ -173,11 +174,15 @@ class AccountWiringTest {
 
     private class FakeCore(
         private val signInGate: CompletableDeferred<SignInStep>? = null,
+        private val startSignInFailure: CoreFailure? = null,
     ) : PubkyCore {
         override fun startSignIn(
             typedPosts: Boolean,
             signer: Signer,
-        ): SignInLink = SignInLink(SIGN_IN_LINK, "nonce", "state", signer)
+        ): SignInLink {
+            startSignInFailure?.let { throw it }
+            return SignInLink(SIGN_IN_LINK, "nonce", "state", signer)
+        }
 
         override fun resumeSignIn(pendingState: String): SignInLink = SignInLink(SIGN_IN_LINK, "nonce", pendingState, Signer.PubkyRing)
 
@@ -233,6 +238,7 @@ class AccountWiringTest {
     private fun testAppDeps(
         signedIn: Boolean = false,
         signInGate: CompletableDeferred<SignInStep>? = null,
+        startSignInFailure: CoreFailure? = null,
         seedAccount: Boolean = false,
         seedPhoneBookmarks: List<Pair<PhoneSaved, Boolean>> = emptyList(),
     ): AppDeps {
@@ -319,7 +325,7 @@ class AccountWiringTest {
             runBlocking { secrets.write("session", "stored-secret") }
         }
         val health = ServiceHealth()
-        val core = FakeCore(signInGate)
+        val core = FakeCore(signInGate, startSignInFailure)
         val accountController =
             AccountController(
                 createCore = { core },
@@ -949,5 +955,29 @@ class AccountWiringTest {
 
         compose.runOnUiThread { deps.settings.update { it.copy(vehicle = VehicleProfile(fuelOrPlug = "fuel:octane_95")) } }
         compose.waitUntil(5_000) { fuelSearch.state.value.activeFuelGrade == FuelGrade.Petrol95 }
+    }
+
+    @Test
+    fun signingInAgainFromExperimentalOpensAccountPageWhenNewSignInCannotStart() {
+        val deps =
+            testAppDeps(
+                signedIn = true,
+                startSignInFailure = CoreFailure.Other("core down"),
+                seedAccount = true,
+            )
+        deps.settings.update { it.copy(typedPosts = true) }
+        var latestUi: AppMapScreenUi? = null
+        compose.setContent { Harness(deps) { latestUi = it } }
+        compose.waitForIdle()
+        assertNotNull(latestUi)
+
+        compose.runOnUiThread { latestUi?.writes?.onSignInAgainForTypedPosts?.invoke() }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Sign in again").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("The sign-in could not start: core down").assertIsDisplayed()
+        compose.onNodeWithText("Sign in with Pubky Ring").assertIsDisplayed()
     }
 }

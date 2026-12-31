@@ -55,9 +55,8 @@ under `/pub/social/v1/posts/`. With the switch on, the sign-in also asks Pubky R
   sign-in at once.
 - While changes wait on the phone to be sent, the app does not sign you out for this: it says to
   sign in again once they are sent, as a sign-out drops them.
-- When the old sign-in cannot be revoked (no connection), you stay signed out with the note that
-  Pubky Ring still lists it, and sign in from the Account page. When the phone could not delete all of the old sign-in, you also stay
-  signed out, and the Account page says what is left.
+- When the old sign-in cannot be revoked (no connection), the phone could not delete all of it,
+  or the new sign-in cannot start, you stay signed out and the Account page opens with the reason.
 - On the typed post page, **Post** stays off for `Paid here`, `Condition`, `Facts` and `Found` while
   the app knows your sign-in does not allow `/pub/maps/v1/posts/`; **Rating** stays available.
   Before the app reached your homeserver in this run (offline at start), a typed post waits in the

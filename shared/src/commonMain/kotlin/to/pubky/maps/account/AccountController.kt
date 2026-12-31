@@ -36,12 +36,12 @@ sealed interface SignInAgain {
     data object WritesWaiting : SignInAgain
 
     /**
-     * Signed out, but no new sign-in started: the old sign-in could not be revoked, or this phone could
-     * not delete all of it; the Account page says which.
+     * Signed out, but no new sign-in started: the old sign-in could not be revoked, this phone could
+     * not delete all of it, or the new sign-in could not start; the Account page says which.
      */
     data object SignedOutOnly : SignInAgain
 
-    /** Nobody was signed in, or the new sign-in could not start. */
+    /** Nobody was signed in. */
     data object NotSignedIn : SignInAgain
 }
 
@@ -413,8 +413,9 @@ class AccountController(
      * posts). The account's data on the phone goes as at a sign-out, the outbox with it, so it is done
      * only when [writesWaiting] says no write waits (null: not known yet, which also refuses). When the
      * old sign-in is not revoked (the homeserver cannot be reached, or the session was never restored in
-     * this run) or the phone could not delete all of it, it stops signed out with the notice a sign-out
-     * gives, so the user learns that Pubky Ring still lists it or what is left, and signs in from there.
+     * this run), the phone could not delete all of it, or the new sign-in could not start, it stops
+     * signed out with the notice on the Account page, so the user learns what happened and signs in from
+     * there.
      */
     suspend fun signInAgain(writesWaiting: () -> Boolean?): SignInAgain {
         val result = CompletableDeferred<SignInAgain>()
@@ -447,19 +448,21 @@ class AccountController(
                         false
                     }
                 enqueue {
+                    var signedOutDone = false
                     try {
                         if (session == signingOut) {
                             // As [signOut]'s notice. A new sign-in would hide it, and under a session or
                             // mark left on the phone it would refuse to start.
                             val cleared = signedOut(notice = if (revoked) null else NOT_REVOKED)
+                            signedOutDone = true
                             if (revoked && cleared) {
-                                result.complete(startSignIn()?.let { SignInAgain.Started(it) } ?: SignInAgain.NotSignedIn)
+                                result.complete(startSignIn()?.let { SignInAgain.Started(it) } ?: SignInAgain.SignedOutOnly)
                             } else {
                                 result.complete(SignInAgain.SignedOutOnly)
                             }
                         }
                     } finally {
-                        result.complete(SignInAgain.NotSignedIn)
+                        result.complete(if (signedOutDone) SignInAgain.SignedOutOnly else SignInAgain.NotSignedIn)
                     }
                 }
             }
