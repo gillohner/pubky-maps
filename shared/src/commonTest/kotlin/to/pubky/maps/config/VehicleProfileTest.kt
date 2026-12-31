@@ -222,6 +222,11 @@ class VehicleProfileTest {
         assertTrue(ev.isElectricOrHydrogen())
         assertEquals(0, ev.inferredMinCritAirLevel())
 
+        val petrol87 = VehicleProfile(fuelOrPlug = "fuel:octane_87", emissionClass = EmissionClass.Euro5)
+        assertTrue(petrol87.isPetrol())
+        assertFalse(petrol87.isDiesel())
+        assertEquals(1, petrol87.inferredMinCritAirLevel())
+
         // Routing-only profile strips emission class and stickers so Valhalla never receives them.
         assertEquals(VehicleProfile.Default, euro4Diesel.withoutAvoidsForRouting())
     }

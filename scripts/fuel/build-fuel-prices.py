@@ -17,6 +17,7 @@ import hashlib
 import inspect
 import io
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -35,6 +36,7 @@ MIN_PLAUSIBLE_PRICE_BY_CURRENCY = {
     "DKK": 3.0,
     "ISK": 50.0,
     "AUD": 0.5,
+    "MXN": 10.0,
 }
 MAX_PLAUSIBLE_PRICE = 10.0
 MAX_PLAUSIBLE_PRICE_BY_CURRENCY = {
@@ -42,6 +44,7 @@ MAX_PLAUSIBLE_PRICE_BY_CURRENCY = {
     "DKK": 100.0,
     "ISK": 1000.0,
     "AUD": 10.0,
+    "MXN": 100.0,
 }
 Q8_RETRY_INTERVAL_SECONDS = 86400
 Q8_MAX_DETAIL_REQUESTS = 600
@@ -135,6 +138,13 @@ SOURCES = {
         "rhythmHours": 24,
         "priceRhythmHours": 24,
     },
+    "mx": {
+        "sourceName": "Comisión Reguladora de Energía",
+        "sourceUrl": "https://www.gob.mx/cre",
+        "currency": "MXN",
+        "rhythmHours": 24,
+        "priceRhythmHours": 168,
+    },
 }
 
 COUNTRY_BOUNDS = {
@@ -148,6 +158,7 @@ COUNTRY_BOUNDS = {
     "dk": (54.4, 57.9, 7.9, 15.3),
     "is": (63.0, 67.0, -25.0, -13.0),
     "au": (-36.0, -13.0, 112.0, 129.5),
+    "mx": (14.0, 33.0, -118.5, -86.0),
 }
 
 
@@ -934,7 +945,7 @@ def fetch_hr(fetched_at: int) -> dict[str, object]:
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
             last_modified = int(dt.timestamp())
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, IndexError):
             last_modified = None
     return parse_hr_payload(json.loads(decode_text(raw)), fetched_at, last_modified)
 
@@ -2067,18 +2078,23 @@ def _au_day_start(day: date) -> int:
     return int(datetime(day.year, day.month, day.day, AU_DAY_START_HOUR, 0, 0, tzinfo=_PERTH_TZ).timestamp())
 
 
-def _au_channel(xml_bytes: bytes) -> ET.Element:
-    """Parses one FuelWatch RSS answer, refusing anything but UTF-8 without DTDs or entities."""
+def _parse_strict_xml_root(xml_bytes: bytes, label: str) -> ET.Element:
+    """Parses XML bytes strictly, refusing non-UTF-8 encodings, NUL characters, DTDs, or entities."""
     try:
         text = xml_bytes.decode("utf-8-sig", errors="strict")
     except UnicodeDecodeError as err:
-        raise ValueError(f"Australia FuelWatch XML is not UTF-8: {err}") from err
+        raise ValueError(f"{label} XML is not UTF-8: {err}") from err
     # A NUL is never in a UTF-8 feed; UTF-16 without a BOM decodes as UTF-8 with NULs between letters.
     if "\x00" in text:
-        raise ValueError("Australia FuelWatch XML contains NUL characters")
+        raise ValueError(f"{label} XML contains NUL characters")
     if re.search(r"<!(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
-        raise ValueError("Australia FuelWatch XML contains disallowed DOCTYPE/ENTITY")
-    root = ET.fromstring(text)
+        raise ValueError(f"{label} XML contains disallowed DOCTYPE/ENTITY")
+    return ET.fromstring(text)
+
+
+def _au_channel(xml_bytes: bytes) -> ET.Element:
+    """Parses one FuelWatch RSS answer, refusing anything but UTF-8 without DTDs or entities."""
+    root = _parse_strict_xml_root(xml_bytes, "Australia FuelWatch")
     channel = root.find("channel")
     if channel is None:
         raise ValueError("Australia FuelWatch RSS missing <channel>")
@@ -2223,19 +2239,42 @@ def parse_au_feeds(
     }
 
 
-def _load_prev_au_grade_counts(previous_dir: Path | None, prev_entry: dict[str, object] | None) -> dict[str, int]:
-    counts: dict[str, int] = {}
+def _positive_int(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _load_prev_json(
+    country: str,
+    previous_dir: Path | None,
+    prev_entry: dict[str, object] | None,
+) -> dict[str, object] | None:
     if previous_dir is None or not prev_entry:
-        return counts
-    path = previous_dir / _safe_country_filename("au", prev_entry.get("file"))
+        return None
+    path = previous_dir / _safe_country_filename(country, prev_entry.get("file"))
     if not path.is_file():
-        return counts
+        return None
     try:
         prev_json = json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
     except Exception as err:
-        print(f"warning: au: ignoring unreadable previous file: {err}", file=sys.stderr)
+        print(f"warning: {country}: ignoring unreadable previous file: {err}", file=sys.stderr)
+        return None
+    return prev_json if isinstance(prev_json, dict) else None
+
+
+def _load_prev_grade_counts(
+    country: str,
+    previous_dir: Path | None,
+    prev_entry: dict[str, object] | None,
+    prev_json: dict[str, object] | None = None,
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    if prev_json is None:
+        prev_json = _load_prev_json(country, previous_dir, prev_entry)
+    if prev_json is None:
         return counts
-    raw_stations = prev_json.get("stations") if isinstance(prev_json, dict) else None
+    raw_stations = prev_json.get("stations")
     for st in raw_stations if isinstance(raw_stations, list) else []:
         prices = st.get("prices") if isinstance(st, dict) else None
         grades = {p.get("grade") for p in prices if isinstance(p, dict)} if isinstance(prices, list) else set()
@@ -2243,6 +2282,46 @@ def _load_prev_au_grade_counts(previous_dir: Path | None, prev_entry: dict[str, 
             if isinstance(grade, str):
                 counts[grade] = counts.get(grade, 0) + 1
     return counts
+
+
+def _load_prev_mx_state(
+    previous_dir: Path | None,
+    prev_entry: dict[str, object] | None,
+) -> tuple[dict[str, int], dict[tuple[str, str], float], dict[tuple[str, str], int], int | None]:
+    prev_json = _load_prev_json("mx", previous_dir, prev_entry)
+    if prev_json is None:
+        return {}, {}, {}, None
+    counts = _load_prev_grade_counts("mx", previous_dir, prev_entry, prev_json=prev_json)
+    prev_prices: dict[tuple[str, str], float] = {}
+    prev_price_times: dict[tuple[str, str], int] = {}
+    raw_stations = prev_json.get("stations")
+    for st in raw_stations if isinstance(raw_stations, list) else []:
+        if not isinstance(st, dict):
+            continue
+        sid = st.get("id")
+        if not isinstance(sid, str) or not sid:
+            continue
+        prices = st.get("prices")
+        if not isinstance(prices, list):
+            continue
+        for p in prices:
+            if not isinstance(p, dict):
+                continue
+            grade = p.get("grade")
+            raw_price = p.get("price")
+            if not isinstance(grade, str) or not isinstance(raw_price, (int, float)) or isinstance(raw_price, bool):
+                continue
+            prev_prices[(sid, grade)] = round(float(raw_price), 3)
+            at = _positive_int(p.get("at"))
+            if at is not None:
+                prev_price_times[(sid, grade)] = at
+    prev_source_updated = (
+        _positive_int(prev_json.get("sourceUpdatedAt"))
+        or _positive_int((prev_entry or {}).get("sourceUpdatedAt"))
+        or _positive_int(prev_json.get("fetchedAt"))
+        or _positive_int((prev_entry or {}).get("fetchedAt"))
+    )
+    return counts, prev_prices, prev_price_times, prev_source_updated
 
 
 def _au_feed_url(product_id: int, day: str) -> str:
@@ -2263,7 +2342,181 @@ def fetch_au(
         if valid_day_text not in _au_feed_days(raw):
             _, raw = http_get(_au_feed_url(product_id, "yesterday"))
         feeds.append((grade, raw))
-    return parse_au_feeds(feeds, fetched_at, _load_prev_au_grade_counts(previous_dir, prev_entry))
+    return parse_au_feeds(feeds, fetched_at, _load_prev_grade_counts("au", previous_dir, prev_entry))
+
+
+MX_GRADE_MAP = {
+    "regular": "petrol87",
+    "premium": "petrol91",
+    "diesel": "diesel",
+}
+MX_GRADE_ORDER = {"petrol87": 0, "petrol91": 1, "diesel": 2}
+MX_CORE_GRADES = ("petrol87", "petrol91", "diesel")
+MAX_MX_CLOCK_SKEW_SECONDS = 900
+
+
+def _mx_root(xml_bytes: bytes, feed_name: str) -> ET.Element:
+    root = _parse_strict_xml_root(xml_bytes, f"Mexico CRE {feed_name}")
+    if root.tag != "places":
+        raise ValueError(f"Mexico CRE {feed_name} XML missing <places> root")
+    return root
+
+
+def parse_mx_feeds(
+    places_bytes: bytes,
+    prices_bytes: bytes,
+    fetched_at: int,
+    previous_grade_counts: dict[str, int] | None = None,
+    source_updated: int | None = None,
+    previous_prices: dict[tuple[str, str], float] | None = None,
+    previous_price_times: dict[tuple[str, str], int] | None = None,
+    previous_source_updated: int | None = None,
+) -> dict[str, object]:
+    """Joins Mexico CRE's stations and prices XML feeds into a compact MXN payload."""
+    places_root = _mx_root(places_bytes, "places")
+    prices_root = _mx_root(prices_bytes, "prices")
+    valid_source_updated = _positive_int(source_updated)
+    if valid_source_updated is not None and valid_source_updated > fetched_at + MAX_MX_CLOCK_SKEW_SECONDS:
+        raise ValueError(f"Mexico CRE Last-Modified {valid_source_updated} ahead of fetchedAt {fetched_at}")
+
+    places_by_id: dict[str, dict[str, object]] = {}
+    for place_el in places_root.findall("place"):
+        pid = clean_text(place_el.attrib.get("place_id"))
+        if not pid:
+            continue
+        x_raw = clean_text(place_el.findtext("location/x"))
+        y_raw = clean_text(place_el.findtext("location/y"))
+        if not x_raw or not y_raw:
+            continue
+        try:
+            lon = float(x_raw)
+            lat = float(y_raw)
+        except ValueError:
+            continue
+        if not (math.isfinite(lat) and math.isfinite(lon)):
+            continue
+        coords = valid_coords("mx", lat, lon)
+        if not coords:
+            continue
+        places_by_id[pid] = {
+            "id": f"cre-{pid}",
+            "lat": coords[0],
+            "lon": coords[1],
+            "name": clean_text(place_el.findtext("name")),
+        }
+
+    min_prices_by_station: dict[str, dict[str, float]] = {}
+    for price_el in prices_root.findall("place"):
+        pid = clean_text(price_el.attrib.get("place_id"))
+        if not pid or pid not in places_by_id:
+            continue
+        for gp in price_el.findall("gas_price"):
+            raw_type = (gp.attrib.get("type") or "").strip().lower()
+            grade = MX_GRADE_MAP.get(raw_type)
+            if grade is None:
+                continue
+            price_mxn = parse_decimal(gp.text, currency="MXN")
+            if price_mxn is None:
+                continue
+            station_grades = min_prices_by_station.setdefault(pid, {})
+            prev_val = station_grades.get(grade)
+            if prev_val is None or price_mxn < prev_val:
+                station_grades[grade] = price_mxn
+
+    for grade in MX_CORE_GRADES:
+        count = sum(1 for grade_map in min_prices_by_station.values() if grade in grade_map)
+        if count == 0:
+            raise ValueError(f"Mexico CRE feed has no {grade} prices")
+        prev = (previous_grade_counts or {}).get(grade, 0)
+        if prev > 0 and count < prev * MIN_STATION_KEEP_RATIO:
+            raise ValueError(f"Mexico CRE feed has {count} {grade} prices (< 70% of previous {prev})")
+
+    current_prices: dict[tuple[str, str], float] = {
+        (f"cre-{pid}", grade): price
+        for pid, grade_map in min_prices_by_station.items()
+        for grade, price in grade_map.items()
+    }
+    if valid_source_updated is not None:
+        effective_at = min(valid_source_updated, fetched_at)
+        price_times: dict[tuple[str, str], int] = {}
+    elif previous_prices and current_prices == previous_prices:
+        # CRE sends no per-price timestamps and often omits Last-Modified; keep the first-seen times
+        # when the snapshot is unchanged so a frozen feed ages out after rhythmHours instead of
+        # looking newly updated on every two-hourly run.
+        prev_ts = _positive_int(previous_source_updated)
+        effective_at = min(prev_ts, fetched_at) if prev_ts is not None else fetched_at
+        price_times = {
+            key: min(ts, fetched_at)
+            for key, ts in (previous_price_times or {}).items()
+            if _positive_int(ts) is not None
+        }
+    else:
+        effective_at = fetched_at
+        price_times = {}
+
+    stations: list[dict[str, object]] = []
+    for pid in sorted(min_prices_by_station):
+        grade_map = min_prices_by_station[pid]
+        if not grade_map:
+            continue
+        meta = places_by_id[pid]
+        sid = str(meta["id"])
+        ordered_prices = [
+            make_price(grade, grade_map[grade], at=price_times.get((sid, grade), effective_at), unit="L")
+            for grade in sorted(grade_map, key=lambda k: MX_GRADE_ORDER[k])
+        ]
+        stations.append(
+            make_station(
+                sid,
+                float(meta["lat"]),  # type: ignore[arg-type]
+                float(meta["lon"]),  # type: ignore[arg-type]
+                None,
+                meta["name"],  # type: ignore[arg-type]
+                None,
+                ordered_prices,
+            )
+        )
+
+    return {
+        "country": "mx",
+        "currency": "MXN",
+        "fetchedAt": fetched_at,
+        "sourceUpdatedAt": effective_at,
+        "stations": stations,
+    }
+
+
+def fetch_mx(
+    fetched_at: int,
+    previous_dir: Path | None = None,
+    prev_entry: dict[str, object] | None = None,
+) -> dict[str, object]:
+    _, places_raw = http_get("https://publicacionexterna.azurewebsites.net/publicaciones/places", timeout=60)
+    headers, prices_raw = http_get("https://publicacionexterna.azurewebsites.net/publicaciones/prices", timeout=60)
+    last_modified = None
+    lm = headers.get("last-modified")
+    if lm:
+        try:
+            dt = parsedate_to_datetime(lm)
+            if dt is not None:
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                ts = int(dt.timestamp())
+                if ts > 0:
+                    last_modified = ts
+        except (TypeError, ValueError, IndexError, OverflowError, OSError):
+            last_modified = None
+    prev_counts, prev_prices, prev_price_times, prev_source_updated = _load_prev_mx_state(previous_dir, prev_entry)
+    return parse_mx_feeds(
+        places_raw,
+        prices_raw,
+        fetched_at,
+        prev_counts,
+        source_updated=last_modified,
+        previous_prices=prev_prices,
+        previous_price_times=prev_price_times,
+        previous_source_updated=prev_source_updated,
+    )
 
 
 FETCHERS = {
@@ -2279,6 +2532,7 @@ FETCHERS = {
     "be": fetch_be,
     "is": fetch_is,
     "au": fetch_au,
+    "mx": fetch_mx,
 }
 
 

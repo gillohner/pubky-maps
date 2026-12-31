@@ -55,6 +55,8 @@ private val BRAND_STRIP_SUFFIXES =
         "hf",
         "pty",
         "ltd",
+        "cv",
+        "rl",
     )
 
 private val UNBRANDED_VALUES =
@@ -238,6 +240,26 @@ private val BRAND_ALIASES: Map<String, String> =
         "dyneff" to "dyneff",
         "casino" to "casino",
         "cora" to "cora",
+        "pemex" to "pemex",
+        "oxxo gas" to "oxxo gas",
+        "petromax" to "petro seven",
+        "petro seven" to "petro seven",
+        "petro 7" to "petro seven",
+        "g500" to "g500",
+        "hidrosina" to "hidrosina",
+        "rendichicas" to "rendichicas",
+        "orsan" to "orsan",
+        "corpogas" to "corpogas",
+        "servifacil" to "servifacil",
+        "valero" to "valero",
+        "chevron" to "chevron",
+        "fullgas" to "fullgas",
+        "la gas" to "la gas",
+        "redpetrol" to "redpetrol",
+        "akron" to "akron",
+        "windstar" to "windstar",
+        "combu express" to "combu express",
+        "grupo octano" to "grupo octano",
     )
 
 private val EXACT_BRAND_OR_OPERATOR_ALIASES: Map<String, String> =
@@ -247,6 +269,9 @@ private val EXACT_BRAND_OR_OPERATOR_ALIASES: Map<String, String> =
         "ugo" to "ugo",
         "peak" to "peak",
         "united" to "united",
+        "oxxo" to "oxxo gas",
+        "gulf" to "gulf",
+        "arco" to "arco",
         // Common words in other languages ("Mobil" in German, "Gull" in Icelandic): a brand only as the whole tag.
         "liberty" to "liberty",
         "vibe" to "vibe",

@@ -952,6 +952,78 @@ class ChargerAndFuelUiTest {
     }
 
     @Test
+    fun mexicoFuelPageDisplaysMxnPricesPetrol87AndCreSourceLink() {
+        val openedUrls = mutableListOf<String>()
+        val mxMeta =
+            FuelCountryMeta(
+                country = "mx",
+                sourceName = "Comisión Reguladora de Energía",
+                sourceUrl = "https://www.gob.mx/cre",
+                currency = "MXN",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = 1_798_682_404L,
+                sourceUpdatedAt = 1_798_682_404L,
+                file = "mx.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "cre-2039",
+                country = "mx",
+                lat = 19.38992,
+                lon = -99.17508,
+                name = "INN NUEVA YORK S.A. DE C.V.",
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Petrol87, 23.99, updatedAtEpochSec = 1_798_682_404L, currency = "MXN"),
+                        FuelPriceEntry(FuelGrade.Petrol91, 26.49, updatedAtEpochSec = 1_798_682_404L, currency = "MXN"),
+                        FuelPriceEntry(FuelGrade.Diesel, 25.89, updatedAtEpochSec = 1_798_682_404L, currency = "MXN"),
+                    ),
+            )
+        val page =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/473196181",
+                        name = "Pemex",
+                        point = GeoPoint(19.38992, -99.17508),
+                        osm = OsmId(OsmType.Node, 473196181),
+                        source = PlaceSource.Map,
+                        address = "Av. Insurgentes Sur, Ciudad de México",
+                        category = "Petrol station",
+                    ),
+                loading = emptySet(),
+                fuelPrices = FuelStationPrices(station, mxMeta),
+            )
+        val actions = signedOutActions.copy(onOpenLink = { openedUrls += it })
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(page, fixedPlaceContext(), actions = actions, stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Fuel prices").assertIsDisplayed()
+        compose.onNodeWithText("Petrol 87").assertIsDisplayed()
+        compose.onNodeWithText("MX$23.99/L").assertIsDisplayed()
+        compose.onNodeWithText("MX$26.49/L").assertIsDisplayed()
+        compose.onNodeWithText("MX$25.89/L").assertIsDisplayed()
+        compose.onNodeWithText("Source: Comisión Reguladora de Energía").performClick()
+        assertEquals(listOf("https://www.gob.mx/cre"), openedUrls)
+    }
+
+    @Test
     fun luxembourgMaxFuelPricesShowAtMostInSearchAndPlacePage() {
         val openedUrls = mutableListOf<String>()
         val luMeta =

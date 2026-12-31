@@ -1223,4 +1223,135 @@ class FuelCountryDetectionTest {
                 )
             assertNull(caltexNearAmpol)
         }
+
+    @Test
+    fun mexicoCreMatchesRealCountryPolygonsAndPermitteeOrBrandStations() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerBundledSearchAssets()
+            val payload =
+                """
+                {
+                  "country": "mx",
+                  "currency": "MXN",
+                  "fetchedAt": 1798682404,
+                  "sourceUpdatedAt": 1798682404,
+                  "stations": [
+                    {
+                      "id": "cre-2039",
+                      "lat": 19.38992,
+                      "lon": -99.17508,
+                      "name": "INN NUEVA YORK S.A. DE C.V.",
+                      "prices": [
+                        {"grade": "petrol87", "price": 23.99, "at": 1798682404},
+                        {"grade": "petrol91", "price": 26.49, "at": 1798682404},
+                        {"grade": "diesel", "price": 25.89, "at": 1798682404}
+                      ]
+                    },
+                    {
+                      "id": "cre-2040",
+                      "lat": 25.67123,
+                      "lon": -100.31040,
+                      "name": "PETROMAX S.A. DE C.V.",
+                      "prices": [
+                        {"grade": "petrol87", "price": 24.49, "at": 1798682404}
+                      ]
+                    },
+                    {
+                      "id": "cre-2041",
+                      "lat": 19.38827,
+                      "lon": -99.17958,
+                      "name": "SERVICIOS GASOLINEROS OXXO GAS S.A. DE C.V.",
+                      "prices": [
+                        {"grade": "petrol87", "price": 23.89, "at": 1798682404}
+                      ]
+                    }
+                  ]
+                }
+                """.trimIndent()
+            val gz = gzip(payload)
+            val sha = gz.toByteString().sha256().hex()
+            val meta =
+                FuelCountryMeta(
+                    country = "mx",
+                    sourceName = "Comisión Reguladora de Energía",
+                    sourceUrl = "https://www.gob.mx/cre",
+                    currency = "MXN",
+                    rhythmHours = 24,
+                    priceRhythmHours = 168,
+                    fetchedAt = 1_798_682_404L,
+                    sourceUpdatedAt = 1_798_682_404L,
+                    stationCount = 3,
+                    file = "mx-${sha.take(8)}.json.gz",
+                    sha256 = sha,
+                    sizeBytes = gz.size.toLong(),
+                )
+            val manifest = FuelManifest(version = 1, builtAt = 1_798_682_404L, countries = listOf(meta))
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Answered(manifest, "https://fuel.example")
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Answered(gz, "https://fuel.example")
+                        },
+                    cache = null,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = ::inflateZlibOrGzip,
+                    nowMillis = { 1_798_682_500_000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+
+            assertEquals(
+                listOf("mx"),
+                repo.countriesForArea(SearchArea(centre = GeoPoint(19.4326, -99.1332), zoom = 12.0, halfDiagonalMeters = 5_000.0)),
+            )
+
+            val pemexMatch =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/473196181",
+                        name = "Inn Nueva York",
+                        point = GeoPoint(19.38995, -99.17510),
+                        osm = OsmId(OsmType.Node, 473196181),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Pemex", "operator" to "PEMEX"),
+                    ),
+                )
+            assertEquals("cre-2039", pemexMatch?.station?.id)
+            assertEquals("MX$23.99/L", pemexMatch?.bestPriceFor(FuelGrade.Petrol87)?.formattedPrice(includeLiterUnit = true))
+
+            val petroSevenMatch =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/8002",
+                        name = "Petro Seven",
+                        point = GeoPoint(25.6722, -100.3104),
+                        osm = OsmId(OsmType.Node, 8002),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Petro Seven"),
+                    ),
+                )
+            assertEquals("cre-2040", petroSevenMatch?.station?.id)
+
+            val oxxoMatch =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/2963402542",
+                        name = "Oxxo Georgia",
+                        point = GeoPoint(19.3883, -99.1796),
+                        osm = OsmId(OsmType.Node, 2963402542),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Oxxo"),
+                    ),
+                )
+            assertEquals("cre-2041", oxxoMatch?.station?.id)
+        }
 }

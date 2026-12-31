@@ -1287,12 +1287,15 @@ object SearchRanking {
         return CATEGORY_NEAR_WEIGHT * near + SOCIAL_WEIGHT * social + fuelBonus
     }
 
-    private fun SearchResult.matchesFuel(fuelKey: String): Boolean {
-        val value =
-            place.facts[fuelKey]
-                ?: if (fuelKey == "fuel:HGV_diesel") place.facts["fuel:hgv_diesel"] else null
-        return value?.trim()?.lowercase() in setOf("yes", "only")
-    }
+    private fun SearchResult.matchesFuel(fuelKey: String): Boolean =
+        isFuelPositive(fuelKey) ||
+            when (fuelKey) {
+                "fuel:HGV_diesel" -> isFuelPositive("fuel:hgv_diesel")
+                "fuel:octane_91" -> isFuelPositive("fuel:octane_92")
+                else -> false
+            }
+
+    private fun SearchResult.isFuelPositive(key: String): Boolean = place.facts[key]?.trim()?.lowercase() in setOf("yes", "only")
 
     internal fun score(
         normalizedQuery: String,
