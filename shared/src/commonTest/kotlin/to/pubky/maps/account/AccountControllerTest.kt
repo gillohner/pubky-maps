@@ -1537,6 +1537,40 @@ class AccountControllerTest {
         }
 
     @Test
+    fun aLeftoverSignInThatCannotBeReadDoesNotHideAReadableSession() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            secrets.values[SecretStore.PENDING_SIGN_IN] = "state4"
+            core.restore = { AccountSession(USER, "homeserver") }
+            val flaky = FlakyReads(SecretStore.PENDING_SIGN_IN, failures = 2)
+            val account = controller(secrets = flaky)
+            account.start()
+            advanceTimeBy(SECRET_READ_RETRY)
+            runCurrent()
+
+            assertEquals(USER, assertIs<AccountState.SignedIn>(account.state.value).user.publicKey)
+            assertEquals(null, flaky.reads[SecretStore.PENDING_SIGN_IN], "a leftover is deleted unread")
+            assertEquals(null, secrets.values[SecretStore.PENDING_SIGN_IN])
+            assertEquals("grant-secret", secrets.values[SecretStore.SESSION])
+        }
+
+    @Test
+    fun aRunningSignInThatCannotBeReadTwiceStartsSignedOutWithANoticeAndStays() =
+        runTest {
+            secrets.values[SecretStore.PENDING_SIGN_IN] = "state4"
+            val flaky = FlakyReads(SecretStore.PENDING_SIGN_IN, failures = 2)
+            val account = controller(secrets = flaky)
+            account.start()
+            advanceTimeBy(SECRET_READ_RETRY)
+            runCurrent()
+
+            val notice = assertIs<AccountState.SignedOut>(account.state.value).notice.orEmpty()
+            assertTrue(notice.contains("could not be read") && notice.contains("Restart the app"), notice)
+            assertEquals(2, flaky.reads[SecretStore.PENDING_SIGN_IN])
+            assertEquals("state4", secrets.values[SecretStore.PENDING_SIGN_IN], "kept for the next start")
+        }
+
+    @Test
     fun aCacheThatCannotBeWrittenAfterARefreshEndsTheRefresh() =
         runTest {
             secrets.values[SecretStore.SESSION] = "grant-secret"

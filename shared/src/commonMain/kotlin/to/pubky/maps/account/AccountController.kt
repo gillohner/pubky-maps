@@ -599,7 +599,8 @@ class AccountController(
             return
         }
         val secret = readSecret(SecretStore.SESSION)
-        val pending = readSecret(SecretStore.PENDING_SIGN_IN)
+        // Read only without a session: a leftover sign-in is deleted unread, so its failing read cannot hide the session.
+        val pending = if (secret == null) readSecret(SecretStore.PENDING_SIGN_IN) else null
         if (secret == null && pending == null) {
             io {
                 cache.clear()
@@ -611,7 +612,7 @@ class AccountController(
         val created = builtCore() ?: return
         if (secret != null) {
             // A sign-in can only start while signed out; a leftover one is stale.
-            if (pending != null) attempt { secrets.delete(SecretStore.PENDING_SIGN_IN) }
+            attempt { secrets.delete(SecretStore.PENDING_SIGN_IN) }
             val (cached, avatar) =
                 io {
                     val c = cache.read()
