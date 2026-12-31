@@ -482,6 +482,601 @@ class BuildLezTests(unittest.TestCase):
         # NC horaires must stay empty, never become 24/7
         self.assertEqual("", by_id["fr:200011773-ZFE-001"].hours)
 
+    def test_excluded_motorways_table_has_official_urls_quotes_and_dates(self) -> None:
+        self.assertGreaterEqual(len(build_lez.EXCLUDED_MOTORWAYS_BY_ZONE), 3)
+        for prefix, rule in build_lez.EXCLUDED_MOTORWAYS_BY_ZONE:
+            self.assertTrue(prefix)
+            self.assertTrue(rule.official_url.startswith("https://"), f"{prefix}: {rule.official_url}")
+            self.assertTrue(rule.quote.strip(), f"{prefix}: missing quote")
+            self.assertRegex(rule.quote_date, r"^\d{4}-\d{2}-\d{2}$", f"{prefix}: {rule.quote_date}")
+            self.assertTrue(rule.note.strip(), prefix)
+            self.assertTrue(rule.refs, prefix)
+        self.assertTrue(build_lez.DEFAULT_CUTS_PATH.exists())
+        parsed = build_lez.parse_excluded_cuts_tsv(build_lez.DEFAULT_CUTS_PATH.read_text("utf-8"))
+        self.assertEqual({p for p, _ in build_lez.EXCLUDED_MOTORWAYS_BY_ZONE}, set(parsed.keys()))
+
+        # A row without a quote must fail validation even when all W cut lines are present.
+        raw_cuts = build_lez.DEFAULT_CUTS_PATH.read_text("utf-8")
+        bad_lines = []
+        for line in raw_cuts.splitlines():
+            f = line.split("\t")
+            if f[0] == "S" and f[1] == "osm:r14980":
+                f[4] = ""
+                bad_lines.append("\t".join(f))
+            else:
+                bad_lines.append(line)
+        with self.assertRaisesRegex(RuntimeError, "missing url/date/quote"):
+            build_lez.parse_excluded_cuts_tsv("\n".join(bad_lines) + "\n")
+
+    def test_berlin_rebuild_cuts_a100_and_free_to_free_links_but_keeps_city_exits_and_parallel_streets(self) -> None:
+        uba = build_lez.parse_uba_html(_sample_uba_html())
+        overpass = {
+            "elements": [
+                {
+                    "type": "relation",
+                    "id": 14980,
+                    "tags": {"boundary": "low_emission_zone", "access": "green_sticker_germany", "name": "Berlin Environmental Zone"},
+                    "members": [{"type": "way", "ref": 1, "role": "outer", "geometry": _box_ring(13.28, 52.47, 13.46, 52.55)}],
+                }
+            ]
+        }
+        zones = build_lez.parse_overpass_zones(overpass, uba, "2026-12-31")
+        motorways = {
+            "elements": [
+                {
+                    "type": "way",
+                    "id": 1001,
+                    "tags": {"highway": "motorway", "ref": "A 100", "lanes": "3"},
+                    "geometry": [{"lon": 13.300, "lat": 52.460}, {"lon": 13.305, "lat": 52.482}],
+                },
+                {
+                    "type": "way",
+                    "id": 1002,
+                    "tags": {"highway": "motorway", "lanes": "3"},
+                    "geometry": [{"lon": 13.305, "lat": 52.482}, {"lon": 13.315, "lat": 52.486}],
+                },
+                # Free-to-free interchange link between two A 100 segments -> cut
+                {
+                    "type": "way",
+                    "id": 1003,
+                    "tags": {"highway": "motorway_link", "lanes": "1"},
+                    "geometry": [{"lon": 13.305, "lat": 52.482}, {"lon": 13.310, "lat": 52.484}, {"lon": 13.315, "lat": 52.486}],
+                },
+                # Slip road exiting into a city street -> NOT cut
+                {
+                    "type": "way",
+                    "id": 1004,
+                    "tags": {"highway": "motorway_link", "lanes": "1"},
+                    "geometry": [{"lon": 13.315, "lat": 52.486}, {"lon": 13.320, "lat": 52.489}],
+                },
+            ]
+        }
+        build_lez.apply_excluded_motorways_from_network(zones, motorways)
+        berlin = zones[0]
+
+        self.assertFalse(build_lez._zone_contains(berlin, 13.305, 52.482))
+        self.assertFalse(build_lez._zone_contains(berlin, 13.310, 52.484))
+        # Slip road ending in the city stays inside the zone.
+        self.assertTrue(build_lez._zone_contains(berlin, 13.319, 52.4884))
+        # A parallel city street ~16 m north-west of A 100 stays inside (half-width <= 9 m).
+        self.assertTrue(build_lez._zone_contains(berlin, 13.30482, 52.48210))
+        self.assertTrue(build_lez._zone_contains(berlin, 13.41, 52.52))
+
+    def test_saint_etienne_and_london_exclusions_keep_included_roads_inside(self) -> None:
+        uba = build_lez.parse_uba_html(_sample_uba_html())
+        overpass = {
+            "elements": [
+                {
+                    "type": "relation",
+                    "id": 3937563,
+                    "tags": {"boundary": "low_emission_zone", "name": "London Low Emission Zone"},
+                    "members": [{"type": "way", "ref": 2, "role": "outer", "geometry": _box_ring(-0.55, 51.40, -0.35, 51.60)}],
+                },
+            ]
+        }
+        zones = build_lez.parse_overpass_zones(overpass, uba, "2026-12-31")
+        st_etienne = build_lez.ZoneRecord(
+            zone_id="fr:244200770-ZFE-002",
+            country="FR",
+            name="Saint-Étienne Métropole",
+            kind="lez",
+            flags=set(),
+            diesel_min_euro=None,
+            petrol_min_euro=None,
+            other_min_euro=None,
+            sticker="crit_air:5",
+            weight_min_tonnes=None,
+            charge="",
+            hours="24/7",
+            valid_from="2025-01-01",
+            valid_to="",
+            source="transport.data.gouv.fr",
+            checked_date="2026-12-31",
+            url="https://www.saint-etienne-metropole.fr/",
+            rule_note="",
+            polygons=build_lez._geojson_geom_to_polygons(
+                {"type": "Polygon", "coordinates": [[[4.35, 45.40], [4.45, 45.40], [4.45, 45.48], [4.35, 45.48], [4.35, 45.40]]]}
+            ),
+        )
+        zones.append(st_etienne)
+        motorways = {
+            "elements": [
+                {
+                    "type": "way",
+                    "id": 3001,
+                    "tags": {"highway": "motorway", "ref": "M25"},
+                    "geometry": [{"lon": -0.50, "lat": 51.45}, {"lon": -0.50, "lat": 51.55}],
+                },
+                {
+                    "type": "way",
+                    "id": 3002,
+                    "tags": {"highway": "motorway", "ref": "M4"},
+                    "geometry": [{"lon": -0.50, "lat": 51.50}, {"lon": -0.40, "lat": 51.50}],
+                },
+                {
+                    "type": "way",
+                    "id": 3003,
+                    "tags": {"highway": "motorway_link"},
+                    "geometry": [{"lon": -0.50, "lat": 51.50}, {"lon": -0.49, "lat": 51.505}],
+                },
+                {
+                    "type": "way",
+                    "id": 4001,
+                    "tags": {"highway": "trunk", "ref": "M 201"},
+                    "geometry": [{"lon": 4.37, "lat": 45.42}, {"lon": 4.41, "lat": 45.46}],
+                },
+                {
+                    "type": "way",
+                    "id": 4002,
+                    "tags": {"highway": "trunk", "ref": "N 88"},
+                    "geometry": [{"lon": 4.38, "lat": 45.41}, {"lon": 4.43, "lat": 45.44}],
+                },
+                {
+                    "type": "way",
+                    "id": 4003,
+                    "tags": {"highway": "primary", "ref": "D 3"},
+                    "geometry": [{"lon": 4.39, "lat": 45.43}, {"lon": 4.40, "lat": 45.435}],
+                },
+            ]
+        }
+        build_lez.apply_excluded_motorways_from_network(zones, motorways)
+        by_id = {z.zone_id: z for z in zones}
+
+        self.assertFalse(build_lez._zone_contains(by_id["osm:r3937563"], -0.50, 51.48))
+        self.assertTrue(build_lez._zone_contains(by_id["osm:r3937563"], -0.42, 51.50))
+        self.assertFalse(build_lez._zone_contains(by_id["fr:244200770-ZFE-002"], 4.39, 45.44))
+        self.assertFalse(build_lez._zone_contains(by_id["fr:244200770-ZFE-002"], 4.405, 45.425))
+        self.assertTrue(build_lez._zone_contains(by_id["fr:244200770-ZFE-002"], 4.395, 45.4325))
+
+    def test_overpass_errors_do_not_publish_and_small_fragments_stay_preserved(self) -> None:
+        import tempfile
+        from unittest import mock
+
+        with self.assertRaises(RuntimeError):
+            build_lez.validate_overpass_response({"remark": "runtime error: Query timed out", "elements": [{"id": 1}]})
+        with self.assertRaises(RuntimeError):
+            build_lez.validate_overpass_response({"elements": []})
+
+        # Preserves valid small fragments (< 0.005 km2) and fails loudly if emptied or over-cut.
+        z = build_lez.ZoneRecord(
+            zone_id="osm:r14980",
+            country="DE",
+            name="Berlin",
+            kind="lez",
+            flags=set(),
+            diesel_min_euro=None,
+            petrol_min_euro=None,
+            other_min_euro=None,
+            sticker="de_green",
+            weight_min_tonnes=None,
+            charge="",
+            hours="24/7",
+            valid_from="",
+            valid_to="",
+            source="Test",
+            checked_date="2026-12-31",
+            url="https://example.org/",
+            rule_note="",
+            polygons=[
+                build_lez.RingPolygon(13.30, 52.48, 13.35, 52.53, [(13.30, 52.48), (13.35, 52.48), (13.35, 52.53), (13.30, 52.53)], []),
+                # Small 0.002 km2 fragment (~45m x 45m)
+                build_lez.RingPolygon(13.40, 52.50, 13.4006, 52.5004, [(13.40, 52.50), (13.4006, 52.50), (13.4006, 52.5004), (13.40, 52.5004)], []),
+            ],
+        )
+        build_lez.apply_excluded_motorways([z], {"osm:r14980": [(9.0, [(13.31, 52.47), (13.31, 52.54)])]})
+        self.assertTrue(build_lez._zone_contains(z, 13.4003, 52.5002))
+
+        tiny = build_lez.ZoneRecord(
+            zone_id="osm:r14980",
+            country="DE",
+            name="Berlin",
+            kind="lez",
+            flags=set(),
+            diesel_min_euro=None,
+            petrol_min_euro=None,
+            other_min_euro=None,
+            sticker="de_green",
+            weight_min_tonnes=None,
+            charge="",
+            hours="24/7",
+            valid_from="",
+            valid_to="",
+            source="Test",
+            checked_date="2026-12-31",
+            url="https://example.org/",
+            rule_note="",
+            polygons=[
+                build_lez.RingPolygon(13.31, 52.48, 13.3101, 52.4801, [(13.31, 52.48), (13.3101, 52.48), (13.3101, 52.4801), (13.31, 52.4801)], []),
+            ],
+        )
+        with self.assertRaises(RuntimeError):
+            build_lez.apply_excluded_motorways([tiny], {"osm:r14980": [(15.0, [(13.309, 52.48005), (13.311, 52.48005)])]})
+
+        # When Overpass fails during main(), an existing output file stays untouched.
+        with tempfile.TemporaryDirectory() as td:
+            out_path = pathlib.Path(td) / "lez.tsv.gz"
+            out_path.write_bytes(b"existing-valid-dataset")
+            with (
+                mock.patch.object(build_lez, "http_get", return_value=_sample_uba_html().encode("utf-8")),
+                mock.patch.object(build_lez, "fetch_fr_live", return_value=({"features": []}, "")),
+                mock.patch.object(build_lez, "fetch_overpass", side_effect=RuntimeError("Overpass 504")),
+            ):
+                with self.assertRaises(RuntimeError):
+                    build_lez.main(["--out", str(out_path)])
+            self.assertEqual(b"existing-valid-dataset", out_path.read_bytes())
+
+    def test_bundled_berlin_and_world_cuts_keep_parallel_streets_inside(self) -> None:
+        import gzip
+
+        bundled = HERE.parent.parent / "androidApp/src/main/assets/routing/lez.tsv.gz"
+        if not bundled.exists():
+            self.skipTest("bundled lez.tsv.gz absent")
+        zones: list[build_lez.ZoneRecord] = []
+        cur: build_lez.ZoneRecord | None = None
+        for line in gzip.open(bundled, "rt", encoding="utf-8"):
+            f = line.rstrip("\n").split("\t")
+            if f[0] == "Z":
+                cur = build_lez.ZoneRecord(
+                    zone_id=f[1],
+                    country=f[2],
+                    name=f[3],
+                    kind=f[4],
+                    flags=set(),
+                    diesel_min_euro=None,
+                    petrol_min_euro=None,
+                    other_min_euro=None,
+                    sticker=f[9],
+                    weight_min_tonnes=None,
+                    charge="",
+                    hours="",
+                    valid_from="",
+                    valid_to="",
+                    source="",
+                    checked_date="",
+                    url="",
+                    rule_note="",
+                    polygons=[],
+                )
+                zones.append(cur)
+            elif cur is not None and f[0] == "P":
+                b = tuple(map(float, f[1].split(",")))
+                outer = [tuple(map(float, p.split(","))) for p in f[2].split(";")]  # type: ignore[misc]
+                cur.polygons.append(build_lez.RingPolygon(b[0], b[1], b[2], b[3], outer, []))
+            elif cur is not None and f[0] == "H" and cur.polygons:
+                cur.polygons[-1].holes.append([tuple(map(float, p.split(","))) for p in f[1].split(";")])  # type: ignore[misc]
+        build_lez.validate_built_zones(zones)
+
+    def test_french_phase_transition_builds_and_cuts_all_emitted_phases_for_2026_and_2027(self) -> None:
+        import gzip
+        import json
+        import tempfile
+
+        ring_bx = [[[-0.70, 44.80], [-0.55, 44.80], [-0.55, 44.90], [-0.70, 44.90], [-0.70, 44.80]]]
+        ring_se = [[[4.35, 45.40], [4.45, 45.40], [4.45, 45.48], [4.35, 45.48], [4.35, 45.40]]]
+        ring_filler = [[[1.40, 43.55], [1.50, 43.55], [1.50, 43.65], [1.40, 43.65], [1.40, 43.55]]]
+        aires = {
+            "features": [
+                {
+                    "properties": {
+                        "id": "243300316-ZFE-001",
+                        "vp_critair": "NC",
+                        "vul_critair": "NC",
+                        "pl_critair": "NC",
+                        "vp_horaires": "Mo-Su : 00:00-00:00",
+                        "date_debut": "2025-01-01",
+                        "date_fin": "2999-12-31",
+                    },
+                    "geometry": {"type": "Polygon", "coordinates": ring_bx},
+                },
+                {
+                    "properties": {
+                        "id": "244200770-ZFE-002",
+                        "vp_critair": "",
+                        "vul_critair": "V4",
+                        "pl_critair": "V4",
+                        "vp_horaires": "Mo-Su : 00:00-00:00",
+                        "date_debut": "2025-01-01",
+                        "date_fin": "2026-12-31",
+                    },
+                    "geometry": {"type": "Polygon", "coordinates": ring_se},
+                },
+                {
+                    "properties": {
+                        "id": "244200770-ZFE-003",
+                        "vp_critair": "",
+                        "vul_critair": "V3",
+                        "pl_critair": "V3",
+                        "vp_horaires": "Mo-Su : 00:00-00:00",
+                        "date_debut": "2027-01-01",
+                        "date_fin": "2999-12-31",
+                    },
+                    "geometry": {"type": "Polygon", "coordinates": ring_se},
+                },
+                {
+                    "properties": {
+                        "id": "243100518-ZFE-001",
+                        "vp_critair": "V4",
+                        "vul_critair": "V4",
+                        "pl_critair": "V4",
+                        "date_debut": "2023-01-01",
+                    },
+                    "geometry": {"type": "Polygon", "coordinates": ring_filler},
+                },
+                {
+                    "properties": {
+                        "id": "200046977-ZFE-001",
+                        "vp_critair": "V3",
+                        "vul_critair": "V3",
+                        "pl_critair": "V3",
+                        "date_debut": "2024-01-01",
+                    },
+                    "geometry": {"type": "Polygon", "coordinates": ring_filler},
+                },
+            ]
+        }
+        zfe_csv = (
+            "siren;code;epci_principal\n"
+            "243300316;BDX;Bordeaux Métropole\n"
+            "244200770;STE;Saint-Étienne Métropole\n"
+            "243100518;TLS;Toulouse Métropole\n"
+            "200046977;LYO;Métropole de Lyon\n"
+        )
+        ndw_regs = [
+            """<cz:urbanVehicleAccessRegulation id="NDW11_amsterdam">
+              <cz:name><com:values><com:value lang="nl">Milieuzone Amsterdam</com:value></com:values></cz:name>
+              <cz:status>active</cz:status>
+              <cz:urlForFurtherInformation>https://www.amsterdam.nl/</cz:urlForFurtherInformation>
+              <cz:trafficRegulationOrder id="TRO_1">
+                <tro:trafficRegulation id="TR_1">
+                  <tro:condition xsi:type="tro:ConditionSet" id="CS_1">
+                    <tro:conditions xsi:type="tro:LocationCondition" id="AREA_1">
+                      <tro:locationByOrder xsi:type="loc:AreaLocation">
+                        <loc:gmlPolygon><loc:exterior><loc:posList>52.32 4.80 52.32 4.98 52.42 4.98 52.42 4.80 52.32 4.80</loc:posList></loc:exterior></loc:gmlPolygon>
+                      </tro:locationByOrder>
+                    </tro:conditions>
+                    <tro:conditions xsi:type="tro:VehicleCondition" id="restriction_VC_1">
+                      <tro:vehicleCharacteristics>
+                        <com:fuelType>diesel</com:fuelType>
+                        <com:_vehicleCharacteristicsExtension><com:vehicleCharacteristicsExtended><comx:regulatedCharacteristics><comx:euVehicleCategory>m1</comx:euVehicleCategory></comx:regulatedCharacteristics></com:vehicleCharacteristicsExtended></com:_vehicleCharacteristicsExtension>
+                      </tro:vehicleCharacteristics>
+                    </tro:conditions>
+                    <tro:conditions xsi:type="tro:ConditionSet" id="1_VCECVAC_CS_1">
+                      <tro:conditions xsi:type="tro:VehicleCondition" id="VC_1">
+                        <tro:vehicleCharacteristics><com:_vehicleCharacteristicsExtension><com:vehicleCharacteristicsExtended><comx:regulatedCharacteristics><comx:euVehicleCategory>m1</comx:euVehicleCategory></comx:regulatedCharacteristics></com:vehicleCharacteristicsExtended></com:_vehicleCharacteristicsExtension></tro:vehicleCharacteristics>
+                      </tro:conditions>
+                      <tro:conditions xsi:type="tro:VehicleCondition" id="EC_1">
+                        <tro:vehicleCharacteristics><com:emissions><com:emissionClassificationEuro>euro5</com:emissionClassificationEuro></com:emissions></tro:vehicleCharacteristics>
+                      </tro:conditions>
+                      <tro:conditions xsi:type="tro:ValidityCondition" id="VAL_1">
+                        <tro:validityByOrder><com:validityTimeSpecification><com:overallStartTime>2025-01-01T00:00:00</com:overallStartTime><com:overallEndTime>2028-12-31T23:59:59</com:overallEndTime></com:validityTimeSpecification></tro:validityByOrder>
+                      </tro:conditions>
+                    </tro:conditions>
+                  </tro:condition>
+                </tro:trafficRegulation>
+              </cz:trafficRegulationOrder>
+            </cz:urbanVehicleAccessRegulation>"""
+        ] + [
+            f'<cz:urbanVehicleAccessRegulation id="NDW11_inactive_{i}"><cz:status>inactive</cz:status></cz:urbanVehicleAccessRegulation>'
+            for i in range(19)
+        ]
+        ndw_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<mc:messageContainer xmlns:mc="http://datex2.eu/schema/3/messageContainer" '
+            'xmlns:cz="http://datex2.eu/schema/3/controlledZone" '
+            'xmlns:com="http://datex2.eu/schema/3/common" '
+            'xmlns:tro="http://datex2.eu/schema/3/trafficRegulation" '
+            'xmlns:loc="http://datex2.eu/schema/3/locationReferencing" '
+            'xmlns:comx="http://datex2.eu/schema/3/commonExtension" '
+            'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+            + "".join(ndw_regs)
+            + "</mc:messageContainer>"
+        ).encode("utf-8")
+
+        def _osm_rel(rid: int, name: str, w: float, s: float, e: float, n: float, extra_tags: dict | None = None) -> dict:
+            tags = {"boundary": "low_emission_zone", "name": name}
+            if extra_tags:
+                tags.update(extra_tags)
+            return {
+                "type": "relation",
+                "id": rid,
+                "tags": tags,
+                "members": [{"type": "way", "ref": rid * 10, "role": "outer", "geometry": _box_ring(w, s, e, n)}],
+            }
+
+        overpass = {
+            "elements": [
+                _osm_rel(14980, "Berlin Environmental Zone", 13.26, 52.46, 13.48, 52.56, {"access": "green_sticker_germany"}),
+                _osm_rel(9979634, "ZFE Grand Paris", 2.20, 48.80, 2.45, 48.95, {"motor_vehicle:conditional": "no @ (emissions<=euro_4)"}),
+                _osm_rel(3937563, "London Low Emission Zone", -0.55, 51.40, 0.10, 51.60),
+                _osm_rel(4016166, "Umweltzone München", 11.50, 48.10, 11.65, 48.20),
+                _osm_rel(271888, "Umweltzone Stuttgart", 9.10, 48.72, 9.26, 48.84),
+                _osm_rel(7538499, "Umweltzone Frankfurt", 8.60, 50.08, 8.74, 50.16),
+                _osm_rel(7966939, "Bruxelles LEZ", 4.30, 50.80, 4.42, 50.90),
+                _osm_rel(7966961, "Antwerpen LEZ", 4.36, 51.18, 4.46, 51.25),
+            ]
+            + [_osm_rel(900000 + i, f"Filler Zone {i}", 10.0, 50.0, 10.1, 50.1) for i in range(95)]
+        }
+        darmstadt = {
+            "elements": [
+                {
+                    "type": "way",
+                    "id": 1,
+                    "tags": {"name": "Heinrichstraße", "motorcar:conditional": "no @ (emissions<=euro_5)"},
+                    "geometry": [{"lon": 8.65, "lat": 49.87}, {"lon": 8.66, "lat": 49.87}],
+                }
+            ]
+        }
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            uba_p = root / "uba.html"
+            fr_aires_p = root / "aires.geojson"
+            fr_ids_p = root / "zfe_ids.csv"
+            ndw_p = root / "ndw.xml.gz"
+            op_p = root / "overpass.json"
+            da_p = root / "darmstadt.json"
+            uba_p.write_text(_sample_uba_html(), "utf-8")
+            fr_aires_p.write_text(json.dumps(aires), "utf-8")
+            fr_ids_p.write_text(zfe_csv, "utf-8")
+            ndw_p.write_bytes(gzip.compress(ndw_xml))
+            op_p.write_text(json.dumps(overpass), "utf-8")
+            da_p.write_text(json.dumps(darmstadt), "utf-8")
+
+            def _run_date(date_str: str) -> dict[str, list[build_lez.RingPolygon]]:
+                out_p = root / f"lez-{date_str}.tsv.gz"
+                rc = build_lez.main(
+                    [
+                        "--date",
+                        date_str,
+                        "--uba",
+                        str(uba_p),
+                        "--fr-aires",
+                        str(fr_aires_p),
+                        "--fr-ids",
+                        str(fr_ids_p),
+                        "--ndw",
+                        str(ndw_p),
+                        "--overpass",
+                        str(op_p),
+                        "--darmstadt",
+                        str(da_p),
+                        "--out",
+                        str(out_p),
+                    ]
+                )
+                self.assertEqual(0, rc)
+                parsed: dict[str, list[build_lez.RingPolygon]] = {}
+                cur_id: str | None = None
+                for line in gzip.open(out_p, "rt", encoding="utf-8"):
+                    f = line.rstrip("\n").split("\t")
+                    if f[0] == "Z":
+                        cur_id = f[1]
+                        parsed[cur_id] = []
+                    elif cur_id is not None and f[0] == "P":
+                        b = tuple(map(float, f[1].split(",")))
+                        outer = [tuple(map(float, p.split(","))) for p in f[2].split(";")]  # type: ignore[misc]
+                        parsed[cur_id].append(build_lez.RingPolygon(b[0], b[1], b[2], b[3], outer, []))
+                    elif cur_id is not None and f[0] == "H" and parsed[cur_id]:
+                        parsed[cur_id][-1].holes.append([tuple(map(float, p.split(","))) for p in f[1].split(";")])  # type: ignore[misc]
+                return parsed
+
+            zones_2026 = _run_date("2026-12-31")
+            self.assertIn("fr:244200770-ZFE-002", zones_2026)
+            self.assertIn("fr:244200770-ZFE-003", zones_2026)
+            self.assertIn("fr:243300316-ZFE-001", zones_2026)
+            for zid in ("fr:244200770-ZFE-002", "fr:244200770-ZFE-003"):
+                rec = build_lez.ZoneRecord(
+                    zone_id=zid, country="FR", name="", kind="lez", flags=set(),
+                    diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None,
+                    sticker="", weight_min_tonnes=None, charge="", hours="",
+                    valid_from="", valid_to="", source="", checked_date="", url="", rule_note="",
+                    polygons=zones_2026[zid],
+                )
+                self.assertFalse(build_lez._zone_contains(rec, 4.412355, 45.455285))
+                self.assertTrue(build_lez._zone_contains(rec, 4.3872, 45.4397))
+
+            zones_2027 = _run_date("2027-01-02")
+            self.assertNotIn("fr:244200770-ZFE-002", zones_2027)
+            self.assertIn("fr:244200770-ZFE-003", zones_2027)
+            rec_003 = build_lez.ZoneRecord(
+                zone_id="fr:244200770-ZFE-003", country="FR", name="", kind="lez", flags=set(),
+                diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None,
+                sticker="", weight_min_tonnes=None, charge="", hours="",
+                valid_from="", valid_to="", source="", checked_date="", url="", rule_note="",
+                polygons=zones_2027["fr:244200770-ZFE-003"],
+            )
+            self.assertFalse(build_lez._zone_contains(rec_003, 4.412355, 45.455285))
+            self.assertTrue(build_lez._zone_contains(rec_003, 4.3872, 45.4397))
+
+            # Uncut second phase under the same French prefix must still fail validation.
+            uncut_003 = build_lez.ZoneRecord(
+                zone_id="fr:244200770-ZFE-003", country="FR", name="Saint-Étienne Métropole", kind="lez", flags=set(),
+                diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None,
+                sticker="crit_air:vp=-,vul=2,pl=2", weight_min_tonnes=None, charge="", hours="24/7",
+                valid_from="2027-01-01", valid_to="", source="transport.data.gouv.fr",
+                checked_date="2026-12-31", url="", rule_note="",
+                polygons=build_lez._geojson_geom_to_polygons({"type": "Polygon", "coordinates": ring_se}),
+            )
+            bad_zones_2026 = [
+                build_lez.ZoneRecord(
+                    zone_id=zid, country="FR", name="", kind="lez", flags=set(),
+                    diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None,
+                    sticker="", weight_min_tonnes=None, charge="", hours="",
+                    valid_from="", valid_to="", source="", checked_date="", url="", rule_note="",
+                    polygons=polys,
+                )
+                for zid, polys in zones_2026.items()
+                if zid != "fr:244200770-ZFE-003"
+            ] + [uncut_003]
+            with self.assertRaisesRegex(RuntimeError, "fr:244200770-ZFE-003"):
+                build_lez.validate_built_zones(bad_zones_2026)
+
+            # Missing every phase of a French cut prefix must fail validation.
+            without_se = [z for z in bad_zones_2026 if not z.zone_id.startswith("fr:244200770-")]
+            with self.assertRaisesRegex(RuntimeError, "fr:244200770-"):
+                build_lez.validate_built_zones(without_se)
+
+    def test_write_cuts_generates_parseable_table_from_road_selector(self) -> None:
+        import json
+        import tempfile
+
+        def _z(zid: str, w: float, s: float, e: float, n: float) -> build_lez.ZoneRecord:
+            return build_lez.ZoneRecord(
+                zone_id=zid, country="XX", name=zid, kind="lez", flags=set(),
+                diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None,
+                sticker="", weight_min_tonnes=None, charge="", hours="24/7",
+                valid_from="", valid_to="", source="Test", checked_date="2026-12-31",
+                url="https://example.org/", rule_note="",
+                polygons=build_lez._geojson_geom_to_polygons(
+                    {"type": "Polygon", "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]]}
+                ),
+            )
+
+        zones = [
+            _z("osm:r14980", 13.26, 52.46, 13.48, 52.56),
+            _z("fr:243300316-ZFE-001", -0.70, 44.80, -0.55, 44.90),
+            _z("fr:244200770-ZFE-003", 4.35, 45.40, 4.45, 45.48),
+            _z("osm:r9979634", 2.20, 48.80, 2.45, 48.95),
+            _z("osm:r3937563", -0.55, 51.40, 0.10, 51.60),
+        ]
+        motorways = {
+            "elements": [
+                {"type": "way", "id": 1, "tags": {"highway": "motorway", "ref": "A 100"}, "geometry": [{"lon": 13.2848, "lat": 52.509}, {"lon": 13.2848, "lat": 52.511}]},
+                {"type": "way", "id": 2, "tags": {"highway": "motorway", "ref": "A 100"}, "geometry": [{"lon": 13.3092, "lat": 52.481}, {"lon": 13.3092, "lat": 52.484}]},
+                {"type": "way", "id": 3, "tags": {"highway": "motorway", "ref": "A 630"}, "geometry": [{"lon": -0.662115, "lat": 44.855}, {"lon": -0.662115, "lat": 44.858}]},
+                {"type": "way", "id": 4, "tags": {"highway": "trunk", "ref": "N 88"}, "geometry": [{"lon": 4.412355, "lat": 45.454}, {"lon": 4.412355, "lat": 45.457}]},
+                {"type": "way", "id": 5, "tags": {"highway": "motorway", "ref": "A 86"}, "geometry": [{"lon": 2.35587, "lat": 48.921}, {"lon": 2.35587, "lat": 48.924}]},
+                {"type": "way", "id": 6, "tags": {"highway": "motorway", "ref": "M25"}, "geometry": [{"lon": -0.495215, "lat": 51.473}, {"lon": -0.495215, "lat": 51.476}]},
+            ]
+        }
+        tsv = build_lez.serialize_excluded_cuts_tsv(zones, motorways, "2026-12-31")
+        parsed = build_lez.parse_excluded_cuts_tsv(tsv)
+        build_lez.apply_excluded_motorways(zones, parsed)
+        build_lez.validate_built_zones(zones)
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(RuntimeError, "--motorways"):
+                build_lez.main(["--write-cuts", str(pathlib.Path(td) / "out.tsv")])
+
 
 if __name__ == "__main__":
     unittest.main()

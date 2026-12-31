@@ -194,11 +194,134 @@ class RouteEmissionBypassTest {
         }
 
     @Test
+    fun berlinA100RouteWithBlockedCarHasNoWarningDetourOrExtraRequest() =
+        runTest {
+            val a100Route = parseDirectAndAlts("berlin-nw-se-direct.route.json")
+            val blockedCar = VehicleProfile(kind = VehicleKind.Car, germanSticker = GermanSticker.None)
+            var waypointCalls = 0
+            val fakeRouting =
+                object : Routing, AlternativeRouting, WaypointRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(a100Route.route, "https://v.test")
+
+                    override suspend fun routeWithAlternatives(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                        maxAlternatives: Int,
+                    ): RouteAnswer = RouteAnswer.Found(a100Route.route, "https://v.test")
+
+                    override suspend fun routeWaypoints(
+                        waypoints: List<RouteWaypoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                    ): RouteAnswer {
+                        waypointCalls++
+                        return RouteAnswer.Found(a100Route.route, "https://v.test")
+                    }
+                }
+            val directWarnings = evaluateRouteEmissionZones(a100Route.route, blockedCar, bundledZones) { weekdayMorning }
+            assertTrue(directWarnings.isEmpty(), "Expected no Berlin warning on A 100 route, got $directWarnings")
+
+            val controller =
+                DirectionsController(
+                    routing = fakeRouting,
+                    scope = this,
+                    vehicle = { blockedCar },
+                    work = coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher,
+                    emissionZonesProvider = { bundledZones },
+                    nowAtPoint = { weekdayMorning },
+                )
+            controller.start("osm:node/a100", GeoPoint(52.42, 13.55), GeoPoint(52.60, 13.25))
+            advanceUntilIdle()
+
+            val dir = requireNotNull(controller.directions.value)
+            assertTrue(dir.emissionZones.isEmpty(), "Expected no warning on A 100 route, got ${dir.emissionZones}")
+            assertNull(dir.emissionBypass)
+            assertTrue(dir.bypassPoints.isEmpty())
+            assertEquals(0, waypointCalls)
+        }
+
+    @Test
+    fun berlinRouteLeavingA100IntoRingIsStillBlocked() =
+        runTest {
+            val intoRingRoute = parseDirectAndAlts("berlin-a100-into-ring.route.json")
+            val blockedCar = VehicleProfile(kind = VehicleKind.Car, germanSticker = GermanSticker.None)
+            val warnings = evaluateRouteEmissionZones(intoRingRoute.route, blockedCar, bundledZones) { weekdayMorning }
+            assertTrue(warnings.any { it.severity == EmissionZoneSeverity.Blocked && "Berlin" in it.line }, "got=$warnings")
+
+            val fakeRouting =
+                object : Routing, AlternativeRouting {
+                    override suspend fun route(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                    ): RouteAnswer = RouteAnswer.Found(intoRingRoute.route, "https://v.test")
+
+                    override suspend fun routeWithAlternatives(
+                        points: List<GeoPoint>,
+                        mode: TravelMode,
+                        vehicle: VehicleProfile,
+                        maxAlternatives: Int,
+                    ): RouteAnswer = RouteAnswer.Found(intoRingRoute.route, "https://v.test")
+                }
+            val controller =
+                DirectionsController(
+                    routing = fakeRouting,
+                    scope = this,
+                    vehicle = { blockedCar },
+                    work = coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher,
+                    emissionZonesProvider = { bundledZones },
+                    nowAtPoint = { weekdayMorning },
+                )
+            controller.start("osm:node/ring", GeoPoint(52.495, 13.34), GeoPoint(52.60, 13.25))
+            advanceUntilIdle()
+
+            val dir = requireNotNull(controller.directions.value)
+            assertTrue(dir.emissionZones.any { it.severity == EmissionZoneSeverity.Blocked && "Berlin" in it.line })
+            assertTrue(dir.hasBlockedDestinationZone())
+            assertNull(dir.emissionBypass)
+        }
+
+    @Test
+    fun berlinParallelStreetAndExitStreetNextToA100RemainBlocked() =
+        runTest {
+            val blockedCar = VehicleProfile(kind = VehicleKind.Car, germanSticker = GermanSticker.None)
+            // Kalkhorster Straße (~16 m parallel to A 100 at Schmargendorf)
+            val parallelStreetRoute =
+                Route(
+                    listOf(GeoPoint(52.4847, 13.3077), GeoPoint(52.4852, 13.3065)),
+                    seconds = 30.0,
+                    meters = 120.0,
+                )
+            val parallelWarnings = evaluateRouteEmissionZones(parallelStreetRoute, blockedCar, bundledZones) { weekdayMorning }
+            assertTrue(
+                parallelWarnings.any { it.severity == EmissionZoneSeverity.Blocked && "Berlin" in it.line },
+                "Expected Kalkhorster Straße next to A 100 to remain Blocked, got $parallelWarnings",
+            )
+
+            // Wexstraße immediately beyond the Innsbrucker Platz A 100 exit
+            val exitStreetRoute =
+                Route(
+                    listOf(GeoPoint(52.4783, 13.3450), GeoPoint(52.4795, 13.3380)),
+                    seconds = 90.0,
+                    meters = 550.0,
+                )
+            val exitWarnings = evaluateRouteEmissionZones(exitStreetRoute, blockedCar, bundledZones) { weekdayMorning }
+            assertTrue(
+                exitWarnings.any { it.severity == EmissionZoneSeverity.Blocked && "Berlin" in it.line },
+                "Expected Wexstraße beyond A 100 exit to remain Blocked, got $exitWarnings",
+            )
+        }
+
+    @Test
     fun recordedLiveBerlinDetourOverOneAndAHalfTimesIsOfferedNotTaken() =
         runTest {
-            val berlinDirect = parseDirectAndAlts("berlin-nw-se-direct.route.json")
-            val berlinSlowBypass = parseSingleRoute("berlin-nw-se-bypass.route.json")
-            val berlinBlockedZone = boxZone("test:berlin", "Berlin", 13.2826, 52.4649, 13.4756, 52.5498, dieselMinEuro = 5)
+            val berlinDirect = parseDirectAndAlts("berlin-ring-direct.route.json")
+            val berlinSlowBypass = parseSingleRoute("berlin-ring-bypass.route.json")
+            val berlinZone = bundledZones.first { it.id == "osm:r14980" }
+            val blockedCar = VehicleProfile(kind = VehicleKind.Car, germanSticker = GermanSticker.None)
             val fakeRouting =
                 object : Routing, AlternativeRouting, WaypointRouting {
                     override suspend fun route(
@@ -220,7 +343,7 @@ class RouteEmissionBypassTest {
                     ): RouteAnswer {
                         val through = waypoints.firstOrNull { it.through }?.point
                         val r =
-                            if (through != null && through.lat > 52.55 && through.lon > 13.48) {
+                            if (through != null && through.lon > 13.48) {
                                 berlinSlowBypass
                             } else {
                                 berlinDirect.route
@@ -232,23 +355,23 @@ class RouteEmissionBypassTest {
                 DirectionsController(
                     routing = fakeRouting,
                     scope = this,
-                    vehicle = { euro4Diesel },
+                    vehicle = { blockedCar },
                     work = coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher,
-                    emissionZonesProvider = { listOf(berlinBlockedZone) },
+                    emissionZonesProvider = { listOf(berlinZone) },
                     nowAtPoint = { weekdayMorning },
                 )
-            controller.start("osm:node/2", GeoPoint(52.42, 13.55), GeoPoint(52.60, 13.25))
+            controller.start("osm:node/2", GeoPoint(52.455, 13.445), GeoPoint(52.565, 13.435))
             advanceUntilIdle()
 
             val dir = requireNotNull(controller.directions.value)
             val found = dir.status as RouteStatus.Found
-            // 98.5 min vs 41.2 min (> 1.5x): direct route stays selected, detour is offered.
+            // 67.4 min vs 33.3 min (> 1.5x): direct route stays selected, detour is offered.
             assertEquals(0, found.selectedIndex)
             assertEquals(berlinDirect.route, found.route)
             assertTrue(dir.emissionZones.any { it.severity == EmissionZoneSeverity.Blocked })
             val bypass = requireNotNull(dir.emissionBypass)
             assertFalse(bypass.taken)
-            assertEquals("Avoid Berlin zone, +57 min", emissionBypassSummaryText(bypass))
+            assertEquals("Avoid Berlin zone, +34 min", emissionBypassSummaryText(bypass))
             assertTrue(dir.bypassPoints.isEmpty())
             assertTrue(found.alternativeOptions.any { it.emissionNote == AlternativeEmissionNote.AvoidsBlockedZone })
 
@@ -257,18 +380,22 @@ class RouteEmissionBypassTest {
             val afterAccept = requireNotNull(controller.directions.value)
             assertEquals(berlinSlowBypass, (afterAccept.status as RouteStatus.Found).route)
             assertEquals(true, afterAccept.emissionBypass?.taken)
-            assertEquals("Avoids Berlin zone, +57 min", emissionBypassSummaryText(afterAccept.emissionBypass!!))
+            assertEquals("Avoids Berlin zone, +34 min", emissionBypassSummaryText(afterAccept.emissionBypass!!))
         }
 
     @Test
     fun guidanceDropsPassedBypassPointsAndKeepsZoneAvoidedAcrossReroutes() =
         runTest {
             val zone = boxZone("test:berlin-15", "Berlin", 13.30, 52.48, 13.45, 52.54)
-            val start = GeoPoint(52.60, 13.25)
-            val end = GeoPoint(52.42, 13.55)
+            val start = GeoPoint(52.56, 13.41)
+            val end = GeoPoint(52.46, 13.41)
             val direct = Route(listOf(start, GeoPoint(52.51, 13.37), end), seconds = 2_460.0, meters = 32_000.0)
             val bypassNorth =
-                Route(listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.56, 13.50), end), seconds = 3_360.0, meters = 41_000.0)
+                Route(
+                    listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.56, 13.50), GeoPoint(52.46, 13.50), end),
+                    seconds = 3_360.0,
+                    meters = 41_000.0,
+                )
             val rerouteWaypoints = mutableListOf<List<RouteWaypoint>>()
             var rerouteFromStartCount = 0
             val fakeRouting =
@@ -301,10 +428,10 @@ class RouteEmissionBypassTest {
                                 } else {
                                     rerouteFromStartCount++
                                     val mid =
-                                        if (through.lat >= 52.545) {
-                                            listOf(through, GeoPoint(52.56, 13.50))
-                                        } else {
-                                            listOf(through)
+                                        when {
+                                            through.lat >= 52.545 -> listOf(through, GeoPoint(52.56, 13.50), GeoPoint(52.46, 13.50))
+                                            through.lon >= 13.455 -> listOf(through, GeoPoint(52.46, 13.50))
+                                            else -> listOf(GeoPoint(52.46, 13.53), through)
                                         }
                                     Route(listOf(from) + mid + listOf(end), seconds = 2_900.0, meters = 35_000.0)
                                 }
@@ -334,9 +461,9 @@ class RouteEmissionBypassTest {
             advanceUntilIdle()
 
             // Off-route BEFORE passing bypassPt -> reroute keeps the unpassed bypass point.
-            val beforePassOff = GeoPoint(52.62, 13.28)
+            val beforePassOff = GeoPoint(52.575, 13.41)
             controller.guide(beforePassOff)
-            controller.guide(GeoPoint(52.622, 13.285))
+            controller.guide(GeoPoint(52.577, 13.415))
             advanceUntilIdle()
             assertTrue(rerouteFromStartCount >= 1)
             assertTrue(rerouteWaypoints.last().any { it.through })
@@ -715,14 +842,18 @@ class RouteEmissionBypassTest {
     fun draggingThroughPointOnBypassRouteKeepsBypassLineAndUseDirectRouteReasksDirect() =
         runTest {
             val zone = boxZone("test:berlin-drag", "Berlin", 13.30, 52.48, 13.45, 52.54)
-            val start = GeoPoint(52.60, 13.25)
-            val end = GeoPoint(52.42, 13.55)
+            val start = GeoPoint(52.56, 13.41)
+            val end = GeoPoint(52.46, 13.41)
             val direct = Route(listOf(start, GeoPoint(52.51, 13.37), end), seconds = 2_460.0, meters = 32_000.0)
             val bypassNorth =
-                Route(listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.56, 13.50), end), seconds = 3_360.0, meters = 41_000.0)
+                Route(
+                    listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.56, 13.50), GeoPoint(52.46, 13.50), end),
+                    seconds = 3_360.0,
+                    meters = 41_000.0,
+                )
             val draggedBypass =
                 Route(
-                    listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.57, 13.45), GeoPoint(52.56, 13.50), end),
+                    listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.57, 13.45), GeoPoint(52.56, 13.50), GeoPoint(52.46, 13.50), end),
                     seconds = 3_540.0,
                     meters = 43_000.0,
                 )
@@ -809,12 +940,16 @@ class RouteEmissionBypassTest {
     fun rerouteKeepingUnpassedBypassPointsKeepsBypassLineAndUseDirectRouteWorks() =
         runTest {
             val zone = boxZone("test:berlin-reroute", "Berlin", 13.30, 52.48, 13.45, 52.54)
-            val start = GeoPoint(52.60, 13.25)
-            val end = GeoPoint(52.42, 13.55)
+            val start = GeoPoint(52.56, 13.41)
+            val end = GeoPoint(52.46, 13.41)
             val direct = Route(listOf(start, GeoPoint(52.51, 13.37), end), seconds = 2_460.0, meters = 32_000.0)
             val bypassNorth =
-                Route(listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.56, 13.50), end), seconds = 3_360.0, meters = 41_000.0)
-            val reroutedDirect = Route(listOf(GeoPoint(52.622, 13.285), GeoPoint(52.51, 13.37), end), seconds = 2_300.0, meters = 30_000.0)
+                Route(
+                    listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.56, 13.50), GeoPoint(52.46, 13.50), end),
+                    seconds = 3_360.0,
+                    meters = 41_000.0,
+                )
+            val reroutedDirect = Route(listOf(GeoPoint(52.577, 13.415), GeoPoint(52.51, 13.37), end), seconds = 2_300.0, meters = 30_000.0)
             val fakeRouting =
                 object : Routing, AlternativeRouting, WaypointRouting {
                     override suspend fun route(
@@ -839,10 +974,25 @@ class RouteEmissionBypassTest {
                         val avoidsBox = through != null && (through.lat >= 52.545 || through.lon >= 13.455)
                         val r =
                             when {
-                                through != null && avoidsBox && from == start -> bypassNorth
-                                through != null && avoidsBox -> Route(listOf(from, through, GeoPoint(52.56, 13.50), end), 2_900.0, 35_000.0)
-                                from == start -> direct
-                                else -> reroutedDirect
+                                through != null && avoidsBox && from == start -> {
+                                    bypassNorth
+                                }
+
+                                through != null && avoidsBox -> {
+                                    Route(
+                                        listOf(from, through, GeoPoint(52.56, 13.50), GeoPoint(52.46, 13.50), end),
+                                        2_900.0,
+                                        35_000.0,
+                                    )
+                                }
+
+                                from == start -> {
+                                    direct
+                                }
+
+                                else -> {
+                                    reroutedDirect
+                                }
                             }
                         return RouteAnswer.Found(r, "https://v.test")
                     }
@@ -863,8 +1013,8 @@ class RouteEmissionBypassTest {
             advanceUntilIdle()
 
             // Off-route BEFORE passing bypass point -> bypassPoints stays, emissionBypass must stay too.
-            controller.guide(GeoPoint(52.62, 13.28))
-            controller.guide(GeoPoint(52.622, 13.285))
+            controller.guide(GeoPoint(52.575, 13.41))
+            controller.guide(GeoPoint(52.577, 13.415))
             advanceUntilIdle()
 
             val afterReroute = requireNotNull(controller.directions.value)
@@ -888,14 +1038,27 @@ class RouteEmissionBypassTest {
     fun optimizeStopsExcludesBypassPointsFromRequestAndRecomputesBypassAfterReordering() =
         runTest {
             val zone = boxZone("test:opt-zone", "Berlin", 13.30, 52.48, 13.45, 52.54)
-            val start = GeoPoint(52.60, 13.25)
+            val start = GeoPoint(52.56, 13.41)
             val stopA = RouteStop(placeUri = "osm:node/a", point = GeoPoint(52.45, 13.27), name = "Stop A")
             val stopB = RouteStop(placeUri = "osm:node/b", point = GeoPoint(52.57, 13.48), name = "Stop B")
             val stopC = RouteStop(placeUri = "osm:node/c", point = GeoPoint(52.44, 13.49), name = "Stop C")
-            val end = GeoPoint(52.42, 13.55)
+            val end = GeoPoint(52.46, 13.41)
             val directInitial = Route(listOf(start, stopA.point, stopB.point, stopC.point, end), 2_400.0, 32_000.0)
             val bypassInitial =
-                Route(listOf(start, stopA.point, GeoPoint(52.56, 13.28), stopB.point, stopC.point, end), 3_000.0, 38_000.0)
+                Route(
+                    listOf(
+                        start,
+                        GeoPoint(52.56, 13.28),
+                        stopA.point,
+                        GeoPoint(52.44, 13.27),
+                        GeoPoint(52.44, 13.50),
+                        stopB.point,
+                        stopC.point,
+                        end,
+                    ),
+                    3_000.0,
+                    38_000.0,
+                )
             val directReordered = Route(listOf(start, stopB.point, stopA.point, stopC.point, end), 2_200.0, 30_000.0)
             val bypassReordered =
                 Route(listOf(start, stopB.point, GeoPoint(52.56, 13.28), stopA.point, stopC.point, end), 2_800.0, 36_000.0)
@@ -1045,10 +1208,15 @@ class RouteEmissionBypassTest {
     @Test
     fun bypassCheckIncludesGermanStickersCritAirNoneSpanishDgtNoneAndFuelOnlyZevWhileEmptyStaysFast() =
         runTest {
-            val start = GeoPoint(52.60, 13.25)
-            val end = GeoPoint(52.42, 13.55)
+            val start = GeoPoint(52.56, 13.41)
+            val end = GeoPoint(52.46, 13.41)
             val direct = Route(listOf(start, GeoPoint(52.51, 13.37), end), seconds = 2_400.0, meters = 30_000.0)
-            val bypass = Route(listOf(start, GeoPoint(52.57, 13.37), GeoPoint(52.57, 13.50), end), seconds = 3_000.0, meters = 36_000.0)
+            val bypass =
+                Route(
+                    listOf(start, GeoPoint(52.57, 13.37), GeoPoint(52.57, 13.50), GeoPoint(52.46, 13.50), end),
+                    seconds = 3_000.0,
+                    meters = 36_000.0,
+                )
 
             val polyLine = "P\t13.30,52.48,13.45,52.54\t13.30,52.48;13.45,52.48;13.45,52.54;13.30,52.54;13.30,52.48\n"
             val deGreenZone =
@@ -1170,10 +1338,15 @@ class RouteEmissionBypassTest {
     fun vehicleChangedWhileAskingRestartsInsteadOfApplyingOldVehiclesDetour() =
         runTest {
             val zone = boxZone("test:race", "Berlin", 13.30, 52.48, 13.45, 52.54)
-            val start = GeoPoint(52.60, 13.25)
-            val end = GeoPoint(52.42, 13.55)
+            val start = GeoPoint(52.56, 13.41)
+            val end = GeoPoint(52.46, 13.41)
             val direct = Route(listOf(start, GeoPoint(52.51, 13.37), end), seconds = 2_400.0, meters = 30_000.0)
-            val bypass = Route(listOf(start, GeoPoint(52.57, 13.37), GeoPoint(52.57, 13.50), end), seconds = 3_000.0, meters = 36_000.0)
+            val bypass =
+                Route(
+                    listOf(start, GeoPoint(52.57, 13.37), GeoPoint(52.57, 13.50), GeoPoint(52.46, 13.50), end),
+                    seconds = 3_000.0,
+                    meters = 36_000.0,
+                )
             var currentVehicle = euro4Diesel
             val firstBypassHold = CompletableDeferred<Unit>()
             var altCalls = 0
@@ -1238,13 +1411,17 @@ class RouteEmissionBypassTest {
     fun rerouteSlowDetourUpdatesRoutesForUseDetourAndKeepsActiveBypassPointsOnFailure() =
         runTest {
             val zone = boxZone("test:slow-reroute", "Berlin", 13.30, 52.48, 13.45, 52.54)
-            val start = GeoPoint(52.60, 13.25)
-            val offStart = GeoPoint(52.61, 13.26)
-            val end = GeoPoint(52.42, 13.55)
+            val start = GeoPoint(52.56, 13.41)
+            val offStart = GeoPoint(52.575, 13.415)
+            val end = GeoPoint(52.46, 13.41)
             val direct = Route(listOf(start, GeoPoint(52.51, 13.37), end), seconds = 1_000.0, meters = 20_000.0)
             val reroutedDirect = Route(listOf(offStart, GeoPoint(52.51, 13.37), end), seconds = 1_000.0, meters = 20_000.0)
             val slowBypass =
-                Route(listOf(offStart, GeoPoint(52.57, 13.37), GeoPoint(52.57, 13.50), end), seconds = 2_000.0, meters = 40_000.0)
+                Route(
+                    listOf(offStart, GeoPoint(52.57, 13.37), GeoPoint(52.57, 13.50), GeoPoint(52.46, 13.50), end),
+                    seconds = 2_000.0,
+                    meters = 40_000.0,
+                )
             var currentVehicle = euro6Diesel
             var failNextRoute = false
             val fakeRouting =
@@ -1298,7 +1475,7 @@ class RouteEmissionBypassTest {
             // Downgrade vehicle, then trigger off-route reroute where detour is > 1.5x (offered, not taken).
             currentVehicle = euro4Diesel
             controller.onVehicleChanged(euro4Diesel)
-            controller.guide(GeoPoint(52.609, 13.258))
+            controller.guide(GeoPoint(52.572, 13.412))
             controller.guide(offStart)
             advanceUntilIdle()
 
@@ -1329,14 +1506,18 @@ class RouteEmissionBypassTest {
     fun vehicleChangeWithDraggedThroughPointKeepsBypassWhenStillBlockedAndClearsWhenCompliant() =
         runTest {
             val zone = boxZone("test:drag-veh", "Berlin", 13.30, 52.48, 13.45, 52.54)
-            val start = GeoPoint(52.60, 13.25)
-            val end = GeoPoint(52.42, 13.55)
+            val start = GeoPoint(52.56, 13.41)
+            val end = GeoPoint(52.46, 13.41)
             val direct = Route(listOf(start, GeoPoint(52.51, 13.37), end), seconds = 2_460.0, meters = 32_000.0)
             val bypassNorth =
-                Route(listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.56, 13.50), end), seconds = 3_360.0, meters = 41_000.0)
+                Route(
+                    listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.56, 13.50), GeoPoint(52.46, 13.50), end),
+                    seconds = 3_360.0,
+                    meters = 41_000.0,
+                )
             val draggedBypass =
                 Route(
-                    listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.57, 13.45), GeoPoint(52.56, 13.50), end),
+                    listOf(start, GeoPoint(52.56, 13.37), GeoPoint(52.57, 13.45), GeoPoint(52.56, 13.50), GeoPoint(52.46, 13.50), end),
                     seconds = 3_540.0,
                     meters = 43_000.0,
                 )

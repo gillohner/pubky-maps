@@ -172,7 +172,11 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     against a bundled boundary file (`routing/lez.tsv.gz`, built from Germany's Umweltbundesamt,
     France's `transport.data.gouv.fr` ZFE dataset including `vp`/`vul`/`pl` thresholds and future phases,
     the Netherlands' NDW `emissiezones.xml.gz` with transitional exemption end dates, and
-    OpenStreetMap) using your vehicle's fuel, **Emissions and stickers** (Euro class, German
+    OpenStreetMap, with officially exempt through-roads—such as Berlin's `A 100`
+    Stadtautobahn, Bordeaux's `A 630` rocade, Saint-Étienne's `M 201`/`N 88`/`A 47`/`A 72`, Grand
+    Paris' `A 86`, and London LEZ's `M25`—and free-to-free connecting ramps cut out using narrow
+    per-road carriageway widths while keeping city-street exits and adjacent streets inside the
+    zone) using your vehicle's fuel, **Emissions and stickers** (Euro class, German
     sticker/E/H plates/35. BImSchV Annex 3 exemptions, Crit'Air, Spanish DGT label, registration
     country, and Brussels/Antwerp/Ghent/London registrations), kind, weight and
     each zone's local clock (`PlaceTimeZones`) across the drive up to reaching or leaving the zone. A

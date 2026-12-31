@@ -28,7 +28,11 @@ The app uses only public sources that need no key. Each one is credited where it
   diesel/petrol passage bans), France
   [transport.data.gouv.fr / BNZFE](https://www.data.gouv.fr/datasets/base-nationale-consolidee-des-zones-a-faibles-emissions/)
   (ODbL), Netherlands [NDW Open Data](https://opendata.ndw.nu) (`emissiezones.xml.gz`, CC0 1.0), and
-  [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL).
+  [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL), with officially exempt
+  through-roads (Berlin `A 100`, Bordeaux `A 630`, Saint-Étienne `M 201`/`N 88`/`A 47`/`A 72`,
+  Grand Paris `A 86`, London LEZ `M25`) cut out from checked-in corridor shapes backed by verbatim
+  official quotes (`scripts/lez/excluded-motorway-cuts.tsv`, generated offline from OSM road data
+  by the road selector in `scripts/lez/build-lez.py --write-cuts`).
 - Fixed enforcement cameras (`routing/cameras.tsv.gz` and simplified country rule borders
   `routing/camera-borders.tsv.gz`, built by `scripts/cameras/build-cameras.py`): worldwide speed,
   red-light and average-speed cameras and OpenStreetMap `admin_level=2` country boundaries
