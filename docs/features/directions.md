@@ -543,7 +543,7 @@ planning fades out under them; when it ends they slide out again and route plann
   single fuel price when known (naming the fallback grade when a station lacks the active grade,
   with `(Old)` when stale; stale prices leave the map pins within a minute), above `On route · <distance>` / `+N min · <distance>` and
   `Closed` or `Open 24 hours` only when it matters (plus live availability and `Old` for Dutch
-  **Charging** stops; **Overnight** rows also keep their price/amenity line), with no category word, full fuels list, payment cards, address, dividers,
+  **Charging** stops; **Overnight** rows and confirmation cards also keep their price/amenity line), with no category word, full fuels list, payment cards, address, dividers,
   or search field. Stations behind the current position are excluded (as soon as your position is known), and stations on the opposite
   carriageway of a motorway (`>= 30 s` detour) are not marked `On route`.
 - Places are searched only in a 2.5 km corridor along the route ahead (up to 30 km) using Overpass,

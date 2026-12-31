@@ -589,4 +589,153 @@ class OvernightUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("2 places near 20:00 are shorter than your vehicle").assertIsDisplayed()
     }
+
+    private fun alongRouteUi(alongState: AlongRouteState): to.pubky.maps.routing.GuidanceSearchUi {
+        val instant = LocalDateTime(2026, 12, 27, 12, 0).toInstant(TimeZone.UTC)
+        return to.pubky.maps.routing.GuidanceSearchUi(
+            state = alongState,
+            onClose = {},
+            onBackToTiles = {},
+            onPickTile = {},
+            onSubmitQuery = {},
+            onPickPlace = {},
+            now =
+                to.pubky.maps.place
+                    .PlaceClock(instant, TimeZone.UTC),
+        )
+    }
+
+    @Test
+    fun alongRouteOvernightPickedCardShowsPriceAndUtilityIcons() {
+        val item =
+            AlongRoutePlace(
+                result = overnightResults.first(),
+                detourMeters = 80.0,
+                alongMeters = 2_400.0,
+                detourSeconds = 120.0,
+            )
+        val searchUi =
+            alongRouteUi(
+                AlongRouteState(
+                    open = true,
+                    query = "Overnight",
+                    activeTile = AlongRouteTile.Overnight,
+                    offersOvernightFilter = true,
+                    offersNoCampsitesFilter = true,
+                    results = overnightResults.mapIndexed { idx, res -> AlongRoutePlace(res, 80.0, 2_400.0 + idx * 500, 120.0) },
+                    selectedUri = item.result.place.uri,
+                ),
+            )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    guidance = GuidanceFixtures.ui(alongRouteSearch = searchUi),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Stellplatz Donaubad").assertIsDisplayed()
+        compose.onNodeWithText("15 EUR").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Power hookup").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Fresh water").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Dump station").assertIsDisplayed()
+        compose.onNodeWithText("Add stop").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h640dp-notnight-mdpi", fontScale = 2f)
+    fun alongRouteOvernightPickedCardWrapsAt200PercentFontOnSplitPhone() {
+        val item =
+            AlongRoutePlace(
+                result = overnightResults.first(),
+                detourMeters = 80.0,
+                alongMeters = 2_400.0,
+                detourSeconds = 120.0,
+            )
+        val searchUi =
+            alongRouteUi(
+                AlongRouteState(
+                    open = true,
+                    query = "Overnight",
+                    activeTile = AlongRouteTile.Overnight,
+                    offersOvernightFilter = true,
+                    offersNoCampsitesFilter = true,
+                    results = listOf(item),
+                    selectedUri = item.result.place.uri,
+                ),
+            )
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    guidance = GuidanceFixtures.ui(alongRouteSearch = searchUi),
+                ) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Stellplatz Donaubad").assertIsDisplayed()
+        compose.onNodeWithText("15 EUR").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Power hookup").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Fresh water").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Dump station").assertIsDisplayed()
+        compose.onNodeWithText("Add stop").assertIsDisplayed()
+    }
+
+    @Test
+    fun plannedAlongRouteOvernightPickedCardShowsFreeSummary() {
+        val freeItem =
+            AlongRoutePlace(
+                result = overnightResults[1],
+                detourMeters = 50.0,
+                alongMeters = 316_400.0,
+                detourSeconds = 180.0,
+            )
+        val searchUi =
+            alongRouteUi(
+                AlongRouteState(
+                    open = true,
+                    query = "Overnight",
+                    activeTile = AlongRouteTile.Overnight,
+                    offersOvernightFilter = true,
+                    offersNoCampsitesFilter = true,
+                    eveningWindow =
+                        EveningWindow(
+                            hour = 20,
+                            targetAlong = 318_000.0,
+                            startAlong = 303_000.0,
+                            endAlong = 333_000.0,
+                            aheadMeters = 318_000.0,
+                        ),
+                    nearEvening = true,
+                    results = listOf(freeItem),
+                    selectedUri = freeItem.result.place.uri,
+                ),
+            ).copy(hasTileSheet = false)
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                RouteScreen(RouteFixtures.ui(), plannedAlongSearch = searchUi)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Parkplatz Donau").assertIsDisplayed()
+        compose.onNodeWithText("Free").assertIsDisplayed()
+        compose.onNodeWithText("Add stop").assertIsDisplayed()
+    }
 }
