@@ -11,6 +11,7 @@ import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.search.umlautSpellingFolded
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -389,6 +390,26 @@ class WordSearchTest {
         // A place that has the words as typed is the answer alone: the other name stands in only when nothing has them.
         val own = shop(8_000, "Coop Berne", GeoPoint(47.0, 8.0), "Luzern")
         assertEquals(listOf(8_000L), WordSearch(Places(chain + named + own)).search("coop berne", zurich).map { it.osm?.id })
+    }
+
+    @Test
+    fun aTownTypedByAnotherOfItsNamesWithUmlautsSpelledNarrowsTheSearch() {
+        // Moutier, whose German name Münster a region keeps without accents among its other names.
+        val moutier = GeoPoint(47.2795, 7.3707)
+        val town = OfflinePlace("Moutier", OsmId(OsmType.Node, 9), "place", "town", "Town", moutier, otherWords = "munster")
+        val shops = (0 until 2).map { shop(9_000L + it, "Coop", GeoPoint(moutier.lat + it * 0.001, moutier.lon), "Vieille Ville, Moutier") }
+        // "muenster", as a keyboard without umlauts writes it, names it as "munster" does.
+        for (typed in listOf("coop munster", "coop muenster")) {
+            assertEquals(listOf(9_001L, 9_000L), WordSearch(Places(chain + shops + town)).search(typed, zurich).map { it.osm?.id }, typed)
+        }
+        assertTrue(town.isNamed("muenster"))
+        // Alone, it finds the town before the streets with the word nearer the map.
+        val streets = (0 until 5).map { shop(9_100L + it, "Münstergasse", GeoPoint(47.37 + it * 0.001, 8.54), "Zürich") }
+        assertEquals("Moutier", WordSearch(Places(streets + town)).search("muenster", zurich).first().name)
+        // A spelling of fewer than four letters is no name, as a word of another name of fewer is not.
+        val short = town.copy(otherWords = "bos")
+        assertFalse(short.isNamed("boes"))
+        assertEquals(emptyList(), WordSearch(Places(chain + shops + short)).search("coop boes", zurich))
     }
 
     @Test

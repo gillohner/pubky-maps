@@ -637,8 +637,10 @@ These rules hold for regions and custom areas alike.
   not look around Muri bei Bern either), while "coop bern muri" lists the Coops of Muri bei Bern. A word of another
   name stands for the town only when no place has the words as typed: "coop genf" is the Coops
   of Genève, whose rows say "Genève", while "restaurant felix" stays the restaurant named Felix
-  and not the restaurants of Arbon (Arbor Felix). Alone, "berne" or "geneva" finds the city
-  itself, listed with the places named exactly as typed.
+  and not the restaurants of Arbon (Arbor Felix). Umlauts typed as "ae", "oe" and "ue" count in
+  other names too: "coop muenster" is the Coops of Moutier, whose German name is Münster. Alone,
+  "berne", "geneva" or "muenster" finds the city or town itself, listed with the places named
+  exactly as typed.
 - The map in view is read as well, up to a region's size (as the online sources are asked for it):
   its places nearest the centre first, the same way, with the boxes cut to the view. A view that
   holds all of the nearest few hundred has them as its own and reads nothing more.

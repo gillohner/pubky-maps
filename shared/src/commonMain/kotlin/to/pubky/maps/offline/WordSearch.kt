@@ -341,10 +341,11 @@ internal class WordSearch(
 
             /**
              * [label] as the city or town [words] name by a whole word of its name ("biel" for
-             * Biel/Bienne, "yverdon" for Yverdon-les-Bains) or of its other names ("genf" for Genève),
-             * of [MIN_TOWN_LETTERS] letters or more; null for other labels and when every typed word
-             * is such a word. With [wholeNamesOnly], a word of its name counts only as all of one of
-             * its names: "biel" of Biel/Bienne, not "bern" of Muri bei Bern.
+             * Biel/Bienne, "yverdon" for Yverdon-les-Bains) or of its other names ("genf" for Genève,
+             * "muenster" for Moutier: [hasOtherName]), of [MIN_TOWN_LETTERS] letters or more; null
+             * for other labels and when every typed word is such a word. With [wholeNamesOnly], a
+             * word of its name counts only as all of one of its names: "biel" of Biel/Bienne, not
+             * "bern" of Muri bei Bern.
              */
             fun byPart(
                 label: OfflinePlace,
@@ -359,8 +360,8 @@ internal class WordSearch(
                         nameWordsOf(label) +
                             umlautsSpelled(label.name)?.split(' ').orEmpty()
                     }
-                val known = names + label.otherWords.orEmpty().split(' ')
-                val typed = words.filter { it.length >= MIN_TOWN_LETTERS && it in known }.toSet()
+                val other = label.otherWords.orEmpty().split(' ')
+                val typed = words.filter { it.length >= MIN_TOWN_LETTERS && (it in names || other.hasOtherName(it)) }.toSet()
                 return if (typed.isEmpty() || typed.size == words.size) null else Town(label, typed)
             }
 
@@ -516,13 +517,22 @@ internal class WordSearch(
 
 /**
  * Whether the place is named exactly as [typed] ([normalizeForMatch]): by its name, or a city or a
- * town by words of its other names ("geneva" for Genève), each of [WordSearch.MIN_TOWN_LETTERS]
- * letters or more: its other names also hold "an", "bei" and "de".
+ * town by words of its other names ("geneva" for Genève, [hasOtherName]), each of
+ * [WordSearch.MIN_TOWN_LETTERS] letters or more: its other names also hold "an", "bei" and "de".
  */
 internal fun OfflinePlace.isNamed(typed: String): Boolean {
     if (normalizeForMatch(name) == typed) return true
     // "zuerich" names Zürich: a keyboard without umlauts writes them so.
     if (withUmlautSpelling(typed) && umlautsSpelled(name) == typed) return true
     val other = otherWords?.takeIf { key == "place" && value in WordSearch.TOWNS }?.split(' ') ?: return false
-    return typed.split(' ').all { it.length >= WordSearch.MIN_TOWN_LETTERS && it in other }
+    return typed.split(' ').all { it.length >= WordSearch.MIN_TOWN_LETTERS && other.hasOtherName(it) }
 }
+
+/**
+ * Whether [typed] is one of these words of a town's other names: as typed, or by its umlauts'
+ * spelling ("muenster" for Moutier, whose other names hold "munster"), as a region keeps them
+ * without accents. A spelling of fewer than [WordSearch.MIN_TOWN_LETTERS] letters is no name.
+ */
+private fun List<String>.hasOtherName(typed: String): Boolean =
+    typed in this ||
+        umlautSpellingFolded(typed)?.let { it.length >= WordSearch.MIN_TOWN_LETTERS && it in this } == true
