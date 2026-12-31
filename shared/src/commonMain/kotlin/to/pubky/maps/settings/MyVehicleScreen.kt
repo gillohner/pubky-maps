@@ -1,21 +1,16 @@
 package to.pubky.maps.settings
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,19 +19,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import to.pubky.maps.config.DistanceUnit
-import to.pubky.maps.config.EmissionClass
 import to.pubky.maps.config.ParseDimensionResult
 import to.pubky.maps.config.VehicleDimension
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
-import to.pubky.maps.config.VehicleSticker
 import to.pubky.maps.config.editVehicleDimensionText
+import to.pubky.maps.config.emissionsAndStickersSummary
 import to.pubky.maps.config.formatVehicleDimension
 import to.pubky.maps.config.parseVehicleDimension
 import to.pubky.maps.config.vehicleDimensionRangeHint
@@ -48,7 +40,6 @@ import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
-import to.pubky.maps.ui.TouchTarget
 
 /**
  * Settings → My vehicle: vehicle type, physical dimensions/weight, fuel or EV plug, and road avoid
@@ -60,12 +51,11 @@ fun MyVehicleScreen(
     vehicle: VehicleProfile,
     distanceUnit: DistanceUnit,
     onVehicleChange: (VehicleProfile) -> Unit,
+    onOpenEmissionsAndStickers: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     var editingDimension by rememberSaveable { mutableStateOf<VehicleDimension?>(null) }
     var choosingFuelOrPlug by rememberSaveable { mutableStateOf(false) }
-    var choosingEmissionClass by rememberSaveable { mutableStateOf(false) }
-    var choosingStickers by rememberSaveable { mutableStateOf(false) }
 
     SettingsPage(title = "My vehicle", onBack = onBack) {
         item {
@@ -115,25 +105,11 @@ fun MyVehicleScreen(
         }
         item {
             ListRow(
-                title = "Emission class",
-                summary = vehicle.emissionClass?.label ?: "Not known",
-                end = RowEnd.None,
-                onClick = { choosingEmissionClass = true },
-                onClickLabel = "Change",
-            )
-        }
-        item {
-            val stickerSummary =
-                VehicleSticker.entries
-                    .filter { it in vehicle.stickers }
-                    .joinToString(", ") { it.shortLabel }
-                    .ifEmpty { "None" }
-            ListRow(
-                title = "Stickers",
-                summary = stickerSummary,
-                end = RowEnd.None,
-                onClick = { choosingStickers = true },
-                onClickLabel = "Change",
+                title = "Emissions and stickers",
+                summary = emissionsAndStickersSummary(vehicle),
+                end = RowEnd.Page,
+                onClick = onOpenEmissionsAndStickers,
+                onClickLabel = "Open",
             )
         }
         item { SectionHeader("Avoid on routes") }
@@ -193,31 +169,9 @@ fun MyVehicleScreen(
             selected = vehicle.fuelOrPlug,
             onSelect = { chosen ->
                 choosingFuelOrPlug = false
-                onVehicleChange(vehicle.copy(fuelOrPlug = chosen))
+                onVehicleChange(vehicle.copy(fuelOrPlug = chosen).sanitized())
             },
             onDismiss = { choosingFuelOrPlug = false },
-        )
-    }
-
-    if (choosingEmissionClass) {
-        EmissionClassDialog(
-            selected = vehicle.emissionClass,
-            onSelect = { chosen ->
-                choosingEmissionClass = false
-                onVehicleChange(vehicle.copy(emissionClass = chosen))
-            },
-            onDismiss = { choosingEmissionClass = false },
-        )
-    }
-
-    if (choosingStickers) {
-        VehicleStickersDialog(
-            selected = vehicle.stickers,
-            onSave = { nextStickers ->
-                choosingStickers = false
-                onVehicleChange(vehicle.copy(stickers = nextStickers))
-            },
-            onDismiss = { choosingStickers = false },
         )
     }
 }
@@ -320,84 +274,6 @@ private fun FuelOrPlugDialog(
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun EmissionClassDialog(
-    selected: EmissionClass?,
-    onSelect: (EmissionClass?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Emission class") },
-        text = {
-            Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
-                RadioRow(selected = selected == null, title = "Not known", onSelect = { onSelect(null) })
-                for (entry in EmissionClass.entries) {
-                    RadioRow(selected = selected == entry, title = entry.label, onSelect = { onSelect(entry) })
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun VehicleStickersDialog(
-    selected: Set<VehicleSticker>,
-    onSave: (Set<VehicleSticker>) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var current by rememberSaveable { mutableStateOf(selected.map { it.key }.toSet()) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Stickers") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                for (sticker in VehicleSticker.entries) {
-                    val checked = sticker.key in current
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = TouchTarget)
-                                .toggleable(
-                                    value = checked,
-                                    role = Role.Checkbox,
-                                    onValueChange = { next ->
-                                        current =
-                                            if (sticker.critAirLevel != null) {
-                                                val withoutCritAir =
-                                                    current.filterNot { VehicleSticker.fromKey(it)?.critAirLevel != null }.toSet()
-                                                if (next) withoutCritAir + sticker.key else withoutCritAir
-                                            } else if (next) {
-                                                current + sticker.key
-                                            } else {
-                                                current - sticker.key
-                                            }
-                                    },
-                                ).padding(vertical = Space.md),
-                    ) {
-                        Checkbox(checked = checked, onCheckedChange = null)
-                        Text(
-                            sticker.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(start = Space.lg),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(current.mapNotNull(VehicleSticker::fromKey).toSet()) }) {
-                Text("Save")
-            }
-        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

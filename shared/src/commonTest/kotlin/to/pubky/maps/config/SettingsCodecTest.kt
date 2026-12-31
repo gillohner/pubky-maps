@@ -443,14 +443,23 @@ class SettingsCodecTest {
                         avoidFerries = true,
                         avoidMotorways = false,
                         emissionClass = EmissionClass.Euro4,
-                        stickers = setOf(VehicleSticker.GermanGreen, VehicleSticker.CritAir3),
+                        firstRegistrationYear = 2008,
+                        particleFilter = true,
+                        registrationCountry = "DE",
+                        germanPlate = GermanPlate.Historic,
+                        germanAnnex3Exempt = true,
+                        germanSticker = GermanSticker.Green,
+                        critAirSticker = CritAirSticker.CritAir3,
+                        spanishDgtLabel = SpanishDgtLabel.B,
+                        registeredZones = setOf(RegisteredCityZone.Brussels, RegisteredCityZone.London),
                     ),
             )
         assertEquals(configured, codec.decode(codec.encode(configured)))
 
-        // Invalid dimensions, unknown kind, and unknown fuel/plug/emission/stickers degrade safely without losing valid fields.
+        // Invalid dimensions, unknown kind, and unknown fuel/plug/emission/stickers degrade safely without losing valid fields;
+        // legacy "stickers" array decodes into germanSticker + critAirSticker.
         val raw =
-            """{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "vehicle": {"kind": "spaceship", "heightMeters": 99.0, "widthMeters": 2.2, "fuelOrPlug": "fuel:rocket", "avoidFerries": true, "emissionClass": "euro_99", "stickers": ["de_green", "bogus_sticker"]}}"""
+            """{"schemaVersion": $SETTINGS_SCHEMA_VERSION, "vehicle": {"kind": "spaceship", "heightMeters": 99.0, "widthMeters": 2.2, "fuelOrPlug": "fuel:rocket", "avoidFerries": true, "emissionClass": "euro_99", "firstRegistrationYear": 1700, "registrationCountry": "123", "germanPlate": "x", "spanishDgtLabel": "z", "registeredZones": ["brussels", "mars"], "stickers": ["de_green", "crit_air_3", "bogus_sticker"]}}"""
         val decoded = codec.decode(raw)
         assertEquals(
             VehicleProfile(
@@ -460,7 +469,9 @@ class SettingsCodecTest {
                 fuelOrPlug = null,
                 avoidFerries = true,
                 emissionClass = null,
-                stickers = setOf(VehicleSticker.GermanGreen),
+                germanSticker = GermanSticker.Green,
+                critAirSticker = CritAirSticker.CritAir3,
+                registeredZones = setOf(RegisteredCityZone.Brussels),
             ),
             decoded.vehicle,
         )
@@ -470,5 +481,20 @@ class SettingsCodecTest {
         assertTrue(v3.zoomButtons)
         assertEquals(VehicleProfile.Default, v3.vehicle)
         assertTrue("\"schemaVersion\": $SETTINGS_SCHEMA_VERSION" in codec.encode(v3))
+
+        // A profile saved by today's release (origin/main v4 with legacy "stickers" array and no new fields) reads back unchanged.
+        val releaseV4 =
+            """{"schemaVersion": 4, "vehicle": {"kind": "car", "fuelOrPlug": "socket:type2_combo", "emissionClass": "euro_6", "stickers": ["de_green", "crit_air_0"]}}"""
+        val decodedRelease = codec.decode(releaseV4)
+        assertEquals(
+            VehicleProfile(
+                kind = VehicleKind.Car,
+                fuelOrPlug = "socket:type2_combo",
+                emissionClass = EmissionClass.Euro6,
+                germanSticker = GermanSticker.Green,
+                critAirSticker = CritAirSticker.CritAir0,
+            ),
+            decodedRelease.vehicle,
+        )
     }
 }

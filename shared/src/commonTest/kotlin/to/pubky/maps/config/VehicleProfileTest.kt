@@ -196,39 +196,127 @@ class VehicleProfileTest {
     }
 
     @Test
-    fun emissionClassAndStickersRoundTripAndInferCritAir() {
+    fun emissionClassStickersAndSuggestionsRoundTrip() {
         for (e in EmissionClass.entries) {
             assertEquals(e, EmissionClass.fromKey(e.key))
         }
-        for (s in VehicleSticker.entries) {
-            assertEquals(s, VehicleSticker.fromKey(s.key))
+        for (s in GermanSticker.entries) {
+            assertEquals(s, GermanSticker.fromKey(s.key))
         }
+        for (c in CritAirSticker.entries) {
+            assertEquals(c, CritAirSticker.fromKey(c.key))
+        }
+        for (d in SpanishDgtLabel.entries) {
+            assertEquals(d, SpanishDgtLabel.fromKey(d.key))
+        }
+        for (p in GermanPlate.entries) {
+            assertEquals(p, GermanPlate.fromKey(p.key))
+        }
+        for (z in RegisteredCityZone.entries) {
+            assertEquals(z, RegisteredCityZone.fromKey(z.key))
+        }
+
         val euro4Diesel =
             VehicleProfile(
                 fuelOrPlug = "fuel:diesel",
+                firstRegistrationYear = 2008,
                 emissionClass = EmissionClass.Euro4,
-                stickers = setOf(VehicleSticker.GermanGreen, VehicleSticker.CritAir3),
+                germanSticker = GermanSticker.Green,
+                critAirSticker = CritAirSticker.CritAir3,
+                spanishDgtLabel = SpanishDgtLabel.B,
             )
         assertTrue(euro4Diesel.isDiesel())
         assertFalse(euro4Diesel.isElectricOrHydrogen())
         assertEquals(3, euro4Diesel.bestCritAirLevel())
         assertEquals(3, euro4Diesel.inferredMinCritAirLevel())
-        assertEquals("Car · Diesel · Euro 4 · Green sticker, Crit'Air 3", vehicleSettingsSummary(euro4Diesel))
+        assertEquals(GermanSticker.Green, euro4Diesel.suggestedGermanSticker())
+        assertEquals(SpanishDgtLabel.B, euro4Diesel.suggestedSpanishDgtLabel())
+        assertEquals("Car · Diesel · Euro 4 · Green sticker · Crit'Air 3 · DGT B", vehicleSettingsSummary(euro4Diesel))
 
         val euro5Diesel = VehicleProfile(fuelOrPlug = "fuel:diesel", emissionClass = EmissionClass.Euro5)
         assertEquals(2, euro5Diesel.inferredMinCritAirLevel())
 
+        // inferredMinCritAirLevel() reads only picked fuel/plug and emissionClass, never unconfirmed registration year.
+        val dieselYearOnly = VehicleProfile(fuelOrPlug = "fuel:diesel", firstRegistrationYear = 2008)
+        assertNull(dieselYearOnly.inferredMinCritAirLevel())
+        assertEquals(CritAirSticker.CritAir3, dieselYearOnly.suggestedCritAirSticker())
+
         val ev = VehicleProfile(fuelOrPlug = "socket:type2_combo")
         assertTrue(ev.isElectricOrHydrogen())
         assertEquals(0, ev.inferredMinCritAirLevel())
+        assertEquals(GermanSticker.Green, ev.suggestedGermanSticker())
+        assertEquals(SpanishDgtLabel.Zero, ev.suggestedSpanishDgtLabel())
 
         val petrol87 = VehicleProfile(fuelOrPlug = "fuel:octane_87", emissionClass = EmissionClass.Euro5)
         assertTrue(petrol87.isPetrol())
         assertFalse(petrol87.isDiesel())
         assertEquals(1, petrol87.inferredMinCritAirLevel())
 
-        // Routing-only profile strips emission class and stickers so Valhalla never receives them.
-        assertEquals(VehicleProfile.Default, euro4Diesel.withoutAvoidsForRouting())
+        // Gas (LPG/CNG/LNG) with unknown Euro class and unknown/pre-1993 year never defaults to ECO.
+        val lpgUnknown = VehicleProfile(fuelOrPlug = "fuel:lpg")
+        assertNull(lpgUnknown.suggestedSpanishDgtLabel())
+        val lpgPreEuro = VehicleProfile(fuelOrPlug = "fuel:lpg", firstRegistrationYear = 1990)
+        assertEquals(SpanishDgtLabel.None, lpgPreEuro.suggestedSpanishDgtLabel())
+        val lpgEuro4With2008 = VehicleProfile(fuelOrPlug = "fuel:lpg", firstRegistrationYear = 2008, emissionClass = EmissionClass.Euro4)
+        assertEquals(SpanishDgtLabel.Eco, lpgEuro4With2008.suggestedSpanishDgtLabel())
+        assertNull(VehicleProfile(fuelOrPlug = "fuel:lpg", emissionClass = EmissionClass.Euro4).suggestedSpanishDgtLabel())
+
+        // Routing-only profile strips all emission, plate, country, sticker, and city registration fields.
+        val full =
+            euro4Diesel.copy(
+                particleFilter = true,
+                registrationCountry = "DE",
+                germanPlate = GermanPlate.Historic,
+                germanAnnex3Exempt = true,
+                registeredZones = setOf(RegisteredCityZone.Brussels, RegisteredCityZone.London),
+            )
+        assertEquals(VehicleProfile.Default, full.withoutAvoidsForRouting())
+    }
+
+    @Test
+    fun displaySuggestionsAreComputedWithoutStoringOrOverwritingPickedFields() {
+        val year2004Diesel = VehicleProfile(fuelOrPlug = "fuel:diesel", firstRegistrationYear = 2004)
+        assertNull(year2004Diesel.emissionClass)
+        assertNull(year2004Diesel.germanSticker)
+        assertNull(year2004Diesel.critAirSticker)
+        assertNull(year2004Diesel.spanishDgtLabel)
+        assertEquals(EmissionClass.Euro3, year2004Diesel.suggestedEmissionClass())
+        assertEquals(GermanSticker.Yellow, year2004Diesel.suggestedGermanSticker())
+        assertEquals(CritAirSticker.CritAir4, year2004Diesel.suggestedCritAirSticker())
+        assertEquals(SpanishDgtLabel.None, year2004Diesel.suggestedSpanishDgtLabel())
+
+        // Adding particle filter upgrades displayed German sticker suggestion without touching stored stickers.
+        val withFilter = year2004Diesel.copy(particleFilter = true)
+        assertNull(withFilter.germanSticker)
+        assertEquals(GermanSticker.Green, withFilter.suggestedGermanSticker())
+
+        // German E plate suggests DE for display and suppresses German sticker suggestion without mutating stored fields.
+        val evWithEPlate = VehicleProfile(fuelOrPlug = "socket:type2_combo", germanPlate = GermanPlate.Electric)
+        assertNull(evWithEPlate.registrationCountry)
+        assertNull(evWithEPlate.germanSticker)
+        assertEquals("DE", evWithEPlate.suggestedRegistrationCountry())
+        assertTrue(evWithEPlate.hasGermanStickerExemption())
+        assertNull(evWithEPlate.suggestedGermanSticker())
+        assertEquals(CritAirSticker.CritAir0, evWithEPlate.suggestedCritAirSticker())
+        assertEquals(SpanishDgtLabel.Zero, evWithEPlate.suggestedSpanishDgtLabel())
+    }
+
+    @Test
+    fun parsesRegistrationYearAndNormalizesCountries() {
+        assertEquals(ParseYearResult.Cleared, parseFirstRegistrationYear("  "))
+        assertEquals(ParseYearResult.Valid(2018), parseFirstRegistrationYear("2018"))
+        assertTrue(parseFirstRegistrationYear("99") is ParseYearResult.Invalid)
+        assertTrue(parseFirstRegistrationYear("1899") is ParseYearResult.Invalid)
+        assertTrue(parseFirstRegistrationYear("2036") is ParseYearResult.Invalid)
+        assertTrue(parseFirstRegistrationYear("abcd") is ParseYearResult.Invalid)
+
+        val dirty =
+            VehicleProfile(
+                firstRegistrationYear = 1800,
+                registrationCountry = " de ",
+            ).sanitized()
+        assertNull(dirty.firstRegistrationYear)
+        assertEquals("DE", dirty.registrationCountry)
     }
 
     @Test
@@ -244,5 +332,81 @@ class VehicleProfileTest {
         assertFalse(tollsOnly.sameAvoidsAs(tollsAndFerries))
         assertFalse(tollsOnly.sameAvoidsAs(VehicleProfile.Default))
         assertFalse(tollsOnly.sameAvoidsAs(null))
+    }
+
+    @Test
+    fun spanishDgtSuggestionChecksBothRegistrationYearAndEuroClassAndCarKind() {
+        // Point 3: 2010 diesel marked Euro 6 disagrees with DGT's Sep 2015 diesel C rule -> null.
+        val diesel2010Euro6 =
+            VehicleProfile(
+                fuelOrPlug = "fuel:diesel",
+                firstRegistrationYear = 2010,
+                emissionClass = EmissionClass.Euro6,
+            )
+        assertNull(diesel2010Euro6.suggestedSpanishDgtLabel())
+
+        // Ambiguous 2015 diesel without Euro class -> null; 2015 Euro 5 -> B; 2015 Euro 6 -> C; 2016 Euro 5 -> null.
+        assertNull(VehicleProfile(fuelOrPlug = "fuel:diesel", firstRegistrationYear = 2015).suggestedSpanishDgtLabel())
+        assertEquals(
+            SpanishDgtLabel.B,
+            VehicleProfile(fuelOrPlug = "fuel:diesel", firstRegistrationYear = 2015, emissionClass = EmissionClass.Euro5)
+                .suggestedSpanishDgtLabel(),
+        )
+        assertEquals(
+            SpanishDgtLabel.C,
+            VehicleProfile(fuelOrPlug = "fuel:diesel", firstRegistrationYear = 2015, emissionClass = EmissionClass.Euro6)
+                .suggestedSpanishDgtLabel(),
+        )
+        assertNull(
+            VehicleProfile(fuelOrPlug = "fuel:diesel", firstRegistrationYear = 2016, emissionClass = EmissionClass.Euro5)
+                .suggestedSpanishDgtLabel(),
+        )
+
+        // Petrol 2004 marked Euro 4 disagrees with DGT's Jan 2006 petrol C rule -> null; 2006 Euro 4 -> C; 2004 Euro 3 -> B.
+        assertNull(
+            VehicleProfile(fuelOrPlug = "fuel:octane_95", firstRegistrationYear = 2004, emissionClass = EmissionClass.Euro4)
+                .suggestedSpanishDgtLabel(),
+        )
+        assertEquals(
+            SpanishDgtLabel.C,
+            VehicleProfile(fuelOrPlug = "fuel:octane_95", firstRegistrationYear = 2006, emissionClass = EmissionClass.Euro4)
+                .suggestedSpanishDgtLabel(),
+        )
+        assertEquals(
+            SpanishDgtLabel.B,
+            VehicleProfile(fuelOrPlug = "fuel:octane_95", firstRegistrationYear = 2004, emissionClass = EmissionClass.Euro3)
+                .suggestedSpanishDgtLabel(),
+        )
+
+        // Other vehicle classes and heavy vehicles (> 3.5 t) differ -> null for combustion/gas, Zero for EV/H2.
+        assertNull(
+            VehicleProfile(
+                kind = VehicleKind.Motorhome,
+                fuelOrPlug = "fuel:diesel",
+                firstRegistrationYear = 2018,
+                emissionClass = EmissionClass.Euro6,
+            ).suggestedSpanishDgtLabel(),
+        )
+        assertNull(
+            VehicleProfile(
+                kind = VehicleKind.Van,
+                fuelOrPlug = "fuel:diesel",
+                firstRegistrationYear = 2018,
+                emissionClass = EmissionClass.Euro6,
+            ).suggestedSpanishDgtLabel(),
+        )
+        assertNull(
+            VehicleProfile(
+                kind = VehicleKind.Car,
+                weightTonnes = 4.2,
+                fuelOrPlug = "fuel:diesel",
+                firstRegistrationYear = 2018,
+                emissionClass = EmissionClass.Euro6,
+            ).suggestedSpanishDgtLabel(),
+        )
+        assertEquals(
+            SpanishDgtLabel.Zero,
+            VehicleProfile(kind = VehicleKind.Van, weightTonnes = 4.2, fuelOrPlug = "socket:type2_combo").suggestedSpanishDgtLabel(),
+        )
     }
 }

@@ -328,7 +328,7 @@ Map data, the list of missing parts, a foraging forecast or a place's post compo
 3. **Highlight places**: **Bitcoin** (places that take bitcoin), **Vegan**, **Wheelchair access**,
    **Outdoor essentials** (drinking water, toilets, shelters and picnic sites), and **Motorhomes**
    (caravan sites, campsites, dump stations and water points), off until you turn them on.
-   **Emission zones** appears here when Settings → **My vehicle** sets an **Emission class** or an electric or hydrogen fuel (or
+   **Emission zones** appears here when Settings → **My vehicle** sets **Emissions and stickers** details or an electric or hydrogen fuel (or
    while it is switched on). Until the
    Nature theme exists, **Foraging** (mushroom fruiting forecast) also appears here when foraging
    is in season at the map's hemisphere (March–November in the Northern Hemisphere, September–May in

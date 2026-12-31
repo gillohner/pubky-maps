@@ -169,14 +169,22 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     against a bundled boundary file (`routing/lez.tsv.gz`, built from Germany's Umweltbundesamt,
     France's `transport.data.gouv.fr` ZFE dataset including `vp`/`vul`/`pl` thresholds and future phases,
     the Netherlands' NDW `emissiezones.xml.gz` with transitional exemption end dates, and
-    OpenStreetMap) using your vehicle's fuel, **Emission class**, **Stickers**, kind, weight and
+    OpenStreetMap) using your vehicle's fuel, **Emissions and stickers** (Euro class, German
+    sticker/E/H plates/35. BImSchV Annex 3 exemptions, Crit'Air, Spanish DGT label, registration
+    country, and Brussels/Antwerp/Ghent/London registrations), kind, weight and
     each zone's local clock (`PlaceTimeZones`) across the drive up to reaching or leaving the zone. A
     route proven blocked under current rules, dates and active hours (`24/7` or a schedule active
-    across the drive) shows a red error line (`Munich: diesel below Euro 5 not allowed`); a missing
-    sticker, urban toll (`charge applies`, without stale OpenStreetMap prices; small toll plazas and
-    car parks are omitted), Stuttgart inner-zone Euro 5 diesel note, or zone consistently outside
-    active hours for the drive shows a muted note (`Berlin: green sticker needed`,
-    `Milan Area B: outside active hours (...)`); permit-based zones (`Brussels: pass needed, check`),
+    across the drive, or an explicit yellow/red/none German sticker or `None` Spanish DGT/Crit'Air
+    label where required) shows a red error line (`Munich: diesel below Euro 5 not allowed`); a
+    missing unset sticker, urban toll (`charge applies`, without stale OpenStreetMap prices; small
+    toll plazas and car parks are omitted), Stuttgart inner-zone Euro 5 diesel note, or zone
+    consistently outside active hours for the drive shows a muted note (`Berlin: green sticker
+    needed`, `Milan Area B: outside active hours (...)`); German E plates need no sticker in Germany
+    (since 1 Oct 2026), H plates and 35. BImSchV Annex 3 exemptions need no sticker and show `Check` on
+    German passage-ban zones, foreign-registered vehicles without a saved city registration show
+    `Check` (`foreign-plate registration needed`) in Brussels, Antwerp, Ghent (exempting Belgian
+    and Dutch plates) and London, permit-based
+    zones (`Brussels: pass needed, check`),
     zones without stated active hours (`Grand Paris: check hours`), zones without structured rules,
     hours/validity boundaries crossed during the drive, public or school holidays (`PH`/`SH`) that
     could change the answer, or missing weight (including motorhomes and vans without a saved weight

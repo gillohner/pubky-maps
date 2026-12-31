@@ -45,26 +45,101 @@ enum class EmissionClass(
 }
 
 /**
- * Windscreen environmental sticker carried by the vehicle (kept on this phone only).
- * Checked locally against German Umweltzonen and French Crit'Air zones.
+ * German environmental sticker (Umweltplakette under 35. BImSchV), stored on this phone only.
  */
-enum class VehicleSticker(
+enum class GermanSticker(
     val key: String,
     val title: String,
     val shortLabel: String,
-    val critAirLevel: Int? = null,
 ) {
-    GermanGreen("de_green", "German green sticker", "Green sticker"),
-    CritAir0("crit_air_0", "Crit'Air 0 (Electric / H₂)", "Crit'Air 0", critAirLevel = 0),
-    CritAir1("crit_air_1", "Crit'Air 1", "Crit'Air 1", critAirLevel = 1),
-    CritAir2("crit_air_2", "Crit'Air 2", "Crit'Air 2", critAirLevel = 2),
-    CritAir3("crit_air_3", "Crit'Air 3", "Crit'Air 3", critAirLevel = 3),
-    CritAir4("crit_air_4", "Crit'Air 4", "Crit'Air 4", critAirLevel = 4),
-    CritAir5("crit_air_5", "Crit'Air 5", "Crit'Air 5", critAirLevel = 5),
+    Green("green", "Green (4)", "Green sticker"),
+    Yellow("yellow", "Yellow (3)", "Yellow sticker"),
+    Red("red", "Red (2)", "Red sticker"),
+    None("none", "None", "No DE sticker"),
     ;
 
     companion object {
-        fun fromKey(key: String): VehicleSticker? = entries.firstOrNull { it.key == key }
+        fun fromKey(key: String): GermanSticker? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * French Crit'Air air-quality certificate, stored on this phone only.
+ */
+enum class CritAirSticker(
+    val key: String,
+    val title: String,
+    val shortLabel: String,
+    val level: Int?,
+) {
+    CritAir0("crit_air_0", "Crit'Air 0 (Electric / H₂)", "Crit'Air 0", level = 0),
+    CritAir1("crit_air_1", "Crit'Air 1", "Crit'Air 1", level = 1),
+    CritAir2("crit_air_2", "Crit'Air 2", "Crit'Air 2", level = 2),
+    CritAir3("crit_air_3", "Crit'Air 3", "Crit'Air 3", level = 3),
+    CritAir4("crit_air_4", "Crit'Air 4", "Crit'Air 4", level = 4),
+    CritAir5("crit_air_5", "Crit'Air 5", "Crit'Air 5", level = 5),
+    None("none", "None", "No Crit'Air", level = null),
+    ;
+
+    companion object {
+        fun fromKey(key: String): CritAirSticker? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * Spanish DGT environmental label (Distintivo ambiental), stored on this phone only.
+ */
+enum class SpanishDgtLabel(
+    val key: String,
+    val title: String,
+    val shortLabel: String,
+) {
+    Zero("0", "0 (Zero emissions)", "DGT 0"),
+    Eco("eco", "ECO", "DGT ECO"),
+    C("c", "C", "DGT C"),
+    B("b", "B", "DGT B"),
+    None("none", "None", "No DGT label"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): SpanishDgtLabel? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * German special number plate affecting Umweltzone sticker rules under 35. BImSchV Annex 3.
+ */
+enum class GermanPlate(
+    val key: String,
+    val title: String,
+    val shortLabel: String,
+) {
+    Electric("e", "E plate (electric / PHEV)", "E plate"),
+    Historic("h", "H plate (historic, 30+ years)", "H plate"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): GermanPlate? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * Low emission zones that require prior plate registration (especially for foreign-registered vehicles).
+ */
+enum class RegisteredCityZone(
+    val key: String,
+    val title: String,
+    val exemptCountries: Set<String>,
+    val exemptAreaLabel: String,
+) {
+    Brussels("brussels", "Brussels", setOf("BE", "NL"), "Belgium and the Netherlands"),
+    Antwerp("antwerp", "Antwerp", setOf("BE", "NL"), "Belgium and the Netherlands"),
+    Ghent("ghent", "Ghent", setOf("BE", "NL"), "Belgium and the Netherlands"),
+    London("london", "London", setOf("GB"), "the UK"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): RegisteredCityZone? = entries.firstOrNull { it.key == key }
     }
 }
 
@@ -93,13 +168,27 @@ sealed interface ParseDimensionResult {
     ) : ParseDimensionResult
 }
 
+/** Result of parsing a user-entered vehicle first-registration year. */
+sealed interface ParseYearResult {
+    data object Cleared : ParseYearResult
+
+    data class Valid(
+        val year: Int,
+    ) : ParseYearResult
+
+    data class Invalid(
+        val reason: String,
+    ) : ParseYearResult
+}
+
 /**
  * Vehicle profile stored on this phone only ([AppSettings.vehicle]).
  *
  * Dimensions are stored canonically in metres and metric tonnes (matching Valhalla's `costing_options.auto`
  * schema) and shown/edited in the active [DistanceUnit]. Routing sizes and avoid toggles apply to
  * [to.pubky.maps.routing.TravelMode.Car]; [fuelOrPlug] informs EV charger and fuel station searches;
- * [emissionClass] and [stickers] stay on this phone only for offline low emission zone checks.
+ * emissions, registration, plates, stickers, and city-zone registrations stay on this phone only for
+ * offline low emission zone checks.
  */
 data class VehicleProfile(
     val kind: VehicleKind = VehicleKind.Car,
@@ -112,7 +201,15 @@ data class VehicleProfile(
     val avoidFerries: Boolean = false,
     val avoidMotorways: Boolean = false,
     val emissionClass: EmissionClass? = null,
-    val stickers: Set<VehicleSticker> = emptySet(),
+    val firstRegistrationYear: Int? = null,
+    val particleFilter: Boolean = false,
+    val registrationCountry: String? = null,
+    val germanPlate: GermanPlate? = null,
+    val germanAnnex3Exempt: Boolean = false,
+    val germanSticker: GermanSticker? = null,
+    val critAirSticker: CritAirSticker? = null,
+    val spanishDgtLabel: SpanishDgtLabel? = null,
+    val registeredZones: Set<RegisteredCityZone> = emptySet(),
 ) {
     val hasDimensions: Boolean
         get() = heightMeters != null || widthMeters != null || lengthMeters != null || weightTonnes != null
@@ -159,12 +256,171 @@ data class VehicleProfile(
     /** True when [fuelOrPlug] selects LPG, CNG, or LNG gas. */
     fun isGas(): Boolean = fuelOrPlug == "fuel:lpg" || fuelOrPlug == "fuel:cng" || fuelOrPlug == "fuel:lng"
 
-    /** Best (lowest numeric) Crit'Air sticker held by this vehicle, or null when none is selected. */
-    fun bestCritAirLevel(): Int? = stickers.mapNotNull { it.critAirLevel }.minOrNull()
+    /** Best (lowest numeric) Crit'Air sticker held by this vehicle, or null when unset or None. */
+    fun bestCritAirLevel(): Int? = critAirSticker?.level
 
     /**
-     * Best French Crit'Air class this vehicle could obtain from its [fuelOrPlug] and [emissionClass],
-     * or null when unclassified (Euro 1 combustion) or unknown.
+     * True when the vehicle needs no German Umweltplakette under 35. BImSchV Annex 3 (including the
+     * 2026-10-01 rule exempting German E plates, plus H plates and Annex 3 exempt vehicles).
+     */
+    fun hasGermanStickerExemption(): Boolean =
+        germanPlate == GermanPlate.Electric || germanPlate == GermanPlate.Historic || germanAnnex3Exempt
+
+    /** True when any emission, registration, plate, sticker or city-registration detail is configured. */
+    fun hasEmissionDetails(): Boolean =
+        emissionClass != null ||
+            firstRegistrationYear != null ||
+            particleFilter ||
+            registrationCountry != null ||
+            germanPlate != null ||
+            germanAnnex3Exempt ||
+            germanSticker != null ||
+            critAirSticker != null ||
+            spanishDgtLabel != null ||
+            registeredZones.isNotEmpty()
+
+    /**
+     * Suggested Euro emission class inferred from [firstRegistrationYear] (EU M1 mandatory dates),
+     * or null for electric/hydrogen vehicles or pre-1993 / unset registration years.
+     */
+    fun suggestedEmissionClass(): EmissionClass? {
+        if (isElectricOrHydrogen()) return null
+        val year = firstRegistrationYear ?: return null
+        return when {
+            year >= 2021 -> EmissionClass.Euro6d
+            year >= 2015 -> EmissionClass.Euro6
+            year >= 2011 -> EmissionClass.Euro5
+            year >= 2006 -> EmissionClass.Euro4
+            year >= 2001 -> EmissionClass.Euro3
+            year >= 1997 -> EmissionClass.Euro2
+            year >= 1993 -> EmissionClass.Euro1
+            else -> null
+        }
+    }
+
+    /**
+     * Suggested German Umweltplakette under 35. BImSchV from [fuelOrPlug], effective Euro class, and
+     * [particleFilter]. Returns null when exempt ([hasGermanStickerExemption]) or when details are
+     * insufficient.
+     */
+    fun suggestedGermanSticker(): GermanSticker? {
+        if (hasGermanStickerExemption()) return null
+        if (isElectricOrHydrogen()) return GermanSticker.Green
+        val euro = emissionClass ?: suggestedEmissionClass()
+        return when {
+            isPetrol() || isGas() -> {
+                when {
+                    euro != null -> GermanSticker.Green
+                    firstRegistrationYear != null && firstRegistrationYear < 1993 -> GermanSticker.None
+                    else -> null
+                }
+            }
+
+            isDiesel() -> {
+                when {
+                    euro == null -> {
+                        if (firstRegistrationYear != null && firstRegistrationYear < 1993) {
+                            if (particleFilter) GermanSticker.Red else GermanSticker.None
+                        } else {
+                            null
+                        }
+                    }
+
+                    euro.euroNumber >= 4 -> {
+                        GermanSticker.Green
+                    }
+
+                    euro == EmissionClass.Euro3 -> {
+                        if (particleFilter) GermanSticker.Green else GermanSticker.Yellow
+                    }
+
+                    euro == EmissionClass.Euro2 -> {
+                        if (particleFilter) GermanSticker.Yellow else GermanSticker.Red
+                    }
+
+                    else -> {
+                        if (particleFilter) GermanSticker.Red else GermanSticker.None
+                    }
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
+
+    /**
+     * Suggested French Crit'Air category from [fuelOrPlug] and effective Euro class, or null when
+     * details are insufficient.
+     */
+    fun suggestedCritAirSticker(): CritAirSticker? {
+        if (isElectricOrHydrogen()) return CritAirSticker.CritAir0
+        if (isGas()) return CritAirSticker.CritAir1
+        val euro = emissionClass ?: suggestedEmissionClass()
+        return when {
+            isPetrol() -> {
+                when {
+                    euro == null -> {
+                        if (firstRegistrationYear != null && firstRegistrationYear < 1997) CritAirSticker.None else null
+                    }
+
+                    euro.euroNumber >= 5 -> {
+                        CritAirSticker.CritAir1
+                    }
+
+                    euro == EmissionClass.Euro4 -> {
+                        CritAirSticker.CritAir2
+                    }
+
+                    euro.euroNumber >= 2 -> {
+                        CritAirSticker.CritAir3
+                    }
+
+                    else -> {
+                        CritAirSticker.None
+                    }
+                }
+            }
+
+            isDiesel() -> {
+                when {
+                    euro == null -> {
+                        if (firstRegistrationYear != null && firstRegistrationYear < 1997) CritAirSticker.None else null
+                    }
+
+                    euro.euroNumber >= 5 -> {
+                        CritAirSticker.CritAir2
+                    }
+
+                    euro == EmissionClass.Euro4 -> {
+                        CritAirSticker.CritAir3
+                    }
+
+                    euro == EmissionClass.Euro3 -> {
+                        CritAirSticker.CritAir4
+                    }
+
+                    euro == EmissionClass.Euro2 -> {
+                        CritAirSticker.CritAir5
+                    }
+
+                    else -> {
+                        CritAirSticker.None
+                    }
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
+
+    /**
+     * Best French Crit'Air class this vehicle could obtain from its picked [fuelOrPlug] and
+     * [emissionClass] alone (never from unconfirmed [firstRegistrationYear]), or null when
+     * unclassified (Euro 1 combustion) or unknown.
      */
     fun inferredMinCritAirLevel(): Int? {
         if (isElectricOrHydrogen()) return 0
@@ -196,7 +452,29 @@ data class VehicleProfile(
         }
     }
 
-    /** Drops non-finite/out-of-range dimensions and unknown fuel/plug keys. */
+    /**
+     * Suggested Spanish DGT environmental label (`0`, `ECO`, `C`, `B`, `None`) for display on the
+     * vehicle screen. Follows DGT rules for passenger cars (`<= 3.5 t`) — petrol from 2006 (Euro 4+)
+     * and diesel from September 2015 (Euro 6) for C, petrol from 2001 (Euro 3) and diesel from 2006
+     * (Euro 4/5) for B — returning null when [firstRegistrationYear] and [emissionClass] disagree,
+     * are ambiguous (e.g. 2015 diesel without Euro class), or the vehicle class/weight differs.
+     */
+    fun suggestedSpanishDgtLabel(): SpanishDgtLabel? {
+        if (isElectricOrHydrogen()) return SpanishDgtLabel.Zero
+        if (kind != VehicleKind.Car) return null
+        if (weightTonnes != null && weightTonnes > 3.5) return null
+        return when {
+            isGas() -> suggestCarDgtByPetrolRules(firstRegistrationYear, emissionClass, labelForC = SpanishDgtLabel.Eco)
+            isPetrol() -> suggestCarDgtByPetrolRules(firstRegistrationYear, emissionClass, labelForC = SpanishDgtLabel.C)
+            isDiesel() -> suggestDieselCarDgtLabel(firstRegistrationYear, emissionClass)
+            else -> null
+        }
+    }
+
+    /** Suggested registration country inferred from [germanPlate] for display only, or null. */
+    fun suggestedRegistrationCountry(): String? = if (germanPlate != null) "DE" else null
+
+    /** Drops non-finite/out-of-range dimensions and unknown fuel/plug/year/country keys. */
     fun sanitized(): VehicleProfile =
         copy(
             heightMeters = heightMeters?.takeIf { it.isValidFor(VehicleDimension.Height) },
@@ -204,6 +482,8 @@ data class VehicleProfile(
             lengthMeters = lengthMeters?.takeIf { it.isValidFor(VehicleDimension.Length) },
             weightTonnes = weightTonnes?.takeIf { it.isValidFor(VehicleDimension.Weight) },
             fuelOrPlug = fuelOrPlug?.takeIf { key -> ALL_FUEL_OR_PLUG_KEYS.contains(key) },
+            firstRegistrationYear = firstRegistrationYear?.takeIf { it in MIN_REGISTRATION_YEAR..MAX_REGISTRATION_YEAR },
+            registrationCountry = normalizeCountryCode(registrationCountry),
         )
 
     /** Returns the subset of fields sent to Valhalla `/route` and `/trace_attributes` (without LEZ-only fields). */
@@ -211,7 +491,15 @@ data class VehicleProfile(
         copy(
             fuelOrPlug = null,
             emissionClass = null,
-            stickers = emptySet(),
+            firstRegistrationYear = null,
+            particleFilter = false,
+            registrationCountry = null,
+            germanPlate = null,
+            germanAnnex3Exempt = false,
+            germanSticker = null,
+            critAirSticker = null,
+            spanishDgtLabel = null,
+            registeredZones = emptySet(),
         ).sanitized()
 
     /** Returns a Car profile carrying only routing dimensions/weight with all avoid toggles off. */
@@ -436,6 +724,42 @@ private fun formatCleanDecimal(
     }
 }
 
+internal const val MIN_REGISTRATION_YEAR = 1900
+internal const val MAX_REGISTRATION_YEAR = 2035
+
+/** Parses a user-entered 4-digit first-registration year in `[MIN_REGISTRATION_YEAR, MAX_REGISTRATION_YEAR]`. */
+fun parseFirstRegistrationYear(input: String): ParseYearResult {
+    val trimmed = input.trim()
+    if (trimmed.isEmpty()) return ParseYearResult.Cleared
+    val year = trimmed.toIntOrNull()
+    if (year == null || trimmed.length != 4 || year !in MIN_REGISTRATION_YEAR..MAX_REGISTRATION_YEAR) {
+        return ParseYearResult.Invalid("Enter a 4-digit year ($MIN_REGISTRATION_YEAR–$MAX_REGISTRATION_YEAR)")
+    }
+    return ParseYearResult.Valid(year)
+}
+
+/** Concise one-line summary for Settings → My vehicle → Emissions and stickers. */
+fun emissionsAndStickersSummary(vehicle: VehicleProfile): String {
+    val parts =
+        buildList {
+            vehicle.emissionClass?.label?.let(::add)
+            vehicle.firstRegistrationYear?.toString()?.let(::add)
+            vehicle.registrationCountry?.let(::add)
+            vehicle.germanPlate?.shortLabel?.let(::add)
+            if (vehicle.germanAnnex3Exempt) add("Annex 3 exempt")
+            if (!vehicle.hasGermanStickerExemption()) {
+                vehicle.germanSticker?.shortLabel?.let(::add)
+            }
+            vehicle.critAirSticker?.shortLabel?.let(::add)
+            vehicle.spanishDgtLabel?.shortLabel?.let(::add)
+            if (vehicle.registeredZones.isNotEmpty()) {
+                val cities = RegisteredCityZone.entries.filter { it in vehicle.registeredZones }.joinToString(", ") { it.title }
+                add("Registered: $cities")
+            }
+        }
+    return parts.joinToString(" · ").ifEmpty { "Not set" }
+}
+
 /** Concise one-line summary for Settings → My vehicle. */
 fun vehicleSettingsSummary(
     vehicle: VehicleProfile,
@@ -450,9 +774,13 @@ fun vehicleSettingsSummary(
             vehicle.weightTonnes?.let { add(formatVehicleDimension(it, VehicleDimension.Weight, unit)) }
             VehicleProfile.labelForFuelOrPlug(vehicle.fuelOrPlug)?.let(::add)
             vehicle.emissionClass?.label?.let(::add)
-            if (vehicle.stickers.isNotEmpty()) {
-                add(VehicleSticker.entries.filter { it in vehicle.stickers }.joinToString(", ") { it.shortLabel })
+            vehicle.germanPlate?.shortLabel?.let(::add)
+            if (vehicle.germanAnnex3Exempt) add("Annex 3 exempt")
+            if (!vehicle.hasGermanStickerExemption()) {
+                vehicle.germanSticker?.shortLabel?.let(::add)
             }
+            vehicle.critAirSticker?.shortLabel?.let(::add)
+            vehicle.spanishDgtLabel?.shortLabel?.let(::add)
             if (vehicle.hasAvoids) add(avoidPhrase(vehicle))
         }
     return parts.joinToString(" · ")
@@ -481,3 +809,76 @@ internal fun avoidPhrase(vehicle: VehicleProfile): String =
 
 internal fun withoutAvoidsPhrase(vehicle: VehicleProfile): String =
     joinAvoidItems(avoidItems(vehicle), "or").takeIf { it.isNotEmpty() }?.let { "without $it" } ?: ""
+
+private fun suggestCarDgtByPetrolRules(
+    year: Int?,
+    euro: EmissionClass?,
+    labelForC: SpanishDgtLabel,
+): SpanishDgtLabel? =
+    when {
+        year != null && euro != null -> {
+            when {
+                year >= 2006 && euro.euroNumber >= 4 -> labelForC
+                year in 2001..2005 && euro == EmissionClass.Euro3 -> SpanishDgtLabel.B
+                year < 2001 && euro.euroNumber <= 2 -> SpanishDgtLabel.None
+                else -> null
+            }
+        }
+
+        year != null -> {
+            when {
+                year >= 2006 -> labelForC
+                year >= 2001 -> SpanishDgtLabel.B
+                else -> SpanishDgtLabel.None
+            }
+        }
+
+        euro != null -> {
+            when {
+                euro.euroNumber >= 5 -> labelForC
+                euro.euroNumber <= 2 -> SpanishDgtLabel.None
+                else -> null
+            }
+        }
+
+        else -> {
+            null
+        }
+    }
+
+private fun suggestDieselCarDgtLabel(
+    year: Int?,
+    euro: EmissionClass?,
+): SpanishDgtLabel? =
+    when {
+        year != null && euro != null -> {
+            when {
+                year >= 2015 && euro.euroNumber >= 6 -> SpanishDgtLabel.C
+                year in 2006..2015 && (euro == EmissionClass.Euro4 || euro == EmissionClass.Euro5) -> SpanishDgtLabel.B
+                year < 2006 && euro.euroNumber <= 3 -> SpanishDgtLabel.None
+                else -> null
+            }
+        }
+
+        year != null -> {
+            when {
+                year >= 2016 -> SpanishDgtLabel.C
+                year == 2015 -> null
+                year >= 2006 -> SpanishDgtLabel.B
+                else -> SpanishDgtLabel.None
+            }
+        }
+
+        euro != null -> {
+            when {
+                euro == EmissionClass.Euro6d -> SpanishDgtLabel.C
+                euro == EmissionClass.Euro5 -> SpanishDgtLabel.B
+                euro.euroNumber <= 3 -> SpanishDgtLabel.None
+                else -> null
+            }
+        }
+
+        else -> {
+            null
+        }
+    }

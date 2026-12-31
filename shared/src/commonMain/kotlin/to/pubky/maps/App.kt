@@ -124,6 +124,7 @@ import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.search.pinakesServerNotes
 import to.pubky.maps.settings.AddServerScreen
 import to.pubky.maps.settings.CameraRulesScreen
+import to.pubky.maps.settings.EmissionsAndStickersScreen
 import to.pubky.maps.settings.ExperimentalScreen
 import to.pubky.maps.settings.LicencesRoute
 import to.pubky.maps.settings.MushroomPickingBansScreen
@@ -196,6 +197,9 @@ internal data object OpenInAppsDestination
 
 @Serializable
 internal data object MyVehicleDestination
+
+@Serializable
+internal data object EmissionsAndStickersDestination
 
 @Serializable
 internal data object LicencesDestination
@@ -1647,6 +1651,14 @@ fun AppNavigation(
             MyVehicleScreen(
                 vehicle = settings.vehicle,
                 distanceUnit = currentDistanceUnit,
+                onVehicleChange = { next -> update { it.copy(vehicle = next) } },
+                onOpenEmissionsAndStickers = { navController.open(EmissionsAndStickersDestination) },
+                onBack = back,
+            )
+        }
+        composable<EmissionsAndStickersDestination> {
+            EmissionsAndStickersScreen(
+                vehicle = settings.vehicle,
                 onVehicleChange = { next -> update { it.copy(vehicle = next) } },
                 onBack = back,
             )

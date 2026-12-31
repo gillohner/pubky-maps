@@ -112,7 +112,7 @@ data class MapLayersUi(
 
 /** Whether the **Emission zones** layer toggle should appear in the Layers panel for [vehicle]. */
 internal fun showsEmissionZonesToggle(vehicle: to.pubky.maps.config.VehicleProfile): Boolean =
-    vehicle.emissionClass != null || vehicle.isElectricOrHydrogen()
+    vehicle.isElectricOrHydrogen() || vehicle.hasEmissionDetails()
 
 /**
  * The map's layers: a panel at the bottom over half the screen, with no shade, so what a switch does

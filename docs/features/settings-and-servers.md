@@ -18,7 +18,7 @@ Confirmation, reset, and vehicle dimension dialogs scroll vertically on short or
 | Map | Theme | Same as the phone, Light or Dark (a dialog) | [Map](#map) |
 | Map | Distance | Automatic (from the phone's region), Kilometres or Miles (a dialog) | [Map](#map) |
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
-| Map | My vehicle | Vehicle type, height/width/length/weight, fuel or EV plug, emission class, stickers, and avoid toggles, on this phone only | [Map](#map) |
+| Map | My vehicle | Vehicle type, height/width/length/weight, fuel or EV plug, **Emissions and stickers** (Euro class, year, particle filter, country, E/H plates, German/Crit'Air/DGT stickers, city registrations), and avoid toggles, on this phone only | [Map](#map) |
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
 | Map | Open in other apps | Choose which apps **Open in** and which sites **Look it up on** offer | [Open in other apps](#open-in-other-apps) |
 | Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
@@ -210,15 +210,25 @@ and sights (`place/PlaceLookUp.kt`).
 while TalkBack, Switch Access or Voice Access is on (see [Map](map.md#controls)).
 
 **My vehicle**: Car (default), Motorhome or Van, plus optional height, width, length and weight
-limits (edited in the active Distance unit), preferred fuel or EV plug, **Emission class**
-(`Euro 1`–`6`, `Euro 6d`, or `Not known`), **Stickers** (**German green sticker** and **Crit'Air 0–5**),
-and Avoid tolls, Avoid ferries and Avoid motorways switches, stored on this phone only. The avoid
-switches are also under **Route options** while planning a car route, whose **My vehicle** row opens
-this page. Car routing checks the active sizes and avoids against mapped OpenStreetMap limits
-(`costing_options.auto`), low emission zones are checked offline on this phone using fuel, emission
-class, stickers, vehicle kind and weight (without sending them to Valhalla), an EV plug pre-selects
-the matching **Plug** filter on charging station searches, and a fuel preference ranks stations
-offering that fuel higher without hiding others.
+limits (edited in the active Distance unit), preferred fuel or EV plug, one **Emissions and stickers**
+row opening its page, and Avoid tolls, Avoid ferries and Avoid motorways switches, stored on this phone
+only. The avoid switches are also under **Route options** while planning a car route, whose **My vehicle**
+row opens this page. Car routing checks the active sizes and avoids against mapped OpenStreetMap limits
+(`costing_options.auto`), low emission zones are checked offline on this phone using fuel, emissions,
+plates, stickers, vehicle kind, weight and city registrations (without sending them to Valhalla), an EV
+plug pre-selects the matching **Plug** filter on charging station searches, and a fuel preference ranks
+stations offering that fuel higher without hiding others.
+
+**Emissions and stickers** (inside **My vehicle**): **Emission class** (`Euro 1`–`6`, `Euro 6d`, or
+`Not known`), **First registration** year (`1900`–`2035`), **Particle filter**, **Country of
+registration**, **German E plate** (needs no German sticker since 1 Oct 2026), **Historic H plate** and
+**Exempt under 35. BImSchV Annex 3**, **German sticker** (`Green (4)`, `Yellow (3)`, `Red (2)`,
+`None`), **French Crit'Air** (`0`–`5`, `None`), **Spanish DGT label** (`0`, `ECO`, `C`, `B`, `None`),
+and **Registered for city zones** (**Brussels**, **Antwerp**, **Ghent**, **London**). Only values
+you pick are stored or used for route and map zone checks; when an unset field can be worked out from
+your fuel, year, particle filter or German plate, the page shows it live (`Probably …`) with one-tap
+**Use** — your vehicle papers count. Belgian and Dutch plates are shown as exempt from separate
+registration in Brussels, Antwerp and Ghent.
 
 **Theme**: Same as the phone (the default), Light or Dark (in a scrollable dialog on short or
 large-font screens). It sets the app, its map style and the
@@ -300,12 +310,12 @@ Settings are one JSON file with a schema version, written by AndroidX DataStore
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `settings/SettingsScreen.kt`, `settings/MyVehicleScreen.kt`, `settings/SettingsReset.kt`, `settings/MushroomPickingBansScreen.kt`, `settings/CameraRulesScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
+- `settings/SettingsScreen.kt`, `settings/MyVehicleScreen.kt`, `settings/EmissionsAndStickersScreen.kt`, `settings/SettingsReset.kt`, `settings/MushroomPickingBansScreen.kt`, `settings/CameraRulesScreen.kt`, `settings/ServersScreen.kt`, `settings/ServerListScreen.kt`,
   `settings/AddServerScreen.kt`, `settings/StoredOnlineScreen.kt`, `settings/OpenInAppsScreen.kt`,
   `settings/ExperimentalScreen.kt`.
 - `ui/ListParts.kt` (the rows, group titles, intro paragraphs, badges and radio rows of every list
   page), `ui/ScreenTransitions.kt` (how one screen gives way to the next).
-- `config/AppSettings.kt`, `config/VehicleProfile.kt`, `config/SettingsCodec.kt`, `config/ServerDefaults.kt`, `config/ServerUrl.kt`, `config/SynonymHosts.kt`.
+- `config/AppSettings.kt`, `config/VehicleProfile.kt`, `config/RegistrationCountries.kt`, `config/SettingsCodec.kt`, `config/ServerDefaults.kt`, `config/ServerUrl.kt`, `config/SynonymHosts.kt`.
 - `config/ServerCheck.kt` (asking an address before it is added), `search/PinakesInfo.kt` (Pinakes'
   `/v1/info`), `search/PinakesCardShapes.kt` (the list's servers in another card shape, left out).
 - `status/ServiceHealth.kt`.

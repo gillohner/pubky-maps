@@ -3,10 +3,14 @@ package to.pubky.maps.routing
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDateTime
+import to.pubky.maps.config.CritAirSticker
 import to.pubky.maps.config.EmissionClass
+import to.pubky.maps.config.GermanPlate
+import to.pubky.maps.config.GermanSticker
+import to.pubky.maps.config.RegisteredCityZone
+import to.pubky.maps.config.SpanishDgtLabel
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
-import to.pubky.maps.config.VehicleSticker
 import to.pubky.maps.config.readBundledAssetText
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.BoundaryPolygon
@@ -32,7 +36,7 @@ class RouteEmissionZonesTest {
         )
 
     private val euro4DieselWithGreenSticker =
-        euro4Diesel.copy(stickers = setOf(VehicleSticker.GermanGreen))
+        euro4Diesel.copy(germanSticker = GermanSticker.Green)
 
     private val electricCar =
         VehicleProfile(
@@ -141,7 +145,7 @@ class RouteEmissionZonesTest {
         val evBerlinWithSticker =
             evaluateRouteEmissionZones(
                 toBerlin,
-                electricCar.copy(stickers = setOf(VehicleSticker.GermanGreen)),
+                electricCar.copy(germanSticker = GermanSticker.Green),
                 bundledZones,
             ) { weekdayMorning }
         assertTrue(evBerlinWithSticker.isEmpty())
@@ -150,7 +154,7 @@ class RouteEmissionZonesTest {
         val evParisWithCritAir0 =
             evaluateRouteEmissionZones(
                 toParis,
-                electricCar.copy(stickers = setOf(VehicleSticker.CritAir0)),
+                electricCar.copy(critAirSticker = CritAirSticker.CritAir0),
                 bundledZones,
             ) { weekdayMorning }
         assertTrue(evParisWithCritAir0.isEmpty())
@@ -316,7 +320,7 @@ class RouteEmissionZonesTest {
                 kind = VehicleKind.Car,
                 fuelOrPlug = "fuel:diesel",
                 emissionClass = EmissionClass.Euro4,
-                stickers = setOf(VehicleSticker.CritAir3),
+                critAirSticker = CritAirSticker.CritAir3,
             )
 
         // Car <= 3.5 t -> VP=4 -> Crit'Air 3 allowed
@@ -389,7 +393,7 @@ class RouteEmissionZonesTest {
                 kind = VehicleKind.Car,
                 fuelOrPlug = "fuel:octane_95",
                 emissionClass = EmissionClass.Euro3,
-                stickers = setOf(VehicleSticker.CritAir3),
+                critAirSticker = CritAirSticker.CritAir3,
             )
         assertTrue(
             evaluateRouteEmissionZones(intoStrasbourg, crit3Petrol, bundledZones) { LocalDateTime(2026, 12, 29, 10, 0) }.isEmpty(),
@@ -567,7 +571,7 @@ class RouteEmissionZonesTest {
             )
 
             // Changing only emission class and stickers re-evaluates LEZ locally with zero extra Valhalla requests.
-            activeVehicle = activeVehicle.copy(emissionClass = EmissionClass.Euro6, stickers = setOf(VehicleSticker.GermanGreen))
+            activeVehicle = activeVehicle.copy(emissionClass = EmissionClass.Euro6, germanSticker = GermanSticker.Green)
             controller.onVehicleChanged(activeVehicle)
             advanceUntilIdle()
             assertEquals(1, routeCalls)
@@ -581,7 +585,7 @@ class RouteEmissionZonesTest {
     @Test
     fun frankfurtMatchesUbaStickerAndStickerOnlyZoneEvaluatesWithoutEmissionClass() {
         val toFrankfurt = routeOf(GeoPoint(50.06, 8.60), GeoPoint(50.1109, 8.6821))
-        val noClassWithGreen = VehicleProfile(stickers = setOf(VehicleSticker.GermanGreen))
+        val noClassWithGreen = VehicleProfile(germanSticker = GermanSticker.Green)
         val cleared = evaluateRouteEmissionZones(toFrankfurt, noClassWithGreen, bundledZones) { weekdayMorning }
         assertTrue(cleared.isEmpty(), "Expected German green sticker to satisfy Berlin/Frankfurt without emission class, got $cleared")
 
@@ -699,7 +703,7 @@ class RouteEmissionZonesTest {
                 kind = VehicleKind.Car,
                 fuelOrPlug = "fuel:octane_95",
                 emissionClass = EmissionClass.Euro3,
-                stickers = setOf(VehicleSticker.CritAir3),
+                critAirSticker = CritAirSticker.CritAir3,
             )
         for ((city, route) in osmNoHoursRoutes) {
             for (vehicle in listOf(euro4Diesel, crit3Petrol)) {
@@ -741,7 +745,7 @@ class RouteEmissionZonesTest {
                 kind = VehicleKind.Car,
                 fuelOrPlug = "fuel:octane_95",
                 emissionClass = EmissionClass.Euro3,
-                stickers = setOf(VehicleSticker.CritAir3),
+                critAirSticker = CritAirSticker.CritAir3,
             )
         val weekdayAfternoon = LocalDateTime(2026, 12, 28, 14, 0)
         val sundayNight = LocalDateTime(2026, 12, 27, 23, 0)
@@ -843,7 +847,7 @@ class RouteEmissionZonesTest {
                     kind = VehicleKind.Car,
                     fuelOrPlug = "fuel:diesel",
                     emissionClass = EmissionClass.Euro6,
-                    stickers = setOf(VehicleSticker.GermanGreen),
+                    germanSticker = GermanSticker.Green,
                 )
             val controller =
                 DirectionsController(
@@ -923,7 +927,7 @@ class RouteEmissionZonesTest {
                 kind = VehicleKind.Car,
                 fuelOrPlug = "fuel:diesel",
                 emissionClass = EmissionClass.Euro6,
-                stickers = setOf(VehicleSticker.GermanGreen),
+                germanSticker = GermanSticker.Green,
             )
         val munichAllowed = evaluateMapEmissionZone(munich, euro6DieselWithGreen) { weekdayMorning }
         assertEquals(EmissionZoneMapCompliance.Allowed, munichAllowed?.compliance)
@@ -1179,4 +1183,194 @@ class RouteEmissionZonesTest {
                 afterBlocked.alternativeOptions.first { it.routeIndex == 2 }.emissionNote,
             )
         }
+
+    @Test
+    fun germanEPlateNeedsNoStickerAndHPlateOrAnnex3ExemptsGermanStickersAndChecksBans() {
+        val toBerlin = routeOf(GeoPoint(52.45, 13.18), GeoPoint(52.517, 13.388))
+        val toMunich = routeOf(GeoPoint(48.05, 11.40), GeoPoint(48.137, 11.575))
+
+        // UBA 2026-10-01: German E plate needs no sticker in German Umweltzonen.
+        val evEPlate = electricCar.copy(registrationCountry = "DE", germanPlate = GermanPlate.Electric)
+        assertTrue(evaluateRouteEmissionZones(toBerlin, evEPlate, bundledZones) { weekdayMorning }.isEmpty())
+
+        // H plate and 35. BImSchV Annex 3 exempt need no sticker in Berlin and show Check (not Blocked) in Munich.
+        val dieselHPlate = euro4Diesel.copy(registrationCountry = "DE", germanPlate = GermanPlate.Historic)
+        assertTrue(evaluateRouteEmissionZones(toBerlin, dieselHPlate, bundledZones) { weekdayMorning }.isEmpty())
+        val munichH = evaluateRouteEmissionZones(toMunich, dieselHPlate, bundledZones) { weekdayMorning }
+        assertTrue(munichH.none { it.severity == EmissionZoneSeverity.Blocked }, "got=$munichH")
+        assertTrue(munichH.any { it.severity == EmissionZoneSeverity.Check && "H plate" in it.line }, "got=$munichH")
+
+        val annex3NoEuro = VehicleProfile(fuelOrPlug = "fuel:diesel", germanAnnex3Exempt = true)
+        assertTrue(evaluateRouteEmissionZones(toBerlin, annex3NoEuro, bundledZones) { weekdayMorning }.isEmpty())
+        val munichAnnex3 = evaluateRouteEmissionZones(toMunich, annex3NoEuro, bundledZones) { weekdayMorning }
+        assertTrue(munichAnnex3.none { it.severity == EmissionZoneSeverity.Blocked }, "got=$munichAnnex3")
+        assertTrue(munichAnnex3.any { it.severity == EmissionZoneSeverity.Check && "Annex 3" in it.line }, "got=$munichAnnex3")
+
+        // Yellow/Red/None sticker explicitly fails green-sticker Umweltzonen as Blocked.
+        val yellowInBerlin =
+            evaluateRouteEmissionZones(
+                toBerlin,
+                euro4Diesel.copy(germanSticker = GermanSticker.Yellow),
+                bundledZones,
+            ) { weekdayMorning }
+        assertTrue(yellowInBerlin.any { it.severity == EmissionZoneSeverity.Blocked && "yellow sticker" in it.line }, "got=$yellowInBerlin")
+    }
+
+    @Test
+    fun foreignPlateRegistrationAndSpanishDgtLabelEvaluateCleanly() {
+        val toBrussels = routeOf(GeoPoint(50.78, 4.25), GeoPoint(50.847, 4.355))
+        val toAntwerp = routeOf(GeoPoint(51.16, 4.32), GeoPoint(51.219, 4.405))
+        val toLondon = routeOf(GeoPoint(51.45, -0.52), GeoPoint(51.48, -0.35))
+
+        val deElectric = electricCar.copy(registrationCountry = "DE")
+        val brusselsWarn = evaluateRouteEmissionZones(toBrussels, deElectric, bundledZones) { weekdayMorning }
+        assertTrue(brusselsWarn.any { it.severity == EmissionZoneSeverity.Check && "foreign-plate" in it.line }, "got=$brusselsWarn")
+
+        val antwerpWarn = evaluateRouteEmissionZones(toAntwerp, deElectric, bundledZones) { weekdayMorning }
+        assertTrue(antwerpWarn.any { it.severity == EmissionZoneSeverity.Check && "foreign-plate" in it.line }, "got=$antwerpWarn")
+
+        // Registering for Brussels clears Brussels while keeping Antwerp warning.
+        val regBrussels = deElectric.copy(registeredZones = setOf(RegisteredCityZone.Brussels))
+        assertTrue(evaluateRouteEmissionZones(toBrussels, regBrussels, bundledZones) { weekdayMorning }.isEmpty())
+        assertTrue(evaluateRouteEmissionZones(toAntwerp, regBrussels, bundledZones) { weekdayMorning }.isNotEmpty())
+
+        // Belgian plate needs no separate foreign-plate registration in Brussels/Antwerp.
+        val beElectric = electricCar.copy(registrationCountry = "BE")
+        assertTrue(evaluateRouteEmissionZones(toBrussels, beElectric, bundledZones) { weekdayMorning }.isEmpty())
+
+        // Non-UK heavy motorhome in London LEZ compliant on Euro 4 still needs foreign-plate registration unless registered.
+        val deHeavyCompliant =
+            VehicleProfile(
+                kind = VehicleKind.Motorhome,
+                weightTonnes = 4.2,
+                fuelOrPlug = "fuel:diesel",
+                emissionClass = EmissionClass.Euro5,
+                registrationCountry = "DE",
+            )
+        val ldnWarn = evaluateRouteEmissionZones(toLondon, deHeavyCompliant, bundledZones) { weekdayMorning }
+        assertTrue(ldnWarn.any { it.severity == EmissionZoneSeverity.Check && "foreign-plate" in it.line }, "got=$ldnWarn")
+        assertTrue(
+            evaluateRouteEmissionZones(
+                toLondon,
+                deHeavyCompliant.copy(registeredZones = setOf(RegisteredCityZone.London)),
+                bundledZones,
+            ) { weekdayMorning }.isEmpty(),
+        )
+        assertTrue(
+            evaluateRouteEmissionZones(
+                toLondon,
+                deHeavyCompliant.copy(registrationCountry = "GB"),
+                bundledZones,
+            ) { weekdayMorning }.isEmpty(),
+        )
+
+        // Spanish DGT None label warns on Getafe (hours missing -> Check) and blocks on a 24/7 structured ES zone; DGT C passes.
+        val toGetafe = routeOf(GeoPoint(40.25, -3.78), GeoPoint(40.308, -3.732))
+        val dgtNone = VehicleProfile(fuelOrPlug = "fuel:diesel", spanishDgtLabel = SpanishDgtLabel.None)
+        val getafeCheck = evaluateRouteEmissionZones(toGetafe, dgtNone, bundledZones) { weekdayMorning }
+        assertTrue(getafeCheck.any { it.severity == EmissionZoneSeverity.Check && "Getafe" in it.line }, "got=$getafeCheck")
+        val dgtC = VehicleProfile(fuelOrPlug = "fuel:diesel", spanishDgtLabel = SpanishDgtLabel.C)
+        assertTrue(evaluateRouteEmissionZones(toGetafe, dgtC, bundledZones) { weekdayMorning }.isEmpty())
+
+        val es247Zone =
+            EmissionZoneStore.parse(
+                "Z\tes:test-zbe\tES\tZBE Centro\tlez\t\t4\t3\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\tDGT B or better\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val esBlocked = evaluateRouteEmissionZones(toGetafe, dgtNone, es247Zone) { weekdayMorning }
+        assertTrue(esBlocked.any { it.severity == EmissionZoneSeverity.Blocked && "DGT label" in it.line }, "got=$esBlocked")
+        assertTrue(evaluateRouteEmissionZones(toGetafe, dgtC, es247Zone) { weekdayMorning }.isEmpty())
+
+        // DGT B covers Euro 4/5 diesel, so a Euro 5+ diesel ES zone with unset Euro class must return Check, not silent allow.
+        val esEuro5Zone =
+            EmissionZoneStore.parse(
+                "Z\tes:test-euro5\tES\tZBE Euro 5\tlez\t\t5\t3\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\tDiesel Euro 5+\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val dgtB = VehicleProfile(fuelOrPlug = "fuel:diesel", spanishDgtLabel = SpanishDgtLabel.B)
+        val bWarn = evaluateRouteEmissionZones(toGetafe, dgtB, esEuro5Zone) { weekdayMorning }
+        assertTrue(bWarn.any { it.severity == EmissionZoneSeverity.Check && "DGT B" in it.line }, "got=$bWarn")
+
+        // Point 4a: German H plate / Annex 3 without Euro class in a zeroEmissionOnly DE zone must return Check, never Allowed.
+        val deZevZone =
+            EmissionZoneStore.parse(
+                "Z\tde:test-zev\tDE\tTest ZEV\tlez\tzero_emission\t\t\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\tZero-emission only\n" +
+                    "P\t13.1,52.4,13.5,52.6\t13.1,52.4;13.5,52.4;13.5,52.6;13.1,52.6;13.1,52.4\n",
+            )
+        val toBerlin = routeOf(GeoPoint(52.45, 13.18), GeoPoint(52.517, 13.388))
+        val hPlateNoEuro = VehicleProfile(fuelOrPlug = "fuel:diesel", germanPlate = GermanPlate.Historic)
+        val hZev = evaluateRouteEmissionZones(toBerlin, hPlateNoEuro, deZevZone) { weekdayMorning }
+        assertTrue(hZev.any { it.severity == EmissionZoneSeverity.Check }, "got=$hZev")
+        assertEquals(
+            EmissionZoneMapCompliance.CheckOrNote,
+            evaluateMapEmissionZone(deZevZone.single(), hPlateNoEuro) { weekdayMorning }?.compliance,
+        )
+
+        // Point 4b: Spanish DGT B without Euro class in an otherMinEuro = 5 ES zone must return Check, never Allowed.
+        val esOtherEuro5Zone =
+            EmissionZoneStore.parse(
+                "Z\tes:test-other5\tES\tZBE Other 5\tlez\t\t\t\t5\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\tEuro 5+\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val bOther5 = evaluateRouteEmissionZones(toGetafe, dgtB, esOtherEuro5Zone) { weekdayMorning }
+        assertTrue(bOther5.any { it.severity == EmissionZoneSeverity.Check && "DGT B" in it.line }, "got=$bOther5")
+
+        // Point 4c: Spanish DGT C petrol without Euro class in a petrolMinEuro = 5 ES zone must return Check (petrol C includes Euro 4).
+        val esPetrolEuro5Zone =
+            EmissionZoneStore.parse(
+                "Z\tes:test-petrol5\tES\tZBE Petrol 5\tlez\t\t\t5\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\tPetrol Euro 5+\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val dgtCPetrol = VehicleProfile(fuelOrPlug = "fuel:octane_95", spanishDgtLabel = SpanishDgtLabel.C)
+        val cPetrolWarn = evaluateRouteEmissionZones(toGetafe, dgtCPetrol, esPetrolEuro5Zone) { weekdayMorning }
+        assertTrue(cPetrolWarn.any { it.severity == EmissionZoneSeverity.Check && "DGT C" in it.line }, "got=$cPetrolWarn")
+
+        // Point 4d: Spanish DGT B without Euro class in a zeroEmissionOnly ES zone must return Check, never Allowed.
+        val esZevZone =
+            EmissionZoneStore.parse(
+                "Z\tes:test-zev\tES\tZBE ZEV\tlez\tzero_emission\t\t\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\tZero-emission only\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val bZev = evaluateRouteEmissionZones(toGetafe, dgtB, esZevZone) { weekdayMorning }
+        assertTrue(bZev.any { it.severity == EmissionZoneSeverity.Check }, "got=$bZev")
+
+        // Point 5: Dutch (NL) plates do not need advance foreign-plate registration in Brussels (nor Antwerp/Ghent), while London still asks.
+        val nlElectric = electricCar.copy(registrationCountry = "NL")
+        assertTrue(evaluateRouteEmissionZones(toBrussels, nlElectric, bundledZones) { weekdayMorning }.isEmpty())
+        assertTrue(evaluateRouteEmissionZones(toAntwerp, nlElectric, bundledZones) { weekdayMorning }.isEmpty())
+        val nlLondon =
+            evaluateRouteEmissionZones(toLondon, deHeavyCompliant.copy(registrationCountry = "NL"), bundledZones) { weekdayMorning }
+        assertTrue(nlLondon.any { it.severity == EmissionZoneSeverity.Check && "foreign-plate" in it.line }, "got=$nlLondon")
+
+        // Point 4e: diesel without Euro class in pure zeroEmissionOnly zone -> Blocked; unknown fuel -> PendingUnknownClass Check.
+        val dieselNoEuro = VehicleProfile(fuelOrPlug = "fuel:diesel")
+        val dieselZev = evaluateRouteEmissionZones(toBerlin, dieselNoEuro, deZevZone) { weekdayMorning }
+        assertTrue(dieselZev.any { it.severity == EmissionZoneSeverity.Blocked && "zero-emission" in it.line }, "got=$dieselZev")
+        val emptyZev = evaluateRouteEmissionZones(toBerlin, VehicleProfile.Default, deZevZone) { weekdayMorning }
+        assertTrue(
+            emptyZev.any { it.severity == EmissionZoneSeverity.Check && emptyZev.single().needsEmissionClassAction },
+            "got=$emptyZev",
+        )
+
+        // Point 2: unconfirmed firstRegistrationYear never acts as Euro class in route/map zone checks, and EV plug alone keeps Berlin sticker note.
+        val dieselYear2008Only = VehicleProfile(fuelOrPlug = "fuel:diesel", firstRegistrationYear = 2008)
+        val toMunich = routeOf(GeoPoint(48.05, 11.40), GeoPoint(48.137, 11.575))
+        val yearOnlyMunich = evaluateRouteEmissionZones(toMunich, dieselYear2008Only, bundledZones) { weekdayMorning }
+        assertTrue(
+            yearOnlyMunich.none { it.severity == EmissionZoneSeverity.Blocked } &&
+                yearOnlyMunich.any { it.severity == EmissionZoneSeverity.Check && it.needsEmissionClassAction },
+            "got=$yearOnlyMunich",
+        )
+        val evBerlin = evaluateRouteEmissionZones(toBerlin, electricCar, bundledZones) { weekdayMorning }
+        assertEquals(listOf("Berlin: green sticker needed"), evBerlin.map { it.line })
+
+        // Exemptions-only ES/DE zone without explicit *MinEuro or zeroEmissionOnly must still emit Check when Euro class is unknown.
+        val esExemptOnlyZone =
+            EmissionZoneStore.parse(
+                "Z\tes:test-exempt-only\tES\tZBE Exempt\tlez\t\t\t\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\tExemption\t5\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val bExemptOnly = evaluateRouteEmissionZones(toGetafe, dgtB, esExemptOnlyZone) { weekdayMorning }
+        assertTrue(bExemptOnly.any { it.severity == EmissionZoneSeverity.Check }, "got=$bExemptOnly")
+    }
 }
