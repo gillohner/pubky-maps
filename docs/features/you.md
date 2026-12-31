@@ -27,7 +27,9 @@ Sections appear in this order:
    (`8pin…5ewo`), and your homeserver connection status or pending write count; tapping opens
    [Account](pubky-social.md#the-account-page) for Refresh and Sign out. When signed out, a person
    icon, **Sign in**, and one line on what signing in adds (`Keep bookmarks, collections, posts and
-   tags on your homeserver across devices.`).
+   tags on your homeserver across devices.`). At large fonts on narrow split screens, Profile and
+   collection rows move their chevron underneath when a word or shortened pubky would otherwise
+   break beside it.
 2. **Bookmarks (`N`):** newest preview items (up to 3), each opening its place on the map. Two
    places with the same name show their summary or coordinates so you can tell them apart. When
    signed in, items kept only on this phone carry the **On this phone** badge, and unsent writes

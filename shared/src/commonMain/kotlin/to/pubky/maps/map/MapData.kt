@@ -1,10 +1,8 @@
 package to.pubky.maps.map
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -16,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
@@ -27,7 +24,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
-import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.ListRow
+import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.pillShape
@@ -220,17 +218,17 @@ internal fun MapDataPanel(
 ) {
     val openLink = rememberSafeLinkOpener()
     MapPanel(visible = visible, title = "Map data", onClose = onClose, snackbars = snackbars) {
-        for (link in ui.links) {
-            ListItem(
-                headlineContent = { Text(link.label) },
-                supportingContent = { Text(link.url.removePrefix("https://").substringBefore('/')) },
-                trailingContent = { Icon(AppIcons.OpenInNew, contentDescription = null) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier =
-                    Modifier
-                        .padding(horizontal = Space.sm)
-                        .clickable(role = Role.Button, onClickLabel = "Open") { openLink(link.url) },
-            )
+        Column(Modifier.padding(horizontal = Space.sm)) {
+            for (link in ui.links) {
+                ListRow(
+                    title = link.label,
+                    summary = link.url.removePrefix("https://").substringBefore('/'),
+                    end = RowEnd.Link,
+                    onClick = { openLink(link.url) },
+                    onClickLabel = "Open",
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+            }
         }
     }
 }

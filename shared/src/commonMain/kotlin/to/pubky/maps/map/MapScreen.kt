@@ -100,6 +100,9 @@ import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.LocalRouteOptions
 import to.pubky.maps.routing.MapEmissionZoneDetail
 import to.pubky.maps.routing.RouteEmissionZoneWarning
+import to.pubky.maps.search.OvernightBottomCardPager
+import to.pubky.maps.search.OvernightFilterIconRow
+import to.pubky.maps.search.OvernightSpotExtras
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SEARCH_HINT
 import to.pubky.maps.search.SEARCH_OFFLINE_HINT
@@ -114,6 +117,7 @@ import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.categoryOnMap
 import to.pubky.maps.search.recentsFor
+import to.pubky.maps.search.showsSkeleton
 import to.pubky.maps.search.statusLine
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.AppIcons
@@ -199,6 +203,8 @@ data class MapSearch(
     val credits: List<AttributionLink> = emptyList(),
     /** The time, for whether results are open now (each at its own place); null shows no opening hours. */
     val now: PlaceClock? = null,
+    /** Preview photos and star ratings for spots in the Overnight view, keyed by `PlaceRef.uri`. */
+    val overnightExtras: Map<String, OvernightSpotExtras> = emptyMap(),
 )
 
 /**
@@ -379,10 +385,26 @@ fun MapScreen(
         val mode = search?.state?.mode ?: SearchMode.Idle
         // A place's page, else a tapped transit line's, else a collection's, else an open track's: one sheet or panel at a time.
         val page = if (routePickPrompt != null || plannedAlongShown) null else (placePage ?: transitRoute ?: collection ?: track)
+        val overnightShown =
+            routePickPrompt == null &&
+                !plannedAlongShown &&
+                search != null &&
+                mode == SearchMode.Results &&
+                search.state.overnightView &&
+                page == null
         val sheetShown =
-            routePickPrompt == null && !plannedAlongShown && search != null && !wide && mode == SearchMode.Results && page == null
+            routePickPrompt == null &&
+                !plannedAlongShown &&
+                search != null &&
+                !wide &&
+                mode == SearchMode.Results &&
+                !search.state.overnightView &&
+                page == null
         val pageSheet = page != null && !wide
         val pagePanel = page != null && wide
+        val overnightSkeleton = overnightShown && showsSkeleton(search.state)
+        var overnightCardHeight by remember { mutableStateOf(0.dp) }
+        if (!overnightShown || overnightSkeleton) overnightCardHeight = 0.dp
         val screenHeight = maxHeight
         val screenWidth = maxWidth
         val report by rememberUpdatedState(onUncoveredMap)
@@ -469,12 +491,28 @@ fun MapScreen(
         val roomTop = uncoveredMapTop(WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bannersHeight, barHeight)
         // The phone sheet's room is known only once the sheet is placed (it reports it then).
         val panelRoom =
-            if (pagePanel &&
-                !pickingMode
-            ) {
-                panelUncoveredMap(maxWidth, maxHeight, roomTop, panelWidth, LocalLayoutDirection.current)
-            } else {
-                null
+            when {
+                pagePanel && !pickingMode -> {
+                    panelUncoveredMap(maxWidth, maxHeight, roomTop, panelWidth, LocalLayoutDirection.current)
+                }
+
+                overnightShown && !overnightSkeleton && !pickingMode && overnightCardHeight > 0.dp -> {
+                    val bottomInset = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+                    val uncoveredBottom =
+                        (
+                            maxHeight -
+                                bottomInset -
+                                MapControlMargin -
+                                overnightCardHeight -
+                                MapButtonGap -
+                                BottomControlsHeight
+                        ).coerceAtLeast(roomTop)
+                    DpRect(left = 0.dp, top = roomTop, right = maxWidth, bottom = uncoveredBottom)
+                }
+
+                else -> {
+                    null
+                }
             }
         if ((!pageSheet && !sheetShown) || pickingMode) SideEffect { report(panelRoom) }
         val sheetAtTop = pageSheet && !pickingMode && page.full
@@ -621,7 +659,10 @@ fun MapScreen(
                         } else {
                             Modifier.graphicsLayer { alpha = underSearchAlpha }
                         }
-                    val searchPanel = search != null && wide && (mode == SearchMode.Editing || mode == SearchMode.Results)
+                    val searchPanel =
+                        search != null &&
+                            wide &&
+                            (mode == SearchMode.Editing || (mode == SearchMode.Results && !search.state.overnightView))
                     val wideEditing = search != null && wide && mode == SearchMode.Editing
                     // On a wide screen a place or the search newly opening in the side panel (a pin or the
                     // search bar tapped beside the unshaded Layers panel) closes Layers too, as a phone's sheet does.
@@ -812,6 +853,17 @@ fun MapScreen(
                                     ) {
                                         // The one chip: the notice of the highest priority, with "Search this area" under a
                                         // priority 1 one. A sheet raised over a chip covers it: TalkBack does not reach it there either.
+                                        if (overnightShown) {
+                                            OvernightFilterIconRow(
+                                                filters = search.state.filters.overnight,
+                                                includeNoCampsites = search.state.offersNoCampsitesFilter,
+                                                onToggle = search.actions.onToggleOvernightFilter,
+                                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = Space.xs),
+                                            )
+                                            if (notices.chip != null || notices.searchThisAreaUnder) {
+                                                Spacer(Modifier.height(Space.sm))
+                                            }
+                                        }
                                         NoticePlace(
                                             notices.chip,
                                             noticeActions,
@@ -898,6 +950,34 @@ fun MapScreen(
                                             snackbars = snackbarOwner == SnackbarOwner.Map,
                                             imageryNote = imageryNote,
                                         )
+                                        if (overnightShown) {
+                                            Spacer(Modifier.height(MapButtonGap))
+                                            val cardModifier =
+                                                (if (wide) Modifier.widthIn(max = 480.dp) else Modifier.fillMaxWidth())
+                                                    .let { base ->
+                                                        if (overnightSkeleton) {
+                                                            base
+                                                        } else {
+                                                            base.onSizeChanged {
+                                                                overnightCardHeight = with(density) { it.height.toDp() }
+                                                            }
+                                                        }
+                                                    }
+                                            OvernightBottomCardPager(
+                                                state = search.state,
+                                                userLocation = search.userLocation,
+                                                now = search.now,
+                                                reach = searchReach,
+                                                extrasByUri = search.overnightExtras,
+                                                onFocusSpot = search.actions.onFocusOvernight,
+                                                onOpenSpot = search.actions.onSelect,
+                                                onDirections = search.actions.onDirections ?: search.actions.onSelect,
+                                                onClearFilters = search.actions.onClearOvernightFilters,
+                                                onSearchThisArea = search.actions.onSearchThisArea,
+                                                modifier = cardModifier,
+                                                horizontalPadding = 0.dp,
+                                            )
+                                        }
                                     }
                                 }
                             }

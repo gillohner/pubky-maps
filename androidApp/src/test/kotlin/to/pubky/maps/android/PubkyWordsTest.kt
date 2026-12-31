@@ -194,6 +194,23 @@ class PubkyWordsTest {
             }
         }
         compose.onNodeWithText("Bookmarks").assertExists()
+        assertNoOldWords()
+    }
+
+    @Test
+    fun theRouteSearchPageKeepsBookmarksRow() {
+        compose.setContent {
+            PubkyMapsTheme(darkTheme = false) {
+                SearchList(
+                    SearchState(),
+                    recents = emptyList(),
+                    userLocation = null,
+                    actions = SearchActions(onOpenSaved = {}),
+                    grid = false,
+                )
+            }
+        }
+        compose.onNodeWithText("Bookmarks").assertExists()
         compose.onNodeWithText("Your bookmarks and collections").assertExists()
         assertNoOldWords()
     }

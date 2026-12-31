@@ -143,16 +143,50 @@ class SearchTapTargetsTest {
     private val results5 = listOf("Kunsthaus", "Kunsthaus", "Kunsthaus", "Kunsthaus Zürich Shop", "Kunsthaus Aarau")
 
     /**
-     * The search page: Back, the field, the grid's 8 kinds, Events, Bookmarks and the 5 recent
-     * searches. Before the redesign 10: without the grid, and with the map's credits chip and My
-     * location still in reach under the page, which covers them.
+     * The search page: Back, the field, the grid's 8 kinds plus Overnight, Events and Bookmarks,
+     * and the 5 recent searches. Before the redesign 10: without the grid, and with the map's
+     * credits chip and My location still in reach under the page, which covers them.
      */
     @Test
     fun theSearchPageHasSeventeenTapTargetsAndNoneOfTheMapUnderIt() {
         show(SearchState(mode = SearchMode.Editing))
         assertEquals(
             listOf("Back", "Search") + SEARCH_GRID.map { it.label } +
-                listOf("Events", "Bookmarks", "Conditorei Schober", "zoo", "Uetliberg", "47.37, 8.54", "bahnhofstrasse 1"),
+                listOf("Overnight", "Events", "Bookmarks", "Conditorei Schober", "zoo", "Uetliberg", "47.37, 8.54", "bahnhofstrasse 1"),
+            tapTargets(),
+        )
+    }
+
+    /** Without [SearchActions.onOpenSaved], the Bookmarks tile is omitted while Overnight and Events keep their targets. */
+    @Test
+    fun theSearchPageWithoutSavedOmitsBookmarksTile() {
+        state = SearchState(mode = SearchMode.Editing)
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        MapSearch(
+                            state,
+                            recents,
+                            userLocation = GeoPoint(47.3779, 8.5403),
+                            actions = SearchActions(onOpenSaved = null, onRemoveRecent = {}),
+                        ),
+                ) { Box(Modifier.fillMaxSize().background(Color.Gray)) }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(
+            listOf("Back", "Search") + SEARCH_GRID.map { it.label } +
+                listOf("Overnight", "Events", "Conditorei Schober", "zoo", "Uetliberg", "47.37, 8.54", "bahnhofstrasse 1"),
             tapTargets(),
         )
     }

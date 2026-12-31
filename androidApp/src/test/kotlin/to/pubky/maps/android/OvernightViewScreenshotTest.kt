@@ -1,0 +1,222 @@
+package to.pubky.maps.android
+
+import android.content.res.Configuration
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoborazziComposeOptions
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.fontScale
+import com.github.takahirom.roborazzi.size
+import com.github.takahirom.roborazzi.uiMode
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.MapSearch
+import to.pubky.maps.place.LocalRemoteImage
+import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.OVERNIGHT_QUERY
+import to.pubky.maps.search.OvernightFilters
+import to.pubky.maps.search.OvernightSpotExtras
+import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchFilters
+import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.SourceState
+
+/**
+ * Screenshots of the dedicated Overnight map view (phone 412x915 dp, tablet 1280x800 dp, light
+ * and dark, plus 200% font on phone) showing single-row filter icons and the swipeable bottom card.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@OptIn(ExperimentalRoborazziApi::class)
+class OvernightViewScreenshotTest {
+    private enum class Device(
+        val widthDp: Int,
+        val heightDp: Int,
+    ) {
+        Phone(412, 915),
+        Tablet(1280, 800),
+    }
+
+    private fun capture(
+        device: Device,
+        dark: Boolean,
+        largeFont: Boolean = false,
+    ) {
+        val theme = if (dark) "dark" else "light"
+        val variant = if (largeFont) "-large-font" else ""
+        captureRoboImage(
+            filePath = "screenshots/overnight-view$variant-${device.name.lowercase()}-$theme.png",
+            roborazziComposeOptions =
+                RoborazziComposeOptions {
+                    size(widthDp = device.widthDp, heightDp = device.heightDp)
+                    uiMode(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
+                    if (largeFont) fontScale(2f)
+                },
+        ) {
+            ScreenshotTheme {
+                CompositionLocalProvider(LocalRemoteImage provides StandInImage) {
+                    OvernightViewSampleScreen()
+                }
+            }
+        }
+    }
+
+    private val ulm = GeoPoint(48.401, 9.987)
+
+    private val donaubadOsm = OsmId(OsmType.Node, 501L)
+    private val donauhalleOsm = OsmId(OsmType.Node, 503L)
+
+    private val sampleSpots =
+        listOf(
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = donaubadOsm.url,
+                        name = "Wohnmobilstellplatz Donaubad",
+                        point = ulm,
+                        osm = donaubadOsm,
+                        source = PlaceSource.Map,
+                        address = "Wiblinger Allee 57, 89231 Neu-Ulm",
+                        category = "Caravan site",
+                        facts =
+                            mapOf(
+                                "tourism" to "caravan_site",
+                                "power_supply" to "yes",
+                                "water_point" to "yes",
+                                "sanitary_dump_station" to "yes",
+                                "maxlength" to "8.5",
+                                "fee" to "yes",
+                                "charge" to "15 EUR",
+                            ),
+                    ),
+                osmDetails =
+                    OsmDetails.from(
+                        mapOf(
+                            "tourism" to "caravan_site",
+                            "power_supply" to "yes",
+                            "water_point" to "yes",
+                            "sanitary_dump_station" to "yes",
+                            "maxlength" to "8.5",
+                            "fee" to "yes",
+                            "charge" to "15 EUR",
+                        ),
+                    ),
+                kind = PlaceKind.CaravanSite,
+                pinakesRank = 0,
+            ),
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = donauhalleOsm.url,
+                        name = "Parkplatz Donauhalle",
+                        point = GeoPoint(48.41, 9.99),
+                        osm = donauhalleOsm,
+                        source = PlaceSource.Map,
+                        address = "Böfinger Str. 50, 89073 Ulm",
+                        category = "Parking",
+                        facts =
+                            mapOf(
+                                "amenity" to "parking",
+                                "motorhome" to "designated",
+                                "water_point" to "yes",
+                                "fee" to "no",
+                            ),
+                    ),
+                osmDetails =
+                    OsmDetails.from(
+                        mapOf(
+                            "amenity" to "parking",
+                            "motorhome" to "designated",
+                            "water_point" to "yes",
+                            "fee" to "no",
+                        ),
+                    ),
+                kind = PlaceKind.Parking,
+            ),
+        )
+
+    private val sampleState =
+        SearchState(
+            mode = SearchMode.Results,
+            query = OVERNIGHT_QUERY,
+            resultsQuery = OVERNIGHT_QUERY,
+            overnightView = true,
+            focusedOvernightUri = donaubadOsm.url,
+            results = sampleSpots,
+            filters = SearchFilters(overnight = OvernightFilters(power = true)),
+            photon = SourceState.Answered,
+            pinakes = SourceState.Answered,
+        )
+
+    private val sampleExtras =
+        mapOf(
+            donaubadOsm.url to OvernightSpotExtras(photoUrl = "https://example.org/donaubad.jpg", stars = 4.6, reviewCount = 12),
+        )
+
+    @Composable
+    private fun OvernightViewSampleScreen() {
+        val dark = isSystemInDarkTheme()
+        MapScreen(
+            attribution =
+                ServerDefaults.lists
+                    .mapStyles(darkTheme = dark)
+                    .first()
+                    .attribution,
+            mapUnavailable = false,
+            onRetryMap = {},
+            onMyLocation = {},
+            onOpenYou = {},
+            search =
+                MapSearch(
+                    state = sampleState,
+                    recents = emptyList(),
+                    userLocation = ulm,
+                    actions = SearchActions(),
+                    overnightExtras = sampleExtras,
+                ),
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(placeholderMapColor(dark)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Map", color = if (dark) Color(0xFF8A8D93) else Color(0xFF9A968E))
+            }
+        }
+    }
+
+    @Test
+    fun overnightViewPhoneLight() = capture(Device.Phone, dark = false)
+
+    @Test
+    fun overnightViewPhoneDark() = capture(Device.Phone, dark = true)
+
+    @Test
+    fun overnightViewPhoneLargeFontLight() = capture(Device.Phone, dark = false, largeFont = true)
+
+    @Test
+    fun overnightViewTabletLight() = capture(Device.Tablet, dark = false)
+
+    @Test
+    fun overnightViewTabletDark() = capture(Device.Tablet, dark = true)
+}

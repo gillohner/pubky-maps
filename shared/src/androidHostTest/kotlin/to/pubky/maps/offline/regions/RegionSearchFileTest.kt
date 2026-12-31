@@ -888,4 +888,586 @@ class RegionSearchFileTest {
             custom.close()
         }
     }
+
+    @Test
+    fun ofKindsSkipsLabelSortAndReusesExactQueryWhenNoMixedLabelKindsExist() {
+        val dbPath = File(dir, "of-kinds-reuse.search.db")
+        val townOsmId = 99_999L
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE term (id INTEGER PRIMARY KEY, word TEXT NOT NULL, places INTEGER NOT NULL, streets INTEGER NOT NULL)",
+                    "CREATE TABLE word (term INTEGER NOT NULL, place INTEGER NOT NULL)",
+                    "CREATE TABLE place_word (place INTEGER NOT NULL, term INTEGER NOT NULL)",
+                    "INSERT INTO meta VALUES ('west','80000000'),('south','470000000'),('east','80400000'),('north','470400000')",
+                    "INSERT INTO kind VALUES " +
+                        "(1,'amenity','cafe',0,450)," +
+                        "(2,'place','town',0,1)," +
+                        "(3,'amenity','townhall',0,450)," +
+                        "(4,'place','village',0,450)",
+                    "INSERT INTO term VALUES (1,'cafeteria',1,0)",
+                ).forEach(st::execute)
+                val inserts = ArrayList<String>()
+                var id = 1
+                // 449 cafes clustered around (47.001, 8.001) plus 1 farther east/north for centre/view checks.
+                repeat(449) { i ->
+                    val lat = 470_010_000L + (i % 25) * 100L
+                    val lon = 80_010_000L + (i / 25) * 100L
+                    inserts += "($id,'Kaffee $i',NULL,0,$id,1,$lat,$lon,NULL,NULL,NULL,NULL)"
+                    id++
+                }
+                val farCafeId = id++
+                inserts += "($farCafeId,'Kaffee Fern',NULL,0,$farCafeId,1,470250000,80250000,NULL,NULL,NULL,NULL)"
+                val cafeteriaId = id++
+                inserts += "($cafeteriaId,'Cafeteria Nord',NULL,0,$cafeteriaId,1,470010050,80010050,NULL,NULL,NULL,NULL)"
+                st.execute("INSERT INTO word VALUES (1,$cafeteriaId)")
+                // 450 villages (all label kinds) so countFrom("village") > 400.
+                repeat(450) { i ->
+                    val lat = 470_010_000L + (i % 25) * 100L
+                    val lon = 80_010_000L + (i / 25) * 100L
+                    inserts += "($id,'Dorf $i',NULL,0,$id,4,$lat,$lon,NULL,NULL,NULL,NULL)"
+                    id++
+                }
+                // 450 townhalls ("Town hall") near (47.001, 8.001) and 1 place=town ("Town") farther away.
+                repeat(450) { i ->
+                    val lat = 470_010_000L + (i % 25) * 100L
+                    val lon = 80_010_000L + (i / 25) * 100L
+                    inserts += "($id,'Rathaus $i',NULL,0,$id,3,$lat,$lon,NULL,NULL,NULL,NULL)"
+                    id++
+                }
+                inserts += "($id,'Town',NULL,0,$townOsmId,2,470200000,80200000,NULL,NULL,NULL,NULL)"
+                st.execute("INSERT INTO place VALUES ${inserts.joinToString(",")}")
+            }
+        }
+        val sqlLog = ArrayList<String>()
+        val inner = JdbcSqliteReader(dbPath.toOkioPath())
+        val spy =
+            object : SqliteReader {
+                override fun <T> query(
+                    sql: String,
+                    args: List<Any?>,
+                    read: (SqliteRow) -> T,
+                ): List<T> {
+                    sqlLog += sql
+                    return inner.query(sql, args, read)
+                }
+
+                override fun close() = inner.close()
+            }
+        val custom = RegionSearchFile.open(spy)
+        try {
+            val searcher = WordSearch(custom)
+            val area1 = SearchArea(GeoPoint(47.001, 8.001), zoom = 15.0, halfDiagonalMeters = 1_500.0)
+
+            // Non-label kinds ("cafe"): exact reuses from's ofKinds answer and drops p.kind IN (...) DESC.
+            sqlLog.clear()
+            val cafesAt1 = searcher.search("cafe", area1)
+            assertEquals(30, cafesAt1.size)
+            val cafeKindQueries = sqlLog.filter { it.startsWith("SELECT ") && "FROM place p WHERE p.kind IN (1)" in it }
+            assertEquals(1, cafeKindQueries.size, "expected 1 ofKinds query for cafe, got: $cafeKindQueries")
+            assertTrue("DESC" !in cafeKindQueries.single(), "non-label ofKinds should drop label sort: ${cafeKindQueries.single()}")
+
+            // Label-only kinds ("village"): exact reuses from's ofKinds answer and drops p.kind IN (...) DESC.
+            sqlLog.clear()
+            val villages = searcher.search("village", area1)
+            assertEquals(30, villages.size)
+            val villageKindQueries = sqlLog.filter { it.startsWith("SELECT ") && "FROM place p WHERE p.kind IN (4)" in it }
+            assertEquals(1, villageKindQueries.size, "expected 1 ofKinds query for village, got: $villageKindQueries")
+            assertTrue("DESC" !in villageKindQueries.single(), "label-only ofKinds should drop label sort: ${villageKindQueries.single()}")
+
+            // Moving the centre must miss the cache and return the café near area2 first.
+            sqlLog.clear()
+            val area2 = SearchArea(GeoPoint(47.025, 8.025), zoom = 15.0, halfDiagonalMeters = 1_500.0)
+            val cafesAt2 = searcher.search("cafe", area2)
+            assertEquals("Kaffee Fern", cafesAt2.first().name)
+            val cafeQueriesAt2 = sqlLog.filter { it.startsWith("SELECT ") && "FROM place p WHERE p.kind IN (1)" in it }
+            assertEquals(1, cafeQueriesAt2.size, "expected 1 ofKinds query at area2, got: $cafeQueriesAt2")
+
+            // A view query must not reuse view=null cache and must find the café inside the view.
+            sqlLog.clear()
+            val farView = GeoBox(west = 8.024, south = 47.024, east = 8.026, north = 47.026)
+            val cafesWithView = searcher.search("cafe", area1.copy(view = farView))
+            assertEquals("Kaffee Fern", cafesWithView.first().name)
+            assertTrue(sqlLog.any { "FROM place p WHERE p.kind IN (1) AND p.lat BETWEEN" in it })
+
+            // Mixed label + non-label kinds ("town" -> place=town + amenity=townhall): exact MUST still sort labels first.
+            sqlLog.clear()
+            val towns = searcher.search("town", area1)
+            assertEquals(OsmId(OsmType.Node, townOsmId), towns.first().osm)
+            assertEquals(OsmId(OsmType.Node, townOsmId), custom.exact("town", area1.centre, 400).first().osm)
+            val mixedQueries = sqlLog.filter { it.startsWith("SELECT ") && "FROM place p WHERE p.kind IN (2,3)" in it }
+            assertEquals(2, mixedQueries.size, "mixed label/non-label kinds must not reuse unsorted from() answer: $mixedQueries")
+            assertTrue("DESC" !in mixedQueries[0], "from() should not sort labels first: ${mixedQueries[0]}")
+            assertTrue("p.kind IN (2,4) DESC" in mixedQueries[1], "exact() must keep label sort: ${mixedQueries[1]}")
+        } finally {
+            custom.close()
+        }
+    }
+
+    @Test
+    fun housesMatchUmlautsTypedAsAeOeUeAndFollowTheSpellingRules() {
+        val dbPath = File(dir, "umlaut-houses.search.db")
+        val addrRow = (470_000_000L + 900_000_000L) / 1_000_000L
+        val addrCol = (80_000_000L + 1_800_000_000L) / 1_000_000L
+        val cellId = 8_388_608L + addrRow * 4_096L + addrCol
+
+        fun packHouses(entries: List<Pair<String, Pair<Long, Pair<Long, Long>>>>): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+
+            fun putVarint(v: Long) {
+                var value = v
+                while (true) {
+                    val chunk = (value and 0x7fL).toInt()
+                    value = value ushr 7
+                    if (value == 0L) {
+                        out.write(chunk)
+                        break
+                    }
+                    out.write(chunk or 0x80)
+                }
+            }
+            for ((number, payload) in entries) {
+                val (dLat, rest) = payload
+                val (dLon, osmAndArea) = rest
+                val osmId = osmAndArea ushr 16
+                val areaId = osmAndArea and 0xffffL
+                val bytes = number.encodeToByteArray()
+                putVarint(bytes.size.toLong())
+                out.write(bytes)
+                putVarint(dLat)
+                putVarint(dLon)
+                putVarint(osmId * 4L)
+                putVarint(areaId)
+            }
+            return out.toByteArray()
+        }
+
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.autoCommit = false
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE term (id INTEGER PRIMARY KEY, word TEXT NOT NULL, places INTEGER NOT NULL, streets INTEGER NOT NULL)",
+                    "CREATE TABLE word (term INTEGER NOT NULL, place INTEGER NOT NULL)",
+                    "CREATE TABLE place_word (place INTEGER NOT NULL, term INTEGER NOT NULL)",
+                    "CREATE TABLE prefix (prefix TEXT PRIMARY KEY, places INTEGER NOT NULL)",
+                    "CREATE TABLE street (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+                    "CREATE TABLE street_word (term INTEGER NOT NULL, street INTEGER NOT NULL, PRIMARY KEY (term, street)) WITHOUT ROWID",
+                    "CREATE TABLE locality (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+                    "CREATE TABLE area (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+                    "CREATE TABLE address (id INTEGER PRIMARY KEY, houses BLOB NOT NULL)",
+                    "INSERT INTO meta VALUES ('west','80000000'),('south','470000000'),('east','81000000'),('north','471000000')",
+                    "INSERT INTO kind VALUES " +
+                        "(1,'place','city',0,4),(2,'place','suburb',0,1),(3,'amenity','cafe',0,1),(4,'highway','residential',1,1)",
+                    "INSERT INTO cell VALUES (" +
+                        "${(470_000_000L + 900_000_000L) / 100_000L * 65_536L + (80_000_000L + 1_800_000_000L) / 100_000L}, 1, 7)",
+                    "INSERT INTO locality VALUES (1,'Zürich')",
+                    // Places: Zürich city (47.001, 8.001), Altstadt suburb (47.002, 8.002), Blumenau (47.030, 8.030),
+                    // Muellerdorf (47.040, 8.040), Rüti (47.050, 8.050), Mühlecafé at Mühlestrasse 5, highway Mühlestrasse.
+                    "INSERT INTO place VALUES " +
+                        "(1,'Zürich',NULL,0,1,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(2,'Altstadt',NULL,0,2,2,470020000,80020000,1,NULL,NULL,NULL)," +
+                        "(3,'Blumenau',NULL,0,3,1,470300000,80300000,NULL,NULL,NULL,NULL)," +
+                        "(4,'Muellerdorf',NULL,0,4,1,470400000,80400000,NULL,NULL,NULL,NULL)," +
+                        "(5,'Rüti',NULL,0,5,1,470500000,80500000,NULL,NULL,NULL,NULL)," +
+                        "(6,'Mühlecafé',NULL,0,6,3,470010000,80010000,1,1,'5',1)," +
+                        "(7,'Mühlestrasse',NULL,1,7,4,470010000,80010000,1,NULL,NULL,NULL)",
+                    "INSERT INTO area VALUES " +
+                        "(1,'8001 Zürich'),(2,'8002 Blumenau'),(3,'8003 Muellerdorf'),(4,'2000 Rüti')," +
+                        "(5,'8004 Küsnacht'),(6,'8005 Feürstadt'),(7,'8006 Qüllen'),(8,'8007 Bühl'),(9,'3000 Bern'),(10,'9320 Arbon'),(11,'6000 Lindental')",
+                ).forEach(st::execute)
+
+                val terms =
+                    listOf(
+                        Triple(1L, "muhlestrasse", 2L),
+                        Triple(2L, "zurcher", 2L),
+                        Triple(3L, "strasse", 2L),
+                        Triple(4L, "sud", 1L),
+                        Triple(5L, "blutenweg", 1L),
+                        Triple(6L, "blumenweg", 1L),
+                        Triple(7L, "rutiweg", 1L),
+                        Triple(8L, "feurweg", 1L),
+                        Triple(9L, "quellenstrasse", 1L),
+                        Triple(10L, "backer", 1L),
+                        Triple(11L, "gasse", 1L),
+                        Triple(12L, "uberlandstrasse", 1L),
+                        Triple(13L, "bahnhofstrasse", 1L),
+                        Triple(14L, "muellerweg", 1L),
+                        Triple(15L, "mullerweg", 1L),
+                        Triple(16L, "backerstrasse", 1L),
+                        Triple(17L, "mueller", 1L),
+                        Triple(18L, "muller", 2001L),
+                        Triple(19L, "kirchgasse", 1L),
+                        Triple(20L, "zuerich", 1L),
+                        Triple(21L, "zurich", 2010L),
+                        Triple(22L, "qullenstrasse", 1L),
+                        Triple(24L, "oberwil", 101L),
+                        Triple(25L, "zurcherstrasse", 100L),
+                        Triple(26L, "goettinger", 100L),
+                        Triple(27L, "gottinger", 1L),
+                        Triple(28L, "ost", 101L),
+                        Triple(29L, "muhle", 1L),
+                        Triple(30L, "platz", 1L),
+                        // The counts alone decide what is looked up: "linden" as common as 3,000 streets,
+                        // "buehl" as typed 4,000, its folded "buhl" 5, "kuehn" as typed 1, its folded "kuhn" 2,500.
+                        Triple(31L, "buehl", 4000L),
+                        Triple(32L, "buhl", 5L),
+                        Triple(33L, "linden", 3000L),
+                        Triple(34L, "kuehn", 1L),
+                        Triple(35L, "kuhn", 2500L),
+                        // "bern" 3,000 streets (101 here), "loewen" as typed 100 (1 here), its folded "lowen" 5,000.
+                        Triple(36L, "bern", 3000L),
+                        Triple(37L, "loewenweg", 100L),
+                        Triple(38L, "lowen", 5000L),
+                        // "hueber" as typed 2,500 streets, its folded "huber" 5,000, beside "linden" (3,000).
+                        Triple(39L, "hueberweg", 2500L),
+                        Triple(40L, "huber", 5000L),
+                        // "graeber" as typed 100, its folded "graber" 1,000, beside "arbon" (1,050, 101 here).
+                        Triple(41L, "graeberweg", 100L),
+                        Triple(42L, "graber", 1000L),
+                        Triple(43L, "arbon", 1050L),
+                    )
+                // The words are numbered in their order, as in a region's file: a prefix's words are one range.
+                val termIds = terms.sortedBy { it.second }.mapIndexed { index, term -> term.first to index + 1L }.toMap()
+                val termStmt = db.prepareStatement("INSERT INTO term VALUES (?, ?, ?, ?)")
+                for ((id, word, streets) in terms) {
+                    termStmt.setLong(1, termIds.getValue(id))
+                    termStmt.setString(2, word)
+                    termStmt.setLong(3, if (id == 1L) 2L else 0L)
+                    termStmt.setLong(4, streets)
+                    termStmt.executeUpdate()
+                }
+                termStmt.close()
+                val muhlestrasse = termIds.getValue(1L)
+                st.execute("INSERT INTO word VALUES ($muhlestrasse,6),($muhlestrasse,7)")
+                st.execute("INSERT INTO place_word VALUES (6,$muhlestrasse),(7,$muhlestrasse)")
+
+                val streets =
+                    listOf(
+                        1L to ("Mühlestrasse" to listOf(1L)),
+                        2L to ("Zürcher Strasse" to listOf(2L, 3L)),
+                        3L to ("Zürcher Strasse Süd" to listOf(2L, 3L, 4L)),
+                        4L to ("Blütenweg" to listOf(5L)),
+                        5L to ("Blumenweg" to listOf(6L)),
+                        6L to ("Rütiweg" to listOf(7L)),
+                        7L to ("Feürweg" to listOf(8L)),
+                        8L to ("Quellenstrasse" to listOf(9L)),
+                        9L to ("Qüllenstrasse" to listOf(22L)),
+                        10L to ("Bäcker-Gasse" to listOf(10L, 11L)),
+                        11L to ("Überlandstrasse" to listOf(12L)),
+                        12L to ("Bahnhofstrasse" to listOf(13L)),
+                        13L to ("Muellerweg" to listOf(14L)),
+                        14L to ("Müllerweg" to listOf(15L)),
+                        15L to ("Bäckerstrasse" to listOf(16L)),
+                        16L to ("Mueller" to listOf(17L)),
+                        17L to ("Kirchgasse" to listOf(19L)),
+                        18L to ("Zuerichweg" to listOf(20L)),
+                        19L to ("Buehl" to listOf(31L)),
+                        20L to ("Bühl" to listOf(32L)),
+                        21L to ("Linden" to listOf(33L)),
+                        22L to ("Kuehn" to listOf(34L)),
+                        23L to ("Kühn" to listOf(35L)),
+                        24L to ("Loewenweg" to listOf(37L)),
+                        25L to ("Hueberweg" to listOf(39L)),
+                        26L to ("Graeberweg" to listOf(41L)),
+                        // Ranked tests with > MAX_STREETS (100) lower-ID competitors:
+                        // - weight: "Mühle Oberwil" (7101) vs 101 "Oberwil <id>" (7000..7100) for "muehle oberwil 5"
+                        // - whole: "Zürcher Platz" (8100) vs 100 "Zürcherstrasse <id>" (8000..8099) for "zuercher 5"
+                        // - untyped: "Göttinger Ost" (8300) vs 100 "Goettinger Ost <id>" (8200..8299) for "goettinger ost 5"
+                        7_101L to ("Mühle Oberwil" to listOf(29L, 24L)),
+                        8_100L to ("Zürcher Platz" to listOf(2L, 30L)),
+                        8_300L to ("Göttinger Ost" to listOf(27L, 28L)),
+                    )
+                val streetStmt = db.prepareStatement("INSERT INTO street VALUES (?, ?)")
+                val swStmt = db.prepareStatement("INSERT INTO street_word (term, street) VALUES (?, ?)")
+                for ((id, info) in streets) {
+                    streetStmt.setLong(1, id)
+                    streetStmt.setString(2, info.first)
+                    streetStmt.executeUpdate()
+                    for (t in info.second) {
+                        swStmt.setLong(1, termIds.getValue(t))
+                        swStmt.setLong(2, id)
+                        swStmt.executeUpdate()
+                    }
+                }
+                // 2,001 "Müller <id>" streets (> MAX_STREETS_A_WORD) and 2,001 "Zürich <id>" streets (counted as 2,010).
+                for (id in 1_000L..3_000L) {
+                    val name = if (id == 1_000L) "Müller" else "Müller $id"
+                    streetStmt.setLong(1, id)
+                    streetStmt.setString(2, name)
+                    streetStmt.executeUpdate()
+                    swStmt.setLong(1, termIds.getValue(18L))
+                    swStmt.setLong(2, id)
+                    swStmt.executeUpdate()
+                }
+                for (id in 4_000L..6_000L) {
+                    streetStmt.setLong(1, id)
+                    streetStmt.setString(2, "Zürich $id")
+                    streetStmt.executeUpdate()
+                    swStmt.setLong(1, termIds.getValue(21L))
+                    swStmt.setLong(2, id)
+                    swStmt.executeUpdate()
+                }
+                for (id in 7_000L..7_100L) {
+                    streetStmt.setLong(1, id)
+                    streetStmt.setString(2, "Oberwil $id")
+                    streetStmt.executeUpdate()
+                    swStmt.setLong(1, termIds.getValue(24L))
+                    swStmt.setLong(2, id)
+                    swStmt.executeUpdate()
+                }
+                for (id in 8_000L..8_099L) {
+                    streetStmt.setLong(1, id)
+                    streetStmt.setString(2, "Zürcherstrasse $id")
+                    streetStmt.executeUpdate()
+                    swStmt.setLong(1, termIds.getValue(25L))
+                    swStmt.setLong(2, id)
+                    swStmt.executeUpdate()
+                }
+                for (id in 8_200L..8_299L) {
+                    streetStmt.setLong(1, id)
+                    streetStmt.setString(2, "Goettinger Ost $id")
+                    streetStmt.executeUpdate()
+                    swStmt.setLong(1, termIds.getValue(26L))
+                    swStmt.setLong(2, id)
+                    swStmt.executeUpdate()
+                    swStmt.setLong(1, termIds.getValue(28L))
+                    swStmt.setLong(2, id)
+                    swStmt.executeUpdate()
+                }
+                for (id in 9_000L..9_100L) {
+                    streetStmt.setLong(1, id)
+                    streetStmt.setString(2, "Bern $id")
+                    streetStmt.executeUpdate()
+                    swStmt.setLong(1, termIds.getValue(36L))
+                    swStmt.setLong(2, id)
+                    swStmt.executeUpdate()
+                }
+                for (id in 9_200L..9_300L) {
+                    streetStmt.setLong(1, id)
+                    streetStmt.setString(2, "Arbon $id")
+                    streetStmt.executeUpdate()
+                    swStmt.setLong(1, termIds.getValue(43L))
+                    swStmt.setLong(2, id)
+                    swStmt.executeUpdate()
+                }
+                streetStmt.close()
+                swStmt.close()
+
+                val addrStmt = db.prepareStatement("INSERT INTO address VALUES (?, ?)")
+
+                fun putAddr(
+                    streetId: Long,
+                    entries: List<Pair<String, Pair<Long, Pair<Long, Long>>>>,
+                ) {
+                    addrStmt.setLong(1, streetId * 8_388_608L + addrRow * 4_096L + addrCol)
+                    addrStmt.setBytes(2, packHouses(entries))
+                    addrStmt.executeUpdate()
+                }
+                val zurich = 10_000L to 10_000L
+                val altstadt = 20_000L to 20_000L
+                val blumenau = 300_000L to 300_000L
+                val muellerdorf = 400_000L to 400_000L
+                val ruti = 500_000L to 500_000L
+                putAddr(1L, listOf("5" to (zurich.first to (zurich.second to ((101L shl 16) or 1L)))))
+                putAddr(2L, listOf("5" to (zurich.first to (zurich.second to ((102L shl 16) or 1L)))))
+                putAddr(3L, listOf("5" to (zurich.first to (zurich.second to ((103L shl 16) or 1L)))))
+                putAddr(4L, listOf("5" to (zurich.first to (zurich.second to ((104L shl 16) or 1L)))))
+                putAddr(5L, listOf("5" to (zurich.first to (zurich.second to ((105L shl 16) or 1L)))))
+                putAddr(6L, listOf("5" to (ruti.first to (ruti.second to ((106L shl 16) or 4L)))))
+                putAddr(7L, listOf("5" to (zurich.first to (zurich.second to ((107L shl 16) or 1L)))))
+                putAddr(8L, listOf("5" to (zurich.first to (zurich.second to ((108L shl 16) or 1L)))))
+                putAddr(9L, listOf("5" to (zurich.first to (zurich.second to ((109L shl 16) or 1L)))))
+                putAddr(10L, listOf("5" to (zurich.first to (zurich.second to ((110L shl 16) or 1L)))))
+                putAddr(11L, listOf("5" to (zurich.first to (zurich.second to ((111L shl 16) or 1L)))))
+                val farOutsideLocalities = 900_000L to 900_000L
+                putAddr(
+                    12L,
+                    listOf(
+                        "5" to (zurich.first to (zurich.second to ((112L shl 16) or 1L))),
+                        "5" to (blumenau.first to (blumenau.second to ((113L shl 16) or 2L))),
+                        "5" to (muellerdorf.first to (muellerdorf.second to ((114L shl 16) or 3L))),
+                        "5" to (ruti.first to (ruti.second to ((115L shl 16) or 4L))),
+                        "5" to (altstadt.first to (altstadt.second to ((116L shl 16) or 0L))),
+                        "5" to (farOutsideLocalities.first to (farOutsideLocalities.second to ((123L shl 16) or 5L))),
+                        "5" to (farOutsideLocalities.first to (farOutsideLocalities.second to ((124L shl 16) or 6L))),
+                        "5" to (farOutsideLocalities.first to (farOutsideLocalities.second to ((125L shl 16) or 7L))),
+                    ),
+                )
+                // Muellerweg 5 farther than Müllerweg 5 and Müller 5, in "8001 Zürich" all three.
+                putAddr(13L, listOf("5" to (blumenau.first to (blumenau.second to ((117L shl 16) or 1L)))))
+                putAddr(14L, listOf("5" to (zurich.first to (zurich.second to ((118L shl 16) or 1L)))))
+                putAddr(15L, listOf("5" to (muellerdorf.first to (muellerdorf.second to ((119L shl 16) or 3L)))))
+                putAddr(16L, listOf("5" to (zurich.first to (zurich.second to ((120L shl 16) or 1L)))))
+                putAddr(17L, listOf("5" to (zurich.first to (zurich.second to ((121L shl 16) or 1L)))))
+                putAddr(1_000L, listOf("5" to (zurich.first to (zurich.second to ((122L shl 16) or 1L)))))
+                putAddr(7_101L, listOf("5" to (zurich.first to (zurich.second to ((126L shl 16) or 1L)))))
+                putAddr(8_100L, listOf("5" to (zurich.first to (zurich.second to ((127L shl 16) or 1L)))))
+                putAddr(8_300L, listOf("5" to (zurich.first to (zurich.second to ((128L shl 16) or 1L)))))
+                putAddr(20L, listOf("5" to (zurich.first to (zurich.second to ((129L shl 16) or 1L)))))
+                putAddr(21L, listOf("5" to (farOutsideLocalities.first to (farOutsideLocalities.second to ((130L shl 16) or 8L)))))
+                putAddr(22L, listOf("5" to (farOutsideLocalities.first to (farOutsideLocalities.second to ((131L shl 16) or 8L)))))
+                putAddr(24L, listOf("5" to (farOutsideLocalities.first to (farOutsideLocalities.second to ((132L shl 16) or 9L)))))
+                putAddr(25L, listOf("5" to (farOutsideLocalities.first to (farOutsideLocalities.second to ((133L shl 16) or 11L)))))
+                putAddr(26L, listOf("5" to (farOutsideLocalities.first to (farOutsideLocalities.second to ((134L shl 16) or 10L)))))
+                addrStmt.close()
+                db.commit()
+            }
+        }
+
+        val customReader = JdbcSqliteReader(dbPath.toOkioPath())
+        val custom = RegionSearchFile.open(customReader)
+        try {
+            val centre = GeoPoint(47.001, 8.001)
+
+            fun found(vararg words: String) = custom.houses(words.toList(), centre, 10).filter { it.house }
+
+            // Street umlaut as ae/oe/ue (whole, prefix, and as typed) plus place at address and street row.
+            assertEquals(listOf(node(101)), found("muehlestrasse", "5").map { it.osm })
+            assertEquals(setOf(node(101), node(126)), found("muehle", "5").map { it.osm }.toSet())
+            assertEquals(listOf(node(101)), found("muhlestrasse", "5").map { it.osm })
+            assertEquals(
+                listOf("Mühlestrasse 5", "Mühlecafé", "Mühlestrasse"),
+                custom.houses(listOf("muehlestrasse", "5"), centre, 10).map { it.name },
+            )
+
+            // Both street and town spelled with ae/oe/ue.
+            assertEquals(listOf(node(101)), found("muehlestrasse", "5", "zuerich").map { it.osm })
+            assertEquals(listOf(node(119)), found("baeckerstrasse", "5", "muellerdorf").map { it.osm })
+
+            // Multi-word street: exact match beats extra untyped word, hyphenated and capital-umlaut streets work.
+            assertEquals(listOf(node(102), node(103)), found("zuercher", "strasse", "5").map { it.osm })
+            assertEquals(listOf(node(102), node(127), node(103)), found("zuercher", "5").map { it.osm })
+            assertEquals(listOf(node(110), node(119)), found("baecker", "5").map { it.osm })
+            assertEquals(listOf(node(110)), found("baecker", "gasse", "5").map { it.osm })
+            assertEquals(listOf(node(111)), found("ueberlandstrasse", "5").map { it.osm })
+
+            // Literal "ue" and umlaut "ü" are both found, even when the folded form has > 2,000 streets:
+            // the streets as typed first (Mueller 5 and Muellerweg 5), then those with the umlaut, even nearer.
+            assertEquals(listOf(node(117), node(118)), found("muellerweg", "5").map { it.osm })
+            assertEquals(listOf(node(120), node(117), node(122)), found("mueller", "5").map { it.osm })
+
+            // Town/locality/area umlaut filter: "zuerich" matches area "8001 Zürich" and locality "Altstadt, Zürich",
+            // "kuesnacht" matches area-only "8004 Küsnacht", and "blue" never matches "Blumenau" or "Blumenweg".
+            assertEquals(setOf(node(112), node(116)), found("bahnhofstrasse", "5", "zuerich").map { it.osm }.toSet())
+            assertEquals(listOf(node(123)), found("bahnhofstrasse", "5", "kuesnacht").map { it.osm })
+            assertEquals(emptyList(), found("bahnhofstrasse", "5", "blue"))
+            assertEquals(listOf(node(104)), found("blue", "5").map { it.osm })
+            assertEquals(listOf(node(104)), found("bluetenweg", "5").map { it.osm })
+
+            // Short words (< 4 letters) and "ue" after a/e/q never match umlauts (street or area).
+            assertEquals(emptyList(), found("rue", "5"))
+            assertEquals(emptyList(), found("bahnhofstrasse", "5", "rue"))
+            assertEquals(listOf(node(106)), found("ruetiweg", "5", "rueti").map { it.osm })
+            assertEquals(emptyList(), found("feuer", "5"))
+            assertEquals(emptyList(), found("bahnhofstrasse", "5", "feuer"))
+            assertEquals(listOf(node(108)), found("quelle", "5").map { it.osm })
+            assertEquals(emptyList(), found("bahnhofstrasse", "5", "quelle"))
+
+            // Ranked weight, whole, and untyped must each use umlaut spelling to lift a higher-ID street into top 100.
+            assertEquals(listOf(node(126)), found("muehle", "oberwil", "5").map { it.osm })
+            assertTrue(node(127) in found("zuercher", "5").map { it.osm })
+            assertEquals(listOf(node(128)), found("goettinger", "ost", "5").map { it.osm })
+
+            // Each reading has its own rarest word: as typed "zuerich" (1) and "mueller" (2) are both read,
+            // but Mueller 5 is in "8001 Zürich" only with the umlaut spelled; spelled, "muller" (2,002) is
+            // read and "zurich" (2,010) is not, which finds Müller 5. In either order, all three nearest first.
+            assertEquals(listOf(node(120), node(122), node(117)), found("mueller", "5", "zuerich").map { it.osm })
+            assertEquals(listOf(node(120), node(122), node(117)), found("zuerich", "5", "mueller").map { it.osm })
+            // As typed, "kuehn" (1) and "buhl" (5) find Kuehn 5 in Bühl; spelled, "kuhn" (2,500) is not read.
+            assertEquals(listOf(node(131)), found("kuehn", "5", "buhl").map { it.osm })
+            // As typed, "linden" (3,000) is read before "buehl" (4,000), and its house 5 is in Bühl when
+            // the town is read with the umlaut spelled.
+            assertEquals(listOf(node(130)), found("linden", "5", "buehl").map { it.osm })
+            // As typed, "loewen" (100) is read before "bern" (3,000) and finds Loewenweg 5; spelled, "lowen"
+            // (5,000) is not read beside "bern".
+            assertEquals(listOf(node(132)), found("loewen", "5", "bern").map { it.osm })
+            // The words as typed are read as without spellings, in their own order and by their own
+            // counts: "hueber" (2,500 as typed) is read before "linden" (3,000) however common its folded
+            // "huber" is, and "graeber" (100 as typed) ranks above the 101 streets of "arbon" (1,050)
+            // however many "graber" (1,000) has.
+            assertEquals(listOf(node(133)), found("hueber", "5", "linden").map { it.osm })
+            assertEquals(listOf(node(134)), found("graeber", "5", "arbon").map { it.osm })
+
+            // Every house found as typed is still found, in its order, before any found by a spelling.
+            val queries =
+                listOf(
+                    "muehlestrasse 5",
+                    "muehle 5",
+                    "muhlestrasse 5",
+                    "muehlestrasse 5 zuerich",
+                    "baeckerstrasse 5 muellerdorf",
+                    "zuercher strasse 5",
+                    "zuercher 5",
+                    "baecker 5",
+                    "baecker gasse 5",
+                    "ueberlandstrasse 5",
+                    "muellerweg 5",
+                    "mueller 5",
+                    "bahnhofstrasse 5 zuerich",
+                    "bahnhofstrasse 5 kuesnacht",
+                    "bahnhofstrasse 5 blue",
+                    "blue 5",
+                    "bluetenweg 5",
+                    "rue 5",
+                    "bahnhofstrasse 5 rue",
+                    "ruetiweg 5 rueti",
+                    "feuer 5",
+                    "bahnhofstrasse 5 feuer",
+                    "quelle 5",
+                    "bahnhofstrasse 5 quelle",
+                    "muehle oberwil 5",
+                    "goettinger ost 5",
+                    "mueller 5 zuerich",
+                    "zuerich 5 mueller",
+                    "kuehn 5 buhl",
+                    "linden 5 buehl",
+                    "loewen 5 bern",
+                    "hueber 5 linden",
+                    "graeber 5 arbon",
+                    "kirchgasse 5 zuerich",
+                    "bahnhofstrasse 5",
+                ).map { it.split(' ') }
+            val asTypedFound =
+                queries.map { words ->
+                    val asTyped = custom.houses(words, centre, 10, umlautSpellings = false).filter { it.house }
+                    assertEquals(asTyped, found(*words.toTypedArray()).take(asTyped.size), words.joinToString(" "))
+                    asTyped
+                }
+            assertTrue(asTypedFound.count { it.isNotEmpty() } >= 8, "the queries find houses as typed")
+
+            // Common folded town word (> 2,000 streets) is not scanned once a rarer street word ran (even cold).
+            val coldReader = JdbcSqliteReader(dbPath.toOkioPath())
+            val cold = RegionSearchFile.open(coldReader)
+            try {
+                val before = coldReader.queries
+                val foundCold =
+                    cold.houses(listOf("kirchgasse", "5", "zuerich"), centre, 10).filter { it.house }.map { it.osm }
+                assertEquals(listOf(node(121)), foundCold)
+                val asked = coldReader.queries - before
+                assertTrue(asked <= 18, "expected kirchgasse to avoid scanning 2,001 Zürich streets, ran $asked queries")
+            } finally {
+                cold.close()
+            }
+        } finally {
+            custom.close()
+        }
+    }
 }

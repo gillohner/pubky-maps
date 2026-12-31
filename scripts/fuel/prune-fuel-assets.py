@@ -3,9 +3,10 @@
 
 Keeps every file referenced by the current or previous manifest plus fuel-manifest.json itself,
 and deletes older country bundles only after they have aged past the phone manifest cache lifetime.
-Pruning runs after every price file is published, so a failed list or delete is only a warning: the
-files it leaves are kept by no manifest and the next scheduled run takes them again. A file that is
-still there a day after it could first be deleted fails the run, so a delete that never works is seen.
+Pruning runs after every price file is published, so a failed or unreadable list or a failed delete
+is only a warning (a listed entry that is not an object is skipped with a warning): the files it leaves are kept by
+no manifest and the next scheduled run takes them again. A file that is still there a day after it
+could first be deleted fails the run, so a delete that never works is seen.
 """
 from __future__ import annotations
 
@@ -76,10 +77,17 @@ def main() -> int:
             ["gh", "release", "view", args.tag, "-R", args.repo, "--json", "assets"],
             text=True,
         )
-        assets = json.loads(raw_assets).get("assets") or []
+        listed = json.loads(raw_assets).get("assets") or []
+        if not isinstance(listed, list):
+            raise ValueError(f"assets is a {type(listed).__name__}, not a list")
     except (subprocess.CalledProcessError, ValueError, AttributeError) as e:
         print(f"::warning::could not list the {args.tag} release's files, nothing pruned this run: {e}")
         return 0
+    # An entry that is not an object names no file: skip it with a warning instead of crashing after every
+    # price is published.
+    assets = [asset for asset in listed if isinstance(asset, dict)]
+    if len(assets) < len(listed):
+        print(f"::warning::skipped {len(listed) - len(assets)} listed {args.tag} release entries that are not objects")
     now_epoch = int(datetime.now(timezone.utc).timestamp())
     obsolete = select_obsolete_assets(
         assets,

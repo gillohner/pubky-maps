@@ -126,7 +126,10 @@ fun rememberStartDirections(
                 } else if (current.isSavedRoute && current.status is RouteStatus.NoLocation) {
                     directions.restartSavedRouteLocation(savedWhyMissing)
                     when {
-                        permission is LocationPermission.NotGranted || isApproximateLocation(permission) -> {
+                        // Any permission short of Granted, as in missingPositionReason: no dialog is up for a route
+                        // showing a notice, so waiting would only end in the same notice after the timeout.
+                        // (Android's provider reports NotDetermined as NotGranted today.)
+                        permission !is LocationPermission.Granted || isApproximateLocation(permission) -> {
                             directions.locationMissing(savedWhyMissing())
                         }
 

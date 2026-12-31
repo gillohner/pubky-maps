@@ -1,0 +1,636 @@
+package to.pubky.maps.android
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsToggleable
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.ServerDefaults
+import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.links.OsmId
+import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.MapScreen
+import to.pubky.maps.map.MapSearch
+import to.pubky.maps.place.LocalRemoteImage
+import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.OVERNIGHT_QUERY
+import to.pubky.maps.search.OvernightFilter
+import to.pubky.maps.search.OvernightFilters
+import to.pubky.maps.search.OvernightSpotExtras
+import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchFilters
+import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.SourceState
+import to.pubky.maps.ui.PubkyMapsTheme
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+class OvernightViewTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val ulm = GeoPoint(48.401, 9.987)
+
+    private fun overnightSpot(
+        id: Long,
+        name: String,
+        kindLabel: String,
+        kind: PlaceKind,
+        facts: Map<String, String>,
+        latOffset: Double = 0.0,
+        pinakesRank: Int? = null,
+    ): SearchResult {
+        val osm = OsmId(OsmType.Node, id)
+        return SearchResult(
+            place =
+                PlaceRef(
+                    uri = osm.url,
+                    name = name,
+                    point = GeoPoint(ulm.lat + latOffset, ulm.lon + latOffset),
+                    osm = osm,
+                    source = PlaceSource.Map,
+                    category = kindLabel,
+                    facts = facts,
+                ),
+            osmDetails = OsmDetails.from(facts),
+            kind = kind,
+            pinakesRank = pinakesRank,
+        )
+    }
+
+    private val spot1 =
+        overnightSpot(
+            id = 501L,
+            name = "Wohnmobilstellplatz Donaubad",
+            kindLabel = "Caravan site",
+            kind = PlaceKind.CaravanSite,
+            facts =
+                mapOf(
+                    "tourism" to "caravan_site",
+                    "power_supply" to "yes",
+                    "water_point" to "yes",
+                    "sanitary_dump_station" to "yes",
+                    "maxlength" to "8.5",
+                    "fee" to "yes",
+                    "charge" to "15 EUR",
+                ),
+            pinakesRank = 0,
+        )
+
+    private val spot2 =
+        overnightSpot(
+            id = 502L,
+            name = "Parkplatz Donauhalle",
+            kindLabel = "Parking",
+            kind = PlaceKind.Parking,
+            facts =
+                mapOf(
+                    "amenity" to "parking",
+                    "motorhome" to "designated",
+                    "water_point" to "yes",
+                    "fee" to "no",
+                ),
+            latOffset = 0.01,
+        )
+
+    private val extras =
+        mapOf(
+            spot1.place.uri to OvernightSpotExtras(photoUrl = "https://example.org/donaubad.jpg", stars = 4.6, reviewCount = 12),
+            spot2.place.uri to OvernightSpotExtras(stars = 4.2, reviewCount = 4),
+        )
+
+    @Composable
+    private fun Harness(
+        search: SearchState,
+        actions: SearchActions,
+        spotExtras: Map<String, OvernightSpotExtras> = extras,
+    ) {
+        val dark = isSystemInDarkTheme()
+        PubkyMapsTheme {
+            CompositionLocalProvider(LocalRemoteImage provides StandInImage) {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = dark)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        MapSearch(
+                            state = search,
+                            recents = emptyList(),
+                            userLocation = ulm,
+                            actions = actions,
+                            overnightExtras = spotExtras,
+                        ),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun threeTapsFromIdleMapOpensSearchTapsOvernightAndStartsDirections() {
+        var search by mutableStateOf(SearchState())
+        var directedUri: String? = null
+        val actions =
+            SearchActions(
+                onStartEditing = { search = search.copy(mode = SearchMode.Editing) },
+                onOvernight = {
+                    search =
+                        search.copy(
+                            mode = SearchMode.Results,
+                            query = OVERNIGHT_QUERY,
+                            resultsQuery = OVERNIGHT_QUERY,
+                            results = listOf(spot1, spot2),
+                            overnightView = true,
+                            focusedOvernightUri = spot1.place.uri,
+                            photon = SourceState.Answered,
+                            pinakes = SourceState.Answered,
+                        )
+                },
+                onDirections = { result -> directedUri = result.place.uri },
+            )
+        compose.setContent { Harness(search = search, actions = actions) }
+        compose.waitForIdle()
+
+        // Tap 1: open Search from idle map.
+        compose.onNode(hasSetTextAction()).performClick()
+        compose.waitForIdle()
+
+        // Tap 2: open dedicated Overnight view from the Search page.
+        compose.onNode(hasText("Overnight") and hasClickAction()).performClick()
+        compose.waitForIdle()
+
+        for (filter in OvernightFilter.entries) {
+            compose.onNode(hasContentDescription(filter.label)).assertExists().assertIsToggleable()
+        }
+        compose.onNodeWithContentDescription(OvernightFilter.Power.label).assertIsOff()
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").assertIsDisplayed()
+        compose.onNodeWithText("4.6", substring = true).assertExists()
+        compose.onNodeWithText("15 EUR").assertExists()
+        compose.onNodeWithText("1 of 2").assertExists()
+
+        // Tap 3: start Directions straight from the bottom card.
+        compose.onAllNodesWithText("Directions").onFirst().performClick()
+        assertEquals(spot1.place.uri, directedUri)
+    }
+
+    @Test
+    fun swipingPagerFocusesNextSpotAndEmptyStateOffersClearFilters() {
+        var search by mutableStateOf(
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1, spot2),
+                overnightView = true,
+                focusedOvernightUri = spot1.place.uri,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            ),
+        )
+        var focusedUri by mutableStateOf<String?>(null)
+        var clearedFilters = 0
+        compose.setContent {
+            Harness(
+                search = search,
+                actions =
+                    SearchActions(
+                        onFocusOvernight = { focusedUri = it.place.uri },
+                        onClearOvernightFilters = { clearedFilters++ },
+                    ),
+            )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("1 of 2").assertExists()
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+
+        assertEquals(spot2.place.uri, focusedUri)
+        compose.onNodeWithText("Parkplatz Donauhalle").assertIsDisplayed()
+        compose.onNodeWithText("Free").assertExists()
+        compose.onNodeWithText("2 of 2").assertExists()
+
+        search =
+            search.copy(
+                results = emptyList(),
+                filters = SearchFilters(overnight = OvernightFilters(dump = true)),
+            )
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Clear filters").performClick()
+        assertEquals(1, clearedFilters)
+    }
+
+    @Test
+    fun largeFont200WrapsCardCleanlyWithoutClippingOrTinyFilterTargets() {
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1, spot2),
+                overnightView = true,
+                focusedOvernightUri = spot1.place.uri,
+                filters = SearchFilters(overnight = OvernightFilters(power = true)),
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 2f)) {
+                Harness(search = state, actions = SearchActions())
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription(OvernightFilter.Power.label).assertIsOn()
+        compose.onNodeWithContentDescription(OvernightFilter.Free.label).assertIsOff()
+        for (filter in OvernightFilter.entries) {
+            val bounds = compose.onNodeWithContentDescription(filter.label).getUnclippedBoundsInRoot()
+            assertTrue("${filter.label} width ${bounds.right - bounds.left}", bounds.right - bounds.left >= 47.dp)
+            assertTrue("${filter.label} height ${bounds.bottom - bounds.top}", bounds.bottom - bounds.top >= 47.dp)
+        }
+        val titleBounds = compose.onAllNodesWithText("Wohnmobilstellplatz Donaubad").onFirst().getUnclippedBoundsInRoot()
+        val directionsBounds = compose.onAllNodesWithText("Directions").onFirst().getUnclippedBoundsInRoot()
+        assertTrue("title fits screen: $titleBounds", titleBounds.left >= 0.dp && titleBounds.right <= 412.dp)
+        assertTrue(
+            "Directions fits screen: $directionsBounds",
+            directionsBounds.left >= 0.dp && directionsBounds.right <= 412.dp && directionsBounds.bottom <= 915.dp,
+        )
+        compose.onNodeWithText("4.6", substring = true).assertExists()
+        compose.onNodeWithText("15 EUR").assertExists()
+        compose.onNodeWithText("1 of 2").assertExists()
+    }
+
+    @Test
+    fun initialFirstCardDoesNotTriggerFocusAndFreeFilterShowsWordFree() {
+        val focused = mutableListOf<String>()
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1, spot2),
+                overnightView = true,
+                focusedOvernightUri = null,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Answered,
+            )
+        compose.setContent {
+            Harness(
+                search = state,
+                actions = SearchActions(onFocusOvernight = { focused += it.place.uri }),
+            )
+        }
+        compose.waitForIdle()
+
+        assertTrue("Expected no focus callback for unchosen first card, got $focused", focused.isEmpty())
+        val freeNode = compose.onNodeWithContentDescription(OvernightFilter.Free.label)
+        val freeBounds = freeNode.getUnclippedBoundsInRoot()
+        val freeHeight = freeBounds.bottom - freeBounds.top
+        val freeWidth = freeBounds.right - freeBounds.left
+        assertTrue("Free filter should be >= 47 dp tall: $freeBounds", freeHeight >= 47.dp)
+        assertTrue("Free filter pill should be wider than tall: $freeBounds", freeWidth > freeHeight)
+        assertFalse(
+            "Free filter pill should not duplicate Text semantics alongside contentDescription",
+            androidx.compose.ui.semantics.SemanticsProperties.Text in freeNode.fetchSemanticsNode().config,
+        )
+    }
+
+    @Test
+    fun filteringOutFocusedCardDownToOneSpotDoesNotFocusUnchosenFirstCard() {
+        val spot3 =
+            overnightSpot(
+                id = 503L,
+                name = "Only On Page Three",
+                kindLabel = "Caravan site",
+                kind = PlaceKind.CaravanSite,
+                facts = mapOf("tourism" to "caravan_site"),
+                latOffset = 0.02,
+            )
+        var search by mutableStateOf(
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1, spot2, spot3),
+                overnightView = true,
+                focusedOvernightUri = spot3.place.uri,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Answered,
+            ),
+        )
+        val focused = mutableListOf<String>()
+        compose.setContent {
+            Harness(
+                search = search,
+                actions = SearchActions(onFocusOvernight = { focused += it.place.uri }),
+            )
+        }
+        compose.waitForIdle()
+        assertTrue(focused.isEmpty())
+
+        // Filter removes spot2 and spot3 so listed shrinks to [spot1] and focusedOvernightUri clears.
+        search = search.copy(results = listOf(spot1), focusedOvernightUri = null)
+        compose.waitForIdle()
+
+        assertTrue("Expected unchosen first card not to trigger focus, got $focused", focused.isEmpty())
+    }
+
+    @Test
+    fun sourceFailureShowsMutedStatusLineWithResultsAndHidesWhenAllAnswered() {
+        var search by mutableStateOf(
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1, spot2),
+                overnightView = true,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Unreachable,
+                overpass = SourceState.Answered,
+            ),
+        )
+        compose.setContent { Harness(search = search, actions = SearchActions()) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").assertIsDisplayed()
+        compose.onNodeWithText("Pubky places are not answering").assertIsDisplayed()
+
+        search = search.copy(pinakes = SourceState.Answered, overpass = SourceState.Unreachable)
+        compose.waitForIdle()
+        compose.onNodeWithText("Map places are not answering").assertIsDisplayed()
+
+        search = search.copy(overpass = SourceState.Answered)
+        compose.waitForIdle()
+        compose.onNodeWithText("Pubky places are not answering").assertDoesNotExist()
+        compose.onNodeWithText("Map places are not answering").assertDoesNotExist()
+    }
+
+    @Test
+    fun directionsHiddenWhenSpotHasNoPoint() {
+        val noPointSpot =
+            SearchResult(
+                place = spot1.place.copy(point = null),
+                osmDetails = spot1.osmDetails,
+                kind = spot1.kind,
+            )
+        val state =
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(noPointSpot),
+                overnightView = true,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Answered,
+            )
+        compose.setContent { Harness(search = state, actions = SearchActions()) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").assertIsDisplayed()
+        assertFalse(compose.onAllNodesWithText("Directions").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun lateAnswerWhileSwipingDoesNotPullCardBack() {
+        val spot3 =
+            overnightSpot(
+                id = 503L,
+                name = "Late Answer Spot",
+                kindLabel = "Caravan site",
+                kind = PlaceKind.CaravanSite,
+                facts = mapOf("tourism" to "caravan_site", "fee" to "no"),
+                latOffset = 0.02,
+            )
+        var search by mutableStateOf(
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1, spot2),
+                overnightView = true,
+                focusedOvernightUri = spot1.place.uri,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Loading,
+            ),
+        )
+        var focusedUri by mutableStateOf<String?>(null)
+        compose.setContent {
+            Harness(
+                search = search,
+                actions =
+                    SearchActions(
+                        onFocusOvernight = {
+                            focusedUri = it.place.uri
+                            search = search.copy(focusedOvernightUri = it.place.uri)
+                        },
+                    ),
+            )
+        }
+        compose.waitForIdle()
+
+        // Drag spot1 past halfway toward spot2 without lifting the finger, then deliver a late
+        // Overpass answer while the pager is still scrolling: it must not snap back to spot1.
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").performTouchInput {
+            down(center)
+            moveBy(
+                androidx.compose.ui.geometry
+                    .Offset(-width * 0.6f, 0f),
+            )
+        }
+        search =
+            search.copy(
+                results = listOf(spot1, spot2, spot3),
+                overpass = SourceState.Answered,
+            )
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").performTouchInput {
+            up()
+        }
+        compose.waitForIdle()
+
+        assertEquals(spot2.place.uri, focusedUri)
+        compose.onNodeWithText("Parkplatz Donauhalle").assertIsDisplayed()
+    }
+
+    @Test
+    fun lateAnswerDuringPinTapScrollStillReachesTappedSpot() {
+        val spot3 =
+            overnightSpot(
+                id = 503L,
+                name = "Tapped Pin Spot",
+                kindLabel = "Caravan site",
+                kind = PlaceKind.CaravanSite,
+                facts = mapOf("tourism" to "caravan_site", "fee" to "no"),
+                latOffset = 0.02,
+            )
+        val spot4 =
+            overnightSpot(
+                id = 504L,
+                name = "Late Fourth Spot",
+                kindLabel = "Caravan site",
+                kind = PlaceKind.CaravanSite,
+                facts = mapOf("tourism" to "caravan_site"),
+                latOffset = 0.03,
+            )
+        var search by mutableStateOf(
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1, spot2, spot3),
+                overnightView = true,
+                focusedOvernightUri = spot1.place.uri,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Loading,
+            ),
+        )
+        val focused = mutableListOf<String>()
+        compose.setContent {
+            Harness(
+                search = search,
+                actions = SearchActions(onFocusOvernight = { focused += it.place.uri }),
+            )
+        }
+        compose.waitForIdle()
+
+        compose.mainClock.autoAdvance = false
+        search = search.copy(focusedOvernightUri = spot3.place.uri)
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        // Late Overpass result arrives mid-animation: pager must finish scrolling to spot3.
+        search =
+            search.copy(
+                results = listOf(spot1, spot2, spot3, spot4),
+                overpass = SourceState.Answered,
+            )
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+
+        assertTrue("Expected no spurious intermediate focus, got $focused", focused.isEmpty())
+        compose.onNodeWithText("Tapped Pin Spot").assertIsDisplayed()
+        compose.onNodeWithText("3 of 4").assertExists()
+    }
+
+    @Test
+    fun measuredCardRoomIsOmittedDuringSkeletonAndGrowsAtLargeFont() {
+        var search by mutableStateOf(
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = emptyList(),
+                overnightView = true,
+                photon = SourceState.Loading,
+                pinakes = SourceState.Loading,
+                overpass = SourceState.Loading,
+            ),
+        )
+        var reportedRoom: androidx.compose.ui.unit.DpRect? = null
+        var fontScale by mutableStateOf(1f)
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = fontScale)) {
+                val dark = isSystemInDarkTheme()
+                PubkyMapsTheme {
+                    CompositionLocalProvider(LocalRemoteImage provides StandInImage) {
+                        MapScreen(
+                            attribution =
+                                ServerDefaults.lists
+                                    .mapStyles(darkTheme = dark)
+                                    .first()
+                                    .attribution,
+                            mapUnavailable = false,
+                            onRetryMap = {},
+                            onMyLocation = {},
+                            onOpenYou = {},
+                            onUncoveredMap = { reportedRoom = it },
+                            search =
+                                MapSearch(
+                                    state = search,
+                                    recents = emptyList(),
+                                    userLocation = ulm,
+                                    actions = SearchActions(),
+                                    overnightExtras = extras,
+                                ),
+                        ) {
+                            Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)))
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(null, reportedRoom)
+
+        search =
+            search.copy(
+                results = listOf(spot1, spot2),
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Answered,
+            )
+        compose.waitForIdle()
+        val normalRoom = requireNotNull(reportedRoom)
+
+        fontScale = 2f
+        compose.waitForIdle()
+        val largeFontRoom = requireNotNull(reportedRoom)
+        assertTrue(
+            "Expected taller card at 200% font to leave smaller uncovered bottom (${largeFontRoom.bottom} vs ${normalRoom.bottom})",
+            largeFontRoom.bottom < normalRoom.bottom,
+        )
+    }
+}

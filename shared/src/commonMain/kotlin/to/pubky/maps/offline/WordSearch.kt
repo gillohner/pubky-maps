@@ -148,22 +148,31 @@ internal class WordSearch(
         val wholeCandidates = labels.map { it to Town.byName(it, words) }
         val whole = wholeCandidates.mapNotNull { it.second }.minByOrNull { distanceMeters(it.label.point, centre) }
         // Once a city or town matched in full, identical town names do not run twice, and a city or
-        // town beside it named only by words of the one typed in full counts only by a whole part
-        // of its name or a word of its other names: "coop bern" does not look around Muri bei Bern
-        // too, while "coop bern muri" does, Biel/Bienne still counts beside a city named Biel, and
-        // Landsberg am Lech when the Landsberg typed in full lies far away ([NEIGHBOUR_METERS]).
+        // town beside the one looked around and named only by words of the cities and towns typed in
+        // full that lie beside it counts only by a whole part of its name or a word of its other names:
+        // "coop bern" does not look around Muri bei Bern too, nor does "coop bern ostermundigen", while
+        // "coop bern muri" does, Biel/Bienne still counts beside a city named Biel, and Landsberg am
+        // Lech when the Landsberg typed in full lies far away ([NEIGHBOUR_METERS]). "coop zurich bern"
+        // still looks around Muri bei Bern: nothing near it is looked around but itself.
         val wholeTown = whole?.takeIf { it.label.value in TOWNS }
+        val wholeTowns =
+            if (wholeTown == null) emptyList() else wholeCandidates.mapNotNull { it.second }.filter { it.label.value in TOWNS }
+        val wholeTyped = wholeTowns.flatMapTo(HashSet()) { it.typed }
         val byPart =
             wholeCandidates
                 .filter { (label, asWhole) -> label != whole?.label && (wholeTown == null || asWhole == null) }
                 .mapNotNull { (label, _) ->
-                    // Kind and words first: the distance only for a town the typed one could hide.
+                    // Kind and words first: the distances only for a town the typed ones could hide.
                     val town = Town.byPart(label, words, wholeNamesOnly = false)
                     val hidden =
                         town != null &&
                             wholeTown != null &&
-                            wholeTown.typed.containsAll(town.typed) &&
-                            distanceMeters(label.point, wholeTown.label.point) <= NEIGHBOUR_METERS
+                            wholeTyped.containsAll(town.typed) &&
+                            distanceMeters(label.point, wholeTown.label.point) <= NEIGHBOUR_METERS &&
+                            wholeTowns
+                                .filter { distanceMeters(label.point, it.label.point) <= NEIGHBOUR_METERS }
+                                .flatMapTo(HashSet()) { it.typed }
+                                .containsAll(town.typed)
                     if (hidden) Town.byPart(label, words, wholeNamesOnly = true) else town
                 }.minWithOrNull(compareByDescending<Town> { it.typed.size }.thenBy { distanceMeters(it.label.point, centre) })
         val aroundTown = words.filter { it in asked || it.length >= MIN_COMMON_LETTERS }
@@ -332,10 +341,11 @@ internal class WordSearch(
 
             /**
              * [label] as the city or town [words] name by a whole word of its name ("biel" for
-             * Biel/Bienne, "yverdon" for Yverdon-les-Bains) or of its other names ("genf" for Genève),
-             * of [MIN_TOWN_LETTERS] letters or more; null for other labels and when every typed word
-             * is such a word. With [wholeNamesOnly], a word of its name counts only as all of one of
-             * its names: "biel" of Biel/Bienne, not "bern" of Muri bei Bern.
+             * Biel/Bienne, "yverdon" for Yverdon-les-Bains) or of its other names ("genf" for Genève,
+             * "muenster" for Moutier: [hasOtherName]), of [MIN_TOWN_LETTERS] letters or more; null
+             * for other labels and when every typed word is such a word. With [wholeNamesOnly], a
+             * word of its name counts only as all of one of its names: "biel" of Biel/Bienne, not
+             * "bern" of Muri bei Bern.
              */
             fun byPart(
                 label: OfflinePlace,
@@ -350,8 +360,8 @@ internal class WordSearch(
                         nameWordsOf(label) +
                             umlautsSpelled(label.name)?.split(' ').orEmpty()
                     }
-                val known = names + label.otherWords.orEmpty().split(' ')
-                val typed = words.filter { it.length >= MIN_TOWN_LETTERS && it in known }.toSet()
+                val other = label.otherWords.orEmpty().split(' ')
+                val typed = words.filter { it.length >= MIN_TOWN_LETTERS && (it in names || other.hasOtherName(it)) }.toSet()
                 return if (typed.isEmpty() || typed.size == words.size) null else Town(label, typed)
             }
 
@@ -507,13 +517,22 @@ internal class WordSearch(
 
 /**
  * Whether the place is named exactly as [typed] ([normalizeForMatch]): by its name, or a city or a
- * town by words of its other names ("geneva" for Genève), each of [WordSearch.MIN_TOWN_LETTERS]
- * letters or more: its other names also hold "an", "bei" and "de".
+ * town by words of its other names ("geneva" for Genève, [hasOtherName]), each of
+ * [WordSearch.MIN_TOWN_LETTERS] letters or more: its other names also hold "an", "bei" and "de".
  */
 internal fun OfflinePlace.isNamed(typed: String): Boolean {
     if (normalizeForMatch(name) == typed) return true
     // "zuerich" names Zürich: a keyboard without umlauts writes them so.
     if (withUmlautSpelling(typed) && umlautsSpelled(name) == typed) return true
     val other = otherWords?.takeIf { key == "place" && value in WordSearch.TOWNS }?.split(' ') ?: return false
-    return typed.split(' ').all { it.length >= WordSearch.MIN_TOWN_LETTERS && it in other }
+    return typed.split(' ').all { it.length >= WordSearch.MIN_TOWN_LETTERS && other.hasOtherName(it) }
 }
+
+/**
+ * Whether [typed] is one of these words of a town's other names: as typed, or by its umlauts'
+ * spelling ("muenster" for Moutier, whose other names hold "munster"), as a region keeps them
+ * without accents. A spelling of fewer than [WordSearch.MIN_TOWN_LETTERS] letters is no name.
+ */
+private fun List<String>.hasOtherName(typed: String): Boolean =
+    typed in this ||
+        umlautSpellingFolded(typed)?.let { it.length >= WordSearch.MIN_TOWN_LETTERS && it in this } == true

@@ -88,6 +88,7 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.write.COLLECTION_THUMBNAIL_SIZE
 import to.pubky.maps.write.CollectionCoverThumbnail
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
@@ -896,36 +897,40 @@ private fun ProfileHeaderRow(
     when (account) {
         is AccountState.SignedIn -> {
             val canOpenAccount = onOpenAccount != null && !account.signingOut
+            val shortId = shortPubkyId(account.user.publicKey)
+            val note =
+                when {
+                    account.connection == Connection.Offline -> {
+                        "Your homeserver can't be reached. Showing this phone's copy."
+                    }
+
+                    account.connection == Connection.Connecting -> {
+                        "Connecting to your homeserver…"
+                    }
+
+                    pendingWrites > 0 -> {
+                        "$pendingWrites waiting to send"
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
             ListRow(
                 title = account.user.name ?: "No profile name",
                 summary = null,
                 end = if (canOpenAccount) RowEnd.Page else RowEnd.None,
                 leading = { ProfileAvatar(account.user, size = ACCOUNT_AVATAR_SIZE) },
+                leadingWidth = ACCOUNT_AVATAR_SIZE,
+                supportingTexts = listOfNotNull(note),
+                supportingMonospaceTexts = listOf(shortId),
                 supporting = {
                     Column {
                         Text(
-                            shortPubkyId(account.user.publicKey),
+                            shortId,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier.semantics { contentDescription = "Pubky ID ${account.user.publicKey}" },
                         )
-                        val note =
-                            when {
-                                account.connection == Connection.Offline -> {
-                                    "Your homeserver can't be reached. Showing this phone's copy."
-                                }
-
-                                account.connection == Connection.Connecting -> {
-                                    "Connecting to your homeserver…"
-                                }
-
-                                pendingWrites > 0 -> {
-                                    "$pendingWrites waiting to send"
-                                }
-
-                                else -> {
-                                    null
-                                }
-                            }
                         if (note != null) Text(note)
                     }
                 },
@@ -968,6 +973,7 @@ private fun ProfileHeaderRow(
             ListRow(
                 title = "Sign in",
                 summary = null,
+                supportingTexts = listOfNotNull(account.notice, SIGN_IN_ADDS_LINE),
                 supporting = {
                     Column {
                         account.notice?.let { Text(it) }
@@ -1033,6 +1039,7 @@ private fun CollectionPreviewRow(
     nexusServers: List<String>,
     onClick: (() -> Unit)?,
 ) {
+    val facts = rowFactsText(collection.placesText, collection.pending)
     ListRow(
         title = collection.name,
         summary = null,
@@ -1044,6 +1051,8 @@ private fun CollectionPreviewRow(
             } else {
                 null
             },
+        leadingWidth = if (collection.coverImage != null) COLLECTION_THUMBNAIL_SIZE else 0.dp,
+        supportingTexts = listOfNotNull(collection.description, facts),
         onClick = onClick,
         onClickLabel = "Open collection",
         titleMaxLines = ROW_LINES,

@@ -133,6 +133,31 @@ internal data class SearchFuelPin(
     val isCheapest: Boolean,
 )
 
+/** Overnight price pill metadata derived for one search result with a known fee or `"Free"`. */
+internal data class SearchOvernightPin(
+    val result: SearchResult,
+    val priceLabel: String,
+    val accentColor: Color,
+)
+
+/** Unselected pin accent colour for each kind in the Overnight view. */
+internal fun overnightPinColor(kind: PlaceKind): Color =
+    when (kind) {
+        PlaceKind.CampSite -> MapColors.MotorhomeCamp
+        PlaceKind.CaravanSite -> MapColors.MotorhomeSite
+        PlaceKind.Parking -> MapColors.MotorhomeService
+        else -> MapColors.Pin
+    }
+
+/** Builds [SearchOvernightPin] entries for placed overnight [results] with a known price or `"Free"`. */
+internal fun searchOvernightPins(results: List<SearchResult>): List<SearchOvernightPin> =
+    results.mapNotNull { result ->
+        if (result.place.point == null) return@mapNotNull null
+        val price = result.overnightSummary()?.priceText ?: return@mapNotNull null
+        val accent = if (price == "Free") MapColors.MotorhomeCamp else overnightPinColor(result.kind)
+        SearchOvernightPin(result = result, priceLabel = price, accentColor = accent)
+    }
+
 /** Caps [fontScale] to `[1f, PIN_MAX_FONT_SCALE]` so price pills stay compact over the map. */
 fun cappedSearchPinFontScale(fontScale: Float): Float = if (fontScale.isFinite()) fontScale.coerceIn(1f, PIN_MAX_FONT_SCALE) else 1f
 
@@ -313,13 +338,23 @@ internal fun SearchPins(
     satellite: Boolean = false,
     nowEpochSec: Long? = null,
     nowClock: () -> Instant = { Clock.System.now() },
+    overnightView: Boolean = false,
 ) {
-    val hasFuelPrices = remember(results) { results.any { it.fuelPrices != null } }
+    val hasFuelPrices = remember(results, overnightView) { !overnightView && results.any { it.fuelPrices != null } }
     val resolvedNow = rememberFuelPinsEpochSec(hasFuelPrices, nowEpochSec, nowClock)
-    val fuelPins = remember(results, activeFuelGrade, resolvedNow) { searchFuelPins(results, activeFuelGrade, resolvedNow) }
+    val fuelPins =
+        remember(results, activeFuelGrade, resolvedNow, overnightView) {
+            if (overnightView) emptyList() else searchFuelPins(results, activeFuelGrade, resolvedNow)
+        }
     val fuelPinByUri = remember(fuelPins) { fuelPins.associateBy { it.result.place.uri } }
-    val pricedUris = remember(fuelPinByUri) { fuelPinByUri.keys }
-    val hasPricePins = fuelPins.isNotEmpty()
+    val overnightPins =
+        remember(results, overnightView) {
+            if (overnightView) searchOvernightPins(results) else emptyList()
+        }
+    val overnightPinByUri = remember(overnightPins) { overnightPins.associateBy { it.result.place.uri } }
+    val pricedUris =
+        remember(fuelPinByUri, overnightPinByUri, overnightView) { if (overnightView) overnightPinByUri.keys else fuelPinByUri.keys }
+    val hasPricePins = if (overnightView) overnightPins.isNotEmpty() else fuelPins.isNotEmpty()
     val features = remember(results, selected, pricedUris) { searchPinFeatures(results, selected, pricedUris) }
     val source = rememberGeoJsonSource(GeoJsonData.Features(features))
     val onClick: ClickEvent.(List<Feature<*, JsonObject?>>) -> ClickResult = { clicked ->
@@ -422,9 +457,10 @@ internal fun SearchPins(
                     .distinct()
             }
         for (kind in unpricedKinds) {
-            key(kind) {
-                val painter = rememberVectorPainter(remember(kind) { pinIcon(kind, MapColors.Pin) })
-                if (hasPricePins) {
+            key(kind, overnightView) {
+                val pinTint = if (overnightView) overnightPinColor(kind) else MapColors.Pin
+                val painter = rememberVectorPainter(remember(kind, pinTint) { pinIcon(kind, pinTint) })
+                if (!overnightView && hasPricePins) {
                     SymbolLayer(
                         id = "${SEARCH_RESULTS_LAYER_PREFIX}plain-${kind.name.lowercase()}",
                         source = source,
@@ -448,7 +484,7 @@ internal fun SearchPins(
                 SymbolLayer(
                     id = "$SEARCH_RESULTS_LAYER_PREFIX${kind.name.lowercase()}",
                     source = source,
-                    minZoom = if (hasPricePins) FUEL_PRICE_PIN_MIN_ZOOM else 0f,
+                    minZoom = if (!overnightView && hasPricePins) FUEL_PRICE_PIN_MIN_ZOOM else 0f,
                     filter =
                         (feature[KIND].asString() eq const(kind.name)) and
                             !feature[OVERTURE].asBoolean() and
@@ -467,7 +503,7 @@ internal fun SearchPins(
                 )
             }
         }
-        // Priced stations stay as plain pins below zoom 13 so zoomed-out searches remain readable.
+        // Priced fuel stations stay as plain pins below zoom 13 so zoomed-out searches remain readable.
         val unpickedPriced =
             remember(fuelPins, picked) {
                 fuelPins.filter { it.result != picked }
@@ -499,7 +535,7 @@ internal fun SearchPins(
                 )
             }
         }
-        // Price pills from zoom 13, composed in descending price order so MapLibre places cheapest first.
+        // Fuel price pills from zoom 13, composed in descending price order so MapLibre places cheapest first.
         val orderedPricedPins =
             remember(unpickedPriced) {
                 unpickedPriced.sortedWith(
@@ -540,10 +576,69 @@ internal fun SearchPins(
                 )
             }
         }
+        // Overnight price pills at all zooms, composed so Free and dedicated sites place first.
+        val unpickedOvernight =
+            remember(overnightPins, picked) {
+                overnightPins
+                    .filter { it.result != picked }
+                    .sortedWith(
+                        compareByDescending<SearchOvernightPin> { it.priceLabel == "Free" }
+                            .thenByDescending {
+                                it.result.kind == PlaceKind.CaravanSite || it.result.kind == PlaceKind.CampSite
+                            }.thenBy { it.result.place.uri },
+                    )
+            }
+        val overnightKindPainters =
+            listOf(PlaceKind.CaravanSite, PlaceKind.CampSite, PlaceKind.Parking, PlaceKind.Other)
+                .associateWith { kind -> rememberVectorPainter(kind.icon) }
+        unpickedOvernight.forEach { pin ->
+            val uri = pin.result.place.uri
+            val kindIconPainter = overnightKindPainters[pin.result.kind] ?: overnightKindPainters.getValue(PlaceKind.Other)
+            key(
+                "overnight-price",
+                uri,
+                pin.priceLabel,
+                pin.accentColor,
+                darkSurface,
+                primaryColor,
+                onPrimaryColor,
+                fontScale,
+                layoutDirection,
+            ) {
+                val (painter, pillSize) =
+                    rememberMeasuredPinPill(
+                        label = pin.priceLabel,
+                        kindIconPainter = kindIconPainter,
+                        selected = false,
+                        isCheapest = false,
+                        darkSurface = darkSurface,
+                        primaryColor = primaryColor,
+                        onPrimaryColor = onPrimaryColor,
+                        textMeasurer = textMeasurer,
+                        accentColor = pin.accentColor,
+                    )
+                SymbolLayer(
+                    id = "${SEARCH_RESULTS_LAYER_PREFIX}overnight-$uri",
+                    source = source,
+                    minZoom = 0f,
+                    filter = (feature[TAP_KEY].asString() eq const(uri)) and !feature[SELECTED].asBoolean(),
+                    iconImage = image(painter, pillSize),
+                    iconOpacity = opacity,
+                    iconOpacityTransition = fade,
+                    iconAnchor = const(SymbolAnchor.Bottom),
+                    iconAllowOverlap = const(false),
+                    iconIgnorePlacement = const(false),
+                    iconTranslate = translate,
+                    iconTranslateTransition = fade,
+                    onClick = onClick,
+                )
+            }
+        }
         val pickedKind = picked?.kind
         if (pickedKind != null) {
             val isOverture = picked.place.source == PlaceSource.Overture
             val pickedPrice = fuelPinByUri[picked.place.uri]
+            val pickedOvernight = overnightPinByUri[picked.place.uri]
             if (pickedPrice != null) {
                 key("picked-plain", picked.place.uri, pickedKind, isOverture) {
                     val plainPainter =
@@ -592,6 +687,36 @@ internal fun SearchPins(
                         iconAnchor = const(SymbolAnchor.Bottom),
                         iconAllowOverlap = const(true),
                         // Take part in placement so unpicked pills yield room around the picked pill.
+                        iconIgnorePlacement = const(false),
+                        iconTranslate = translate,
+                        iconTranslateTransition = fade,
+                        onClick = onClick,
+                    )
+                }
+            } else if (pickedOvernight != null) {
+                val kindIconPainter = overnightKindPainters[pickedKind] ?: overnightKindPainters.getValue(PlaceKind.Other)
+                key("picked-overnight-price", picked.place.uri, pickedOvernight.priceLabel, pickedKind, fontScale, layoutDirection) {
+                    val (painter, pillSize) =
+                        rememberMeasuredPinPill(
+                            label = pickedOvernight.priceLabel,
+                            kindIconPainter = kindIconPainter,
+                            selected = true,
+                            isCheapest = false,
+                            darkSurface = darkSurface,
+                            primaryColor = primaryColor,
+                            onPrimaryColor = onPrimaryColor,
+                            textMeasurer = textMeasurer,
+                        )
+                    SymbolLayer(
+                        id = SEARCH_SELECTED_LAYER_ID,
+                        source = source,
+                        minZoom = 0f,
+                        filter = feature[SELECTED].asBoolean(),
+                        iconImage = image(painter, pillSize),
+                        iconOpacity = opacity,
+                        iconOpacityTransition = fade,
+                        iconAnchor = const(SymbolAnchor.Bottom),
+                        iconAllowOverlap = const(true),
                         iconIgnorePlacement = const(false),
                         iconTranslate = translate,
                         iconTranslateTransition = fade,
@@ -659,6 +784,7 @@ internal fun rememberMeasuredPinPill(
     primaryColor: Color,
     onPrimaryColor: Color,
     textMeasurer: TextMeasurer,
+    accentColor: Color = MapColors.Pin,
 ): Pair<SearchPinPillPainter, DpSize> {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -682,14 +808,14 @@ internal fun rememberMeasuredPinPill(
             selected -> Color.White
             isCheapest -> Color.White
             darkSurface -> Color.White.copy(alpha = 0.85f)
-            else -> MapColors.Pin
+            else -> accentColor
         }
     val iconTint =
         when {
             selected -> Color.White
             isCheapest -> onPrimaryColor
             darkSurface -> Color.White
-            else -> MapColors.Pin
+            else -> accentColor
         }
     val maxTextWidthPx =
         with(density) { searchPinPillMaxTextWidthDp(fontScale, selected = selected).roundToPx().coerceAtLeast(1) }

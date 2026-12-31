@@ -810,6 +810,8 @@ private fun BookmarksOverview(
         }
         if (listsKept != null) item(key = "lists-kept") { KeptPageLine(listsKept, state.lists.any { it.kept != listsKept }) }
         items(state.lists, key = { "list:${it.uri}" }) { list ->
+            val rowKept = list.kept.takeIf { it != listsKept }
+            val facts = rowFactsText(list.placesText, list.pending)
             ListRow(
                 title = list.name,
                 summary = null,
@@ -821,6 +823,8 @@ private fun BookmarksOverview(
                     } else {
                         null
                     },
+                leadingWidth = if (list.coverImage != null) COLLECTION_THUMBNAIL_SIZE else 0.dp,
+                supportingTexts = listOfNotNull(list.description, facts),
                 onClick = { onOpenList(list.uri) },
                 onClickLabel = "Open collection",
                 titleMaxLines = ROW_LINES,
@@ -829,7 +833,7 @@ private fun BookmarksOverview(
                         // Under the name, as pubky.app's collection cards show it: two lines here, so a
                         // long one does not push the next collection away; all of it on its page.
                         list.description?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                        RowFacts(list.placesText, list.kept.takeIf { it != listsKept }, list.pending)
+                        RowFacts(list.placesText, rowKept, list.pending)
                     }
                 },
             )

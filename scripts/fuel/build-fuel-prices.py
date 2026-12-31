@@ -2438,21 +2438,22 @@ def parse_mx_feeds(
     }
     if valid_source_updated is not None:
         effective_at = min(valid_source_updated, fetched_at)
-        price_times: dict[tuple[str, str], int] = {}
     elif previous_prices and current_prices == previous_prices:
-        # CRE sends no per-price timestamps and often omits Last-Modified; keep the first-seen times
-        # when the snapshot is unchanged so a frozen feed ages out after rhythmHours instead of
-        # looking newly updated on every two-hourly run.
+        # CRE often omits Last-Modified; an unchanged snapshot keeps the previous file's date so a
+        # frozen feed ages out after rhythmHours instead of looking newly updated on every run.
         prev_ts = _positive_int(previous_source_updated)
         effective_at = min(prev_ts, fetched_at) if prev_ts is not None else fetched_at
-        price_times = {
-            key: min(ts, fetched_at)
-            for key, ts in (previous_price_times or {}).items()
-            if _positive_int(ts) is not None
-        }
     else:
         effective_at = fetched_at
-        price_times = {}
+    # CRE sends no per-price timestamps: a (station, grade) whose price is the same as in the
+    # previous file keeps the time we first saw that price, so one changed price elsewhere (which
+    # moves Last-Modified or the fetch time) does not make a station that never changes look fresh;
+    # it turns Old after priceRhythmHours.
+    price_times: dict[tuple[str, str], int] = {}
+    for key, price in current_prices.items():
+        prev_at = _positive_int((previous_price_times or {}).get(key))
+        if prev_at is not None and (previous_prices or {}).get(key) == price:
+            price_times[key] = min(prev_at, effective_at)
 
     stations: list[dict[str, object]] = []
     for pid in sorted(min_prices_by_station):

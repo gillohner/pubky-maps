@@ -274,4 +274,20 @@ class ZoomInForMarksTest {
             assertNull(fallbackUpdate.center)
             assertEquals(CATEGORY_MARKS_MIN_ZOOM + LAYER_ZOOM_TARGET_EPS, assertNotNull(fallbackUpdate.zoom), 1e-9)
         }
+
+    @Test
+    fun overnightFitPaddingUsesMeasuredCardRoomAndScalesOnShortScreens() {
+        val phone = DpSize(412.dp, 915.dp)
+        // Large-font card taller than the old 280 dp constant: bottom uncovered ends at 515 dp -> 400 dp card+controls.
+        val largeFontRoom = DpRect(left = 0.dp, top = 210.dp, right = 412.dp, bottom = 515.dp)
+        val padding = resultsFitPadding(phone, LayoutDirection.Ltr, overnightView = true, room = largeFontRoom)
+        assertEquals(424.dp, padding.calculateBottomPadding())
+        assertEquals(234.dp, padding.calculateTopPadding())
+
+        // Very short screen scales padding so top + bottom still leave room for the map.
+        val shortPhone = DpSize(360.dp, 400.dp)
+        val crampedRoom = DpRect(left = 0.dp, top = 180.dp, right = 360.dp, bottom = 210.dp)
+        val scaled = resultsFitPadding(shortPhone, LayoutDirection.Ltr, overnightView = true, room = crampedRoom)
+        assertTrue(scaled.calculateTopPadding() + scaled.calculateBottomPadding() <= 280.1.dp)
+    }
 }

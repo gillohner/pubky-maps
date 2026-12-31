@@ -65,7 +65,7 @@ connection.
   state ([Map](map.md#controls)); the region downloads read the same network, with whether it is
   metered.
 - A tap on the icon opens a sheet over a shaded map, as Map data does (it closes Layers if that is open): "Offline mode is on"
-  (or "No connection: showing your regions"), the Offline mode switch and **Offline maps**.
+  (or "No connection: showing your regions"), the Offline mode switch (which moves under its text at the end when the column beside the icon and switch cannot fit `"Offline mode"` or a word of the line, as on a 280 dp split screen at 200 % font) and **Offline maps**.
 
 ### The map's style without a network
 

@@ -253,7 +253,9 @@ The **Bookmarks** screen opens from the search page (or from **You**).
 - **New collection** under **Your collections** creates a collection directly (Title, optional
   Description, and `On this phone`, or `Private` / `Public` when signed in, with its plain
   sentence).
-- The row opens the Bookmarked places as their own page. It and each collection end in a chevron;
+- The row opens the Bookmarked places as their own page. It and each collection end in a chevron
+  (moving under the text at the end on narrow 200 % font screens when a word of the name,
+  description or count line does not fit beside the icon or cover thumbnail and chevron);
   without Bookmarks the row only says how to make one (`None yet. Tap Bookmark on a place's page.`
   when signed in or set to **Phone only**, or `None yet. Sign in to bookmark, or choose Phone only in Settings.`
   when signed out with Bookmarks kept on your homeserver), without a chevron or a tap.

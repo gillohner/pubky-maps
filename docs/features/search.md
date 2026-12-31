@@ -28,24 +28,25 @@ and the list is in the side panel under it.
 
 With an empty field the page shows, in this order:
 
-1. A grid of eight kinds of place, four in a row: Restaurants, Cafés, Bars, Supermarkets, Bakeries,
-   Hotels, Pharmacies, Petrol stations. Each tile is its kind's icon in a tonal circle over its word.
-   Where the longest word ("Supermarkets") does not fit a quarter of the width, as from a font size
-   of about 130 % on a phone, the grid is two tiles wide, and one where it does not fit half: no
-   word is broken.
-2. **Events**, which searches at once for upcoming events around the map ([Events](#events)), without
-   adding "Events" to your recent searches.
-3. **Bookmarks**, which stays on the search page and opens your Bookmarks and Collections (also
-   reachable directly from [You](you.md)).
-4. **Recent searches**.
+1. A grid of shortcuts, four in a row: eight kinds of place (Restaurants, Cafés, Bars,
+   Supermarkets, Bakeries, Hotels, Pharmacies, Petrol stations), then **Overnight** (opens the
+   Overnight view directly on the map for motorhome stops, campsites, and camper-friendly car parks
+   without adding "Overnight" to your recent searches), **Events** (searches at once for upcoming
+   events around the map ([Events](#events)) without adding "Events" to your recent searches), and
+   **Bookmarks** (stays on the search page and opens your Bookmarks and Collections, also reachable
+   directly from [You](you.md)). Each tile is its icon in a tonal circle over its word. Where the
+   longest word ("Supermarkets") does not fit a quarter of the width, as from a font size of about
+   130 % on a phone, the grid is two tiles wide, and one where it does not fit half: no word is
+   broken.
+2. **Recent searches**.
 
-- A tile searches its word at once, as if you had typed it and pressed Search, and shows the results
+- The tile of a kind of place searches its word at once, as if you had typed it and pressed Search, and shows the results
   on the map ([A kind of place](#a-kind-of-place)). A tile's search is not added to the recent
   searches: the grid is always there.
-- Typed text takes the grid, **Events** and **Bookmarks** away. Under 3 characters the list shows the recent
+- Typed text takes the grid (the kinds, **Overnight**, **Events** and **Bookmarks**) away. Under 3 characters the list shows the recent
   searches that start with the text; from 3 on, the results.
 - The search for an end of a route ([Another start or destination](directions.md#another-start-or-destination))
-  has the same page without the grid, **Events** and **Bookmarks**: an end is a place, not a kind of place or an event.
+  has the same page without the grid (**Overnight** and **Events** are omitted, while **Bookmarks** stays as its own row): an end is a place, not a kind of place or an event.
 - Under the page nothing of the map is in reach, for a finger or for TalkBack. The page's field has
   the focus, so the keyboard stays up while the bar grows into the page.
 - An empty search bar's hint ("Search", "Search offline", "Choose start", "Choose destination",
@@ -317,7 +318,18 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   back to nearby matches or reports `"Nothing in this area matches …"` / `"No overnight places
   match …"`). The map marks only the motorhome
   sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the
-  campsites and car parks too, with the same motorhome details as other motorhome results.
+  campsites and car parks too, with the same motorhome details as other motorhome results. Tapping
+  **Overnight** on the search page opens the dedicated Overnight map view directly from the map:
+  instead of a draggable results list, pins show price (`"Free"`, short fee, or `"Paid"`) or kind,
+  a single horizontal row of 48 dp filters (**Free** as a round-ended pill, plus icons for
+  **Power**, **Water**, **Dump**, **Open now**, **No campsites**) sits under the bar, and a
+  swipeable bottom card shows each spot's photo (from cached place data or Pinakes, falling back to
+  its kind icon), name, star rating (from cached reviews or saved ratings, or from Mangrove once
+  after resting for one second on a card you swiped or tapped to — never on the unchosen first
+  card), price or kind, distance, service icons, opening status, max length, and a **Directions**
+  button into route planning when the spot has coordinates (three taps from the idle map), with a
+  muted status line above the card when Pubky places, map places, or offline search sources leave
+  results incomplete. Tapping the card opens its place page, and tapping a pin focuses its card.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `caravan_site`,
   `sanitary_dump_station`, `water_point`, `shelter`,
@@ -520,7 +532,10 @@ read-only at the first search or place page that needs it.
   the words: "geneva" lists Genève before a street that only starts with the word.
 - **Houses:** a street and a house number ("Bahnhofstrasse 12", "12 rue de Berne") find the house,
   the nearest first, up to 10 from a region. A town, district or postcode with them
-  ("Hauptstrasse 5 Olten", "4600 Hauptstrasse 5") narrows the houses to it. The number must be
+  ("Hauptstrasse 5 Olten", "4600 Hauptstrasse 5") narrows the houses to it. Umlauts typed as
+  "ae", "oe" and "ue" work in street and town names by the same rules as for places
+  ("muehlestrasse 5", "bahnhofstrasse 5 zuerich"); the houses found with the letters as typed
+  come first. The number must be
   whole: "1" does not find "10". A number with a dot, a dash or letters is found as typed
   ("11.1", "4-6", "12a" or "12 a", "12bis" or "12 bis"), and "4.1" does not find 41. A house whose number takes more
   of the typed words comes first: "Hauptstrasse 5 a" lists 5a before a house 5 in a town that
@@ -593,14 +608,15 @@ These rules hold for regions and custom areas alike.
   matching names after them (ranked and bounded by distance like online name matches).
 - At least one word must match the name or category, so a town's name finds the town and its
   streets, not every shop in it.
-- Umlauts typed as "ae", "oe" and "ue", as on a keyboard without them, find the places written
-  with them: "baeckerei" finds Bäckerei, "zuerich" finds Zürich and "coop kuessnacht" the Coops
-  of Küssnacht. A place must have the umlaut where the letters were typed, so "blue" does not
-  find Blumen; a place spelled with "ue" ("Mueller Optik") is found as well. Words of fewer than
-  4 letters stay as typed ("rue" is no Rüti), and so does a "ue" after "a", "e" or "q" ("feuer",
-  "quelle"). A region keeps a place's other names without accents, so there the letters count
-  as the plain vowel ("backerei"). The results' ranking reads them the same way, online too:
-  "zuerich" puts Zürich above a place named "Zuerich Apotheke".
+- Umlauts typed as "ae", "oe" and "ue", as on a keyboard without them, find the places and
+  addresses written with them: "baeckerei" finds Bäckerei, "zuerich" finds Zürich, "coop
+  kuessnacht" the Coops of Küssnacht, and "muehlestrasse 5" the house there. A place must have the
+  umlaut where the letters were typed, so "blue" does not find Blumen; a place spelled with "ue"
+  ("Mueller Optik") is found as well. Words of fewer than 4 letters stay as typed ("rue" is no
+  Rüti), and so does a "ue" after "a", "e" or "q" ("feuer", "quelle"). A region keeps a place's
+  other names without accents, so there the letters count as the plain vowel ("backerei"). The
+  results' ranking reads them the same way, online too: "zuerich" puts Zürich above a place named
+  "Zuerich Apotheke".
 - The rarest word, and every other word that is not in thousands of places, looks them up nearest
   first.
 - A word in more than 5,000 places ("s" as you start typing "street") is looked up within a box
@@ -616,12 +632,14 @@ These rules hold for regions and custom areas alike.
   other names, of 4 letters or more: "coop biel" is the Coops of Biel/Bienne. Beside a city or town
   named in full (within 10 km), another city or town named by no other typed word counts only by
   a whole part of its name or a word of its other names: "restaurant bern" lists the restaurants
-  of Bern, not those of Muri bei Bern, which lie nearer Zürich, while "coop bern muri" lists the
-  Coops of Muri bei Bern. A word of another
+  of Bern, not those of Muri bei Bern, which lie nearer Zürich ("coop bern ostermundigen" does
+  not look around Muri bei Bern either), while "coop bern muri" lists the Coops of Muri bei Bern. A word of another
   name stands for the town only when no place has the words as typed: "coop genf" is the Coops
   of Genève, whose rows say "Genève", while "restaurant felix" stays the restaurant named Felix
-  and not the restaurants of Arbon (Arbor Felix). Alone, "berne" or "geneva" finds the city
-  itself, listed with the places named exactly as typed.
+  and not the restaurants of Arbon (Arbor Felix). Umlauts typed as "ae", "oe" and "ue" count in
+  other names too: "coop muenster" is the Coops of Moutier, whose German name is Münster. Alone,
+  "berne", "geneva" or "muenster" finds the city or town itself, listed with the places named
+  exactly as typed.
 - The map in view is read as well, up to a region's size (as the online sources are asked for it):
   its places nearest the centre first, the same way, with the boxes cut to the view. A view that
   holds all of the nearest few hundred has them as its own and reads nothing more.

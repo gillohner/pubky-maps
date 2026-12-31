@@ -11,6 +11,7 @@ import to.pubky.maps.search.normalizeForMatch
 import to.pubky.maps.search.umlautSpellingFolded
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -207,6 +208,33 @@ class WordSearchTest {
     }
 
     @Test
+    fun aTownBesideTheTownLookedAroundIsHiddenByAnyTownTypedInFullBesideIt() {
+        val city = OfflinePlace("Bern", OsmId(OsmType.Node, 1), "place", "city", "City", bern)
+        val ostermundigen = GeoPoint(46.9564, 7.4874)
+        val nearest = OfflinePlace("Ostermundigen", OsmId(OsmType.Node, 2), "place", "town", "Town", ostermundigen)
+        val muri = GeoPoint(46.9290, 7.4871)
+        val town = OfflinePlace("Muri bei Bern", OsmId(OsmType.Node, 3), "place", "town", "Town", muri)
+        val shops = chain + shop(7_000L, "Coop", muri, "Muri bei Bern")
+        // Ostermundigen, nearer the map, is the town typed in full that is looked around; Muri bei
+        // Bern, named by "bern" alone, lies 3 km from Bern, also typed in full: not looked around.
+        val index = Places(shops + city + nearest + town)
+        WordSearch(index).search("coop bern ostermundigen", zurich)
+        assertEquals(listOf(ostermundigen), index.fromAt.filter { it.first == "coop" && it.second != zurich.centre }.map { it.second })
+
+        // With the city of that name more than 10 km from it, the town still counts by "bern".
+        val far = Places(shops + city.copy(point = GeoPoint(46.75, 7.30)) + nearest + town)
+        WordSearch(far).search("coop bern ostermundigen", zurich)
+        assertTrue("coop" to muri in far.fromAt)
+
+        // With the town looked around far from it ("coop zurich bern" looks around Zürich), the town
+        // beside Bern is the only one looked around there.
+        val zurichCity = OfflinePlace("Zürich", OsmId(OsmType.Node, 4), "place", "city", "City", GeoPoint(47.3800, 8.5450))
+        val elsewhere = Places(shops + city + zurichCity + town)
+        WordSearch(elsewhere).search("coop zurich bern", zurich)
+        assertTrue("coop" to muri in elsewhere.fromAt)
+    }
+
+    @Test
     fun aTownBesideTheCityNamedInFullIsStillLookedAroundByAWholePartOfItsName() {
         val bielBienne = GeoPoint(47.1368, 7.2468)
         val biel = GeoPoint(47.1700, 7.2900)
@@ -270,6 +298,34 @@ class WordSearchTest {
         // A word nothing has either way finds nothing.
         assertEquals(emptyList(), WordSearch(index).search("queue", zurich))
         assertEquals("munchen", umlautSpellingFolded("muenchen"))
+    }
+
+    @Test
+    fun anUmlautsSpellingFindsThePlacesInViewBeyondTheNearestBesideIt() {
+        // A tall, narrow view, 300 m wide and 4.4 km tall: 450 bakeries just east of it, all nearer
+        // the centre than those in view 1.7 km up; the nearest 400 read for "backerei" lie beside it.
+        val bakery = { id: Long, name: String, point: GeoPoint ->
+            OfflinePlace(name, OsmId(OsmType.Node, id), "shop", "bakery", "Bakery", point, "Zürich")
+        }
+        val beside =
+            (0 until 450).map {
+                bakery(8_000L + it, "Bäckerei $it", GeoPoint(47.3769 + (it % 30) * 0.0003, 8.5442 + (it / 30) * 0.0003))
+            }
+        val up = GeoPoint(47.3919, 8.5417)
+        val inView = (0 until 3).map { bakery(9_000L + it, "Bäckerei Hoch $it", GeoPoint(up.lat + it * 0.0002, up.lon)) }
+        val area = zurich.copy(view = GeoBox(west = 8.5397, south = 47.3569, east = 8.5437, north = 47.3969))
+        val found = WordSearch(Places(beside + inView)).search("baeckerei", area)
+        // The view's own first, read through the spelling's look-up in view, then the nearest beside it.
+        assertEquals(listOf(9_000L, 9_001L, 9_002L), found.take(3).map { it.osm?.id })
+        assertEquals(3 + WordSearch.RESULTS, found.size)
+        // A place in view written with "ae" is found by the word as typed, and one written without the
+        // umlaut is read by the spelling's look-up but has no "ä" where "ae" was typed.
+        val written = bakery(9_100L, "Baeckerei Alt", GeoPoint(up.lat - 0.0002, up.lon))
+        val plain = bakery(9_101L, "Backerei Neu", GeoPoint(up.lat - 0.0004, up.lon))
+        val both = WordSearch(Places(beside + inView + written + plain)).search("baeckerei", area)
+        assertEquals(listOf(9_100L, 9_000L, 9_001L, 9_002L), both.take(4).map { it.osm?.id })
+        assertEquals(4 + WordSearch.RESULTS, both.size)
+        assertTrue(both.none { it.osm?.id == 9_101L })
     }
 
     @Test
@@ -362,6 +418,26 @@ class WordSearchTest {
         // A place that has the words as typed is the answer alone: the other name stands in only when nothing has them.
         val own = shop(8_000, "Coop Berne", GeoPoint(47.0, 8.0), "Luzern")
         assertEquals(listOf(8_000L), WordSearch(Places(chain + named + own)).search("coop berne", zurich).map { it.osm?.id })
+    }
+
+    @Test
+    fun aTownTypedByAnotherOfItsNamesWithUmlautsSpelledNarrowsTheSearch() {
+        // Moutier, whose German name Münster a region keeps without accents among its other names.
+        val moutier = GeoPoint(47.2795, 7.3707)
+        val town = OfflinePlace("Moutier", OsmId(OsmType.Node, 9), "place", "town", "Town", moutier, otherWords = "munster")
+        val shops = (0 until 2).map { shop(9_000L + it, "Coop", GeoPoint(moutier.lat + it * 0.001, moutier.lon), "Vieille Ville, Moutier") }
+        // "muenster", as a keyboard without umlauts writes it, names it as "munster" does.
+        for (typed in listOf("coop munster", "coop muenster")) {
+            assertEquals(listOf(9_001L, 9_000L), WordSearch(Places(chain + shops + town)).search(typed, zurich).map { it.osm?.id }, typed)
+        }
+        assertTrue(town.isNamed("muenster"))
+        // Alone, it finds the town before the streets with the word nearer the map.
+        val streets = (0 until 5).map { shop(9_100L + it, "Münstergasse", GeoPoint(47.37 + it * 0.001, 8.54), "Zürich") }
+        assertEquals("Moutier", WordSearch(Places(streets + town)).search("muenster", zurich).first().name)
+        // A spelling of fewer than four letters is no name, as a word of another name of fewer is not.
+        val short = town.copy(otherWords = "bos")
+        assertFalse(short.isNamed("boes"))
+        assertEquals(emptyList(), WordSearch(Places(chain + shops + short)).search("coop boes", zurich))
     }
 
     @Test

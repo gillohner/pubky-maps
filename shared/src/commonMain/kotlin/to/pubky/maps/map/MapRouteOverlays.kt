@@ -400,16 +400,25 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
     val pubkyPois = remember(pins.pubkyPlaces, poiBase, poiTiles.found) { poiTiles.split(pins.pubkyPlaces) }
     val search = pins.search
     val searchPins = pins.searchPins
+    val overnightPinsActive = searchPins?.overnightView == true && searchPins.mode == SearchMode.Results
     val pinnedResults =
         if (searchPins != null && search != null) {
-            remember(searchPins.results, searchPins.selected) {
-                pinnedSearchResults(searchPins)
+            remember(searchPins.results, searchPins.selected, searchPins.overnightView, searchPins.listed, searchPins.mode) {
+                if (overnightPinsActive) searchPins.listed else pinnedSearchResults(searchPins)
             }
         } else {
             null
         }
+    val selectedSearchResult =
+        if (overnightPinsActive) searchPins.focusedOvernightResult else searchPins?.selected
     val pickSearchResult: (SearchResult) -> Unit = { result ->
-        if (search != null && !mapTapBlocked(input.guiding, input.pickingArea)) search.controller.select(result)
+        if (search != null && !mapTapBlocked(input.guiding, input.pickingArea)) {
+            if (overnightPinsActive) {
+                search.controller.focusOvernightResult(result)
+            } else {
+                search.controller.select(result)
+            }
+        }
     }
     val routeKey = routes.routeKey
     MapPinAndRouteOverlays(
@@ -448,11 +457,12 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         grownPin = pins.grownPin,
         onGrownPinChange = pins.onGrownPinChange,
         searchResults = pinnedResults,
-        selectedSearchResult = searchPins?.selected,
+        selectedSearchResult = selectedSearchResult,
         pinsUnderPage = pins.pinsUnderPage,
         onSelectSearchResult = pickSearchResult,
         alongRoutePins = pins.alongRoutePins,
         activeFuelGrade = searchPins?.activeFuelGrade,
+        overnightView = overnightPinsActive,
         dark = input.dark,
         satellite = detailLayers.satelliteActive,
         transitLine = {
@@ -620,6 +630,7 @@ private fun SearchResultsAndCategoryLayers(
     categoryPins: @Composable () -> Unit,
     alongRoutePins: State<AlongRoutePinsState?>,
     activeFuelGrade: FuelGrade? = null,
+    overnightView: Boolean = false,
     dark: Boolean = false,
     satellite: Boolean = false,
     nowEpochSec: Long? = null,
@@ -639,6 +650,7 @@ private fun SearchResultsAndCategoryLayers(
             satellite = satellite,
             nowEpochSec = nowEpochSec,
             nowClock = nowClock,
+            overnightView = overnightView,
         )
     }
 }
@@ -667,6 +679,7 @@ fun MapPinAndRouteOverlays(
     pinsUnderPage: Boolean,
     onSelectSearchResult: (SearchResult) -> Unit,
     activeFuelGrade: FuelGrade? = null,
+    overnightView: Boolean = false,
     dark: Boolean = false,
     satellite: Boolean = false,
     nowEpochSec: Long? = null,
@@ -730,6 +743,7 @@ fun MapPinAndRouteOverlays(
         categoryPins = categoryPins,
         alongRoutePins = alongRoutePins,
         activeFuelGrade = activeFuelGrade,
+        overnightView = overnightView,
         dark = dark,
         satellite = satellite,
         nowEpochSec = nowEpochSec,
@@ -797,6 +811,7 @@ class MapRouteUiState(
     val selectedEmissionZoneState: MutableState<MapEmissionZoneDetail?> = mutableStateOf(null),
     val routeDragActiveState: MutableState<RouteDragActive?> = mutableStateOf(null),
     val routeThroughRemoveIndexState: MutableState<Int?> = mutableStateOf(null),
+    val onOvernightDirectionsState: MutableState<(to.pubky.maps.search.SearchResult) -> Unit> = mutableStateOf({}),
 ) {
     val pickingArea: Boolean get() = pickingAreaState.value
 
