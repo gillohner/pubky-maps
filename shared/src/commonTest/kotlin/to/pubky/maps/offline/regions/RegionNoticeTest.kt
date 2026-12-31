@@ -46,6 +46,9 @@ class RegionNoticeTest {
     // The regions' style draws OpenMapTiles packs only.
     private fun packOf(id: String) = tree.packOf(tree[id]!!, external = false).copy(schema = "openmaptiles@3.16.0")
 
+    private val lightStyle = "https://a/liberty"
+    private val darkStyle = "https://a/dark"
+    private val activeStyles = setOf(lightStyle)
     private val empty = RegionsState(loaded = true)
 
     private fun notice(
@@ -138,11 +141,17 @@ class RegionNoticeTest {
                     bounds =
                         to.pubky.maps.offline
                             .AreaBounds(4.5, 4.5, 5.5, 5.5),
+                    styles = activeStyles,
                 )
         val paused =
             area(
                 to.pubky.maps.offline.OfflineMapStatus
                     .Paused(64),
+            )
+        val pausedUpdate =
+            area(
+                to.pubky.maps.offline.OfflineMapStatus
+                    .Paused(99, update = true),
             )
         val downloading =
             area(
@@ -156,23 +165,31 @@ class RegionNoticeTest {
                     .Downloading(40, update = true),
             )
         val ready = area(to.pubky.maps.offline.OfflineMapStatus.Ready)
-        assertEquals(listOf(false, false, false, true, true), listOf(paused, downloading, tooLarge, updating, ready).map { it.complete })
+        assertEquals(
+            listOf(false, true, false, false, true, true),
+            listOf(paused, pausedUpdate, downloading, tooLarge, updating, ready).map { it.complete },
+        )
 
         // What the map counts (MapRoute reads wholeAreaBounds): a paused area leaves the city's chip
-        // in place; a ready one draws the map there.
+        // in place; a ready one, or one whose update is running or paused, draws the map there.
         fun counted(vararg maps: to.pubky.maps.offline.OfflineMap) =
             to.pubky.maps.offline
                 .wholeAreaBounds(
                     to.pubky.maps.offline.OfflineMapsState
                         .Ready(maps.toList()),
+                    activeStyles,
                 )
-        assertEquals(RegionNotice.Download("city", "City", 550_000), notice(5.0, 5.0, areas = counted(paused, downloading, tooLarge)))
+        assertEquals(
+            RegionNotice.Download("city", "City", 550_000),
+            notice(5.0, 5.0, areas = counted(paused, downloading, tooLarge)),
+        )
+        assertNull(notice(5.0, 5.0, areas = counted(pausedUpdate)))
         assertNull(notice(5.0, 5.0, areas = counted(paused, ready)))
         assertNull(notice(5.0, 5.0, areas = counted(updating)))
         assertEquals(
             emptyList(),
             to.pubky.maps.offline
-                .wholeAreaBounds(null),
+                .wholeAreaBounds(null, activeStyles),
         )
     }
 
@@ -219,8 +236,8 @@ class RegionNoticeTest {
     @Test
     fun wholeAreaBoundsCoversTheZoom14TilesAndSilencesTheNoticeAroundTheEdge() {
         val zurichFrame = AreaBounds(west = 8.5398, south = 47.3741, east = 8.5436, north = 47.3779)
-        val area = OfflineMap("z", "Fixture Town", 1, OfflineMapStatus.Ready, 1, bounds = zurichFrame)
-        val whole = wholeAreaBounds(OfflineMapsState.Ready(listOf(area)))
+        val area = OfflineMap("z", "Fixture Town", 1, OfflineMapStatus.Ready, 1, bounds = zurichFrame, styles = activeStyles)
+        val whole = wholeAreaBounds(OfflineMapsState.Ready(listOf(area)), activeStyles)
         // (8.5405, 47.3785) lies just north of the picker's frame yet inside its downloaded z14 tile.
         assertFalse(zurichFrame.holds(8.5405, 47.3785))
         assertTrue(tileBounds(zurichFrame).holds(8.5405, 47.3785))
@@ -231,14 +248,20 @@ class RegionNoticeTest {
         val edgePointLon = 5.0
         val edgePointLat = tileBounds(boxInCity).north - 0.0005
         assertFalse(boxInCity.holds(edgePointLon, edgePointLat))
-        val cityArea = OfflineMap("c", "City Area", 1, OfflineMapStatus.Ready, 1, bounds = boxInCity)
-        assertNull(notice(edgePointLon, edgePointLat, areas = wholeAreaBounds(OfflineMapsState.Ready(listOf(cityArea)))))
+        val cityArea = OfflineMap("c", "City Area", 1, OfflineMapStatus.Ready, 1, bounds = boxInCity, styles = activeStyles)
+        assertNull(notice(edgePointLon, edgePointLat, areas = wholeAreaBounds(OfflineMapsState.Ready(listOf(cityArea)), activeStyles)))
     }
 
     @Test
     fun customAreaInViewChecksOverlapOnlyWithoutRegionsAndFromZoom7() {
         val frame = AreaBounds(west = 8.5398, south = 47.3741, east = 8.5436, north = 47.3779)
-        val areas = wholeAreaBounds(OfflineMapsState.Ready(listOf(OfflineMap("z", "Zurich", 1, OfflineMapStatus.Ready, 1, bounds = frame))))
+        val areas =
+            wholeAreaBounds(
+                OfflineMapsState.Ready(
+                    listOf(OfflineMap("z", "Zurich", 1, OfflineMapStatus.Ready, 1, bounds = frame, styles = activeStyles)),
+                ),
+                activeStyles,
+            )
         val tiles = areas.single()
         // Inside the z14 tile box: active both with and without regions.
         val inside = MapRestView(8.5405, 47.3785, zoom = 14.8)
@@ -288,9 +311,10 @@ class RegionNoticeTest {
         wholeAreaBounds(
             OfflineMapsState.Ready(
                 frames.mapIndexed { i, frame ->
-                    OfflineMap("a$i", "Area $i", 1, OfflineMapStatus.Ready, 1, bounds = frame)
+                    OfflineMap("a$i", "Area $i", 1, OfflineMapStatus.Ready, 1, bounds = frame, styles = activeStyles)
                 },
             ),
+            activeStyles,
         )
 
     @Test
@@ -373,5 +397,90 @@ class RegionNoticeTest {
         assertEquals(true to RegionNotice.NoMap, shownAt(rest, listOf(area), connected = false))
         // Moved 66 m north, the centre is in the tile: no notice.
         assertEquals(true to null, shownAt(rest.copy(lat = area.south + 0.0001), listOf(area)))
+    }
+
+    @Test
+    fun aPausedUpdateKeepsItsAreasMapInOfflineMode() {
+        // An update that stopped off Wi-Fi or with the app still has its tiles on the phone: without a
+        // region there, dropping the area would leave the map empty in Offline mode.
+        val frame = AreaBounds(west = 4.95, south = 4.95, east = 5.05, north = 5.05)
+        val pausedUpdate =
+            OfflineMap(
+                id = "u",
+                name = "City Area",
+                createdAt = 1,
+                status = OfflineMapStatus.Paused(99, update = true),
+                bytes = 1,
+                bounds = frame,
+                styles = activeStyles,
+            )
+        val counted = wholeAreaBounds(OfflineMapsState.Ready(listOf(pausedUpdate)), activeStyles)
+        assertEquals(listOf(tileBounds(frame)), counted)
+
+        val online = listOf(ServerEntry("Liberty", lightStyle))
+        val regions = regionsStyle(dark = false)
+        val insideCity = MapRestView(5.0, 5.0, zoom = 14.0, view = frame)
+        val (picksStyle, cityNotice) = shownAt(insideCity, counted)
+        assertTrue(picksStyle)
+        assertEquals(
+            online + regions,
+            mapStyleList(
+                online,
+                regions,
+                offlineMode = true,
+                hasRegions = false,
+                connected = true,
+                areaInView = picksStyle,
+            ),
+        )
+        assertNull(cityNotice)
+    }
+
+    @Test
+    fun anAreaWhoseStyleWasRemovedFromSettingsNeitherPicksTheStyleNorHidesTheNotice() {
+        val frame = AreaBounds(west = 4.95, south = 4.95, east = 5.05, north = 5.05)
+        val area =
+            OfflineMap(
+                id = "a",
+                name = "City Area",
+                createdAt = 1,
+                status = OfflineMapStatus.Ready,
+                bytes = 1,
+                bounds = frame,
+                styles = setOf(lightStyle, darkStyle),
+            )
+        val state = OfflineMapsState.Ready(listOf(area))
+        val insideCity = MapRestView(5.0, 5.0, zoom = 14.0, view = frame)
+        val regions = regionsStyle(dark = false)
+
+        // While the light style is configured, the area picks it and silences the notice.
+        val lightCounted = wholeAreaBounds(state, activeStyles)
+        assertEquals(true to null, shownAt(insideCity, lightCounted))
+
+        // Once the light style is removed from Settings, light theme ignores the area.
+        val otherLight = setOf("https://b/colorful")
+        val afterRemoval = wholeAreaBounds(state, otherLight)
+        assertEquals(emptyList(), afterRemoval)
+        val (picksAfterRemoval, noticeAfterRemoval) = shownAt(insideCity, afterRemoval)
+        assertFalse(picksAfterRemoval)
+        assertEquals(
+            listOf(regions),
+            mapStyleList(
+                listOf(ServerEntry("Colorful", "https://b/colorful")),
+                regions,
+                offlineMode = true,
+                hasRegions = false,
+                connected = true,
+                areaInView = picksAfterRemoval,
+            ),
+        )
+        assertEquals(RegionNotice.Download("city", "City", 550_000), noticeAfterRemoval)
+
+        // Switching to dark theme where its dark style stays configured still keeps the area active.
+        val darkCounted = wholeAreaBounds(state, setOf(darkStyle))
+        assertEquals(true to null, shownAt(insideCity, darkCounted))
+
+        // An area with no known pack styles is also excluded.
+        assertEquals(emptyList(), wholeAreaBounds(OfflineMapsState.Ready(listOf(area.copy(styles = emptySet()))), activeStyles))
     }
 }
