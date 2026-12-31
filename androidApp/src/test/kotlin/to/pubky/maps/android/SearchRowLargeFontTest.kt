@@ -299,12 +299,32 @@ class SearchRowLargeFontTest {
 
     @Test
     @Config(qualifiers = "w320dp-h915dp")
-    fun startPageEventsAndBookmarksRowsShowWholeSubtitlesOnNarrowPhone() {
+    fun startPageShortcutTilesAndRouteBookmarksRowShowWholeAtLargeFontOnNarrowPhone() {
         showAtLargeFont(actions = SearchActions(onOpenSaved = {}))
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Upcoming events around the map"))
-        assertShownWhole("Upcoming events around the map")
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Your bookmarks and collections"))
-        assertShownWhole("Your bookmarks and collections")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Bookmarks"))
+        assertShownWhole("Overnight", "Events", "Bookmarks")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h915dp")
+    fun routeSearchBookmarksRowShowsWholeSubtitleAtLargeFontOnNarrowPhone() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    SearchList(
+                        SearchState(mode = SearchMode.Editing),
+                        recents = emptyList(),
+                        userLocation = here,
+                        actions = SearchActions(onOpenSaved = {}),
+                        modifier = Modifier.fillMaxSize(),
+                        grid = false,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertShownWhole("Bookmarks", "Your bookmarks and collections")
     }
 
     @Test

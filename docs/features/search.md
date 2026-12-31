@@ -28,26 +28,25 @@ and the list is in the side panel under it.
 
 With an empty field the page shows, in this order:
 
-1. A grid of eight kinds of place, four in a row: Restaurants, Cafés, Bars, Supermarkets, Bakeries,
-   Hotels, Pharmacies, Petrol stations. Each tile is its kind's icon in a tonal circle over its word.
-   Where the longest word ("Supermarkets") does not fit a quarter of the width, as from a font size
-   of about 130 % on a phone, the grid is two tiles wide, and one where it does not fit half: no
-   word is broken.
-2. **Overnight**, which opens the Overnight view directly on the map for motorhome stops, campsites,
-   and camper-friendly car parks without adding "Overnight" to your recent searches.
-3. **Events**, which searches at once for upcoming events around the map ([Events](#events)), without
-   adding "Events" to your recent searches.
-4. **Bookmarks**, which stays on the search page and opens your Bookmarks and Collections (also
-   reachable directly from [You](you.md)).
-5. **Recent searches**.
+1. A grid of shortcuts, four in a row: eight kinds of place (Restaurants, Cafés, Bars,
+   Supermarkets, Bakeries, Hotels, Pharmacies, Petrol stations), then **Overnight** (opens the
+   Overnight view directly on the map for motorhome stops, campsites, and camper-friendly car parks
+   without adding "Overnight" to your recent searches), **Events** (searches at once for upcoming
+   events around the map ([Events](#events)) without adding "Events" to your recent searches), and
+   **Bookmarks** (stays on the search page and opens your Bookmarks and Collections, also reachable
+   directly from [You](you.md)). Each tile is its icon in a tonal circle over its word. Where the
+   longest word ("Supermarkets") does not fit a quarter of the width, as from a font size of about
+   130 % on a phone, the grid is two tiles wide, and one where it does not fit half: no word is
+   broken.
+2. **Recent searches**.
 
-- A tile searches its word at once, as if you had typed it and pressed Search, and shows the results
+- The tile of a kind of place searches its word at once, as if you had typed it and pressed Search, and shows the results
   on the map ([A kind of place](#a-kind-of-place)). A tile's search is not added to the recent
   searches: the grid is always there.
-- Typed text takes the grid, **Overnight**, **Events** and **Bookmarks** away. Under 3 characters the list shows the recent
+- Typed text takes the grid (the kinds, **Overnight**, **Events** and **Bookmarks**) away. Under 3 characters the list shows the recent
   searches that start with the text; from 3 on, the results.
 - The search for an end of a route ([Another start or destination](directions.md#another-start-or-destination))
-  has the same page without the grid, **Overnight**, **Events** and **Bookmarks**: an end is a place, not a kind of place or an event.
+  has the same page without the grid (**Overnight** and **Events** are omitted, while **Bookmarks** stays as its own row): an end is a place, not a kind of place or an event.
 - Under the page nothing of the map is in reach, for a finger or for TalkBack. The page's field has
   the focus, so the keyboard stays up while the bar grows into the page.
 - An empty search bar's hint ("Search", "Search offline", "Choose start", "Choose destination",

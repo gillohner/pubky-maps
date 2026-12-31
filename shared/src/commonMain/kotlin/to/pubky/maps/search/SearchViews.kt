@@ -303,8 +303,10 @@ fun SearchBar(
 
 /**
  * The list under the bar. With an empty bar it is where search starts: the [grid] of kinds of place
- * ([SEARCH_GRID]) and the Events row, Bookmarks, then the recent searches (those that start with the
- * text while it is too short to search). Else the results come first: the chips only while they change the list
+ * ([SEARCH_GRID]) plus Overnight, Events and (when [SearchActions.onOpenSaved] is set) Bookmarks,
+ * then the recent searches (those that start with the
+ * text while it is too short to search); without the [grid] (route search), Bookmarks stays a row
+ * when [SearchActions.onOpenSaved] is set. Else the results come first: the chips only while they change the list
  * ([SearchState.offersChips]), then the rows, then one line on what is missing ([statusLine]). While
  * a search with nothing listed yet runs, grey rows hold the results' place and cross-fade to them;
  * rows that join or move slide into place.
@@ -350,11 +352,10 @@ fun SearchList(
             }
             if (state.query.isBlank()) {
                 if (grid) {
-                    item(key = "grid") { KindGrid(actions.onKind, Modifier.rowMotion(this)) }
-                    item(key = "overnight") { OvernightRow(actions.onOvernight, Modifier.rowMotion(this)) }
-                    item(key = "events") { EventsRow(actions.onEvents, Modifier.rowMotion(this)) }
+                    item(key = "grid") { KindGrid(actions, Modifier.rowMotion(this)) }
+                } else {
+                    actions.onOpenSaved?.let { openSaved -> item(key = "saved") { BookmarksRow(openSaved, Modifier.rowMotion(this)) } }
                 }
-                actions.onOpenSaved?.let { openSaved -> item(key = "saved") { BookmarksRow(openSaved, Modifier.rowMotion(this)) } }
                 if (shownRecents.isNotEmpty()) item(key = "recent-title") { SectionHeader("Recent searches", Modifier.rowMotion(this)) }
             }
             items(shownRecents, key = { "recent:${it.key}" }) { entry ->
@@ -1505,42 +1506,67 @@ private fun SkeletonRow(
     }
 }
 
+private const val BOOKMARKS_LABEL = "Bookmarks"
+
+private data class GridShortcut(
+    val icon: ImageVector,
+    val label: String,
+    val onClick: () -> Unit,
+)
+
 /**
- * The kinds of place search starts from ([SEARCH_GRID]): four tiles in a row, each its kind's icon
- * in a tonal circle over its word. Where the longest word does not fit a quarter of the width (a
- * large font, a narrow panel), two in a row, and one where it does not fit half: no word is broken.
- * With the page they come in one after the other ([staggeredEnter]). One layout places the eight
- * tiles, so the row they are in is decided while measuring and the page's first frame composes them once.
+ * The shortcuts search starts from ([SEARCH_GRID], then Overnight, Events, and Bookmarks when
+ * [SearchActions.onOpenSaved] is set): four tiles in a row, each its icon in a tonal circle over
+ * its word. Where the longest word does not fit a quarter of the width (a large font, a narrow
+ * panel), two in a row, and one where it does not fit half: no word is broken. With the page they
+ * come in one after the other ([staggeredEnter]). One layout places the tiles, so the row they are
+ * in is decided while measuring and the page's first frame composes them once.
  */
 @Composable
 private fun KindGrid(
-    onKind: (SearchGridKind) -> Unit,
+    actions: SearchActions,
     modifier: Modifier = Modifier,
 ) {
+    val shortcuts =
+        remember(actions.onKind, actions.onOvernight, actions.onEvents, actions.onOpenSaved) {
+            buildList {
+                for (kind in SEARCH_GRID) {
+                    add(GridShortcut(kind.category.kind.icon, kind.label) { actions.onKind(kind) })
+                }
+                add(GridShortcut(AppIcons.RvHookup, OVERNIGHT_QUERY, actions.onOvernight))
+                add(GridShortcut(PlaceKind.Event.icon, EVENTS_QUERY, actions.onEvents))
+                actions.onOpenSaved?.let { openSaved ->
+                    add(GridShortcut(AppIcons.BookmarkBorder, BOOKMARKS_LABEL, openSaved))
+                }
+            }
+        }
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.labelMedium
     val density = LocalDensity.current
     val widestWord =
-        remember(measurer, style, density) {
-            SEARCH_GRID.flatMap { it.label.split(' ') }.maxOf { measurer.measure(it, style, maxLines = 1).size.width }
+        remember(measurer, style, density, shortcuts) {
+            shortcuts.flatMap { it.label.split(' ') }.maxOf { measurer.measure(it, style, maxLines = 1).size.width }
         }
     Layout(
-        content = { SEARCH_GRID.forEachIndexed { index, kind -> KindTile(kind, Modifier.staggeredEnter(index)) { onKind(kind) } } },
-        modifier = modifier.fillMaxWidth().padding(horizontal = Space.sm, vertical = Space.sm),
+        content = {
+            shortcuts.forEachIndexed { index, tile ->
+                KindTile(tile.icon, tile.label, Modifier.staggeredEnter(index), tile.onClick)
+            }
+        },
+        modifier = modifier.fillMaxWidth().padding(horizontal = Space.sm),
     ) { tiles, constraints ->
         val gap = Space.xs.roundToPx()
-        val rowGap = Space.sm.roundToPx()
         val columns = gridColumns(constraints.maxWidth, gap, widestWord)
         val tileWidth = (constraints.maxWidth - gap * (columns - 1)) / columns
         val placed = tiles.map { it.measure(Constraints(minWidth = tileWidth, maxWidth = tileWidth)) }
         val rows = placed.chunked(columns)
         val rowHeights = rows.map { row -> row.maxOf { it.height } }
-        layout(constraints.maxWidth, rowHeights.sum() + rowGap * (rows.size - 1)) {
+        layout(constraints.maxWidth, rowHeights.sum()) {
             var y = 0
             rows.forEachIndexed { index, row ->
                 // Relative: the first tile is at the end where the phone reads from the right.
                 row.forEachIndexed { column, tile -> tile.placeRelative(column * (tileWidth + gap), y) }
-                y += rowHeights[index] + rowGap
+                y += rowHeights[index]
             }
         }
     }
@@ -1560,11 +1586,11 @@ internal const val GRID_COLUMNS = 4
 
 @Composable
 private fun KindTile(
-    kind: SearchGridKind,
+    icon: ImageVector,
+    label: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val icon = remember(kind) { kind.category.kind.icon }
     Column(
         modifier
             .clip(MaterialTheme.shapes.medium)
@@ -1578,7 +1604,7 @@ private fun KindTile(
             contentAlignment = Alignment.Center,
         ) { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
         Text(
-            kind.label,
+            label,
             style = MaterialTheme.typography.labelMedium,
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -1587,35 +1613,13 @@ private fun KindTile(
     }
 }
 
-/** The row that opens the dedicated Overnight map view for motorhome sites, campsites and car parks. */
-@Composable
-private fun OvernightRow(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    ListRow(AppIcons.RvHookup, OVERNIGHT_QUERY, modifier.clickable(onClick = onClick), quiet = true) {
-        RowLine("Motorhome sites, campsites and car parks")
-    }
-}
-
-/** The row that searches for upcoming events around the map. */
-@Composable
-private fun EventsRow(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    ListRow(PlaceKind.Event.icon, EVENTS_QUERY, modifier.clickable(onClick = onClick), quiet = true) {
-        RowLine("Upcoming events around the map")
-    }
-}
-
-/** The row that opens the user's Bookmarks and Collections. */
+/** The row that opens the user's Bookmarks and Collections when the grid is hidden (route search). */
 @Composable
 private fun BookmarksRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ListRow(AppIcons.BookmarkBorder, "Bookmarks", modifier.clickable(onClick = onClick), quiet = true) {
+    ListRow(AppIcons.BookmarkBorder, BOOKMARKS_LABEL, modifier.clickable(onClick = onClick), quiet = true) {
         RowLine("Your bookmarks and collections")
     }
 }

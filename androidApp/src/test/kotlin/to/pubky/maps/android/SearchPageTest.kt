@@ -4,6 +4,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -15,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -40,6 +43,7 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -159,9 +163,9 @@ private fun SearchScreen(shown: Shown) {
 }
 
 /**
- * The search page of a phone: it opens on the grid of 8 kinds of place, then Events, then Bookmarks,
- * then the recent searches; the bar grows into it and the results' sheet and a picked result follow
- * with their own motion; TalkBack hears each as a pane.
+ * The search page of a phone: it opens on the grid of 8 kinds of place plus Overnight, Events, and
+ * Bookmarks, then the recent searches; the bar grows into it and the results' sheet and a picked
+ * result follow with their own motion; TalkBack hears each as a pane.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -210,6 +214,8 @@ class SearchPageTest {
         assertEquals(1, shown.overnight)
         compose.onNode(hasText("Events") and hasClickAction()).performClick()
         assertEquals(1, shown.events)
+        compose.onNode(hasText("Bookmarks") and hasClickAction()).performClick()
+        assertEquals(1, shown.saved)
     }
 
     @Test
@@ -258,11 +264,15 @@ class SearchPageTest {
     @Test
     fun theGridIsFourTilesInARowAndATileSearchesItsKind() {
         show(editing)
-        val tiles = SEARCH_GRID.map { compose.onNode(hasText(it.label) and hasClickAction()).getUnclippedBoundsInRoot() }
-        // Two rows of four, each tile at least a touch target.
+        val kindTiles = SEARCH_GRID.map { compose.onNode(hasText(it.label) and hasClickAction()).getUnclippedBoundsInRoot() }
+        val thirdRowTiles =
+            listOf("Overnight", "Events", "Bookmarks").map {
+                compose.onNode(hasText(it) and hasClickAction()).getUnclippedBoundsInRoot()
+            }
+        // Three rows of up to four, each tile at least a touch target.
         assertEquals(
             1,
-            tiles
+            kindTiles
                 .take(4)
                 .map { it.top }
                 .distinct()
@@ -270,15 +280,20 @@ class SearchPageTest {
         )
         assertEquals(
             1,
-            tiles
+            kindTiles
                 .drop(4)
                 .map { it.top }
                 .distinct()
                 .size,
         )
-        assertTrue(tiles[4].top > tiles[0].top)
-        assertEquals(tiles.take(4).map { it.left }, tiles.drop(4).map { it.left })
-        for (tile in tiles) assertTrue("$tile", tile.bottom - tile.top >= 48.dp && tile.right - tile.left >= 48.dp)
+        assertEquals(1, thirdRowTiles.map { it.top }.distinct().size)
+        assertTrue(kindTiles[4].top > kindTiles[0].top)
+        assertTrue(thirdRowTiles[0].top > kindTiles[4].top)
+        assertEquals(kindTiles.take(4).map { it.left }, kindTiles.drop(4).map { it.left })
+        assertEquals(kindTiles.take(3).map { it.left }, thirdRowTiles.map { it.left })
+        for (tile in kindTiles + thirdRowTiles) {
+            assertTrue("$tile", tile.bottom - tile.top >= 48.dp && tile.right - tile.left >= 48.dp)
+        }
         compose.onNode(hasText("Bakeries") and hasClickAction()).performClick()
         assertEquals(listOf("Bakeries"), shown.kinds.map { it.label })
     }
@@ -295,7 +310,7 @@ class SearchPageTest {
         compose.onNodeWithText("zoo").assertDoesNotExist()
     }
 
-    /** The start of a route is a place, not a kind of place or an event: its search page has no grid or Events. */
+    /** The start of a route is a place, not a kind of place or an event: its search page has no grid or Events, while Bookmarks stays a row. */
     @Test
     fun theSearchForARoutesStartHasNoGrid() {
         shown.start = editing
@@ -304,6 +319,27 @@ class SearchPageTest {
         compose.onNodeWithText("Restaurants").assertDoesNotExist()
         compose.onNodeWithText("Overnight").assertDoesNotExist()
         compose.onNodeWithText("Events").assertDoesNotExist()
+    }
+
+    @Test
+    fun routeSearchWithoutGridKeepsBookmarksRowWithSubtitle() {
+        compose.setContent {
+            PubkyMapsTheme {
+                SearchList(
+                    editing,
+                    recents = searchRecents,
+                    userLocation = null,
+                    actions = SearchActions(onOpenSaved = { shown.saved++ }),
+                    grid = false,
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Overnight").assertDoesNotExist()
+        compose.onNodeWithText("Events").assertDoesNotExist()
+        compose.onNodeWithText("Your bookmarks and collections").assertIsDisplayed()
+        compose.onNode(hasText("Bookmarks") and hasClickAction()).performClick()
+        assertEquals(1, shown.saved)
     }
 
     private fun pageHeight() =
@@ -498,22 +534,29 @@ class SearchRowsTest {
 
     private var state by mutableStateOf(SearchState())
     private var fontScale by mutableStateOf(1f)
+    private var layoutDirection by mutableStateOf(LayoutDirection.Ltr)
 
     private fun show(
         shown: SearchState,
         scale: Float = 1f,
+        direction: LayoutDirection = LayoutDirection.Ltr,
+        actions: SearchActions = SearchActions(onOpenSaved = {}),
     ) {
         state = shown
         fontScale = scale
+        layoutDirection = direction
         compose.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale),
+                LocalLayoutDirection provides layoutDirection,
+            ) {
                 PubkyMapsTheme {
                     SearchList(
                         state,
                         recents = emptyList(),
                         userLocation = null,
-                        actions = SearchActions(),
+                        actions = actions,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -553,11 +596,12 @@ class SearchRowsTest {
 
     /** The lines each tile's word takes: at most one for each of its words, so none is broken in two. */
     private fun assertNoWordIsBroken(at: String) {
-        for (kind in SEARCH_GRID) {
+        val labels = SEARCH_GRID.map { it.label } + listOf("Overnight", "Events", "Bookmarks")
+        for (label in labels) {
             val layouts = mutableListOf<TextLayoutResult>()
-            val text = compose.onNodeWithText(kind.label, useUnmergedTree = true).fetchSemanticsNode()
+            val text = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
             text.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
-            assertTrue("${kind.label} at $at", layouts.single().lineCount <= kind.label.split(" ").size)
+            assertTrue("$label at $at", layouts.single().lineCount <= label.split(" ").size)
         }
     }
 
@@ -599,6 +643,30 @@ class SearchRowsTest {
         }
     }
 
+    /** A 280 dp split-screen phone: no word of the grid (including Overnight, Events, Bookmarks) is broken at 1x or 200 % font. */
+    @Test
+    @Config(sdk = [36], qualifiers = "w280dp-h640dp-notnight-mdpi")
+    fun onASplitPhoneNoWordOfTheGridIsBrokenAtNormalOrLargeFont() {
+        show(SearchState(mode = SearchMode.Editing))
+        assertNoWordIsBroken(at = "1x on 280 dp")
+        fontScale = 2f
+        compose.waitForIdle()
+        assertNoWordIsBroken(at = "2x on 280 dp")
+    }
+
+    /** In right-to-left layouts the third row places Overnight on the right, then Events, then Bookmarks leftward. */
+    @Test
+    fun inRightToLeftLayoutsTheGridOrdersThirdRowTilesFromRightToLeft() {
+        show(SearchState(mode = SearchMode.Editing), direction = LayoutDirection.Rtl)
+        val overnight = compose.onNode(hasText("Overnight") and hasClickAction()).getUnclippedBoundsInRoot()
+        val events = compose.onNode(hasText("Events") and hasClickAction()).getUnclippedBoundsInRoot()
+        val bookmarks = compose.onNode(hasText("Bookmarks") and hasClickAction()).getUnclippedBoundsInRoot()
+        assertEquals(overnight.top, events.top)
+        assertEquals(overnight.top, bookmarks.top)
+        assertTrue("Overnight $overnight should sit right of Events $events", overnight.left > events.right)
+        assertTrue("Events $events should sit right of Bookmarks $bookmarks", events.left > bookmarks.right)
+    }
+
     @Test
     fun whatIsMissingIsSaidOnceAfterTheResults() {
         show(listed.copy(pinakes = SourceState.Unreachable))
@@ -622,5 +690,45 @@ class SearchRowsTest {
             // At most a line for each word: "Petrol stations" may take two, "Supermarkets" one.
             assertTrue(kind.label, layouts.single().lineCount <= kind.label.split(" ").size)
         }
+    }
+
+    /**
+     * With the keyboard open on a 1080x2400 420 dpi phone (the list spans y = 294..1517 px = 1223 px),
+     * both recent searches (text and place) are shown whole without scrolling.
+     */
+    @Test
+    @Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-420dpi")
+    fun withKeyboardOpenAt420DpiBothRecentSearchesAreShownWhole() {
+        val recentText = RecentSearch("47.37,8.54")
+        val recentPlace = RecentSearch("kunsthaus", searchPlace("Kunsthaus", 1, "Museum"))
+        var listBottomPx = 0f
+        compose.setContent {
+            val density = LocalDensity.current
+            val widthDp = with(density) { 1080.toDp() }
+            val heightDp = with(density) { (1517 - 294).toDp() }
+            listBottomPx = with(density) { heightDp.toPx() }
+            PubkyMapsTheme {
+                SearchList(
+                    SearchState(mode = SearchMode.Editing),
+                    recents = listOf(recentText, recentPlace),
+                    userLocation = GeoPoint(47.3779, 8.5403),
+                    actions = SearchActions(onOpenSaved = {}),
+                    modifier = Modifier.width(widthDp).height(heightDp),
+                )
+            }
+        }
+        compose.waitForIdle()
+        val textNode = compose.onNode(hasText("47.37,8.54") and hasClickAction())
+        val placeNode = compose.onNode(hasText("Kunsthaus") and hasClickAction())
+        textNode.assertIsDisplayed()
+        placeNode.assertIsDisplayed()
+        val textBounds = textNode.fetchSemanticsNode().boundsInRoot
+        val placeBounds = placeNode.fetchSemanticsNode().boundsInRoot
+        assertTrue("text recent clipped ($textBounds vs bottom=$listBottomPx)", textBounds.bottom <= listBottomPx + 0.5f)
+        assertTrue("place recent clipped ($placeBounds vs bottom=$listBottomPx)", placeBounds.bottom <= listBottomPx + 0.5f)
+        // Verify unclipped layout bounds too so partial visibility doesn't pass.
+        val unclippedPlace = placeNode.getUnclippedBoundsInRoot()
+        val maxBottomDp = with(compose.density) { listBottomPx.toDp() }
+        assertTrue("place recent unclipped bottom ${unclippedPlace.bottom} > $maxBottomDp", unclippedPlace.bottom <= maxBottomDp)
     }
 }
