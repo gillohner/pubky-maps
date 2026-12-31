@@ -59,10 +59,12 @@ import to.pubky.maps.typed.formatConfirmationsPeopleLine
 import to.pubky.maps.typed.toDraftSummary
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.conditionAboutTitle
@@ -188,7 +190,7 @@ private fun SummaryBlocks(
         val status = if (paid.accepted) "Worked" else "Refused"
         val methods = paid.methods.joinToString(", ") { it.title }
         val times = if (paid.count == 1) "once" else "${paid.count} times"
-        Fact("Last on ${dateOf(paid.at, context)} · $status · $methods", listOfNotNull(times, paid.note).joinToString(" · "))
+        Fact(factsLine("Last on ${dateOf(paid.at, context)}", status, methods), factsLine(times, paid.note))
     }
     summary.rating?.let { rating ->
         Group("Rating")
@@ -211,7 +213,7 @@ private fun SummaryBlocks(
                 .map { (k, v) -> formatFactTag(k, v) }
         if (linkFacts.isNotEmpty() || nonLinkFormatted.isNotEmpty() || facts.notes.isNotEmpty()) {
             Group("Facts")
-            if (nonLinkFormatted.isNotEmpty()) Fact(nonLinkFormatted.joinToString(" · "), null)
+            if (nonLinkFormatted.isNotEmpty()) Fact(nonLinkFormatted.joinToString(FACT_SEPARATOR), null)
             linkFacts.forEach { link ->
                 val title = factLinkTitle(link.key) ?: return@forEach
                 val authorLine =
@@ -239,7 +241,7 @@ private fun SummaryBlocks(
                     dateOf(found.at, context),
                     if (found.finds > 1) "${found.finds} finds" else null,
                     if (found.embed != null) "Wikidata" else null,
-                ).joinToString(" · ")
+                ).joinToString(FACT_SEPARATOR)
             Fact(name, details)
         }
     }
@@ -260,9 +262,9 @@ private fun ConditionRow(
     val state = if (line.state == ConditionIs.Ok) "OK" else line.state.title.lowercase()
     val time =
         if (line.current) {
-            "Now · ${ageText(context.nowMillis, line.at, localDate(line.at, context))} · until ${dateOf(line.expiresAt, context)}"
+            factsLine("Now", ageText(context.nowMillis, line.at, localDate(line.at, context)), "until ${dateOf(line.expiresAt, context)}")
         } else {
-            "Past · ${ageText(context.nowMillis, line.at, localDate(line.at, context))}"
+            factsLine("Past", ageText(context.nowMillis, line.at, localDate(line.at, context)))
         }
     val confirmations = line.confirmations
     val stillPeople =
@@ -291,7 +293,7 @@ private fun ConditionRow(
                 displayName = ::personName,
             )
         }
-    val peopleSummary = listOfNotNull(stillPeople, gonePeople).joinToString(" · ")
+    val peopleSummary = factsLine(stillPeople, gonePeople)
     val currentMine =
         buildSet {
             if (confirmations.mineStillThere) add(STILL_THERE_TAG)
@@ -304,7 +306,7 @@ private fun ConditionRow(
             color = if (line.current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            listOfNotNull(time, line.note).joinToString(" · "),
+            factsLine(time, line.note),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -508,7 +510,7 @@ private fun WaitingRow(
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(
-            "${post.kind.title} · ${pendingText(waiting, busy)}",
+            factsLine(post.kind.title, pendingText(waiting, busy)),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -529,7 +531,7 @@ private fun SentRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                "${post.content.kind.title} · ${ageText(context.nowMillis, post.createdAt, localDate(post.createdAt, context))}",
+                factsLine(post.content.kind.title, ageText(context.nowMillis, post.createdAt, localDate(post.createdAt, context))),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

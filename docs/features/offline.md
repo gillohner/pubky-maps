@@ -164,7 +164,9 @@ names its country. A clear button clears the text without closing search; Back c
 
 ### A region's row
 
-Two lines and one control at the end. The line names the state and the size once.
+Two lines and one control at the end. The line names the state and the size once; when it wraps at
+a large font the dot stays at the end of a line, so no line starts with "·" (also on custom areas'
+rows, the On this phone header, Update all, Download all and the notice on the map).
 
 | State | Line | At the end | A tap on the row |
 | --- | --- | --- | --- |

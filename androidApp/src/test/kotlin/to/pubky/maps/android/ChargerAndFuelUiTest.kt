@@ -1128,7 +1128,7 @@ class ChargerAndFuelUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("at most €1.745/L").assertIsDisplayed()
         compose.onNodeWithText("at most €1.583/L").assertIsDisplayed()
-        compose.onNodeWithText("Legal maximum · Updated", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Legal maximum\u00A0· Updated", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Source: STATEC Prix maxima des carburants").performClick()
         assertEquals(listOf("https://data.public.lu/fr/datasets/economie-totale-et-prix-prix-prix-de-lenergie/"), openedUrls)
     }
@@ -1589,7 +1589,7 @@ class ChargerAndFuelUiTest {
             }
         }
         compose.onNodeWithText("Old").assertIsDisplayed()
-        compose.onAllNodesWithText("Old ·", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Old\u00A0·", substring = true).assertCountEquals(0)
         compose.onNodeWithText("Updated ", substring = true).assertIsDisplayed()
     }
 
@@ -1922,7 +1922,7 @@ class ChargerAndFuelUiTest {
 
         compose.onNodeWithText("Live availability").assertIsDisplayed()
         compose.onNodeWithText("0 of 4 available").assertIsDisplayed()
-        compose.onNode(hasText("Old · Checked 14:55 · NDW Open Data", substring = true)).assertIsDisplayed()
+        compose.onNode(hasText("Old\u00A0· Checked 14:55\u00A0· NDW Open Data", substring = true)).assertIsDisplayed()
         compose.onNodeWithText("Live charger status: NDW Open Data").assertExists()
         compose.onNodeWithText("Correct this place").assertDoesNotExist()
         compose.onNodeWithText("Report a map problem").assertDoesNotExist()

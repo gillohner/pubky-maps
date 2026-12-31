@@ -18,6 +18,7 @@ import to.pubky.maps.place.BoundaryRing
 import to.pubky.maps.place.parseBoundaryBounds
 import to.pubky.maps.place.parseBoundaryRing
 import to.pubky.maps.search.formatDistance
+import to.pubky.maps.ui.FACT_SEPARATOR
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
@@ -1404,7 +1405,7 @@ fun routeCameraLine(cameras: RouteCameras?): String? {
         val zones = "${cameras.dangerZones} danger ${if (cameras.dangerZones == 1) "zone" else "zones"}"
         parts += if (total > 0) zones else "$zones on the way"
     }
-    return parts.joinToString(" · ")
+    return parts.joinToString(FACT_SEPARATOR)
 }
 
 private const val CAMERA_WARNING_SECONDS = 18.0

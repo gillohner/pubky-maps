@@ -136,6 +136,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.reorderAccessibilityActions
 import kotlin.time.Clock
@@ -1658,7 +1659,7 @@ internal fun EmissionZoneDetailDialog(
                             )
                         }
                         Text(
-                            "Source: ${detail.zone.source} · checked ${detail.zone.checkedDate}",
+                            factsLine("Source: ${detail.zone.source}", "checked ${detail.zone.checkedDate}"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1991,7 +1992,7 @@ fun RouteStepList(
                 val isIntermediate = legIndex < directions.stops.size
                 val targetName = if (isIntermediate) directions.stops[legIndex].name else ends.to
                 SectionHeader(
-                    "To $targetName · ${legSummaryText(leg, currentDistanceUnit)}",
+                    factsLine("To $targetName", legSummaryText(leg, currentDistanceUnit)),
                     padding = PaddingValues(start = Space.lg, end = Space.lg, top = Space.lg, bottom = Space.xs),
                 )
                 for (i in leg.stepRange) {

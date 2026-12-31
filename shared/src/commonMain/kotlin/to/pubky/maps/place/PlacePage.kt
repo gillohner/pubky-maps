@@ -145,6 +145,7 @@ import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.icon
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
@@ -156,6 +157,8 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.successColor
 import to.pubky.maps.write.OwnPlace
@@ -356,7 +359,7 @@ private fun PlaceLine(
         EventPlaceLine(page, event, context, modifier)
         return
     }
-    val facts = listOfNotNull(page.categoryText(departures), context.distance).joinToString(" · ")
+    val facts = factsLine(page.categoryText(departures), context.lineDistance)
     val closedForGood = page.localOsmEdit?.patch?.closedForGood == true
     val hours =
         if (closedForGood) {
@@ -375,13 +378,14 @@ private fun PlaceLine(
         buildAnnotatedString {
             append(facts)
             if (closedForGood) {
-                if (facts.isNotEmpty()) append(" · ")
+                if (facts.isNotEmpty()) append(FACT_SEPARATOR)
                 withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Closed for good") }
             } else if (hours != null) {
-                if (facts.isNotEmpty()) append(" · ")
-                withStyle(SpanStyle(color = hoursColor)) { append(hours.text) }
+                if (facts.isNotEmpty()) append(FACT_SEPARATOR)
+                // The hours' own text is the search rows' too ("Open · Closes 18:00"), joined there.
+                withStyle(SpanStyle(color = hoursColor)) { append(keepFactSeparators(hours.text)) }
             } else if (loading && facts.isNotEmpty()) {
-                append(" ·")
+                append(FACT_SEPARATOR.trimEnd())
             }
         }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -409,10 +413,16 @@ private fun EventPlaceLine(
     val text =
         buildAnnotatedString {
             withStyle(SpanStyle(color = color)) { append(line.text) }
-            context.distance?.let { append(" · $it") }
+            context.lineDistance?.let { append(FACT_SEPARATOR + it) }
         }
     Text(text, style = MaterialTheme.typography.bodyMedium, modifier = modifier)
 }
+
+/**
+ * The distance as [PlaceLine] shows it, a no-break space holding its number to its unit: with the
+ * dot kept after it, "km ·" is one word, and a plain space let a narrow line end with "1.2" alone.
+ */
+private val PlacePageContext.lineDistance: String? get() = distance?.replace(' ', '\u00A0')
 
 /**
  * The room of the opening-hours line while the card that may bring it loads: a grey bar, as the
@@ -1580,9 +1590,9 @@ private fun FuelPricesSection(
                 ts != null -> {
                     val formatted = formatFuelTimestamp(ts, nowEpochSec, zone)
                     when {
-                        timeOld && prices.isCountryMax -> "Old · Legal maximum · $formatted"
-                        timeOld -> "Old · $formatted"
-                        prices.isCountryMax -> "Legal maximum · Updated $formatted"
+                        timeOld && prices.isCountryMax -> factsLine("Old", "Legal maximum", formatted)
+                        timeOld -> factsLine("Old", formatted)
+                        prices.isCountryMax -> factsLine("Legal maximum", "Updated $formatted")
                         else -> "Updated $formatted"
                     }
                 }
@@ -1701,9 +1711,9 @@ private fun LiveAvailabilitySection(
                     withStyle(SpanStyle(color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)) {
                         append("Old")
                     }
-                    append(" · ")
+                    append(FACT_SEPARATOR)
                 }
-                append("Checked $timeText · ")
+                append("Checked $timeText$FACT_SEPARATOR")
                 if (safeSourceUrl != null) {
                     withLink(LinkAnnotation.Url(safeSourceUrl, linkStyle) { openLink(safeSourceUrl) }) {
                         append(status.sourceName)
@@ -1754,14 +1764,15 @@ private fun OsmDetailRows(
     Column {
         osm.openingHours?.let { OpeningHoursRow(it, context) }
         if (osm.sockets.isNotEmpty()) {
-            DetailRow(AppIcons.Bolt, osm.sockets.joinToString(" · ") { it.displayText() })
+            DetailRow(AppIcons.Bolt, osm.sockets.joinToString(FACT_SEPARATOR) { it.displayText() })
         } else if (showMissingPlug) {
             DetailRow(AppIcons.Bolt, PLUG_NOT_KNOWN)
         }
         if (osm.fuels.isNotEmpty()) {
             DetailRow(PlaceKind.Fuel.icon, osm.fuels.joinToString(", "))
         }
-        osm.motorhome?.let { DetailRow(AppIcons.RvHookup, it) }
+        // "Motorhomes allowed · No caravans" is the search rows' text too, joined there.
+        osm.motorhome?.let { DetailRow(AppIcons.RvHookup, keepFactSeparators(it)) }
         osm.powerSupply?.let { DetailRow(AppIcons.Bolt, it) }
         osm.waterPoint?.let { DetailRow(AppIcons.WaterDrop, it) }
         osm.dumpStation?.let { DetailRow(AppIcons.Info, it) }
@@ -2929,7 +2940,7 @@ private fun MangroveReviewsSection(
     val summaryText =
         if (rated.isNotEmpty()) {
             val average = rated.average()
-            "${formatMangroveRating(average)} / 5 · ${reviewCountText(reviews.size)}"
+            factsLine("${formatMangroveRating(average)} / 5", reviewCountText(reviews.size))
         } else {
             reviewCountText(reviews.size)
         }
@@ -3041,7 +3052,7 @@ private fun MangroveReviewCard(
                 listOfNotNull(
                     if (review.generated) "Automated review" else null,
                     if (review.affiliated) "Affiliated with this place" else null,
-                ).joinToString(" · ")
+                ).joinToString(FACT_SEPARATOR)
             if (notice.isNotEmpty()) {
                 SmallText(notice)
             }

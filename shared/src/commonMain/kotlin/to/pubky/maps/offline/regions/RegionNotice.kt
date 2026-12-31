@@ -3,6 +3,7 @@ package to.pubky.maps.offline.regions
 import to.pubky.maps.config.reaches
 import to.pubky.maps.offline.AreaBounds
 import to.pubky.maps.offline.holds
+import to.pubky.maps.ui.factsLine
 
 /** What the map says about the downloaded regions in Offline mode or without a connection. */
 sealed interface RegionNotice {
@@ -53,9 +54,9 @@ sealed interface RegionNotice {
 /** The text of the notice on the map. */
 fun RegionNotice.text(): String =
     when (this) {
-        is RegionNotice.Download -> "Download $name · ${formatRegionSize(bytes)}"
+        is RegionNotice.Download -> factsLine("Download $name", formatRegionSize(bytes))
         is RegionNotice.Waiting -> "$name waits for " + if (reason == WaitReason.Connection) "a connection" else "Wi-Fi"
-        is RegionNotice.Downloading -> if (paused) "$name · paused at $percent %" else "$name · $percent %"
+        is RegionNotice.Downloading -> if (paused) factsLine(name, "paused at $percent %") else factsLine(name, "$percent %")
         is RegionNotice.Failed -> "$name: the download failed"
         is RegionNotice.Ready -> "$name is ready"
         RegionNotice.NoMap -> "No map of this area on this phone"

@@ -69,6 +69,7 @@ import to.pubky.maps.ui.SearchHintInput
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.update.formatMegabytes
 
 /**
@@ -164,7 +165,7 @@ fun OfflineMapsScreen(
         val rows = regions?.let { onPhoneRows(tree, it.phone) }.orEmpty()
         val areas = (state as? OfflineMapsState.Ready)?.maps.orEmpty()
         val bytes = (regions?.phone?.installedBytes ?: 0) + areas.sumOf { it.bytes }
-        item { SectionHeader(if (bytes > 0) "On this phone · ${formatRegionSize(bytes)}" else "On this phone") }
+        item { SectionHeader(if (bytes > 0) factsLine("On this phone", formatRegionSize(bytes)) else "On this phone") }
         if (rows.isEmpty() && areas.isEmpty() && state is OfflineMapsState.Ready) {
             item { PageIntro(if (regions != null) "No regions on this phone yet." else "No offline maps yet.") }
         }
@@ -172,7 +173,7 @@ fun OfflineMapsScreen(
         updateAllBytes(rows)?.let { update ->
             item {
                 TextButton(onClick = { questions.updateAll(update) }, modifier = Modifier.padding(horizontal = Space.xs)) {
-                    Text("Update all · ${formatRegionSize(update)}")
+                    Text(factsLine("Update all", formatRegionSize(update)))
                 }
             }
         }
@@ -265,7 +266,7 @@ fun RegionPageScreen(
             all
                 ?.let { (count, bytes) ->
                     listOf(
-                        "Download all · ${if (count == 1) "1 region" else "$count regions"} · ${formatRegionSize(bytes)}" to
+                        factsLine("Download all", if (count == 1) "1 region" else "$count regions", formatRegionSize(bytes)) to
                             { questions.downloadAll(id, region?.name ?: "This download", bytes) },
                     )
                 }.orEmpty(),
@@ -570,17 +571,17 @@ internal fun areaLine(map: OfflineMap): String {
     return when (val status = map.status) {
         // The month its tiles were last fetched: its last update that fetched any, else its download (0: not known).
         OfflineMapStatus.Ready -> {
-            listOfNotNull(size, (map.newDataAt.takeIf { it > 0 } ?: map.createdAt).takeIf { it > 0 }?.let(::monthOf)).joinToString(" · ")
+            factsLine(size, (map.newDataAt.takeIf { it > 0 } ?: map.createdAt).takeIf { it > 0 }?.let(::monthOf))
         }
 
         is OfflineMapStatus.Downloading -> {
-            status.retrying?.let { "Trying again: $it" } ?: "${if (status.update) "Updating · " else ""}$size so far"
+            status.retrying?.let { "Trying again: $it" } ?: factsLine(if (status.update) "Updating" else null, "$size so far")
         }
 
         // A paused update names no size: MapLibre counts only the new release's tiles fetched so far,
         // while the old release's are still on the phone.
         is OfflineMapStatus.Paused -> {
-            if (status.update) "Update paused: parts may be missing offline" else "Paused · $size so far"
+            if (status.update) "Update paused: parts may be missing offline" else factsLine("Paused", "$size so far")
         }
 
         OfflineMapStatus.TooLarge -> {

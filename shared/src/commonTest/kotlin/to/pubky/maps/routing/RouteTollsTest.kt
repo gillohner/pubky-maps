@@ -71,14 +71,14 @@ class RouteTollsTest {
         // Vehicle rules preserve uncovered tolled countries (e.g. AT > 3.5 t + IT).
         val heavyMotorhome = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 2.9, weightTonnes = 4.2)
         assertEquals(
-            "Over 3.5 t: GO-Box or toll needed in Austria · Includes tolls",
+            "Over 3.5 t: GO-Box or toll needed in Austria\u00A0· Includes tolls",
             routeTollLine(
                 carDefault.copy(vehicle = heavyMotorhome, routeCountries = setOf("AT", "IT"), tolledCountries = setOf("AT", "IT")),
                 tolled,
             ),
         )
         assertEquals(
-            "Over 3.5 t: GO-Box or toll needed in Austria · Tolls on route — could not avoid",
+            "Over 3.5 t: GO-Box or toll needed in Austria\u00A0· Tolls on route — could not avoid",
             routeTollLine(
                 carDefault.copy(
                     vehicle = heavyMotorhome.copy(avoidTolls = true),
@@ -91,7 +91,7 @@ class RouteTollsTest {
 
         // CH + FR on heavy motorhome: both CH and FR covered by country rules (weight > 3.5 t triggers Class 3 in France).
         assertEquals(
-            "Over 3.5 t: Swiss heavy vehicle charge applies · Tolls, class 3 in France",
+            "Over 3.5 t: Swiss heavy vehicle charge applies\u00A0· Tolls, class 3 in France",
             routeTollLine(
                 carDefault.copy(vehicle = heavyMotorhome, routeCountries = setOf("CH", "FR"), tolledCountries = setOf("FR")),
                 tolled,
@@ -100,7 +100,7 @@ class RouteTollsTest {
         // CH + FR on tall <= 3.5 t motorhome triggers FR Class 2 while keeping CH motorway vignette.
         val tallLightMotorhome = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 2.9, weightTonnes = 3.2)
         assertEquals(
-            "Tolls, class 2 in France · Motorway vignette needed",
+            "Tolls, class 2 in France\u00A0· Motorway vignette needed",
             routeTollLine(
                 carDefault.copy(vehicle = tallLightMotorhome, routeCountries = setOf("CH", "FR"), tolledCountries = setOf("CH", "FR")),
                 tolled,
@@ -124,7 +124,7 @@ class RouteTollsTest {
         // DE/BE HGV rules trigger only for Van > 3.5 t, not Motorhome.
         val heavyVan = VehicleProfile(kind = VehicleKind.Van, weightTonnes = 4.2)
         assertEquals(
-            "Over 3.5 t van: German truck toll may apply · Over 3.5 t van: Belgian truck toll may apply",
+            "Over 3.5 t van: German truck toll may apply\u00A0· Over 3.5 t van: Belgian truck toll may apply",
             routeTollLine(
                 carDefault.copy(
                     status = RouteStatus.Found(free, "s"),
@@ -475,7 +475,7 @@ class RouteTollsTest {
         checkRoute(
             "innsbruck-bolzano",
             vehicle = VehicleProfile(kind = VehicleKind.Motorhome, weightTonnes = 4.2),
-            expectedLine = "Over 3.5 t: GO-Box or toll needed in Austria · Includes tolls",
+            expectedLine = "Over 3.5 t: GO-Box or toll needed in Austria\u00A0· Includes tolls",
             expectStepTolls = true,
         )
 
@@ -487,7 +487,7 @@ class RouteTollsTest {
         checkRoute(
             "geneva-lyon",
             vehicle = VehicleProfile(kind = VehicleKind.Motorhome, heightMeters = 2.9, weightTonnes = 4.2),
-            expectedLine = "Over 3.5 t: Swiss heavy vehicle charge applies · Tolls, class 3 in France",
+            expectedLine = "Over 3.5 t: Swiss heavy vehicle charge applies\u00A0· Tolls, class 3 in France",
             expectStepTolls = true,
         )
         checkRoute(

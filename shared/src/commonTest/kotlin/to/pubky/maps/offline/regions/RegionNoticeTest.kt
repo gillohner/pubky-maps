@@ -75,7 +75,7 @@ class RegionNoticeTest {
     @Test
     fun offersTheRegionOnlyOfflineAndFromZoom7() {
         assertEquals(RegionNotice.Download("city", "City", 550_000), notice(5.0, 5.0))
-        assertEquals("Download City · 0.6 MB", notice(5.0, 5.0)!!.text())
+        assertEquals("Download City\u00A0· 0.6 MB", notice(5.0, 5.0)!!.text())
         // Online with Offline mode off: never.
         assertNull(notice(5.0, 5.0, offline = false))
         // Further out than zoom 7, with nothing on the phone: no map at all.
@@ -102,7 +102,7 @@ class RegionNoticeTest {
         assertEquals("City waits for Wi-Fi", notice(5.0, 5.0, with(DownloadPhase.Waiting(WaitReason.WiFi)))!!.text())
         assertEquals("City waits for a connection", notice(5.0, 5.0, with(DownloadPhase.Waiting(WaitReason.Connection)))!!.text())
         assertEquals(RegionNotice.Downloading("city", "City", 42), notice(5.0, 5.0, with(DownloadPhase.Downloading, done = 231_000)))
-        assertEquals("City · 42 %", notice(5.0, 5.0, with(DownloadPhase.Downloading, done = 231_000))!!.text())
+        assertEquals("City\u00A0· 42 %", notice(5.0, 5.0, with(DownloadPhase.Downloading, done = 231_000))!!.text())
         assertEquals(RegionNotice.Failed("city", "City"), notice(5.0, 5.0, with(DownloadPhase.Failed("x"))))
         val done = empty.copy(installed = listOf(packOf("city")))
         assertEquals(RegionNotice.Ready("City"), notice(5.0, 5.0, done, ready = "city"))

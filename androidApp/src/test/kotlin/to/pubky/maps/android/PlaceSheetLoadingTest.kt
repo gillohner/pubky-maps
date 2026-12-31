@@ -218,7 +218,7 @@ class PlaceSheetLoadingTest {
         compose.waitForIdle()
         // Under the header at the lowest stop, out of TalkBack's reach there (it fades in above it).
         compose.onNodeWithText("Napfgasse 4, 8001 Zürich", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("Open · Closes 18:00").assertExists()
+        compose.onNodeWithText("Open\u00A0· Closes 18:00").assertExists()
         assertNear(before, sheetHeight())
     }
 

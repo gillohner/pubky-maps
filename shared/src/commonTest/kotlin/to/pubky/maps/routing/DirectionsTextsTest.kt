@@ -32,14 +32,14 @@ class DirectionsTextsTest {
 
     @Test
     fun aFoundRouteSaysItsTimeAndLengthAndWhenItGetsThere() {
-        assertEquals("5 min · 1.4 km", routeSummaryText(found.route))
+        assertEquals("5 min\u00A0· 1.4 km", routeSummaryText(found.route))
         assertEquals("Arrive at 14:32", arrivalLine("14:32"))
     }
 
     @Test
     fun aStepSaysWhereItIsInTheRouteAndHowFarItGoes() {
-        assertEquals("Step 2 of 9 · 50 m", stepPositionText(1, 9, 52.0))
-        assertEquals("Step 1 of 9 · 1.4 km", stepPositionText(0, 9, 1_401.0))
+        assertEquals("Step 2 of 9\u00A0· 50 m", stepPositionText(1, 9, 52.0))
+        assertEquals("Step 1 of 9\u00A0· 1.4 km", stepPositionText(0, 9, 1_401.0))
         // The end, and a step of a few metres, have no distance.
         assertEquals("Step 9 of 9", stepPositionText(8, 9, 0.0))
         assertEquals("Step 3 of 9", stepPositionText(2, 9, 4.9))
@@ -206,9 +206,9 @@ class DirectionsTextsTest {
     @Test
     fun stopArrivalAndLegTextFormatsWithAndWithoutArrival() {
         val leg = RouteLeg(seconds = 300.0, meters = 1400.0, stepRange = 0 until 2)
-        assertEquals("5 min · 1.4 km", legSummaryText(leg))
-        assertEquals("Arrive at 14:15 · 5 min · 1.4 km", stopArrivalAndLegText(leg, "14:15"))
-        assertEquals("5 min · 1.4 km", stopArrivalAndLegText(leg, null))
+        assertEquals("5 min\u00A0· 1.4 km", legSummaryText(leg))
+        assertEquals("Arrive at 14:15\u00A0· 5 min\u00A0· 1.4 km", stopArrivalAndLegText(leg, "14:15"))
+        assertEquals("5 min\u00A0· 1.4 km", stopArrivalAndLegText(leg, null))
     }
 
     @Test
@@ -232,7 +232,7 @@ class DirectionsTextsTest {
                 weightTonnes = 100.0,
             )
         assertEquals(
-            "Checked for 32.8 ft · 16.4 ft wide · 98.4 ft long · 110.2 tons",
+            "Checked for 32.8 ft\u00A0· 16.4 ft wide\u00A0· 98.4 ft long\u00A0· 110.2 tons",
             routeVehicleSummary(maxSizes, DistanceUnit.MilesFeet),
         )
 
@@ -246,7 +246,7 @@ class DirectionsTextsTest {
                 avoidFerries = true,
             )
         assertEquals(
-            "Checked for 3.2 m · 2.3 m wide · 7.4 m long · 3.5 t · avoids tolls and ferries",
+            "Checked for 3.2 m\u00A0· 2.3 m wide\u00A0· 7.4 m long\u00A0· 3.5 t\u00A0· avoids tolls and ferries",
             routeVehicleSummary(full, DistanceUnit.Kilometres),
         )
         assertEquals("Avoids tolls and ferries", routeVehicleSummary(VehicleProfile(avoidTolls = true, avoidFerries = true)))

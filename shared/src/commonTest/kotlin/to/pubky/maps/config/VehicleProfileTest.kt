@@ -128,7 +128,10 @@ class VehicleProfileTest {
                 avoidFerries = true,
             )
         assertTrue(motorhome.hasRoutingOptions)
-        assertEquals("Motorhome · 3.2 m high · 2.3 m wide · Diesel · Avoids tolls and ferries", vehicleSettingsSummary(motorhome))
+        assertEquals(
+            "Motorhome\u00A0· 3.2 m high\u00A0· 2.3 m wide\u00A0· Diesel\u00A0· Avoids tolls and ferries",
+            vehicleSettingsSummary(motorhome),
+        )
         assertEquals(
             "Avoids tolls, ferries and motorways",
             avoidPhrase(VehicleProfile(avoidTolls = true, avoidFerries = true, avoidMotorways = true)),
@@ -231,7 +234,10 @@ class VehicleProfileTest {
         assertEquals(3, euro4Diesel.inferredMinCritAirLevel())
         assertEquals(GermanSticker.Green, euro4Diesel.suggestedGermanSticker())
         assertEquals(SpanishDgtLabel.B, euro4Diesel.suggestedSpanishDgtLabel())
-        assertEquals("Car · Diesel · Euro 4 · Green sticker · Crit'Air 3 · DGT B", vehicleSettingsSummary(euro4Diesel))
+        assertEquals(
+            "Car\u00A0· Diesel\u00A0· Euro 4\u00A0· Green sticker\u00A0· Crit'Air 3\u00A0· DGT B",
+            vehicleSettingsSummary(euro4Diesel),
+        )
 
         val euro5Diesel = VehicleProfile(fuelOrPlug = "fuel:diesel", emissionClass = EmissionClass.Euro5)
         assertEquals(2, euro5Diesel.inferredMinCritAirLevel())

@@ -260,6 +260,10 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 - At a large font **Start** and **More** go under the route's time when they do not fit beside it.
 - On a wide screen the route is in the side panel under the route panel: its time, **Start** and
   **More** at the top, the steps under them.
+- A line of facts on the route sheet that wraps at a large font (the route's time and length, a
+  stop's arrival, a leg's heading, a step's position, length and toll, the vehicle, toll and camera
+  lines, an emission zone's source) ends with the dot after a fact, so the next line never starts
+  with "·" (`factsLine` in `ui/FactsLine.kt`).
 - When the route has intermediate stops, the raised sheet (and side panel) adds a **Stops** section
   listing each stop and the destination with its arrival time and leg summary (`<duration> · <distance>`),
   and groups the turn steps under each leg ("To <stop or destination> · <leg summary>"). Both the

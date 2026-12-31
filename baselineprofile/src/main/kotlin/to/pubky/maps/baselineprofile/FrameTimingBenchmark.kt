@@ -564,7 +564,7 @@ class FrameTimingBenchmark {
         /** A line only the results' list has, and a word only a place's sheet has. */
         const val RESULT_ROW_ONLY = "Tram stop"
         const val PLACE_ACTION = "Directions"
-        const val ROUTE_SUMMARY = "5 min · 1.4 km"
+        const val ROUTE_SUMMARY = "5 min\u00A0· 1.4 km"
 
         /** The route panel's swap button: the panel is in the search bar's place. */
         const val ROUTE_SWAP = "Swap start and destination"

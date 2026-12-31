@@ -36,6 +36,8 @@ log="$out/requests.jsonl"
 
 # shellcheck source=scripts/ci/emulator-lib.sh
 source "$here/emulator-lib.sh"
+# The place page's line joins its facts with a no-break space before the dot ("Café · 790 m").
+nbsp=$(printf '\xc2\xa0')
 
 # Waits up to $2 seconds for a node labelled $1; prints its centre. Reads every second, not every 2 s
 # as emulator-lib.sh's, as several waits here are 5 s.
@@ -315,7 +317,7 @@ adb shell input tap $mark  # not tap_to: a point of the map, with no label to fi
 deadline=$((SECONDS + 15))
 while true; do
     dump=$(dump_ui "category-card") || exit 1
-    grep -qE 'text="Café( ·[^"]*)?"' "$dump" && centre_of "$dump" "Directions" > /dev/null && break
+    grep -qE "text=\"Café(( |${nbsp})·[^\"]*)?\"" "$dump" && centre_of "$dump" "Directions" > /dev/null && break
     ((SECONDS < deadline)) || fail "tapping a café's mark did not open its card (category-card.xml)"
     sleep 1
 done
@@ -430,7 +432,7 @@ adb shell input tap $badge  # not tap_to: a point of the map, with no label to f
 deadline=$((SECONDS + 15))
 while true; do
     dump=$(dump_ui "outdoor-card") || exit 1
-    grep -qE 'text="(Drinking water|Toilets|Shelter|Picnic site)( ·[^"]*)?"' "$dump" && centre_of "$dump" "Directions" > /dev/null && break
+    grep -qE "text=\"(Drinking water|Toilets|Shelter|Picnic site)(( |${nbsp})·[^\"]*)?\"" "$dump" && centre_of "$dump" "Directions" > /dev/null && break
     ((SECONDS < deadline)) || fail "tapping an outdoor badge opened no place card of an outdoor kind (outdoor-card.xml)"
     sleep 1
 done
@@ -787,7 +789,7 @@ wait_for "Directions" 15 > /dev/null || fail "tapping a trail line opened no pla
 shown=""
 for _ in 1 2 3; do
     dump=$(dump_ui "trail-card") || exit 1
-    if grep -qE 'text="(Strolling path|Hiking trail \(T1\)|Mountain trail \(T2\)|Demanding mountain trail \(T3\)|Alpine trail \(T4\)|Demanding alpine trail \(T5\)|Difficult alpine trail \(T6\))( ·[^"]*)?"' "$dump"; then
+    if grep -qE "text=\"(Strolling path|Hiking trail \(T1\)|Mountain trail \(T2\)|Demanding mountain trail \(T3\)|Alpine trail \(T4\)|Demanding alpine trail \(T5\)|Difficult alpine trail \(T6\))(( |${nbsp})·[^\"]*)?\"" "$dump"; then
         shown=1
         break
     fi

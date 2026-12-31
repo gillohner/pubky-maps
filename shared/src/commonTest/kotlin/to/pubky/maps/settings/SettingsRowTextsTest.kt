@@ -60,14 +60,14 @@ class SettingsRowTextsTest {
     @Test
     fun anAreaSaysItsStateAndSizeOnce() {
         // Done: the size and the month of the map data, as a region's row.
-        assertEquals("6.3 MB · December 2026", areaLine(area(OfflineMapStatus.Ready)))
-        assertEquals("6.3 MB · March 2027", areaLine(area(OfflineMapStatus.Ready, newDataAt = MAR_2027)))
+        assertEquals("6.3 MB\u00A0· December 2026", areaLine(area(OfflineMapStatus.Ready)))
+        assertEquals("6.3 MB\u00A0· March 2027", areaLine(area(OfflineMapStatus.Ready, newDataAt = MAR_2027)))
         assertEquals("6.3 MB", areaLine(area(OfflineMapStatus.Ready, createdAt = 0)))
         // A download: what it fetched so far; the share is the ring's.
         assertEquals("6.3 MB so far", areaLine(area(OfflineMapStatus.Downloading(42))))
-        assertEquals("Updating · 6.3 MB so far", areaLine(area(OfflineMapStatus.Downloading(42, update = true))))
+        assertEquals("Updating\u00A0· 6.3 MB so far", areaLine(area(OfflineMapStatus.Downloading(42, update = true))))
         assertEquals("Trying again: No connection", areaLine(area(OfflineMapStatus.Downloading(42, "No connection"))))
-        assertEquals("Paused · 6.3 MB so far", areaLine(area(OfflineMapStatus.Paused(64))))
+        assertEquals("Paused\u00A0· 6.3 MB so far", areaLine(area(OfflineMapStatus.Paused(64))))
         // A paused update names no size: MapLibre counts only the new release's tiles fetched so far.
         assertEquals("Update paused: parts may be missing offline", areaLine(area(OfflineMapStatus.Paused(64, update = true))))
         assertEquals("Stopped at 49.8 MB: too large for one download", areaLine(area(OfflineMapStatus.TooLarge, 49_800_000)))

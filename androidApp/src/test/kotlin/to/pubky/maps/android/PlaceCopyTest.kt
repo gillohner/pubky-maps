@@ -153,7 +153,7 @@ class PlaceCopyTest {
     fun aLongPressOnTheAddressCopiesTheAddressAloneNotWhereTheLinkCameFrom() {
         // A long press waits out its timeout on the clock.
         compose.mainClock.autoAdvance = true
-        compose.onNodeWithText("Heimplatz 1, 8001 Zürich · From a Google Maps link").performTouchInput { longClick() }
+        compose.onNodeWithText("Heimplatz 1, 8001 Zürich\u00A0· From a Google Maps link").performTouchInput { longClick() }
 
         assertEquals("Heimplatz 1, 8001 Zürich", clipText)
         assertEquals(listOf(HapticFeedbackType.LongPress), haptics)
@@ -161,7 +161,7 @@ class PlaceCopyTest {
 
     @Test
     fun aLongPressOnTheAddressTriggersLongPressHapticAndRestartsTheCopiedMark() {
-        compose.onNodeWithText("Heimplatz 1, 8001 Zürich · From a Google Maps link").performTouchInput { longClick() }
+        compose.onNodeWithText("Heimplatz 1, 8001 Zürich\u00A0· From a Google Maps link").performTouchInput { longClick() }
         frames()
 
         assertEquals("Heimplatz 1, 8001 Zürich", clipText)

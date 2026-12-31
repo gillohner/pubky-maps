@@ -101,6 +101,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    loads (Details waits for it), the line under the actions shows the coordinates of a place with
    no address yet (unless its name is them); once the card is in, or has failed, they move to
    Details and the card's address, if it has one, takes their place.
+   When this line, the address line or another line of facts on the page wraps at a large font
+   (a fuel price's age, a charger's plugs, Mangrove's rating, a photo's credit, a post's kind and
+   age, a condition's time), the dot stays at the end of a line, so no line starts with "·".
    An event's line says when it is in place of what it is, as its row in
    [search](search.md#events) does: "Today, 19:00–22:00 · 850 m", in the zone its card names (else
    the place's own clock, else the phone's). When opened from search or recent searches, it keeps
