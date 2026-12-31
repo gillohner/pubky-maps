@@ -286,6 +286,7 @@ fun MyPostsScreen(
         DeletePostDialog(
             isRating = deletingPost.isRating,
             hasPhotos = deletingPost.photo,
+            isMapsTyped = deletingPost.isMapsTyped,
             onConfirm = {
                 deletingPostUri = null
                 deletePost(deletingPost)
@@ -503,6 +504,7 @@ private fun MyPostRow(
                     onDelete = onDelete,
                     isRating = item.isRating,
                     modifier = Modifier.padding(end = Space.xs),
+                    isMapsTyped = item.isMapsTyped,
                 )
             }
         }

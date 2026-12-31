@@ -49,9 +49,10 @@ Sections appear in this order:
    `account-cache.db` with per-photo alt text so they show offline and at start, and merged by
    post address with waiting and just-sent writes; when Settings → Experimental → **Typed posts**
    is on, your own payments, conditions, facts and finds from the homeserver index
-   `typed-posts.json` and this session also appear); place ratings stay listed even when typed
-   posts are switched off, each with **Delete** to remove every version after confirmation. Sent
-   public place posts and photo posts carry **Post options** (`⋮`) with **Edit** (opening **Edit
+   `typed-posts.json` and this session also appear, each sent one with **Delete** unless your
+   sign-in is known not to allow typed posts); place ratings stay listed even when typed posts are
+   switched off, each with **Delete** to remove every version after confirmation. Sent public place
+   posts and photo posts carry **Post options** (`⋮`) with **Edit** (opening **Edit
    post**, with **Save** and a font-scaled public globe icon in the top bar, to revise text or
    captions, edit/add/remove photos and their alt text—with a font-scaled check mark on each filled
    **Alt** pill and extra top clearance under the place heading and thumbnails when floating field

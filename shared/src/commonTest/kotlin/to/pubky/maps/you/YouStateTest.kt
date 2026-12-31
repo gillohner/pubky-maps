@@ -313,7 +313,12 @@ class YouStateTest {
         assertEquals(listOf("★ 4.5 · Great", "★ 3 · Pending", "Paid with Lightning"), onState.posts.map { it.text })
         assertTrue(onState.posts[0].canDelete)
         assertFalse(onState.posts[1].canDelete)
-        assertFalse(onState.posts[2].canDelete)
+        assertTrue(onState.posts[2].canDelete, "a sent payment can be deleted, as on the place page")
+        assertTrue(onState.posts[2].isMapsTyped)
+
+        val notAllowed = AccountState.SignedIn(user, cached, Connection.Online, typedPostsGranted = false)
+        val notAllowedState = youUiState(notAllowed, own, placeLabel = { own.names[it] ?: it }, settings = AppSettings(typedPosts = true))
+        assertEquals(listOf(true, false, false), notAllowedState.posts.map { it.canDelete }, "only ratings without the maps permission")
     }
 
     @Test
@@ -401,7 +406,17 @@ class YouStateTest {
             listOf(null, TypedKind.Paid, TypedKind.Condition, TypedKind.Found, TypedKind.Facts, TypedKind.Rating),
             onState.posts.map { it.typedKind },
         )
-        assertEquals(listOf(true, false, false, false, false, true), onState.posts.map { it.canDelete })
+        assertEquals(listOf(true, true, true, true, true, true), onState.posts.map { it.canDelete })
+        assertEquals(listOf(false, true, true, true, true, false), onState.posts.map { it.isMapsTyped })
+        val notAllowedState =
+            youUiState(
+                account = account.copy(typedPostsGranted = false),
+                own = own,
+                placeLabel = { own.names[it] ?: it },
+                settings = AppSettings(typedPosts = true),
+                typedIndex = indexed,
+            )
+        assertEquals(listOf(true, false, false, false, false, true), notAllowedState.posts.map { it.canDelete })
         assertEquals(listOf(true, false, false, false, false, false), onState.posts.map { it.canEdit })
 
         val offState =

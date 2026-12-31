@@ -123,9 +123,10 @@ Switching typed posts off hides `maps` typed posts and writing new ratings; a cu
 post already waiting in the outbox is still sent, and your own sent **Rating** posts stay listed
 under **You → Posts** with **Delete**.
 
-Your own sent `maps` typed posts have **Delete** (TalkBack: "Delete typed post") while your sign-in
-allows `/pub/maps/v1/posts/`; social **Rating** posts can always be deleted. Without the maps
-permission, the section says to sign in again in Settings → Experimental for `maps` posts. Delete
+Your own sent `maps` typed posts have **Delete** (TalkBack: "Delete typed post"), on the place page
+and under **You → Posts**, unless your sign-in is known not to allow `/pub/maps/v1/posts/`; social
+**Rating** posts can always be deleted. Without the maps permission, the place's **Typed posts**
+section says to sign in again in Settings → Experimental for `maps` posts. Delete
 asks first ("Delete this typed post?", scrolling on short screens), then deletes every version of it through the outbox, and
 hides it at once, also after a restart while the delete waits. Once the homeserver confirms the
 delete, the kept index forgets the post too; a delete the homeserver refuses shows the post again,
