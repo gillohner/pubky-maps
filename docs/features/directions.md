@@ -260,21 +260,24 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
   listing each stop and the destination with its arrival time and leg summary (`<duration> · <distance>`),
   and groups the turn steps under each leg ("To <stop or destination> · <leg summary>"). Both the
   **Stops** rows and the leg step rows share the same leading icon slot width so their text columns
-  align at every font size. Tapping a stop in **Stops** jumps to and marks its arrival on the map.
+  align at every font size whenever every word fits beside the icon. Tapping a stop in **Stops**
+  jumps to and marks its arrival on the map.
 
 ### Steps
 
 The steps are the route sheet's page: Valhalla's English sentences, each with its turn's icon (scaled
 with the font in the list, the lowest-stop step preview, and the loading skeleton circles) and
-how far the route then goes.
+how far the route then goes. Where a word in a step, a **Stops** row, or the step preview does not
+fit beside its leading icon (such as street names on a narrow split screen at the largest font), the
+icon moves above the text so the row takes the full width.
 
 - A tapped step is marked on the line, and the map moves to it (zoom 17, in the middle of the map
   the panel and the sheet leave in view). The step is highlighted in the list.
 - On a phone the sheet goes down to its lowest stop for a tapped step. There the step takes the
   place of the route's time, with buttons to the previous and the next one ("Step 2 of 9 · 50 m");
-  a new step slides in and is read out. From a font size of 130 % the buttons go
-  under the step, so a street's name is not broken to make room for them. Raised again, the sheet says the
-  route's time over the list.
+  a new step slides in and is read out. From a font size of 130 % (or on a narrow split screen when a
+  word does not fit beside the icon and buttons) the buttons go under the step, so a street's name
+  is not broken to make room for them. Raised again, the sheet says the route's time over the list.
 - A new route (another mode, the swap, another start) marks no step.
 
 ### Swap

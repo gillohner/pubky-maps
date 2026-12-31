@@ -55,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +97,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -1836,33 +1838,49 @@ private fun StepPreview(
     count: Int,
     onStep: (Int) -> Unit,
 ) {
-    val words: @Composable (Modifier) -> Unit = { modifier ->
-        AnimatedContent(
-            targetState = Triple(index, step, icon),
-            modifier = modifier,
-            transitionSpec = { turnSlide() },
-            contentKey = { it.first },
-            label = "step",
-        ) { (shownIndex, shownStep, shownIcon) ->
-            Row(Modifier.heightIn(min = TouchTarget), verticalAlignment = Alignment.CenterVertically) {
-                TextIcon(
-                    shownIcon,
-                    contentDescription = null,
-                    size = STEP_ICON_SIZE,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(Space.lg))
-                Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-                    Text(shownStep.instruction, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        stepPositionText(shownIndex, count, shownStep.meters, currentDistanceUnit),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val iconSlot = stepIconSize()
+    val bodyLarge = MaterialTheme.typography.bodyLarge
+    val bodyMedium = MaterialTheme.typography.bodyMedium
+    val currentState by rememberUpdatedState(Triple(index, step, icon))
+    val currentCount by rememberUpdatedState(count)
+    val words =
+        remember {
+            movableContentOf<Modifier> { modifier ->
+                AnimatedContent(
+                    targetState = currentState,
+                    modifier = modifier,
+                    transitionSpec = { turnSlide() },
+                    contentKey = { it.first },
+                    label = "step",
+                ) { (shownIndex, shownStep, shownIcon) ->
+                    val positionText = stepPositionText(shownIndex, currentCount, shownStep.meters, currentDistanceUnit)
+                    StepIconAndText(
+                        measuredTexts = listOf(shownStep.instruction to bodyLarge, positionText to bodyMedium),
+                        iconSlot = iconSlot,
+                        besideAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.heightIn(min = TouchTarget),
+                        icon = {
+                            TextIcon(
+                                shownIcon,
+                                contentDescription = null,
+                                size = STEP_ICON_SIZE,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        text = {
+                            Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+                                Text(shownStep.instruction, style = bodyLarge)
+                                Text(
+                                    positionText,
+                                    style = bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
                     )
                 }
             }
         }
-    }
     val buttons: @Composable () -> Unit = {
         IconButton(onClick = { onStep(index - 1) }, enabled = index > 0) {
             Icon(AppIcons.ChevronLeft, contentDescription = "Previous step")
@@ -1871,17 +1889,29 @@ private fun StepPreview(
             Icon(AppIcons.ChevronRight, contentDescription = "Next step")
         }
     }
-    // From a font size of 130 % the buttons go under the step, at the end: beside it they would leave a
-    // street's name a column so narrow that it breaks inside the name.
-    if (LocalDensity.current.fontScale >= LARGE_FONT_SCALE) {
-        Column {
-            words(Modifier.fillMaxWidth())
-            Row(Modifier.align(Alignment.End)) { buttons() }
-        }
-    } else {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            words(Modifier.weight(1f))
-            buttons()
+    val positionText = stepPositionText(index, count, step.meters, currentDistanceUnit)
+    val longestWordPx = rememberLongestWordWidthPx(listOf(step.instruction to bodyLarge, positionText to bodyMedium))
+    val density = LocalDensity.current
+    BoxWithConstraints {
+        val fitsBesideButtons =
+            !constraints.hasBoundedWidth ||
+                with(density) {
+                    longestWordPx <=
+                        constraints.maxWidth - (TouchTarget * 2).roundToPx() - iconSlot.roundToPx() - Space.lg.roundToPx()
+                }
+        // From a font size of 130 % (or when a street name does not fit beside the icon and buttons on
+        // a narrow split screen) the buttons go under the step, at the end: beside it they would leave
+        // a street's name a column so narrow that it breaks inside the name.
+        if (density.fontScale >= LARGE_FONT_SCALE || !fitsBesideButtons) {
+            Column {
+                words(Modifier.fillMaxWidth())
+                Row(Modifier.align(Alignment.End)) { buttons() }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                words(Modifier.weight(1f))
+                buttons()
+            }
         }
     }
 }
@@ -1912,44 +1942,50 @@ fun RouteStepList(
             val ends = routeEnds(directions, placeName)
             val stopIconSlot = maxOf(stepIconSize(), stopBadgeSize())
             SectionHeader("Stops", padding = PaddingValues(horizontal = Space.lg, vertical = Space.sm))
+            val bodyLarge = MaterialTheme.typography.bodyLarge
+            val bodyMedium = MaterialTheme.typography.bodyMedium
             legs.forEachIndexed { legIndex, leg ->
                 val isIntermediate = legIndex < directions.stops.size
                 val targetName = if (isIntermediate) directions.stops[legIndex].name else ends.to
+                val legText = stopArrivalAndLegText(leg, legArrivals.getOrNull(legIndex), currentDistanceUnit)
                 val arriveIndex = if (!leg.stepRange.isEmpty()) leg.stepRange.last else null
                 val tapped = arriveIndex != null && arriveIndex == shown
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = TouchTarget)
-                        .background(if (tapped) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                        .then(
-                            if (arriveIndex != null) {
-                                Modifier.clickable(onClickLabel = "Show on map") { onStep(arriveIndex) }
-                            } else {
-                                Modifier
-                            },
-                        ).semantics(mergeDescendants = true) {
-                            if (arriveIndex != null) selected = tapped
-                        }.padding(horizontal = Space.lg, vertical = Space.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(stopIconSlot), contentAlignment = Alignment.Center) {
+                StepIconAndText(
+                    measuredTexts = listOf(targetName to bodyLarge, legText to bodyMedium),
+                    iconSlot = stopIconSlot,
+                    besideAlignment = Alignment.CenterVertically,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = TouchTarget)
+                            .background(if (tapped) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                            .then(
+                                if (arriveIndex != null) {
+                                    Modifier.clickable(onClickLabel = "Show on map") { onStep(arriveIndex) }
+                                } else {
+                                    Modifier
+                                },
+                            ).semantics(mergeDescendants = true) {
+                                if (arriveIndex != null) selected = tapped
+                            }.padding(horizontal = Space.lg, vertical = Space.sm),
+                    icon = {
                         if (isIntermediate) {
                             StopNumberBadge(legIndex + 1, badgeSize = stopIconSlot)
                         } else {
                             WaypointEndIcon(directions.from == null && directions.reversed)
                         }
-                    }
-                    Spacer(Modifier.width(Space.lg))
-                    Column(Modifier.weight(1f)) {
-                        Text(targetName, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            stopArrivalAndLegText(leg, legArrivals.getOrNull(legIndex), currentDistanceUnit),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                    },
+                    text = {
+                        Column {
+                            Text(targetName, style = bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                legText,
+                                style = bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                )
             }
             legs.forEachIndexed { legIndex, leg ->
                 val isIntermediate = legIndex < directions.stops.size
@@ -1986,41 +2022,114 @@ private fun RouteStepRow(
     onStep: (Int) -> Unit,
     iconSlot: Dp = stepIconSize(),
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(if (tapped) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-            .clickable(onClickLabel = "Show on map") { onStep(index) }
-            .semantics(mergeDescendants = true) { selected = tapped }
-            .padding(horizontal = Space.lg, vertical = Space.md),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Box(Modifier.width(iconSlot), contentAlignment = Alignment.Center) {
+    val bodyLarge = MaterialTheme.typography.bodyLarge
+    val bodyMedium = MaterialTheme.typography.bodyMedium
+    val detail =
+        stepDetailText(
+            step,
+            directions.mode,
+            currentDistanceUnit,
+            showToll = isStepTolled(directions, index, step),
+        )
+    val measuredTexts =
+        buildList {
+            add(step.instruction to bodyLarge)
+            detail?.let { add(it to bodyMedium) }
+        }
+    StepIconAndText(
+        measuredTexts = measuredTexts,
+        iconSlot = iconSlot,
+        besideAlignment = Alignment.Top,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .background(if (tapped) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                .clickable(onClickLabel = "Show on map") { onStep(index) }
+                .semantics(mergeDescendants = true) { selected = tapped }
+                .padding(horizontal = Space.lg, vertical = Space.md),
+        icon = {
             TextIcon(
                 directions.stepIcon(step.turn),
                 contentDescription = null,
                 size = STEP_ICON_SIZE,
                 tint = if (tapped) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        Spacer(Modifier.width(Space.lg))
-        Column(Modifier.weight(1f)) {
-            Text(step.instruction, style = MaterialTheme.typography.bodyLarge)
-            stepDetailText(
-                step,
-                directions.mode,
-                currentDistanceUnit,
-                showToll = isStepTolled(directions, index, step),
-            )?.let { detail ->
-                Text(
-                    detail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        },
+        text = {
+            Column {
+                Text(step.instruction, style = bodyLarge)
+                detail?.let { text ->
+                    Text(
+                        text,
+                        style = bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+    )
+}
+
+/**
+ * Places [icon] (`iconSlot` wide) beside [text] with [Space.lg] between them, or stacks [icon]
+ * above [text] (`Space.xs` gap) when the widest whitespace token of [measuredTexts] does not fit
+ * in the width left beside the icon (for example on a 280 dp split screen at 200 % font).
+ */
+@Composable
+private fun StepIconAndText(
+    measuredTexts: List<Pair<String, TextStyle>>,
+    iconSlot: Dp,
+    besideAlignment: Alignment.Vertical,
+    modifier: Modifier = Modifier,
+    icon: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+) {
+    val longestWordPx = rememberLongestWordWidthPx(measuredTexts)
+    val density = LocalDensity.current
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = if (besideAlignment == Alignment.CenterVertically) Alignment.CenterStart else Alignment.TopStart,
+    ) {
+        val beside =
+            !constraints.hasBoundedWidth ||
+                with(density) { longestWordPx <= constraints.maxWidth - iconSlot.roundToPx() - Space.lg.roundToPx() }
+        if (beside) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = besideAlignment) {
+                Box(Modifier.width(iconSlot), contentAlignment = Alignment.Center) { icon() }
+                Spacer(Modifier.width(Space.lg))
+                Box(Modifier.weight(1f)) { text() }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                Box(Modifier.width(iconSlot), contentAlignment = Alignment.Center) { icon() }
+                Spacer(Modifier.height(Space.xs))
+                text()
             }
         }
     }
 }
+
+/**
+ * Width in px of the widest whitespace-delimited token across [texts], so hyphenated street names
+ * (such as `Rudolf-Brun-Brücke.`) are measured whole instead of splitting at hyphens.
+ */
+@Composable
+private fun rememberLongestWordWidthPx(texts: List<Pair<String, TextStyle>>): Int {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    return remember(texts, measurer, density, layoutDirection) {
+        texts.maxOfOrNull { (text, style) ->
+            text
+                .split(STEP_WHITESPACE_SPLIT)
+                .filter { it.isNotEmpty() }
+                .maxOfOrNull { token -> measurer.measure(token, style, softWrap = false, maxLines = 1).size.width }
+                ?: 0
+        } ?: 0
+    }
+}
+
+private val STEP_WHITESPACE_SPLIT = Regex("\\s+")
 
 /** The test tag of [RouteStepsLoading]'s rows. */
 const val ROUTE_STEPS_LOADING = "route-steps-loading"
@@ -2040,27 +2149,35 @@ fun RouteStepsLoading(
     modifier: Modifier = Modifier,
 ) {
     val rows: List<RouteStep?> = previous.ifEmpty { List(LOADING_STEPS) { null } }
+    val bodyLarge = MaterialTheme.typography.bodyLarge
     // Nothing for TalkBack to read; the tag is for the tests that watch the rows stay and go.
     Column(modifier.clearAndSetSemantics { testTag = ROUTE_STEPS_LOADING }) {
         val circleSize = stepIconSize()
         for (step in rows) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md), verticalAlignment = Alignment.Top) {
-                Box(Modifier.size(circleSize).clip(CircleShape).background(MapSurfaces.skeleton))
-                Spacer(Modifier.width(Space.lg))
-                Column(Modifier.weight(1f)) {
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        // The step's own sentence, unseen, holds the row's height.
-                        Text(step?.instruction ?: " ", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.alpha(0f))
-                        SkeletonBar(Modifier.fillMaxWidth(0.7f))
-                    }
-                    if (step == null || step.meters >= 5) {
+            StepIconAndText(
+                measuredTexts = step?.let { listOf(it.instruction to bodyLarge) }.orEmpty(),
+                iconSlot = circleSize,
+                besideAlignment = Alignment.Top,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
+                icon = {
+                    Box(Modifier.size(circleSize).clip(CircleShape).background(MapSurfaces.skeleton))
+                },
+                text = {
+                    Column {
                         Box(contentAlignment = Alignment.CenterStart) {
-                            Text(" ", style = MaterialTheme.typography.bodyMedium)
-                            SkeletonBar(Modifier.width(48.dp))
+                            // The step's own sentence, unseen, holds the row's height.
+                            Text(step?.instruction ?: " ", style = bodyLarge, modifier = Modifier.alpha(0f))
+                            SkeletonBar(Modifier.fillMaxWidth(0.7f))
+                        }
+                        if (step == null || step.meters >= 5) {
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                Text(" ", style = MaterialTheme.typography.bodyMedium)
+                                SkeletonBar(Modifier.width(48.dp))
+                            }
                         }
                     }
-                }
-            }
+                },
+            )
         }
     }
 }
