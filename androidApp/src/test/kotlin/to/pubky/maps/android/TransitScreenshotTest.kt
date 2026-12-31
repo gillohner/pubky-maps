@@ -432,6 +432,12 @@ class TransitScreenshotTest {
         capture("transit-plan", Device.Phone, dark = false, largeFont = true) { RouteScreen(transitUi(), SheetStop.Half) }
 
     @Test
+    fun listLargeFontRtlPhoneLight() =
+        capture("transit-plan-rtl", Device.Phone, dark = false, largeFont = true, rtl = true) {
+            RouteScreen(transitUi(), SheetStop.Half)
+        }
+
+    @Test
     fun pagerLowestPhoneLight() = capture("transit-pager", Device.Phone, dark = false) { RouteScreen(transitUi(), SheetStop.Lowest) }
 
     @Test

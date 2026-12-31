@@ -4,6 +4,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -13,6 +15,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
@@ -21,9 +24,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -2476,6 +2481,256 @@ class TransitDirectionsTest {
             "Summary (${summaryBounds.top}) should stack below departure (${depBounds.bottom}) when narrow",
             summaryBounds.top >= depBounds.bottom,
         )
+    }
+
+    @Test
+    fun largeFontTripCardPointsArrowLeftInRtlAndRightInLtr() {
+        var rtl by mutableStateOf(true)
+        var stop by mutableStateOf(SheetStop.Full)
+        var densityValue = 1f
+        val baseTrip = samplePlan().itineraries.first()
+        val plan = TransitPlan(listOf(baseTrip), server = "https://api.transitous.org")
+        compose.setContent {
+            val base = LocalDensity.current
+            densityValue = base.density
+            val dir = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            CompositionLocalProvider(
+                LocalDensity provides Density(base.density, fontScale = 2f),
+                LocalLayoutDirection provides dir,
+            ) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(status = RouteStatus.TransitFound(plan)),
+                        stop = stop,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val depBoundsRtl = compose.onNodeWithText("21:04\u00A0+1", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val arrBoundsRtl = compose.onNodeWithText("21:51", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        assertTrue(
+            "Departure (${depBoundsRtl.left}) stays right of arrival (${arrBoundsRtl.right}) in RTL",
+            depBoundsRtl.left >= arrBoundsRtl.right,
+        )
+        val (leftInkRtl, rightInkRtl) =
+            measureGapArrowInkHalves(
+                leftDp = arrBoundsRtl.right.value,
+                rightDp = depBoundsRtl.left.value,
+                topDp = minOf(depBoundsRtl.top.value, arrBoundsRtl.top.value),
+                bottomDp = maxOf(depBoundsRtl.bottom.value, arrBoundsRtl.bottom.value),
+                density = densityValue,
+            )
+        assertTrue(
+            "Stacked RTL trip card arrow must point left (leftInk=$leftInkRtl > rightInk=$rightInkRtl)",
+            leftInkRtl > rightInkRtl,
+        )
+
+        stop = SheetStop.Lowest
+        compose.waitForIdle()
+        val pagerDepBoundsRtl =
+            compose
+                .onAllNodesWithText(
+                    "21:04\u00A0+1",
+                    useUnmergedTree = true,
+                ).onFirst()
+                .assertIsDisplayed()
+                .getBoundsInRoot()
+        val pagerArrBoundsRtl =
+            compose
+                .onAllNodesWithText("21:51", useUnmergedTree = true)
+                .onFirst()
+                .assertIsDisplayed()
+                .getBoundsInRoot()
+        val (pagerLeftInkRtl, pagerRightInkRtl) =
+            measureGapArrowInkHalves(
+                leftDp = pagerArrBoundsRtl.right.value,
+                rightDp = pagerDepBoundsRtl.left.value,
+                topDp = minOf(pagerDepBoundsRtl.top.value, pagerArrBoundsRtl.top.value),
+                bottomDp = maxOf(pagerDepBoundsRtl.bottom.value, pagerArrBoundsRtl.bottom.value),
+                density = densityValue,
+            )
+        assertTrue(
+            "Stacked RTL pager card arrow must point left (leftInk=$pagerLeftInkRtl > rightInk=$pagerRightInkRtl)",
+            pagerLeftInkRtl > pagerRightInkRtl,
+        )
+
+        stop = SheetStop.Full
+        rtl = false
+        compose.waitForIdle()
+        val depBoundsLtr = compose.onNodeWithText("21:04\u00A0+1", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val arrBoundsLtr = compose.onNodeWithText("21:51", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        assertTrue(
+            "Arrival (${arrBoundsLtr.left}) stays right of departure (${depBoundsLtr.right}) in LTR",
+            arrBoundsLtr.left >= depBoundsLtr.right,
+        )
+        val (leftInkLtr, rightInkLtr) =
+            measureGapArrowInkHalves(
+                leftDp = depBoundsLtr.right.value,
+                rightDp = arrBoundsLtr.left.value,
+                topDp = minOf(depBoundsLtr.top.value, arrBoundsLtr.top.value),
+                bottomDp = maxOf(depBoundsLtr.bottom.value, arrBoundsLtr.bottom.value),
+                density = densityValue,
+            )
+        assertTrue(
+            "Stacked LTR trip card arrow must point right (rightInk=$rightInkLtr > leftInk=$leftInkLtr)",
+            rightInkLtr > leftInkLtr,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h640dp-notnight-mdpi")
+    fun narrowNormalFontTripCardPointsArrowLeftInRtl() {
+        var densityValue = 1f
+        val baseLeg =
+            samplePlan()
+                .itineraries
+                .first()
+                .transitLegs
+                .first()
+        val arrInstant = Instant.parse("2026-12-25T21:34:00Z")
+        val delayedLeg =
+            baseLeg.copy(
+                from = baseLeg.from.copy(delayMinutes = 12),
+                to = baseLeg.to.copy(time = arrInstant, scheduledTime = arrInstant, delayMinutes = 15),
+            )
+        val longTrip =
+            TransitItinerary(
+                id = "trip-long",
+                startTime = Instant.parse("2026-12-25T20:09:00Z"),
+                endTime = arrInstant,
+                durationSeconds = 5100,
+                transfers = 2,
+                legs = listOf(delayedLeg),
+            )
+        val plan = TransitPlan(listOf(longTrip), server = "https://api.transitous.org")
+        compose.setContent {
+            densityValue = LocalDensity.current.density
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(status = RouteStatus.TransitFound(plan)),
+                        stop = SheetStop.Full,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val depBounds = compose.onNodeWithText("21:09\u00A0+12", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val arrBounds = compose.onNodeWithText("22:34\u00A0+15", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        assertTrue("Departure (${depBounds.left}) stays right of arrival (${arrBounds.right}) in RTL", depBounds.left >= arrBounds.right)
+        val (leftInk, rightInk) =
+            measureGapArrowInkHalves(
+                leftDp = arrBounds.right.value,
+                rightDp = depBounds.left.value,
+                topDp = minOf(depBounds.top.value, arrBounds.top.value),
+                bottomDp = maxOf(depBounds.bottom.value, arrBounds.bottom.value),
+                density = densityValue,
+            )
+        assertTrue(
+            "Narrow stacked RTL trip card arrow must point left (leftInk=$leftInk > rightInk=$rightInk)",
+            leftInk > rightInk,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h640dp-notnight-mdpi")
+    fun narrowLargeFontWrappedTripCardPointsArrowLeftInRtl() {
+        var densityValue = 1f
+        val baseLeg =
+            samplePlan()
+                .itineraries
+                .first()
+                .transitLegs
+                .first()
+        val arrInstant = Instant.parse("2026-12-25T21:34:00Z")
+        val delayedLeg =
+            baseLeg.copy(
+                from = baseLeg.from.copy(delayMinutes = 12),
+                to = baseLeg.to.copy(time = arrInstant, scheduledTime = arrInstant, delayMinutes = 15),
+            )
+        val longTrip =
+            TransitItinerary(
+                id = "trip-long",
+                startTime = Instant.parse("2026-12-25T20:09:00Z"),
+                endTime = arrInstant,
+                durationSeconds = 5100,
+                transfers = 2,
+                legs = listOf(delayedLeg),
+            )
+        val plan = TransitPlan(listOf(longTrip), server = "https://api.transitous.org")
+        compose.setContent {
+            val base = LocalDensity.current
+            densityValue = base.density
+            CompositionLocalProvider(
+                LocalDensity provides Density(base.density, fontScale = 2f),
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+            ) {
+                PubkyMapsTheme {
+                    RouteScreen(
+                        transitUi(status = RouteStatus.TransitFound(plan)),
+                        stop = SheetStop.Full,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val depBounds = compose.onNodeWithText("21:09\u00A0+12", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val arrBounds = compose.onNodeWithText("22:34\u00A0+15", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        assertTrue(
+            "Wrapped arrival (${arrBounds.top}) moves below departure (${depBounds.bottom})",
+            arrBounds.top >= depBounds.bottom,
+        )
+        val (leftInk, rightInk) =
+            measureGapArrowInkHalves(
+                leftDp = 28f,
+                rightDp = depBounds.left.value,
+                topDp = depBounds.top.value,
+                bottomDp = depBounds.bottom.value,
+                density = densityValue,
+            )
+        assertTrue(
+            "Wrapped RTL row-1 arrow beside departure must point left (leftInk=$leftInk > rightInk=$rightInk)",
+            leftInk > rightInk,
+        )
+    }
+
+    private fun measureGapArrowInkHalves(
+        leftDp: Float,
+        rightDp: Float,
+        topDp: Float,
+        bottomDp: Float,
+        density: Float,
+    ): Pair<Int, Int> {
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val xStart = (leftDp * density).toInt().coerceIn(0, pixels.width - 1)
+        val xEnd = (rightDp * density).toInt().coerceIn(xStart + 1, pixels.width)
+        val yStart = (topDp * density).toInt().coerceIn(0, pixels.height - 1)
+        val yEnd = (bottomDp * density).toInt().coerceIn(yStart + 1, pixels.height)
+        val bgLum = pixels[xStart, yStart].luminance()
+        val inkXs = mutableListOf<Int>()
+        for (y in yStart until yEnd) {
+            for (x in xStart until xEnd) {
+                if (kotlin.math.abs(pixels[x, y].luminance() - bgLum) > 0.12f) {
+                    inkXs += x
+                }
+            }
+        }
+        assertTrue("Expected arrow ink pixels between clocks in [$xStart..$xEnd, $yStart..$yEnd]", inkXs.isNotEmpty())
+        val midX = (inkXs.min() + inkXs.max()) / 2.0
+        var leftCount = 0
+        var rightCount = 0
+        for (x in inkXs) {
+            if (x < midX) {
+                leftCount++
+            } else if (x > midX) {
+                rightCount++
+            }
+        }
+        return leftCount to rightCount
     }
 
     private fun assertAlignedToRtlRightStart(text: String) {

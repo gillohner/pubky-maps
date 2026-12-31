@@ -782,8 +782,9 @@ private fun shouldShowWalkBadge(
 
 /**
  * Lays out departure time, arrival time, and [summaryText] on one row when normal font and width
- * allow the summary to sit unclipped between the two clocks; otherwise stacks `dep → arr` above
- * the full-width summary so narrow 280 dp windows and 200 % fonts never truncate it.
+ * allow the summary to sit unclipped between the two clocks; otherwise stacks departure and arrival
+ * times (pointing `→` in LTR and `←` in RTL) above the full-width summary so narrow 280 dp windows
+ * and 200 % fonts never truncate it.
  */
 @Composable
 private fun TransitTripTimesAndSummary(
@@ -795,13 +796,14 @@ private fun TransitTripTimesAndSummary(
     errorColor: Color,
     largeFont: Boolean,
 ) {
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Layout(
         contents =
             listOf(
                 { ClockWithDelay(depText, depDelay, errorColor) },
                 {
                     Text(
-                        "→",
+                        if (isRtl) "←" else "→",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.clearAndSetSemantics {},
