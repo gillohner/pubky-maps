@@ -25,6 +25,7 @@ import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.RouteCamera
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.ui.MapColors
 
 const val ROUTE_CAMERA_LAYER_ID = "route-cameras"
 
@@ -32,9 +33,6 @@ const val ROUTE_CAMERA_LAYER_ID = "route-cameras"
 internal const val ROUTE_CAMERA_MIN_ZOOM = 10f
 
 private val CAMERA_MARK_SIZE = DpSize(22.dp, 22.dp)
-
-/** Dark grey of the camera marks, as maps draw a speed camera on a route (Google Maps' grey 800). */
-private val RouteCameraFill = Color(0xFF3C4043)
 
 /**
  * The fixed cameras whose exact spots the map marks on a planned Car route: the route panel's
@@ -100,7 +98,7 @@ private val routeCameraMarkIcon: ImageVector by lazy {
             viewportHeight = 24f,
         ).addPath(
             PathParser().parsePathString("M12,1.5a10.5,10.5 0 1,1 0,21a10.5,10.5 0 1,1 0,-21Z").toNodes(),
-            fill = SolidColor(RouteCameraFill),
+            fill = SolidColor(MapColors.RouteCamera),
             stroke = SolidColor(Color.White),
             strokeLineWidth = 1.5f,
         ).addGroup(
