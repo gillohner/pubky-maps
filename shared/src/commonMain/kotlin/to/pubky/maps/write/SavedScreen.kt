@@ -38,7 +38,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -81,6 +80,7 @@ import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.ListRow
+import to.pubky.maps.ui.OutlinedSingleLineField
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageColumnBox
@@ -890,7 +890,7 @@ private fun BookmarkedPlacesPage(
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
                 modifier = Modifier.padding(top = Space.xs, bottom = Space.xs),
             ) {
-                OutlinedTextField(
+                OutlinedSingleLineField(
                     value = query,
                     onValueChange = onQueryChange,
                     placeholder = { Text("Filter bookmarks") },
@@ -899,13 +899,12 @@ private fun BookmarkedPlacesPage(
                         if (query.isNotEmpty()) {
                             {
                                 IconButton(onClick = { onQueryChange("") }) {
-                                    Icon(AppIcons.Close, contentDescription = "Clear filter")
+                                    Icon(AppIcons.Cancel, contentDescription = "Clear filter")
                                 }
                             }
                         } else {
                             null
                         },
-                    singleLine = true,
                     modifier =
                         Modifier
                             .fillMaxWidth()

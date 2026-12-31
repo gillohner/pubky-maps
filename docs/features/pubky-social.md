@@ -262,7 +262,9 @@ The **Bookmarks** screen opens from the search page (or from **You**).
   type kept on your homeserver), the hint explains signing in or choosing **Phone only** in
   **Settings → What is stored online** instead of telling you to tap **Bookmark** or **Add to collection**.
 - On the **Bookmarked places** page (when there is at least one bookmark):
-  - **Filter bookmarks** narrows the list by name, kind, address or link (accent- and case-folded).
+  - **Filter bookmarks** narrows the list by name, kind, address or link (accent- and case-folded),
+    wrapping its placeholder across lines on narrow 200 % font screens with the cursor aligned to
+    line 1 and the `Cancel` clear icon shown while text is entered.
   - **Sort** orders rows by **Newest** (waiting writes and bookmarks saved or synced on this phone
     first, preserving order where no save time is known), **Nearest** (from your position or last
     map centre, showing each row's distance in your chosen unit; disabled while no location is

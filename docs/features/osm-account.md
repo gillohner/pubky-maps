@@ -74,7 +74,8 @@ works without an OpenStreetMap account.
   below full-width place details when narrow or at large fonts). If a nearby place looks like
   the same place, you must confirm **This is a different place** before continuing.
 - **Place type, name and details:** pick a place type (searchable by name and OpenStreetMap preset
-  translations in your phone's and the pin's local languages), enter the name (optional for utilities
+  translations in your phone's and the pin's local languages, wrapping its example placeholder with
+  the cursor aligned to line 1 on narrow large-font screens), enter the name (optional for utilities
   such as toilets, ATMs, benches or drinking water), and fill any optional opening hours, phone,
   website, wheelchair, diet, payment and in-person verification fields. Never prefills from private
   pin names, Pinakes, Overture or Mangrove.
