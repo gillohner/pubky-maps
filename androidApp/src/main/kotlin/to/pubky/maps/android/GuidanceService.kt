@@ -180,11 +180,20 @@ class AndroidGuidanceRuntime(
         }
     }
 
-    internal fun unbindPermissionRequester(preservePending: Boolean = false) {
+    /**
+     * [preservePending]: the activity is recreated for a configuration change, so a Start not yet
+     * asked about waits for it. [answerCanReturn]: the activity is not finishing (also when Android
+     * destroys it for memory behind the dialog), so the recreated one gets the answer to a question
+     * already on screen and that Start is kept for it; a finishing one never gets an answer.
+     */
+    internal fun unbindPermissionRequester(
+        preservePending: Boolean = false,
+        answerCanReturn: Boolean = preservePending,
+    ) {
         permissionRequester = null
         cancelRecreationTimeout()
         awaitingRecreatedHost = preservePending && notificationsPromptPending
-        if (!preservePending && notificationsPromptPending) {
+        if (!preservePending && notificationsPromptPending && !(answerCanReturn && promptDispatched)) {
             clearPendingStart()
         } else if (watching && awaitingRecreatedHost && !promptDispatched) {
             scheduleRecreationTimeout()
@@ -367,7 +376,12 @@ internal fun BindGuidanceNotificationPermission(runtime: AndroidGuidanceRuntime)
                 complete()
             }
         }
-        onDispose { runtime.unbindPermissionRequester(preservePending = activity?.isChangingConfigurations == true) }
+        onDispose {
+            runtime.unbindPermissionRequester(
+                preservePending = activity?.isChangingConfigurations == true,
+                answerCanReturn = activity?.isFinishing == false,
+            )
+        }
     }
 }
 

@@ -565,8 +565,9 @@ planning fades out under them; when it ends they slide out again and route plann
   ask again. A **Start** tapped just as the screen turns, the phone folds or the theme changes goes
   on once the screen is back. If you leave the app meanwhile and are not back within 2 s, that
   **Start** is dropped: coming back later never asks or starts guidance on its own; tap **Start**
-  again. Once the notification question shows, switching away does not drop it: your answer still
-  starts guidance.
+  again. Once the notification question shows, switching away does not drop it, nor does Android
+  closing the map's screen behind it while the app keeps running: your answer still starts
+  guidance.
 - While it guides, tapping a place on the map or long-pressing to drop a pin opens a compact card
   over the bar (or at the top end beside the round buttons on short wide screens so the banner,
   buttons, and credits stay clear, scrolling the text if needed so **Close** and **Add stop** never

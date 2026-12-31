@@ -71,7 +71,8 @@ with its next departures, as Google Maps lists them on a stop's page.
   minutes until departure and `"show route"`.
 - A stop with no departure left in its answer says "No departures soon".
 - Under the list: the source attribution for the server that answered (`"Timetable:
-  opentransportdata.swiss"` or `"Timetable: Transitous sources"`, opening `https://transitous.org/sources/`).
+  opentransportdata.swiss"` or `"Timetable: Transitous sources"`, opening `https://transitous.org/sources/`);
+  on a narrow window at a large font a host name in it breaks after its dot, as in [transit](transit.md#servers-and-caching).
 - Until the first answer, a placeholder row per departure holds the list's room.
 
 ## Viewing a departure's route and stops

@@ -8,14 +8,17 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Bundle
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -948,6 +951,80 @@ class GuidanceServiceTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test
+    fun activityDestroyedForMemoryWhileNotificationDialogIsOpenStillStartsOnTheAnswer() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
+        // One content for both activities, as MainActivity has: the restored launcher keeps its key.
+        val content: @Composable () -> Unit = { BindGuidanceNotificationPermission(runtime) }
+        val first = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        first.get().setContent(content = content)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        var started = false
+        runtime.prepareStart { started = true }
+        shadowOf(Looper.getMainLooper()).idle()
+        val asked = shadowOf(first.get()).lastRequestedPermission
+        assertNotNull("First Start shows the notification question", asked)
+        assertFalse("Start waits for the answer", started)
+
+        // Android destroys the activity behind the dialog for memory ("Don't keep activities"):
+        // not finishing, no configuration change.
+        val saved = Bundle()
+        first
+            .pause()
+            .stop()
+            .saveInstanceState(saved)
+            .destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(first.get().isFinishing)
+        assertFalse(first.get().isChangingConfigurations)
+
+        // As on a phone, the answer reaches the recreated activity before its screen is composed;
+        // the restored launcher gets it once it registers.
+        val second = Robolectric.buildActivity(ComponentActivity::class.java).setup(saved)
+        try {
+            @Suppress("DEPRECATION") // ComponentActivity hands the answer to its result registry.
+            second.get().onRequestPermissionsResult(
+                asked!!.requestCode,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                intArrayOf(PackageManager.PERMISSION_DENIED),
+            )
+            assertFalse("Nothing starts before the screen is back", started)
+            second.get().setContent(content = content)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull("A question already answered is not asked again", shadowOf(second.get()).lastRequestedPermission)
+            assertTrue("The answer to a question shown before the activity was destroyed still starts guidance", started)
+        } finally {
+            second.destroy()
+        }
+    }
+
+    @Test
+    fun activityFinishedWhileNotificationDialogIsOpenDropsStartSoALaterStartWorks() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
+        val first = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        first.get().setContent { BindGuidanceNotificationPermission(runtime) }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        var firstStarted = false
+        runtime.prepareStart { firstStarted = true }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // A finished activity never gets the answer: its Start must not block the next one.
+        first.get().finish()
+        first.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        var secondStarted = false
+        runtime.prepareStart { secondStarted = true }
+        assertFalse(firstStarted)
+        assertTrue("A later Start goes on once the finished activity's Start is dropped", secondStarted)
     }
 
     @Test

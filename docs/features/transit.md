@@ -115,10 +115,13 @@ a chosen start to any place.
 
 - Trips come from the **Transit routes** server list (Settings → Server lists → Directions), using
   [Transitous](https://transitous.org) (`/api/v5/plan`) by default with a contact `User-Agent` and
-  a visible link to `https://transitous.org/sources/`.
+  a visible link to `https://transitous.org/sources/` (**Timetable: Transitous sources**) under the trips.
 - When both ends lie in Switzerland (`45.81°..47.81° N`, `5.95°..10.50° E`), the app also asks the
   **Departures** list's Transport API server (`/v1/connections`) in parallel for 1st/2nd class
-  occupancy and fallback platforms/delays.
+  occupancy and fallback platforms/delays, and credits it under the trips (**Occupancy:
+  opentransportdata.swiss**). A credit that does not fit on one line breaks between words or after
+  the dot of a host name ("opentransportdata." / "swiss"), never between two letters, unless that part
+  alone is wider than the line (below about 270 dp at 200 %).
 - The app asks once per search, never while typing or panning, and caches answers in memory for two
   minutes so switching between mode tabs does not re-query the server.
 
