@@ -69,7 +69,7 @@ my-location button does (the permission only then) and routes from there to the 
 
 ### The route panel
 
-The route panel takes the search bar's place, about 104 dp high before Car's route options, as wide as the bar (the side panel's
+The route panel takes the search bar's place, about 112 dp high (104 dp before Car's route options), as wide as the bar (the side panel's
 width on a wide screen). It slides down from the top and fades in while the bar fades out.
 
 | Control | What it does |
@@ -78,7 +78,7 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | The start and the destination ("Your location → Kunsthaus") | A tap on an end opens the search for that end ([Another start or destination](#another-start-or-destination)) |
 | **Add stop** | Opens route search to add an intermediate stop between the start and the destination (up to 8 stops; not offered in **Transit**; offers **Overnight near 20:00** when a found road route reaches 20:00 more than 15 km ahead) |
 | Swap | Routes the other way, reversing start, destination, and all stops ([Swap](#swap)) |
-| **Car**, **Bike**, **Walk**, **Transit** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked (at large font sizes, icons stack above labels; on narrow screens, extra space goes to wider labels or the tabs wrap onto two rows so none is cut) |
+| **Car**, **Bike**, **Walk**, **Transit** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked (each tab keeps at least 4 dp breathing room before a row counts as fitting, icons stack above labels at large fonts or when inline labels overflow, the tabs wrap onto two rows when even stacked tabs overflow, and 8 dp below the tabs keeps the line clear of the panel's rounded corners when no **Route options** row sits under them) |
 | **Route options** | For **Car**, opens **Avoid motorways**, **Avoid tolls** and **Avoid ferries** switches and **My vehicle**; once avoids are on, the button names them instead |
 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a

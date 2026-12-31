@@ -145,6 +145,60 @@ class TabLineTest {
     }
 
     @Test
+    fun planModeTabsKeepsTabGapBeforeCountingOneRowAsFitting() {
+        // At ~298 dp and 200 % font (availableWidth = 250), stacked labels sum to 248 <= 250 without a gap,
+        // leaving almost no breathing room; with a 4 px gap per tab (total 264 > 250), they wrap to two rows.
+        val stacked = listOf(46, 52, 62, 88)
+        val wrapsWithGap =
+            planModeTabs(
+                availableWidthPx = 250,
+                inlineContentWidthsPx = listOf(80, 86, 96, 122),
+                stackedContentWidthsPx = stacked,
+                preferStacked = true,
+                minSlotWidthPx = 48,
+                tabGapPx = 4,
+            )
+        assertEquals(true, wrapsWithGap.stacked)
+        assertEquals(2, wrapsWithGap.rows.size)
+
+        // At 264 px (exact sum with 4 px gap per tab), one row fits with at least 4 px spare in every slot.
+        val fitsWithGap =
+            planModeTabs(
+                availableWidthPx = 264,
+                inlineContentWidthsPx = listOf(80, 86, 96, 122),
+                stackedContentWidthsPx = stacked,
+                preferStacked = true,
+                minSlotWidthPx = 48,
+                tabGapPx = 4,
+            )
+        assertEquals(true, fitsWithGap.stacked)
+        assertEquals(1, fitsWithGap.rows.size)
+        assertEquals(listOf(50, 56, 66, 92), fitsWithGap.rows.single().map { it.widthPx })
+        fitsWithGap.rows.single().forEach { slot ->
+            assertTrue(slot.widthPx >= slot.contentWidthPx + 4, "slot ${slot.modeIndex} missing 4 px gap: $slot")
+        }
+
+        // Equal quarters are bypassed when content + gap exceeds a quarter (400 / 4 = 100 < 98 + 4).
+        val unequalByGap =
+            planModeTabs(
+                availableWidthPx = 400,
+                inlineContentWidthsPx = listOf(45, 49, 54, 98),
+                stackedContentWidthsPx = listOf(23, 27, 32, 76),
+                preferStacked = false,
+                minSlotWidthPx = 48,
+                tabGapPx = 4,
+            )
+        assertEquals(false, unequalByGap.stacked)
+        assertEquals(1, unequalByGap.rows.size)
+        assertTrue(
+            unequalByGap.rows
+                .single()
+                .last()
+                .widthPx >= 102,
+        )
+    }
+
+    @Test
     fun slotTabLineTracksUnequalCentersAndWidths() {
         val slots =
             listOf(

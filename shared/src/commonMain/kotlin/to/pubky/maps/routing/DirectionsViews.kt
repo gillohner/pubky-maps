@@ -275,8 +275,13 @@ fun RoutePanel(
             } else {
                 StopsRoutePanelContent(directions, ends, ui)
             }
-            ModeTabs(directions.mode, ui.onMode)
-            if (directions.mode == TravelMode.Car) {
+            val hasRouteOptions = directions.mode == TravelMode.Car && LocalRouteOptions.current != null
+            ModeTabs(
+                selected = directions.mode,
+                onMode = ui.onMode,
+                bottomPadding = if (hasRouteOptions) 0.dp else Space.sm,
+            )
+            if (hasRouteOptions) {
                 LocalRouteOptions.current?.let { RouteOptionsRow(it) }
             }
         }
@@ -703,10 +708,11 @@ internal data class ModeTabsPlan(
 
 /**
  * Chooses how [ModeTabs] fits into [availableWidthPx]:
- * - Inline single row (when ![preferStacked] and every tab fits alongside [minSlotWidthPx]), keeping
- *   equal slots when every tab fits in `availableWidthPx / count` and otherwise giving wider labels
- *   the spare room.
- * - Stacked single row (at large fonts, or when inline overflows) when all stacked widths fit in one row.
+ * - Inline single row (when ![preferStacked] and every tab fits alongside [minSlotWidthPx] and
+ *   [tabGapPx] breathing room per tab), keeping equal slots when every tab fits with [tabGapPx]
+ *   in `availableWidthPx / count` and otherwise giving wider labels the spare room.
+ * - Stacked single row (at large fonts, or when inline overflows) when all stacked widths with
+ *   [tabGapPx] fit in one row.
  * - Two stacked rows when even stacked tabs exceed [availableWidthPx] (such as a 280 dp split screen at 200 % font).
  */
 internal fun planModeTabs(
@@ -715,6 +721,7 @@ internal fun planModeTabs(
     stackedContentWidthsPx: List<Int>,
     preferStacked: Boolean,
     minSlotWidthPx: Int = 0,
+    tabGapPx: Int = 0,
 ): ModeTabsPlan {
     val count = inlineContentWidthsPx.size
     if (count == 0) return ModeTabsPlan(stacked = preferStacked, rows = emptyList())
@@ -727,14 +734,21 @@ internal fun planModeTabs(
         return ModeTabsPlan(stacked = preferStacked, rows = listOf(slots))
     }
     val minRowWidth = minSlotWidthPx.coerceAtLeast(0)
+    val minGap = tabGapPx.coerceAtLeast(0)
 
-    fun fitsSingleRow(widths: List<Int>): Boolean = widths.sumOf { maxOf(it, minRowWidth) } <= availableWidthPx
+    fun fitsSingleRow(widths: List<Int>): Boolean = widths.sumOf { maxOf(it + minGap, minRowWidth) } <= availableWidthPx
     if (!preferStacked && fitsSingleRow(inlineContentWidthsPx)) {
         return ModeTabsPlan(
             stacked = false,
             rows =
                 listOf(
-                    buildModeTabRowSlots(inlineContentWidthsPx.indices.toList(), inlineContentWidthsPx, availableWidthPx, minRowWidth),
+                    buildModeTabRowSlots(
+                        inlineContentWidthsPx.indices.toList(),
+                        inlineContentWidthsPx,
+                        availableWidthPx,
+                        minRowWidth,
+                        minGap,
+                    ),
                 ),
         )
     }
@@ -743,14 +757,20 @@ internal fun planModeTabs(
             stacked = true,
             rows =
                 listOf(
-                    buildModeTabRowSlots(stackedContentWidthsPx.indices.toList(), stackedContentWidthsPx, availableWidthPx, minRowWidth),
+                    buildModeTabRowSlots(
+                        stackedContentWidthsPx.indices.toList(),
+                        stackedContentWidthsPx,
+                        availableWidthPx,
+                        minRowWidth,
+                        minGap,
+                    ),
                 ),
         )
     }
     val perRow = (count + 1) / 2
     val rows =
         stackedContentWidthsPx.indices.toList().chunked(perRow).map { indices ->
-            buildModeTabRowSlots(indices, stackedContentWidthsPx, availableWidthPx, minRowWidth)
+            buildModeTabRowSlots(indices, stackedContentWidthsPx, availableWidthPx, minRowWidth, minGap)
         }
     return ModeTabsPlan(stacked = true, rows = rows)
 }
@@ -760,16 +780,17 @@ private fun buildModeTabRowSlots(
     contentWidths: List<Int>,
     rowWidthPx: Int,
     minSlotWidthPx: Int,
+    tabGapPx: Int,
 ): List<ModeTabSlot> {
     val n = indices.size
     val eq = rowWidthPx / n
     val eqRem = rowWidthPx % n
-    val required = indices.map { maxOf(contentWidths[it], minSlotWidthPx) }
+    val required = indices.map { maxOf(contentWidths[it] + tabGapPx, minSlotWidthPx) }
     val requiredSum = required.sum()
     val contentSum = indices.sumOf { contentWidths[it] }
     val widths =
         when {
-            indices.all { contentWidths[it] <= eq } && (eq >= minSlotWidthPx || n * minSlotWidthPx > rowWidthPx) -> {
+            indices.all { contentWidths[it] + tabGapPx <= eq } && (eq >= minSlotWidthPx || n * minSlotWidthPx > rowWidthPx) -> {
                 List(n) { pos -> eq + if (pos < eqRem) 1 else 0 }
             }
 
@@ -885,6 +906,7 @@ private fun tabLineAt(
 private fun ModeTabs(
     selected: TravelMode,
     onMode: (TravelMode) -> Unit,
+    bottomPadding: Dp = 0.dp,
 ) {
     val modes = TravelMode.entries
     val density = LocalDensity.current
@@ -904,17 +926,17 @@ private fun ModeTabs(
     val inlineWidths = remember(labelWidths, iconPx, gapPx) { labelWidths.map { iconPx + gapPx + it } }
     val stackedWidths = remember(labelWidths, iconPx) { labelWidths.map { maxOf(iconPx, it) } }
 
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Space.sm)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = Space.sm, end = Space.sm, bottom = bottomPadding)) {
         val availableWidthPx =
             if (constraints.hasBoundedWidth) {
                 constraints.maxWidth
             } else {
                 val widths = if (preferStacked) stackedWidths else inlineWidths
-                widths.sumOf { maxOf(it, minSlotWidthPx) }
+                widths.sumOf { maxOf(it + gapPx, minSlotWidthPx) }
             }
         val plan =
-            remember(availableWidthPx, inlineWidths, stackedWidths, preferStacked, minSlotWidthPx) {
-                planModeTabs(availableWidthPx, inlineWidths, stackedWidths, preferStacked, minSlotWidthPx)
+            remember(availableWidthPx, inlineWidths, stackedWidths, preferStacked, minSlotWidthPx, gapPx) {
+                planModeTabs(availableWidthPx, inlineWidths, stackedWidths, preferStacked, minSlotWidthPx, gapPx)
             }
         val contentWidths =
             remember(plan.stacked, inlineWidths, stackedWidths, modes.size) {
@@ -1049,16 +1071,17 @@ private fun ModeTab(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The icon and the word as one, so the line under the tab can take their width.
+        val contentTag = Modifier.semantics { testTag = "mode-tab-content-${mode.name}" }
         if (stacked) {
             Column(
-                Modifier.onSizeChanged { onContentWidth(it.width) }.padding(vertical = Space.xs),
+                contentTag.onSizeChanged { onContentWidth(it.width) }.padding(vertical = Space.xs),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 LabelIcon(mode.icon)
                 Text(mode.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
-            Row(Modifier.onSizeChanged { onContentWidth(it.width) }, verticalAlignment = Alignment.CenterVertically) {
+            Row(contentTag.onSizeChanged { onContentWidth(it.width) }, verticalAlignment = Alignment.CenterVertically) {
                 LabelIcon(mode.icon)
                 Spacer(Modifier.width(Space.xs))
                 Text(mode.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
