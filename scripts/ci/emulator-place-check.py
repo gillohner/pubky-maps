@@ -268,7 +268,7 @@ expect(
 )
 expect(
     check_metric_distance_setting(
-        'cat > "$out/settings.json" <<JSON\n{"schemaVersion": 1, "servers": {}}\nJSON\nwait_for "5 min · 1.4 km"'
+        'cat > "$out/settings.json" <<JSON\n{"schemaVersion": 1, "servers": {}}\nJSON\nwait_for "5 min${nbsp}· 1.4 km"'
     )
     is not None,
     "check_metric_distance_setting accepted missing distance setting",
@@ -276,7 +276,7 @@ expect(
 expect(
     check_metric_distance_setting(
         '# "distance": "kilometres" only in a comment\n'
-        'cat > "$out/settings.json" <<JSON\n{"schemaVersion": 1, "servers": {}}\nJSON\nwait_for "Step 5 of 9 · 330 m"'
+        'cat > "$out/settings.json" <<JSON\n{"schemaVersion": 1, "servers": {}}\nJSON\nwait_for "Step 5 of 9${nbsp}· 330 m"'
     )
     is not None,
     "check_metric_distance_setting accepted comment outside settings.json",
@@ -284,7 +284,7 @@ expect(
 expect(
     check_metric_distance_setting(
         'cat > "$out/settings.json" <<JSON\n{"schemaVersion": 1, "distance": "kilometres", "servers": {}}\nJSON\n'
-        'wait_for "5 min · 1.4 km"'
+        'wait_for "5 min${nbsp}· 1.4 km"'
     )
     is None,
     "check_metric_distance_setting rejected pinned kilometres setting",

@@ -144,7 +144,7 @@ class RouteOptionsTest {
         route = stopsRoute()
         show()
         compose.onNodeWithText("Route options").assertIsDisplayed()
-        compose.onNodeWithText("9 min · 2.5 km").assertIsDisplayed()
+        compose.onNodeWithText("9 min\u00A0· 2.5 km").assertIsDisplayed()
         val start = compose.onNode(hasText("Start") and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("Start ends at ${start.bottom}", start.bottom.value <= 360f)
         assertTrue("Start is ${start.bottom - start.top} high", (start.bottom - start.top).value >= 36f)

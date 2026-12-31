@@ -3,6 +3,7 @@ package to.pubky.maps.routing
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.ui.FACT_SEPARATOR
 
 internal const val HEAVY_TONNES_THRESHOLD = 3.5
 internal const val TALL_CAR_HEIGHT_METERS = 2.0
@@ -74,7 +75,7 @@ fun routeTollLine(
     if (route.hasToll && (uncoveredTolled.isNotEmpty() || notices.isEmpty())) {
         notices += generalTollLine(uncoveredTolled, heavy, unavoided)
     }
-    return notices.joinToString(" · ").ifEmpty { null }
+    return notices.joinToString(FACT_SEPARATOR).ifEmpty { null }
 }
 
 private fun generalTollLine(

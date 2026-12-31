@@ -356,7 +356,7 @@ class MapLayersTest {
         compose.onNodeWithText("Diesel below Euro 5 not allowed").assertIsDisplayed()
         compose.onNodeWithText("Route crosses this zone.").assertDoesNotExist()
         compose.onNodeWithText("Active hours: 24/7").assertIsDisplayed()
-        compose.onNodeWithText("Source: Umweltbundesamt + OpenStreetMap · checked 2026-12-29").assertIsDisplayed()
+        compose.onNodeWithText("Source: Umweltbundesamt + OpenStreetMap\u00A0· checked 2026-12-29").assertIsDisplayed()
         captureScreenRoboImage("screenshots/map-emission-zone-dialog-phone-light.png")
         compose.onNodeWithText("My vehicle").performClick()
         assertEquals(1, openedMyVehicle)

@@ -7,6 +7,8 @@ import to.pubky.maps.config.avoidPhrase
 import to.pubky.maps.config.formatVehicleDimension
 import to.pubky.maps.config.withoutAvoidsPhrase
 import to.pubky.maps.search.formatDistance
+import to.pubky.maps.ui.FACT_SEPARATOR
+import to.pubky.maps.ui.factsLine
 import kotlin.math.roundToInt
 
 /** What the route panel calls the user's position as an end of the route. */
@@ -80,13 +82,13 @@ fun chooseEndText(start: Boolean): String = if (start) "Choose start" else "Choo
 fun routeSummaryText(
     route: Route,
     unit: DistanceUnit = DistanceUnit.Kilometres,
-): String = "${durationText(route.seconds)} · ${formatDistance(route.meters, unit)}"
+): String = factsLine(durationText(route.seconds), formatDistance(route.meters, unit))
 
 /** "5 min · 1.4 km": a leg's time and length. */
 fun legSummaryText(
     leg: RouteLeg,
     unit: DistanceUnit = DistanceUnit.Kilometres,
-): String = "${durationText(leg.seconds)} · ${formatDistance(leg.meters, unit)}"
+): String = factsLine(durationText(leg.seconds), formatDistance(leg.meters, unit))
 
 /** "Arrive at 14:15 · 5 min · 1.4 km": a stop's arrival and leg summary. */
 fun stopArrivalAndLegText(
@@ -95,7 +97,7 @@ fun stopArrivalAndLegText(
     unit: DistanceUnit = DistanceUnit.Kilometres,
 ): String {
     val summary = legSummaryText(leg, unit)
-    return if (arrival != null) "${arrivalLine(arrival)} · $summary" else summary
+    return if (arrival != null) factsLine(arrivalLine(arrival), summary) else summary
 }
 
 /** "Arrive at 14:32": when a route gets there, by the clock time [arrival]. */
@@ -113,7 +115,7 @@ fun stepPositionText(
 ): String {
     val position = "Step ${index + 1} of $count"
     // Below 5 m the distance would read "0 m", as in the list.
-    return if (meters >= 5) "$position · ${formatDistance(meters, unit)}" else position
+    return if (meters >= 5) factsLine(position, formatDistance(meters, unit)) else position
 }
 
 /** Secondary line under a turn step: its distance (when >= 5 m) and `"Toll"` on non-vignette tolled car stretches. */
@@ -125,7 +127,7 @@ fun stepDetailText(
 ): String? {
     val distance = if (step.meters >= 5) formatDistance(step.meters, unit) else null
     val toll = if (mode == TravelMode.Car && showToll) "Toll" else null
-    return listOfNotNull(distance, toll).joinToString(" · ").ifEmpty { null }
+    return factsLine(distance, toll).ifEmpty { null }
 }
 
 /** The one thing the route sheet offers while it has no route to show. */
@@ -300,12 +302,16 @@ fun routeVehicleSummary(
         }
     val avoids = if (includeAvoids && vehicle.hasAvoids) avoidPhrase(vehicle) else null
     return when {
-        dimParts.isNotEmpty() && avoids != null -> "Checked for ${dimParts.joinToString(
-            " · ",
-        )} · ${avoids.replaceFirstChar { it.lowercase() }}"
+        dimParts.isNotEmpty() && avoids != null -> {
+            "Checked for " + factsLine(*dimParts.toTypedArray(), avoids.replaceFirstChar { it.lowercase() })
+        }
 
-        dimParts.isNotEmpty() -> "Checked for ${dimParts.joinToString(" · ")}"
+        dimParts.isNotEmpty() -> {
+            "Checked for " + dimParts.joinToString(FACT_SEPARATOR)
+        }
 
-        else -> avoids
+        else -> {
+            avoids
+        }
     }
 }

@@ -447,7 +447,7 @@ if err := benchmark_distance_problem(benchmark_file.read_text(encoding="utf-8"))
 expect(
     benchmark_distance_problem(
         'val settings: String =\n    """{"schemaVersion": 1, "servers": {}"""\n}\n'
-        'const val ROUTE_SUMMARY = "5 min · 1.4 km"'
+        'const val ROUTE_SUMMARY = "5 min\\u00A0· 1.4 km"'
     )
     is not None,
     "benchmark_distance_problem accepted missing distance setting",
@@ -456,7 +456,7 @@ expect(
     benchmark_distance_problem(
         '// "distance": "kilometres"\n'
         'val settings: String =\n    """{"schemaVersion": 1, "servers": {}"""\n}\n'
-        'const val ROUTE_SUMMARY = "5 min · 1.4 km"'
+        'const val ROUTE_SUMMARY = "5 min\\u00A0· 1.4 km"'
     )
     is not None,
     "benchmark_distance_problem accepted comment outside Servers.settings",
@@ -464,7 +464,7 @@ expect(
 expect(
     benchmark_distance_problem(
         'val settings: String =\n    """{"schemaVersion": 1, "distance": "kilometres", "servers": {}"""\n}\n'
-        'const val ROUTE_SUMMARY = "5 min · 1.4 km"'
+        'const val ROUTE_SUMMARY = "5 min\\u00A0· 1.4 km"'
     )
     is None,
     "benchmark_distance_problem rejected pinned kilometres setting",

@@ -270,7 +270,7 @@ class RegionsScreenTest {
         field.performTextInput("ber")
         compose.onNodeWithText("Berlin").assertExists()
         // A result names its country.
-        compose.onNodeWithText("Germany · ", substring = true).assertExists()
+        compose.onNodeWithText("Germany\u00A0· ", substring = true).assertExists()
         compose.onNodeWithText("Bayern").assertDoesNotExist()
         compose.onNodeWithContentDescription("Clear search").assertHasClickAction()
         compose.onNode(hasSetTextAction()).performTextInput("zzz")
@@ -400,7 +400,7 @@ class RegionsScreenTest {
     @Config(qualifiers = PHONE_LIGHT)
     fun aRegionWithAnUpdateOffersItInItsMenu() {
         show { Europe(ui()) }
-        compose.onNodeWithText("Update · 351\u00A0MB").assertExists()
+        compose.onNodeWithText("Update\u00A0· 351\u00A0MB").assertExists()
         compose.onNodeWithContentDescription("More for Switzerland").performClick()
         compose.onNodeWithText("Update").performClick()
         assertEquals(listOf("update switzerland false"), calls)
@@ -427,7 +427,7 @@ class RegionsScreenTest {
     @Config(qualifiers = PHONE_LIGHT)
     fun aPausedDownloadResumesAtItsRing() {
         show { Europe(ui()) }
-        compose.onNodeWithText("Paused · 202 of 316\u00A0MB").assertExists()
+        compose.onNodeWithText("Paused\u00A0· 202 of 316\u00A0MB").assertExists()
         compose.onNodeWithContentDescription("Resume the download of Belgium").performClick()
         compose.onNodeWithText("Belgium").performClick()
         compose.onNodeWithText("Resume").performClick()
@@ -438,11 +438,11 @@ class RegionsScreenTest {
     @Config(qualifiers = PHONE_LIGHT)
     fun whatWaitsForWifiCanDownloadNowAndWhatWaitsForAConnectionCannot() {
         show { Europe(ui()) }
-        compose.onNodeWithText("Waits for Wi-Fi · 291\u00A0MB").assertExists()
+        compose.onNodeWithText("Waits for Wi-Fi\u00A0· 291\u00A0MB").assertExists()
         compose.onNodeWithText("Denmark").performClick()
         compose.onNodeWithText("Download now").performClick()
         assertEquals(listOf("downloadNow denmark"), calls)
-        compose.onNodeWithText("Waits for a connection · 50\u00A0MB").assertExists()
+        compose.onNodeWithText("Waits for a connection\u00A0· 50\u00A0MB").assertExists()
         compose.onNodeWithText("Iceland").performClick()
         compose.onNodeWithText("Download now").assertDoesNotExist()
         compose.onNodeWithText("Cancel download").performClick()
@@ -498,7 +498,7 @@ class RegionsScreenTest {
     @Config(qualifiers = PHONE_LIGHT)
     fun aCountryWithPartsOpensItsPage() {
         show { Europe(ui()) }
-        compose.onNodeWithText("1 of 3 on this phone · 718\u00A0MB").assertExists()
+        compose.onNodeWithText("1 of 3 on this phone\u00A0· 718\u00A0MB").assertExists()
         assertEquals("Open", clickLabel("Germany"))
         compose.onNodeWithText("Germany").performClick()
         assertEquals(listOf("open germany"), calls)
@@ -510,9 +510,9 @@ class RegionsScreenTest {
         show { RegionPageScreen("germany", ui(), actions, onBack = {}) }
         compose.onNodeWithText("Bayern").assertHasClickAction()
         compose.onNodeWithContentDescription("More").performClick()
-        compose.onNodeWithText("Download all · 2 regions · 655\u00A0MB").assertExists()
+        compose.onNodeWithText("Download all\u00A0· 2 regions\u00A0· 655\u00A0MB").assertExists()
         captureScreenRoboImage("screenshots/offline-regions-download-all-phone-light.png")
-        compose.onNodeWithText("Download all · 2 regions · 655\u00A0MB").performClick()
+        compose.onNodeWithText("Download all\u00A0· 2 regions\u00A0· 655\u00A0MB").performClick()
         assertEquals(listOf("downloadAll germany false"), calls)
     }
 
@@ -521,7 +521,7 @@ class RegionsScreenTest {
     fun downloadAllAsksOnMobileDataToo() {
         show { RegionPageScreen("germany", ui(network = NetworkKind.Metered), actions, onBack = {}) }
         compose.onNodeWithContentDescription("More").performClick()
-        compose.onNodeWithText("Download all · 2 regions · 655\u00A0MB").performClick()
+        compose.onNodeWithText("Download all\u00A0· 2 regions\u00A0· 655\u00A0MB").performClick()
         compose.onNodeWithText("Germany is 655\u00A0MB. Wait for Wi-Fi, or download now on mobile data.").assertExists()
         compose.onNodeWithText("Download now").performClick()
         assertEquals(listOf("downloadAll germany true"), calls)
@@ -534,7 +534,7 @@ class RegionsScreenTest {
     fun theSquareAreasStayListedAsCustomAreasAndKeepWorking() {
         show { Root(ui(RegionFixtures.some)) }
         // The total counts the regions, the world's map and the areas.
-        compose.onNodeWithText("On this phone · 421\u00A0MB").assertExists()
+        compose.onNodeWithText("On this phone\u00A0· 421\u00A0MB").assertExists()
         compose.onNodeWithText("Custom areas").assertExists()
         // An area's row is a region's row: its size once, and one control at its end.
         compose.onNodeWithText("18.4\u00A0MB", substring = true).assertExists()
@@ -561,12 +561,12 @@ class RegionsScreenTest {
     fun theWifiSwitchAndUpdateAll() {
         show { Root(ui(RegionFixtures.some)) }
         compose.onNodeWithText("Download on Wi-Fi only").performClick()
-        compose.onNodeWithText("Update all · 351\u00A0MB").performClick()
+        compose.onNodeWithText("Update all\u00A0· 351\u00A0MB").performClick()
         assertEquals(listOf("wifiOnly false", "updateAll false"), calls)
         // The regions on the phone name their country.
-        compose.onNodeWithText("Europe · 4.3\u00A0MB · October 2026").assertExists()
+        compose.onNodeWithText("Europe\u00A0· 4.3\u00A0MB\u00A0· October 2026").assertExists()
         // The continents open their pages.
-        compose.onNodeWithText("2 of 12 on this phone · 3.6\u00A0GB").assertExists()
+        compose.onNodeWithText("2 of 12 on this phone\u00A0· 3.6\u00A0GB").assertExists()
     }
 
     @Test

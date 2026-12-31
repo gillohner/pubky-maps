@@ -726,7 +726,7 @@ class RouteCamerasTest {
             routeCameraLine(RouteCameras(at(CameraKind.AverageSpeed, CameraKind.RedLight, CameraKind.Speed), 0)),
         )
         assertEquals("2 danger zones on the way", routeCameraLine(RouteCameras(emptyList(), 2)))
-        assertEquals("1 speed camera on the way · 1 danger zone", routeCameraLine(RouteCameras(at(CameraKind.Speed), 1)))
+        assertEquals("1 speed camera on the way\u00A0· 1 danger zone", routeCameraLine(RouteCameras(at(CameraKind.Speed), 1)))
     }
 
     @Test
@@ -1260,7 +1260,7 @@ class RouteCamerasTest {
                 val planned = requireNotNull(controller.directions.value?.cameras)
                 assertEquals(2, planned.cameras.size)
                 assertEquals(1, planned.dangerZones)
-                assertEquals("2 speed cameras on the way · 1 danger zone", routeCameraLine(planned))
+                assertEquals("2 speed cameras on the way\u00A0· 1 danger zone", routeCameraLine(planned))
 
                 // No live warning in France, Germany (even inside the 4 km FR danger-zone span), or on the rest of the route (Austria).
                 val frZone = planned.dangerZoneRanges.single()

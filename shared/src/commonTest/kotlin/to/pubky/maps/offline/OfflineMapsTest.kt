@@ -380,7 +380,7 @@ class OfflineMapsTest {
             advanceTimeBy(QUIET_CHECK)
             runCurrent()
             assertEquals(OfflineMapStatus.Downloading(60, update = true), offline.maps().single().status)
-            assertEquals("Updating · 3.1\u00A0MB so far", areaLine(offline.maps().single()))
+            assertEquals("Updating\u00A0· 3.1\u00A0MB so far", areaLine(offline.maps().single()))
             assertEquals(listOf(light), store.resumed)
             assertTrue(offline.downloading)
 
@@ -408,7 +408,7 @@ class OfflineMapsTest {
             // MapLibre still reports the dark pack Complete from before its walk: the update is not
             // paused, and Resume would do nothing.
             assertEquals(OfflineMapStatus.Downloading(99, update = true), offline.maps().single().status)
-            assertEquals("Updating · 3.1\u00A0MB so far", areaLine(offline.maps().single()))
+            assertEquals("Updating\u00A0· 3.1\u00A0MB so far", areaLine(offline.maps().single()))
             store.progress(dark, PackProgress(PackState.Downloading, 30, 100, 300_000, 25, 250_000))
             assertEquals(OfflineMapStatus.Downloading(65, update = true), offline.maps().single().status)
             store.progress(dark, PackProgress(PackState.Complete, 100, 100, 2_600_000, 80, 2_500_000))

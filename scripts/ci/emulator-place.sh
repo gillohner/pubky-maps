@@ -34,6 +34,10 @@ log="$out/requests.jsonl"
 # shellcheck source=scripts/ci/emulator-lib.sh
 source "$here/emulator-lib.sh"
 
+# The app joins a line's facts with a no-break space before the dot ("5 min · 1.4 km"), so a wrapped
+# line never starts with it; the texts waited for here carry it too.
+nbsp=$(printf '\xc2\xa0')
+
 # Waits up to $2 seconds for a node whose text starts with $1 (the kind line carries the distance
 # once location is granted: "Café · 790 m"); prints its centre.
 wait_for_start() {
@@ -189,7 +193,7 @@ python3 -I -c "import sys; sys.exit(float(sys.argv[1]) < 0.9)" "$same" ||
 
 xy=$(wait_for "Directions" 10) || fail "no Directions on the place page"
 adb shell input tap $xy  # not tap_to: a second tap would ask for the route again, and place_routes.py counts them
-wait_for "5 min · 1.4 km" 40 > /dev/null || fail "no route time and length after Directions"
+wait_for "5 min${nbsp}· 1.4 km" 40 > /dev/null || fail "no route time and length after Directions"
 # Route planning: the route panel is in the search bar's place and names the route's two ends, and
 # the sheet says when the route gets there.
 wait_for "Start: Your location" 5 > /dev/null || fail "the route panel does not name the user's location as the start"
@@ -212,7 +216,7 @@ adb shell input tap $xy  # not tap_to: the chip has no fixed label to tap again 
 wait_for "Report a map error" 10 > /dev/null || fail "no routing credits in Map data: no Report a map error"
 wait_for "© OpenStreetMap contributors" 5 > /dev/null || fail "no routing credits in Map data: no OpenStreetMap credit"
 adb shell input keyevent KEYCODE_BACK
-wait_for "5 min · 1.4 km" 10 > /dev/null || fail "Back from Map data did not return to the route"
+wait_for "5 min${nbsp}· 1.4 km" 10 > /dev/null || fail "Back from Map data did not return to the route"
 # The route's darker edge (RouteLine.kt) on the map above the sheet; taken again every 2 s
 # while MapLibre finishes redrawing the map and route line after Back from Map data.
 wait_route_drawn() {
@@ -272,7 +276,7 @@ wait_gone "Show my location" 20 || fail "the handle did not raise the route shee
 xy=$(wait_for "Walk" 5) || fail "no Walk tab in the route panel"
 adb shell input tap $xy  # not tap_to: a choice
 wait_routes 2 || fail "Walk at Full did not ask for a pedestrian route"
-wait_for "5 min · 1.4 km" 20 > /dev/null || fail "no route on foot"
+wait_for "5 min${nbsp}· 1.4 km" 20 > /dev/null || fail "no route on foot"
 wait_for "Turn left onto Rudolf-Brun-Brücke." 5 > /dev/null || fail "no Rudolf-Brun-Brücke step after Walk at Full"
 check_alive "directions on foot"
 # A tapped step lowers the sheet and the map moves to the turn at zoom 17 (DirectionsController
@@ -303,7 +307,7 @@ sys.exit(0 if ok else 1)" "$out/map-view-$1.json" "$2" "$3" && return 0
 }
 xy=$(wait_for "Turn left onto Rudolf-Brun-Brücke." 5) || fail "no Rudolf-Brun-Brücke step in the list"
 adb shell input tap $xy  # not tap_to: a choice of step
-wait_for "Step 5 of 9 · 330 m" 5 > /dev/null || fail "the route sheet does not show the tapped step"
+wait_for "Step 5 of 9${nbsp}· 330 m" 5 > /dev/null || fail "the route sheet does not show the tapped step"
 # Lowered from the top, the controls ride on the sheet again.
 wait_for "Show my location" 5 > /dev/null || fail "a tapped step did not lower the sheet"
 expect_step_view rudolf-brun 47.374429 8.541692
@@ -311,7 +315,7 @@ screenshot place-step
 check_alive "step on the map"
 xy=$(wait_for "Next step" 3) || fail "no Next step on the route sheet"
 adb shell input tap $xy  # not tap_to: each tap goes a step on
-wait_for "Step 6 of 9 · 210 m" 5 > /dev/null || fail "Next step did not show the next step"
+wait_for "Step 6 of 9${nbsp}· 210 m" 5 > /dev/null || fail "Next step did not show the next step"
 expect_step_view seilergraben 47.374664 8.545873
 check_alive "next step"
 # Swapped, the route goes from the place back to the GPS fix; swapped again, to the place.
@@ -322,14 +326,14 @@ wait_for "Start: Conditorei schober" 5 > /dev/null || fail "the swapped route do
 check_alive "swapped directions"
 adb shell input tap $xy  # not tap_to: it swaps back on a second tap
 wait_for "Start: Your location" 20 > /dev/null || fail "swapping again did not route from the user's location"
-wait_for "5 min · 1.4 km" 20 > /dev/null || fail "no route after swapping again"
+wait_for "5 min${nbsp}· 1.4 km" 20 > /dev/null || fail "no route after swapping again"
 # Back in the route panel leaves route planning: the place's page is back in the sheet, at the
 # lowest stop it was dragged to before Directions, and the search bar over the map.
 xy=$(wait_for "Back" 5) || fail "no Back in the route panel"
 tap_to "$xy" "Back" "Directions" 10 > /dev/null || fail "Back in the route panel did not return to the place's page"
 wait_for "You" 5 > /dev/null || fail "the search bar did not come back after route planning"
 kill $gps 2> /dev/null || true
-if wait_for "Step 6 of 9 · 210 m" 1 > /dev/null; then fail "leaving route planning left its step on the sheet"; fi
+if wait_for "Step 6 of 9${nbsp}· 210 m" 1 > /dev/null; then fail "leaving route planning left its step on the sheet"; fi
 # The handle raises the sheet a stop at a time, up to the top, where the controls riding on it go:
 # two taps from the lowest stop. The handle rises with the sheet, so each tap reads where it is.
 raised=""
@@ -491,7 +495,7 @@ wait_for "Conditorei schober" 30 > /dev/null || fail "no place page for the Cond
 xy=$(wait_for "Directions" 10) || fail "no Directions on the place page opened again"
 adb shell input tap $xy  # not tap_to: a second tap would ask for the route again, and place_routes.py counts them
 wait_for_desc_start "Start: 47.3" 30 > /dev/null || fail "the directions do not start at the dropped pin"
-wait_for "5 min · 1.4 km" 20 > /dev/null || fail "no route from the dropped pin"
+wait_for "5 min${nbsp}· 1.4 km" 20 > /dev/null || fail "no route from the dropped pin"
 sleep 3
 screenshot place-directions-from-pin
 check_alive "directions from the dropped pin"
@@ -501,7 +505,7 @@ wait_for "Choose start" 10 > /dev/null || fail "a tap on the route's start did n
 xy=$(wait_for "Your location" 5) || fail "no Your location row in the search for the start"
 adb shell input tap $xy  # not tap_to: a choice of start, which asks for the route again
 wait_for "Start: Your location" 20 > /dev/null || fail "Your location did not route from the user's location"
-wait_for "5 min · 1.4 km" 20 > /dev/null || fail "no route from the user's location again"
+wait_for "5 min${nbsp}· 1.4 km" 20 > /dev/null || fail "no route from the user's location again"
 check_alive "directions from the user's location again"
 # Start: the route from the GPS fix guides the user (the guidance banner and bar instead of the
 # route panel and sheet): the next step is the first turn, the map follows the fix at zoom 17 (the stored view);
@@ -596,7 +600,7 @@ wait_routes $((asked + 1)) || fail "Find a new route asked for none"
 check_alive "a new route"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Swap start and destination" 10 > /dev/null || fail "Back did not end the guidance and show the route panel again"
-wait_for "5 min · 1.4 km" 10 > /dev/null || fail "Back from the guidance did not show the route again"
+wait_for "5 min${nbsp}· 1.4 km" 10 > /dev/null || fail "Back from the guidance did not show the route again"
 if wait_for "End" 1 > /dev/null; then fail "the guidance bar stayed after Back"; fi
 kill $gps 2> /dev/null || true
 sleep 1

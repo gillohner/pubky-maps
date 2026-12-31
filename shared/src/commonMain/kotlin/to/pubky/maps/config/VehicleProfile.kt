@@ -2,6 +2,7 @@ package to.pubky.maps.config
 
 import to.pubky.maps.place.ChargerPlug
 import to.pubky.maps.place.OsmDetails
+import to.pubky.maps.ui.FACT_SEPARATOR
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -757,7 +758,7 @@ fun emissionsAndStickersSummary(vehicle: VehicleProfile): String {
                 add("Registered: $cities")
             }
         }
-    return parts.joinToString(" · ").ifEmpty { "Not set" }
+    return parts.joinToString(FACT_SEPARATOR).ifEmpty { "Not set" }
 }
 
 /** Concise one-line summary for Settings → My vehicle. */
@@ -783,7 +784,7 @@ fun vehicleSettingsSummary(
             vehicle.spanishDgtLabel?.shortLabel?.let(::add)
             if (vehicle.hasAvoids) add(avoidPhrase(vehicle))
         }
-    return parts.joinToString(" · ")
+    return parts.joinToString(FACT_SEPARATOR)
 }
 
 private fun avoidItems(vehicle: VehicleProfile): List<String> =

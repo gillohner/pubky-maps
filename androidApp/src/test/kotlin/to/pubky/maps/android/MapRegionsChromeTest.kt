@@ -66,7 +66,7 @@ class MapRegionsChromeTest {
     private var mode by mutableStateOf(false)
 
     private val download = RegionNotice.Download("zurich", "Zürich", 180_000_000)
-    private val chip = "Download Zürich · 180\u00A0MB"
+    private val chip = "Download Zürich\u00A0· 180\u00A0MB"
 
     private fun show(
         notice: RegionNotice?,

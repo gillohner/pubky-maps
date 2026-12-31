@@ -48,13 +48,13 @@ class RegionRowsTest {
     fun aHeadingCountsItsPartsOnThePhone() {
         val none = rowOf("germany", RegionsState(loaded = true))
         assertEquals(RegionRowState.Heading(onPhone = 0, regions = 2, bytes = 616_000), none.state)
-        assertEquals("2 regions · 0.6\u00A0MB", none.supportingLine)
+        assertEquals("2 regions\u00A0· 0.6\u00A0MB", none.supportingLine)
         val one = rowOf("germany", RegionsState(loaded = true, installed = listOf(packOf("berlin"))))
-        assertEquals("1 of 2 on this phone · 0.6\u00A0MB", one.supportingLine)
+        assertEquals("1 of 2 on this phone\u00A0· 0.6\u00A0MB", one.supportingLine)
         // A continent counts the regions of its countries too.
         val europe = rowOf("europe", RegionsState(loaded = true, installed = listOf(packOf("berlin"), packOf("liechtenstein"))))
         assertEquals(RegionRowState.Heading(onPhone = 2, regions = 4, bytes = 1_005_400), europe.state)
-        assertEquals("1 region · 1.0\u00A0MB", stateLine(RegionRowState.Heading(0, 1, 1_000_000)))
+        assertEquals("1 region\u00A0· 1.0\u00A0MB", stateLine(RegionRowState.Heading(0, 1, 1_000_000)))
     }
 
     @Test
@@ -63,11 +63,11 @@ class RegionRowsTest {
             phase: DownloadPhase,
             done: Long = 0,
         ) = rowOf("switzerland", RegionsState(loaded = true, downloads = listOf(downloading("switzerland", phase, done)))).supportingLine
-        assertEquals("Waits for Wi-Fi · 0.4\u00A0MB", line(DownloadPhase.Waiting(WaitReason.WiFi)))
-        assertEquals("Waits for a connection · 0.4\u00A0MB", line(DownloadPhase.Waiting(WaitReason.Connection)))
-        assertEquals("Waits its turn · 0.4\u00A0MB", line(DownloadPhase.Waiting(WaitReason.Turn)))
+        assertEquals("Waits for Wi-Fi\u00A0· 0.4\u00A0MB", line(DownloadPhase.Waiting(WaitReason.WiFi)))
+        assertEquals("Waits for a connection\u00A0· 0.4\u00A0MB", line(DownloadPhase.Waiting(WaitReason.Connection)))
+        assertEquals("Waits its turn\u00A0· 0.4\u00A0MB", line(DownloadPhase.Waiting(WaitReason.Turn)))
         assertEquals("0.1 of 0.4\u00A0MB", line(DownloadPhase.Downloading, done = 128_000))
-        assertEquals("Paused · 0.1 of 0.4\u00A0MB", line(DownloadPhase.Paused, done = 128_000))
+        assertEquals("Paused\u00A0· 0.1 of 0.4\u00A0MB", line(DownloadPhase.Paused, done = 128_000))
         assertEquals("Checking the download…", line(DownloadPhase.Checking, done = 385_000))
         assertEquals("Failed: The downloaded file was damaged.", line(DownloadPhase.Failed("The downloaded file was damaged.")))
         assertEquals("128 of 312\u00A0MB", doneOf(128_000_000, 312_000_000))
@@ -94,7 +94,7 @@ class RegionRowsTest {
     fun aRegionOnThePhoneShowsItsSizeAndTheMonthOfItsMapData() {
         val row = rowOf("switzerland", RegionsState(loaded = true, installed = listOf(packOf("switzerland"))))
         assertEquals(RegionRowState.OnPhone(385_000, "October 2026"), row.state)
-        assertEquals("0.4\u00A0MB · October 2026", row.supportingLine)
+        assertEquals("0.4\u00A0MB\u00A0· October 2026", row.supportingLine)
         // Without a date of the map data, the month the list was written.
         val undated = packOf("switzerland").copy(mapData = null, built = Instant.parse("2026-12-13T18:56:05Z").toEpochMilliseconds())
         assertEquals("December 2026", monthOf(undated))
@@ -110,7 +110,7 @@ class RegionRowsTest {
         assertEquals(350_000, updateBytes(old, tree))
         val row = rowOf("switzerland", phone)
         assertEquals(RegionRowState.UpdateWaits(350_000), row.state)
-        assertEquals("Update · 0.4\u00A0MB", row.supportingLine)
+        assertEquals("Update\u00A0· 0.4\u00A0MB", row.supportingLine)
         assertNull(updateBytes(current, tree))
         // An update the app began and that waits for Wi-Fi reads the same; one that runs shows as a download.
         val waiting =
@@ -139,8 +139,8 @@ class RegionRowsTest {
             )
         val rows = onPhoneRows(tree, phone)
         assertEquals(listOf("switzerland", "berlin", "west-berlin"), rows.map { it.id })
-        assertEquals("Europe · 0.0 of 0.4\u00A0MB", rows[0].supportingLine)
-        assertEquals("Germany · 0.1\u00A0MB · October 2026", rows[1].supportingLine)
+        assertEquals("Europe\u00A0· 0.0 of 0.4\u00A0MB", rows[0].supportingLine)
+        assertEquals("Germany\u00A0· 0.1\u00A0MB\u00A0· October 2026", rows[1].supportingLine)
         // A region the list no longer names stays, with no update.
         assertEquals(RegionRowState.OnPhone(66_000, "October 2026"), rows[2].state)
         // The total counts the world pack.

@@ -81,7 +81,7 @@ class OfflineMapRowTest {
     @Test
     fun aPausedDownloadEndsInItsRingWithResume() {
         list(OfflineMap("b", "Lugano", 1, OfflineMapStatus.Paused(64), 9_100_000))
-        compose.onNodeWithText("Paused · 9.1 MB so far").assertExists()
+        compose.onNodeWithText("Paused\u00A0· 9.1 MB so far").assertExists()
         compose.onNodeWithContentDescription("Resume the download of Lugano").performClick()
         assertEquals(listOf("b"), resumed)
     }

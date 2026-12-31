@@ -367,18 +367,18 @@ class GuidanceViewsTest {
         }
         repeat(3) { compose.mainClock.advanceTimeByFrame() }
         // Both for a moment: the route's sheet on its way out, the bar on its way in.
-        compose.onNodeWithText("5 min · 1.4 km").assertExists()
+        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertExists()
         compose.onNodeWithText("End").assertExists()
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
-        compose.onNodeWithText("5 min · 1.4 km").assertDoesNotExist()
+        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertDoesNotExist()
         compose.onNodeWithContentDescription("Swap start and destination").assertDoesNotExist()
         assertEquals(3, tapTargets().size)
         guidance = null
         compose.waitForIdle()
         compose.onNodeWithText("End").assertDoesNotExist()
         compose.onNodeWithContentDescription("Swap start and destination").assertIsDisplayed()
-        compose.onNodeWithText("5 min · 1.4 km").assertIsDisplayed()
+        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertIsDisplayed()
     }
 
     @Test

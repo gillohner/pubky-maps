@@ -3,6 +3,7 @@ package to.pubky.maps.offline.regions
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
+import to.pubky.maps.ui.factsLine
 import kotlin.time.Instant
 
 /** What a region's row in Offline maps shows. */
@@ -68,7 +69,7 @@ data class RegionRow(
         get() {
             val line = stateLine(state)
             val failed = state is RegionRowState.Failed || state is RegionRowState.UpdateFailed
-            return if (context == null || failed) line else "$context · $line"
+            return if (context == null || failed) line else factsLine(context, line)
         }
 
     /** The share of the download on the phone, 0 to 1; null where the row shows no ring with a value. */
@@ -91,9 +92,9 @@ internal fun stateLine(state: RegionRowState): String =
         is RegionRowState.Heading -> {
             val size = formatRegionSize(state.bytes)
             when {
-                state.onPhone > 0 -> "${state.onPhone} of ${state.regions} on this phone · $size"
-                state.regions == 1 -> "1 region · $size"
-                else -> "${state.regions} regions · $size"
+                state.onPhone > 0 -> factsLine("${state.onPhone} of ${state.regions} on this phone", size)
+                state.regions == 1 -> factsLine("1 region", size)
+                else -> factsLine("${state.regions} regions", size)
             }
         }
 
@@ -104,9 +105,9 @@ internal fun stateLine(state: RegionRowState): String =
         is RegionRowState.Waiting -> {
             val size = formatRegionSize(state.bytes)
             when (state.reason) {
-                WaitReason.WiFi -> "Waits for Wi-Fi · $size"
-                WaitReason.Connection -> "Waits for a connection · $size"
-                WaitReason.Turn -> "Waits its turn · $size"
+                WaitReason.WiFi -> factsLine("Waits for Wi-Fi", size)
+                WaitReason.Connection -> factsLine("Waits for a connection", size)
+                WaitReason.Turn -> factsLine("Waits its turn", size)
             }
         }
 
@@ -115,7 +116,7 @@ internal fun stateLine(state: RegionRowState): String =
         }
 
         is RegionRowState.Paused -> {
-            "Paused · ${doneOf(state.done, state.bytes)}"
+            factsLine("Paused", doneOf(state.done, state.bytes))
         }
 
         RegionRowState.Checking -> {
@@ -123,11 +124,11 @@ internal fun stateLine(state: RegionRowState): String =
         }
 
         is RegionRowState.OnPhone -> {
-            listOfNotNull(formatRegionSize(state.bytes), state.date).joinToString(" · ")
+            factsLine(formatRegionSize(state.bytes), state.date)
         }
 
         is RegionRowState.UpdateWaits -> {
-            "Update · ${formatRegionSize(state.bytes)}"
+            factsLine("Update", formatRegionSize(state.bytes))
         }
 
         is RegionRowState.Failed -> {

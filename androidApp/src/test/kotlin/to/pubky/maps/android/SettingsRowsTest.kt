@@ -211,7 +211,7 @@ class SettingsRowsTest {
                 )
             }
         }
-        compose.onNodeWithText("Car · 10.5 ft high").assertExists()
+        compose.onNodeWithText("Car\u00A0· 10.5 ft high").assertExists()
     }
 
     @Test

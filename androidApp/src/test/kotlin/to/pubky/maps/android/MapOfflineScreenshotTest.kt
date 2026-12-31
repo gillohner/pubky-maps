@@ -201,7 +201,7 @@ class MapOfflineScreenshotTest {
         captureScreenRoboImage("screenshots/map-offline-sheet-phone-light.png")
         compose.onNodeWithText("Offline mode").performClick()
         compose.onNodeWithText("Offline maps").performClick()
-        compose.onNodeWithText("Download Zürich · 180 MB").performClick()
+        compose.onNodeWithText("Download Zürich\u00A0· 180 MB").performClick()
         assertEquals(listOf("mode false", "offline maps", "tap"), calls)
     }
 }
