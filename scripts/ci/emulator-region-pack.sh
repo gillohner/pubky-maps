@@ -78,7 +78,9 @@ JSON
     adb shell run-as "$pkg" mkdir -p no_backup
     adb shell run-as "$pkg" cp /data/local/tmp/pubky-maps-view.json no_backup/map-view.json
     adb shell run-as "$pkg" rm -f no_backup/maplibre.db no_backup/maplibre.db-journal no_backup/maplibre.db-wal no_backup/maplibre.db-shm
-    adb logcat -c || true
+    # pack_tiles and check_strict_mode read the log since this start: a clear that left the view
+    # before's tile lines would let zoom 20 pass on zoom 17's zoom 14 tiles.
+    clear_logcat "PubkyMapsRegionProbe: tile " -s PubkyMapsRegionProbe:I || fail "logcat could not be cleared of the view before's tiles ($1, zoom $4)"
     adb logcat -b crash -c || true
     local started
     started=$(adb shell am start -W -n "$pkg/.android.MainActivity" 2>&1) || true

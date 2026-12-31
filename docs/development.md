@@ -365,7 +365,10 @@ the push changed one of them.
      tile.
 4. Each view must draw (many colours, no single one over nearly all of the map) with no "could not
    load" notice, and both variants must agree on 90 % of the map's pixels (`scripts/ci/png_same.py`).
-   StrictMode's reports are read after each view, as each start clears the log.
+   StrictMode's reports are read after each view, as each start clears the log. The clear goes
+   through `clear_logcat` (see the offline regions test below) and the test fails when a tile line
+   of the view before is left: zoom 17 and 20 both read zoom 14 tiles, and the native views must
+   log none.
 
 The screenshots are `<variant>-z<zoom>.png` in the artifact `region-pack-api35`, with
 `region-probe.json` (the pack's sizes and tile counts). `scripts/ci/region-pack-check.py` (build job)
