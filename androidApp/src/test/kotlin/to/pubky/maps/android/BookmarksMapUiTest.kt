@@ -240,7 +240,7 @@ class BookmarksMapUiTest {
             }
         }
         compose.onNodeWithText("Bookmarked places").assertIsDisplayed()
-        compose.onNodeWithText("1\u00A0of\u00A02 places on map · Café · Nearest").assertIsDisplayed()
+        compose.onNodeWithText("1\u00A0of\u00A02 places on map\u00A0· Café\u00A0· Nearest").assertIsDisplayed()
         compose.onNodeWithText("Conditorei Schober").assertIsDisplayed()
         compose.onAllNodesWithText("Close bookmarked places").assertCountEquals(0)
         assertEquals(0, phoneCloses)

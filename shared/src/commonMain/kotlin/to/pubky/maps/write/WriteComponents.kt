@@ -57,6 +57,8 @@ import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.TextIcon
+import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.keepFactSeparators
 import kotlin.math.roundToInt
 
 /**
@@ -191,7 +193,7 @@ internal fun RowFacts(
 internal fun rowFactsText(
     facts: String?,
     pending: Boolean,
-): String = listOfNotNull(facts, "not sent yet".takeIf { pending }).joinToString(" · ").replaceFirstChar { it.uppercase() }
+): String = factsLine(facts?.let(::keepFactSeparators), "not sent yet".takeIf { pending }).replaceFirstChar { it.uppercase() }
 
 /** The test tag of the clock before "Not sent yet" ([FactsText]). */
 const val PENDING_CLOCK_TAG = "pending-clock"

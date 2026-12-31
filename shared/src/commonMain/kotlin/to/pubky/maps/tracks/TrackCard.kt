@@ -52,6 +52,7 @@ import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.ActionTooltip
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSheet
 import to.pubky.maps.ui.SheetFrame
@@ -439,7 +440,7 @@ internal fun trackFacts(
     spoken: Boolean = false,
     unit: DistanceUnit = DistanceUnit.Kilometres,
 ): String {
-    val separator = if (spoken) ", " else " · "
+    val separator = if (spoken) ", " else FACT_SEPARATOR
     val parts = track.lines.size
     val shown = track.waypoints.size
     val waypoints =
@@ -493,7 +494,7 @@ internal fun trackSource(
     val started = track.started?.toLocalDateTime(zone) ?: return GPX_SOURCE
     // No-break spaces: a line that wraps (a large font) breaks between the date and time and the source.
     val at = "${dateText(started.date)}, ${clock(started.hour * 60 + started.minute)}"
-    return "${at.replace(' ', '\u00A0')} · ${GPX_SOURCE.replace(' ', '\u00A0')}"
+    return "${at.replace(' ', '\u00A0')}$FACT_SEPARATOR${GPX_SOURCE.replace(' ', '\u00A0')}"
 }
 
 private const val GPX_SOURCE = "From a GPX file"

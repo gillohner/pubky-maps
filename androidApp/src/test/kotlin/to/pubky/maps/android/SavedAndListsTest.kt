@@ -142,15 +142,15 @@ class SavedAndListsTest {
             }
         }
         openBookmarks()
-        compose.onNodeWithText("Café · Napfgasse 4, 8001 Zürich").assertExists()
+        compose.onNodeWithText("Café\u00A0· Napfgasse 4, 8001 Zürich").assertExists()
         // Two Coops on different streets are told apart by their summaries: no point needed.
-        compose.onNodeWithText("Supermarket · Bahnhofbrücke 1").assertExists()
-        compose.onNodeWithText("Supermarket · Theaterstrasse 2").assertExists()
+        compose.onNodeWithText("Supermarket\u00A0· Bahnhofbrücke 1").assertExists()
+        compose.onNodeWithText("Supermarket\u00A0· Theaterstrasse 2").assertExists()
         compose.onAllNodesWithText("47.37586, 8.54253", substring = true).assertCountEquals(0)
         back()
         compose.onNodeWithText("Coffee in Zürich").performClick()
         // The collection's page says it too.
-        compose.onNodeWithText("Café · Napfgasse 4, 8001 Zürich").assertExists()
+        compose.onNodeWithText("Café\u00A0· Napfgasse 4, 8001 Zürich").assertExists()
     }
 
     @Test
@@ -245,13 +245,13 @@ class SavedAndListsTest {
         // The bare Coop shows where it is; the other is told by its summary alone.
         openBookmarks()
         compose.onNodeWithText("47.36722, 8.54493").assertExists()
-        compose.onNodeWithText("Supermarket · Bahnhofbrücke 1").assertExists()
+        compose.onNodeWithText("Supermarket\u00A0· Bahnhofbrücke 1").assertExists()
         compose.onAllNodesWithText("47.37586, 8.54253", substring = true).assertCountEquals(0)
         back()
         compose.onNodeWithText("Groceries").performClick()
         // On the collection's page too.
         compose.onNodeWithText("47.36722, 8.54493").assertExists()
-        compose.onNodeWithText("Supermarket · Bahnhofbrücke 1").assertExists()
+        compose.onNodeWithText("Supermarket\u00A0· Bahnhofbrücke 1").assertExists()
         compose.onAllNodesWithText("47.37586, 8.54253", substring = true).assertCountEquals(0)
     }
 

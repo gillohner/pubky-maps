@@ -751,8 +751,8 @@ class MyPostsUiTest {
                 )
             }
         }
-        compose.onNodeWithText("Rating · ★ 4.5 · Great coffee").assertIsDisplayed()
-        compose.onAllNodesWithText("Paid here · Paid with Lightning", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("Rating\u00A0· ★ 4.5 · Great coffee").assertIsDisplayed()
+        compose.onAllNodesWithText("Paid here\u00A0· Paid with Lightning", substring = true).assertCountEquals(0)
         compose.onNodeWithContentDescription("Delete rating").performClick()
         compose.onNodeWithText("Delete this rating?").assertIsDisplayed()
         compose.onNodeWithText("Delete").performClick()
@@ -813,15 +813,15 @@ class MyPostsUiTest {
             assertTrue("$chip touch target too small: $bounds", bounds.height >= TouchTarget.value - 1f)
         }
         compose.onNodeWithText("Sunny terrace").assertIsDisplayed()
-        compose.onNodeWithText("Paid here · Paid with Lightning").assertIsDisplayed()
-        compose.onNodeWithText("Condition · Drinking water: ok").assertIsDisplayed()
-        compose.onNodeWithText("Found · Chanterelle (Cantharellus cibarius)").assertIsDisplayed()
+        compose.onNodeWithText("Paid here\u00A0· Paid with Lightning").assertIsDisplayed()
+        compose.onNodeWithText("Condition\u00A0· Drinking water: ok").assertIsDisplayed()
+        compose.onNodeWithText("Found\u00A0· Chanterelle (Cantharellus cibarius)").assertIsDisplayed()
 
         compose.onNodeWithText("Payments").performClick()
         compose.onNodeWithText("Payments").assertIsSelected()
-        compose.onNodeWithText("Paid here · Paid with Lightning").assertIsDisplayed()
+        compose.onNodeWithText("Paid here\u00A0· Paid with Lightning").assertIsDisplayed()
         compose.onAllNodesWithText("Sunny terrace").assertCountEquals(0)
-        compose.onAllNodesWithText("Condition · Drinking water: ok").assertCountEquals(0)
+        compose.onAllNodesWithText("Condition\u00A0· Drinking water: ok").assertCountEquals(0)
 
         // Tapping the active chip again returns to All.
         compose.onNodeWithText("Payments").performClick()
@@ -854,7 +854,7 @@ class MyPostsUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("All").assertIsSelected()
         compose.onNodeWithText("Sunny terrace").assertIsDisplayed()
-        compose.onNodeWithText("Paid here · Paid with Lightning").assertIsDisplayed()
+        compose.onNodeWithText("Paid here\u00A0· Paid with Lightning").assertIsDisplayed()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -1039,8 +1039,8 @@ class MyPostsUiTest {
             compose.onNodeWithText("Posts").assertIsDisplayed()
             compose.onNodeWithText("Payments").assertIsDisplayed()
             compose.onNodeWithText("Conditions").assertIsDisplayed()
-            compose.onNodeWithText("Paid here · Paid with Lightning").assertIsDisplayed()
-            compose.onNodeWithText("Condition · Toilet: ok").assertIsDisplayed()
+            compose.onNodeWithText("Paid here\u00A0· Paid with Lightning").assertIsDisplayed()
+            compose.onNodeWithText("Condition\u00A0· Toilet: ok").assertIsDisplayed()
             assertTrue(
                 typedIndex.state.value.posts
                     .none { it.author == otherUser },
@@ -1052,7 +1052,7 @@ class MyPostsUiTest {
             }
             runCurrent()
             compose.waitForIdle()
-            compose.onAllNodesWithText("Paid here · Paid with Lightning").assertCountEquals(0)
+            compose.onAllNodesWithText("Paid here\u00A0· Paid with Lightning").assertCountEquals(0)
         }
 
     @Test

@@ -5,9 +5,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
@@ -27,6 +29,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.write.Kept
+import to.pubky.maps.write.ListChoice
+import to.pubky.maps.write.ListPage
+import to.pubky.maps.write.ListPageState
 import to.pubky.maps.write.OwnList
 import to.pubky.maps.write.PENDING_CLOCK_TAG
 import to.pubky.maps.write.SavedRow
@@ -37,7 +42,8 @@ import to.pubky.maps.write.SavedScreenState
  * A row's facts with the clock of what waits to be sent ("1 place · not sent yet"): the clock stands
  * before the first word and the lines after the first start under it, on the whole width, instead of
  * a column beside the clock with the clock centred on all its lines (200 % font on a 280 dp split
- * screen). Native graphics, so text is measured with real fonts.
+ * screen). A wrapped line never starts with the dot between two facts. Native graphics, so text is
+ * measured with real fonts.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -47,7 +53,7 @@ class PendingFactsLargeFontTest {
     val compose = createComposeRule()
 
     private val pk = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
-    private val waiting = "1 place · not sent yet"
+    private val waiting = "1 place\u00A0· not sent yet"
 
     private fun show(
         fontScale: Float,
@@ -182,5 +188,66 @@ class PendingFactsLargeFontTest {
         assertEquals("'$waiting' is one line", 1, layout.lineCount)
         assertClockBeforeTheFirstWord(facts, layout)
         assertTrue("one line of bodyMedium: ${facts.bottom - facts.top}", facts.bottom - facts.top <= 22.dp)
+    }
+
+    /**
+     * At 200 % on a split screen "0 places · not sent yet" (Old town) wraps after "places": the dot stays
+     * at the end of the first line, so the second does not start with it as a list mark would.
+     */
+    @Test
+    fun aWrappedFactsLineNeverStartsWithTheDot() {
+        show(2f)
+        val nodes = compose.onAllNodesWithText("not sent yet", substring = true, useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals("both waiting rows show their facts", 2, nodes.size)
+        for (node in nodes) {
+            val results = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action!!(results)
+            val layout = results.single()
+            val text = layout.layoutInput.text.text
+            assertTrue("'$text' wraps at 200 %", layout.lineCount >= 2)
+            for (line in 1 until layout.lineCount) {
+                val start = text.substring(layout.getLineStart(line), layout.getLineEnd(line))
+                assertTrue("line ${line + 1} of '$text' starts with the dot: '$start'", !start.trimStart().startsWith("·"))
+            }
+        }
+    }
+
+    /**
+     * Add to collection, from a place page: a collection not sent yet has the clock and the same facts
+     * line as on Bookmarks, so at 200 % its dot does not start the second line either.
+     */
+    @Test
+    fun theAddToCollectionPickerShowsAWaitingCollectionAsBookmarksDoes() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    ListPage(
+                        state =
+                            ListPageState(
+                                placeName = "Bakery",
+                                lists =
+                                    listOf(
+                                        ListChoice(OwnList("phone:1", Kept.Phone, "Old town", emptyList(), pending = true), holds = false),
+                                    ),
+                            ),
+                        onToggle = {},
+                        onNewOpenChange = {},
+                        onNewNameChange = {},
+                        onNewDescriptionChange = {},
+                        onNewKeptChange = {},
+                        onCreate = {},
+                        onClose = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onAllNodesWithTag(PENDING_CLOCK_TAG, useUnmergedTree = true).assertCountEquals(1)
+        val layout = layoutOf("0 places\u00A0· not sent yet")
+        assertTrue("it wraps at 200 %", layout.lineCount >= 2)
+        val text = layout.layoutInput.text.text
+        val second = text.substring(layout.getLineStart(1))
+        assertTrue("the second line '$second' does not start with the dot", !second.trimStart().startsWith("·"))
     }
 }

@@ -79,6 +79,7 @@ import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.write.FactsText
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.PhotoInput
@@ -451,7 +452,7 @@ private fun MyPostRow(
     timeZone: TimeZone,
 ) {
     val dateLine = postAgeText(item.at, nowMillis, timeZone)
-    val bodyLine = item.typedKindTitle?.takeUnless { it == item.text }?.let { "$it · ${item.text}" } ?: item.text
+    val bodyLine = item.typedKindTitle?.takeUnless { it == item.text }?.let { factsLine(it, item.text) } ?: item.text
     val hasPhotoSources = item.photo && (item.photoFiles.isNotEmpty() || item.photoAttachments.isNotEmpty())
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = Space.md)) {
         Row(

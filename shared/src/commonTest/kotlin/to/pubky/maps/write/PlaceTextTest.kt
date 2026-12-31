@@ -91,8 +91,8 @@ class PlaceTextTest {
 
     @Test
     fun theLineUnderANameSaysWhatAndWhereThenThePointWhenNeeded() {
-        assertEquals("Café · Napfgasse 4, 8001 Zürich", savedLine("Café · Napfgasse 4, 8001 Zürich", null))
-        assertEquals("Supermarket · 47.37689, 8.54169", savedLine("Supermarket", "47.37689, 8.54169"))
+        assertEquals("Café\u00A0· Napfgasse 4, 8001 Zürich", savedLine("Café · Napfgasse 4, 8001 Zürich", null))
+        assertEquals("Supermarket\u00A0· 47.37689, 8.54169", savedLine("Supermarket", "47.37689, 8.54169"))
         assertEquals("47.37689, 8.54169", savedLine(null, "47.37689, 8.54169"))
         assertEquals(null, savedLine(null, null))
     }

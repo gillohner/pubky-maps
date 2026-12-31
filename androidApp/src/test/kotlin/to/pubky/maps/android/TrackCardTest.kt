@@ -161,14 +161,14 @@ class TrackCardTest {
         val climbing = hike.copy(track = hike.track.copy(climb = Climb(up = 468.0, down = 7.0)))
         compose.setContent { PubkyMapsTheme { TrackPanel(climbing, onClose = {}) } }
         compose.onNodeWithContentDescription("Track, 4.8 km, 468 m up, 7 m down").assertExists()
-        compose.onNodeWithText("Track · 4.8 km · ↑\u00A0468\u00A0m ↓\u00A07\u00A0m").assertExists()
+        compose.onNodeWithText("Track\u00A0· 4.8 km\u00A0· ↑\u00A0468\u00A0m ↓\u00A07\u00A0m").assertExists()
     }
 
     @Test
     fun aRecordedTracksCardSaysWhenItStarted() {
         val recorded = hike.copy(track = hike.track.copy(duration = 1.hours, started = Instant.parse("2026-11-29T08:12:00Z")))
         compose.setContent { PubkyMapsTheme { TrackPanel(recorded, onClose = {}, zone = TimeZone.of("Europe/Zurich")) } }
-        compose.onNodeWithText("29\u00A0Nov\u00A02026,\u00A009:12 · From\u00A0a\u00A0GPX\u00A0file").assertExists()
+        compose.onNodeWithText("29\u00A0Nov\u00A02026,\u00A009:12\u00A0· From\u00A0a\u00A0GPX\u00A0file").assertExists()
     }
 
     @Test
@@ -197,7 +197,7 @@ class TrackCardTest {
         val flat = hike.copy(track = hike.track.copy(climb = Climb(up = 0.4, down = 0.2), profile = profile))
         compose.setContent { PubkyMapsTheme { TrackPanel(flat, onClose = {}) } }
         compose.onAllNodesWithContentDescription("Elevation profile", substring = true).assertCountEquals(0)
-        compose.onNodeWithText("Track · 4.8 km").assertExists()
+        compose.onNodeWithText("Track\u00A0· 4.8 km").assertExists()
     }
 
     @Test

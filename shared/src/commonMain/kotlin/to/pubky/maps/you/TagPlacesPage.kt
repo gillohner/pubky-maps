@@ -42,6 +42,7 @@ import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.write.ROW_LINES
 import to.pubky.maps.write.RowFacts
 
@@ -218,5 +219,5 @@ internal fun tagPlaceCountText(count: Int): String = if (count == 1) "1 place" e
 internal fun tagPlacesSummary(group: YouTagGroup): String {
     val countText = tagPlaceCountText(group.count)
     val pending = group.places.count { it.pending }
-    return if (pending > 0) "$countText · $pending not sent yet" else countText
+    return if (pending > 0) factsLine(countText, "$pending not sent yet") else countText
 }

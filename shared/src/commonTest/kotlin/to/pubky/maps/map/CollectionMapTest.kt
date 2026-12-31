@@ -103,7 +103,7 @@ class CollectionMapTest {
         assertEquals("2\u00A0of\u00A03 places on map", collectionMapCountText(shown))
         assertEquals(listOf(1, null, 2), shown.places.map { it.number })
         assertEquals("Conditorei Schober", shown.places[0].name)
-        assertEquals("Café · Napfgasse 4", shown.places[0].line)
+        assertEquals("Café\u00A0· Napfgasse 4", shown.places[0].line)
         assertEquals("Hidden bench", shown.places[1].name)
         assertEquals(NO_COLLECTION_LOCATION_TEXT, shown.places[1].line)
         assertEquals(GeoPoint(47.37689, 8.54169), shown.places[2].point)
@@ -360,20 +360,20 @@ class CollectionMapTest {
         assertEquals(listOf(schober, geoPlace, unplaced), shown.places.map { it.place })
         assertEquals(2, shown.placedCount)
         assertEquals(listOf(null, null, null), shown.places.map { it.number })
-        assertEquals("2\u00A0of\u00A03 places on map · Café · Nearest", bookmarksMapCountText(shown))
-        assertTrue(shown.places[0].line?.contains("Café · Napfgasse 4") == true)
-        assertTrue(shown.places[0].line?.contains(" m · ") == true)
+        assertEquals("2\u00A0of\u00A03 places on map\u00A0· Café\u00A0· Nearest", bookmarksMapCountText(shown))
+        assertTrue(shown.places[0].line?.contains("Café\u00A0· Napfgasse 4") == true)
+        assertTrue(shown.places[0].line?.contains(" m\u00A0· ") == true)
         assertTrue(shown.places[1].pointPage)
         assertEquals(NO_COLLECTION_LOCATION_TEXT, shown.places[2].line)
 
         val imperial = assertNotNull(shownBookmarksOf(request.copy(query = "Schober"), own, DistanceUnit.MilesFeet))
         assertEquals(1, imperial.places.size)
-        assertEquals("1 place · Café · “Schober” · Nearest", bookmarksMapCountText(imperial))
+        assertEquals("1 place\u00A0· Café\u00A0· “Schober”\u00A0· Nearest", bookmarksMapCountText(imperial))
         assertTrue(
             imperial.places
                 .single()
                 .line
-                ?.contains(" ft · ") == true,
+                ?.contains(" ft\u00A0· ") == true,
         )
     }
 

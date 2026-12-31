@@ -91,6 +91,8 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.ui.makeRoom
 
 /** A bookmark or a collection entry on the Bookmarks page: the place as stored, its name when known. */
@@ -852,7 +854,7 @@ internal fun bookmarksFacts(places: List<SavedRow>): String {
     val count = places.size
     val pending = places.count { it.pending }
     val total = if (count == 1) "1 place" else "$count places"
-    return if (pending == 0) total else "$total · $pending not sent yet"
+    return if (pending == 0) total else factsLine(total, "$pending not sent yet")
 }
 
 /** The bookmarked places, with sort (Newest, Nearest, Name), kind and text filters, and multi-select. */
@@ -1010,7 +1012,7 @@ private fun BookmarkedPlacesPage(
                     } else {
                         null
                     }
-                val line = listOfNotNull(distance, savedLine(row.summary, where)).joinToString(" · ").ifEmpty { null }
+                val line = factsLine(distance, savedLine(row.summary, where)).ifEmpty { null }
                 PlaceRow(
                     row = row,
                     line = line,
@@ -1156,7 +1158,7 @@ private fun AddBookmarksToCollectionPage(
                                     room == 1 -> "room for 1 more"
                                     else -> "room for $room more"
                                 }
-                            RowFacts("${list.placesText} · $roomText", list.kept.takeIf { it != listsKept }, list.pending)
+                            RowFacts(factsLine(list.placesText, roomText), list.kept.takeIf { it != listsKept }, list.pending)
                         }
                     }
                 },
@@ -1505,7 +1507,7 @@ internal fun sameName(name: String?): String? = name?.trim()?.lowercase()?.takeI
 internal fun savedLine(
     summary: String?,
     where: String?,
-): String? = listOfNotNull(summary, where).joinToString(" · ").ifEmpty { null }
+): String? = factsLine(summary?.let(::keepFactSeparators), where).ifEmpty { null }
 
 /**
  * Where a place is, for a row its name and summary do not tell from another place ([rowsToTellApart]): its point ("47.37689,

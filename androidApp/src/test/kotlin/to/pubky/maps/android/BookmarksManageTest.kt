@@ -194,7 +194,7 @@ class BookmarksManageTest {
         compose.waitForIdle()
         compose.onNodeWithText("Sort: Nearest").assertIsDisplayed()
         // Lindenhof is ~18 m from (47.3728, 8.5410), so its row shows a metre distance.
-        compose.onNodeWithText(" m · Park · Altstadt, Zürich", substring = true).assertIsDisplayed()
+        compose.onNodeWithText(" m\u00A0· Park\u00A0· Altstadt, Zürich", substring = true).assertIsDisplayed()
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -404,8 +404,8 @@ class BookmarksManageTest {
         compose.onNodeWithText("Full list").assertIsNotEnabled()
         compose.onNodeWithText("Full: 100 of 100 places").assertIsDisplayed()
         compose.onNodeWithText("Nearly full").assertIsNotEnabled()
-        compose.onNodeWithText("99 places · only room for 1 more").assertIsDisplayed()
-        compose.onNodeWithText("1 place · room for 99 more").assertIsDisplayed()
+        compose.onNodeWithText("99 places\u00A0· only room for 1 more").assertIsDisplayed()
+        compose.onNodeWithText("1 place\u00A0· room for 99 more").assertIsDisplayed()
 
         // Refused collection pick keeps the picker and selection open.
         compose.onNodeWithText("Roomy").performClick()
