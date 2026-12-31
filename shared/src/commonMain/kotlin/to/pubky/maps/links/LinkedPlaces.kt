@@ -295,8 +295,6 @@ class LinkedPlaces(
 class AppLinks(
     val mapLinks: MapLinks,
     val linkedPlaces: LinkedPlaces,
-    /** Texts of links other apps sent (`VIEW`/`SEND` intents), each to be opened once. */
-    val incoming: Flow<String>,
     /** Shares text through the system share sheet. */
     val share: (String) -> Unit,
     /** Which map apps are on the phone, for "Open in". */

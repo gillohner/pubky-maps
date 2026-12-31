@@ -1619,8 +1619,12 @@ fun TrackFitEffect(
     // at the usual size. While guidance or the area picker has the map, all of it waits for the map to
     // be free (trackFit): closing the place guidance leads to would end the guidance.
     var trackFittedAt by rememberSaveable { mutableLongStateOf(0L) }
-    LaunchedEffect(track?.openedAt, mapTaken) {
+    LaunchedEffect(track?.openedAt, track?.fitOnOpen, mapTaken) {
         val fit = trackFit(track?.openedAt, trackFittedAt, mapTaken)
+        if (track != null && !track.fitOnOpen) {
+            trackFittedAt = track.openedAt
+            return@LaunchedEffect
+        }
         trackFittedAt = fit.fittedAt
         val opened = track?.takeIf { fit.now } ?: return@LaunchedEffect
         closeSearch()

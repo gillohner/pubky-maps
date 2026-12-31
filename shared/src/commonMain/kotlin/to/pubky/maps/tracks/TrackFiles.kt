@@ -58,6 +58,8 @@ data class OpenTrack(
     val openedAt: Long,
     /** SHA-256 hex digest of the GPX file text, used to detect whether this track is already saved in Routes. */
     val gpxHash: String? = null,
+    /** Whether the map should fit to this track and close any open place when shown. */
+    val fitOnOpen: Boolean = true,
 ) {
     companion object {
         /** The [openedAt] of a track kept from an earlier run: shown where the user left the map. */
@@ -99,6 +101,7 @@ class TrackFiles(
     private var openToken = 0L
     private var activeOpenToken = 0L
     private var activeKeptToken = 0L
+    private var fitPendingToken = 0L
 
     private fun updateOpening() {
         _opening.value = activeOpenToken != 0L || activeKeptToken != 0L
@@ -161,6 +164,7 @@ class TrackFiles(
         asked++
         val token = ++openToken
         activeOpenToken = token
+        fitPendingToken = token
         updateOpening()
         job =
             scope.launch {
@@ -184,7 +188,14 @@ class TrackFiles(
                                     val (track, hash) = parsed
                                     opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
                                     keptTrack = null
-                                    _state.value = OpenTrack(track, titleOf(track, file.name), opened, gpxHash = hash)
+                                    _state.value =
+                                        OpenTrack(
+                                            track,
+                                            titleOf(track, file.name),
+                                            opened,
+                                            gpxHash = hash,
+                                            fitOnOpen = fitPendingToken == token,
+                                        )
                                     keep(file, opened)
                                     null
                                 }
@@ -222,6 +233,7 @@ class TrackFiles(
         asked++
         val token = ++openToken
         activeOpenToken = token
+        fitPendingToken = token
         updateOpening()
         job =
             scope.launch {
@@ -243,7 +255,14 @@ class TrackFiles(
                         }
                     opened = maxOf(opened + 1, clock.now().toEpochMilliseconds())
                     keptTrack = null
-                    _state.value = OpenTrack(track, title, opened, gpxHash = hash)
+                    _state.value =
+                        OpenTrack(
+                            track,
+                            title,
+                            opened,
+                            gpxHash = hash,
+                            fitOnOpen = fitPendingToken == token,
+                        )
                     keep(TrackFile.Read(name = title, text = text), opened)
                 } finally {
                     if (activeOpenToken == token) activeOpenToken = 0L
@@ -260,6 +279,12 @@ class TrackFiles(
         }
     }
 
+    /** Stops a pending or newly opened track from fitting over a newer map link. */
+    fun suppressAutoFit() {
+        fitPendingToken = 0L
+        _state.update { current -> if (current != null && current.fitOnOpen) current.copy(fitOnOpen = false) else current }
+    }
+
     /** Closes the track: the map no longer draws it, and it is no longer kept on the phone. */
     fun close() {
         job?.cancel()
@@ -267,6 +292,7 @@ class TrackFiles(
         keptTrack = null
         activeOpenToken = 0L
         activeKeptToken = 0L
+        fitPendingToken = 0L
         _state.update { null }
         updateOpening()
         val store = kept ?: return
@@ -408,9 +434,8 @@ class TrackFiles(
     }
 }
 
-/** What the app needs for tracks: the opened track, the files other apps sent, and saved routes on this phone. */
+/** What the app needs for tracks: the opened track and saved routes on this phone. */
 class AppTracks(
     val files: TrackFiles,
-    val incoming: Flow<String>,
     val saved: SavedRoutesController? = null,
 )

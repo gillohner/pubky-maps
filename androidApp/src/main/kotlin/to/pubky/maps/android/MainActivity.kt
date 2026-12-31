@@ -7,16 +7,25 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.App
 import to.pubky.maps.AppInfo
 import to.pubky.maps.BuildConfig
+import to.pubky.maps.IncomingActivityIntent
 import to.pubky.maps.android.links.AndroidInstalledApps
 import to.pubky.maps.android.links.IncomingIntent
 import to.pubky.maps.android.links.incoming
@@ -30,68 +39,284 @@ import to.pubky.maps.ui.SystemBarScrimDark
 import to.pubky.maps.ui.SystemBarScrimLight
 import to.pubky.maps.write.WriteUi
 
+internal const val MAX_PENDING_ACTIVITY_INTENTS = 8
+
+/**
+ * Bounded queue for incoming [MainActivity] intents so events delivered before or during
+ * configuration-change recreation survive until an active collector actually receives them.
+ *
+ * Unlike a `Channel`, items stay queued until [take] consumes them synchronously on the active
+ * collector, so cancelling a suspended collector between delivery and dispatch never drops an
+ * item in flight.
+ */
+internal class PendingIntentQueue<T>(
+    private val maxSize: Int = MAX_PENDING_ACTIVITY_INTENTS,
+) {
+    init {
+        require(maxSize > 0)
+    }
+
+    private val lock = Any()
+    private val items = ArrayDeque<T>()
+    private val _pending: MutableStateFlow<Int> = MutableStateFlow(0)
+
+    val pending: StateFlow<Int> = _pending.asStateFlow()
+
+    fun send(
+        value: T,
+        replaceMatching: ((T) -> Boolean)? = null,
+    ) {
+        synchronized(lock) {
+            if (replaceMatching != null) {
+                items.removeAll(replaceMatching)
+            }
+            while (items.size >= maxSize) {
+                items.removeFirst()
+            }
+            items.addLast(value)
+        }
+        _pending.update { it + 1 }
+    }
+
+    fun take(): T? =
+        synchronized(lock) {
+            if (items.isEmpty()) null else items.removeFirst()
+        }
+
+    fun clear() {
+        synchronized(lock) {
+            items.clear()
+        }
+    }
+
+    fun size(): Int = synchronized(lock) { items.size }
+
+    fun asFlow(): Flow<T> =
+        flow {
+            pending.collect {
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val next = take() ?: break
+                    emit(next)
+                }
+            }
+        }
+}
+
+/**
+ * Process-scoped ordered queue for incoming map links, GPX files, and guidance notification taps
+ * so events survive recreation of [MainActivity] (configuration change, or a destroy by the system
+ * with saved state), stay bounded, and clear when the last map activity finishes for good.
+ */
+internal class PendingActivityIntents(
+    maxSize: Int = MAX_PENDING_ACTIVITY_INTENTS,
+) {
+    private val lock = Any()
+    private val activeActivities = HashSet<Any>()
+    private val queue = PendingIntentQueue<IncomingActivityIntent>(maxSize = maxSize)
+
+    val events: Flow<IncomingActivityIntent> = queue.asFlow()
+
+    fun sendLink(text: String) {
+        queue.send(IncomingActivityIntent.Link(text))
+    }
+
+    fun sendTrack(uri: String) {
+        queue.send(IncomingActivityIntent.Track(uri))
+    }
+
+    fun sendOpenMapFromNotification() {
+        queue.send(IncomingActivityIntent.OpenMapFromNotification) {
+            it is IncomingActivityIntent.OpenMapFromNotification
+        }
+    }
+
+    fun activityCreated(activity: Any) {
+        synchronized(lock) {
+            activeActivities.add(activity)
+        }
+    }
+
+    /**
+     * Clears the queue only when the last map activity [isFinishing] (closed for good): a rotation and
+     * a destroy by the system to free memory ("Don't keep activities") both rebuild the activity from
+     * its saved state, which skips its own intent, so only this queue still holds a waiting link.
+     */
+    fun activityDestroyed(
+        activity: Any,
+        isFinishing: Boolean,
+    ) {
+        val clearQueue =
+            synchronized(lock) {
+                val removed = activeActivities.remove(activity)
+                isFinishing && removed && activeActivities.isEmpty()
+            }
+        if (clearQueue) queue.clear()
+    }
+
+    fun pendingCount(): Int = queue.size()
+}
+
+/** Dependencies resolved by [MainActivity] from [PubkyMapsApplication] (or a test host). */
+internal interface MainActivityHost {
+    val pendingActivityIntents: PendingActivityIntents
+
+    fun prepareMapRuntime() {}
+
+    fun onStart() {}
+
+    fun onResume() {}
+
+    fun onPause(activity: ComponentActivity) {}
+
+    fun onStop() {}
+
+    fun onDestroy(isChangingConfigurations: Boolean) {}
+
+    fun onRingReturn(url: String) {}
+
+    fun onOsmReturn(url: String) {}
+
+    @Composable
+    fun Content(
+        appInfo: AppInfo,
+        incomingIntents: Flow<IncomingActivityIntent>,
+        onMapDrawn: () -> Unit,
+        onDarkChange: (Boolean) -> Unit,
+    )
+}
+
+private class ApplicationMainActivityHost(
+    private val app: PubkyMapsApplication,
+    private val activity: MainActivity,
+    private val loadLicences: suspend () -> String,
+) : MainActivityHost {
+    override val pendingActivityIntents: PendingActivityIntents get() = app.pendingActivityIntents
+
+    override fun prepareMapRuntime() = app.prepareMapRuntime()
+
+    override fun onStart() {
+        app.lockScreenGuidance.onMainStarted()
+        app.account.controller.onForeground()
+        // Writes, notes, and OSM place edits that waited for a connection are tried again.
+        app.writes.flush()
+        app.places.notes?.flush()
+        app.places.osmEdits?.flush()
+    }
+
+    override fun onResume() {
+        app.lockScreenGuidance.onMainResumed()
+    }
+
+    override fun onPause(activity: ComponentActivity) {
+        app.lockScreenGuidance.onMainPaused(activity)
+    }
+
+    override fun onStop() {
+        app.lockScreenGuidance.onMainStopped()
+        app.account.controller.onBackground()
+    }
+
+    override fun onDestroy(isChangingConfigurations: Boolean) {
+        if (!isChangingConfigurations) {
+            app.lockScreenGuidance.onMainStopped(force = true)
+        }
+    }
+
+    override fun onRingReturn(url: String) {
+        app.account.onRingCallback(url)
+    }
+
+    override fun onOsmReturn(url: String) {
+        app.osmAccount.onCallback(url)
+    }
+
+    @Composable
+    override fun Content(
+        appInfo: AppInfo,
+        incomingIntents: Flow<IncomingActivityIntent>,
+        onMapDrawn: () -> Unit,
+        onDarkChange: (Boolean) -> Unit,
+    ) {
+        val links =
+            remember(activity) {
+                AppLinks(
+                    mapLinks = app.mapLinks,
+                    linkedPlaces = app.linkedPlaces,
+                    share = { text -> activity.shareText(text) },
+                    installedApps = AndroidInstalledApps(activity),
+                    openApp = { action -> activity.openInApp(action) },
+                    shareFile = { file -> activity.lifecycleScope.launch { activity.shareFile(file) } },
+                )
+            }
+        val tracks =
+            remember(app) {
+                AppTracks(app.tracks, app.savedRoutes)
+            }
+        val voiceQueryInput = rememberAndroidVoiceQueryInput()
+        BindGuidanceNotificationPermission(app.guidanceRuntime)
+        App(
+            appInfo = appInfo,
+            settingsRepository = app.settingsRepository,
+            loadLicences = loadLicences,
+            updates = app.updates,
+            account = app.account,
+            links = links,
+            search = app.search,
+            places = app.places,
+            writes = WriteUi(app.writes, AndroidPhotoInput),
+            offline = app.offlineMaps,
+            regions = app.regions,
+            onMapDrawn = onMapDrawn,
+            lastMapView = app.lastMapView,
+            lastRoute = app.lastRoute,
+            onDarkChange = onDarkChange,
+            tracks = tracks,
+            onMapRenderStats = benchmarkMapRenderStats(activity),
+            voiceQueryInput = voiceQueryInput,
+            osmAccount = app.osmAccount,
+            guidanceBackground = app.guidanceRuntime,
+            incomingIntents = incomingIntents,
+            onMapDestinationChange = app.lockScreenGuidance::onMapDestinationChanged,
+        )
+    }
+}
+
 class MainActivity : ComponentActivity() {
-    private val app get() = application as PubkyMapsApplication
+    private var host: MainActivityHost? = null
 
-    /** Map links other apps sent, until the app's navigation takes them. */
-    private val incomingLinks = Channel<String>(Channel.BUFFERED)
-
-    /** GPX files other apps opened or shared (their uris), until the app's navigation takes them. */
-    private val incomingTracks = Channel<String>(Channel.BUFFERED)
-
-    /** Notification tap while navigating returns to the map screen when another screen is open. */
-    private val openMapFromNotification = Channel<Unit>(Channel.BUFFERED)
+    private fun resolvedHost(): MainActivityHost =
+        host
+            ?: ApplicationMainActivityHost(application as PubkyMapsApplication, this, ::readLicences).also {
+                host = it
+            }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val activeHost =
+            testHost
+                ?: ApplicationMainActivityHost(application as PubkyMapsApplication, this, ::readLicences)
+        host = activeHost
         // Before anything else, so MapLibre's native library loads while the activity is set up.
-        app.prepareMapRuntime()
+        activeHost.prepareMapRuntime()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val appInfo = AppInfo(versionName = BuildConfig.VERSION_NAME, versionCode = BuildConfig.VERSION_CODE.toLong())
+        val pendingIntents = activeHost.pendingActivityIntents
+        pendingIntents.activityCreated(this)
         // A recreated activity (rotation) gets the intent it was started with again: handle it once,
         // except a guidance notification tap while restored in another screen.
         handleCreateIntent(
             intent = intent,
             hasSavedState = savedInstanceState != null,
-            onGuidanceOpen = { openMapFromNotification.trySend(Unit) },
-            onOtherIntent = { handleIncomingIntent(it) },
+            onGuidanceOpen = pendingIntents::sendOpenMapFromNotification,
+            onOtherIntent = ::handleIncomingIntent,
         )
-        val links =
-            AppLinks(
-                mapLinks = app.mapLinks,
-                linkedPlaces = app.linkedPlaces,
-                incoming = incomingLinks.receiveAsFlow(),
-                share = { text -> shareText(text) },
-                installedApps = AndroidInstalledApps(this),
-                openApp = { action -> openInApp(action) },
-                shareFile = { file -> lifecycleScope.launch { shareFile(file) } },
-            )
         setContent {
-            val voiceQueryInput = rememberAndroidVoiceQueryInput()
-            BindGuidanceNotificationPermission(app.guidanceRuntime)
-            App(
+            activeHost.Content(
                 appInfo = appInfo,
-                settingsRepository = app.settingsRepository,
-                loadLicences = ::readLicences,
-                updates = app.updates,
-                account = app.account,
-                links = links,
-                search = app.search,
-                places = app.places,
-                writes = WriteUi(app.writes, AndroidPhotoInput),
-                offline = app.offlineMaps,
-                regions = app.regions,
+                incomingIntents = pendingIntents.events,
                 onMapDrawn = ::reportMapDrawn,
-                lastMapView = app.lastMapView,
-                lastRoute = app.lastRoute,
                 onDarkChange = ::setSystemBars,
-                tracks = AppTracks(app.tracks, incomingTracks.receiveAsFlow(), app.savedRoutes),
-                onMapRenderStats = benchmarkMapRenderStats(this),
-                voiceQueryInput = voiceQueryInput,
-                osmAccount = app.osmAccount,
-                guidanceBackground = app.guidanceRuntime,
-                openMapFromNotification = openMapFromNotification.receiveAsFlow(),
-                onMapDestinationChange = app.lockScreenGuidance::onMapDestinationChanged,
             )
         }
     }
@@ -112,40 +337,35 @@ class MainActivity : ComponentActivity() {
     // network); the core keeps an approval that arrives meanwhile.
     override fun onStart() {
         super.onStart()
-        app.lockScreenGuidance.onMainStarted()
-        app.account.controller.onForeground()
-        // Writes, notes, and OSM place edits that waited for a connection are tried again.
-        app.writes.flush()
-        app.places.notes?.flush()
-        app.places.osmEdits?.flush()
+        resolvedHost().onStart()
     }
 
     override fun onResume() {
         super.onResume()
-        app.lockScreenGuidance.onMainResumed()
+        resolvedHost().onResume()
     }
 
     override fun onPause() {
-        app.lockScreenGuidance.onMainPaused(this)
+        resolvedHost().onPause(this)
         super.onPause()
     }
 
     override fun onStop() {
-        app.lockScreenGuidance.onMainStopped()
-        app.account.controller.onBackground()
+        resolvedHost().onStop()
         super.onStop()
     }
 
     override fun onDestroy() {
-        if (!isChangingConfigurations) {
-            app.lockScreenGuidance.onMainStopped(force = true)
-        }
+        val activeHost = resolvedHost()
+        activeHost.pendingActivityIntents.activityDestroyed(this, isFinishing)
+        activeHost.onDestroy(isChangingConfigurations)
         super.onDestroy()
     }
 
     /** Pubky Ring's return link, a map link another app sent (a link or shared text), or a GPX file. */
     private fun handleIntent(intent: Intent?) {
-        if (dispatchGuidanceNotificationIntent(intent) { openMapFromNotification.trySend(Unit) }) {
+        val activeHost = resolvedHost()
+        if (dispatchGuidanceNotificationIntent(intent, activeHost.pendingActivityIntents::sendOpenMapFromNotification)) {
             intent?.action = null
             return
         }
@@ -153,21 +373,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        val activeHost = resolvedHost()
         when (val incoming = intent?.incoming()) {
             is IncomingIntent.RingReturn -> {
-                app.account.onRingCallback(incoming.url)
+                activeHost.onRingReturn(incoming.url)
             }
 
             is IncomingIntent.OsmReturn -> {
-                app.osmAccount.onCallback(incoming.url)
+                activeHost.onOsmReturn(incoming.url)
             }
 
             is IncomingIntent.MapLink -> {
-                incomingLinks.trySend(incoming.text)
+                activeHost.pendingActivityIntents.sendLink(incoming.text)
             }
 
             is IncomingIntent.TrackFile -> {
-                incomingTracks.trySend(incoming.uri)
+                activeHost.pendingActivityIntents.sendTrack(incoming.uri)
             }
 
             null -> {}
@@ -175,6 +396,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun readLicences(): String = withContext(Dispatchers.IO) { readLicenceList(resources) }
+
+    internal companion object {
+        internal var testHost: MainActivityHost? = null
+    }
 }
 
 /** Routes notification taps targeting active guidance back to the map screen. */

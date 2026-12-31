@@ -43,6 +43,7 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.AppInfo
 import to.pubky.maps.AppMapScreenUi
 import to.pubky.maps.AppNavigation
+import to.pubky.maps.IncomingActivityIntent
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.account.PageAnswer
 import to.pubky.maps.account.WebPagePlaces
@@ -370,15 +371,13 @@ class TrackWiringTest {
                 ): String? = null
             }
         val linkedPlaces = LinkedPlaces(mapLinks, scope)
-        val incomingLinks = Channel<String>(Channel.BUFFERED)
-        val incomingTracks = Channel<String>(Channel.BUFFERED)
+        val incomingIntents = Channel<IncomingActivityIntent>(Channel.BUFFERED)
         val trackFiles = TrackFiles(reader, scope)
         val savedController = routesStore?.let { SavedRoutesController(it, scope).also { ctrl -> ctrl.load() } }
         val appLinks =
             to.pubky.maps.links.AppLinks(
                 mapLinks = mapLinks,
                 linkedPlaces = linkedPlaces,
-                incoming = incomingLinks.receiveAsFlow(),
                 share = {},
                 installedApps =
                     object : InstalledApps {
@@ -393,8 +392,8 @@ class TrackWiringTest {
             links = appLinks,
             search = search,
             writes = WriteUi(writeController, null),
-            tracks = AppTracks(trackFiles, incomingTracks.receiveAsFlow(), savedController),
-            incomingTracks = incomingTracks,
+            tracks = AppTracks(trackFiles, savedController),
+            incomingIntents = incomingIntents,
             trackFiles = trackFiles,
             saved = savedController,
         )
@@ -406,7 +405,7 @@ class TrackWiringTest {
         val search: SearchServices,
         val writes: WriteUi,
         val tracks: AppTracks,
-        val incomingTracks: Channel<String>,
+        val incomingIntents: Channel<IncomingActivityIntent>,
         val trackFiles: TrackFiles,
         val saved: SavedRoutesController?,
     )
@@ -436,6 +435,7 @@ class TrackWiringTest {
                 lastRoute = null,
                 tracks = deps.tracks,
                 onMapRenderStats = null,
+                incomingIntents = deps.incomingIntents.receiveAsFlow(),
                 mapContent = { ui ->
                     onMapUi(ui)
                     Text("Test map")
@@ -469,7 +469,7 @@ class TrackWiringTest {
         assertTrue(compose.onAllNodesWithText("Test map").fetchSemanticsNodes().isEmpty())
 
         // Incoming GPX pops back to the map, clears the shown collection/bookmarks map, and opens the track.
-        deps.incomingTracks.trySend("content://files.example/hike.gpx")
+        deps.incomingIntents.trySend(IncomingActivityIntent.Track("content://files.example/hike.gpx"))
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithText("Test map").fetchSemanticsNodes().isNotEmpty() &&
                 deps.trackFiles.state.value != null
@@ -492,7 +492,7 @@ class TrackWiringTest {
         }
         compose.waitForIdle()
 
-        deps.incomingTracks.trySend("content://files.example/missing.gpx")
+        deps.incomingIntents.trySend(IncomingActivityIntent.Track("content://files.example/missing.gpx"))
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodesWithText("Test map").fetchSemanticsNodes().isNotEmpty()
         }
