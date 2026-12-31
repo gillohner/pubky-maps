@@ -373,8 +373,10 @@ class TrackWiringTest {
             }
         val linkedPlaces = LinkedPlaces(mapLinks, scope)
         val incomingIntents = Channel<IncomingActivityIntent>(Channel.BUFFERED)
-        val trackFiles = TrackFiles(reader, scope)
-        val savedController = routesStore?.let { SavedRoutesController(it, scope).also { ctrl -> ctrl.load() } }
+        // Reads the GPX and builds saved routes on the test's main thread: waitForIdle() covers it, as it cannot cover Dispatchers.Default.
+        val trackFiles = TrackFiles(reader, scope, parsing = Dispatchers.Main.immediate)
+        val savedController =
+            routesStore?.let { SavedRoutesController(it, scope, processing = Dispatchers.Main.immediate).also { ctrl -> ctrl.load() } }
         val appLinks =
             to.pubky.maps.links.AppLinks(
                 mapLinks = mapLinks,

@@ -170,7 +170,9 @@ class MainActivityIncomingIntentsTest {
                 ): String? = null
             }
         val linkedPlaces = LinkedPlaces(mapLinks, scope)
-        val trackFiles = TrackFiles(TrackReader { TrackFile.Read("hike.gpx", gpx) }, scope)
+
+        // Reads the GPX on the test's main thread: idleMain() waits for it, as it cannot wait for Dispatchers.Default.
+        val trackFiles = TrackFiles(TrackReader { TrackFile.Read("hike.gpx", gpx) }, scope, parsing = Dispatchers.Main.immediate)
         val fittedTrackOpenings = mutableListOf<Long>()
         var latestUi: AppMapScreenUi? = null
         var onMapDestination = false
