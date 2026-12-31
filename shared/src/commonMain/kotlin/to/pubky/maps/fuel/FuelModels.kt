@@ -815,10 +815,33 @@ fun availableFuelGrades(pricesList: List<FuelStationPrices>): List<FuelGrade> {
 private val ICELANDIC_PETROL_QUERY_REGEX = Regex("""\bbens[ií]n\b""")
 
 /**
- * Petrol 91 as its own fuel word ("ULP", "unleaded 91", "RON 91"), never a bare 91: a postcode, house
- * or road number ("station 91000", "N91") must not pick a grade that most countries do not sell.
+ * Petrol 91 as its own fuel word ("ULP", "ULP91", "unleaded 91", "RON 91"), never a bare 91: a postcode, house
+ * or road number ("station 91000", "N91") must not pick a grade that most countries do not sell. ULP with another
+ * grade (`ULP 98`, `95 ULP`) or premium (`premium ULP`) is that grade.
  */
-private val PETROL_91_QUERY_REGEX = Regex("""\bulp\b|\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*9[12]\b""")
+private val PETROL_91_QUERY_REGEX =
+    Regex(
+        """(?<!premium[\s-])(?<!9[58][\s-])\bulp(?:[\s-]*9[12])?\b(?![\s-]*\d)(?![\s-]+premium)|""" +
+            """\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*9[12]\b""",
+    )
+
+/**
+ * Words for unleaded petrol without a grade ("unleaded", "ULP", "sans plomb", "bleifrei", "essence" but not "station
+ * essence", "station d'essence" or "pompe à essence", the station): they ask for petrol ([REGULAR_PETROL_GRADES]), never Diesel.
+ */
+private val UNLEADED_QUERY_REGEX =
+    Regex(
+        """\b(?:unleaded|ulp(?:9[12])?|sans[\s-]+plomb|sin[\s-]+plomo|sem[\s-]+chumbo|senza[\s-]+piombo|bleifrei|blyfri|""" +
+            """bencin)\b|(?<!station[\s-])(?<!stations[\s-])(?<!d')(?<!d’)(?<!à\s)(?<!a\s)\bessence\b""",
+    )
+
+/**
+ * A word for petrol without a grade picks the vehicle's petrol grade when it is sold (an E10 or 98 car), else the
+ * lowest grade sold, the regular one: Petrol 87 in Mexico, 91 in Australia (ULP; 95 there is premium), else 95 and E10.
+ */
+private val REGULAR_PETROL_GRADES = listOf(FuelGrade.Petrol87, FuelGrade.Petrol91, FuelGrade.Petrol95, FuelGrade.E10)
+
+private val PETROL_GRADES = REGULAR_PETROL_GRADES + listOf(FuelGrade.Petrol98, FuelGrade.Petrol100)
 
 /** Petrol 87 / Magna / regular as its own fuel word, never a bare 87. */
 private val PETROL_87_QUERY_REGEX = Regex("""\bmagna\b|\bregular\b|\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*87\b""")
@@ -829,7 +852,7 @@ private val PETROL_87_QUERY_REGEX = Regex("""\bmagna\b|\bregular\b|\b(?:petrol|g
  * `I-95`) or a house number picks no grade.
  */
 private const val PETROL_WORDS_EITHER_SIDE =
-    """super[\s-]*plus|eurosuper|super|e5|octane|oktan|ron|petrol|nafta|unleaded|essence|benzin|benzina|bencin|bens[ií]n|""" +
+    """super[\s-]*plus|eurosuper|super|e5|octane|oktan|ron|petrol|nafta|unleaded|pulp|ulp|essence|benzin|benzina|bencin|bens[ií]n|""" +
         """blyfri|bleifrei|gasolina|sans[\s-]+plomb|sin[\s-]+plomo|sem[\s-]+chumbo|senza[\s-]+piombo"""
 
 // After the number, `SP` is a state (`Rua Augusta 95 SP`), `Euro` a price, `premium` a shop (`95 Premium Outlets`) and
@@ -867,8 +890,15 @@ private fun asksLoneGrade(
     return rest.isEmpty() || namesFuelStations(rest.joinToString(" "))
 }
 
-/** Petrol 95 also by `E5` alone, the European pump label for it. */
-private val PETROL_95_QUERY_REGEX = Regex("""\be5\b|${petrolGradeQueryRegex(95).pattern}""")
+/**
+ * Petrol 95 also by `E5` alone, the European pump label for it, and by Australia's premium unleaded (`PULP`,
+ * `premium unleaded`, `ULP premium`; in Mexico `premium` is Petrol 91 first).
+ */
+private val PETROL_95_QUERY_REGEX =
+    Regex(
+        """\be5\b|\bpulp\b|\bpremium[\s-]+(?:unleaded|ulp)\b|\b(?:unleaded|ulp)[\s-]+premium\b|""" +
+            petrolGradeQueryRegex(95).pattern,
+    )
 
 /** Mexican Premium gasoline (`"premium"` / `"gasolina premium"`), matched only where Petrol 87 coexists. */
 private val MX_PREMIUM_QUERY_REGEX = Regex("""\b(?:gasolina\s+)?premium\b""")
@@ -888,7 +918,8 @@ internal val FUEL_FALLBACK_GRADES =
 
 /**
  * Picks the best default [FuelGrade] for a fuel query (`"lpg"`, `"petrol 95"`, etc.), consulting
- * [preferredFuel] (from My vehicle) only when neither [requiredFactKeys] nor [query] names a fuel.
+ * [preferredFuel] (from My vehicle) when neither [requiredFactKeys] nor [query] names a fuel, and first among the
+ * petrol grades when [query] names petrol without a grade.
  * Returns null when the named or vehicle fuel has no prices in [available] instead of falling back
  * to Diesel.
  */
@@ -900,6 +931,12 @@ fun preferredFuelGradeForQuery(
 ): FuelGrade? {
     if (available.isEmpty()) return null
     val q = query.trim().lowercase()
+    val normalizedPreferred =
+        preferredFuel
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { if (it.startsWith("fuel:")) it else "fuel:$it" }
+    val vehicleCandidates = normalizedPreferred?.let { key -> FuelGrade.entries.filter { key in it.osmKeys } }
     val explicitCandidates: List<FuelGrade>? =
         when {
             "fuel:lpg" in requiredFactKeys ||
@@ -993,15 +1030,18 @@ fun preferredFuelGradeForQuery(
                 listOf(FuelGrade.Petrol95, FuelGrade.E10)
             }
 
-            !q.contains("petrol station") &&
+            UNLEADED_QUERY_REGEX.containsMatchIn(q) ||
                 (
-                    q.contains("petrol") ||
-                        q.contains("benzin") ||
-                        ICELANDIC_PETROL_QUERY_REGEX.containsMatchIn(q) ||
-                        q.contains("benzina") ||
-                        q.contains("gasolina")
+                    !q.contains("petrol station") &&
+                        (
+                            q.contains("petrol") ||
+                                q.contains("benzin") ||
+                                ICELANDIC_PETROL_QUERY_REGEX.containsMatchIn(q) ||
+                                q.contains("benzina") ||
+                                q.contains("gasolina")
+                        )
                 ) -> {
-                listOf(FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol87, FuelGrade.Petrol91)
+                vehicleCandidates.orEmpty().filter { it in PETROL_GRADES } + REGULAR_PETROL_GRADES
             }
 
             else -> {
@@ -1011,13 +1051,7 @@ fun preferredFuelGradeForQuery(
     if (explicitCandidates != null) {
         return explicitCandidates.firstOrNull { it in available }
     }
-    val normalizedPreferred =
-        preferredFuel
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { if (it.startsWith("fuel:")) it else "fuel:$it" }
-    if (normalizedPreferred != null) {
-        val vehicleCandidates = FuelGrade.entries.filter { normalizedPreferred in it.osmKeys }
+    if (vehicleCandidates != null) {
         return vehicleCandidates.firstOrNull { it in available }
     }
     return FUEL_FALLBACK_GRADES.firstOrNull { it in available } ?: available.firstOrNull()
