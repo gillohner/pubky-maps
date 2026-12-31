@@ -48,7 +48,9 @@ parts (`ui/ListParts.kt`):
   icon on every row. The end is one of the four above; the chevron and the link mark are not read
   by TalkBack, the row's action is ("Double-tap to open", "Double-tap to open in the browser"). A
   switch row is one switch with its state; a row that only informs is read as one text and takes no
-  tap.
+  tap. When a word of the title or the line does not fit beside the icon and the chevron, link mark
+  or switch (200 % font on a split screen), that end goes under the text, at the end, so no word
+  breaks ("Experimental", "Typed posts (experimental)").
 - **The group title** (`SectionHeader`): `titleSmall` in `primary`, 24 dp over it and 8 dp under it,
   a heading for TalkBack (Search's "Recent searches" and "Elsewhere" use it too).
 - **The intro paragraph** (`PageIntro`): `bodyMedium` in `onSurfaceVariant`, for what explains a page
