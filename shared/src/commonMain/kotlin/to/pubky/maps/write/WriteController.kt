@@ -51,6 +51,7 @@ import to.pubky.maps.typed.canonicalConfirmPostUri
 import to.pubky.maps.typed.isConfirmTagLabel
 import to.pubky.maps.typed.isMapsTypedPostUri
 import kotlin.concurrent.Volatile
+import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -81,6 +82,13 @@ interface OutboxFiles {
  * the account Online after the phone came online, short against the first retry's 15 s.
  */
 private const val ACCOUNT_RETRY_GAP_MS = 5_000L
+
+/**
+ * How long a scan that listed every private route still answers whether deleting the last cached one
+ * leaves none on the homeserver; after that, a route saved from another phone meanwhile could be
+ * missed, so the delete scans again.
+ */
+private const val PRIVATE_ROUTES_WHOLE_SCAN_TRUSTED_MS = 5 * 60_000L
 
 internal const val OFFLINE_MESSAGE = "You're offline. Your changes will be sent when you're back online."
 internal const val BUSY_MESSAGE = "Your homeserver is busy. Your changes will be sent a little later."
@@ -275,10 +283,14 @@ class WriteController(
 
     /**
      * True while [cachedPrivateRoutes] holds every private route on the homeserver: the last scan
-     * succeeded, read each route and stayed under its limit. Only then may deleting the last cached
+     * succeeded, read each route and stayed under its limit. Only then, and only within
+     * [PRIVATE_ROUTES_WHOLE_SCAN_TRUSTED_MS] of [privateRoutesWholeScanAt], may deleting the last cached
      * route clear [hasStoredPrivateRoutes].
      */
     private var privateRoutesScanWhole = false
+
+    /** When ([now]) the scan that set [privateRoutesScanWhole] ended. */
+    private var privateRoutesWholeScanAt = 0L
     private var privateRoutesSinceScan: Map<String, PrivateRouteRecord> = emptyMap()
     private var privateRouteDeletesSinceScan: Set<String> = emptySet()
     private var privateRoutesReconcileJob: Job? = null
@@ -775,7 +787,10 @@ class WriteController(
     fun setTypedPostsEnabled(enabled: Boolean) =
         enqueue {
             if (!enabled) {
-                clearPrivateRoutesState()
+                // A 1-item check runs only while Experimental is off, so one already running stays: a switch is
+                // reported twice (the Experimental screen, then the Application's settings watcher), and the
+                // second "off" must not cancel the check the first one started and ask again.
+                clearPrivateRoutesState(keepRunningReconcile = true)
                 ioOrNull { privateRouteCache?.clear() }
                 publish()
                 // A delete left the flag for a scan that failed or was just cancelled: the 1-item check decides.
@@ -2686,16 +2701,20 @@ class WriteController(
                         queue.none { it.seq != inFlight && it.op is WriteOp.SavePrivateRoute } &&
                         hasStoredPrivateRoutes
                     ) {
-                        if (!privateRoutesLoading && privateRoutesScanWhole) {
+                        val wholeScanFresh =
+                            privateRoutesScanWhole &&
+                                abs(now() - privateRoutesWholeScanAt) < PRIVATE_ROUTES_WHOLE_SCAN_TRUSTED_MS
+                        if (!privateRoutesLoading && wholeScanFresh) {
                             hasStoredPrivateRoutes = false
                             ioOrNull { store.setHasPrivateRoutes(false) }
                             setPrivateRoutesCheckDue(false)
                         } else {
                             // No scan read every route since the cache was last read (one failed, met a
-                            // route it could not read or stopped at its limit), or one is running: a scan
-                            // says whether any is left; until then the flag stays. Should that scan fail or
-                            // be cancelled by Experimental going off, the 1-item check asks instead; a scan
-                            // that succeeds clears this.
+                            // route it could not read or stopped at its limit), the last whole one is too
+                            // old to rule out a route saved from another phone since, or one is running: a
+                            // scan says whether any is left; until then the flag stays. Should that scan
+                            // fail or be cancelled by Experimental going off, the 1-item check asks instead;
+                            // a scan that succeeds clears this.
                             setPrivateRoutesCheckDue(true)
                             if (!privateRoutesLoading) {
                                 // Offline now: the scan goes out when the account is back online.
@@ -2927,6 +2946,7 @@ class WriteController(
                 merged.isNotEmpty() || scan.unreadable > 0 || queue.any { it.op is WriteOp.SavePrivateRoute }
             setPrivateRoutesCheckDue(false)
             privateRoutesScanWhole = scan.unreadable == 0 && scan.routes.size + scan.unchangedIds.size < MAX_SAVED_ROUTES
+            privateRoutesWholeScanAt = now()
             if (hasStoredPrivateRoutes != nowHasPrivate) {
                 hasStoredPrivateRoutes = nowHasPrivate
                 ioOrNull { store.setHasPrivateRoutes(nowHasPrivate) }
@@ -3296,7 +3316,10 @@ class WriteController(
     /** [place] spelled as the core stores places, to compare it with the user's own data ([OwnData.forPlace]). */
     fun normalize(place: String): String = core?.normalize(place) ?: place
 
-    private suspend fun clearPrivateRoutesState(clearReconcilePending: Boolean = false) {
+    private suspend fun clearPrivateRoutesState(
+        clearReconcilePending: Boolean = false,
+        keepRunningReconcile: Boolean = false,
+    ) {
         privateRoutesScanGen++
         privateRoutesJob?.cancel()
         privateRoutesJob = null
@@ -3306,7 +3329,7 @@ class WriteController(
         privateRoutesSinceScan = emptyMap()
         privateRouteDeletesSinceScan = emptySet()
         cachedPrivateRoutes = emptyList()
-        cancelPrivateRoutesReconcile(clearPending = clearReconcilePending)
+        if (!keepRunningReconcile) cancelPrivateRoutesReconcile(clearPending = clearReconcilePending)
     }
 
     /**

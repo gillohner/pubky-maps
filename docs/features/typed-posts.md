@@ -92,7 +92,9 @@ font-scaled public globe icon in the top bar. What you typed stays when you swit
   them.
 - At large fonts or narrow widths, the typed post text fields (notes, link input, rating comment and
   `Found` fields) reserve extra top clearance so wrapped floating labels stay clear of chips,
-  helpers and character counters above them.
+  helpers and character counters above them, `Wikidata page (optional)` and `Date (optional)` align
+  their focused cursor with line 1 of wrapped placeholders, and **Clear link** uses the standard
+  `Cancel` clear icon.
 
 ### Where a find is
 

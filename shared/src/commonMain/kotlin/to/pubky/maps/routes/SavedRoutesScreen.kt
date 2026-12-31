@@ -2,9 +2,13 @@ package to.pubky.maps.routes
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,8 +22,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -27,6 +33,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -60,7 +68,9 @@ import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.you.KeptAndPendingRow
 
 private val MINI_MAP_LIST_SIZE = 64.dp
+private val NARROW_STACK_WIDTH = 340.dp
 private const val NAME_COUNTER_AT = 80
+private const val LARGE_FONT_SCALE = 1.3f
 
 /** Empty hint shown on Routes and under Routes on You when no routes are kept on this phone. */
 const val SAVED_ROUTES_EMPTY_HINT = "Routes and GPX tracks kept on this phone show here. Tap Keep on a route or track."
@@ -171,96 +181,134 @@ private fun SavedRouteRow(
     val unit = currentDistanceUnit
     val facts = savedRouteFactsText(route, unit)
     val spokenFacts = savedRouteFactsText(route, unit, spoken = true)
+    val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
     var menuOpen by remember { mutableStateOf(false) }
-
-    ListItem(
-        headlineContent = { Text(route.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = {
-            Column {
-                Text(
-                    facts,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { contentDescription = spokenFacts },
-                )
-                if (showStorageBadges || route.pending) {
-                    KeptAndPendingRow(
-                        facts = null,
-                        kept = if (showStorageBadges) route.kept else null,
-                        pending = route.pending,
-                    )
-                }
-            }
-        },
-        leadingContent = {
-            RouteMiniMap(
-                previewLines = route.previewLines,
-                previewWaypoints = route.previewWaypoints,
-                kind = route.kind,
-                modifier = Modifier.size(MINI_MAP_LIST_SIZE),
-            )
-        },
-        trailingContent = {
-            Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(AppIcons.MoreVert, contentDescription = "More actions for ${route.name}")
-                }
-                AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Rename") },
-                        onClick = {
-                            menuOpen = false
-                            onRename()
-                        },
-                    )
-                    if (onShare != null) {
-                        DropdownMenuItem(
-                            text = { Text("Share as GPX file") },
-                            onClick = {
-                                menuOpen = false
-                                onShare()
+    val rowModifier =
+        Modifier
+            .clickable(onClickLabel = "Open route", onClick = onOpen)
+            .semantics {
+                customActions =
+                    buildList {
+                        add(
+                            CustomAccessibilityAction("Rename") {
+                                onRename()
+                                true
                             },
                         )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Delete") },
-                        onClick = {
-                            menuOpen = false
-                            onDelete()
-                        },
-                    )
-                }
-            }
-        },
-        modifier =
-            Modifier
-                .clickable(onClickLabel = "Open route", onClick = onOpen)
-                .semantics {
-                    customActions =
-                        buildList {
+                        if (onShare != null) {
                             add(
-                                CustomAccessibilityAction("Rename") {
-                                    onRename()
-                                    true
-                                },
-                            )
-                            if (onShare != null) {
-                                add(
-                                    CustomAccessibilityAction("Share as GPX file") {
-                                        onShare()
-                                        true
-                                    },
-                                )
-                            }
-                            add(
-                                CustomAccessibilityAction("Delete") {
-                                    onDelete()
+                                CustomAccessibilityAction("Share as GPX file") {
+                                    onShare()
                                     true
                                 },
                             )
                         }
-                },
-    )
+                        add(
+                            CustomAccessibilityAction("Delete") {
+                                onDelete()
+                                true
+                            },
+                        )
+                    }
+            }
+    val headline: @Composable () -> Unit = {
+        Text(
+            route.name,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = if (largeFont) Int.MAX_VALUE else 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    val supporting: @Composable () -> Unit = {
+        Column {
+            Text(
+                facts,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (largeFont) Int.MAX_VALUE else 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { contentDescription = spokenFacts },
+            )
+            if (showStorageBadges || route.pending) {
+                KeptAndPendingRow(
+                    facts = null,
+                    kept = if (showStorageBadges) route.kept else null,
+                    pending = route.pending,
+                )
+            }
+        }
+    }
+    val miniMap: @Composable () -> Unit = {
+        RouteMiniMap(
+            previewLines = route.previewLines,
+            previewWaypoints = route.previewWaypoints,
+            kind = route.kind,
+            modifier = Modifier.size(MINI_MAP_LIST_SIZE),
+        )
+    }
+    val moreMenu: @Composable () -> Unit = {
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(AppIcons.MoreVert, contentDescription = "More actions for ${route.name}")
+            }
+            AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("Rename") },
+                    onClick = {
+                        menuOpen = false
+                        onRename()
+                    },
+                )
+                if (onShare != null) {
+                    DropdownMenuItem(
+                        text = { Text("Share as GPX file") },
+                        onClick = {
+                            menuOpen = false
+                            onShare()
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Delete") },
+                    onClick = {
+                        menuOpen = false
+                        onDelete()
+                    },
+                )
+            }
+        }
+    }
+
+    BoxWithConstraints {
+        if (largeFont && maxWidth < NARROW_STACK_WIDTH) {
+            Column(
+                rowModifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Space.lg, vertical = Space.sm),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    miniMap()
+                    Spacer(Modifier.weight(1f))
+                    moreMenu()
+                }
+                Spacer(Modifier.height(Space.sm))
+                headline()
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                        supporting()
+                    }
+                }
+            }
+        } else {
+            ListItem(
+                headlineContent = headline,
+                supportingContent = supporting,
+                leadingContent = miniMap,
+                trailingContent = moreMenu,
+                modifier = rowModifier,
+            )
+        }
+    }
 }
 
 /** Full-screen / centred-column editor for renaming a saved route within [MAX_SAVED_ROUTE_NAME] characters. */

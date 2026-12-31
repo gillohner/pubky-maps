@@ -699,13 +699,13 @@ fun AppNavigation(
     }
     val openSavedRoute: (id: String) -> Unit = { id ->
         val callerEntry = navController.currentBackStackEntry
-        tracks?.saved?.open(id) { name, gpxText ->
+        tracks?.saved?.openRoute(id) { name, gpxText, mode ->
             if (navController.currentBackStackEntry == callerEntry) {
                 clearShownMapList()
                 ownOpener.cancel()
                 navController.popBackStack(MapDestination, inclusive = false)
                 search?.controller?.close()
-                tracks.files.openText(name, gpxText, preferName = true)
+                tracks.files.openText(name, gpxText, preferName = true, mode = mode)
             }
         }
     }
@@ -938,6 +938,8 @@ fun AppNavigation(
                                     { ctrl.toggleSaveTrack(open) { tracks.files.currentKeptGpx(open.openedAt) } }
                                 }
                             },
+                        onSelectMode = tracks?.files?.let { files -> { mode -> files.setMode(mode) } },
+                        onReverse = tracks?.files?.let { files -> { files.reverse() } },
                         isRouteSaved = { dir, name -> savedController?.isPlannedRouteSaved(name, dir) == true },
                         onSaveRoute = savedController?.let { ctrl -> { dir, name -> ctrl.toggleSavePlannedRoute(name, dir) } },
                         savedMessages = savedController?.mapMessages ?: emptyFlow(),

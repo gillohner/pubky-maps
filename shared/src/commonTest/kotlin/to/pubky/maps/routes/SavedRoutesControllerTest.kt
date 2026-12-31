@@ -27,6 +27,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -529,5 +530,58 @@ class SavedRoutesControllerTest {
             runCurrent()
             assertEquals(3, shared.size)
             assertTrue("<copyright author=\"OpenStreetMap contributors\">" in shared.last().text)
+        }
+
+    @Test
+    fun openRouteReturnsSavedTravelModeForPlannedAndNullForTrack() =
+        runTest(StandardTestDispatcher()) {
+            val ctrl = controller(MemoryStore())
+            ctrl.load()
+            runCurrent()
+            ctrl.toggleSavePlannedRoute("Uetliberg", planned().copy(mode = TravelMode.Bike))
+            runCurrent()
+            val plannedId =
+                ctrl.state.value.routes
+                    .single()
+                    .id
+
+            var openedPlannedMode: TravelMode? = TravelMode.Car
+            var openedPlannedName: String? = null
+            ctrl.openRoute(plannedId) { name, _, mode ->
+                openedPlannedName = name
+                openedPlannedMode = mode
+            }
+            runCurrent()
+            assertEquals("To Uetliberg by bike", openedPlannedName)
+            assertEquals(TravelMode.Bike, openedPlannedMode)
+
+            val trackGpx =
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <gpx version="1.1"><trk><name>Trail</name><trkseg>
+                  <trkpt lat="47.3769" lon="8.5417" />
+                  <trkpt lat="47.3497" lon="8.4914" />
+                </trkseg></trk></gpx>
+                """.trimIndent()
+            val track =
+                OpenTrack(
+                    track = Track(name = "Trail", lines = listOf(listOf(zurich, uetliberg))),
+                    title = "Trail",
+                    openedAt = 1L,
+                    gpxHash = gpxSha256(trackGpx),
+                )
+            ctrl.toggleSaveTrack(track) { trackGpx }
+            runCurrent()
+            val trackId =
+                ctrl.state.value.routes
+                    .single { it.kind == SavedRouteKind.Track }
+                    .id
+
+            var openedTrackMode: TravelMode? = TravelMode.Car
+            ctrl.openRoute(trackId) { _, _, mode ->
+                openedTrackMode = mode
+            }
+            runCurrent()
+            assertNull(openedTrackMode)
         }
 }

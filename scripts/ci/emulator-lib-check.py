@@ -738,6 +738,12 @@ expect(status != 0 and stdout == "", f"clear_logcat without device: exit {status
 regions = LIB.with_name("emulator-regions.sh").read_text()
 expect("adb logcat -c" not in regions, "emulator-regions.sh clears logcat without clear_logcat: an earlier step's lines could count as the next one's")
 expect(regions.count("clear_logcat ") == 2, "emulator-regions.sh: open_map and run_zurich_searches each clear with clear_logcat")
+# The region-pack test checks each view's tiles from the log since its start: the zoom 20 view must
+# not pass on the zoom 17 view's zoom 14 tiles, nor the native style fail on the provider's.
+pack = LIB.with_name("emulator-region-pack.sh").read_text()
+expect("adb logcat -c" not in pack, "emulator-region-pack.sh clears logcat without clear_logcat: a view's tiles could count as the next one's")
+expect('clear_logcat "PubkyMapsRegionProbe: tile " -s PubkyMapsRegionProbe:I' in pack,
+       "emulator-region-pack.sh: open_view clears with clear_logcat on the tile lines pack_tiles reads")
 
 
 ADB_LOGCAT_D = re.compile(r"\badb\b(?:\s+-[A-Za-z]\s+\S+|\s+-\S+)*\s+logcat\b[^\n;|&]*\s-d(?:\s|$)")

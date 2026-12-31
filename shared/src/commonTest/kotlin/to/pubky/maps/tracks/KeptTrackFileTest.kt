@@ -8,6 +8,7 @@ import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
+import to.pubky.maps.routing.TravelMode
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -85,5 +86,23 @@ class KeptTrackFileTest {
                 writeUtf8("x".repeat((3 * TrackFiles.MAX_BYTES + 8 * 1024).toInt()))
             }
             assertNull(store().read())
+        }
+
+    @Test
+    fun savedModeAndReversedFlagRoundTripWithoutChangingPlainTrackFormat() =
+        runTest {
+            val store = store()
+            val plain = TrackFile.Read("plain.gpx", gpx)
+            store.keep(plain)
+            assertFalse('\u0000' in fileSystem.read(path) { readUtf8() })
+            assertEquals(plain, store.read())
+
+            val withMeta = TrackFile.Read("Saved Route", gpx, savedMode = TravelMode.Bike, reversed = true)
+            store.keep(withMeta)
+            assertEquals(withMeta, store.read())
+
+            val reversedOnly = TrackFile.Read(null, gpx, savedMode = null, reversed = true)
+            store.keep(reversedOnly)
+            assertEquals(reversedOnly, store.read())
         }
 }

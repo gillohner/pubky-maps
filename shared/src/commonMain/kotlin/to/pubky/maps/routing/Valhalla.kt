@@ -261,6 +261,22 @@ fun parseValhallaRoute(
 ): Route = parseValhallaOptimizedRoute(json, units).route
 
 /**
+ * Reads Valhalla's `/trace_route` answer: returns the matched [Route], or `null` when Valhalla
+ * split the track into `alternates` (for example, an out-and-back track in Car or Bike mode).
+ */
+fun parseValhallaTraceRoute(
+    json: String,
+    units: DistanceUnit = DistanceUnit.Kilometres,
+): Route? {
+    val response = ValhallaJson.decodeFromString(ValhallaRouteResponse.serializer(), json)
+    if (response.alternates.orEmpty().any { it?.trip != null }) return null
+    val budget = PolylinePointBudget(MAX_ROUTE_POLYLINE_POINTS)
+    return requireNotNull(parseValhallaTrip(response.trip, units, response.units, budget, requireTwoPoints = true)) {
+        "A route needs two points"
+    }.route
+}
+
+/**
  * Reads Valhalla's `/optimized_route` answer: the [Route] plus each waypoint's `original_index` in
  * the returned [OptimizedValhallaRoute.originalIndices].
  */
@@ -644,6 +660,93 @@ fun parseValhallaTraceAttributes(json: String): ValhallaTraceAttributes {
     val shapePointCount = response.shape?.let { decodePolyline6(it).size }
     return ValhallaTraceAttributes(edges, shapePointCount)
 }
+
+/**
+ * Downsamples [points] to at most [maxPoints] while always keeping the first point, the last
+ * point, and every index in [stopIndices] (returning the remapped kept points and stop indices).
+ */
+internal fun downsampleTraceShape(
+    points: List<GeoPoint>,
+    stopIndices: Set<Int> = emptySet(),
+    maxPoints: Int = MAX_TRACE_POINTS,
+): Pair<List<GeoPoint>, Set<Int>> {
+    if (points.size <= maxPoints || maxPoints < 2) {
+        val validStops = stopIndices.filter { it in 1 until points.lastIndex }.toSet()
+        return points to validStops
+    }
+    val required = linkedSetOf(0, points.lastIndex)
+    for (idx in stopIndices) {
+        if (idx in 1 until points.lastIndex) required += idx
+    }
+    val kept = linkedSetOf<Int>()
+    kept.addAll(required)
+    val budget = (maxPoints - required.size).coerceAtLeast(0)
+    if (budget > 0) {
+        val step = (points.lastIndex.toDouble()) / (budget + 1)
+        for (i in 1..budget) {
+            kept += (i * step).toInt().coerceIn(0, points.lastIndex)
+        }
+    }
+    val sorted = kept.sorted()
+    val remappedStops = HashSet<Int>()
+    val out = ArrayList<GeoPoint>(sorted.size)
+    for (origIdx in sorted) {
+        val newIdx = out.size
+        out += points[origIdx]
+        if (origIdx in stopIndices && origIdx in 1 until points.lastIndex) {
+            remappedStops += newIdx
+        }
+    }
+    return out to remappedStops
+}
+
+/**
+ * Valhalla's `/trace_route` request matching [points] onto the road/path network for [mode]. Uses
+ * compact `encoded_polyline` when [stopIndices] has no intermediate stops, else builds a `shape`
+ * array keeping [stopIndices] (plus first and last points) as `"break"` locations and intermediate
+ * points as `"via"`. Downsamples past [MAX_TRACE_POINTS].
+ */
+fun valhallaTraceRouteBody(
+    points: List<GeoPoint>,
+    mode: TravelMode,
+    units: DistanceUnit = DistanceUnit.Kilometres,
+    vehicle: VehicleProfile = VehicleProfile.Default,
+    shapeMatch: String = "map_snap",
+    stopIndices: Set<Int> = emptySet(),
+): String {
+    require(points.size >= 2) { "A trace route needs at least two points" }
+    require(mode != TravelMode.Transit) { "Trace route does not support Transit" }
+    val (shapePoints, keptStops) = downsampleTraceShape(points, stopIndices)
+    return buildJsonObject {
+        if (keptStops.isEmpty()) {
+            put("encoded_polyline", encodePolyline6(shapePoints))
+        } else {
+            putJsonArray("shape") {
+                for (i in shapePoints.indices) {
+                    val pt = shapePoints[i]
+                    addJsonObject {
+                        put("lat", pt.lat)
+                        put("lon", pt.lon)
+                        val isBreak = i == 0 || i == shapePoints.lastIndex || i in keptStops
+                        put("type", if (isBreak) "break" else "via")
+                    }
+                }
+            }
+        }
+        put("costing", mode.costing)
+        putVehicleCostingOptions(mode, vehicle)
+        put("shape_match", shapeMatch)
+        putJsonObject("trace_options") {
+            put("search_radius", TRACE_SEARCH_RADIUS_METERS)
+        }
+        put("units", units.valhallaUnit)
+        put("directions_type", "instructions")
+        put("language", "en-US")
+        put("shape_format", "polyline6")
+    }.toString()
+}
+
+private const val TRACE_SEARCH_RADIUS_METERS = 50
 
 private val ValhallaJson = Json { ignoreUnknownKeys = true }
 

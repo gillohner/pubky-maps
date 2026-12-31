@@ -95,6 +95,10 @@ class DirectionsTextsTest {
             RouteNotice("Location is off", RouteAction.TurnOnLocation),
             notice(RouteStatus.NoLocation(NoLocationReason.LocationOff)),
         )
+        assertEquals(
+            RouteNotice("Only approximate location is allowed", RouteAction.OpenLocationAccess),
+            notice(RouteStatus.NoLocation(NoLocationReason.Approximate)),
+        )
         assertEquals(RouteNotice("No location yet", RouteAction.TryAgain), notice(RouteStatus.NoLocation(NoLocationReason.NoFix)))
         assertEquals(RouteNotice("Too far for a route on foot"), notice(RouteStatus.NoRoute(NoRouteReason.TooFar)))
         assertEquals(RouteNotice("No road or path near one of the ends"), notice(RouteStatus.NoRoute(NoRouteReason.NoRoadNear)))

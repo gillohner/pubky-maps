@@ -219,7 +219,8 @@ class, stickers, vehicle kind and weight (without sending them to Valhalla), an 
 the matching **Plug** filter on charging station searches, and a fuel preference ranks stations
 offering that fuel higher without hiding others.
 
-**Theme**: Same as the phone (the default), Light or Dark. It sets the app, its map style and the
+**Theme**: Same as the phone (the default), Light or Dark (in a scrollable dialog on short or
+large-font screens). It sets the app, its map style and the
 system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a light map in daylight.
 
 **Distance**: Automatic (the default), Kilometres or Miles. **Automatic** follows the phone's region:

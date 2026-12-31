@@ -17,8 +17,30 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - Tap a waypoint to open its page: its name and description from the file, its coordinates,
   Directions, Bookmark. A waypoint that is an OpenStreetMap place (each place of a Collection shared
   from Pubky Maps) opens that place's page, with its details, Tags and Posts.
-- Tap **Directions to start** on the track's sheet to get a route to where the track begins.
-- Tap the bookmark-add icon beside **Directions to start** (TalkBack: "Keep track", "Keep
+- Tap **Start** on the sheet of any saved route or opened track with a line to begin turn-by-turn
+  navigation along it (using the route's saved travel mode, or asking once for **Walk**, **Bike**,
+  or **Car** on an opened GPX track and remembering your choice while kept). Starting waits for a
+  fresh (up to 5 s) precise (within 50 m) position—or shows `"Only approximate location is
+  allowed"` immediately when only approximate location is allowed—before matching the track. Within
+  50 m of the
+  line it joins directly from the nearest point onward (or the start at a loop's trailhead); between
+  50 m and 100 m it routes a short approach to that join point; farther away it routes to the start
+  first and continues along the route in one guidance. Your place on the line follows you a short
+  way at a time, so an out-and-back, a loop or a figure eight is followed on the part you are on.
+  Off the route (after a gap in the signal, a shortcut), the app asks for no new route: tap
+  **Continue from here** in the banner and it takes the route up at the nearest place, leading you
+  there first when it is more than 50 m away ([Directions](directions.md#off-the-route)); until you
+  first reach the line, leaving the approach leads back to its join point. When
+  offline or when no road match is found, guidance follows
+  the line itself without turn instructions, suppresses off-route warnings until you first reach
+  the line, keeps straight segments across gaps between parts (noting `"This track has gaps; they
+  are shown as straight lines."` when a gap exceeds 100 m), and says so in the banner; a road match
+  that splits an out-and-back track into parts, stops more than 100 m from the track's end, or
+  differs in length by more than a quarter falls back to following the line the same way.
+- Tap **Directions to start** beside **Start** to get a route to where the track begins.
+- Tap **More** (`⋮`) → **Reverse direction** to flip the track's start and end (also flipping its
+  climb and elevation profile) without losing its saved route link.
+- Tap the bookmark-add icon beside the buttons (TalkBack: "Keep track", "Keep
   waypoints", or "Kept in Routes") to keep the track under [You](you.md) → **Routes** (privately
   on your homeserver under `/priv/maps/v1/posts/` when signed in with **Typed posts (experimental)**
   on and the track has a line, else on this phone), or tap again to remove it with **Undo**. A
@@ -35,7 +57,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   **You** / **Routes** and defaulting **Cut first and last 200 m** on when sharing from **Routes**. A
   file cut by 200 m carries the route's name as you see it, never the name, description or author
   inside the original file (its copyright stays); its waypoints outside the cut keep their names, descriptions and links.
-- Tap the file icon beside **Directions to start** (TalkBack: "Share track as GPX file", "Share
+- Tap the file icon beside the buttons (TalkBack: "Share track as GPX file", "Share
   waypoints as GPX file"): **Share as GPX file?** asks first and offers **Cut first and last
   200 m** (checked by default for any track with a line when long enough, disabled when too short)
   before handing the file to a friend or an app that leads you along it (OsmAnd, Komoot, a watch's
@@ -84,6 +106,11 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   2,000th character, never inside an emoji, a flag or a letter and its accent). Only a
   description's first 64,000 characters in the file (its HTML with them) are read, so a file with a
   description of megabytes still opens at once.
+- **Start** opens turn-by-turn guidance along the track's lines (matching the line onto roads via
+  Valhalla `/trace_route` when online, or following the raw line without turns when offline or
+  unmatched). Ending guidance cancels any running request and closes back to the track's sheet.
+  Both the chosen travel mode and any **Reverse direction** state stay kept with the track across
+  restarts.
 - **Directions to start** opens the first point of the file's first track or route as a page of its
   own (the track's name, "Track start" where a place's kind goes, asked of no server, as a waypoint's)
   and asks for a route there from your location or the start you chose, as Directions on that page
@@ -97,7 +124,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   ("29 Nov 2026, 09:12 · From a GPX file"): the first time of its first part, in the phone's time
   zone. The name is the file's own (`metadata/name`), else its first track's or route's, else
   the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only).
-- At half (the sheet's other stop, half the screen or as high as its content), under the climb, the
+- At half (the sheet's other stop, half the screen or as high as its content; tracks without heights open here so **Start** shows right away), under the climb, the
   elevation profile: how high the track is from its start (left) to its end
   (right), a purple line filled below, between its lowest height (bottom line) and its highest (top
   line), both named at its right ("869 m", "408 m", or `ft` when miles are active in
@@ -132,7 +159,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
 - **Share as GPX file?** asks first before sending the file, warning that anyone you share it with
   can see its path and offering **Cut first and last 200 m** (`GPX_SHARE_TRIM_METERS`, checked by
   default for every track with a line whenever trimming leaves a line outside both 200 m end circles,
-  disabled with "Too short to cut 200 m from both ends." otherwise). With trimming checked, both ends
+  disabled with "Too short to cut 200 m from both ends." otherwise; the dialog scrolls on short
+  screens at large fonts). With trimming checked, both ends
   are cut until the line is both 200 m along and more than 200 m away from the original start and end
   as the crow flies, any later parts passing back inside those two 200 m circles are omitted as gaps
   between segments, and waypoints within 200 m of the original endpoints are omitted, while the file's

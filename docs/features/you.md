@@ -79,7 +79,8 @@ Sections appear in this order:
    homeserver (newest first, up to 3 previews with a small offline map, length, duration and any
    stored climb wrapping up to three lines to match **Routes**, including GPX tracks without timestamps kept privately;
    when Settings → Experimental → **Typed posts (experimental)** is on, badges show **Private**,
-   **Not sent yet**, or **On this phone**); tapping opens the route on the map. **All routes** (or
+   **Not sent yet**, or **On this phone**); tapping opens the route on the map with its saved
+   travel mode ready for **Start**. **All routes** (or
    **See all `N` routes** past 3) opens **Routes** to open, rename, share as GPX (asking first,
    checking **Cut first and last 200 m** by default for every route with a trimmable line, and
    keeping OpenStreetMap's copyright on planned routes, and on a track the copyright its own file has) or
@@ -96,8 +97,9 @@ Sections appear in this order:
    on **You** and **Routes** when the account has private routes; if a queued delete completes while
    typed posts are off, a 1-item check of `/priv/maps/v1/posts/` clears that notice once no
    homeserver routes remain. Deleting the last route shown clears the account's private routes only when
-   a scan of `/priv/maps/v1/posts/` since the cache was read listed every route; when it failed,
-   met a route this version cannot read or stopped at its 500-route limit, the phone scans again
+   a scan of `/priv/maps/v1/posts/` in the last five minutes, since the cache was read, listed every
+   route; when it is older (a route may have been saved from another phone since), failed, met a
+   route this version cannot read or stopped at its 500-route limit, the phone scans again
    (when it is next online, if the connection just dropped), lists what is left and keeps the
    notice while any route remains. If that scan fails, or Experimental is turned off before it
    ends, the 1-item check runs once Experimental is off and the phone is online; the phone keeps
@@ -116,7 +118,10 @@ homeserver, empty sections explain that they are kept on your homeserver and how
 **Phone only** in **Settings → What is stored online** instead of telling you to tap
 **Bookmark** or add a place to a collection while signed out.
 **Posts (`0`)** and **Tags (`0`)** note that they are kept on your homeserver without repeating
-sign-in prompts. Section **See all** / **All** rows and post dates wrap cleanly at large fonts.
+sign-in prompts. Section **See all** / **All** rows and post dates wrap cleanly at large fonts,
+and **Routes** page rows expand beyond 2 title lines and 3 fact lines at large fonts (`1.3×+`, placing
+the mini-map and menu above full-width text on narrow screens under 340 dp) so full route names,
+climb totals and waypoint counts stay visible without truncation or mid-word breaks.
 
 On screens wider than 720 dp (tablets and phones in landscape), **You** uses the same centred
 720 dp column as Settings, Account and Bookmarks (`ui/PageBar.kt`).

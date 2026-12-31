@@ -45,6 +45,7 @@ import to.pubky.maps.search.OsmPlaceCategory
 import to.pubky.maps.search.filterOsmPlaceCategories
 import to.pubky.maps.search.osmPlaceCategories
 import to.pubky.maps.ui.NoteWithAction
+import to.pubky.maps.ui.OutlinedSingleLineField
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.floatingLabelClearance
@@ -302,13 +303,12 @@ fun OsmAddPlacePage(
                 }
 
                 WriteSection("Place type") {
-                    OutlinedTextField(
+                    OutlinedSingleLineField(
                         value = categoryQuery,
                         onValueChange = onCategoryQueryChange,
                         enabled = !fetchingNearby,
                         label = { Text("Search place type") },
                         placeholder = { Text("e.g. café, bakery, toilets") },
-                        singleLine = true,
                         modifier = Modifier.fillMaxWidth().floatingLabelClearance("Search place type"),
                     )
                     val shownCategories =

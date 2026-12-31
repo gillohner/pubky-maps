@@ -250,7 +250,10 @@ fun OsmAccountScreen(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("Sign out of OpenStreetMap?") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(Space.sm),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
                     Text("This phone forgets your OpenStreetMap sign-in. Notes and edits you already sent stay on OpenStreetMap.")
                     val totalWaiting = waitingSignedInNotes + waitingOsmEdits
                     if (totalWaiting > 0) {

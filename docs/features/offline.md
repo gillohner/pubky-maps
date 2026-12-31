@@ -158,7 +158,8 @@ From top to bottom:
    ends in nothing: it opens the map, not a page.
 
 The search icon in the bar searches every region by name: each word you type must start a word of
-the name, without regard to accents or case ("thu" finds Thüringen, "ba wu" Baden-Württemberg). A result
+the name, without regard to accents or case ("thu" finds Thüringen, "ba wu" Baden-Württemberg). At
+large fonts or on narrow split screens the empty `"Search regions"` hint wraps instead of clipping. A result
 names its country. A clear button clears the text without closing search; Back closes the search.
 
 ### A region's row

@@ -53,7 +53,10 @@ data class OsmCredentials(
         "OsmCredentials(serverUrl=$serverUrl, serverName=$serverName, clientId=$clientId, accessToken=<redacted>, user=$user)"
 }
 
-/** Pending PKCE OAuth 2 flow kept encrypted across process restarts while the Custom Tab is open. */
+/**
+ * Pending PKCE OAuth 2 flow kept encrypted across process restarts while the Custom Tab is open.
+ * [startedAt] is when the flow started, in epoch milliseconds; 0 for one stored before the app kept it.
+ */
 @Serializable
 data class PendingOsmSignIn(
     val serverUrl: String,
@@ -61,9 +64,11 @@ data class PendingOsmSignIn(
     val clientId: String,
     val state: String,
     val codeVerifier: String,
+    val startedAt: Long = 0L,
 ) {
     override fun toString(): String =
-        "PendingOsmSignIn(serverUrl=$serverUrl, serverName=$serverName, clientId=$clientId, state=<redacted>, codeVerifier=<redacted>)"
+        "PendingOsmSignIn(serverUrl=$serverUrl, serverName=$serverName, clientId=$clientId, state=<redacted>, " +
+            "codeVerifier=<redacted>, startedAt=$startedAt)"
 }
 
 /** What `pubkymaps://osm?...` carried back from the browser tab. */

@@ -1,29 +1,38 @@
 package to.pubky.maps.tracks
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -35,9 +44,11 @@ import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.elevationValueAndUnit
 import to.pubky.maps.place.clock
 import to.pubky.maps.place.dateText
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.durationText
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.ActionTooltip
+import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSheet
@@ -46,19 +57,21 @@ import to.pubky.maps.ui.SheetHeights
 import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.SidePanel
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 
 /**
- * A track opened from a GPX file, as a phone's [MapSheet] (as a place's page): at its lowest stop the
- * handle, its name and "Track · 4.3 km · 1 h 35 min · ↑ 468 m ↓ 430 m"; at half its elevation
- * profile, where it came from, Directions to start when [onDirectionsToStart] is given (a track with
- * a line, and routing in the app) and Share as GPX file when [onShare] is given (the file kept on the
- * phone). A drag down, Back ([stop] [SheetStop.Hidden]) or TalkBack's Close on the handle close it
- * ([onClosed] once it is off the screen). Its profile shows [profileMark] (how far along it, 0 to 1)
- * and hands [onProfileMark] the point a touch on it, or TalkBack moving it as a slider, marks. A
- * recorded track's start is told in the phone's [zone]. [sheetModifier] goes on the sheet itself.
+ * A track opened from a GPX file or saved route, as a phone's [MapSheet] (as a place's page): at
+ * its lowest stop the handle, its name and "Track · 4.3 km · 1 h 35 min · ↑ 468 m ↓ 430 m"; at
+ * half its elevation profile, where it came from, Start navigation when [onStart] is given (a track
+ * with a line, and routing in the app), Directions to start as a secondary button, Share as GPX
+ * file when [onShare] is given, and More (Reverse direction when [onReverse] is given). A drag
+ * down, Back ([stop] [SheetStop.Hidden]) or TalkBack's Close on the handle close it ([onClosed] once
+ * it is off the screen). Its profile shows [profileMark] (how far along it, 0 to 1) and hands
+ * [onProfileMark] the point a touch on it, or TalkBack moving it as a slider, marks. A recorded
+ * track's start is told in the phone's [zone]. [sheetModifier] goes on the sheet itself.
  */
 @Composable
 fun TrackSheet(
@@ -71,6 +84,9 @@ fun TrackSheet(
     onShare: ((trimEnds: Boolean) -> Unit)? = null,
     saved: Boolean = false,
     onSave: (() -> Unit)? = null,
+    onStart: ((TravelMode) -> Unit)? = null,
+    onSelectMode: ((TravelMode) -> Unit)? = null,
+    onReverse: (() -> Unit)? = null,
     onDirectionsToStart: (() -> Unit)? = null,
     profileMark: Double? = null,
     onProfileMark: ((Double) -> Unit)? = null,
@@ -91,7 +107,21 @@ fun TrackSheet(
         snackbarSpace = frame.snackbarSpace,
         onMapBottom = frame.onMapBottom,
         header = { TrackHeader(track, Modifier.padding(start = Space.lg, end = Space.lg, bottom = Space.md)) },
-        body = { TrackDetails(track, onShare, saved, onSave, onDirectionsToStart, profileMark, onProfileMark, zone) },
+        body = {
+            TrackDetails(
+                track = track,
+                onShare = onShare,
+                saved = saved,
+                onSave = onSave,
+                onStart = onStart,
+                onSelectMode = onSelectMode,
+                onReverse = onReverse,
+                onDirectionsToStart = onDirectionsToStart,
+                profileMark = profileMark,
+                onProfileMark = onProfileMark,
+                zone = zone,
+            )
+        },
     )
 }
 
@@ -107,6 +137,9 @@ fun TrackPanel(
     onShare: ((trimEnds: Boolean) -> Unit)? = null,
     saved: Boolean = false,
     onSave: (() -> Unit)? = null,
+    onStart: ((TravelMode) -> Unit)? = null,
+    onSelectMode: ((TravelMode) -> Unit)? = null,
+    onReverse: (() -> Unit)? = null,
     onDirectionsToStart: (() -> Unit)? = null,
     profileMark: Double? = null,
     onProfileMark: ((Double) -> Unit)? = null,
@@ -122,7 +155,19 @@ fun TrackPanel(
             }
         },
     ) {
-        TrackDetails(track, onShare, saved, onSave, onDirectionsToStart, profileMark, onProfileMark, zone)
+        TrackDetails(
+            track = track,
+            onShare = onShare,
+            saved = saved,
+            onSave = onSave,
+            onStart = onStart,
+            onSelectMode = onSelectMode,
+            onReverse = onReverse,
+            onDirectionsToStart = onDirectionsToStart,
+            profileMark = profileMark,
+            onProfileMark = onProfileMark,
+            zone = zone,
+        )
     }
 }
 
@@ -152,9 +197,8 @@ private fun TrackHeader(
 
 /**
  * Under the header: the elevation profile under the climb line it shows in detail (OsmAnd's and
- * CoMaps' track pages chart it too), where the track came from, then Directions to start (filled: the
- * one thing to do with a hike from a file is to get to where it starts) and Share as GPX file (the
- * file as it came, to a friend or to an app that leads along it).
+ * CoMaps' track pages chart it too), where the track came from, then Start (filled, primary),
+ * Directions to start (secondary), Keep, Share as GPX file, and More (Reverse direction).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -163,13 +207,19 @@ private fun TrackDetails(
     onShare: ((trimEnds: Boolean) -> Unit)?,
     saved: Boolean,
     onSave: (() -> Unit)?,
+    onStart: ((TravelMode) -> Unit)?,
+    onSelectMode: ((TravelMode) -> Unit)?,
+    onReverse: (() -> Unit)?,
     onDirectionsToStart: (() -> Unit)?,
     profileMark: Double?,
     onProfileMark: ((Double) -> Unit)?,
     zone: TimeZone,
 ) {
     var askShare by rememberSaveable(track.openedAt) { mutableStateOf(false) }
+    var askMode by rememberSaveable(track.openedAt) { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
     val shareCooldown = rememberShareCooldown(track.openedAt)
+    val hasLine = track.track.lines.isNotEmpty()
     // The sheet and the panel end the page with their own margin.
     Column(Modifier.padding(horizontal = Space.lg)) {
         shownProfile(track.track)?.let { profile ->
@@ -186,15 +236,33 @@ private fun TrackDetails(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (onDirectionsToStart != null || onSave != null || onShare != null) {
+        if ((hasLine && (onStart != null || onDirectionsToStart != null || onReverse != null)) || onSave != null || onShare != null) {
             FlowRow(
                 Modifier.padding(top = Space.md),
                 horizontalArrangement = Arrangement.spacedBy(Space.xs),
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
             ) {
-                if (onDirectionsToStart != null) {
+                if (hasLine && onStart != null) {
                     Button(
+                        onClick = {
+                            val mode = track.mode
+                            if (mode != null && mode != TravelMode.Transit) {
+                                onStart(mode)
+                            } else {
+                                askMode = true
+                            }
+                        },
+                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    ) {
+                        LabelIcon(AppIcons.Navigation)
+                        Spacer(Modifier.width(Space.sm))
+                        Text(START_TRACK)
+                    }
+                }
+                if (hasLine && onDirectionsToStart != null) {
+                    OutlinedButton(
                         onClick = onDirectionsToStart,
+                        border = ButtonDefaults.outlinedButtonBorder(),
                         contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                     ) {
                         LabelIcon(AppIcons.Directions)
@@ -227,8 +295,39 @@ private fun TrackDetails(
                         }
                     }
                 }
+                if (hasLine && onReverse != null) {
+                    Box {
+                        ActionTooltip("More") {
+                            OutlinedIconButton(
+                                onClick = { moreOpen = true },
+                                border = ButtonDefaults.outlinedButtonBorder(),
+                            ) {
+                                Icon(AppIcons.MoreVert, contentDescription = "More")
+                            }
+                        }
+                        AppDropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(REVERSE_DIRECTION) },
+                                onClick = {
+                                    moreOpen = false
+                                    onReverse()
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+    if (askMode && onStart != null) {
+        TrackModeDialog(
+            onPick = { picked ->
+                askMode = false
+                onSelectMode?.invoke(picked)
+                onStart(picked)
+            },
+            onDismiss = { askMode = false },
+        )
     }
     if (askShare && onShare != null) {
         ShareGpxDialog(
@@ -246,6 +345,49 @@ private fun TrackDetails(
     }
 }
 
+@Composable
+private fun TrackModeDialog(
+    onPick: (TravelMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Choose travel mode") },
+        text = {
+            Column {
+                TrackModeOption("Walk", AppIcons.Walk) { onPick(TravelMode.Walk) }
+                TrackModeOption("Bike", AppIcons.Bike) { onPick(TravelMode.Bike) }
+                TrackModeOption("Car", AppIcons.Car) { onPick(TravelMode.Car) }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun TrackModeOption(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = TouchTarget)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = Space.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LabelIcon(icon)
+        Spacer(Modifier.width(Space.md))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
 internal fun saveTrackLabel(
     track: Track,
     saved: Boolean,
@@ -255,6 +397,12 @@ internal fun saveTrackLabel(
         track.lines.isEmpty() -> "Keep waypoints"
         else -> "Keep track"
     }
+
+/** The track card's primary button that starts guidance along the track or saved route. */
+internal const val START_TRACK = "Start"
+
+/** The track card's menu item that flips the track's start and end. */
+internal const val REVERSE_DIRECTION = "Reverse direction"
 
 /** The track card's button that routes to the track's first point. */
 internal const val DIRECTIONS_TO_START = "Directions to start"

@@ -12,10 +12,13 @@ works without an OpenStreetMap account.
 - See your OpenStreetMap display name and refresh it, or tap **Sign out** to revoke the token on
   the server (`/oauth2/revoke`) and remove it from the phone. When the phone cannot delete it, the
   sign-out still ends and the page says so (and that the revoke failed, when it did).
-- A sign-in waiting in the browser survives the app being closed: the next start restores it, and
-  the link back from OpenStreetMap still finishes it. When the phone's key store does not answer,
-  the app reads the stored sign-in once more; if that fails too, the page says the saved sign-in
-  could not be read. It stays on the phone: restart the app to try again.
+- A sign-in waiting in the browser survives the app being closed: the next start within an hour of
+  starting the sign-in restores it, and the link back from OpenStreetMap still finishes it. Later the
+  page starts signed out and you tap **Sign in** again; when the link of that old sign-in comes back
+  before you do, the page opens and says the sign-in has expired (or that it was cancelled, when you
+  refused it). When the phone's key store does not answer,
+  the app reads the stored sign-in once more a moment later; if that fails too, the page says the
+  saved sign-in could not be read. It stays on the phone: restart the app to try again.
 - On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
   website, wheelchair access, vegan and vegetarian diet options, payment methods (with **Yes** /
   **No** chips stacking below full-width labels when narrow or at large fonts), or to mark a place
@@ -48,7 +51,8 @@ works without an OpenStreetMap account.
   signs in again; conflicts, refusals and deleted places stay listed with the reason and open for
   review when tapped without keeping the background job running. Signing out of an OpenStreetMap
   account deletes waiting edits belonging to that account before sign-out completes (named in the
-  sign-out confirmation), while held edits from another OpenStreetMap account stay on this phone.
+  sign-out confirmation, which scrolls when the dialog overflows), while held edits from another
+  OpenStreetMap account stay on this phone.
 - **Offline baseline checks:** edits entered offline without reading live OpenStreetMap tags check
   for any non-empty live value (including `contact:phone` and `contact:website`), use what an
   earlier waiting or sent edit of the same place set as their baseline so consecutive offline fixes
@@ -71,7 +75,8 @@ works without an OpenStreetMap account.
   below full-width place details when narrow or at large fonts). If a nearby place looks like
   the same place, you must confirm **This is a different place** before continuing.
 - **Place type, name and details:** pick a place type (searchable by name and OpenStreetMap preset
-  translations in your phone's and the pin's local languages), enter the name (optional for utilities
+  translations in your phone's and the pin's local languages, wrapping its example placeholder with
+  the cursor aligned to line 1 on narrow large-font screens), enter the name (optional for utilities
   such as toilets, ATMs, benches or drinking water), and fill any optional opening hours, phone,
   website, wheelchair, diet, payment and in-person verification fields. Never prefills from private
   pin names, Pinakes, Overture or Mangrove.
@@ -99,7 +104,7 @@ works without an OpenStreetMap account.
   (stray or mismatched callbacks are ignored). When the phone cannot delete them, the restore, the
   callback, the cancel and the sign-out go on all the same. A sign-in that ended (cancelled,
   signed out, refused or failed) is not finished by a link that comes back later in the same
-  run; one left on the phone can show again after a restart.
+  run; one left on the phone can show again after a restart within an hour of its start, never later.
 - The OAuth access token is kept encrypted in `SecretStore` (outside Android backups) and never
   logged or exposed to the UI state.
 - A token is sent only to the exact server URL it was issued for. If the server rejects a request

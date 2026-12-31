@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -802,11 +803,10 @@ class TrackWiringTest {
         compose.waitForIdle()
         assertEquals(0, closes)
 
-        // With the map free again, raise the sheet to Half and tap Directions to start.
+        // With the map free again, a flat track opens at Half so Start and Directions to start show at once.
         mapTaken = false
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Drag handle").performClick()
-        compose.waitForIdle()
+        compose.onNodeWithText("Directions to start").assertIsDisplayed()
         compose.onNodeWithText("Directions to start").performClick()
         compose.waitForIdle()
         assertEquals(1, tappedOpened.size)
@@ -817,6 +817,71 @@ class TrackWiringTest {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         assertEquals(1, closes)
+    }
+
+    @Test
+    fun trackWithHeightsOpensAtLowestUntilHandleIsTapped() {
+        val withHeights =
+            OpenTrack(
+                track =
+                    Track(
+                        name = "Climb",
+                        lines = listOf(listOf(GeoPoint(47.3779, 8.5403), GeoPoint(47.3497, 8.4914))),
+                        climb =
+                            to.pubky.maps.tracks
+                                .Climb(up = 400.0, down = 20.0),
+                        profile =
+                            to.pubky.maps.tracks
+                                .ElevationProfile(List(10) { 400.0 + it * 40.0 }, 400.0, 760.0),
+                    ),
+                title = "Climb",
+                openedAt = 101L,
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                val slot =
+                    rememberOpenTrackSlot(
+                        track = withHeights,
+                        onCloseTrack = {},
+                        onShareTrack = null,
+                        trackSaved = false,
+                        onSaveTrack = null,
+                        placeOpen = false,
+                        searchOpen = false,
+                        mapTaken = false,
+                        hasPlacePage = false,
+                        trackMark = null,
+                        onTrackMarkChange = {},
+                        onCardPlacedFor = {},
+                        startDirections = { _, _, _, _, _, _, _, _ -> },
+                        openTapped = {},
+                        onStartTrack = { _, _ -> },
+                    )
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    layers =
+                        MapLayersUi(
+                            to.pubky.maps.config.MapLayerChoice
+                                .atStart(),
+                        ),
+                    track = slot,
+                ) { Box(Modifier.fillMaxSize()) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Start").assertIsNotDisplayed()
+        // At Lowest the body is faded out until the handle raises it to Half.
+        compose.onNodeWithContentDescription("Drag handle").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Start").assertIsDisplayed()
     }
 
     @Test

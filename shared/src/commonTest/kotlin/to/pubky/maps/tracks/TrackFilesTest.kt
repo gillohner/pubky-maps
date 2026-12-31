@@ -18,6 +18,7 @@ import to.pubky.maps.routes.PrivateRouteRecord
 import to.pubky.maps.routes.gpxSha256
 import to.pubky.maps.routes.privateRouteOpenedGpx
 import to.pubky.maps.routes.toPrivateRouteDraft
+import to.pubky.maps.routing.TravelMode
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -772,5 +773,61 @@ class TrackFilesTest {
             walk.share(trimEnds = true) { walkShared += it }
             runCurrent()
             assertFalse("<copyright" in walkShared.single().text)
+        }
+
+    @Test
+    fun reverseAndSetModeUpdateTrackAndPersistAcrossRestartWithoutRefitting() =
+        runTest(StandardTestDispatcher()) {
+            val kept = FakeKept()
+            val gpx =
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <gpx version="1.1"><trk><name>Ridge loop</name><trkseg>
+                  <trkpt lat="47.00" lon="8.30" />
+                  <trkpt lat="47.01" lon="8.31" />
+                </trkseg></trk></gpx>
+                """.trimIndent()
+            val first = files(kept) { TrackFile.Unreadable }
+            first.openText(name = "Ridge loop.gpx", text = gpx, mode = TravelMode.Walk)
+            runCurrent()
+            val opened = assertNotNull(first.state.value)
+            assertEquals(TravelMode.Walk, opened.mode)
+            assertFalse(opened.reversed)
+
+            first.reverse()
+            runCurrent()
+            val reversed = assertNotNull(first.state.value)
+            assertTrue(reversed.reversed)
+            assertEquals(opened.openedAt, reversed.openedAt)
+            assertEquals(
+                47.01,
+                reversed.track.lines
+                    .single()
+                    .first()
+                    .lat,
+                1e-6,
+            )
+
+            first.setMode(TravelMode.Bike)
+            runCurrent()
+            val updated = assertNotNull(first.state.value)
+            assertEquals(TravelMode.Bike, updated.mode)
+            assertTrue(updated.reversed)
+            assertEquals(opened.openedAt, updated.openedAt)
+
+            val restarted = files(FakeKept(kept.file)) { TrackFile.Unreadable }
+            restarted.showKept()
+            runCurrent()
+            val restored = assertNotNull(restarted.state.value)
+            assertEquals(TravelMode.Bike, restored.mode)
+            assertTrue(restored.reversed)
+            assertEquals(
+                47.01,
+                restored.track.lines
+                    .single()
+                    .first()
+                    .lat,
+                1e-6,
+            )
         }
 }

@@ -20,6 +20,7 @@ import org.maplibre.spatialk.geojson.BoundingBox
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
+import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.search.CORRIDOR_LOOKAHEAD_METERS
@@ -28,8 +29,10 @@ import to.pubky.maps.search.distanceToPolylineMeters
 import to.pubky.maps.search.pointAtDistance
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import to.pubky.maps.tracks.OpenTrack
 import kotlin.math.abs
 import kotlin.time.Clock
+import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -67,6 +70,9 @@ enum class NoLocationReason {
 
     /** The phone's location is off (location tracking stopped); its location setting turns it on. */
     LocationOff,
+
+    /** Only approximate location is allowed; saved routes need a precise position. */
+    Approximate,
 
     /** Access is granted and the phone's location on, but no position came in time (indoors). */
     NoFix,
@@ -368,7 +374,12 @@ data class Directions(
     val realProgress: RouteProgress? = progress,
     /** Elapsed time without a real GPS fix during road guidance. */
     val signalQuietFor: Duration = Duration.ZERO,
+    /** Saved route or opened GPX track being followed by this session; null for ordinary place routes. */
+    val savedRoute: SavedRouteTarget? = null,
 ) {
+    /** True when this guidance session is following a saved route or opened GPX track. */
+    val isSavedRoute: Boolean get() = savedRoute != null
+
     /**
      * Last real (non-estimated) position and its matching [RouteProgress] on the active road route,
      * or null when no real position is known. Never returns an estimated position or progress.
@@ -410,7 +421,7 @@ data class Directions(
 
     /** Whether another stop can be inserted while guiding ([stopsAhead] under [MAX_ROUTE_STOPS]). */
     val canAddGuidedStop: Boolean get() =
-        guiding && stopsAhead.size < MAX_ROUTE_STOPS && realPositionAndProgress() != null &&
+        !isSavedRoute && guiding && stopsAhead.size < MAX_ROUTE_STOPS && realPositionAndProgress() != null &&
             status is RouteStatus.Found
 
     /** The stops still ahead during guidance, or all planned stops while not guiding (always empty in [TravelMode.Transit]). */
@@ -564,6 +575,8 @@ class DirectionsController(
     private val camerasOnRoute: suspend (Route, Boolean) -> RouteCameras? = { route, followCountryRules ->
         FixedCameraStore.load()?.let { all -> routeCameras(route.points, all, followCountryRules) }
     },
+    /** The time since boot, sleep included, for the place on a saved route (Android's elapsed realtime). */
+    private val bootTime: TimeSource.WithComparableMarks = timeSource,
 ) {
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
@@ -602,6 +615,11 @@ class DirectionsController(
     private var camerasFor: Route? = null
     private var camerasForRule: Boolean? = null
     private val avoidBaselineCache = LinkedHashMap<BaselineKey, Double>()
+    private var savedTrackLines: List<List<GeoPoint>> = emptyList()
+
+    /** Where the user is on the active saved route, kept between positions. */
+    private var savedLocator: SavedLineLocator? = null
+    private var savedWhyMissing: (() -> NoLocationReason)? = null
     private val tollGeoCache = LinkedHashMap<TollGeoKey, RouteTollGeo>()
     private val routeTunnelsCache = LinkedHashMap<RouteTunnelsKey, RouteTunnels>()
     private val tunnelEstimator = TunnelGuidanceEstimator()
@@ -742,6 +760,9 @@ class DirectionsController(
     ) {
         openings += 1
         lastMode = mode
+        savedWhyMissing = null
+        savedTrackLines = emptyList()
+        savedLocator = null
         val cleanStops = if (mode == TravelMode.Transit) emptyList() else stops.take(MAX_ROUTE_STOPS)
         val cleanThrough =
             if (mode == TravelMode.Transit) {
@@ -777,13 +798,120 @@ class DirectionsController(
     }
 
     /**
-     * The user's position arrived: it starts directions that wait for it, also once they said it was
-     * missing (location access turned on in Settings, a first fix after a long wait).
+     * Starts turn-by-turn (or line-only fallback) guidance along an opened [track] in [mode].
+     * Waits for a location fix if [position] is null or too coarse/old; once a fresh fine position
+     * is known, starts from the nearest point onward when within [NEAR_SAVED_LINE_METERS], or leads
+     * to the start first before continuing along the route. When only approximate location is allowed,
+     * shows [NoLocationReason.Approximate] immediately instead of waiting.
      */
-    fun located(position: GeoPoint) {
+    fun startSavedRoute(
+        track: OpenTrack,
+        mode: TravelMode,
+        position: GeoPoint?,
+        accuracyMeters: Double? = null,
+        age: Duration = Duration.ZERO,
+        whyMissing: () -> NoLocationReason = { NoLocationReason.NoFix },
+    ) {
+        val lastPoint = lastValidTrackPointIfEnough(track.track.lines) ?: return
+        val chosenMode = if (mode == TravelMode.Transit) TravelMode.Walk else mode
+        openings += 1
+        lastMode = chosenMode
+        offFixes = 0
+        rerouted = null
+        resetAcceptedRoadFix()
+        tunnelEstimator.reset(keepCarriedSpeed = false)
+        transitAutoReplannedFor = null
+        clearPendingStopChange()
+        savedTrackLines = track.track.lines
+        savedLocator = null
+        savedWhyMissing = whyMissing
+        val reasonNow = whyMissing()
+        val usablePosition =
+            if (reasonNow == NoLocationReason.Approximate) {
+                null
+            } else {
+                position?.takeIf { isGoodSavedFirstFix(accuracyMeters, age) }
+            }
+        val target = SavedRouteTarget(trackTitle = track.title, line = emptyList())
+        val base =
+            Directions(
+                placeUri = "saved-track:${track.openedAt}",
+                place = lastPoint,
+                mode = chosenMode,
+                position = usablePosition,
+                status = if (usablePosition == null) RouteStatus.Locating else RouteStatus.Finding,
+                opening = openings,
+                guiding = true,
+                placeName = track.title,
+                savedRoute = target,
+            )
+        if (usablePosition != null) {
+            resolveSavedRoute(base, usablePosition)
+            return
+        }
+        if (reasonNow == NoLocationReason.Approximate) {
+            set(base.copy(status = RouteStatus.NoLocation(NoLocationReason.Approximate)))
+            return
+        }
+        set(base)
+        locating?.cancel()
+        locating =
+            scope.launch {
+                delay(locatingTimeout)
+                locationMissing(whyMissing())
+            }
+    }
+
+    /**
+     * The user's position arrived: it starts directions that wait for it, also once they said it was
+     * missing (location access turned on in Settings, a first fix after a long wait). On a saved
+     * route, stale or coarse positions are ignored unless only approximate location is allowed.
+     */
+    fun located(
+        position: GeoPoint,
+        accuracyMeters: Double? = null,
+        age: Duration = Duration.ZERO,
+    ) {
         val current = state.value ?: return
         if (current.origin != null || (current.status != RouteStatus.Locating && current.status !is RouteStatus.NoLocation)) return
-        ask(current.copy(position = position))
+        if (current.savedRoute != null) {
+            if (savedWhyMissing?.invoke() == NoLocationReason.Approximate) {
+                if (current.status == RouteStatus.Locating) locationMissing(NoLocationReason.Approximate)
+                return
+            }
+            if (!isGoodSavedFirstFix(accuracyMeters, age)) return
+            resolveSavedRoute(current.copy(position = position), position)
+        } else {
+            ask(current.copy(position = position))
+        }
+    }
+
+    /** Resumes waiting for a GPS fix on active saved-route guidance after returning from Settings. */
+    fun restartSavedRouteLocation(whyMissing: () -> NoLocationReason = { NoLocationReason.NoFix }) {
+        val current = state.value ?: return
+        if (!current.isSavedRoute || !current.guiding || current.status !is RouteStatus.NoLocation) return
+        savedWhyMissing = whyMissing
+        if (whyMissing() == NoLocationReason.Approximate) {
+            set(current.copy(status = RouteStatus.NoLocation(NoLocationReason.Approximate), request = ++requests))
+            return
+        }
+        val restarted = current.copy(status = RouteStatus.Locating, request = ++requests)
+        set(restarted)
+        locating?.cancel()
+        locating =
+            scope.launch {
+                delay(locatingTimeout)
+                locationMissing(whyMissing())
+            }
+    }
+
+    private fun isGoodSavedFirstFix(
+        accuracyMeters: Double?,
+        age: Duration,
+    ): Boolean {
+        val cleanAcc = accuracyMeters?.takeIf { it.isFinite() && it >= 0.0 }
+        return age.coerceAtLeast(Duration.ZERO) <= MAX_FIX_AGE &&
+            (cleanAcc == null || cleanAcc <= SAVED_GOOD_ACCURACY_METERS)
     }
 
     /** The user's position cannot be had for the directions waiting for it, for [reason] ([RouteStatus.NoLocation]). */
@@ -1406,6 +1534,16 @@ class DirectionsController(
     ): Boolean {
         val current = state.value ?: return false
         if (!current.guiding) return false
+        if (current.savedRoute != null && (current.status == RouteStatus.Locating || current.status is RouteStatus.NoLocation)) {
+            if (savedWhyMissing?.invoke() == NoLocationReason.Approximate) {
+                if (current.status == RouteStatus.Locating) locationMissing(NoLocationReason.Approximate)
+                return false
+            }
+            val clampedAge = age.coerceAtLeast(Duration.ZERO)
+            if (!isGoodSavedFirstFix(accuracyMeters, clampedAge)) return false
+            located(position, accuracyMeters, clampedAge)
+            return true
+        }
         val transitTrip = (current.status as? RouteStatus.TransitFound)?.selectedTrip
         if (transitTrip != null && current.mode == TravelMode.Transit) {
             val now = clock.now()
@@ -1424,6 +1562,10 @@ class DirectionsController(
         val clampedAge = age.coerceAtLeast(Duration.ZERO)
         if (clampedAge > MAX_FIX_AGE) return false
         if (measuredAt != null && position == lastAcceptedPosition && measuredAt == lastAcceptedMeasuredAt) return false
+        if (current.savedRoute != null) {
+            val bootMark = bootTime.markNow() - clampedAge
+            return guideSavedRoute(current, current.savedRoute, route, position, accuracyMeters, measuredAt, bootMark)
+        }
         val nowMark = timeSource.markNow()
         val fixMark = nowMark - clampedAge
         val decision = tunnelEstimator.onRealFix(route, position, accuracyMeters, fixMark, nowMark)
@@ -1492,6 +1634,61 @@ class DirectionsController(
         return true
     }
 
+    /**
+     * A position on a saved route ([SavedLineLocator.locate]): too coarse, it changes nothing. On the
+     * line in its window, the place moves; else the place stays, and after [REROUTE_AFTER_FIXES]
+     * positions the user is off the route. Only the first approach leg (before the line was reached
+     * once) is routed again by itself; later, Continue from here ([routeAgainFrom]) takes the route up.
+     * Before a line-only route is reached from afar (no approach leg), being away from it is not off it.
+     */
+    private fun guideSavedRoute(
+        current: Directions,
+        saved: SavedRouteTarget,
+        route: Route,
+        position: GeoPoint,
+        accuracyMeters: Double?,
+        measuredAt: Instant?,
+        fixMark: ComparableTimeMark,
+    ): Boolean {
+        val locator = savedLocator?.takeIf { it.route === route } ?: SavedLineLocator(route, startMark = fixMark).also { savedLocator = it }
+        val fix = locator.locate(position, accuracyMeters, fixMark) ?: return false
+        lastAcceptedPosition = position
+        lastAcceptedMeasuredAt = measuredAt
+        accuracy = accuracyMeters
+        val reached = saved.reachedLine || (fix.onLine && fix.progress.along >= saved.approachMeters)
+        if (fix.onLine) {
+            offFixes = 0
+        } else if (saved.reachedLine || !saved.lineOnly || saved.approachMeters > 0.0) {
+            offFixes++
+        }
+        val offRoute = offFixes >= REROUTE_AFTER_FIXES
+        val progress = fix.progress.copy(offRoute = offRoute)
+        if (fix.onLine && current.rerouting) {
+            request?.cancel()
+            request = null
+            asking = null
+        }
+        if (fix.onLine && (!saved.lineOnly || current.noNewRoute == RouteStatus.Unreachable)) {
+            health?.recovered(ServicePart.Routing)
+        }
+        val now =
+            current.copy(
+                savedRoute = if (reached != saved.reachedLine) saved.copy(reachedLine = true) else saved,
+                progress = progress,
+                realProgress = progress,
+                arrivedAt = current.arrivedAt(progress),
+                position = position,
+                realPosition = position,
+                rerouting = current.rerouting && !fix.onLine,
+                noNewRoute = if (fix.onLine) null else current.noNewRoute,
+            )
+        state.value = now
+        if (offRoute && !now.rerouting && saved.leadsBackByItself && mayRerouteFrom(position)) {
+            joinSavedRoute(now, position, saved.joinedAlongMeters)
+        }
+        return true
+    }
+
     private fun advancePendingStopsForProgress(
         current: Directions,
         route: Route,
@@ -1540,7 +1737,8 @@ class DirectionsController(
      */
     fun tickGuidance() {
         val current = state.value ?: return
-        if (!current.guiding || current.mode == TravelMode.Transit) return
+        // A saved route has no estimated place: it stays until a position comes back on the line.
+        if (!current.guiding || current.mode == TravelMode.Transit || current.isSavedRoute) return
         val route = (current.status as? RouteStatus.Found)?.route ?: return
         val tick = tunnelEstimator.tick(route, current.routeTunnels) ?: return
         state.value =
@@ -1882,7 +2080,7 @@ class DirectionsController(
         val current = state.value ?: return
         if (!current.guiding) return
         tunnelEstimator.stopEstimation()
-        reroute(
+        val fresh =
             current.copy(
                 position = position,
                 realPosition = position,
@@ -1892,8 +2090,15 @@ class DirectionsController(
                 waitingAtTunnelEnd = false,
                 estimatingOutside = false,
                 signalQuietFor = Duration.ZERO,
-            ),
-        )
+            )
+        val saved = current.savedRoute
+        when {
+            saved == null -> reroute(fresh)
+            saved.targetRoute == null -> resolveSavedRoute(fresh, position)
+            saved.reachedLine -> joinSavedRoute(fresh, position, joinAlong = null)
+            saved.leadsBackByItself -> joinSavedRoute(fresh, position, saved.joinedAlongMeters)
+            else -> resolveSavedRoute(fresh, position)
+        }
     }
 
     /**
@@ -1913,7 +2118,8 @@ class DirectionsController(
     ) {
         val current = state.value ?: return
         val baseStops = pendingStops ?: current.stopsAhead
-        if (!current.guiding || current.realPositionAndProgress() == null || current.status !is RouteStatus.Found ||
+        if (!current.guiding || current.isSavedRoute || current.realPositionAndProgress() == null ||
+            current.status !is RouteStatus.Found ||
             baseStops.size >= MAX_ROUTE_STOPS
         ) {
             return
@@ -2001,7 +2207,7 @@ class DirectionsController(
     fun skipNextStop() {
         val current = state.value ?: return
         val baseStops = pendingStops ?: current.stopsAhead
-        if (!current.guiding || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found ||
+        if (!current.guiding || current.isSavedRoute || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found ||
             baseStops.isEmpty() || current.realPositionAndProgress() == null
         ) {
             return
@@ -2040,7 +2246,7 @@ class DirectionsController(
     fun removeGuidedStop(aheadIndex: Int) {
         val current = state.value ?: return
         val baseStops = pendingStops ?: current.stopsAhead
-        if (!current.guiding || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found ||
+        if (!current.guiding || current.isSavedRoute || current.mode == TravelMode.Transit || current.status !is RouteStatus.Found ||
             aheadIndex !in baseStops.indices || current.realPositionAndProgress() == null
         ) {
             return
@@ -2197,6 +2403,10 @@ class DirectionsController(
         transitAutoReplannedFor = null
         lastTransitFixAt = null
         transitPlanStart = null
+        if (current.isSavedRoute) {
+            close()
+            return
+        }
         if (current.mode == TravelMode.Transit) {
             if (!hasUnreachableTripRun(current)) health?.recovered(ServicePart.Routing)
             state.value =
@@ -2716,12 +2926,24 @@ class DirectionsController(
         tunnelEstimator.reset(keepCarriedSpeed = false)
         resetAcceptedRoadFix()
         asking = null
+        savedTrackLines = emptyList()
+        savedLocator = null
+        savedWhyMissing = null
         state.value = null
         health?.recovered(ServicePart.Routing)
     }
 
     private fun retryMissing(): Boolean {
         val current = state.value ?: return false
+        if (current.savedRoute != null &&
+            current.guiding &&
+            current.noNewRoute != RouteStatus.Unreachable &&
+            (current.status == RouteStatus.Unreachable || current.savedRoute.lineOnly)
+        ) {
+            val pos = current.position ?: return false
+            resolveSavedRoute(current.copy(position = pos), pos)
+            return true
+        }
         if (current.status == RouteStatus.Unreachable && current.origin != null) {
             ask(current)
             return true
@@ -2733,6 +2955,10 @@ class DirectionsController(
             }
             val position = current.realPosition ?: current.position
             if (current.guiding && position != null) {
+                if (current.savedRoute != null) {
+                    routeAgainFrom(position)
+                    return true
+                }
                 tunnelEstimator.stopEstimation()
                 val route = (current.status as? RouteStatus.Found)?.route
                 val restoredProgress =
@@ -3039,7 +3265,7 @@ class DirectionsController(
         precomputedEmissionZones: List<RouteEmissionZoneWarning>? = null,
     ): Directions {
         val cachedTunnels =
-            if (base.mode != TravelMode.Transit && routing is TollTraceRouting) {
+            if (!base.isSavedRoute && base.mode != TravelMode.Transit && routing is TollTraceRouting) {
                 routeTunnelsCache[tunnelCacheKeyFor(base.mode, route, server)]
             } else {
                 null
@@ -3120,7 +3346,7 @@ class DirectionsController(
         val shouldRunTrace =
             traceClient != null &&
                 route.points.size >= 2 &&
-                (directions.tollsPending || !hasCachedTunnels)
+                (directions.tollsPending || (!directions.isSavedRoute && !hasCachedTunnels))
         val runningTrace =
             if (shouldRunTrace) {
                 launchTollTrace(directions.request, directions.mode, route, server, activeVehicle, includeTolls = directions.tollsPending)
@@ -3326,6 +3552,244 @@ class DirectionsController(
     }
 
     /**
+     * Starts guidance along the saved route in [base] from [position]: the line is matched to roads
+     * ([TraceRouteRouting]; offline, unreachable or refused, it is followed as a line without turns).
+     * Near the line ([NEAR_SAVED_LINE_METERS]) guidance starts at its nearest point, else at its start;
+     * matched again once the line was reached, at the place Continue from here takes ([continuePlaceOnLine]).
+     * A join point farther than [OFF_ROUTE_METERS] gets an approach leg first ([approachTo]).
+     */
+    private fun resolveSavedRoute(
+        base: Directions,
+        position: GeoPoint,
+    ) {
+        val saved = base.savedRoute ?: return
+        val activeVehicle = activeVehicleFor(base.mode)
+        cancelJobs()
+        tollGeoCache.clear()
+        val asked =
+            base.copy(
+                position = position,
+                status = RouteStatus.Finding,
+                routeFitted = true,
+                fittedTransitId = null,
+                shownStep = null,
+                transitFocus = null,
+                request = ++requests,
+                vehicle = activeVehicle,
+                tollsPending = false,
+                routeCountries = emptySet(),
+                tolledCountries = emptySet(),
+                nonVignetteTollSteps = null,
+                avoidBaselineSeconds = null,
+                emissionZones = emptyList(),
+                cameras = null,
+            )
+        state.value = asked
+        asking = asked
+        val lastAlong = lastSavedAlong(saved)
+        request =
+            scope.launch {
+                val offline = OfflineMode.on
+                val flattened = withContext(work) { flattenTrackLinesWithGaps(savedTrackLines.ifEmpty { listOf(saved.line) }) }
+                val line = flattened.points
+                if (line.size < 2) {
+                    if (asking === asked) close()
+                    return@launch
+                }
+                val proj = withContext(work) { projectOnLine(line, position) }
+                val rawTraceAnswer =
+                    if (!offline && routing is TraceRouteRouting) {
+                        routing.traceRoute(line, asked.mode, activeVehicle ?: VehicleProfile.Default)
+                    } else {
+                        null
+                    }
+                if (asking !== asked || state.value?.guiding != true) return@launch
+                reportRouting(rawTraceAnswer)
+                val matched =
+                    (rawTraceAnswer as? RouteAnswer.Found)?.takeIf { found ->
+                        withContext(work) { matchedRouteCoversTrack(found.route, line, found.alternatives) }
+                    }
+                val traceAnswer =
+                    if (rawTraceAnswer is RouteAnswer.Found && matched == null) {
+                        RouteAnswer.NoRoute(NoRouteReason.NotConnected)
+                    } else {
+                        rawTraceAnswer
+                    }
+                val lineOnly = matched == null
+                val fullRoute = matched?.route ?: withContext(work) { buildLineOnlyRoute(line, asked.mode) }
+                val targetProj = withContext(work) { projectOnLine(fullRoute.points, position) }
+                val startDist = metersBetween(position, fullRoute.points.first())
+                val nearLine = targetProj.offMeters <= NEAR_SAVED_LINE_METERS || proj.offMeters <= NEAR_SAVED_LINE_METERS
+                val nearClosingTail =
+                    startDist <= NEAR_SAVED_LINE_METERS && targetProj.alongMeters >= targetProj.totalMeters - NEAR_SAVED_LINE_METERS
+                val nearStart = startDist <= minOf(NEAR_SAVED_LINE_METERS, targetProj.offMeters + 25.0) || nearClosingTail
+                // Matched again after the line was reached (Try again, Continue from here): as Continue from here.
+                val continued = if (saved.reachedLine) withContext(work) { continuePlaceOnLine(fullRoute, position, lastAlong) } else null
+                val joinAlong =
+                    when {
+                        continued != null -> continued.along
+                        nearLine && !nearStart && targetProj.alongMeters > START_SNAP_METERS -> targetProj.alongMeters
+                        else -> 0.0
+                    }
+                val joinPoint = continued?.point ?: if (joinAlong <= 0.0) fullRoute.points.first() else targetProj.closestPoint
+                val approach =
+                    approachTo(position, joinPoint, asked.mode, activeVehicle, mayAsk = !offline && traceAnswer != RouteAnswer.Unreachable)
+                if (asking !== asked || state.value?.guiding != true) return@launch
+                reportRouting(approach)
+                val (route, approachMeters) = withContext(work) { joinedRoute(fullRoute, joinAlong, approach) }
+                val updated =
+                    saved.copy(
+                        line = line,
+                        targetRoute = fullRoute,
+                        approachMeters = approachMeters,
+                        joinedAlongMeters = joinAlong,
+                        lineOnly = lineOnly,
+                        lineOnlyNote = if (lineOnly) lineOnlyReasonText(traceAnswer, offline, flattened.hasLongPartGap) else null,
+                        // Routing back or Try again in the same guidance keeps a line already reached.
+                        reachedLine =
+                            saved.reachedLine || (
+                                approachMeters == 0.0 && metersBetween(
+                                    position,
+                                    joinPoint,
+                                ) <= OFF_ROUTE_METERS
+                            ),
+                    )
+                showSavedRoute(asked, updated, route, (traceAnswer as? RouteAnswer.Found)?.server ?: "line", position)
+            }
+    }
+
+    /**
+     * Takes the saved route in [directions] up again from [position]: at [joinAlong] metres along it
+     * (leaving the first approach leg: its join point), or, when null (Continue from here), at the
+     * place [continuePlaceOnLine] finds; after an approach leg when that is farther than
+     * [OFF_ROUTE_METERS]. No approach found: the route stays and [Directions.noNewRoute] says why.
+     */
+    private fun joinSavedRoute(
+        directions: Directions,
+        position: GeoPoint,
+        joinAlong: Double?,
+    ) {
+        val saved = directions.savedRoute ?: return
+        val target = saved.targetRoute ?: return
+        val server = (directions.status as? RouteStatus.Found)?.server ?: return
+        request?.cancel()
+        rerouted = position to timeSource.markNow()
+        val activeVehicle = activeVehicleFor(directions.mode)
+        val asked = directions.copy(rerouting = true, noNewRoute = null, stopNotice = null, vehicle = activeVehicle)
+        state.value = asked
+        asking = asked
+        val lastAlong = lastSavedAlong(saved)
+        request =
+            scope.launch {
+                val (along, point) =
+                    withContext(work) {
+                        joinAlong?.let { it to pointAtAlong(target, it) }
+                            ?: continuePlaceOnLine(target, position, lastAlong).let { it.along to it.point }
+                    }
+                val approach = approachTo(position, point, asked.mode, activeVehicle, mayAsk = !OfflineMode.on)
+                val now = state.value
+                if (asking !== asked || now == null || !now.guiding) return@launch
+                reportRouting(approach)
+                if (approach != null && approach !is RouteAnswer.Found) {
+                    val failure = if (approach is RouteAnswer.NoRoute) RouteStatus.NoRoute(approach.reason) else RouteStatus.Unreachable
+                    state.value = now.copy(rerouting = false, noNewRoute = failure)
+                    return@launch
+                }
+                val (route, approachMeters) = withContext(work) { joinedRoute(target, along, approach) }
+                val updated = saved.copy(approachMeters = approachMeters, joinedAlongMeters = along)
+                showSavedRoute(asked, updated, route, approach?.server ?: server, position)
+            }
+    }
+
+    /** The last place on [saved]'s whole route, in metres along it (the active route may start with an approach leg). */
+    private fun lastSavedAlong(saved: SavedRouteTarget): Double =
+        saved.joinedAlongMeters + ((savedLocator?.place ?: 0.0) - saved.approachMeters).coerceAtLeast(0.0)
+
+    /** A route from [position] to [point] on a saved line in [mode], when farther than [OFF_ROUTE_METERS] and a server [mayAsk]ed. */
+    private suspend fun approachTo(
+        position: GeoPoint,
+        point: GeoPoint,
+        mode: TravelMode,
+        activeVehicle: VehicleProfile?,
+        mayAsk: Boolean,
+    ): RouteAnswer? =
+        if (mayAsk && metersBetween(position, point) > OFF_ROUTE_METERS) {
+            routeWithVehicle(listOf(RouteWaypoint(position), RouteWaypoint(point)), mode, activeVehicle)
+        } else {
+            null
+        }
+
+    /** The routing server's health after [answer] (null: none was asked). */
+    private fun reportRouting(answer: RouteAnswer?) {
+        when (answer) {
+            is RouteAnswer.Found, is RouteAnswer.NoRoute -> health?.recovered(ServicePart.Routing)
+            RouteAnswer.Unreachable -> health?.failed(ServicePart.Routing)
+            null -> Unit
+        }
+    }
+
+    /** [fullRoute] from [joinAlong] metres on, after the [approach] leg when one was found, and that leg's length. */
+    private fun joinedRoute(
+        fullRoute: Route,
+        joinAlong: Double,
+        approach: RouteAnswer?,
+    ): Pair<Route, Double> {
+        val remaining = sliceRouteFrom(fullRoute, joinAlong)
+        if (approach !is RouteAnswer.Found) return remaining to 0.0
+        val joined = combineApproachAndSavedRoute(approach.route, remaining)
+        // Up to the saved line, with the straight step between the two when the approach ends beside it.
+        return joined to cumulativeMeters(joined.points).last() - cumulativeMeters(remaining.points).last()
+    }
+
+    /** Guides along [route] for [saved] from [position], once [asked] is still the open request. */
+    private suspend fun showSavedRoute(
+        asked: Directions,
+        saved: SavedRouteTarget,
+        route: Route,
+        server: String,
+        position: GeoPoint,
+    ) {
+        val locator = withContext(work) { SavedLineLocator(route, startMark = bootTime.markNow()) }
+        val now = state.value
+        if (asking !== asked || now == null || !now.guiding) return
+        savedLocator = locator
+        offFixes = 0
+        val initial =
+            if (saved.approachMeters == 0.0) {
+                locator.locate(position, accuracyMeters = null, fixMark = bootTime.markNow())?.takeIf { it.onLine }?.progress
+            } else {
+                null
+            }
+        val progress = initial ?: locator.held(metersBetween(position, route.points.first()))
+        val waypoints = listOf(RouteWaypoint(position), RouteWaypoint(route.points.last()))
+        val base =
+            now.copy(
+                status = RouteStatus.Found(route, server, waypoints.map { it.point }, askedWaypoints = waypoints),
+                savedRoute = saved,
+                position = position,
+                realPosition = position,
+                progress = progress,
+                realProgress = progress,
+                arrivedAt = now.arrivedAt(progress),
+                rerouting = false,
+                noNewRoute = null,
+                positionEstimated = false,
+                tunnelEstimated = false,
+                waitingAtTunnelEnd = false,
+                estimatingOutside = false,
+                signalQuietFor = Duration.ZERO,
+            )
+        if (saved.lineOnly) {
+            state.value = base
+            return
+        }
+        val updated = applyCarRouteExtras(base, route, server, waypoints, activeVehicleFor(now.mode), allowBaseline = false)
+        if (asking !== asked || state.value?.guiding != true) return
+        state.value = updated
+        launchCarRouteExtras(route, server, waypoints, activeVehicleFor(now.mode), updated, allowBaseline = false)
+    }
+
+    /**
      * Asks for a new route from the guided user's position in [directions] to the place, the route
      * they are on kept on the map and guiding them meanwhile: once found it guides them from where
      * they are then (the map follows them, so it is not fitted); none found, the route they are on
@@ -3343,6 +3807,13 @@ class DirectionsController(
         forStopChange: Boolean = false,
     ) {
         val position = (if (directions.guiding) directions.realPositionAndProgress()?.first else directions.position) ?: return
+        if (directions.savedRoute != null) {
+            // Only a first approach leg is routed again; on the line, the user taps Continue from here.
+            if (directions.savedRoute.leadsBackByItself) {
+                joinSavedRoute(directions, position, directions.savedRoute.joinedAlongMeters)
+            }
+            return
+        }
         request?.cancel()
         if (!directions.guiding) {
             tollJob?.cancel()

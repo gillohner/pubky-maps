@@ -99,7 +99,7 @@ internal fun RouteOptionsDialog(
                                 options.onOpenMyVehicle()
                             }.padding(vertical = Space.xs),
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).padding(end = Space.md)) {
                         Text("My vehicle", style = MaterialTheme.typography.bodyLarge)
                         Text(
                             "Size, weight, fuel and emissions",
@@ -135,7 +135,11 @@ private fun RouteOptionToggle(
                 .heightIn(min = TouchTarget)
                 .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f).padding(end = Space.md),
+        )
         Switch(checked = checked, onCheckedChange = null)
     }
 }

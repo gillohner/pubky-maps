@@ -79,7 +79,7 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | **Add stop** | Opens route search to add an intermediate stop between the start and the destination (up to 8 stops; not offered in **Transit**; offers **Overnight near 20:00** when a found road route reaches 20:00 more than 15 km ahead) |
 | Swap | Routes the other way, reversing start, destination, and all stops ([Swap](#swap)) |
 | **Car**, **Bike**, **Walk**, **Transit** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked (each tab keeps at least 4 dp breathing room before a row counts as fitting, icons stack above labels at large fonts or when inline labels overflow, the tabs wrap onto two rows when even stacked tabs overflow, and 8 dp below the tabs keeps the line clear of the panel's rounded corners when no **Route options** row sits under them) |
-| **Route options** | For **Car**, opens **Avoid motorways**, **Avoid tolls** and **Avoid ferries** switches and **My vehicle**; once avoids are on, the button names them instead |
+| **Route options** | For **Car**, opens **Avoid motorways**, **Avoid tolls** and **Avoid ferries** switches (keeping 12 dp before the switch on narrow screens) and **My vehicle**; once avoids are on, the button names them instead |
 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a
   large font), the start is on a first line and the arrow and the destination on a second; each name
@@ -351,6 +351,7 @@ the one action that helps beside it (under it at a large font):
 | Location access is off for good | "Location access is off" | **Allow location**, which opens the app's settings |
 | Location access was refused in the system's dialog | "Location access is needed" | **Allow location**, which asks again |
 | The phone's location is off | "Location is off" | **Turn on location**; the position is asked for again when the app comes back from that setting |
+| Only approximate location is allowed (saved route) | "Only approximate location is allowed" (guidance banner) | **Allow** on the map notice chip, which opens the app's settings (and **Allow location** on the route-sheet notice) |
 | The position is slow to come | "No location yet" | **Try again**; the route still starts once the position comes |
 | The route is too long for the mode | "Too far for a route on foot" | |
 | No road or path near an end | "No road or path near one of the ends" | |
@@ -507,7 +508,7 @@ planning fades out under them; when it ends they slide out again and route plann
   **Open now**, and **No campsites** filter chips over overnight results (or text searches whose
   shown results are all overnight sites), kept visible when empty and
   re-fetching missing detour minutes at most once per stop per search when newly matched stops enter the top 8) without opening the keyboard first, plus a borderless
-  search bar with voice input where supported.
+  search bar with voice input where supported (wrapping its empty hint cleanly at large fonts while keeping the cursor on line 1).
 - On a long drive (both while planning from **Add stop** → **Overnight near 20:00** when a found road
   route is still going at the next 20:00 > 15 km ahead, and during guidance via the **Near 20:00**
   chip), overnight results search
@@ -593,6 +594,32 @@ accuracy when that is worse.
   the next stop) are left out of a new route asked while guiding and after **End** on another mode
   or **Try again**, and are dropped from the route's stops once the new route comes; if none
   comes, the old route and all its stops stay.
+- On a saved route or opened GPX track, starting waits for a fresh (up to 5 s) precise (within 50 m) position—or says `"Only approximate location is allowed"` immediately when only approximate location is allowed—and does not request tunnel attributes. Your place on the line moves only along the line near
+  where it was: from 50 m behind it to 1.5 times the distance you moved from it plus 30 m ahead,
+  and never farther ahead than 70 m for each second since the last position on the line, so one
+  wild position far ahead moves nothing and arrives nowhere. It never moves back. A position less
+  accurate than 50 m changes nothing. Two positions in a row outside that are off the route.
+- Off a saved route nothing is asked by itself: the banner says how far you are from it and offers
+  **Continue from here** (TalkBack: "Continue the saved route from where you are"). A tap looks
+  once along the whole line for the place nearest to you (grouping contiguous runs of segments within
+  25 m of the nearest distance into passes, split when leaving that band or reversing direction, so
+  jittered bends on a single pass are not taken for separate passes); when the line passes about as
+  near more than once, as on a way there and back, a loop or a crossing, it takes the first such
+  place from 50 m behind where you were on (so stepping aside keeps the pass you were on), else the
+  closest one before it, and the route's last 100 m (a loop back at its trailhead) only when they
+  are nearer along than that one. More than 50 m from the line, a route leads you there first when
+  online (offline it goes on from that place); if that approach request fails as unreachable,
+  **Try again** in the routing notice retries **Continue from here** (and walking back onto the line
+  clears the routing notice). Walking back onto the line near where you left it goes on
+  by itself, without a tap. Only before you first reach the line does leaving the approach ask a
+  new approach to the same join point by itself. Starting or continuing at the end of a line slices
+  to a zero-length segment at the end and arrives at once.
+- When the line is followed without turns (offline or after a refused match), the banner shows the
+  distance left and the off-route warning (not until you first reach the line, and noting
+  `"This track has gaps; they are shown as straight lines."` when a multi-part track has a gap
+  over 100 m); **Try again** in the notice asks the routing server to match the line again.
+- On a saved route the place does not go on without positions (no tunnel estimate): it stays, and
+  "Waiting for a GPS signal" shows after 15 seconds as elsewhere.
 - A new route needs a connection.
 
 ### Arriving and ending
@@ -605,7 +632,8 @@ accuracy when that is worse.
   ends.
 - **Back**, **End** (on the bar or on the ongoing notification), or swiping the app out of
   Recents ends the guidance (stopping the foreground service and clearing the notification): route
-  planning is back and the map turns north. A new route still asked for comes to the route sheet.
+  planning is back (or the track's sheet for a saved route, cancelling any running reroute and
+  closing guidance) and the map turns north. A new route still asked for comes to the route sheet.
 
 ### Voice
 
@@ -661,7 +689,10 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `map/RouteLine.kt`: the route's line and its draw-in.
 - `map/RouteDrag.kt`: press-and-hold route shaping (`through` points), live finger dot, and **Remove** pill.
 - `routing/Valhalla.kt`, `routing/RouteAlternatives.kt`, `routing/Routing.kt`: the Valhalla client,
-  alternative route filtering/callouts, and server list.
+  alternative route filtering/callouts, `/trace_route` matching, and server list.
+- `routing/SavedRouteGuidance.kt`: saved-route / GPX track guidance, line slicing, approach
+  joining, the place on the line (`SavedLineLocator`: its window), Continue from here
+  (`continuePlaceOnLine`), and line-only offline fallback.
 - `routing/Guidance.kt`, `routing/GuidanceEstimation.kt`, `routing/GuidanceViews.kt`,
   `routing/GuidanceSearchViews.kt`, `routing/GuidanceNotification.kt`,
   `routing/LockScreenGuidance.kt`, `map/LockedGuidancePage.kt`, `map/GuidanceRoute.kt`,

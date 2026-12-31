@@ -2639,7 +2639,7 @@ private fun InlineTagField(
                 )
                 IconButton(onClick = onClose) {
                     Icon(
-                        AppIcons.Close,
+                        if (text.isEmpty()) AppIcons.Close else AppIcons.Cancel,
                         contentDescription = if (text.isEmpty()) "Close tag input" else "Clear tag",
                         tint = colors.onSurfaceVariant,
                     )

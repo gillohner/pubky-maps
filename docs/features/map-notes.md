@@ -80,7 +80,10 @@ why; a `401` holds a signed-in waiting note in **Notes waiting** instead of dele
 
 While notes or place corrections wait, Settings has **Notes waiting** (shown as **Notes & edits
 waiting** when place edits are queued). It lists each item with its place, its text or summary and
-when it was written, with **Try now** when items are waiting to retry. Any item whose try is not
+when it was written, with **Try now** when items are waiting to retry. At large fonts (`1.3×` and
+above), waiting place titles, notes and edit summaries wrap without line caps so the full text stays
+readable, narrow screens (`< 340 dp`) stack the delete button beside the title above full-width body
+and status lines, and delete confirmations scroll when the dialog overflows. Any item whose try is not
 under way can be deleted (asked first), so it never goes; held signed-in notes (ended sign-in or
 wrong account) show why and open OpenStreetMap account settings when tapped, and held place edits
 (conflicts, nearby duplicates, unconfirmed new places, refusals, deleted places or ended sign-ins)

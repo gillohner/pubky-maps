@@ -51,6 +51,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.search.osmIdFromUrl
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.OutlinedSingleLineField
 import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
@@ -451,7 +452,7 @@ private fun FactLinkSection(
                 if (form.factLinkValue.isNotEmpty()) {
                     {
                         IconButton(onClick = { onFormChange(form.copy(factLinkValue = "")) }) {
-                            Icon(AppIcons.Close, contentDescription = "Clear link")
+                            Icon(AppIcons.Cancel, contentDescription = "Clear link")
                         }
                     }
                 } else {
@@ -517,14 +518,13 @@ private fun FoundFields(
     LimitedField(form.vernacularName, { onFormChange(form.copy(vernacularName = it)) }, "Common name (optional)", TypedLimits.NAME)
     val cleanEmbed = frozenTrim(form.speciesEmbed)
     val validEmbed = cleanEmbed.isEmpty() || normalizeWikidataUrl(cleanEmbed) != null || isValidHttpUrl(cleanEmbed)
-    OutlinedTextField(
+    OutlinedSingleLineField(
         value = form.speciesEmbed,
         onValueChange = { onFormChange(form.copy(speciesEmbed = it)) },
         label = { Text("Wikidata page (optional)") },
         placeholder = { Text("https://www.wikidata.org/wiki/Q188749") },
         supportingText = { Text("Links this find to its Wikidata species page; leave blank offline.") },
         isError = !validEmbed,
-        singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         modifier = Modifier.fillMaxWidth().floatingLabelClearance("Wikidata page (optional)"),
     )
@@ -541,13 +541,12 @@ private fun FoundFields(
         modifier = Modifier.fillMaxWidth().floatingLabelClearance("How many (optional)"),
     )
     val trimmedDate = form.eventDate.trim()
-    OutlinedTextField(
+    OutlinedSingleLineField(
         value = form.eventDate,
         onValueChange = { onFormChange(form.copy(eventDate = it.take(10))) },
         label = { Text("Date (optional)") },
         placeholder = { Text("YYYY-MM-DD") },
         isError = trimmedDate.isNotEmpty() && !isValidEventDate(trimmedDate),
-        singleLine = true,
         modifier = Modifier.fillMaxWidth().floatingLabelClearance("Date (optional)"),
     )
     LimitedField(form.foundNote, { onFormChange(form.copy(foundNote = it)) }, "Note (optional)", TypedLimits.NOTE)

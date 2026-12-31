@@ -149,6 +149,15 @@ data class GuidanceUi(
     val onFixPosition: (() -> Unit)? = null,
 )
 
+/** The banner's button that asks for a new route. */
+const val FIND_A_NEW_ROUTE = "Find a new route"
+
+/** The banner's button that takes a saved route up again from the user's place, off the route. */
+const val CONTINUE_FROM_HERE = "Continue from here"
+
+/** What TalkBack says for [CONTINUE_FROM_HERE]: the words alone do not say what goes on. */
+const val CONTINUE_FROM_HERE_SPOKEN = "Continue the saved route from where you are"
+
 /**
  * What the guidance banner says: [title] large, [detail] under it, [icon] beside them; [routeAgain]
  * when it offers a new route. TalkBack reads the [title] when it changes, or the [detail] when the
@@ -160,7 +169,7 @@ data class GuidanceText(
     val icon: GuidanceIcon,
     val routeAgain: Boolean = false,
     val titleIsDistance: Boolean = false,
-    val actionLabel: String = "Find a new route",
+    val actionLabel: String = FIND_A_NEW_ROUTE,
     val alert: Boolean = false,
 )
 
@@ -199,8 +208,18 @@ fun guidanceText(
     }
     val found = directions.status as? RouteStatus.Found
     val progress = directions.progress
+    if (directions.status is RouteStatus.NoLocation) {
+        val text = routeNotice(directions)?.text ?: "Location needed"
+        return GuidanceText(text, null, GuidanceIcon.Other)
+    }
     if (found == null || progress == null) return GuidanceText("Finding your location…", null, GuidanceIcon.Other)
     val noNewRoute = directions.noNewRoute
+    val saved = directions.savedRoute
+    val lineOnly = saved?.lineOnly == true
+    // On a saved route once reached, the button takes it up from where the user is (no new route by itself).
+    val continues = saved?.reachedLine == true
+    val offButton = continues || !lineOnly || saved.leadsBackByItself
+    val offAction = if (continues) CONTINUE_FROM_HERE else FIND_A_NEW_ROUTE
     return when {
         progress.offRoute && directions.rerouting -> {
             GuidanceText(
@@ -211,7 +230,13 @@ fun guidanceText(
         }
 
         progress.offRoute && noNewRoute != null -> {
-            GuidanceText("No new route", routeNotice(directions.copy(status = noNewRoute))?.text, GuidanceIcon.OffRoute, routeAgain = true)
+            GuidanceText(
+                "No new route",
+                routeNotice(directions.copy(status = noNewRoute))?.text,
+                GuidanceIcon.OffRoute,
+                routeAgain = offButton,
+                actionLabel = offAction,
+            )
         }
 
         progress.offRoute -> {
@@ -219,7 +244,8 @@ fun guidanceText(
                 "You're off the route",
                 "About ${formatDistance(progress.offBy, unit)} from it",
                 GuidanceIcon.OffRoute,
-                routeAgain = true,
+                routeAgain = offButton,
+                actionLabel = offAction,
             )
         }
 
@@ -231,7 +257,16 @@ fun guidanceText(
             val stepIndex = progress.nextStep
             val step = stepIndex?.let { found.route.steps.getOrNull(it) }
             if (stepIndex == null || step == null) {
-                GuidanceText(formatDistance(progress.metersLeft, unit), "To $placeName", GuidanceIcon.Arrived, titleIsDistance = true)
+                if (lineOnly) {
+                    GuidanceText(
+                        formatDistance(progress.metersLeft, unit),
+                        directions.savedRoute.lineOnlyNote ?: "Following the line without turns",
+                        GuidanceIcon.Other,
+                        titleIsDistance = true,
+                    )
+                } else {
+                    GuidanceText(formatDistance(progress.metersLeft, unit), "To $placeName", GuidanceIcon.Arrived, titleIsDistance = true)
+                }
             } else {
                 val intermediateStop = intermediateStopForStep(directions, found.route, stepIndex)
                 if (intermediateStop != null && progress.toNextStep < ARRIVED_METERS) {
@@ -584,7 +619,10 @@ fun GuidanceBanner(
             ) {
                 Button(
                     onClick = ui.onRouteAgain,
-                    modifier = Modifier.padding(top = Space.md),
+                    modifier =
+                        Modifier.padding(top = Space.md).semantics {
+                            if (text.actionLabel == CONTINUE_FROM_HERE) contentDescription = CONTINUE_FROM_HERE_SPOKEN
+                        },
                     colors =
                         if (text.alert) {
                             ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError)

@@ -10,10 +10,14 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import to.pubky.maps.config.DistanceUnit
@@ -22,6 +26,7 @@ import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.search.Fixtures
 import to.pubky.maps.search.searchUserAgent
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -981,5 +986,141 @@ class HttpRoutingTest {
             assertEquals("https://a.test", recoveredA.server)
             assertEquals(1, recoveredA.alternatives.size)
             assertEquals(listOf("a.test"), serverHosts)
+        }
+
+    @Test
+    fun traceRouteTriesMapSnapThenWalkOrSnapAndPreservesBreakStops() =
+        runTest {
+            val postedPaths = ArrayList<String>()
+            val postedBodies = ArrayList<String>()
+            val okBody =
+                """{"trip":{"legs":[{"shape":"_p~iF~ps|U_ulLnnqC","summary":{"time":120.0,"length":1.5}}],""" +
+                    """"summary":{"time":120.0,"length":1.5}},"alternates":[null,{}]}"""
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        postedPaths += request.url.encodedPath
+                        val bodyText = (request.body as TextContent).text
+                        postedBodies += bodyText
+                        val shapeMatch =
+                            Json
+                                .parseToJsonElement(bodyText)
+                                .jsonObject["shape_match"]
+                                ?.jsonPrimitive
+                                ?.content
+                        if (request.url.host == "a.test" && shapeMatch == "map_snap") {
+                            respond("""{"error_code":442}""", HttpStatusCode.BadRequest, json)
+                        } else {
+                            respond(okBody, HttpStatusCode.OK, json)
+                        }
+                    },
+                )
+            val routing = HttpRouting(client, { listOf("https://a.test") }, timeSource = testScheduler.timeSource)
+            val mid = GeoPoint(47.374, 8.544)
+            val pts = listOf(from, mid, GeoPoint(47.376, 8.546), to)
+            val found = assertIs<RouteAnswer.Found>(routing.traceRoute(pts, TravelMode.Walk, stopIndices = setOf(1)))
+            assertEquals("https://a.test", found.server)
+            assertEquals(listOf("/trace_route", "/trace_route"), postedPaths)
+
+            val firstJson = Json.parseToJsonElement(postedBodies[0]).jsonObject
+            val secondJson = Json.parseToJsonElement(postedBodies[1]).jsonObject
+            assertEquals("map_snap", firstJson["shape_match"]?.jsonPrimitive?.content)
+            assertEquals("walk_or_snap", secondJson["shape_match"]?.jsonPrimitive?.content)
+            val shape = firstJson["shape"]!!.jsonArray
+            assertEquals("break", shape[0].jsonObject["type"]?.jsonPrimitive?.content)
+            assertEquals("break", shape[1].jsonObject["type"]?.jsonPrimitive?.content)
+            assertEquals("via", shape[2].jsonObject["type"]?.jsonPrimitive?.content)
+            assertEquals("break", shape[3].jsonObject["type"]?.jsonPrimitive?.content)
+        }
+
+    @Test
+    fun traceRoute10kPointsWithoutStopsSendsEncodedPolylineOnceOffMainThread() =
+        runTest {
+            val delegate = StandardTestDispatcher(testScheduler)
+            var workDispatches = 0
+            val trackingWork =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        workDispatches += 1
+                        delegate.dispatch(context, block)
+                    }
+                }
+            val postedBodies = ArrayList<String>()
+            val workAtPost = ArrayList<Int>()
+            val okBody =
+                """{"trip":{"legs":[{"shape":"_p~iF~ps|U_ulLnnqC","summary":{"time":120.0,"length":1.5}}],""" +
+                    """"summary":{"time":120.0,"length":1.5}},"alternates":[null,{}]}"""
+            val client =
+                HttpClient(
+                    MockEngine { request ->
+                        workAtPost += workDispatches
+                        postedBodies += (request.body as TextContent).text
+                        respond(okBody, HttpStatusCode.OK, json)
+                    },
+                )
+            val routing = HttpRouting(client, { listOf("https://a.test") }, timeSource = testScheduler.timeSource, work = trackingWork)
+            val tenThousand = List(10_000) { i -> GeoPoint(47.0 + i * 0.00001, 8.0) }
+            val found = assertIs<RouteAnswer.Found>(routing.traceRoute(tenThousand, TravelMode.Walk))
+            assertEquals("https://a.test", found.server)
+            assertEquals(1, postedBodies.size)
+            // Body built once in work before posting, and response parsed in work after.
+            assertEquals(listOf(1), workAtPost)
+            assertEquals(2, workDispatches)
+            val req = Json.parseToJsonElement(postedBodies.single()).jsonObject
+            assertNull(req["shape"], "Expected encoded_polyline instead of JSON shape array when no stops")
+            val encoded = req["encoded_polyline"]?.jsonPrimitive?.content
+            assertTrue(!encoded.isNullOrEmpty())
+            assertEquals(10_000, decodePolyline6(encoded).size)
+
+            // When map_snap is refused with 400, walk_or_snap body is built lazily on work for the retry.
+            workDispatches = 0
+            workAtPost.clear()
+            postedBodies.clear()
+            var call = 0
+            val retryClient =
+                HttpClient(
+                    MockEngine { request ->
+                        workAtPost += workDispatches
+                        postedBodies += (request.body as TextContent).text
+                        call += 1
+                        if (call == 1) {
+                            respond("""{"error_code":442}""", HttpStatusCode.BadRequest, json)
+                        } else {
+                            respond(okBody, HttpStatusCode.OK, json)
+                        }
+                    },
+                )
+            val retryRouting =
+                HttpRouting(retryClient, { listOf("https://a.test") }, timeSource = testScheduler.timeSource, work = trackingWork)
+            assertIs<RouteAnswer.Found>(retryRouting.traceRoute(tenThousand, TravelMode.Walk))
+            assertEquals(listOf(1, 2), workAtPost)
+            assertEquals(3, workDispatches)
+        }
+
+    @Test
+    fun traceRouteRejectsSplitOutAndBackResponseWithAlternatesAndAcceptsOnePartResponse() =
+        runTest {
+            val splitClient =
+                HttpClient(
+                    MockEngine {
+                        respond(Fixtures.read("out-and-back-trace.valhalla.json"), HttpStatusCode.OK, json)
+                    },
+                )
+            val splitRouting = HttpRouting(splitClient, { listOf("https://a.test") }, timeSource = testScheduler.timeSource)
+            assertEquals(
+                RouteAnswer.NoRoute(NoRouteReason.NotConnected),
+                splitRouting.traceRoute(listOf(from, to), TravelMode.Car),
+            )
+
+            val okBody =
+                """{"trip":{"legs":[{"shape":"_p~iF~ps|U_ulLnnqC","summary":{"time":120.0,"length":1.5}}],""" +
+                    """"summary":{"time":120.0,"length":1.5}},"alternates":[null,{}]}"""
+            val okClient = HttpClient(MockEngine { respond(okBody, HttpStatusCode.OK, json) })
+            val okRouting = HttpRouting(okClient, { listOf("https://a.test") }, timeSource = testScheduler.timeSource)
+            val found = assertIs<RouteAnswer.Found>(okRouting.traceRoute(listOf(from, to), TravelMode.Car))
+            assertEquals(1_500.0, found.route.meters, 1.0)
         }
 }
