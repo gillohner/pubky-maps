@@ -1,6 +1,8 @@
 package to.pubky.maps.search
 
+import kotlinx.coroutines.CancellationException
 import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.write.LabelResult
 import to.pubky.maps.write.tagLabel
 
@@ -28,17 +30,48 @@ enum class SearchTypeFilter {
     Events,
 }
 
-/** Filter chips offered on overnight, motorhome, and camping search results. */
+/**
+ * Filter chips offered on overnight, motorhome, and camping search results. A filter with [factKeys]
+ * reads only those OpenStreetMap tags; when offline maps hold none of them, [offlineLine] says so
+ * instead of "nothing matches" ([overnightFiltersWithoutFacts]).
+ */
 enum class OvernightFilter(
     val label: String,
+    val factKeys: Set<String> = emptySet(),
+    val offlineLine: String? = null,
 ) {
     Free("Free"),
-    Power("Power"),
-    Water("Water"),
-    Dump("Dump"),
+    Power("Power", setOf("power_supply"), "Your offline maps don't say which sites have power"),
+    Water("Water", setOf("water_point", "drinking_water"), "Your offline maps don't say which sites have water"),
+    Dump(
+        "Dump",
+        setOf("sanitary_dump_station", "sanitary_dump_station:grey_water", "sanitary_dump_station:chemical_toilet"),
+        "Your offline maps don't say which sites have a dump station",
+    ),
+    Toilets("Toilets", setOf("toilets"), "Your offline maps don't say which sites have toilets"),
+    Showers("Showers", setOf("shower"), "Your offline maps don't say which sites have showers"),
+    Dogs("Dogs allowed", setOf("dog"), "Your offline maps don't say which sites allow dogs"),
     OpenNow("Open now"),
+    AllYear("Open all year"),
     NoCampsites("No campsites"),
 }
+
+/**
+ * The [OvernightFilter]s whose [OvernightFilter.factKeys] no offline map around [area] holds: areas saved
+ * and region search files built before those tags were kept. Empty when the maps cannot be read.
+ */
+internal suspend fun OfflinePlaceSearch.overnightFiltersWithoutFacts(area: SearchArea): Set<OvernightFilter> =
+    OvernightFilter.entries
+        .filter { filter ->
+            filter.factKeys.isNotEmpty() &&
+                try {
+                    hasFactKeys(filter.factKeys, area) == false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+        }.toSet()
 
 /** Active overnight/motorhome/camping filter flags shared between main search and along-route search. */
 data class OvernightFilters(
@@ -46,10 +79,15 @@ data class OvernightFilters(
     val power: Boolean = false,
     val water: Boolean = false,
     val dump: Boolean = false,
+    val toilets: Boolean = false,
+    val showers: Boolean = false,
+    val dogs: Boolean = false,
     val openNow: Boolean = false,
+    val allYear: Boolean = false,
     val noCampsites: Boolean = false,
 ) {
-    val active: Boolean get() = free || power || water || dump || openNow || noCampsites
+    val active: Boolean
+        get() = free || power || water || dump || toilets || showers || dogs || openNow || allYear || noCampsites
 
     fun isSelected(filter: OvernightFilter): Boolean =
         when (filter) {
@@ -57,7 +95,11 @@ data class OvernightFilters(
             OvernightFilter.Power -> power
             OvernightFilter.Water -> water
             OvernightFilter.Dump -> dump
+            OvernightFilter.Toilets -> toilets
+            OvernightFilter.Showers -> showers
+            OvernightFilter.Dogs -> dogs
             OvernightFilter.OpenNow -> openNow
+            OvernightFilter.AllYear -> allYear
             OvernightFilter.NoCampsites -> noCampsites
         }
 
@@ -67,7 +109,11 @@ data class OvernightFilters(
             OvernightFilter.Power -> copy(power = !power)
             OvernightFilter.Water -> copy(water = !water)
             OvernightFilter.Dump -> copy(dump = !dump)
+            OvernightFilter.Toilets -> copy(toilets = !toilets)
+            OvernightFilter.Showers -> copy(showers = !showers)
+            OvernightFilter.Dogs -> copy(dogs = !dogs)
             OvernightFilter.OpenNow -> copy(openNow = !openNow)
+            OvernightFilter.AllYear -> copy(allYear = !allYear)
             OvernightFilter.NoCampsites -> copy(noCampsites = !noCampsites)
         }
 
@@ -75,6 +121,10 @@ data class OvernightFilters(
         OvernightFilter.entries
             .filter(::isSelected)
             .joinToString(" · ") { it.label }
+
+    /** The line for an empty list when a chosen filter reads tags that offline maps lack ([without]); null otherwise. */
+    fun offlineMissingLine(without: Set<OvernightFilter>): String? =
+        OvernightFilter.entries.firstOrNull { isSelected(it) && it in without }?.offlineLine
 }
 
 /** Active filter chips over the current results ([SearchState.filters]). */
@@ -91,7 +141,7 @@ data class SearchFilters(
     val fuelGrade: FuelGrade? = null,
     /** When true, keeps only EV charging stations with at least one connector currently available. */
     val availableOnly: Boolean = false,
-    /** Active overnight/motorhome/camping filters (`Free`, `Power`, `Water`, `Dump`, `Open now`, `No campsites`). */
+    /** Active overnight/motorhome/camping filters ([OvernightFilter]: `Free`, `Power`, … `No campsites`). */
     val overnight: OvernightFilters = OvernightFilters(),
 ) {
     val active: Boolean get() = type != null || tags.isNotEmpty() || hasChargerFilter || hasFuelFilter || hasOvernightFilter

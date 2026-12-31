@@ -191,6 +191,8 @@ data class AlongRouteState(
     val activeFuelGrade: FuelGrade? = null,
     val overnightFilters: OvernightFilters = OvernightFilters(),
     val offersOvernightFilter: Boolean = false,
+    /** With every online source down, the overnight filters whose tags the offline maps lack ([overnightFiltersWithoutFacts]). */
+    val offlineOvernightWithoutFacts: Set<OvernightFilter> = emptySet(),
     val offersNoCampsitesFilter: Boolean = false,
     val eveningWindow: EveningWindow? = null,
     val nearEvening: Boolean = false,
@@ -888,6 +890,12 @@ class AlongRouteController(
                 val offersNoCampsites =
                     preservedOvernight.noCampsites || (offersOvernight && category?.isCampsiteOnlyCategory() != true)
                 val needsDetours = initialTop.take(MAX_DETOUR_CANDIDATES).filter { it.result.place.point != null }
+                val offlineOvernightWithoutFacts =
+                    if (offersOvernight && allOnlineDown && fetched.offline != null) {
+                        sources.offline?.overnightFiltersWithoutFacts(area).orEmpty()
+                    } else {
+                        emptySet()
+                    }
                 _state.value =
                     AlongRouteState(
                         open = true,
@@ -905,6 +913,7 @@ class AlongRouteController(
                         activeFuelGrade = activeGrade,
                         overnightFilters = preservedOvernight,
                         offersOvernightFilter = offersOvernight,
+                        offlineOvernightWithoutFacts = offlineOvernightWithoutFacts,
                         offersNoCampsitesFilter = offersNoCampsites,
                         eveningWindow = evening,
                         nearEvening = useEvening,

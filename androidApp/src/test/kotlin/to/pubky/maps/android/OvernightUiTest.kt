@@ -2,11 +2,16 @@ package to.pubky.maps.android
 
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
@@ -411,11 +416,14 @@ class OvernightUiTest {
             }
         }
         compose.waitForIdle()
-        for (label in listOf("Free", "Power", "Water", "Dump", "Open now", "No campsites")) {
+        for (label in OvernightFilter.entries.map { it.label }) {
+            scrollChipRowTo(label)
             compose.onNodeWithText(label).assertIsDisplayed()
         }
         compose.onNodeWithText("No overnight places match Free · Dump").assertIsDisplayed()
+        scrollChipRowTo("Free")
         compose.onNodeWithText("Free").performClick()
+        scrollChipRowTo("No campsites")
         compose.onNodeWithText("No campsites").performClick()
         assertEquals(listOf(OvernightFilter.Free, OvernightFilter.NoCampsites), toggled)
     }
@@ -453,7 +461,9 @@ class OvernightUiTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Free").assertIsDisplayed()
+        scrollChipRowTo("Open all year")
         compose.onNodeWithText("Open now").assertIsDisplayed()
+        compose.onNodeWithText("Open all year").assertIsDisplayed()
         compose.onNodeWithText("No campsites").assertDoesNotExist()
     }
 
@@ -518,6 +528,7 @@ class OvernightUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("Nothing along your route matches Free · Dump").assertIsDisplayed()
         compose.onNodeWithText("Dump").assertIsDisplayed().performClick()
+        scrollChipRowTo("No campsites")
         compose.onNodeWithText("No campsites").assertIsDisplayed().performClick()
         assertEquals(listOf(OvernightFilter.Dump, OvernightFilter.NoCampsites), toggled)
     }
@@ -737,5 +748,14 @@ class OvernightUiTest {
         compose.onNodeWithText("Parkplatz Donau").assertIsDisplayed()
         compose.onNodeWithText("Free").assertIsDisplayed()
         compose.onNodeWithText("Add stop").assertIsDisplayed()
+    }
+
+    /** The chips scroll sideways where they do not all fit: bring the one of [label] into view. */
+    private fun scrollChipRowTo(label: String) {
+        compose
+            .onAllNodes(hasScrollToNodeAction() and hasAnyDescendant(hasText("Dump")))
+            .onLast()
+            .performScrollToNode(hasText(label))
+        compose.waitForIdle()
     }
 }

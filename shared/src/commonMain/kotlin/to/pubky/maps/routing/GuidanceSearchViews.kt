@@ -338,10 +338,15 @@ internal fun AlongRouteResultsSheet(
                         }
                     }
                     if (state.results.isEmpty()) {
+                        val offlineMissingLine = state.overnightFilters.offlineMissingLine(state.offlineOvernightWithoutFacts)
                         Text(
                             when {
                                 state.unreachable -> {
                                     "Can't reach search right now"
+                                }
+
+                                offlineMissingLine != null -> {
+                                    offlineMissingLine
                                 }
 
                                 state.nearEvening && state.overnightFilters.active -> {

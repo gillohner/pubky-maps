@@ -118,6 +118,9 @@ internal val MOTORHOME_LAYER_FACT_KEYS: List<String> =
         "seasonal",
         "fee",
         "charge",
+        "toilets",
+        "shower",
+        "dog",
     )
 
 /**

@@ -16,6 +16,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.MOTORHOME_LAYER_FACT_KEYS
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.OvernightRowSummary
 import to.pubky.maps.place.PlaceClock
@@ -1696,5 +1697,103 @@ class MotorhomeDetailsAndSearchTest {
                 winterClock,
             ),
         )
+    }
+
+    private fun overnightSite(
+        id: Long,
+        facts: Map<String, String>,
+    ): SearchResult {
+        val all = mapOf("tourism" to "camp_site") + facts
+        return SearchResult(
+            place =
+                PlaceRef(
+                    uri = "osm:node/$id",
+                    name = "Site $id",
+                    point = ulm,
+                    osm = OsmId(OsmType.Node, id),
+                    source = PlaceSource.Map,
+                    category = "Campsite",
+                    facts = all,
+                ),
+            kind = PlaceKind.CampSite,
+            osmDetails = OsmDetails.from(all),
+        )
+    }
+
+    @Test
+    fun overnightFiltersMatchToiletsShowersDogsAndOpenAllYear() {
+        val summerClock = PlaceClock(LocalDateTime(2026, 7, 12, 13, 0).toInstant(TimeZone.UTC), TimeZone.UTC)
+        val full = overnightSite(9201, mapOf("toilets" to "yes", "shower" to "hot", "dog" to "leashed", "seasonal" to "no"))
+        val customers = overnightSite(9202, mapOf("toilets" to "customers", "shower" to "customers", "dog" to "yes"))
+        val noneOfThem = overnightSite(9203, mapOf("toilets" to "no", "shower" to "no", "dog" to "no", "seasonal" to "summer"))
+        val terraceDogs = overnightSite(9204, mapOf("dog" to "outside", "opening_hours" to "24/7"))
+        val seasonalAllDay = overnightSite(9205, mapOf("seasonal" to "yes", "opening_hours" to "24/7"))
+        val silent = overnightSite(9206, emptyMap())
+        val unknownSeasonAllDay = overnightSite(9207, mapOf("seasonal" to "unknown", "opening_hours" to "24/7"))
+        val all = listOf(full, customers, noneOfThem, terraceDogs, seasonalAllDay, silent, unknownSeasonAllDay)
+
+        assertEquals(listOf(full, customers), all.applyOvernightFilter(OvernightFilters(toilets = true), summerClock))
+        assertEquals(listOf(full, customers), all.applyOvernightFilter(OvernightFilters(showers = true), summerClock))
+        // "outside" is a café's terrace: no pitch for a dog.
+        assertEquals(listOf(full, customers), all.applyOvernightFilter(OvernightFilters(dogs = true), summerClock))
+        // seasonal=no, or 24/7 with no season; a season (even a 24/7 one) and silence are not the whole year.
+        assertEquals(
+            listOf(full, terraceDogs, unknownSeasonAllDay),
+            all.applyOvernightFilter(OvernightFilters(allYear = true), summerClock),
+        )
+        assertEquals(
+            listOf(full),
+            all.applyOvernightFilter(OvernightFilters(toilets = true, showers = true, dogs = true, allYear = true), summerClock),
+        )
+        assertEquals(
+            "Toilets · Showers · Dogs allowed · Open all year",
+            OvernightFilters(toilets = true, showers = true, dogs = true, allYear = true).summaryLabel(),
+        )
+    }
+
+    @Test
+    fun toiletsShowersAndDogsReadAsPlacePageLines() {
+        fun d(vararg facts: Pair<String, String>) = assertNotNull(OsmDetails.from(mapOf(*facts)))
+        assertEquals("Toilets", d("toilets" to "yes").toilets)
+        assertEquals("Toilets (customers)", d("toilets" to "customers").toilets)
+        assertEquals("No toilets", d("toilets" to "no").toilets)
+        assertEquals("Hot showers", d("shower" to "hot").shower)
+        assertEquals("Cold showers", d("shower" to "Cold").shower)
+        assertEquals("Showers", d("shower" to "yes").shower)
+        assertEquals("No showers", d("shower" to "no").shower)
+        assertEquals("Dogs allowed", d("dog" to "yes").dogs)
+        assertEquals("Dogs on a lead", d("dog" to "leashed").dogs)
+        assertEquals("Dogs outside only", d("dog" to "outside").dogs)
+        assertEquals("No dogs", d("dog" to "no").dogs)
+        // A value the app cannot read says nothing rather than a guess.
+        assertNull(OsmDetails.from(mapOf("toilets" to "chemical", "shower" to "fee", "dog" to "maybe")))
+        for (key in listOf("toilets", "shower", "dog")) {
+            assertTrue(key in OsmDetails.KEYS, "$key not kept for offline areas")
+            assertTrue(key in MOTORHOME_LAYER_FACT_KEYS, "$key not asked by the Motorhomes layer")
+            assertTrue("\"$key\"" in overpassCategoryQuery(assertNotNull(searchCategoryOf("Stellplatz")), view, ulm), "$key not asked")
+        }
+    }
+
+    @Test
+    fun openAllYearTakesEverySeasonalValueThePlacePageReadsAsAllYear() {
+        // The filter and the place page's "Open all year" line read one set of values.
+        for (value in listOf("no", "year_round", "year-round", "all_year", "always", "Yearlong")) {
+            assertTrue(isOpenAllYear(hours = null, seasonal = value), value)
+            assertEquals("Open all year", OsmDetails.from(mapOf("tourism" to "camp_site", "seasonal" to value))?.season, value)
+        }
+        assertEquals(false, isOpenAllYear(hours = "24/7", seasonal = "summer"))
+    }
+
+    @Test
+    fun aPlainToiletsShowersOrDogsLineIsLeftOutWhereItOnlyRepeatsTheKindOfPlace() {
+        assertNull(OsmDetails.from(mapOf("amenity" to "toilets", "toilets" to "yes"))?.toilets)
+        assertNull(OsmDetails.from(mapOf("amenity" to "shower", "shower" to "yes"))?.shower)
+        assertNull(OsmDetails.from(mapOf("leisure" to "dog_park", "dog" to "yes"))?.dogs)
+        // A line that adds something stays.
+        assertEquals("Toilets (customers)", OsmDetails.from(mapOf("amenity" to "toilets", "toilets" to "customers"))?.toilets)
+        assertEquals("Hot showers", OsmDetails.from(mapOf("amenity" to "shower", "shower" to "hot"))?.shower)
+        assertEquals("Dogs on a lead", OsmDetails.from(mapOf("leisure" to "dog_park", "dog" to "leashed"))?.dogs)
+        // On a campsite the plain line is news.
+        assertEquals("Toilets", OsmDetails.from(mapOf("tourism" to "camp_site", "toilets" to "yes"))?.toilets)
     }
 }

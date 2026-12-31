@@ -596,6 +596,93 @@ class AlongRouteSearchTest {
         }
 
     @Test
+    fun overnightFilterAlongRouteOfflineSaysWhenOfflineMapsLackItsTags() =
+        runTest {
+            val allDownSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Unreachable
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> = SourceAnswer.Unreachable
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Unreachable
+                }
+            val site =
+                OfflinePlace(
+                    name = "Stellplatz Hafen",
+                    osm = OsmId(OsmType.Node, 1),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = null,
+                    point = GeoPoint(47.3751, 8.5440),
+                    facts = mapOf("tourism" to "caravan_site", "power_supply" to "yes"),
+                )
+            // An area saved before showers and dogs were kept: `power_supply`, nothing else.
+            val offline =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ): List<OfflinePlace> = emptyList()
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
+                    ): List<OfflinePlace> = listOf(site).filter { OsmTag(it.key, it.value) in tags }
+
+                    override suspend fun hasFactKeys(
+                        keys: Set<String>,
+                        area: SearchArea,
+                    ): Boolean = "power_supply" in keys
+                }
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(allDownSearch, offline = offline, io = StandardTestDispatcher(testScheduler)),
+                    detourSeconds = { points -> points.map { null } },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, directions)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Stellplatz Hafen"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+            assertFalse(OvernightFilter.Power in controller.state.value.offlineOvernightWithoutFacts)
+
+            controller.toggleOvernightFilter(OvernightFilter.Showers)
+            val state = controller.state.value
+            assertEquals(emptyList(), state.results)
+            assertEquals(
+                "Your offline maps don't say which sites have showers",
+                state.overnightFilters.offlineMissingLine(state.offlineOvernightWithoutFacts),
+            )
+            // Power is kept: the line names the filter the maps cannot answer, then none.
+            controller.toggleOvernightFilter(OvernightFilter.Showers)
+            controller.toggleOvernightFilter(OvernightFilter.Power)
+            assertNull(
+                controller.state.value.overnightFilters
+                    .offlineMissingLine(controller.state.value.offlineOvernightWithoutFacts),
+            )
+        }
+
+    @Test
     fun reportsUnreachableWhenAllQueriedOnlineSourcesFailWithoutOfflineHits() =
         runTest {
             val allDownSearch =

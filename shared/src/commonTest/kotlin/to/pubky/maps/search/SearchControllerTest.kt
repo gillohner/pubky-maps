@@ -4805,6 +4805,92 @@ class SearchControllerTest {
             assertEquals("Your offline maps don't say who sells LPG", statusLine(controller.state.value))
         }
 
+    /** Offline maps with the overnight [sites], whose details hold only [keptKeys]. */
+    private fun offlineOvernight(
+        sites: List<OfflinePlace>,
+        keptKeys: Set<String>,
+    ) = object : OfflinePlaceSearch {
+        override suspend fun search(
+            query: String,
+            area: SearchArea,
+        ): List<OfflinePlace> = emptyList()
+
+        override suspend fun searchCategory(
+            tags: List<OsmTag>,
+            area: SearchArea,
+            requiredFacts: Map<String, Set<String>>,
+        ): List<OfflinePlace> = sites.filter { site -> tags.any { it.key == site.key && it.value == site.value } }
+
+        override suspend fun hasFactKeys(
+            keys: Set<String>,
+            area: SearchArea,
+        ): Boolean = keys.any { it in keptKeys }
+    }
+
+    private fun offlineCaravanSite(
+        id: Long,
+        name: String,
+        facts: Map<String, String>,
+    ) = OfflinePlace(
+        name = name,
+        osm = OsmId(OsmType.Node, id),
+        key = "tourism",
+        value = "caravan_site",
+        category = "Caravan site",
+        point = GeoPoint(48.401 + id * 0.0001, 9.987),
+        facts = mapOf("tourism" to "caravan_site") + facts,
+    )
+
+    private suspend fun kotlinx.coroutines.test.TestScope.offlineOvernightShowersLine(offline: OfflinePlaceSearch): String? {
+        val search =
+            FakeSearch().apply {
+                photonDown = true
+                pinakesDown = true
+                overpassResult = SourceAnswer.Unreachable
+            }
+        val ulmArea = SearchArea(GeoPoint(48.401, 9.987), zoom = 14.0, halfDiagonalMeters = 1_500.0)
+        val controller = SearchController(search, recents, this, offline = offline, io = UnconfinedTestDispatcher(testScheduler))
+        controller.startEditing()
+        controller.onQueryChange("overnight", ulmArea)
+        controller.submit(ulmArea)
+        advanceUntilIdle()
+        assertTrue(controller.state.value.offline)
+        assertTrue(
+            controller.state.value.listed
+                .isNotEmpty(),
+            "the sites are listed before a filter",
+        )
+        controller.toggleOvernightFilter(OvernightFilter.Showers)
+        assertEquals(emptyList(), controller.state.value.listed)
+        return statusLine(controller.state.value)
+    }
+
+    @Test
+    fun offlineOvernightFilterWhoseTagsOfflineMapsLackSaysSoInsteadOfNothingMatches() =
+        runTest {
+            // An area saved before showers were kept: its sites have power, but no `shower` anywhere.
+            val sites = listOf(offlineCaravanSite(1, "Stellplatz Donau", mapOf("power_supply" to "yes")))
+            assertEquals(
+                "Your offline maps don't say which sites have showers",
+                offlineOvernightShowersLine(offlineOvernight(sites, keptKeys = setOf("power_supply"))),
+            )
+        }
+
+    @Test
+    fun offlineOvernightFilterWhoseTagsOfflineMapsHoldKeepsNothingMatchesLine() =
+        runTest {
+            // The maps hold `shower`, and no site here has one: a true "nothing matches".
+            val sites =
+                listOf(
+                    offlineCaravanSite(1, "Stellplatz Donau", mapOf("shower" to "no")),
+                    offlineCaravanSite(2, "Stellplatz Iller", emptyMap()),
+                )
+            assertEquals(
+                "Nothing in your offline maps matches Showers",
+                offlineOvernightShowersLine(offlineOvernight(sites, keptKeys = setOf("shower"))),
+            )
+        }
+
     @Test
     fun failedAssetLoadDoesNotRetryReadingAssetsSynchronouslyDuringSearchOrScopeEvaluation() =
         runTest {
