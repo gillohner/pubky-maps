@@ -50,6 +50,9 @@ class TransitScreenshotTest {
     ) {
         Phone(412, 915),
         SplitPhone(280, 640),
+
+        // A split screen as tall as the whole trip page at 200 %, so its timeline is in the picture.
+        TallSplitPhone(280, 1500),
         Tablet(1280, 800),
     }
 
@@ -464,6 +467,19 @@ class TransitScreenshotTest {
     @Test
     fun tripDetailLargeFontPhoneLight() =
         capture("transit-trip", Device.Phone, dark = false, largeFont = true) {
+            RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full)
+        }
+
+    // At 200 % on a 280 dp split screen the times go above the stops and walks.
+    @Test
+    fun tripDetailLargeFontSplitPhoneLight() =
+        capture("transit-trip", Device.TallSplitPhone, dark = false, largeFont = true) {
+            RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full)
+        }
+
+    @Test
+    fun tripDetailLargeFontSplitPhoneDark() =
+        capture("transit-trip", Device.TallSplitPhone, dark = true, largeFont = true) {
             RouteScreen(transitUi(tripPageOpen = true), SheetStop.Full)
         }
 

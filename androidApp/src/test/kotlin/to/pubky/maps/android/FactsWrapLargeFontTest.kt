@@ -15,8 +15,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -272,8 +275,8 @@ class FactsWrapLargeFontTest {
         assertTheNumberStaysWithItsUnit(startingWith = "Museum", number = "1.2")
     }
 
-    @Test
-    fun aTransitTripsAndTheCameraWarningsFactsNeverStartALineWithTheDot() {
+    /** Luzern to Zürich HB with a missed connection and a walk in Zug, its trip page open. */
+    private fun missedConnectionTrip(): DirectionsUi {
         val luzern = GeoPoint(47.0502, 8.3093)
         val zug = GeoPoint(47.1744, 8.5155)
         val zurich = GeoPoint(47.3769, 8.5417)
@@ -321,7 +324,8 @@ class FactsWrapLargeFontTest {
             leg(
                 TransitLegMode.RegionalRail,
                 "IR70",
-                stop("Luzern", luzern, "5", "2026-12-25T20:09:00Z"),
+                // Two minutes late, so the time above the stop carries its "+2".
+                stop("Luzern", luzern, "5", "2026-12-25T20:09:00Z").copy(time = Instant.parse("2026-12-25T20:11:00Z")),
                 stop("Zug", zug, "4", "2026-12-25T20:32:00Z"),
                 1380,
             )
@@ -340,6 +344,15 @@ class FactsWrapLargeFontTest {
                 stop("Zug Bahnhofplatz", zug, "1", "2026-12-25T20:30:00Z"),
                 stop("Zürich HB", zurich, "41", "2026-12-25T20:55:00Z"),
                 1500,
+            ).copy(
+                // Stands in Thalwil from 21:45 to 21:46: one time range above the stop.
+                intermediateStops =
+                    listOf(
+                        stop("Thalwil", GeoPoint(47.2914, 8.5640), "2", "2026-12-25T20:46:00Z").copy(
+                            arrivalTime = Instant.parse("2026-12-25T20:45:00Z"),
+                            scheduledArrivalTime = Instant.parse("2026-12-25T20:45:00Z"),
+                        ),
+                    ),
             )
         val trip =
             TransitItinerary(
@@ -352,24 +365,28 @@ class FactsWrapLargeFontTest {
             )
         val later = trip.copy(id = "later", startTime = Instant.parse("2026-12-25T20:35:00Z"))
         val plan = TransitPlan(listOf(trip, later), server = "https://api.transitous.org")
-        val ui =
-            DirectionsUi(
-                directions =
-                    Directions(
-                        RouteFixtures.place.uri,
-                        RouteFixtures.kunsthaus,
-                        TravelMode.Transit,
-                        RouteFixtures.hb,
-                        RouteStatus.TransitFound(plan, selectedIndex = 0, tripPageOpen = true),
-                    ),
-                onMode = {},
-                onStep = {},
-                onClose = {},
-                onSwap = {},
-                onRetry = {},
-                onOpenSettings = {},
-                transitNow = Instant.parse("2026-12-25T20:00:00Z"),
-            )
+        return DirectionsUi(
+            directions =
+                Directions(
+                    RouteFixtures.place.uri,
+                    RouteFixtures.kunsthaus,
+                    TravelMode.Transit,
+                    RouteFixtures.hb,
+                    RouteStatus.TransitFound(plan, selectedIndex = 0, tripPageOpen = true),
+                ),
+            onMode = {},
+            onStep = {},
+            onClose = {},
+            onSwap = {},
+            onRetry = {},
+            onOpenSettings = {},
+            transitNow = Instant.parse("2026-12-25T20:00:00Z"),
+        )
+    }
+
+    @Test
+    fun aTransitTripsAndTheCameraWarningsFactsNeverStartALineWithTheDot() {
+        val ui = missedConnectionTrip()
         show {
             Column {
                 CameraWarningStrip(
@@ -384,4 +401,79 @@ class FactsWrapLargeFontTest {
         // Once "camera ·" holds together, the distance after it keeps its unit: never "· 350" over "m".
         assertTheNumberStaysWithItsUnit(startingWith = "Speed and red light camera", number = "350")
     }
+
+    /**
+     * Every shown text of the trip page: no line breaks inside a word ("Miss/ed", "connecti/on",
+     * "Non-sto/p"). [except] are texts outside it that this does not cover.
+     */
+    private fun assertNoWordBreaksInTheMiddle(
+        w: Int,
+        except: Set<String>,
+    ) {
+        val texts =
+            SemanticsMatcher("has a text") { node ->
+                node.config
+                    .getOrNull(SemanticsProperties.Text)
+                    .orEmpty()
+                    .any { it.text.isNotEmpty() && it.text !in except }
+            }
+        for (node in compose.onAllNodes(texts, useUnmergedTree = true).fetchSemanticsNodes()) {
+            val results = mutableListOf<TextLayoutResult>()
+            node.config
+                .getOrNull(SemanticsActions.GetTextLayoutResult)
+                ?.action
+                ?.invoke(results) ?: continue
+            val layout = results.singleOrNull() ?: continue
+            val text = layout.layoutInput.text.text
+            for (line in 0 until layout.lineCount - 1) {
+                if (layout.isLineEllipsized(line)) continue
+                val end = layout.getLineEnd(line)
+                assertTrue(
+                    "at $w dp '$text' breaks inside a word: '${text.substring(layout.getLineStart(line), end)}' / " +
+                        "'${text.substring(end, layout.getLineEnd(line + 1))}'",
+                    text.getOrNull(end - 1)?.isLetterOrDigit() != true || text.getOrNull(end)?.isLetterOrDigit() != true,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun aNarrowTripPageAtLargeFontBreaksNoWordInTheMiddle() {
+        val ui = missedConnectionTrip()
+        show { RouteScreen(ui, stop = SheetStop.Full) }
+        compose.onNodeWithText("next leaves 21:30", substring = true).assertExists()
+        // From a 238 dp split screen at 200 %: the times go above the stop names there, so the
+        // missed connection, "23 min · Non-stop" and the stops keep their words whole.
+        for (w in 238..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            // The destination field above the trip page is not part of it.
+            assertNoWordBreaksInTheMiddle(w, except = setOf("Kunsthaus Zürich"))
+        }
+        // On a phone the time stands beside its stop; at 238 dp above it, with its delay.
+        assertTrue("at 412 dp 21:09 is beside Luzern", top("21:09") < bottom("Luzern") && bottom("21:09") > top("Luzern"))
+        compose.runOnUiThread { width = 238 }
+        compose.waitForIdle()
+        assertTrue("at 238 dp 21:09 is above Luzern", bottom("21:09") <= top("Luzern"))
+        compose.onNodeWithText("+2", useUnmergedTree = true).assertExists()
+        // An intermediate stop's arrival and departure read as one range above it.
+        compose.onNodeWithText("1 stop", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("21:45\u201321:46", useUnmergedTree = true).assertExists()
+        assertNoWordBreaksInTheMiddle(238, except = setOf("Kunsthaus Zürich"))
+        // The time is the button that shows its stop on the map.
+        compose
+            .onNode(
+                hasText("21:09") and
+                    SemanticsMatcher("shows Luzern on the map") {
+                        it.config.getOrNull(SemanticsActions.OnClick)?.label == "Show Luzern on map"
+                    },
+            ).assertHasClickAction()
+    }
+
+    private fun top(text: String) = bounds(text).top
+
+    private fun bottom(text: String) = bounds(text).bottom
+
+    private fun bounds(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 }

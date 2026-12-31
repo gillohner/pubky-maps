@@ -77,6 +77,12 @@ a chosen start to any place.
   [Departures](departures.md#viewing-a-departures-route-and-stops). Tapping a stop's name opens
   that stop's place page; tapping a stop's time/dot focuses the stop on the map; tapping a ride
   duration, walk or transfer focuses it on the map.
+- On a narrow window at a large font (narrower than about 330 dp at 200 %, 285 dp at 150 % or
+  255 dp at 130 %, as a split screen), the trip page's times go on their own line above each stop
+  and walk instead of in a column beside the line, so the stops, rides and changes use that width
+  and keep their words whole ("Missed connection", "23 min · Non-stop"); an intermediate stop's
+  times read `21:12–21:14`, and tapping a time still focuses its stop on the map. A phone 360 dp
+  or wider keeps the time column at every font size.
 
 ## Following a trip
 
