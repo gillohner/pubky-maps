@@ -1551,4 +1551,201 @@ class RouteEmissionZonesTest {
             evaluateMapEmissionZone(deChargeTimed.single(), euro6DieselWithGreen) { saturdayAfternoon }?.compliance,
         )
     }
+
+    @Test
+    fun incompleteProfilesOutOfHoursShowMutedNoteInsteadOfCheck() {
+        val toAreaB = routeOf(GeoPoint(45.40, 9.05), GeoPoint(45.464, 9.190))
+        val noClassNoFuel = VehicleProfile()
+        val dieselNoClass = VehicleProfile(kind = VehicleKind.Car, fuelOrPlug = "fuel:diesel")
+        val areaB = bundledZones.first { it.id == "osm:r9633879" }
+
+        // Default and diesel-without-Euro profiles outside Area B's active hours get muted Note, not Check.
+        for (vehicle in listOf(noClassNoFuel, dieselNoClass)) {
+            val satWarnings = evaluateRouteEmissionZones(toAreaB, vehicle, listOf(areaB)) { saturdayAfternoon }
+            assertEquals(listOf("Milan Area B: outside active hours (Mo-Fr 07:30-19:30; PH off)"), satWarnings.map { it.line })
+            assertEquals(listOf(EmissionZoneSeverity.Note), satWarnings.map { it.severity })
+            assertTrue(satWarnings.single().needsEmissionClassAction)
+            assertTrue(
+                satWarnings
+                    .single()
+                    .details
+                    .single()
+                    .outOfHours,
+            )
+
+            val mapDetail = evaluateMapEmissionZone(areaB, vehicle) { saturdayAfternoon }
+            assertEquals(EmissionZoneMapCompliance.CheckOrNote, mapDetail?.compliance)
+            val detail = requireNotNull(mapDetail).detail
+            assertEquals(EmissionZoneSeverity.Note, detail.severity)
+            assertTrue(detail.outOfHours)
+            assertTrue(detail.needsEmissionClassAction)
+
+            // On a weekday when PH off turns hours into HoursEvaluation.Check, keep the emission-class Check.
+            val weekdayWarnings = evaluateRouteEmissionZones(toAreaB, vehicle, listOf(areaB)) { weekdayMorning }
+            assertEquals(listOf(EmissionZoneSeverity.Check), weekdayWarnings.map { it.severity })
+            assertTrue("set emission class to check" in weekdayWarnings.single().line)
+        }
+
+        // Compliant Euro 6 diesel stays clear both inside and outside active hours.
+        val euro6Diesel = VehicleProfile(kind = VehicleKind.Car, fuelOrPlug = "fuel:diesel", emissionClass = EmissionClass.Euro6)
+        assertTrue(evaluateRouteEmissionZones(toAreaB, euro6Diesel, listOf(areaB)) { saturdayAfternoon }.isEmpty())
+        assertEquals(EmissionZoneMapCompliance.Allowed, evaluateMapEmissionZone(areaB, euro6Diesel) { saturdayAfternoon }?.compliance)
+
+        // Known hours required: empty hours stay Check; crossing validTo boundary while out of hours stays Check.
+        val noHoursZone =
+            EmissionZoneStore.parse(
+                "Z\ttest:no-hours\tIT\tNo Hours Zone\tlez\t\t6\t\t\t\t\t\t\t\t\tTest\t2026-12-31\t\tDiesel Euro 6+\n" +
+                    "P\t9.10,45.40,9.25,45.50\t9.10,45.40;9.25,45.40;9.25,45.50;9.10,45.50\n",
+            )
+        val noHoursWarnings = evaluateRouteEmissionZones(toAreaB, noClassNoFuel, noHoursZone) { saturdayAfternoon }
+        assertEquals(listOf(EmissionZoneSeverity.Check), noHoursWarnings.map { it.severity })
+
+        val expiringTimedZone =
+            EmissionZoneStore.parse(
+                "Z\ttest:expiring\tIT\tExpiring Zone\tlez\t\t6\t\t\t\t\t\tMo-Fr 07:30-19:30\t\t2026-12-26\t" +
+                    "Test\t2026-12-31\t\tDiesel Euro 6+\n" +
+                    "P\t9.10,45.40,9.25,45.50\t9.10,45.40;9.25,45.40;9.25,45.50;9.10,45.50\n",
+            )
+        val overnightDrive = Route(listOf(GeoPoint(45.40, 9.05), GeoPoint(45.464, 9.190)), seconds = 7_200.0, meters = 20_000.0)
+        val crossingMidnightValidity =
+            evaluateRouteEmissionZones(overnightDrive, noClassNoFuel, expiringTimedZone) { LocalDateTime(2026, 12, 26, 23, 0) }
+        assertEquals(listOf(EmissionZoneSeverity.Check), crossingMidnightValidity.map { it.severity })
+
+        // Combining an active 24/7 zone and an out-of-hours zone keeps only the active one in PendingUnknownClass.
+        val alwaysZone =
+            EmissionZoneStore
+                .parse(
+                    "Z\ttest:always\tIT\tAlways Zone\tlez\t\t6\t\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\tDiesel Euro 6+\n" +
+                        "P\t9.10,45.40,9.25,45.50\t9.10,45.40;9.25,45.40;9.25,45.50;9.10,45.50\n",
+                ).single()
+        val combined = evaluateRouteEmissionZones(toAreaB, noClassNoFuel, listOf(alwaysZone, areaB)) { saturdayAfternoon }
+        assertEquals(
+            listOf(
+                "Milan Area B: outside active hours (Mo-Fr 07:30-19:30; PH off)",
+                "Ends in Always Zone — set emission class to check",
+            ),
+            combined.map { it.line },
+        )
+        assertEquals(listOf(EmissionZoneSeverity.Note, EmissionZoneSeverity.Check), combined.map { it.severity })
+
+        // Alternative crossing only an out-of-hours zone is selectable when primary crosses a blocked zone.
+        val yellowDeCar = VehicleProfile(kind = VehicleKind.Car, fuelOrPlug = "fuel:diesel", germanSticker = GermanSticker.Yellow)
+        val toBerlin = routeOf(GeoPoint(52.45, 13.18), GeoPoint(52.517, 13.388))
+        val blockedBerlin = evaluateRouteEmissionZones(toBerlin, yellowDeCar, bundledZones) { saturdayAfternoon }
+        val outOfHoursAlt = evaluateRouteEmissionZones(toAreaB, yellowDeCar, listOf(areaB)) { saturdayAfternoon }
+        assertEquals(1, selectPreferredCarRouteIndex(listOf(blockedBerlin, outOfHoursAlt)))
+
+        // Motorhome without weight on a timed Crit'Air vp/pl zone out of hours gets muted Note.
+        val frTimedCritAir =
+            EmissionZoneStore.parse(
+                "Z\tfr:timed-crit\tFR\tTimed Crit Zone\tlez\t\t\t\t\tcrit_air:vp=4,pl=2\t\t\tMo-Fr 07:00-20:00\t\t\t" +
+                    "Test\t2026-12-31\t\tCars 4, >3.5t 2\n" +
+                    "P\t2.2,48.7,2.5,48.95\t2.2,48.7;2.5,48.7;2.5,48.95;2.2,48.95;2.2,48.7\n",
+            )
+        val toParis = routeOf(GeoPoint(48.75, 2.25), GeoPoint(48.85, 2.35))
+        val motorhomeNoWeightEuro5 =
+            VehicleProfile(
+                kind = VehicleKind.Motorhome,
+                fuelOrPlug = "fuel:diesel",
+                emissionClass = EmissionClass.Euro5,
+            )
+        val critWeightSat = evaluateRouteEmissionZones(toParis, motorhomeNoWeightEuro5, frTimedCritAir) { saturdayAfternoon }
+        assertEquals(listOf("Timed Crit Zone: outside active hours (Mo-Fr 07:00-20:00)"), critWeightSat.map { it.line })
+        assertEquals(listOf(EmissionZoneSeverity.Note), critWeightSat.map { it.severity })
+
+        // Spanish DGT B without Euro class on a timed ES Euro 6 zone out of hours gets muted Note.
+        val esTimedEuro =
+            EmissionZoneStore.parse(
+                "Z\tes:timed-euro\tES\tTimed ZBE\tlez\t\t6\t4\t\t\t\t\tMo-Fr 07:00-20:00\t\t\tTest\t2026-12-31\t\tDiesel Euro 6+\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val toGetafe = routeOf(GeoPoint(40.25, -3.78), GeoPoint(40.308, -3.732))
+        val dgtBNoEuro = VehicleProfile(kind = VehicleKind.Car, fuelOrPlug = "fuel:diesel", spanishDgtLabel = SpanishDgtLabel.B)
+        val esSat = evaluateRouteEmissionZones(toGetafe, dgtBNoEuro, esTimedEuro) { saturdayAfternoon }
+        assertEquals(listOf("Timed ZBE: outside active hours (Mo-Fr 07:00-20:00)"), esSat.map { it.line })
+        assertEquals(listOf(EmissionZoneSeverity.Note), esSat.map { it.severity })
+
+        // Car with Euro 4 and no fuel set on a timed zone out of hours gets muted Note.
+        val deTimedEuro =
+            EmissionZoneStore.parse(
+                "Z\tde:timed-euro\tDE\tTimed Euro DE\tlez\t\t6\t5\t\t\t\t\tMo-Fr 07:00-20:00\t\t\tTest\t2026-12-31\t\tEuro 6d/5p\n" +
+                    "P\t13.1,52.4,13.5,52.6\t13.1,52.4;13.5,52.4;13.5,52.6;13.1,52.6;13.1,52.4\n",
+            )
+        val euro4NoFuel = VehicleProfile(kind = VehicleKind.Car, emissionClass = EmissionClass.Euro4)
+        val noFuelSat = evaluateRouteEmissionZones(toBerlin, euro4NoFuel, deTimedEuro) { saturdayAfternoon }
+        assertEquals(listOf("Timed Euro DE: outside active hours (Mo-Fr 07:00-20:00)"), noFuelSat.map { it.line })
+        assertEquals(listOf(EmissionZoneSeverity.Note), noFuelSat.map { it.severity })
+
+        // Foreign-registered compliant car on a timed registered-city zone out of hours gets muted Note.
+        val beTimed =
+            EmissionZoneStore.parse(
+                "Z\tbe:timed-brussels\tBE\tBrussels Timed\tlez\t\t4\t2\t\t\t\t\tMo-Fr 07:00-20:00\t\t\tTest\t2026-12-31\t\tEuro 4+\n" +
+                    "P\t4.25,50.75,4.50,50.95\t4.25,50.75;4.50,50.75;4.50,50.95;4.25,50.95;4.25,50.75\n",
+            )
+        val toBrussels = routeOf(GeoPoint(50.70, 4.20), GeoPoint(50.85, 4.35))
+        val foreignEuro6 =
+            VehicleProfile(
+                kind = VehicleKind.Car,
+                fuelOrPlug = "fuel:diesel",
+                emissionClass = EmissionClass.Euro6,
+                registrationCountry = "DE",
+            )
+        val brusselsSat = evaluateRouteEmissionZones(toBrussels, foreignEuro6, beTimed) { saturdayAfternoon }
+        assertEquals(listOf("Brussels: outside active hours (Mo-Fr 07:00-20:00)"), brusselsSat.map { it.line })
+        assertEquals(listOf(EmissionZoneSeverity.Note), brusselsSat.map { it.severity })
+
+        // Motorhome/Van without weight on a weight-gated timed zone out of hours gets muted Note on both route and map.
+        val weightTimed =
+            EmissionZoneStore.parse(
+                "Z\tde:timed-weight\tDE\tTimed Weight Zone\tlez\t\t5\t\t\t\t3.5\t\tMo-Fr 07:00-20:00\t\t2026-12-26\t" +
+                    "Test\t2026-12-31\t\tOver 3.5 t Euro 5\n" +
+                    "P\t13.1,52.4,13.5,52.6\t13.1,52.4;13.5,52.4;13.5,52.6;13.1,52.6;13.1,52.4\n",
+            )
+        val motorhomeNoWeightEuro4 =
+            VehicleProfile(
+                kind = VehicleKind.Motorhome,
+                fuelOrPlug = "fuel:diesel",
+                emissionClass = EmissionClass.Euro4,
+                weightTonnes = null,
+            )
+        val weightRouteSat = evaluateRouteEmissionZones(toBerlin, motorhomeNoWeightEuro4, weightTimed) { saturdayAfternoon }
+        assertEquals(listOf("Timed Weight Zone: outside active hours (Mo-Fr 07:00-20:00)"), weightRouteSat.map { it.line })
+        assertEquals(listOf(EmissionZoneSeverity.Note), weightRouteSat.map { it.severity })
+        assertTrue(weightRouteSat.single().needsEmissionClassAction)
+        val weightMapSat = requireNotNull(evaluateMapEmissionZone(weightTimed.single(), motorhomeNoWeightEuro4) { saturdayAfternoon })
+        assertEquals(EmissionZoneMapCompliance.CheckOrNote, weightMapSat.compliance)
+        assertEquals(EmissionZoneSeverity.Note, weightMapSat.detail.severity)
+        assertTrue(weightMapSat.detail.outOfHours)
+        assertTrue(weightMapSat.detail.needsEmissionClassAction)
+
+        val weightRouteCrossingDate =
+            evaluateRouteEmissionZones(
+                Route(toBerlin.points, seconds = 7_200.0, meters = 20_000.0),
+                motorhomeNoWeightEuro4,
+                weightTimed,
+            ) { LocalDateTime(2026, 12, 26, 23, 0) }
+        assertEquals(listOf(EmissionZoneSeverity.Check), weightRouteCrossingDate.map { it.severity })
+        assertTrue(
+            weightRouteCrossingDate
+                .single()
+                .details
+                .single()
+                .outOfHours,
+        )
+
+        // Timed zone with unknownRule out of hours gets muted Note on both route and map.
+        val unknownTimed =
+            EmissionZoneStore.parse(
+                "Z\tes:timed-unknown\tES\tTimed Unknown ZBE\tlez\tunknown\t\t\t\t\t\t\tMo-Fr 07:00-20:00\t\t\t" +
+                    "Test\t2026-12-31\t\t\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val unknownRouteSat = evaluateRouteEmissionZones(toGetafe, noClassNoFuel, unknownTimed) { saturdayAfternoon }
+        assertEquals(listOf("Timed Unknown ZBE: outside active hours (Mo-Fr 07:00-20:00)"), unknownRouteSat.map { it.line })
+        assertEquals(listOf(EmissionZoneSeverity.Note), unknownRouteSat.map { it.severity })
+        val unknownMapSat = requireNotNull(evaluateMapEmissionZone(unknownTimed.single(), noClassNoFuel) { saturdayAfternoon })
+        assertEquals(EmissionZoneMapCompliance.CheckOrNote, unknownMapSat.compliance)
+        assertEquals(EmissionZoneSeverity.Note, unknownMapSat.detail.severity)
+        assertTrue(unknownMapSat.detail.outOfHours)
+    }
 }

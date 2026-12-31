@@ -179,7 +179,8 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     missing unset sticker, urban toll (`charge applies`, without stale OpenStreetMap prices; small
     toll plazas and car parks are omitted), Stuttgart inner-zone Euro 5 diesel note, or zone
     consistently outside active hours for the drive shows a muted note (`Berlin: green sticker
-    needed`, `Milan Area B: outside active hours (...)`); German E plates need no sticker in Germany
+    needed`, `Milan Area B: outside active hours (...)`) regardless of whether fuel, emission class,
+    weight, DGT label, or foreign-plate registration is set; German E plates need no sticker in Germany
     (since 1 Oct 2026), H plates and 35. BImSchV Annex 3 exemptions need no sticker and show `Check` on
     German passage-ban zones (and require an emission class check on charge- or permit-only zones),
     foreign-registered vehicles without a saved city registration show
