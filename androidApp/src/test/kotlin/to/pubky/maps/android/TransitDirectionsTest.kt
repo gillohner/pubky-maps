@@ -299,7 +299,7 @@ class TransitDirectionsTest {
                 .assertIsDisplayed()
                 .fetchSemanticsNode()
         assertEquals(1, cardNode.config[SemanticsProperties.ContentDescription].size)
-        compose.onNodeWithText("Walk 5 min (350 m)").assertIsDisplayed()
+        compose.onNodeWithText("Walk 5 min (350\u00A0m)").assertIsDisplayed()
 
         // Tap second trip card
         compose.onNodeWithText("IR75").performClick()
@@ -737,7 +737,7 @@ class TransitDirectionsTest {
 
         // Missed transfer row
         compose
-            .onNodeWithText("Missed connection\u00A0· arrives 21:32, next leaves 21:30\u00A0· Walk 3 min (180 m)")
+            .onNodeWithText("Missed connection\u00A0· arrives 21:32, next leaves 21:30\u00A0· Walk 3 min (180\u00A0m)")
             .performScrollTo()
             .assertIsDisplayed()
 
@@ -1836,7 +1836,7 @@ class TransitDirectionsTest {
 
         // Trip list shows "Tight change", Stop C for bus, and Today label
         compose.onNodeWithText("Tight change").assertIsDisplayed()
-        compose.onNodeWithText("Tight: 4 min for 330 m").assertDoesNotExist()
+        compose.onNodeWithText("Tight: 4 min for 330\u00A0m").assertDoesNotExist()
         compose.onAllNodesWithText("From Kriens\u00A0· Stop\u00A0C")[0].assertIsDisplayed()
 
         // Open trip page: no top banner, one tight-change row with plain Next safer trip button
@@ -1846,7 +1846,7 @@ class TransitDirectionsTest {
         compose.onNodeWithText("Today 16:50 → 17:20").assertIsDisplayed()
         compose.onNodeWithText("Tight connection").assertDoesNotExist()
         compose.onNodeWithText("Less than 2 min to spare at the change.").assertDoesNotExist()
-        compose.onNodeWithText("Tight: 4 min for 330 m").assertIsDisplayed()
+        compose.onNodeWithText("Tight: 4 min for 330\u00A0m").assertIsDisplayed()
         compose.onNodeWithText("Stop\u00A0C").assertIsDisplayed()
         compose.onNodeWithText("Pl.\u00A011").assertIsDisplayed()
         compose.onNodeWithText("Verkehrsbetriebe Luzern").assertDoesNotExist()
@@ -1993,7 +1993,7 @@ class TransitDirectionsTest {
         compose.waitForIdle()
 
         compose.onNodeWithText("Stay on board").assertIsDisplayed()
-        compose.onNodeWithText("Tight: 4 min for 330 m").assertIsDisplayed()
+        compose.onNodeWithText("Tight: 4 min for 330\u00A0m").assertIsDisplayed()
         compose.onNodeWithText("Next safer trip", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Load later trips").assertDoesNotExist()
     }
@@ -2191,8 +2191,8 @@ class TransitDirectionsTest {
         }
         compose.waitForIdle()
 
-        assertAlignedToRtlRightStart("Walk 5 min (350 m) to Luzern")
-        assertAlignedToRtlRightStart("5 min change\u00A0· 3 min walk (190 m)")
+        assertAlignedToRtlRightStart("Walk 5 min (350\u00A0m) to Luzern")
+        assertAlignedToRtlRightStart("5 min change\u00A0· 3 min walk (190\u00A0m)")
     }
 
     @Test

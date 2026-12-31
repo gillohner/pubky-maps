@@ -253,7 +253,11 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   the phone for ambient [map fuel price pills](map.md#fuel-prices-on-the-map); a search names Petrol 91 only
   as its own fuel word, `ULP`, `unleaded 91`, `petrol 91`, `octane 91` or `RON 91`, or `premium` where Petrol 87
   coexists, and only where a station sells it, so a postcode or road number such as `91000` or `N91` picks no
-  grade; similarly Petrol 87 matches `magna`, `regular`, or qualified `87` only where sold), re-sorting before
+  grade; similarly Petrol 87 matches `magna`, `regular`, or qualified `87` only where sold, and Petrol 95 and 98
+  match as fuel words, such as `super 98`, `SP95`, `Euro 95`, `sin plomo 95`, `98 octane`, `95 unleaded`,
+  `98 super`, `95 gas` or `E5`, or as the number alone beside words for petrol stations or "near me"
+  (`95 near me`, `fuel 95`, `Tankstelle 98`), so `98000 Monaco`, `A95`, `I-95`, `I 95 gas`, `Shell Route 98`,
+  `Rua Augusta 95 SP` or `95 Gas Street` picks none), re-sorting before
   truncating to the 15-result list without re-matching or extra network requests; Luxembourg (`lu`) and
   Belgium (`be`) show their official legal maximum prices as `"At most: …"` when a station has no own
   station-level price (filtered by known `fuel:*` tags when present, respecting `addr:country` first

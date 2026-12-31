@@ -540,6 +540,20 @@ private val CATEGORIES_BY_WORDS: Map<String, SearchCategory> =
         for (word in OVERNIGHT_WORDS) put(normalizeForMatch(word), OVERNIGHT_CATEGORY)
     }
 
+private val FUEL_TAG = OsmTag("amenity", "fuel")
+
+/**
+ * Whether [text] as a whole names petrol stations: the app's English words ("fuel", "petrol station",
+ * "gas station") or, once loaded, a preset name in any language ("Tankstelle", "gasolinera"). Never
+ * reads the bundled presets, so it is safe on the main thread.
+ */
+internal fun namesFuelStations(text: String): Boolean {
+    val norm = normalizeForMatch(text)
+    val english = CATEGORIES_BY_WORDS[norm]
+    return (english != null && english.tags == listOf(FUEL_TAG) && english.requiredFacts.isEmpty()) ||
+        CategoryPresets.namesTagInAnyLanguageIfLoaded(norm, FUEL_TAG)
+}
+
 internal fun SearchState.effectiveResultsCategory(): SearchCategory? =
     if (resultsCategoryQuery.isNotEmpty() && resultsCategoryQuery.trim() == resultsQuery.trim()) {
         resultsCategory
