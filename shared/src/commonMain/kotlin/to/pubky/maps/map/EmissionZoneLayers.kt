@@ -91,11 +91,12 @@ internal fun emissionZoneMapData(
     },
 ): EmissionZoneMapData {
     if (zones.isEmpty()) return EmissionZoneMapData(FeatureCollection(emptyList()), emptyMap(), emptyList(), ready = true)
+    val hasStuttgartInnerZone = zones.any { it.id == "de:stuttgart-kleine-umweltzone" }
     val features = ArrayList<Feature<Polygon, JsonObject>>(zones.size)
     val detailsById = LinkedHashMap<String, MapEmissionZoneDetail>(zones.size)
     val activeZones = ArrayList<EmissionZone>(zones.size)
     for (zone in zones) {
-        val evaluated = evaluateMapEmissionZone(zone, vehicle, nowAtPoint) ?: continue
+        val evaluated = evaluateMapEmissionZone(zone, vehicle, hasStuttgartInnerZone, nowAtPoint) ?: continue
         var addedAny = false
         for (poly in zone.polygons) {
             val outer = poly.outer.toClosedPositions() ?: continue

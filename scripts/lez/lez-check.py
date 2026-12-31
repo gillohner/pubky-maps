@@ -717,11 +717,42 @@ class BuildLezTests(unittest.TestCase):
             out_path = pathlib.Path(td) / "lez.tsv.gz"
             out_path.write_bytes(b"existing-valid-dataset")
             with (
-                mock.patch.object(build_lez, "http_get", return_value=_sample_uba_html().encode("utf-8")),
-                mock.patch.object(build_lez, "fetch_fr_live", return_value=({"features": []}, "")),
+                mock.patch.object(build_lez, "http_get", return_value=b""),
+                mock.patch.object(build_lez, "parse_uba_html", return_value=build_lez.parse_uba_html(_sample_uba_html())),
+                mock.patch.object(build_lez, "fetch_fr_live", return_value=({}, "")),
+                mock.patch.object(build_lez, "parse_fr_aires", return_value=[]),
+                mock.patch.object(build_lez.gzip, "decompress", return_value=b""),
+                mock.patch.object(build_lez, "parse_ndw_xml", return_value=[]),
+                mock.patch.object(build_lez.json, "loads", return_value={}),
+                mock.patch.object(build_lez, "parse_es_atlas", return_value=([], [])),
+                mock.patch.object(
+                    build_lez,
+                    "parse_uk_ulez",
+                    return_value=build_lez.ZoneRecord(
+                        zone_id="gb:london-ulez",
+                        country="GB",
+                        name="London ULEZ",
+                        kind="lez",
+                        flags=set(),
+                        diesel_min_euro=6,
+                        petrol_min_euro=4,
+                        other_min_euro=None,
+                        sticker="",
+                        weight_min_tonnes=None,
+                        charge="",
+                        hours="24/7",
+                        valid_from="",
+                        valid_to="",
+                        source="Test",
+                        checked_date="2026-12-31",
+                        url="",
+                        rule_note="",
+                        polygons=[],
+                    ),
+                ),
                 mock.patch.object(build_lez, "fetch_overpass", side_effect=RuntimeError("Overpass 504")),
             ):
-                with self.assertRaises(RuntimeError):
+                with self.assertRaisesRegex(RuntimeError, "Overpass 504"):
                     build_lez.main(["--out", str(out_path)])
             self.assertEqual(b"existing-valid-dataset", out_path.read_bytes())
 
@@ -926,6 +957,64 @@ class BuildLezTests(unittest.TestCase):
                 }
             ]
         }
+        stuttgart_inner = {
+            "elements": [
+                {
+                    "type": "relation",
+                    "id": 1107850,
+                    "members": [
+                        {"type": "way", "ref": 1, "role": "outer", "geometry": _box_ring(9.10, 48.74, 9.25, 48.82)},
+                    ],
+                }
+            ]
+            + [{"type": "relation", "id": 1107900 + i, "members": []} for i in range(7)]
+        }
+        es_ring = [[[-3.75, 40.38], [-3.65, 40.38], [-3.65, 40.46], [-3.75, 40.46], [-3.75, 40.38]]]
+        es_atlas = {
+            "zonas": [
+                {
+                    "id": "28079-madrid",
+                    "nombre": "Madrid ZBE",
+                    "estado": "activa",
+                    "estadoSancion": "solo_episodios",
+                    "geometria": {"type": "Polygon", "coordinates": es_ring},
+                    "reglas": [],
+                },
+                {
+                    "id": "08019-barcelona",
+                    "nombre": "Barcelona ZBE",
+                    "estado": "activa",
+                    "estadoSancion": "solo_episodios",
+                    "geometria": {"type": "Polygon", "coordinates": es_ring},
+                    "reglas": [],
+                },
+            ]
+            + [
+                {
+                    "id": f"99999-filler-{i}",
+                    "nombre": f"ZBE Filler {i}",
+                    "estado": "activa",
+                    "estadoSancion": "solo_episodios",
+                    "geometria": {"type": "Polygon", "coordinates": es_ring},
+                    "reglas": [],
+                }
+                for i in range(18)
+            ]
+        }
+        uk_ulez = {
+            "type": "FeatureCollection",
+            "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::27700"}},
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"BOUNDARY": "Low Emission Zone"},
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[[498000, 165000], [550000, 165000], [550000, 195000], [498000, 195000], [498000, 165000]]],
+                    },
+                }
+            ],
+        }
 
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
@@ -935,12 +1024,18 @@ class BuildLezTests(unittest.TestCase):
             ndw_p = root / "ndw.xml.gz"
             op_p = root / "overpass.json"
             da_p = root / "darmstadt.json"
+            st_p = root / "stuttgart-inner.json"
+            es_p = root / "es-atlas.json"
+            uk_p = root / "uk-ulez.json"
             uba_p.write_text(_sample_uba_html(), "utf-8")
             fr_aires_p.write_text(json.dumps(aires), "utf-8")
             fr_ids_p.write_text(zfe_csv, "utf-8")
             ndw_p.write_bytes(gzip.compress(ndw_xml))
             op_p.write_text(json.dumps(overpass), "utf-8")
             da_p.write_text(json.dumps(darmstadt), "utf-8")
+            st_p.write_text(json.dumps(stuttgart_inner), "utf-8")
+            es_p.write_text(json.dumps(es_atlas), "utf-8")
+            uk_p.write_text(json.dumps(uk_ulez), "utf-8")
 
             def _run_date(date_str: str) -> dict[str, list[build_lez.RingPolygon]]:
                 out_p = root / f"lez-{date_str}.tsv.gz"
@@ -960,6 +1055,12 @@ class BuildLezTests(unittest.TestCase):
                         str(op_p),
                         "--darmstadt",
                         str(da_p),
+                        "--stuttgart-inner",
+                        str(st_p),
+                        "--es-atlas",
+                        str(es_p),
+                        "--uk-ulez",
+                        str(uk_p),
                         "--out",
                         str(out_p),
                     ]
@@ -1058,6 +1159,7 @@ class BuildLezTests(unittest.TestCase):
             _z("fr:244200770-ZFE-003", 4.35, 45.40, 4.45, 45.48),
             _z("osm:r9979634", 2.20, 48.80, 2.45, 48.95),
             _z("osm:r3937563", -0.55, 51.40, 0.10, 51.60),
+            _z("gb:london-ulez", -0.55, 51.40, 0.10, 51.60),
         ]
         motorways = {
             "elements": [
@@ -1067,6 +1169,7 @@ class BuildLezTests(unittest.TestCase):
                 {"type": "way", "id": 4, "tags": {"highway": "trunk", "ref": "N 88"}, "geometry": [{"lon": 4.412355, "lat": 45.454}, {"lon": 4.412355, "lat": 45.457}]},
                 {"type": "way", "id": 5, "tags": {"highway": "motorway", "ref": "A 86"}, "geometry": [{"lon": 2.35587, "lat": 48.921}, {"lon": 2.35587, "lat": 48.924}]},
                 {"type": "way", "id": 6, "tags": {"highway": "motorway", "ref": "M25"}, "geometry": [{"lon": -0.495215, "lat": 51.473}, {"lon": -0.495215, "lat": 51.476}]},
+                {"type": "way", "id": 7, "tags": {"highway": "motorway", "ref": "M25"}, "geometry": [{"lon": -0.49607, "lat": 51.487}, {"lon": -0.49607, "lat": 51.490}]},
             ]
         }
         tsv = build_lez.serialize_excluded_cuts_tsv(zones, motorways, "2026-12-31")
@@ -1076,6 +1179,485 @@ class BuildLezTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaisesRegex(RuntimeError, "--motorways"):
                 build_lez.main(["--write-cuts", str(pathlib.Path(td) / "out.tsv")])
+
+    def test_london_ulez_excludes_m25_and_keeps_m4_and_unproven_zones_uncut(self) -> None:
+        ulez_rule = build_lez.excluded_motorways_rule_for("gb:london-ulez")
+        self.assertIsNotNone(ulez_rule)
+        assert ulez_rule is not None
+        self.assertTrue(ulez_rule.matches_ref("M25"))
+        self.assertFalse(ulez_rule.matches_ref("M11"))
+        self.assertFalse(ulez_rule.matches_ref("M4"))
+        self.assertIsNone(build_lez.excluded_motorways_rule_for("es:28079-madrid-madrid-zbe"))
+        self.assertIsNone(build_lez.excluded_motorways_rule_for("es:18087-granada"))
+
+        ulez = {
+            "type": "FeatureCollection",
+            "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::27700"}},
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"BOUNDARY": "Low Emission Zone"},
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[[501000, 165000], [550000, 165000], [550000, 195000], [501000, 195000], [501000, 165000]]],
+                    },
+                }
+            ],
+        }
+        zone = build_lez.parse_uk_ulez(ulez, "2026-12-31")
+        motorways = {
+            "elements": [
+                {
+                    "type": "way",
+                    "id": 4001,
+                    "tags": {"highway": "motorway", "ref": "M25"},
+                    "geometry": [{"lon": -0.50, "lat": 51.45}, {"lon": -0.50, "lat": 51.55}],
+                },
+                {
+                    "type": "way",
+                    "id": 4002,
+                    "tags": {"highway": "motorway", "ref": "M4"},
+                    "geometry": [{"lon": -0.50, "lat": 51.50}, {"lon": -0.40, "lat": 51.50}],
+                },
+            ]
+        }
+        build_lez.apply_excluded_motorways_from_network([zone], motorways)
+
+        def inside(lon: float, lat: float) -> bool:
+            return any(
+                build_lez.point_in_ring(lon, lat, p.outer)
+                and not any(build_lez.point_in_ring(lon, lat, h) for h in p.holes)
+                for p in zone.polygons
+            )
+
+        self.assertFalse(inside(-0.50, 51.48))
+        self.assertTrue(inside(-0.42, 51.50))
+
+    def test_es_atlas_rules_phases_schedules_and_osm_dedup(self) -> None:
+        ring = [[[-3.75, 40.38], [-3.65, 40.38], [-3.65, 40.45], [-3.75, 40.45], [-3.75, 40.38]]]
+        atlas = {
+            "zonas": [
+                {
+                    "id": "28079-madrid",
+                    "nombre": "Madrid ZBE",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "urlOficial": "https://madrid.es/go/zbe",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [
+                        {
+                            "acceso": "prohibido",
+                            "etiquetas": ["A"],
+                            "condicion": "siempre",
+                            "desde": "2025-01-01",
+                            "hasta": None,
+                            "horario": {"dias": "L-D", "tramos": [{"desde": "00:00", "hasta": "24:00"}], "festivos": True},
+                        }
+                    ],
+                },
+                {
+                    "id": "48020-bilbao",
+                    "nombre": "ZBE Bilbao",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": [[[-2.96, 43.25], [-2.91, 43.25], [-2.91, 43.28], [-2.96, 43.28], [-2.96, 43.25]]]},
+                    "reglas": [
+                        {
+                            "acceso": "prohibido",
+                            "etiquetas": ["A"],
+                            "condicion": "siempre",
+                            "desde": "2025-06-15",
+                            "hasta": None,
+                            "horario": {"dias": "L-V", "tramos": [{"desde": "07:00", "hasta": "20:00"}], "festivos": False},
+                        },
+                        {
+                            "acceso": "solo_aparcamiento",
+                            "etiquetas": ["B"],
+                            "condicion": "siempre",
+                            "desde": "2025-06-15",
+                            "hasta": "2029-12-31",
+                            "horario": {"dias": "L-V", "tramos": [{"desde": "07:00", "hasta": "20:00"}], "festivos": False},
+                        },
+                        {
+                            "acceso": "prohibido",
+                            "etiquetas": ["B"],
+                            "condicion": "siempre",
+                            "desde": "2030-01-01",
+                            "hasta": None,
+                            "horario": {"dias": "L-V", "tramos": [{"desde": "07:00", "hasta": "20:00"}], "festivos": False},
+                        },
+                    ],
+                },
+                {
+                    "id": "14021-cordoba",
+                    "nombre": "ZBE Córdoba",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": [[[-4.80, 37.87], [-4.76, 37.87], [-4.76, 37.90], [-4.80, 37.90], [-4.80, 37.87]]]},
+                    "reglas": [{"acceso": "prohibido", "etiquetas": ["C", "B", "A"], "condicion": "siempre"}],
+                },
+                {
+                    "id": "29067-malaga",
+                    "nombre": "Malaga ZBE",
+                    "estado": "suspendida",
+                    "estadoSancion": "suspendida",
+                    "geometria": {"type": "Polygon", "coordinates": [[[-4.44, 36.70], [-4.40, 36.70], [-4.40, 36.74], [-4.44, 36.74], [-4.44, 36.70]]]},
+                    "reglas": [],
+                },
+            ] + [
+                {
+                    "id": f"99999-filler-{i}",
+                    "nombre": f"ZBE Filler {i}",
+                    "estado": "activa",
+                    "estadoSancion": "solo_episodios",
+                    "geometria": {"type": "Polygon", "coordinates": [[[float(i), 40.0], [float(i) + 0.1, 40.0], [float(i) + 0.1, 40.1], [float(i), 40.1], [float(i), 40.0]]]},
+                    "reglas": [{"acceso": "prohibido", "condicion": "episodio_contaminacion", "desde": "2025-12-31", "hasta": None}],
+                }
+                for i in range(18)
+            ]
+        }
+        es_zones, boxes = build_lez.parse_es_atlas(atlas, "2026-12-31")
+        by_id = {z.zone_id: z for z in es_zones}
+        self.assertIn("es:28079-madrid", by_id)
+        self.assertEqual(4, by_id["es:28079-madrid"].diesel_min_euro)
+        self.assertEqual(3, by_id["es:28079-madrid"].petrol_min_euro)
+        self.assertEqual("24/7", by_id["es:28079-madrid"].hours)
+        # Suspended Malaga is skipped and its shape never replaces an OSM zone: only the 21 zones in force are shapes
+        self.assertNotIn("es:29067-malaga", by_id)
+        self.assertEqual(21, len(boxes))
+        # Bilbao phases split cleanly: A banned + B garage parking in 2026, B banned in 2030
+        self.assertEqual(4, by_id["es:48020-bilbao#1"].diesel_min_euro)
+        self.assertEqual("2029-12-31", by_id["es:48020-bilbao#1"].valid_to)
+        self.assertEqual("Mo-Fr 07:00-20:00; PH off", by_id["es:48020-bilbao#1"].hours)
+        self.assertIn("es:48020-bilbao-park", by_id)
+        self.assertIn("permit_non_compliant", by_id["es:48020-bilbao-park"].flags)
+        self.assertEqual(6, by_id["es:48020-bilbao-park"].diesel_min_euro)
+        self.assertEqual(6, by_id["es:48020-bilbao#2"].diesel_min_euro)
+        self.assertEqual("2030-01-01", by_id["es:48020-bilbao#2"].valid_from)
+        # ECO-or-0 keeps Check instead of false Euro 6 petrol allow
+        self.assertIn("unknown", by_id["es:14021-cordoba"].flags)
+        self.assertIn("ECO or 0", by_id["es:14021-cordoba"].rule_note)
+        # Lisbon classified PT, not ES
+        self.assertEqual("PT", build_lez._infer_country(38.72, -9.14, {"name": "Zona 1"}))
+        self.assertEqual("ES", build_lez._infer_country(28.13, -15.44, {"name": "Alcarabaneras"}))
+
+    def test_es_atlas_hasta_cutpoints_gaps_and_weight_scopes(self) -> None:
+        ring = [[[-3.75, 40.38], [-3.65, 40.38], [-3.65, 40.45], [-3.75, 40.45], [-3.75, 40.38]]]
+        atlas = {
+            "zonas": [
+                {
+                    "id": "99001-gap-and-weight",
+                    "nombre": "ZBE Gap Weight",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [
+                        {
+                            "acceso": "prohibido",
+                            "etiquetas": ["A"],
+                            "condicion": "siempre",
+                            "desde": "2026-01-01",
+                            "hasta": "2026-12-31",
+                        },
+                        {
+                            "acceso": "prohibido",
+                            "etiquetas": ["B", "A"],
+                            "condicion": "siempre",
+                            "desde": "2027-06-01",
+                            "hasta": None,
+                        },
+                        {
+                            "acceso": "prohibido",
+                            "etiquetas": ["C", "B", "A"],
+                            "vehiculos": {"mmaMinimaKg": 12000},
+                            "condicion": "siempre",
+                            "desde": "2026-01-01",
+                            "hasta": None,
+                        },
+                    ],
+                },
+            ]
+            + [
+                {
+                    "id": f"99999-filler-{i}",
+                    "nombre": f"ZBE Filler {i}",
+                    "estado": "activa",
+                    "estadoSancion": "solo_episodios",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [],
+                }
+                for i in range(19)
+            ]
+        }
+        es_zones, _ = build_lez.parse_es_atlas(atlas, "2026-12-31")
+        by_id = {z.zone_id: z for z in es_zones}
+        # Unweighted car rules stay separate from >= 12 t truck rules, and gap 2027-01-01..2027-05-31 is not bridged
+        self.assertEqual("2026-12-31", by_id["es:99001-gap-and-weight-s1#1"].valid_to)
+        self.assertEqual("2027-06-01", by_id["es:99001-gap-and-weight-s1#2"].valid_from)
+        self.assertIsNone(by_id["es:99001-gap-and-weight-s1#1"].weight_min_tonnes)
+        self.assertEqual(12.0, by_id["es:99001-gap-and-weight-s2"].weight_min_tonnes)
+        # Atlas's minimum counts itself (Manlleu: "vehículos de 12 toneladas o más")
+        self.assertIn("weight_min_inclusive", by_id["es:99001-gap-and-weight-s2"].flags)
+        self.assertTrue(by_id["es:99001-gap-and-weight-s2"].rule_note.startswith("12 t or more: "))
+        self.assertNotIn("weight_min_inclusive", by_id["es:99001-gap-and-weight-s1#1"].flags)
+
+    def _atlas_with(self, zonas: list[dict]) -> dict:
+        ring = [[[5.0, 40.0], [5.1, 40.0], [5.1, 40.1], [5.0, 40.1], [5.0, 40.0]]]
+        return {
+            "zonas": zonas
+            + [
+                {
+                    "id": f"99999-filler-{i}",
+                    "nombre": f"ZBE Filler {i}",
+                    "estado": "programada",
+                    "estadoSancion": "aprobada_sin_aplicar",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [],
+                }
+                for i in range(20)
+            ]
+        }
+
+    def test_es_atlas_dgt_zero_is_a_label_rule_and_mixed_hours_say_check(self) -> None:
+        ring = [[[2.70, 39.76], [2.72, 39.76], [2.72, 39.78], [2.70, 39.78], [2.70, 39.76]]]
+        weekday = {"dias": "L-V", "tramos": [{"desde": "07:00", "hasta": "20:00"}], "festivos": True}
+        always = {"dias": "L-D", "tramos": [{"desde": "00:00", "hasta": "24:00"}], "festivos": True}
+        atlas = self._atlas_with(
+            [
+                {
+                    "id": "07061-zbe-soller",
+                    "nombre": "ZBE Sóller",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [{"acceso": "prohibido", "etiquetas": ["ECO", "C", "B", "A"], "condicion": "siempre", "horario": always}],
+                },
+                {
+                    "id": "99002-mixed",
+                    "nombre": "ZBE Mixed",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [
+                        {"acceso": "prohibido", "etiquetas": ["A"], "condicion": "siempre", "horario": weekday},
+                        {"acceso": "prohibido", "etiquetas": ["B", "A"], "condicion": "siempre", "horario": always},
+                    ],
+                },
+                {
+                    "id": "99003-same-hours",
+                    "nombre": "ZBE Same",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [
+                        {"acceso": "prohibido", "etiquetas": ["A"], "condicion": "siempre", "horario": weekday},
+                        {"acceso": "prohibido", "etiquetas": ["B", "A"], "condicion": "siempre", "horario": weekday},
+                    ],
+                },
+                {
+                    "id": "99004-ban-without-hours",
+                    "nombre": "ZBE Ban Park",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [
+                        {"acceso": "prohibido", "etiquetas": ["A"], "condicion": "siempre"},
+                        {"acceso": "solo_aparcamiento", "etiquetas": ["B"], "condicion": "siempre", "horario": weekday},
+                    ],
+                },
+            ]
+        )
+        es_zones, _ = build_lez.parse_es_atlas(atlas, "2026-12-31")
+        by_id = {z.zone_id: z for z in es_zones}
+        # The ban has no schedule of its own: it never takes the parking rule's weekday hours
+        self.assertEqual("", by_id["es:99004-ban-without-hours"].hours)
+        self.assertEqual("Mo-Fr 07:00-20:00", by_id["es:99004-ban-without-hours-park"].hours)
+        soller = by_id["es:07061-zbe-soller"]
+        self.assertNotIn("zero_emission", soller.flags)
+        self.assertNotIn("unknown", soller.flags)
+        self.assertEqual("es_dgt:0", soller.sticker)
+        self.assertEqual("DGT 0 label required", soller.rule_note)
+        mixed = by_id["es:99002-mixed"]
+        self.assertIn("unknown", mixed.flags)
+        self.assertEqual("", mixed.hours)
+        self.assertIsNone(mixed.diesel_min_euro)
+        same = by_id["es:99003-same-hours"]
+        self.assertEqual(6, same.diesel_min_euro)
+        self.assertEqual("Mo-Fr 07:00-20:00", same.hours)
+
+    def test_es_osm_zone_goes_only_when_atlas_zones_in_force_cover_the_same_place(self) -> None:
+        def es_osm(zid: str, ring: list[tuple[float, float]]) -> build_lez.ZoneRecord:
+            return build_lez.ZoneRecord(
+                zone_id=zid, country="ES", name=f"OSM {zid}", kind="lez", flags={"unknown"},
+                diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None, sticker="",
+                weight_min_tonnes=None, charge="", hours="", valid_from="", valid_to="",
+                source="OpenStreetMap", checked_date="2026-12-31", url="", rule_note="",
+                polygons=[build_lez.build_ring_polygon(ring, [])],
+            )
+
+        def box(w: float, s: float, e: float, n: float) -> list[tuple[float, float]]:
+            return [(w, s), (e, s), (e, n), (w, n), (w, s)]
+
+        def atlas_zone(zid: str, estado: str, sancion: str, ring: list[tuple[float, float]]) -> dict:
+            return {
+                "id": zid,
+                "nombre": f"ZBE {zid}",
+                "estado": estado,
+                "estadoSancion": sancion,
+                "geometria": {"type": "Polygon", "coordinates": [[list(p) for p in ring]]},
+                "reglas": [{"acceso": "prohibido", "etiquetas": ["A"], "condicion": "siempre"}],
+            }
+
+        atlas = self._atlas_with(
+            [
+                atlas_zone("same", "activa", "sanciona", box(1.0, 41.0, 1.1, 41.1)),
+                atlas_zone("future", "programada", "aprobada_sin_aplicar", box(2.0, 41.0, 2.1, 41.1)),
+                atlas_zone("suspended", "suspendida", "suspendida", box(3.0, 41.0, 3.1, 41.1)),
+                # An L shape whose box covers the OSM square below but whose area does not.
+                atlas_zone("corner", "activa", "sanciona", [(4.0, 41.0), (4.2, 41.0), (4.2, 41.02), (4.02, 41.02), (4.02, 41.2), (4.0, 41.2), (4.0, 41.0)]),
+            ]
+        )
+        _, shapes = build_lez.parse_es_atlas(atlas, "2026-12-31")
+        osm = [
+            es_osm("osm:same", box(1.0, 41.0, 1.1, 41.1)),
+            es_osm("osm:future", box(2.0, 41.0, 2.1, 41.1)),
+            es_osm("osm:suspended", box(3.0, 41.0, 3.1, 41.1)),
+            es_osm("osm:corner", box(4.05, 41.05, 4.15, 41.15)),
+        ]
+        anchors = ["muenchen", "stuttgart", "berlin", "frankfurt", "amsterdam", "bruxelles", "antwerpen", "paris", "london", "madrid", "barcelona"]
+        filler = [
+            build_lez.ZoneRecord(
+                zone_id=f"xx:{i}", country="XX", name=f"{anchors[i % len(anchors)]} {i}", kind="lez", flags=set(),
+                diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None, sticker="", weight_min_tonnes=None,
+                charge="", hours="", valid_from="", valid_to="", source="Test", checked_date="2026-12-31", url="",
+                rule_note="", polygons=[build_lez.build_ring_polygon(box(10.0, 50.0, 10.1, 50.1), [])],
+            )
+            for i in range(110)
+        ]
+        merged = build_lez.merge_official_and_osm(osm, [], [], es_zones=[], es_in_force_shapes=shapes, extra_zones=filler)
+        kept = {z.zone_id for z in merged if z.zone_id.startswith("osm:")}
+        self.assertEqual({"osm:future", "osm:suspended", "osm:corner"}, kept)
+
+    def test_es_atlas_shape_is_in_force_only_with_a_rule_valid_today(self) -> None:
+        def atlas_zone(zid: str, lon: float, reglas: list[dict]) -> dict:
+            ring = [[lon, 41.0], [lon + 0.1, 41.0], [lon + 0.1, 41.1], [lon, 41.1], [lon, 41.0]]
+            return {
+                "id": zid,
+                "nombre": f"ZBE {zid}",
+                "estado": "activa",
+                "estadoSancion": "sanciona",
+                "geometria": {"type": "Polygon", "coordinates": [ring]},
+                "reglas": reglas,
+            }
+
+        def rule(**dates: str) -> dict:
+            return {"acceso": "prohibido", "etiquetas": ["A"], "condicion": "siempre", **dates}
+
+        atlas = self._atlas_with(
+            [
+                atlas_zone("future-only", 1.0, [rule(desde="2027-06-01")]),
+                atlas_zone("ended-only", 2.0, [rule(hasta="2026-12-30")]),
+                atlas_zone("no-rules", 3.0, []),
+                atlas_zone("starts-today", 4.0, [rule(desde="2026-12-31"), rule(desde="2028-01-01")]),
+                atlas_zone("ends-today", 6.0, [rule(hasta="2026-12-31")]),
+            ]
+        )
+        _, shapes = build_lez.parse_es_atlas(atlas, "2026-12-31")
+        self.assertEqual([4.0, 6.0], sorted(round(c[0].west, 3) for c in shapes))
+
+    def test_es_covered_share_without_a_grid_point_inside_is_not_proven(self) -> None:
+        def ring_polygon(ring: list[tuple[float, float]]) -> build_lez.RingPolygon:
+            xs = [x for x, _ in ring]
+            ys = [y for _, y in ring]
+            return build_lez.RingPolygon(min(xs), min(ys), max(xs), max(ys), ring, [])
+
+        def box(w: float, s: float, e: float, n: float) -> list[tuple[float, float]]:
+            return [(w, s), (e, s), (e, n), (w, n), (w, s)]
+
+        # A thin L along two edges of its box and two specks in opposite corners: no grid point falls
+        # inside either, and an Atlas zone covers only the first corner of each.
+        thin = [ring_polygon([(1.0, 41.0), (1.2, 41.0), (1.2, 41.0005), (1.0005, 41.0005), (1.0005, 41.2), (1.0, 41.2), (1.0, 41.0)])]
+        two_parts = [ring_polygon(box(2.0, 41.0, 2.002, 41.002)), ring_polygon(box(2.198, 41.198, 2.2, 41.2))]
+        self.assertEqual(0.0, build_lez.covered_share(thin, [[ring_polygon(box(0.99, 40.99, 1.001, 41.001))]]))
+        self.assertEqual(0.0, build_lez.covered_share(two_parts, [[ring_polygon(box(1.99, 40.99, 2.01, 41.01))]]))
+        # A shape the grid does sample keeps its measured share.
+        square = [ring_polygon(box(3.0, 41.0, 3.1, 41.1))]
+        self.assertEqual(1.0, build_lez.covered_share(square, [[ring_polygon(box(2.9, 40.9, 3.2, 41.2))]]))
+
+    def test_uk_ulez_converts_osgb36_and_checks_london_anchor(self) -> None:
+        # Big Ben ~(530268, 179706) inside box around Westminster
+        ulez = {
+            "type": "FeatureCollection",
+            "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::27700"}},
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"BOUNDARY": "Low Emission Zone"},
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[[510000, 165000], [550000, 165000], [550000, 195000], [510000, 195000], [510000, 165000]]],
+                    },
+                }
+            ],
+        }
+        zone = build_lez.parse_uk_ulez(ulez, "2026-12-31")
+        self.assertEqual("gb:london-ulez", zone.zone_id)
+        self.assertEqual(6, zone.diesel_min_euro)
+        self.assertEqual(4, zone.petrol_min_euro)
+        self.assertIn("charge_non_compliant", zone.flags)
+        self.assertEqual("24/7; Dec 25 off", zone.hours)
+        # TfL: vans and specialist vehicles over 3.5 t fall under the LEZ, not the ULEZ
+        self.assertEqual(3.5, zone.weight_max_tonnes)
+        row = build_lez.serialize_lez_tsv([zone], "2026-12-31").splitlines()[1].split("\t")
+        self.assertEqual("3.5", row[20])
+        # Fails loudly if polygon misses Trafalgar Square
+        with self.assertRaises(RuntimeError):
+            build_lez.parse_uk_ulez(
+                {
+                    "type": "FeatureCollection",
+                    "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::27700"}},
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "geometry": {"type": "Polygon", "coordinates": [[[300000, 100000], [310000, 100000], [310000, 110000], [300000, 110000], [300000, 100000]]]},
+                        }
+                    ],
+                },
+                "2026-12-31",
+            )
+
+    def test_stuttgart_inner_zone_dissolves_shared_ways_and_preserves_enclave_hole(self) -> None:
+        uba = build_lez.parse_uba_html(_sample_uba_html())
+        stuttgart_json = {
+            "elements": [
+                {
+                    "type": "relation",
+                    "id": 1107850,
+                    "members": [
+                        {"type": "way", "ref": 1, "role": "", "geometry": [{"lon": 9.10, "lat": 48.74}, {"lon": 9.25, "lat": 48.74}, {"lon": 9.25, "lat": 48.82}]},
+                        {"type": "way", "ref": 2, "role": "outer", "geometry": [{"lon": 9.25, "lat": 48.82}, {"lon": 9.10, "lat": 48.82}, {"lon": 9.10, "lat": 48.74}]},
+                        {"type": "way", "ref": 9, "role": "outer", "geometry": [{"lon": 9.17, "lat": 48.75}, {"lon": 9.17, "lat": 48.81}]},
+                        {"type": "way", "ref": 10, "role": "outer", "geometry": [{"lon": 9.12, "lat": 48.77}, {"lon": 9.14, "lat": 48.77}, {"lon": 9.14, "lat": 48.79}, {"lon": 9.12, "lat": 48.79}, {"lon": 9.12, "lat": 48.77}]},
+                    ],
+                },
+                {
+                    "type": "relation",
+                    "id": 1107840,
+                    "members": [
+                        {"type": "way", "ref": 9, "role": "outer", "geometry": [{"lon": 9.17, "lat": 48.75}, {"lon": 9.17, "lat": 48.81}]},
+                    ],
+                },
+            ]
+            + [{"type": "relation", "id": 1107900 + i, "members": []} for i in range(6)]
+        }
+        inner = build_lez.parse_stuttgart_inner_zone(stuttgart_json, uba, "2026-12-31")
+        self.assertIsNotNone(inner)
+        assert inner is not None
+        self.assertEqual("de:stuttgart-kleine-umweltzone", inner.zone_id)
+        self.assertEqual(6, inner.diesel_min_euro)
+        self.assertEqual("de_green", inner.sticker)
+        self.assertEqual(1, len(inner.polygons))
+        self.assertEqual(1, len(inner.polygons[0].holes))
 
 
 if __name__ == "__main__":

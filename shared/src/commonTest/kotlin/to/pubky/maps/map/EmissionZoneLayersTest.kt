@@ -1,3 +1,5 @@
+@file:OptIn(TestOnlyReset::class)
+
 package to.pubky.maps.map
 
 import kotlinx.coroutines.Dispatchers
@@ -6,6 +8,7 @@ import kotlinx.datetime.LocalDateTime
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.config.EmissionClass
 import to.pubky.maps.config.GermanSticker
+import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.routing.EmissionZoneMapCompliance
@@ -145,5 +148,34 @@ class EmissionZoneLayersTest {
         assertTrue(showsEmissionZonesToggle(hydrogen))
         assertFalse(showsEmissionZonesToggle(petrolNoClass))
         assertFalse(showsEmissionZonesToggle(unknown))
+    }
+
+    @Test
+    fun emissionZoneMapDataSuppressesStuttgartOuterInnerNoteFromPassedZonesListWithoutStoreLoaded() {
+        EmissionZoneStore.clearLoadedForTest()
+        val zones =
+            EmissionZoneStore.parse(
+                "Z\tosm:r271888\tDE\tUmweltzone Stuttgart\tlez\t\t5\t\t\tde_green\t" +
+                    "\t\t24/7\t\t\tTest\t2026-12-31\t\tOuter Euro 5+\n" +
+                    "P\t9.0,48.65,9.3,48.88\t9.0,48.65;9.3,48.65;9.3,48.88;9.0,48.88\n" +
+                    "Z\tde:stuttgart-kleine-umweltzone\tDE\tKleine Umweltzone Stuttgart\tlez\t\t" +
+                    "6\t\t\tde_green\t\t\t24/7\t\t\tTest\t2026-12-31\t\tInner Euro 6+\n" +
+                    "P\t9.1,48.74,9.25,48.84\t9.1,48.74;9.25,48.74;9.25,48.84;9.1,48.84\n",
+            )
+        val euro5Green =
+            VehicleProfile(
+                kind = VehicleKind.Car,
+                fuelOrPlug = "fuel:diesel",
+                emissionClass = EmissionClass.Euro5,
+                germanSticker = GermanSticker.Green,
+            )
+        val data =
+            emissionZoneMapData(
+                zones = zones,
+                vehicle = euro5Green,
+                nowAtPoint = { LocalDateTime(2026, 12, 31, 12, 0) },
+            )
+        assertEquals(EmissionZoneMapCompliance.Allowed, data.detailsById["osm:r271888"]?.compliance)
+        assertEquals(EmissionZoneMapCompliance.Blocked, data.detailsById["de:stuttgart-kleine-umweltzone"]?.compliance)
     }
 }

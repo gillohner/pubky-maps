@@ -24,7 +24,7 @@ Rough distribution across Europe and global cities (measured 2026-12-27):
 | Germany | `45` | Berlin (`green_sticker_germany`), Munich, Stuttgart (`fuel=diesel AND emissions<euro_5`), Leipzig; includes ~`10` repealed zones compared to UBA's `35` active list |
 | France | `30` | Paris & Grand Paris (`name` only, no `conditional` tags), Lyon, Lille; Geneva border shows Annemasse Agglo (`200011773-ZFE-001`, `crit'air>=5`) |
 | Netherlands | `24` | Amsterdam, Rotterdam, Maastricht, Eindhoven (`fuel=diesel AND emissions<euro_4/6`, zero-emission goods tags) |
-| United Kingdom | `15` | London LEZ (`weight>3.5`, `emissions<euro_4`), Hackney/Islington ZEZ, Birmingham CAZ (`£8/day` car), Bristol, Sheffield, Dundee. **Gap:** Greater London ULEZ is only partially mapped (5 Redbridge boundary ways, no closed polygon) |
+| United Kingdom | `15` | London LEZ (`weight>3.5`, `emissions<euro_4`), Hackney/Islington ZEZ, Birmingham CAZ (`£8/day` car), Bristol, Sheffield, Dundee. Greater London ULEZ is only partially mapped (5 Redbridge boundary ways); the app takes its boundary from London Datastore |
 | Italy | `9` | Milan `Area B` (`Mo-Fr 07:30-19:30; PH off`, no emission rules in OSM) and `Area C`, Rome `Fascia Verde`, Modena |
 | Poland | `4` | Warsaw (`diesel<euro_4; petrol<euro_2`), Kraków, Szczecin, Katowice |
 | Belgium | `3` | Brussels (`diesel<euro_6`, `petrol<euro_3`, electric/hydrogen exempt), Antwerp, Ghent |
@@ -37,7 +37,7 @@ Rough distribution across Europe and global cities (measured 2026-12-27):
 | --- | --- | --- | --- | --- |
 | **France** (`transport.data.gouv.fr` / `data.gouv.fr`) | `Base nationale consolidée des Zones à Faibles Émissions` (`aires.geojson` + `zfe_ids.csv`) | `odc-odbl` | `34` zones across `25` EPCIs; `1,637.1 KiB` raw / `630.9 KiB` gz; updated `2026-12-17` | `25/34` zones give structured `vp_critair`, `vul_critair`, `pl_critair` and `horaires`; fills OSM's missing Paris/Bordeaux/Toulouse Crit'Air thresholds |
 | **Netherlands** (`opendata.ndw.nu`) | `emissiezones.xml.gz` (DATEX II v3 `ControlledZoneTablePublication`) | `CC0 1.0` | `139.4 KiB` gz / `749.9 KiB` raw; updated `2026-12-25` | Authoritative national milieuzone & zero-emission zones; returns `HTTP 429` on repeated fast fetches (must be cached/scheduled, never polled per route) |
-| **UK** (`ckan.publishing.service.gov.uk`) | Clean Air Zone boundaries (ArcGIS / GeoJSON) | UK OGL | Per-city GeoJSONs (Sheffield, Bradford, etc.) | London Datastore CKAN had no ULEZ boundary GeoJSON; TfL Road Status API covers road corridors, not ULEZ polygons |
+| **UK** (`ckan.publishing.service.gov.uk`) | Clean Air Zone boundaries (ArcGIS / GeoJSON) | UK OGL | Per-city GeoJSONs (Sheffield, Bradford, etc.) | London Datastore publishes the London-wide ULEZ boundary (`LondonWideUltraLowEmissionZone.geojson`, EPSG:27700, UK OGL v2), which the app bundles; TfL Road Status API covers road corridors, not ULEZ polygons |
 | **Italy (Milan)** (`dati.comune.milano.it`) | `disciplina_aree.geojson` | `CC BY` | `799.8 KiB` (`217` AP/ZTL geometries) | Covers pedestrian/ZTL areas; Area B and Area C boundaries are already clean in OSM |
 | **Germany (UBA)** (`gis.uba.de`) | `website/umweltzonen/index.php` | Public agency table | `35` active, `23` repealed (`aufgehoben`) | HTML table gives authoritative active/repealed status and sticker rules; unauthenticated ArcGIS REST discovery returned `404` |
 | **Spain** (`datos.gob.es`) | National catalog search | — | `HTTP 900 Maintenance` on 2026-12-27 | OSM already holds `55` Spanish ZBE polygons |

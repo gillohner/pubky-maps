@@ -3,13 +3,16 @@
 
 Official sources come first for rules (and official geometries where provided):
   1. Germany UBA (`https://gis.uba.de/website/umweltzonen/index.php`) active/repealed status and
-     diesel/petrol passage bans (`München`, `Stuttgart`, `Darmstadt` street sections), matched onto
-     OpenStreetMap polygons.
+     diesel/petrol passage bans (`München`, `Stuttgart`, `Stuttgart` inner zone, `Darmstadt` street
+     sections), matched onto OpenStreetMap polygons.
   2. France `Base nationale consolidée des Zones à Faibles Émissions` (`aires.geojson` +
      `zfe_ids.csv`, ODbL) via data.gouv.fr, with OpenStreetMap filling uncovered areas (Grand Paris).
   3. Netherlands NDW (`https://opendata.ndw.nu/emissiezones.xml.gz`, CC0 1.0) active `m`/`m1`
      milieuzones and `n1` zero-emission van zones, with OpenStreetMap filling uncovered areas.
-  4. OpenStreetMap (`boundary=low_emission_zone` and `type=toll` via Overpass, ODbL) worldwide.
+  4. Spain `Atlas ZBE` (`https://datos.atlaszbe.es/v1/zonas.json`, ODbL 1.0, aggregating DGT NAP
+     CC BY 4.0, MITECO, and municipal ordinances) DGT label rules, schedules, and boundaries.
+  5. UK London Datastore (`LondonWideUltraLowEmissionZone.geojson`, UK OGL v2) for London ULEZ.
+  6. OpenStreetMap (`boundary=low_emission_zone` and `type=toll` via Overpass, ODbL) worldwide.
 
 Outputs `androidApp/src/main/assets/routing/lez.tsv.gz`:
   #\t<checked_date>
@@ -48,6 +51,11 @@ FR_ZFE_IDS_URL = (
     "apps/transport/priv/zfe_ids.csv"
 )
 NDW_URL = "https://opendata.ndw.nu/emissiezones.xml.gz"
+ES_ATLAS_URL = "https://datos.atlaszbe.es/v1/zonas.json"
+UK_ULEZ_URL = (
+    "https://data.london.gov.uk/download/vd455/"
+    "0cab9a8b-ca8a-47b0-aaf8-0e77a9041a19/LondonWideUltraLowEmissionZone.geojson"
+)
 OVERPASS_URLS = (
     "https://overpass-api.de/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
@@ -63,6 +71,19 @@ out geom;"""
 
 OVERPASS_DARMSTADT_QUERY = """[out:json][timeout:30];
 way["highway"]["motorcar:conditional"~"emissions"](49.855,8.635,49.885,8.675);
+out geom;"""
+
+OVERPASS_STUTTGART_INNER_QUERY = """[out:json][timeout:30];
+(
+  relation(1107850);
+  relation(1107840);
+  relation(1107908);
+  relation(1107879);
+  relation(1107770);
+  relation(1107864);
+  relation(1107785);
+  relation(1107897);
+);
 out geom;"""
 
 SIMPLIFY_TOLERANCE_DEG = 0.0005
@@ -163,6 +184,19 @@ EXCLUDED_MOTORWAYS_BY_ZONE: tuple[tuple[str, ExcludedMotorwaysRule], ...] = (
             note="London LEZ: M25 is excluded; M1 and M4 inside GLA stay included.",
         ),
     ),
+    (
+        "gb:london-ulez",
+        ExcludedMotorwaysRule(
+            refs=("M25",),
+            official_url="https://tfl.gov.uk/modes/driving/ultra-low-emission-zone/ulez-where-and-when",
+            quote=(
+                "The zone operates across all London boroughs and the City of London. "
+                "The M25 is not in the zone."
+            ),
+            quote_date="2026-12-31",
+            note="London ULEZ: M25 is excluded; London boroughs and City of London stay included.",
+        ),
+    ),
 )
 
 
@@ -215,7 +249,9 @@ class ZoneRecord:
     country: str
     name: str
     kind: str  # "lez" or "toll"
-    flags: set[str]  # "unknown", "van_only", "zero_emission", "charge_non_compliant", "permit_non_compliant"
+    # "unknown", "van_only", "zero_emission", "charge_non_compliant", "permit_non_compliant", and
+    # "weight_min_inclusive" (the weight minimum counts itself, as Atlas ZBE's `mmaMinimaKg` does).
+    flags: set[str]
     diesel_min_euro: int | None
     petrol_min_euro: int | None
     other_min_euro: int | None
@@ -231,6 +267,8 @@ class ZoneRecord:
     rule_note: str
     polygons: list[RingPolygon]
     exemptions: list[tuple[int, str, str]] = field(default_factory=list)
+    # Heaviest vehicle the zone's rules apply to, inclusive (London ULEZ: up to and including 3.5 t).
+    weight_max_tonnes: float | None = None
 
 
 def http_get(url: str, data: bytes | None = None, timeout: int = 60) -> bytes:
@@ -1123,7 +1161,11 @@ def _infer_country(lat: float, lon: float, tags: dict) -> str:
         return "IT"
     if 49.9 <= lat <= 59.0 and -6.5 <= lon <= 1.8:
         return "GB"
-    if 36.0 <= lat <= 43.8 and -9.3 <= lon <= 4.3:
+    if 36.9 <= lat <= 42.2 and -9.6 <= lon <= -6.2 and (
+        "lisboa" in name or "zona 1" in name or "zona 2" in name or "portugal" in str(tags).lower()
+    ):
+        return "PT"
+    if (36.0 <= lat <= 43.8 and -9.3 <= lon <= 4.3) or (27.6 <= lat <= 29.5 and -18.2 <= lon <= -13.4):
         return "ES"
     if 49.0 <= lat <= 54.9 and 14.1 <= lon <= 24.2:
         return "PL"
@@ -1377,7 +1419,7 @@ def parse_overpass_zones(
                 url = clean_http_url(uba.stuttgart_url) or url
                 source = "Umweltbundesamt + OpenStreetMap"
                 inner_txt = (
-                    f" (inner zone Euro {uba.stuttgart_inner_diesel_min}+)"
+                    f" (outer zone; inner zone Euro {uba.stuttgart_inner_diesel_min}+)"
                     if uba.stuttgart_inner_diesel_min
                     else ""
                 )
@@ -1481,14 +1523,708 @@ def parse_overpass_zones(
     return zones
 
 
+def _osgb36_to_wgs84(easting: float, northing: float) -> tuple[float, float]:
+    """Converts British National Grid (EPSG:27700) coordinates to WGS84 (lon, lat)."""
+    a = 6377563.396
+    b = 6356256.909
+    f0 = 0.9996012717
+    lat0 = math.radians(49.0)
+    lon0 = math.radians(-2.0)
+    n0 = -100000.0
+    e0 = 400000.0
+    e2 = 1.0 - (b * b) / (a * a)
+    n = (a - b) / (a + b)
+    n2 = n * n
+    n3 = n2 * n
+
+    lat = lat0
+    m_arc = 0.0
+    for _ in range(12):
+        lat = (northing - n0 - m_arc) / (a * f0) + lat
+        ma = (1.0 + n + 1.25 * n2 + 1.25 * n3) * (lat - lat0)
+        mb = (3.0 * n + 3.0 * n2 + 2.625 * n3) * math.sin(lat - lat0) * math.cos(lat + lat0)
+        mc = (1.875 * n2 + 1.875 * n3) * math.sin(2.0 * (lat - lat0)) * math.cos(2.0 * (lat + lat0))
+        md = (35.0 / 24.0) * n3 * math.sin(3.0 * (lat - lat0)) * math.cos(3.0 * (lat + lat0))
+        m_arc = b * f0 * (ma - mb + mc - md)
+        if abs(northing - n0 - m_arc) < 1e-5:
+            break
+
+    cos_lat = math.cos(lat)
+    sin_lat = math.sin(lat)
+    nu = a * f0 / math.sqrt(1.0 - e2 * sin_lat * sin_lat)
+    rho = a * f0 * (1.0 - e2) / ((1.0 - e2 * sin_lat * sin_lat) ** 1.5)
+    eta2 = nu / rho - 1.0
+    tan_lat = math.tan(lat)
+    tan2 = tan_lat * tan_lat
+    tan4 = tan2 * tan2
+    tan6 = tan4 * tan2
+    sec_lat = 1.0 / cos_lat
+    nu3 = nu * nu * nu
+    nu5 = nu3 * nu * nu
+    nu7 = nu5 * nu * nu
+
+    vii = tan_lat / (2.0 * rho * nu)
+    viii = tan_lat / (24.0 * rho * nu3) * (5.0 + 3.0 * tan2 + eta2 - 9.0 * tan2 * eta2)
+    ix = tan_lat / (720.0 * rho * nu5) * (61.0 + 90.0 * tan2 + 45.0 * tan4)
+    x = sec_lat / nu
+    xi = sec_lat / (6.0 * nu3) * (nu / rho + 2.0 * tan2)
+    xii = sec_lat / (120.0 * nu5) * (5.0 + 28.0 * tan2 + 24.0 * tan4)
+    xiia = sec_lat / (5040.0 * nu7) * (61.0 + 662.0 * tan2 + 1320.0 * tan4 + 720.0 * tan6)
+
+    de = easting - e0
+    de2 = de * de
+    de3 = de2 * de
+    de4 = de3 * de
+    de5 = de4 * de
+    de6 = de5 * de
+    de7 = de6 * de
+
+    lat_osgb = lat - vii * de2 + viii * de4 - ix * de6
+    lon_osgb = lon0 + x * de - xi * de3 + xii * de5 - xiia * de7
+
+    sin_lo, cos_lo = math.sin(lat_osgb), math.cos(lat_osgb)
+    nu_osgb = a / math.sqrt(1.0 - e2 * sin_lo * sin_lo)
+    x1 = nu_osgb * cos_lo * math.cos(lon_osgb)
+    y1 = nu_osgb * cos_lo * math.sin(lon_osgb)
+    z1 = (1.0 - e2) * nu_osgb * sin_lo
+
+    tx, ty, tz = 446.448, -125.157, 542.060
+    s = -20.4894e-6
+    rx = math.radians(0.1502 / 3600.0)
+    ry = math.radians(0.2470 / 3600.0)
+    rz = math.radians(0.8421 / 3600.0)
+
+    x2 = tx + (1.0 + s) * x1 - rz * y1 + ry * z1
+    y2 = ty + rz * x1 + (1.0 + s) * y1 - rx * z1
+    z2 = tz - ry * x1 + rx * y1 + (1.0 + s) * z1
+
+    a_w = 6378137.0
+    b_w = 6356752.314140
+    e2_w = 1.0 - (b_w * b_w) / (a_w * a_w)
+    p = math.hypot(x2, y2)
+    lat_w = math.atan2(z2, p * (1.0 - e2_w))
+    for _ in range(8):
+        nu_w = a_w / math.sqrt(1.0 - e2_w * math.sin(lat_w) ** 2)
+        lat_w = math.atan2(z2 + e2_w * nu_w * math.sin(lat_w), p)
+    lon_w = math.atan2(y2, x2)
+    return (math.degrees(lon_w), math.degrees(lat_w))
+
+
+def parse_uk_ulez(ulez_geojson: dict, checked_date: str) -> ZoneRecord:
+    if not isinstance(ulez_geojson, dict):
+        raise RuntimeError("UK ULEZ GeoJSON root must be an object")
+    features = ulez_geojson.get("features")
+    if not isinstance(features, list) or not features:
+        raise RuntimeError("UK ULEZ GeoJSON missing features")
+    crs_name = str(((ulez_geojson.get("crs") or {}).get("properties") or {}).get("name") or "")
+    is_osgb = "27700" in crs_name
+    polys: list[RingPolygon] = []
+    for feat in features:
+        geom = feat.get("geometry") or {}
+        gtype = geom.get("type")
+        coords = geom.get("coordinates") or []
+        poly_coords_list = [coords] if gtype == "Polygon" else (coords if gtype == "MultiPolygon" else [])
+        for poly_coords in poly_coords_list:
+            if not poly_coords:
+                continue
+            conv = (lambda p: _osgb36_to_wgs84(float(p[0]), float(p[1]))) if is_osgb else (lambda p: (float(p[0]), float(p[1])))
+            outer = [conv(p) for p in poly_coords[0]]
+            holes = [[conv(p) for p in ring] for ring in poly_coords[1:]]
+            built = build_ring_polygon(outer, holes)
+            if built is not None:
+                if holes:
+                    polys.append(built)
+                else:
+                    for cleaned in _subtract_raw_single_pass([built], [], intermediate=True):
+                        for cyc in _split_simple_cycles(cleaned.outer):
+                            simple = build_ring_polygon(cyc, [])
+                            if simple is not None and ring_area(simple.outer) >= MIN_RING_AREA_DEG2:
+                                polys.append(simple)
+    if not polys:
+        raise RuntimeError("UK ULEZ GeoJSON produced zero valid polygons")
+    if not any(
+        point_in_ring(-0.128, 51.508, p.outer)
+        and not any(point_in_ring(-0.128, 51.508, h) for h in p.holes)
+        for p in polys
+    ):
+        raise RuntimeError("UK ULEZ boundary failed London Trafalgar Square anchor check")
+    return ZoneRecord(
+        zone_id="gb:london-ulez",
+        country="GB",
+        name="London Ultra Low Emission Zone (ULEZ)",
+        kind="lez",
+        flags={"charge_non_compliant"},
+        diesel_min_euro=6,
+        petrol_min_euro=4,
+        other_min_euro=None,
+        sticker="",
+        weight_min_tonnes=None,
+        charge="",
+        hours="24/7; Dec 25 off",
+        valid_from="",
+        valid_to="",
+        source="London Datastore",
+        checked_date=checked_date,
+        url="https://tfl.gov.uk/modes/driving/ultra-low-emission-zone",
+        rule_note="Up to 3.5 t: diesel Euro 6+; petrol Euro 4+; daily charge applies if non-compliant (except Christmas Day)",
+        polygons=polys,
+        # TfL: "Lorries, vans or specialist heavy vehicles (all over 3.5 tonnes) ... do not need to pay
+        # the ULEZ charge." They fall under the London LEZ, which stays its own zone.
+        weight_max_tonnes=3.5,
+    )
+
+
+def parse_stuttgart_inner_zone(
+    stuttgart_json: dict,
+    uba: UbaData,
+    checked_date: str,
+) -> ZoneRecord | None:
+    rels = [e for e in (stuttgart_json.get("elements") or []) if e.get("type") == "relation"]
+    if len(rels) < 8:
+        return None
+    way_counts: dict[int, int] = {}
+    way_geom: dict[int, list[tuple[float, float]]] = {}
+    for rel in rels:
+        for m in rel.get("members") or []:
+            if m.get("type") == "way" and m.get("role", "outer") != "inner":
+                wid = m.get("ref")
+                pts = [(float(p["lon"]), float(p["lat"])) for p in (m.get("geometry") or [])]
+                if isinstance(wid, int) and len(pts) >= 2:
+                    way_counts[wid] = way_counts.get(wid, 0) + 1
+                    way_geom[wid] = pts
+    outer_segs = [way_geom[wid] for wid, cnt in way_counts.items() if cnt == 1]
+    rings = assemble_rings(outer_segs)
+    if not rings:
+        return None
+    # Largest ring is the inner-zone perimeter; enclosed rings (e.g. Botnang) become holes.
+    rings_sorted = sorted(rings, key=lambda r: abs(ring_area(r)), reverse=True)
+    outer_ring = rings_sorted[0]
+    holes = [
+        h for h in rings_sorted[1:] if h and point_in_ring(h[0][0], h[0][1], outer_ring)
+    ]
+    built = build_ring_polygon(outer_ring, holes)
+    if built is None or not point_in_ring(9.180, 48.778, built.outer):
+        return None
+    if uba.stuttgart_inner_diesel_min is None:
+        raise RuntimeError("UBA missing Stuttgart inner-zone diesel ban rule")
+    diesel_min = uba.stuttgart_inner_diesel_min
+    return ZoneRecord(
+        zone_id="de:stuttgart-kleine-umweltzone",
+        country="DE",
+        name="Kleine Umweltzone Stuttgart",
+        kind="lez",
+        flags=set(),
+        diesel_min_euro=diesel_min,
+        petrol_min_euro=None,
+        other_min_euro=None,
+        sticker="de_green",
+        weight_min_tonnes=None,
+        charge="",
+        hours="24/7",
+        valid_from="",
+        valid_to="",
+        source="Umweltbundesamt + OpenStreetMap",
+        checked_date=checked_date,
+        url=clean_http_url(uba.stuttgart_url),
+        rule_note=f"Green sticker required; diesel Euro {diesel_min}+ (Stuttgart inner zone)",
+        polygons=[built],
+    )
+
+
+def _format_atlas_horario(horario: dict | None) -> str:
+    if not isinstance(horario, dict):
+        return ""
+    dias = str(horario.get("dias") or "").strip().upper()
+    day_prefix = {"L-D": "Mo-Su", "L-S": "Mo-Sa", "L-V": "Mo-Fr"}.get(dias)
+    if not day_prefix:
+        return ""
+    tramos = horario.get("tramos") or []
+    spans: list[str] = []
+    for t in tramos:
+        d = str(t.get("desde") or "").strip()
+        h = str(t.get("hasta") or "").strip()
+        if re.match(r"^\d{2}:\d{2}$", d) and re.match(r"^\d{2}:\d{2}$", h):
+            spans.append(f"{d}-{h}")
+    if not spans:
+        return ""
+    festivos = horario.get("festivos")
+    if day_prefix == "Mo-Su" and spans == ["00:00-24:00"] and festivos is not False:
+        return "24/7"
+    out = f"{day_prefix} {','.join(spans)}"
+    if festivos is False:
+        out += "; PH off"
+    return out
+
+
+def _safe_iso_date(raw: object) -> str:
+    s = str(raw or "").strip()[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return ""
+    try:
+        dt.date.fromisoformat(s)
+        return s
+    except ValueError:
+        return ""
+
+
+def _es_rule_weight_tonnes(rule: dict) -> float | None:
+    veh = rule.get("vehiculos")
+    if isinstance(veh, dict):
+        kg = veh.get("mmaMinimaKg")
+        if not isinstance(kg, bool) and isinstance(kg, (int, float)) and kg > 0:
+            return round(kg / 1000.0, 2)
+    return None
+
+
+def _es_rule_applies_to_scope(rule: dict) -> tuple[bool, bool]:
+    """Returns (applies, van_only) for passenger/light-van rules (skipping bus/truck-only without turismo)."""
+    veh = rule.get("vehiculos")
+    if not isinstance(veh, dict):
+        return True, False
+    tipos = {str(t).strip().lower() for t in (veh.get("tipos") or []) if t}
+    if not tipos:
+        return True, False
+    if "turismo" in tipos:
+        return True, False
+    if "furgoneta" in tipos:
+        return True, True
+    return False, False
+
+
+def _es_strictest_label_rank(labels: set[str]) -> int:
+    # Higher number = stricter restriction (requires cleaner label).
+    if "ECO" in labels:
+        return 4  # DGT 0 only
+    if "C" in labels:
+        return 3  # DGT ECO or 0
+    if "B" in labels:
+        return 2  # DGT C or better
+    if "A" in labels:
+        return 1  # DGT B or better
+    return 0
+
+
+def _es_rule_valid_on(rule: dict, day: str) -> bool:
+    """True when an Atlas rule's `desde`/`hasta` dates (both optional, inclusive) hold `day`."""
+    d1 = _safe_iso_date(rule.get("desde"))
+    d2 = _safe_iso_date(rule.get("hasta"))
+    return (not d1 or d1 <= day) and (not d2 or d2 >= day)
+
+
+def parse_es_atlas(
+    atlas_json: dict,
+    checked_date: str,
+) -> tuple[list[ZoneRecord], list[list[RingPolygon]]]:
+    """Returns the zones and the shapes of the Atlas zones in force today (for OSM deduplication)."""
+    if not isinstance(atlas_json, dict):
+        raise RuntimeError("Spain Atlas ZBE JSON root must be an object")
+    raw_zonas = atlas_json.get("zonas")
+    if not isinstance(raw_zonas, list) or len(raw_zonas) < 20:
+        raise RuntimeError(f"Spain Atlas ZBE unexpected zone count: {len(raw_zonas or [])}")
+
+    in_force_shapes: list[list[RingPolygon]] = []
+    zones: list[ZoneRecord] = []
+
+    for z in raw_zonas:
+        zid = clean_tsv(str(z.get("id") or ""))
+        name = clean_tsv(z.get("nombre") or z.get("municipio") or zid)
+        if not zid or not name:
+            continue
+        polys = _geojson_geom_to_polygons(z.get("geometria") or {})
+        if not polys:
+            continue
+        estado = str(z.get("estado") or "").strip().lower()
+        sancion = str(z.get("estadoSancion") or "").strip().lower()
+        # In force today: active and fining, warning or episode-only, with at least one rule valid
+        # today (a status can run ahead of its rules' dates). Future ("programada"), suspended,
+        # unrestricted and unverified entries never replace an OSM zone.
+        if (
+            estado == "activa"
+            and sancion in ("sanciona", "aviso", "solo_episodios")
+            and any(_es_rule_valid_on(r, checked_date) for r in (z.get("reglas") or []))
+        ):
+            in_force_shapes.append(polys)
+        if estado in ("suspendida", "inactiva") or sancion == "sin_restricciones":
+            continue
+
+        url = clean_http_url(z.get("urlOficial")) or "https://atlaszbe.es"
+        if estado == "sin_verificar" or sancion == "sin_verificar":
+            zones.append(
+                ZoneRecord(
+                    zone_id=f"es:{zid}",
+                    country="ES",
+                    name=name,
+                    kind="lez",
+                    flags={"unknown"},
+                    diesel_min_euro=None,
+                    petrol_min_euro=None,
+                    other_min_euro=None,
+                    sticker="",
+                    weight_min_tonnes=None,
+                    charge="",
+                    hours="",
+                    valid_from="",
+                    valid_to="",
+                    source="Atlas ZBE + DGT",
+                    checked_date=checked_date,
+                    url=url,
+                    rule_note="Check local rules",
+                    polygons=polys,
+                )
+            )
+            continue
+
+        reglas = z.get("reglas") or []
+        perm_rules = []
+        for r in reglas:
+            if r.get("condicion") != "siempre":
+                continue
+            d2 = _safe_iso_date(r.get("hasta"))
+            if d2 and d2 < checked_date:
+                continue
+            applies, van_only = _es_rule_applies_to_scope(r)
+            if not applies:
+                continue
+            perm_rules.append((r, _es_rule_weight_tonnes(r), van_only))
+
+        if not perm_rules:
+            note = (
+                "Active only during air pollution episodes"
+                if sancion == "solo_episodios"
+                else "Check local rules"
+            )
+            zones.append(
+                ZoneRecord(
+                    zone_id=f"es:{zid}",
+                    country="ES",
+                    name=name,
+                    kind="lez",
+                    flags={"unknown"},
+                    diesel_min_euro=None,
+                    petrol_min_euro=None,
+                    other_min_euro=None,
+                    sticker="",
+                    weight_min_tonnes=None,
+                    charge="",
+                    hours="",
+                    valid_from="",
+                    valid_to="",
+                    source="Atlas ZBE + DGT",
+                    checked_date=checked_date,
+                    url=url,
+                    rule_note=note,
+                    polygons=polys,
+                )
+            )
+            continue
+
+        # Group rules by (weight_min_tonnes, van_only) so heavy-truck or van-only rules stay isolated.
+        by_scope: dict[tuple[float | None, bool], list[dict]] = {}
+        for r, w_min, v_only in perm_rules:
+            by_scope.setdefault((w_min, v_only), []).append(r)
+
+        multi_scope = len(by_scope) > 1
+        for scope_idx, ((weight_min, van_only), scope_rules) in enumerate(sorted(by_scope.items(), key=lambda x: (x[0][0] or 0.0, x[0][1]))):
+            cutpoint_set: set[str] = set()
+            has_active_now = False
+            for r in scope_rules:
+                d1 = _safe_iso_date(r.get("desde"))
+                d2 = _safe_iso_date(r.get("hasta"))
+                if not d1 or d1 <= checked_date:
+                    has_active_now = True
+                elif d1 > checked_date:
+                    cutpoint_set.add(d1)
+                if d2 and d2 >= checked_date:
+                    next_day = (dt.date.fromisoformat(d2) + dt.timedelta(days=1)).isoformat()
+                    cutpoint_set.add(next_day)
+            if has_active_now:
+                cutpoint_set.add(checked_date)
+            cutpoints = sorted(cutpoint_set)
+
+            phase_records: list[ZoneRecord] = []
+            parking_records: list[ZoneRecord] = []
+            for idx, start_iso in enumerate(cutpoints):
+                active_here = []
+                for r in scope_rules:
+                    d1 = _safe_iso_date(r.get("desde"))
+                    d2 = _safe_iso_date(r.get("hasta"))
+                    if d1 and d1 > start_iso:
+                        continue
+                    if d2 and d2 < start_iso:
+                        continue
+                    active_here.append(r)
+                if not active_here:
+                    continue
+
+                phase_valid_from = start_iso if start_iso > checked_date else ""
+                if not phase_valid_from:
+                    active_starts = [_safe_iso_date(r.get("desde")) for r in active_here]
+                    non_empty_starts = [s for s in active_starts if s]
+                    if len(non_empty_starts) == len(active_here):
+                        phase_valid_from = min(non_empty_starts)
+                phase_valid_to = ""
+                if idx + 1 < len(cutpoints):
+                    phase_valid_to = (dt.date.fromisoformat(cutpoints[idx + 1]) - dt.timedelta(days=1)).isoformat()
+
+                banned_labels: set[str] = set()
+                park_labels: set[str] = set()
+                cond_labels: set[str] = set()
+                auth_only = False
+                ban_hours_set: set[str] = set()
+                other_hours_set: set[str] = set()
+                for r in active_here:
+                    acc = str(r.get("acceso") or "").strip().lower()
+                    ets = {str(x).strip().upper() for x in (r.get("etiquetas") or []) if x}
+                    h_fmt = _format_atlas_horario(r.get("horario"))
+                    if acc == "prohibido":
+                        banned_labels |= ets
+                        ban_hours_set.add(h_fmt)
+                    elif acc == "solo_aparcamiento":
+                        park_labels |= ets
+                        other_hours_set.add(h_fmt)
+                    elif acc == "condicionado":
+                        cond_labels |= ets
+                        other_hours_set.add(h_fmt)
+                    elif acc == "solo_autorizados":
+                        auth_only = True
+                        other_hours_set.add(h_fmt)
+                ban_hours = next(iter(ban_hours_set)) if len(ban_hours_set) == 1 else ""
+                other_hours = next(iter(other_hours_set)) if len(other_hours_set) == 1 else ""
+
+                flags: set[str] = set()
+                if van_only:
+                    flags.add("van_only")
+                diesel_min: int | None = None
+                petrol_min: int | None = None
+                sticker = ""
+                rule_note = ""
+
+                ban_rank = _es_strictest_label_rank(banned_labels)
+                soft_rank = _es_strictest_label_rank(park_labels | cond_labels)
+                # Labels of rules with one schedule are joined (the strictest wins); rules of the
+                # record's deciding kind with different schedules are not (none in Atlas on 2026-12-31).
+                mixed_hours = len(ban_hours_set) > 1 if ban_rank > 0 else len(other_hours_set) > 1
+                # A ban keeps its own schedule, also when it has none (never a parking rule's hours).
+                hours_cand = ban_hours if ban_rank > 0 else other_hours
+                if mixed_hours:
+                    # One record holds one schedule; rules with different hours cannot be judged
+                    # together, so the zone says Check instead of a wrong ban or "outside active hours".
+                    flags.add("unknown")
+                    hours_cand = ""
+                    rule_note = "Rules with different hours - check local rules"
+                elif ban_rank == 4:
+                    # The rule is about the DGT label, not the engine: a plug-in hybrid with the 0 label
+                    # enters, so no `zero_emission` flag; the app decides by the label set in My vehicle.
+                    sticker = "es_dgt:0"
+                    rule_note = "DGT 0 label required"
+                elif ban_rank == 3:
+                    flags.add("unknown")
+                    sticker = "es_dgt:ECO"
+                    rule_note = "DGT ECO or 0 label required"
+                elif ban_rank == 2:
+                    diesel_min, petrol_min = 6, 4
+                    sticker = "es_dgt:C"
+                    rule_note = "DGT C or better required (diesel Euro 6+, petrol Euro 4+)"
+                elif ban_rank == 1:
+                    diesel_min, petrol_min = 4, 3
+                    sticker = "es_dgt:B"
+                    rule_note = "DGT B or better required (diesel Euro 4+, petrol Euro 3+)"
+                elif soft_rank >= 1:
+                    flags.add("permit_non_compliant")
+                    if soft_rank >= 3:
+                        flags.discard("permit_non_compliant")
+                        flags.add("unknown")
+                        sticker = "es_dgt:ECO" if soft_rank == 3 else "es_dgt:0"
+                        rule_note = "DGT ECO/0 or local permit/parking required"
+                    elif soft_rank == 2:
+                        diesel_min, petrol_min = 6, 4
+                        sticker = "es_dgt:C"
+                        rule_note = "DGT C+ or public garage parking / day-pass required"
+                    else:
+                        diesel_min, petrol_min = 4, 3
+                        sticker = "es_dgt:B"
+                        rule_note = "DGT B+ or public garage parking / day-pass required"
+                elif auth_only:
+                    flags.add("unknown")
+                    rule_note = "Authorized vehicles only — check local permit rules"
+                else:
+                    flags.add("unknown")
+                    rule_note = "Check local rules"
+
+                if weight_min is not None:
+                    # Atlas ZBE's minimum counts itself: Manlleu's source text reads "vehículos de
+                    # 12 toneladas o más" for `mmaMinimaKg: 12000`.
+                    flags.add("weight_min_inclusive")
+                    rule_note = f"{weight_min:g} t or more: {rule_note}"
+                if sancion == "aviso" and "unknown" not in flags:
+                    flags.add("permit_non_compliant")
+                    rule_note += " (warning phase)"
+
+                scope_suffix = f"-s{scope_idx + 1}" if multi_scope else ""
+                phase_records.append(
+                    ZoneRecord(
+                        zone_id=f"es:{zid}{scope_suffix}",
+                        country="ES",
+                        name=name,
+                        kind="lez",
+                        flags=flags,
+                        diesel_min_euro=diesel_min,
+                        petrol_min_euro=petrol_min,
+                        other_min_euro=None,
+                        sticker=sticker,
+                        weight_min_tonnes=weight_min,
+                        charge="",
+                        hours=hours_cand,
+                        valid_from=phase_valid_from,
+                        valid_to=phase_valid_to,
+                        source="Atlas ZBE + DGT",
+                        checked_date=checked_date,
+                        url=url,
+                        rule_note=rule_note,
+                        polygons=polys,
+                    )
+                )
+
+                # Emit a companion Check record when stricter labels (e.g. B or C/B in Madrid Centro / Bilbao) are parking-only.
+                if ban_rank > 0 and soft_rank > ban_rank and not mixed_hours:
+                    pk_flags: set[str] = {"van_only"} if van_only else set()
+                    if weight_min is not None:
+                        pk_flags.add("weight_min_inclusive")
+                    pk_mixed = len(other_hours_set) > 1
+                    pk_d: int | None = None
+                    pk_p: int | None = None
+                    if pk_mixed:
+                        pk_flags.add("unknown")
+                        pk_sticker = ""
+                        pk_note = "Garage-parking rules with different hours - check local rules"
+                    elif soft_rank >= 3:
+                        pk_flags.add("unknown")
+                        pk_sticker = "es_dgt:ECO" if soft_rank == 3 else "es_dgt:0"
+                        pk_note = "DGT C/B allowed only to park in public garages (ECO/0 free)"
+                    else:
+                        pk_flags.add("permit_non_compliant")
+                        pk_d, pk_p = 6, 4
+                        pk_sticker = "es_dgt:C"
+                        pk_note = "DGT B allowed only to park in public garages"
+                    parking_records.append(
+                        ZoneRecord(
+                            zone_id=f"es:{zid}{scope_suffix}-park",
+                            country="ES",
+                            name=f"{name} (garage parking)",
+                            kind="lez",
+                            flags=pk_flags,
+                            diesel_min_euro=pk_d,
+                            petrol_min_euro=pk_p,
+                            other_min_euro=None,
+                            sticker=pk_sticker,
+                            weight_min_tonnes=weight_min,
+                            charge="",
+                            hours="" if pk_mixed else (other_hours or hours_cand),
+                            valid_from=phase_valid_from,
+                            valid_to=phase_valid_to,
+                            source="Atlas ZBE + DGT",
+                            checked_date=checked_date,
+                            url=url,
+                            rule_note=pk_note,
+                            polygons=polys,
+                        )
+                    )
+
+            def _dedup_phase_list(recs: list[ZoneRecord], base_id: str) -> None:
+                deduped: list[ZoneRecord] = []
+                for pr in recs:
+                    if deduped:
+                        prev = deduped[-1]
+                        same_rules = (
+                            prev.flags == pr.flags
+                            and prev.diesel_min_euro == pr.diesel_min_euro
+                            and prev.petrol_min_euro == pr.petrol_min_euro
+                            and prev.sticker == pr.sticker
+                            and prev.weight_min_tonnes == pr.weight_min_tonnes
+                            and prev.hours == pr.hours
+                            and prev.rule_note == pr.rule_note
+                            and prev.valid_to
+                            and pr.valid_from
+                            and (dt.date.fromisoformat(prev.valid_to) + dt.timedelta(days=1)).isoformat() == pr.valid_from
+                        )
+                        if same_rules:
+                            prev.valid_to = pr.valid_to
+                            continue
+                    deduped.append(pr)
+                if len(deduped) == 1:
+                    deduped[0].zone_id = base_id
+                    zones.append(deduped[0])
+                else:
+                    for p_idx, pr in enumerate(deduped):
+                        pr.zone_id = f"{base_id}#{p_idx + 1}"
+                        zones.append(pr)
+
+            _dedup_phase_list(phase_records, f"es:{zid}{scope_suffix}")
+            if parking_records:
+                _dedup_phase_list(parking_records, f"es:{zid}{scope_suffix}-park")
+
+    return zones, in_force_shapes
+
+
+def _in_polygons(lon: float, lat: float, polys: list[RingPolygon]) -> bool:
+    return any(
+        p.west <= lon <= p.east
+        and p.south <= lat <= p.north
+        and point_in_ring(lon, lat, p.outer)
+        and not any(point_in_ring(lon, lat, h) for h in p.holes)
+        for p in polys
+    )
+
+
+# Share of an OSM zone's area that in-force Atlas zones must cover for the OSM zone to be the same place.
+ES_OSM_COVERED_SHARE = 0.9
+
+
+def covered_share(polys: list[RingPolygon], cover: list[list[RingPolygon]], steps: int = 24) -> float:
+    """Share of grid points inside `polys` that also lie inside any shape of `cover` (0 when no grid
+    point falls inside `polys`, or nothing in `cover` is near)."""
+    west = min(p.west for p in polys)
+    south = min(p.south for p in polys)
+    east = max(p.east for p in polys)
+    north = max(p.north for p in polys)
+    near = [
+        c
+        for c in cover
+        if not (max(p.east for p in c) < west or min(p.west for p in c) > east or max(p.north for p in c) < south or min(p.south for p in c) > north)
+    ]
+    if not near:
+        return 0.0
+    inside = 0
+    covered = 0
+    for i in range(steps):
+        lon = west + (east - west) * (i + 0.5) / steps
+        for j in range(steps):
+            lat = south + (north - south) * (j + 0.5) / steps
+            if not _in_polygons(lon, lat, polys):
+                continue
+            inside += 1
+            if any(_in_polygons(lon, lat, c) for c in near):
+                covered += 1
+    # No grid point inside a thin or scattered shape: its coverage is not proven, so the OSM zone stays.
+    if inside == 0:
+        return 0.0
+    return covered / inside
+
+
 def merge_official_and_osm(
     osm_zones: list[ZoneRecord],
     fr_zones: list[ZoneRecord],
     nl_zones: list[ZoneRecord],
+    es_zones: list[ZoneRecord] | None = None,
+    es_in_force_shapes: list[list[RingPolygon]] | None = None,
+    extra_zones: list[ZoneRecord] | None = None,
 ) -> list[ZoneRecord]:
-    # Deduplicate OSM zones covered by official French aires.geojson or Dutch NDW.
+    # Deduplicate OSM zones covered by official French aires.geojson, Dutch NDW, or Spanish Atlas ZBE.
     fr_names = {fold_name(z.name) for z in fr_zones}
     nl_names = {fold_name(z.name) for z in nl_zones}
+    es_shapes = es_in_force_shapes or []
+    extra = extra_zones or []
+    has_uk_ulez = any(z.zone_id == "gb:london-ulez" for z in extra)
 
     kept_osm: list[ZoneRecord] = []
     has_grand_paris = any(z.zone_id == "osm:r9979634" for z in osm_zones)
@@ -1512,12 +2248,17 @@ def merge_official_and_osm(
             )
             if is_covered:
                 continue
+        # A Spanish OSM zone goes only when Atlas zones in force today cover the same place.
+        if z.country == "ES" and es_shapes and covered_share(z.polygons, es_shapes) >= ES_OSM_COVERED_SHARE:
+            continue
+        if has_uk_ulez and z.country == "GB" and ("ultra low emission" in fz or "ulez" in fz):
+            continue
         kept_osm.append(z)
 
-    merged = fr_zones + nl_zones + kept_osm
+    merged = fr_zones + nl_zones + (es_zones or []) + extra + kept_osm
     # Validate key anchor cities so schema drift fails loudly
     merged_names = " | ".join(fold_name(z.name) for z in merged)
-    for anchor in ("muenchen", "stuttgart", "berlin", "frankfurt", "amsterdam", "bruxelles", "antwerpen", "paris", "london"):
+    for anchor in ("muenchen", "stuttgart", "berlin", "frankfurt", "amsterdam", "bruxelles", "antwerpen", "paris", "london", "madrid", "barcelona"):
         if anchor not in merged_names:
             raise RuntimeError(f"Merged LEZ dataset missing expected anchor '{anchor}'")
     if len(merged) < 100:
@@ -1669,6 +2410,28 @@ def _simplify_cut_ring(
     if len(deduped) < 3 or ring_area(deduped) < MIN_RING_AREA_DEG2:
         return None
     return deduped
+
+
+def _split_simple_cycles(ring: list[tuple[float, float]]) -> list[list[tuple[float, float]]]:
+    """Splits a figure-8 ring at repeated vertices into simple cycles."""
+    out: list[list[tuple[float, float]]] = []
+    stack: list[tuple[float, float]] = []
+    pos: dict[tuple[float, float], int] = {}
+    for pt in ring:
+        if pt in pos:
+            idx = pos[pt]
+            cyc = stack[idx:]
+            if len(cyc) >= 3:
+                out.append(cyc)
+            for dropped in stack[idx + 1 :]:
+                pos.pop(dropped, None)
+            stack = stack[: idx + 1]
+        else:
+            pos[pt] = len(stack)
+            stack.append(pt)
+    if len(stack) >= 3:
+        out.append(stack)
+    return out
 
 
 def _subtract_raw_single_pass(
@@ -1865,15 +2628,16 @@ def _subtract_raw_single_pass(
     decimals = 7 if intermediate else 5
     outers: list[tuple[float, list[tuple[float, float]]]] = []
     holes: list[list[tuple[float, float]]] = []
-    for lp in loops:
-        area = _signed_ring_area(lp)
-        cleaned = _simplify_cut_ring(lp, tol=tol, decimals=decimals)
-        if cleaned is None:
-            continue
-        if area > 0.0:
-            outers.append((area, cleaned))
-        else:
-            holes.append(cleaned)
+    for raw_lp in loops:
+        for lp in _split_simple_cycles(raw_lp):
+            area = _signed_ring_area(lp)
+            cleaned = _simplify_cut_ring(lp, tol=tol, decimals=decimals)
+            if cleaned is None:
+                continue
+            if area > 0.0:
+                outers.append((area, cleaned))
+            else:
+                holes.append(cleaned)
 
     outers.sort(key=lambda item: item[0])
     built: list[RingPolygon] = []
@@ -2317,6 +3081,11 @@ def validate_built_zones(zones: list[ZoneRecord]) -> None:
             [(-0.495215, 51.474425)],
             [(-0.1276, 51.5074), (-0.4200, 51.4905)],
         ),
+        (
+            "gb:london-ulez",
+            [(-0.495215, 51.474425), (-0.49607, 51.48860)],
+            [(-0.1276, 51.5074), (-0.4200, 51.4905), (-0.4900, 51.4720)],
+        ),
     ]
     for key, outside_pts, inside_pts in checks:
         matching = [z for z in zones if _zone_matches_key(z.zone_id, key)]
@@ -2364,6 +3133,7 @@ def serialize_lez_tsv(zones: list[ZoneRecord], checked_date: str) -> str:
                     z.url,
                     z.rule_note,
                     exemptions_str,
+                    "" if z.weight_max_tonnes is None else str(z.weight_max_tonnes),
                 ]
             )
         )
@@ -2442,6 +3212,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cuts", type=pathlib.Path, default=DEFAULT_CUTS_PATH)
     parser.add_argument("--motorways", type=pathlib.Path)
     parser.add_argument("--write-cuts", type=pathlib.Path)
+    parser.add_argument("--stuttgart-inner", type=pathlib.Path)
+    parser.add_argument("--es-atlas", type=pathlib.Path)
+    parser.add_argument("--uk-ulez", type=pathlib.Path)
     args = parser.parse_args(argv)
 
     if args.write_cuts:
@@ -2472,6 +3245,20 @@ def main(argv: list[str] | None = None) -> int:
     ndw_xml = gzip.decompress(ndw_gz)
     nl_zones = parse_ndw_xml(ndw_xml, args.date)
 
+    es_atlas_json = (
+        json.loads(args.es_atlas.read_text("utf-8"))
+        if args.es_atlas
+        else json.loads(http_get(ES_ATLAS_URL, timeout=45).decode("utf-8"))
+    )
+    es_zones, es_in_force_shapes = parse_es_atlas(es_atlas_json, args.date)
+
+    uk_ulez_json = (
+        json.loads(args.uk_ulez.read_text("utf-8"))
+        if args.uk_ulez
+        else json.loads(http_get(UK_ULEZ_URL, timeout=45).decode("utf-8"))
+    )
+    extra_zones: list[ZoneRecord] = [parse_uk_ulez(uk_ulez_json, args.date)]
+
     overpass_json = (
         validate_overpass_response(json.loads(args.overpass.read_text("utf-8")))
         if args.overpass
@@ -2482,9 +3269,26 @@ def main(argv: list[str] | None = None) -> int:
         if args.darmstadt
         else fetch_overpass(OVERPASS_DARMSTADT_QUERY)
     )
+    stuttgart_inner_json = (
+        validate_overpass_response(json.loads(args.stuttgart_inner.read_text("utf-8")))
+        if args.stuttgart_inner
+        else fetch_overpass(OVERPASS_STUTTGART_INNER_QUERY)
+    )
+    stuttgart_inner = parse_stuttgart_inner_zone(stuttgart_inner_json, uba, args.date)
+    if stuttgart_inner is None:
+        raise RuntimeError("Failed to build Stuttgart inner zone polygon")
+    extra_zones.append(stuttgart_inner)
+
     osm_zones = parse_overpass_zones(overpass_json, uba, args.date, darmstadt_json)
 
-    merged = merge_official_and_osm(osm_zones, fr_zones, nl_zones)
+    merged = merge_official_and_osm(
+        osm_zones,
+        fr_zones,
+        nl_zones,
+        es_zones=es_zones,
+        es_in_force_shapes=es_in_force_shapes,
+        extra_zones=extra_zones,
+    )
     if args.write_cuts:
         cuts_tsv = serialize_excluded_cuts_tsv(merged, motorways_json, args.date)
         cuts_by_prefix = parse_excluded_cuts_tsv(cuts_tsv)
@@ -2497,7 +3301,6 @@ def main(argv: list[str] | None = None) -> int:
     assert cuts_by_prefix is not None
     merged = apply_excluded_motorways(merged, cuts_by_prefix)
     validate_built_zones(merged)
-
     tsv = serialize_lez_tsv(merged, args.date)
     write_gzip_utf8(args.out, tsv)
     print(

@@ -169,14 +169,16 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     Belgium for **Van** `> 3.5 t` **Over 3.5 t van: German/Belgian truck toll may apply** (at least
     `0.5 km` on any road; private motorhomes and cars are exempt).
   - **Low emission zones and urban tolls:** the app checks the route's interior crossing locally on the phone
-    against a bundled boundary file (`routing/lez.tsv.gz`, built from Germany's Umweltbundesamt,
-    France's `transport.data.gouv.fr` ZFE dataset including `vp`/`vul`/`pl` thresholds and future phases,
-    the Netherlands' NDW `emissiezones.xml.gz` with transitional exemption end dates, and
-    OpenStreetMap, with officially exempt through-roads—such as Berlin's `A 100`
-    Stadtautobahn, Bordeaux's `A 630` rocade, Saint-Étienne's `M 201`/`N 88`/`A 47`/`A 72`, Grand
-    Paris' `A 86`, and London LEZ's `M25`—and free-to-free connecting ramps cut out using narrow
-    per-road carriageway widths while keeping city-street exits and adjacent streets inside the
-    zone) using your vehicle's fuel, **Emissions and stickers** (Euro class, German
+    against a bundled boundary file (`routing/lez.tsv.gz`, built from Germany's Umweltbundesamt
+    including Stuttgart's inner Euro 5 diesel ban (Euro 6+) dissolved from its eight inner districts
+    with Botnang outside, France's `transport.data.gouv.fr` ZFE dataset including `vp`/`vul`/`pl`
+    thresholds and future phases, the Netherlands' NDW `emissiezones.xml.gz` with transitional
+    exemption end dates, Spain's Atlas ZBE / DGT dataset with per-city DGT label rules and
+    scheduled phases, London Datastore's Greater London ULEZ boundary, and OpenStreetMap, with
+    officially exempt through-roads—such as Berlin's `A 100` Stadtautobahn, Bordeaux's `A 630`
+    rocade, Saint-Étienne's `M 201`/`N 88`/`A 47`/`A 72`, Grand Paris' `A 86`, and London LEZ and
+    ULEZ's `M25`—and free-to-free connecting ramps cut out using narrow per-road carriageway widths
+    while keeping city-street exits and adjacent streets inside the zone) using your vehicle's fuel, **Emissions and stickers** (Euro class, German
     sticker/E/H plates/35. BImSchV Annex 3 exemptions, Crit'Air, Spanish DGT label, registration
     country, and Brussels/Antwerp/Ghent/London registrations), kind, weight and
     each zone's local clock (`PlaceTimeZones`) across the drive up to reaching or leaving the zone. A
@@ -184,21 +186,30 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     across the drive, or an explicit yellow/red/none German sticker or `None` Spanish DGT/Crit'Air
     label where required) shows a red error line (`Munich: diesel below Euro 5 not allowed`); a
     missing unset sticker, urban toll (`charge applies`, without stale OpenStreetMap prices; small
-    toll plazas and car parks are omitted), Stuttgart inner-zone Euro 5 diesel note, or zone
-    consistently outside active hours for the drive shows a muted note (`Berlin: green sticker
-    needed`, `Milan Area B: outside active hours (...)`) regardless of whether fuel, emission class,
-    weight, DGT label, or foreign-plate registration is set; German E plates need no sticker in Germany
-    (since 1 Oct 2026), H plates and 35. BImSchV Annex 3 exemptions need no sticker and show `Check` on
-    German passage-ban zones (and require an emission class check on charge- or permit-only zones),
-    foreign-registered vehicles without a saved city registration show
-    `Check` (`foreign-plate registration needed`) in Brussels, Antwerp, Ghent (exempting Belgian
-    and Dutch plates) and London, permit-based
-    zones (`Brussels: pass needed, check`),
-    zones without stated active hours (`Grand Paris: check hours`), zones without structured rules,
-    hours/validity boundaries crossed during the drive, public or school holidays (`PH`/`SH`) that
+    toll plazas and car parks are omitted), or zone consistently outside active hours for the drive
+    shows a muted note (`Berlin: green sticker needed`, `Milan Area B: outside active hours (...)`)
+    regardless of whether fuel, emission class, weight, DGT label, or foreign-plate registration is
+    set; German E plates need no sticker in Germany (since 1 Oct 2026), H plates and 35. BImSchV Annex 3
+    exemptions need no sticker and show `Check` on German passage-ban zones (and require an emission
+    class check on charge- or permit-only zones), foreign-registered vehicles without a saved city
+    registration show `Check` (`foreign-plate registration needed`) in Brussels, Antwerp, Ghent
+    (exempting Belgian and Dutch plates) and London, permit-based zones (`Brussels: pass needed,
+    check`), zones without stated active hours (`Grand Paris: check hours`), zones without structured
+    rules (such as pollution-episode-only or permit-only Spanish ZBEs, showing the zone's stored
+    rule note), hours/validity boundaries crossed during the drive, public or school holidays (`PH`/`SH`) that
     could change the answer, or missing weight (including motorhomes and vans without a saved weight
     on weight-gated zones, where weight in **My vehicle** decides) or emission class show a neutral `Check` line instead of
-    a ban. Tapping any zone line shows whether the route crosses or ends inside the zone, the rule,
+    a ban. Spanish zones that let in only the DGT 0 label (Sóller) or the ECO and 0 labels go by the
+    label set in **My vehicle**, also for a car with a plug: label `0` enters, a label the zone does
+    not let in is blocked in a 0-only zone and a `Check` in an ECO zone, and with no label set an
+    electric or hydrogen vehicle enters while any other shows a `Check` (in a 0-only zone
+    `Check <zone> — DGT 0 label required`).
+    A Spanish weight minimum counts itself (`12 t or more`), Spanish rules of one zone with different
+    hours show `Check` rather than one of the schedules, and an OpenStreetMap ZBE stays unless Atlas
+    ZBE zones in force today cover it (a suspended, planned or partly matching Atlas entry, one whose
+    rules all start later, or an OpenStreetMap shape too thin to measure keeps it). London ULEZ applies up to and
+    including 3.5 t: heavier motorhomes and vans get the London LEZ check only, and a motorhome or
+    van without a saved weight shows `Check`. Tapping any zone line shows whether the route crosses or ends inside the zone, the rule,
     active hours, official link, source, check date and a road-sign disclaimer. Changing only fuel,
     emission class or stickers re-evaluates the route locally without asking the routing server
     again. For two-point **Car** routes, when the primary route crosses a blocked zone and one of
