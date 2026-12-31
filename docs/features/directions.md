@@ -86,7 +86,9 @@ width on a wide screen). It slides down from the top and fades in while the bar 
   wraps up to two lines and is cut with an ellipsis only where it does not fit two lines. When a
   word of the names does not fit beside Back, Swap and **Add stop** (a long word, a large font on a
   split screen), Swap and **Add stop** (where offered) go under the names, at the end, and Back
-  stays beside the start, so "Your location" and "Kunsthaus Zürich" stay whole.
+  stays beside the start, so "Your location" and "Kunsthaus Zürich" stay whole. In a still
+  narrower window (about 240 dp at 200 % font) the arrow goes under Back, in its column, and the
+  destination starts where the start does, so "Kunsthaus" does not break as "Kunstha / us".
 - Once one or more stops are added, the panel expands into a bounded vertical list (up to 256 dp
   tall at normal font, up to ~333 dp at large fonts, shrinking down to 88 dp on short landscape screens) of the start, numbered stops (`1`–`8`)
   and destination, with a pinned row under it for **Add stop** (while under 8 stops) and **Best order**
@@ -567,7 +569,8 @@ planning fades out under them; when it ends they slide out again and route plann
   **Start** is dropped: coming back later never asks or starts guidance on its own; tap **Start**
   again. Once the notification question shows, switching away does not drop it, nor does Android
   closing the map's screen behind it while the app keeps running: your answer still starts
-  guidance.
+  guidance. If that screen never comes back (you swipe the app away from recent apps and open it
+  again), the old question's **Start** is dropped and the next **Start** works at once.
 - While it guides, tapping a place on the map or long-pressing to drop a pin opens a compact card
   over the bar (or at the top end beside the round buttons on short wide screens so the banner,
   buttons, and credits stay clear, scrolling the text if needed so **Close** and **Add stop** never
@@ -582,8 +585,11 @@ planning fades out under them; when it ends they slide out again and route plann
   park, as [Search](search.md) lists and filters them, with each place's icon, a first line of
   short price or `"Free"` / `"Paid"` plus power, water and dump icons where known, hiding sites shorter than
   your length in **Settings → My vehicle**, and offering **Free**, **Power**, **Water**, **Dump**,
-  **Open now**, and **No campsites** filter chips over overnight results (or text searches whose
-  shown results are all overnight sites), kept visible when empty and
+  **Toilets**, **Showers**, **Dogs allowed**, **Open now**, **Open all year** and **No campsites**
+  filter chips over overnight results (or text searches whose
+  shown results are all overnight sites), kept visible when empty (with every search server down,
+  a filter whose tags your offline maps hold nowhere says so: `"Your offline maps don't say which
+  sites have showers"`) and
   re-fetching missing detour minutes at most once per stop per search when newly matched stops enter the top 8) without opening the keyboard first, plus a borderless
   search bar with voice input where supported (wrapping its empty hint cleanly at large fonts while keeping the cursor on line 1).
 - On a long drive (both while planning from **Add stop** → **Overnight near 20:00** when a found road

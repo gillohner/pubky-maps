@@ -110,8 +110,8 @@ internal fun formatOvernightRating(stars: Double): String {
 }
 
 /**
- * Single horizontal row of icon filter buttons (`Free`, `Power`, `Water`, `Dump`, `Open now`,
- * `No campsites`) shown under the bar in the Overnight view.
+ * Single horizontal row of icon filter buttons (`Free`, then the icons of the other [OvernightFilter]s)
+ * shown under the bar in the Overnight view; it scrolls sideways where the screen is narrower.
  */
 @Composable
 fun OvernightFilterIconRow(
@@ -210,8 +210,24 @@ private fun OvernightFilterIcon(
             Icon(AppIcons.Valve, contentDescription = null, tint = tint)
         }
 
+        OvernightFilter.Toilets -> {
+            Icon(AppIcons.Wc, contentDescription = null, tint = tint)
+        }
+
+        OvernightFilter.Showers -> {
+            Icon(AppIcons.Shower, contentDescription = null, tint = tint)
+        }
+
+        OvernightFilter.Dogs -> {
+            Icon(AppIcons.Pets, contentDescription = null, tint = tint)
+        }
+
         OvernightFilter.OpenNow -> {
             Icon(AppIcons.Schedule, contentDescription = null, tint = tint)
+        }
+
+        OvernightFilter.AllYear -> {
+            Icon(AppIcons.Event, contentDescription = null, tint = tint)
         }
 
         OvernightFilter.NoCampsites -> {

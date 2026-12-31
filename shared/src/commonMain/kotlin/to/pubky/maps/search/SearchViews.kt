@@ -978,7 +978,7 @@ private fun emptyOvernightFilterMessage(state: SearchState): String {
     val inArea = state.listedScope == SearchScope.ThisArea && state.resultsViewKnown
     return when {
         state.offline && state.offlineMaps == SourceState.Answered -> {
-            if (inArea) {
+            state.filters.overnight.offlineMissingLine(state.offlineOvernightWithoutFacts) ?: if (inArea) {
                 "Nothing in this area of your offline maps matches $summary"
             } else {
                 "Nothing in your offline maps matches $summary"
@@ -995,7 +995,7 @@ private fun emptyOvernightFilterMessage(state: SearchState): String {
     }
 }
 
-/** Adds overnight/motorhome/camping filter chips (`Free`, `Power`, `Water`, `Dump`, `Open now`, `No campsites`). */
+/** Adds overnight/motorhome/camping filter chips (every [OvernightFilter]; `No campsites` only when [includeNoCampsites]). */
 internal fun androidx.compose.foundation.lazy.LazyListScope.overnightFilterChips(
     filters: OvernightFilters,
     includeNoCampsites: Boolean,

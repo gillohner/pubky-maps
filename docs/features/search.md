@@ -14,7 +14,8 @@ referenced on Pubky). Without a connection, and in Offline mode, it answers from
   first ([Events](#events)).
 - Search by Pubky tag (`#coffee`, `#coffee #cake`, `schober #coffee`, `events #meetup`).
 - Narrow the list to **This area**, **Places**, **Events**, overnight options (**Free**, **Power**,
-  **Water**, **Dump**, **Open now**, **No campsites**) or a `#tag`, or widen it to **Everywhere**.
+  **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Open now**, **Open all year**,
+  **No campsites**) or a `#tag`, or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
 - Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
   with its town (`9G8F+6X Zürich` or `Zürich 9G8F+6X`) to open it near that town.
@@ -312,21 +313,31 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**
   (sites with no, unparseable or mixed `maxlength` stay in). Overnight, motorhome and campsite
   category searches (and free-text searches whose listed results are all overnight sites) also offer
-  **Free**, **Power**, **Water**, **Dump**, **Open now** (places open now by `opening_hours`
+  **Free**, **Power**, **Water**, **Dump**, **Toilets** (`toilets=yes`, also for customers),
+  **Showers** (`shower=yes|hot|cold`, also for customers), **Dogs allowed** (`dog=yes|leashed|unleashed|designated|permissive`;
+  a café's `dog=outside` is no pitch for a dog), **Open now** (places open now by `opening_hours`
   unless out of season, or in season by `seasonal` when no `opening_hours` are given, using the
   place's own time zone and hemisphere, excluding closed, out-of-season, unreadable or untagged
-  sites; tapping **Open now** finishes loading bundled time zones when needed and re-filters) and
+  sites; tapping **Open now** finishes loading bundled time zones when needed and re-filters),
+  **Open all year** (`seasonal=no`, or `opening_hours=24/7` with no `seasonal`; a site whose tags
+  say nothing about toilets, showers, dogs or the season is left out by those filters; the season
+  values are those the place page reads as "Open all year", such as `year_round`) and
   **No campsites** (omitted when searching strictly for campsites) filter chips that narrow the
   results locally without extra server calls while hiding untagged base-map badges and clear when
   switching to **Events** or a `#tag` (when all in-view results are filtered out, the list falls
   back to nearby matches or reports `"Nothing in this area matches …"` / `"No overnight places
-  match …"`). The map marks only the motorhome
+  match …"`; offline, when the offline maps hold none of the tags a chosen **Power**, **Water**,
+  **Dump**, **Toilets**, **Showers** or **Dogs allowed** filter reads, such as an area saved before
+  showers were kept, the line says so instead: `"Your offline maps don't say which sites have
+  showers"`, also along the route). The map marks only the motorhome
   sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the
   campsites and car parks too, with the same motorhome details as other motorhome results. Tapping
   **Overnight** on the search page opens the dedicated Overnight map view directly from the map:
   instead of a draggable results list, pins show price (`"Free"`, short fee, or `"Paid"`) or kind,
   a single horizontal row of 48 dp filters (**Free** as a round-ended pill, plus icons for
-  **Power**, **Water**, **Dump**, **Open now**, **No campsites**) sits under the bar, and a
+  **Power**, **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Open now**, **Open
+  all year**, **No campsites**, each named for TalkBack and on a long press; the row scrolls sideways
+  where they do not all fit) sits under the bar, and a
   swipeable bottom card shows each spot's photo (from cached place data or Pinakes, falling back to
   its kind icon), name, star rating (from cached reviews or saved ratings, or from Mangrove once
   after resting for one second on a card you swiped or tapped to — never on the unchosen first

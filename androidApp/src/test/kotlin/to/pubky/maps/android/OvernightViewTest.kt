@@ -11,6 +11,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.assertIsToggleable
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -26,6 +30,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
@@ -207,8 +212,10 @@ class OvernightViewTest {
         compose.waitForIdle()
 
         for (filter in OvernightFilter.entries) {
+            scrollFilterRowTo(filter)
             compose.onNode(hasContentDescription(filter.label)).assertExists().assertIsToggleable()
         }
+        scrollFilterRowTo(OvernightFilter.Free)
         compose.onNodeWithContentDescription(OvernightFilter.Power.label).assertIsOff()
         compose.onNodeWithText("Wohnmobilstellplatz Donaubad").assertIsDisplayed()
         compose.onNodeWithText("4.6", substring = true).assertExists()
@@ -293,6 +300,7 @@ class OvernightViewTest {
         compose.onNodeWithContentDescription(OvernightFilter.Power.label).assertIsOn()
         compose.onNodeWithContentDescription(OvernightFilter.Free.label).assertIsOff()
         for (filter in OvernightFilter.entries) {
+            scrollFilterRowTo(filter)
             val bounds = compose.onNodeWithContentDescription(filter.label).getUnclippedBoundsInRoot()
             assertTrue("${filter.label} width ${bounds.right - bounds.left}", bounds.right - bounds.left >= 47.dp)
             assertTrue("${filter.label} height ${bounds.bottom - bounds.top}", bounds.bottom - bounds.top >= 47.dp)
@@ -632,5 +640,19 @@ class OvernightViewTest {
             "Expected taller card at 200% font to leave smaller uncovered bottom (${largeFontRoom.bottom} vs ${normalRoom.bottom})",
             largeFontRoom.bottom < normalRoom.bottom,
         )
+    }
+
+    /** The filter row: the one list with a column for each filter (its first item may have scrolled away). */
+    private val filterRow =
+        SemanticsMatcher("a row of every overnight filter") {
+            it.config.getOrNull(SemanticsProperties.CollectionInfo)?.columnCount == OvernightFilter.entries.size
+        }
+
+    /** The row of filters scrolls sideways where they do not all fit: bring [filter] into view. */
+    private fun scrollFilterRowTo(filter: OvernightFilter) {
+        compose
+            .onNode(hasScrollToNodeAction() and filterRow)
+            .performScrollToNode(hasContentDescription(filter.label))
+        compose.waitForIdle()
     }
 }

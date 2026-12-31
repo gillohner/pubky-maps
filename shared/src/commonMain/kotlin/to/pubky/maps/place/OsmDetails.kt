@@ -167,6 +167,12 @@ data class OsmDetails(
     val season: String? = null,
     /** Maximum vehicle length parsed in metres from `maxlength`, or null when unknown/unparseable. */
     val maxLengthMeters: Double? = null,
+    /** Toilets on site (`toilets`), e.g. `"Toilets"` or `"No toilets"`. */
+    val toilets: String? = null,
+    /** Showers on site (`shower`), e.g. `"Hot showers"` or `"No showers"`. */
+    val shower: String? = null,
+    /** Whether dogs may come (`dog`), e.g. `"Dogs allowed"`, `"Dogs on a lead"` or `"No dogs"`. */
+    val dogs: String? = null,
 ) {
     val isEmpty: Boolean
         get() =
@@ -184,7 +190,8 @@ data class OsmDetails(
                 wheelchair != null || cuisine.isNotEmpty() || operator != null || level != null ||
                 bitcoin.isNotEmpty() || vegan != null || vegetarian != null || sacScale != null ||
                 trailVisibility != null || surface != null || sockets.isNotEmpty() ||
-                fuels.isNotEmpty() || fee != null || payments.isNotEmpty() || hasMotorhomeFacts
+                fuels.isNotEmpty() || fee != null || payments.isNotEmpty() || hasMotorhomeFacts ||
+                toilets != null || shower != null || dogs != null
 
     /** Whether any motorhome/camping fact is present. */
     val hasMotorhomeFacts: Boolean
@@ -204,6 +211,15 @@ data class OsmDetails(
 
     /** True when [dumpStation] confirms sanitary/waste disposal is available. */
     internal val hasDumpStation: Boolean get() = dumpStation != null && !dumpStation.startsWith("No ")
+
+    /** True when [toilets] says there are toilets (for customers too). */
+    internal val hasToilets: Boolean get() = toilets != null && !toilets.startsWith("No ")
+
+    /** True when [shower] says there are showers (for customers too, cold ones too). */
+    internal val hasShower: Boolean get() = shower != null && !shower.startsWith("No ")
+
+    /** True when [dogs] says dogs may stay on the site (on a lead too; "outside only" is a café's terrace, not a pitch). */
+    internal val allowsDogs: Boolean get() = dogs == DOGS_ALLOWED || dogs == DOGS_ON_A_LEAD
 
     /** Whether these details satisfy the selected EV [plugKey] and [minPowerKw] filters. */
     fun matchesChargerFilter(
@@ -322,6 +338,9 @@ data class OsmDetails(
                 "sanitary_dump_station:chemical_toilet",
                 "maxlength",
                 "seasonal",
+                "toilets",
+                "shower",
+                "dog",
             ) +
                 PAYMENT_TAG_LABELS.map { it.first } +
                 ChargerPlug.entries.map { "socket:${it.osmKey}" } +
@@ -381,6 +400,9 @@ data class OsmDetails(
                     maxLength = maxLengthText(facts),
                     season = seasonText(facts),
                     maxLengthMeters = parseMaxLengthMeters(facts),
+                    toilets = toiletsText(facts),
+                    shower = showerText(facts),
+                    dogs = dogsText(facts),
                 )
             return details.takeUnless { it.isEmpty }
         }
@@ -1163,6 +1185,56 @@ internal fun waterPointText(
     }
 }
 
+private val AMENITY_YES_TOKENS = setOf("yes", "designated", "permissive", "public", "true")
+
+/** Whether [facts] say the place is [key]=[value] itself, such as `amenity=toilets`. */
+private fun Map<String, String>.isKind(
+    key: String,
+    value: String,
+): Boolean = this[key]?.trim()?.equals(value, ignoreCase = true) == true
+
+/**
+ * `toilets` as a place page line: `"Toilets"`, `"Toilets (customers)"` or `"No toilets"`; null when unknown,
+ * and the plain `"Toilets"` is left out on a public toilet (`amenity=toilets`), where it only repeats the kind.
+ */
+internal fun toiletsText(facts: Map<String, String>): String? =
+    when (facts["toilets"]?.trim()?.lowercase()) {
+        in AMENITY_YES_TOKENS -> "Toilets".takeUnless { facts.isKind("amenity", "toilets") }
+        "customers" -> "Toilets (customers)"
+        "no", "false" -> "No toilets"
+        else -> null
+    }
+
+/**
+ * `shower` as a place page line: `"Showers"`, `"Hot showers"`, `"Cold showers"`, `"Showers (customers)"` or
+ * `"No showers"`; the plain `"Showers"` is left out on a shower place (`amenity=shower`), where it only repeats the kind.
+ */
+internal fun showerText(facts: Map<String, String>): String? =
+    when (facts["shower"]?.trim()?.lowercase()) {
+        in AMENITY_YES_TOKENS -> "Showers".takeUnless { facts.isKind("amenity", "shower") }
+        "hot" -> "Hot showers"
+        "cold" -> "Cold showers"
+        "customers" -> "Showers (customers)"
+        "no", "false" -> "No showers"
+        else -> null
+    }
+
+internal const val DOGS_ALLOWED = "Dogs allowed"
+internal const val DOGS_ON_A_LEAD = "Dogs on a lead"
+
+/**
+ * `dog` as a place page line: `"Dogs allowed"`, `"Dogs on a lead"`, `"Dogs outside only"` or `"No dogs"`; null when
+ * unknown, and the plain `"Dogs allowed"` is left out on a dog park (`leisure=dog_park`), where it only repeats the kind.
+ */
+internal fun dogsText(facts: Map<String, String>): String? =
+    when (facts["dog"]?.trim()?.lowercase()) {
+        "yes", "designated", "permissive", "unleashed", "true" -> DOGS_ALLOWED.takeUnless { facts.isKind("leisure", "dog_park") }
+        "leashed" -> DOGS_ON_A_LEAD
+        "outside" -> "Dogs outside only"
+        "no", "false" -> "No dogs"
+        else -> null
+    }
+
 internal fun dumpStationText(facts: Map<String, String>): String? {
     val main = facts["sanitary_dump_station"]?.trim()?.lowercase()
     val grey = facts["sanitary_dump_station:grey_water"]?.trim()?.lowercase()
@@ -1278,7 +1350,7 @@ internal fun maxLengthText(facts: Map<String, String>): String? {
 }
 
 private val POSITIVE_DUMP_VALUES = setOf("yes", "designated", "permissive", "only")
-private val IGNORED_DETAIL_VALUES = setOf("none", "default", "unlimited", "unknown", "unknow", "unset", "n/a", "na", "?", "-", "*")
+internal val IGNORED_DETAIL_VALUES = setOf("none", "default", "unlimited", "unknown", "unknow", "unset", "n/a", "na", "?", "-", "*")
 private val MAXLENGTH_IGNORED = IGNORED_DETAIL_VALUES
 
 internal fun seasonText(facts: Map<String, String>): String? {
@@ -1290,7 +1362,7 @@ internal fun seasonText(facts: Map<String, String>): String? {
             "Seasonal"
         }
 
-        "no", "all", "yearlong" -> {
+        in SEASON_ALL_YEAR_VALUES -> {
             "Open all year"
         }
 
@@ -1363,7 +1435,9 @@ private val SEASON_MONTH_NUMBERS: Map<String, Int> =
     )
 
 private val SEASON_RANGE_REGEX = Regex("""^([a-z0-9]+)\s*(?:-|\.\.|–|to)\s*([a-z0-9]+)$""")
-private val SEASON_ALL_YEAR_VALUES = setOf("no", "all", "yearlong", "all_year", "all year", "year_round", "year-round", "always")
+
+/** `seasonal` values that say a place is open the whole year (the place page's line and the **Open all year** filter). */
+internal val SEASON_ALL_YEAR_VALUES = setOf("no", "all", "yearlong", "all_year", "all year", "year_round", "year-round", "always")
 
 private fun parseMonthToken(raw: String): Int? {
     val token = raw.trim().lowercase().trimEnd('.')

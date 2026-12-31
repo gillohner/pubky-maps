@@ -716,7 +716,7 @@ class GuidanceServiceTest {
         assertFalse(firstReady)
 
         // Activity destroyed/disposed while permission dialog was open.
-        runtime.bindPermissionRequester(null)
+        runtime.bindPermissionRequester(requester = null)
 
         var secondAskCalls = 0
         var secondReady = false
@@ -929,9 +929,11 @@ class GuidanceServiceTest {
                 ioScope = testScope,
                 isAppForeground = background,
             )
+        // One content for both activities, as MainActivity has: the saved screen state comes back.
+        val content: @Composable () -> Unit = { BindGuidanceNotificationPermission(runtime) }
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
-            controller.get().setContent { BindGuidanceNotificationPermission(runtime) }
+            controller.get().setContent(content = content)
             shadowOf(Looper.getMainLooper()).idle()
 
             var started = false
@@ -942,7 +944,7 @@ class GuidanceServiceTest {
             // Dark-mode / font-scale / locale change recreates Activity while system dialog is open.
             controller.recreate()
             shadowOf(Looper.getMainLooper()).idle()
-            controller.get().setContent { BindGuidanceNotificationPermission(runtime) }
+            controller.get().setContent(content = content)
             shadowOf(Looper.getMainLooper()).idle()
 
             assertFalse("Start must still wait for permission dialog answer after recreation", started)
@@ -1025,6 +1027,46 @@ class GuidanceServiceTest {
         runtime.prepareStart { secondStarted = true }
         assertFalse(firstStarted)
         assertTrue("A later Start goes on once the finished activity's Start is dropped", secondStarted)
+    }
+
+    @Test
+    fun freshActivityAfterOneDestroyedBehindTheNotificationDialogDropsItsStartSoALaterStartWorks() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
+        val content: @Composable () -> Unit = { BindGuidanceNotificationPermission(runtime) }
+        val first = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        first.get().setContent(content = content)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        var firstStarted = false
+        runtime.prepareStart { firstStarted = true }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull("First Start shows the notification question", shadowOf(first.get()).lastRequestedPermission)
+
+        // Android destroys the activity behind the dialog for memory, then it never comes back:
+        // the task is swiped away while the process lives, and a launcher start makes a fresh one.
+        first
+            .pause()
+            .stop()
+            .saveInstanceState(Bundle())
+            .destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(first.get().isFinishing)
+
+        val second = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            second.get().setContent(content = content)
+            shadowOf(Looper.getMainLooper()).idle()
+            var secondStarted = false
+            runtime.prepareStart { secondStarted = true }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("The fresh activity never gets the old question's answer", firstStarted)
+            assertNull("The question was asked once already", shadowOf(second.get()).lastRequestedPermission)
+            assertTrue("A Start on the fresh activity goes on", secondStarted)
+        } finally {
+            second.destroy()
+        }
     }
 
     @Test

@@ -1812,6 +1812,9 @@ private fun OsmDetailRows(
         osm.dumpStation?.let { DetailRow(AppIcons.Info, it) }
         osm.maxLength?.let { DetailRow(AppIcons.Straighten, it) }
         osm.season?.let { DetailRow(AppIcons.Event, it) }
+        osm.toilets?.let { DetailRow(AppIcons.Wc, it) }
+        osm.shower?.let { DetailRow(AppIcons.Shower, it) }
+        osm.dogs?.let { DetailRow(AppIcons.Pets, it) }
         osm.phone?.let { phone ->
             val tel = OsmDetails.telUri(phone)
             DetailRow(AppIcons.Phone, phone, if (tel != null) "Call" else null, onClick = tel?.let { { actions.onOpenLink(it) } })

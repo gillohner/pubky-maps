@@ -14,6 +14,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.ChargerStatusIndex
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.IGNORED_DETAIL_VALUES
 import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.OsmChargerCandidate
 import to.pubky.maps.place.OsmDetails
@@ -21,6 +22,7 @@ import to.pubky.maps.place.OvernightRowSummary
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.SEASON_ALL_YEAR_VALUES
 import to.pubky.maps.place.defaultPlaceClock
 import to.pubky.maps.place.geoUri
 import to.pubky.maps.place.isAddressOrBuildingPlace
@@ -1903,13 +1905,31 @@ internal fun SearchResult.matchesOvernightFilter(
     val isStandaloneDumpStation =
         place.facts["amenity"]?.trim()?.equals("sanitary_dump_station", ignoreCase = true) == true && details?.dumpStation == null
     if (filters.dump && details?.hasDumpStation != true && !isStandaloneDumpStation) return false
+    if (filters.toilets && details?.hasToilets != true) return false
+    if (filters.showers && details?.hasShower != true) return false
+    if (filters.dogs && details?.allowsDogs != true) return false
     if (filters.noCampsites && isCampsitePlace()) return false
-    if (filters.openNow) {
+    if (filters.openNow || filters.allYear) {
         val hours = openingHours ?: details?.openingHours ?: place.facts["opening_hours"]
         val seasonal = place.facts["seasonal"] ?: rawSeasonalFromDisplay(details?.season)
-        if (!isOvernightOpenOrInSeason(hours, seasonal, place.point, clock)) return false
+        if (filters.allYear && !isOpenAllYear(hours, seasonal)) return false
+        if (filters.openNow && !isOvernightOpenOrInSeason(hours, seasonal, place.point, clock)) return false
     }
     return true
+}
+
+/**
+ * True when a site says it is open the whole year: `seasonal=no` (or another of [SEASON_ALL_YEAR_VALUES]), or no
+ * `seasonal` (or one that says nothing, such as `unknown`) and `opening_hours=24/7`. A site that
+ * says nothing is left out.
+ */
+internal fun isOpenAllYear(
+    hours: String?,
+    seasonal: String?,
+): Boolean {
+    val season = seasonal?.trim()?.lowercase()?.takeUnless { it.isEmpty() || it in IGNORED_DETAIL_VALUES }
+    if (season != null) return season in SEASON_ALL_YEAR_VALUES
+    return hours?.trim() == "24/7"
 }
 
 internal fun List<SearchResult>.applyOvernightFilter(

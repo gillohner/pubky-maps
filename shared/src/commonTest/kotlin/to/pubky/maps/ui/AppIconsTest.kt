@@ -56,6 +56,8 @@ class AppIconsTest {
             AppIcons.Hotel,
             AppIcons.Valve,
             AppIcons.Wc,
+            AppIcons.Shower,
+            AppIcons.Pets,
             AppIcons.Group,
             AppIcons.Warning,
             AppIcons.Tune,

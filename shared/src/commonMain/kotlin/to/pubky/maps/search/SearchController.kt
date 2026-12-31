@@ -75,6 +75,8 @@ data class SearchState(
     val offlineMaps: SourceState = SourceState.Idle,
     /** Offline maps were searched for a category with required facts (such as `"fuel:lpg"`) that their details lack. */
     val offlineMissingFactKeys: Boolean = false,
+    /** The overnight filters whose tags the offline maps searched for an overnight category lack (see [overnightFiltersWithoutFacts]). */
+    val offlineOvernightWithoutFacts: Set<OvernightFilter> = emptySet(),
     /** The category resolved for [resultsCategoryQuery] (using phone, English, or local country languages). */
     val resultsCategory: SearchCategory? = null,
     val resultsCategoryQuery: String = "",
@@ -1632,6 +1634,7 @@ class SearchController(
             overpass = SourceState.Idle,
             offlineMaps = SourceState.Idle,
             offlineMissingFactKeys = false,
+            offlineOvernightWithoutFacts = emptySet(),
             resultsCategory = null,
             resultsCategoryQuery = "",
             farLeftOut = false,
@@ -1674,6 +1677,7 @@ class SearchController(
         overpass = SourceState.Idle,
         offlineMaps = SourceState.Idle,
         offlineMissingFactKeys = false,
+        offlineOvernightWithoutFacts = emptySet(),
         resultsCategory = null,
         resultsCategoryQuery = "",
         farLeftOut = false,
@@ -1774,6 +1778,7 @@ class SearchController(
                 overpass = answers.overpassState,
                 offlineMaps = answers.offlineState,
                 offlineMissingFactKeys = answers.offlineMissingFactKeys,
+                offlineOvernightWithoutFacts = answers.offlineOvernightWithoutFacts,
                 resultsViewKnown = area.view != null,
             )
         return next.copy(
@@ -2308,6 +2313,7 @@ class SearchController(
                     offlineMaps = offlineState,
                     filters = nextFilters,
                     offlineMissingFactKeys = false,
+                    offlineOvernightWithoutFacts = emptySet(),
                     chargerStatusFailed = false,
                     mapMovedSinceAsked = if (keepUserMoved) it.mapMovedSinceAsked else false,
                     scopePickedFor = null,
@@ -2711,6 +2717,14 @@ class SearchController(
                                     )
                                 },
                             )
+                            // After the places are shown: which overnight filters these maps cannot answer, for the
+                            // empty list's line once a chip leaves nothing (the chips re-filter without asking again).
+                            if (category.isOvernightCategory()) {
+                                val overnightWithoutFacts = offline.overnightFiltersWithoutFacts(area)
+                                if (overnightWithoutFacts.isNotEmpty()) {
+                                    publish(answers.updateAndGet { it.copy(offlineOvernightWithoutFacts = overnightWithoutFacts) })
+                                }
+                            }
                         } else {
                             publish(
                                 answers.updateAndGet {
@@ -2942,6 +2956,7 @@ class SearchController(
         val offline: List<OfflinePlace> = emptyList(),
         val offlineState: SourceState = SourceState.Idle,
         val offlineMissingFactKeys: Boolean = false,
+        val offlineOvernightWithoutFacts: Set<OvernightFilter> = emptySet(),
         /** The opening hours kept for the answers' elements. */
         val hours: Map<OsmId, String> = emptyMap(),
         /** The full OSM tags kept for the answers' elements. */
