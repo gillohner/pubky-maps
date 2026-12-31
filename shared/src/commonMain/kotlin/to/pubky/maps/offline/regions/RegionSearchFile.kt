@@ -123,6 +123,7 @@ internal class RegionSearchFile private constructor(
 
     /** The kinds of the town and district labels, which come first among the places with a word. */
     private val labelKinds: List<Long> = kinds.filterValues { it.key == "place" }.keys.sorted()
+    private val labelKindSet: Set<Long> = labelKinds.toSet()
 
     /** The region's place labels that name the places around them, read once. */
     private val localities: Localities by lazy {
@@ -180,31 +181,43 @@ internal class RegionSearchFile private constructor(
             .takeUnless { it == NO_TERM }
 
     /**
-     * What the file answered about a word, kept: the file never changes, one search asks about a
-     * word several times, and the next key typed asks about the same words again. Threads may
-     * ask together; one that loses its answer to another's asks the file once more.
+     * What the file answered, kept: the file never changes, one search asks about a word or kind set
+     * several times, and the next key typed asks about the same words again. Threads may ask
+     * together; one that loses its answer to another's asks the file once more.
      */
-    private class Kept<V : Any> {
+    private class Kept<K : Any, V : Any>(
+        private val maxEntries: Int = KEPT_WORDS,
+    ) {
         @Volatile
-        private var answers: Map<String, V> = emptyMap()
+        private var answers: Map<K, V> = emptyMap()
 
         inline fun of(
-            word: String,
+            key: K,
             ask: () -> V,
         ): V {
-            answers[word]?.let { return it }
+            answers[key]?.let { return it }
             val answer = ask()
             val known = answers
-            answers = if (known.size >= KEPT_WORDS) mapOf(word to answer) else known + (word to answer)
+            answers = if (known.size >= maxEntries) mapOf(key to answer) else known + (key to answer)
             return answer
         }
     }
 
-    private val ranges = Kept<LongRange>()
-    private val terms = Kept<Long>()
-    private val countsFrom = Kept<Long>()
-    private val counts = Kept<Long>()
-    private val detailKeys = Kept<Boolean>()
+    private data class KindRowsKey(
+        val ofKinds: List<Long>,
+        val viewArgs: List<Long>,
+        val lat: Long,
+        val lon: Long,
+        val limit: Long,
+        val sortLabels: Boolean,
+    )
+
+    private val ranges = Kept<String, LongRange>()
+    private val terms = Kept<String, Long>()
+    private val countsFrom = Kept<String, Long>()
+    private val counts = Kept<String, Long>()
+    private val detailKeys = Kept<String, Boolean>()
+    private val kindRows = Kept<KindRowsKey, List<Row>>(KEPT_KIND_QUERIES)
 
     /** Whether any row in this file's `details` table contains JSON key [key]. */
     fun hasDetailKey(key: String): Boolean =
@@ -450,7 +463,7 @@ internal class RegionSearchFile private constructor(
         }
         if (ofKinds.isNotEmpty()) found += ofKinds(ofKinds, view, near, limit, labelsFirst)
         val nearest = compareBy(near::of)
-        val ordered = if (labelsFirst) compareBy<Row> { it.kind !in labelKinds }.then(nearest) else nearest
+        val ordered = if (labelsFirst) compareBy<Row> { it.kind !in labelKindSet }.then(nearest) else nearest
         return places(found.distinctBy { it.id }.sortedWith(ordered).take(limit.toInt()))
     }
 
@@ -460,13 +473,23 @@ internal class RegionSearchFile private constructor(
         near: Near,
         limit: Long,
         labelsFirst: Boolean,
-    ): List<Row> =
-        db.query(
-            "SELECT $COLUMNS FROM place p WHERE p.kind IN (${ofKinds.joinToString(",")})${inView(view)} " +
-                "ORDER BY ${order(labelsFirst)} LIMIT ?",
-            viewArgs(view) + near.args + limit,
-            ::row,
-        )
+    ): List<Row> {
+        // When every matching kind is non-label (or every one is a label), SQLite's label sort is constant.
+        val sortLabels =
+            labelsFirst &&
+                labelKindSet.isNotEmpty() &&
+                ofKinds.any { it in labelKindSet } &&
+                ofKinds.any { it !in labelKindSet }
+        val vArgs = viewArgs(view)
+        return kindRows.of(KindRowsKey(ofKinds, vArgs, near.lat, near.lon, limit, sortLabels)) {
+            db.query(
+                "SELECT $COLUMNS FROM place p WHERE p.kind IN (${ofKinds.joinToString(",")})${inView(view)} " +
+                    "ORDER BY ${order(sortLabels)} LIMIT ?",
+                vArgs + near.args + limit,
+                ::row,
+            )
+        }
+    }
 
     private fun inView(view: GeoBox?): String = if (view == null) "" else " AND p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?"
 
@@ -592,8 +615,8 @@ internal class RegionSearchFile private constructor(
     private class Near(
         at: GeoPoint,
     ) {
-        private val lat = e7(at.lat)
-        private val lon = e7(at.lon)
+        val lat = e7(at.lat)
+        val lon = e7(at.lon)
         val args: List<Long> = listOf(lat, lat, lon, lon, lon, lon)
 
         fun of(row: Row): Double = distance(row.lat, row.lon)
@@ -1191,8 +1214,9 @@ internal class RegionSearchFile private constructor(
         /** A word in more places than this is read through the cells of a view, not through the words. */
         private const val THROUGH_WORDS = 5_000L
 
-        /** How many words' answers are kept, and what is kept for a word the file does not have. */
+        /** How many words' or kind queries' answers are kept, and what is kept for a word the file does not have. */
         private const val KEPT_WORDS = 256
+        private const val KEPT_KIND_QUERIES = 16
         private const val NO_TERM = -1L
 
         /** The first houses of an answer whose places at the same address are listed too, and how near the house those lie. */

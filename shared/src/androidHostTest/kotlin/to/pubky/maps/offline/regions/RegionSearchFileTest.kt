@@ -888,4 +888,128 @@ class RegionSearchFileTest {
             custom.close()
         }
     }
+
+    @Test
+    fun ofKindsSkipsLabelSortAndReusesExactQueryWhenNoMixedLabelKindsExist() {
+        val dbPath = File(dir, "of-kinds-reuse.search.db")
+        val townOsmId = 99_999L
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE term (id INTEGER PRIMARY KEY, word TEXT NOT NULL, places INTEGER NOT NULL, streets INTEGER NOT NULL)",
+                    "CREATE TABLE word (term INTEGER NOT NULL, place INTEGER NOT NULL)",
+                    "CREATE TABLE place_word (place INTEGER NOT NULL, term INTEGER NOT NULL)",
+                    "INSERT INTO meta VALUES ('west','80000000'),('south','470000000'),('east','80400000'),('north','470400000')",
+                    "INSERT INTO kind VALUES " +
+                        "(1,'amenity','cafe',0,450)," +
+                        "(2,'place','town',0,1)," +
+                        "(3,'amenity','townhall',0,450)," +
+                        "(4,'place','village',0,450)",
+                    "INSERT INTO term VALUES (1,'cafeteria',1,0)",
+                ).forEach(st::execute)
+                val inserts = ArrayList<String>()
+                var id = 1
+                // 449 cafes clustered around (47.001, 8.001) plus 1 farther east/north for centre/view checks.
+                repeat(449) { i ->
+                    val lat = 470_010_000L + (i % 25) * 100L
+                    val lon = 80_010_000L + (i / 25) * 100L
+                    inserts += "($id,'Kaffee $i',NULL,0,$id,1,$lat,$lon,NULL,NULL,NULL,NULL)"
+                    id++
+                }
+                val farCafeId = id++
+                inserts += "($farCafeId,'Kaffee Fern',NULL,0,$farCafeId,1,470250000,80250000,NULL,NULL,NULL,NULL)"
+                val cafeteriaId = id++
+                inserts += "($cafeteriaId,'Cafeteria Nord',NULL,0,$cafeteriaId,1,470010050,80010050,NULL,NULL,NULL,NULL)"
+                st.execute("INSERT INTO word VALUES (1,$cafeteriaId)")
+                // 450 villages (all label kinds) so countFrom("village") > 400.
+                repeat(450) { i ->
+                    val lat = 470_010_000L + (i % 25) * 100L
+                    val lon = 80_010_000L + (i / 25) * 100L
+                    inserts += "($id,'Dorf $i',NULL,0,$id,4,$lat,$lon,NULL,NULL,NULL,NULL)"
+                    id++
+                }
+                // 450 townhalls ("Town hall") near (47.001, 8.001) and 1 place=town ("Town") farther away.
+                repeat(450) { i ->
+                    val lat = 470_010_000L + (i % 25) * 100L
+                    val lon = 80_010_000L + (i / 25) * 100L
+                    inserts += "($id,'Rathaus $i',NULL,0,$id,3,$lat,$lon,NULL,NULL,NULL,NULL)"
+                    id++
+                }
+                inserts += "($id,'Town',NULL,0,$townOsmId,2,470200000,80200000,NULL,NULL,NULL,NULL)"
+                st.execute("INSERT INTO place VALUES ${inserts.joinToString(",")}")
+            }
+        }
+        val sqlLog = ArrayList<String>()
+        val inner = JdbcSqliteReader(dbPath.toOkioPath())
+        val spy =
+            object : SqliteReader {
+                override fun <T> query(
+                    sql: String,
+                    args: List<Any?>,
+                    read: (SqliteRow) -> T,
+                ): List<T> {
+                    sqlLog += sql
+                    return inner.query(sql, args, read)
+                }
+
+                override fun close() = inner.close()
+            }
+        val custom = RegionSearchFile.open(spy)
+        try {
+            val searcher = WordSearch(custom)
+            val area1 = SearchArea(GeoPoint(47.001, 8.001), zoom = 15.0, halfDiagonalMeters = 1_500.0)
+
+            // Non-label kinds ("cafe"): exact reuses from's ofKinds answer and drops p.kind IN (...) DESC.
+            sqlLog.clear()
+            val cafesAt1 = searcher.search("cafe", area1)
+            assertEquals(30, cafesAt1.size)
+            val cafeKindQueries = sqlLog.filter { it.startsWith("SELECT ") && "FROM place p WHERE p.kind IN (1)" in it }
+            assertEquals(1, cafeKindQueries.size, "expected 1 ofKinds query for cafe, got: $cafeKindQueries")
+            assertTrue("DESC" !in cafeKindQueries.single(), "non-label ofKinds should drop label sort: ${cafeKindQueries.single()}")
+
+            // Label-only kinds ("village"): exact reuses from's ofKinds answer and drops p.kind IN (...) DESC.
+            sqlLog.clear()
+            val villages = searcher.search("village", area1)
+            assertEquals(30, villages.size)
+            val villageKindQueries = sqlLog.filter { it.startsWith("SELECT ") && "FROM place p WHERE p.kind IN (4)" in it }
+            assertEquals(1, villageKindQueries.size, "expected 1 ofKinds query for village, got: $villageKindQueries")
+            assertTrue("DESC" !in villageKindQueries.single(), "label-only ofKinds should drop label sort: ${villageKindQueries.single()}")
+
+            // Moving the centre must miss the cache and return the café near area2 first.
+            sqlLog.clear()
+            val area2 = SearchArea(GeoPoint(47.025, 8.025), zoom = 15.0, halfDiagonalMeters = 1_500.0)
+            val cafesAt2 = searcher.search("cafe", area2)
+            assertEquals("Kaffee Fern", cafesAt2.first().name)
+            val cafeQueriesAt2 = sqlLog.filter { it.startsWith("SELECT ") && "FROM place p WHERE p.kind IN (1)" in it }
+            assertEquals(1, cafeQueriesAt2.size, "expected 1 ofKinds query at area2, got: $cafeQueriesAt2")
+
+            // A view query must not reuse view=null cache and must find the café inside the view.
+            sqlLog.clear()
+            val farView = GeoBox(west = 8.024, south = 47.024, east = 8.026, north = 47.026)
+            val cafesWithView = searcher.search("cafe", area1.copy(view = farView))
+            assertEquals("Kaffee Fern", cafesWithView.first().name)
+            assertTrue(sqlLog.any { "FROM place p WHERE p.kind IN (1) AND p.lat BETWEEN" in it })
+
+            // Mixed label + non-label kinds ("town" -> place=town + amenity=townhall): exact MUST still sort labels first.
+            sqlLog.clear()
+            val towns = searcher.search("town", area1)
+            assertEquals(OsmId(OsmType.Node, townOsmId), towns.first().osm)
+            assertEquals(OsmId(OsmType.Node, townOsmId), custom.exact("town", area1.centre, 400).first().osm)
+            val mixedQueries = sqlLog.filter { it.startsWith("SELECT ") && "FROM place p WHERE p.kind IN (2,3)" in it }
+            assertEquals(2, mixedQueries.size, "mixed label/non-label kinds must not reuse unsorted from() answer: $mixedQueries")
+            assertTrue("DESC" !in mixedQueries[0], "from() should not sort labels first: ${mixedQueries[0]}")
+            assertTrue("p.kind IN (2,4) DESC" in mixedQueries[1], "exact() must keep label sort: ${mixedQueries[1]}")
+        } finally {
+            custom.close()
+        }
+    }
 }
