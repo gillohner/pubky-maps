@@ -43,6 +43,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.write.ROW_LINES
+import to.pubky.maps.write.RowFacts
 
 /**
  * Wrapping cloud of the user's tags on the You page: each distinct tag appears once with its place
@@ -186,7 +187,7 @@ internal fun TagPlacesPage(
                                         place.supporting?.let {
                                             Text(it, maxLines = SUPPORTING_MAX_LINES, overflow = TextOverflow.Ellipsis)
                                         }
-                                        if (place.pending) KeptAndPendingRow(facts = null, kept = null, pending = true)
+                                        if (place.pending) RowFacts(facts = null, kept = null, pending = true)
                                     }
                                 }
                             } else {

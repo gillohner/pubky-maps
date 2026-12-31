@@ -67,7 +67,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -91,7 +90,6 @@ import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
-import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.makeRoom
 
@@ -1305,15 +1303,7 @@ private fun CollectionPage(
 @Composable
 private fun CollectionFacts(list: OwnList) {
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-        KeptLine(list.kept) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (list.pending) {
-                    TextIcon(AppIcons.Schedule, contentDescription = null, size = PendingIconSize)
-                    Spacer(Modifier.width(Space.xs))
-                }
-                Text(rowFactsText(list.placesText, list.pending))
-            }
-        }
+        KeptLine(list.kept) { FactsText(list.placesText, list.pending) }
         Text(
             list.kept.explanation,
             style = MaterialTheme.typography.bodyMedium,
@@ -1433,41 +1423,6 @@ private fun PlaceRow(
         modifier = interactionModifier,
     )
 }
-
-/**
- * A row's facts and marks: [facts] ("2 places"), the badge of where it is kept when that differs
- * from the page ([kept] not null), and the clock of what waits to be sent ([pending]).
- */
-@Composable
-private fun RowFacts(
-    facts: String?,
-    kept: Kept?,
-    pending: Boolean,
-) {
-    val text: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (pending) {
-                TextIcon(AppIcons.Schedule, contentDescription = null, size = PendingIconSize)
-                Spacer(Modifier.width(Space.xs))
-            }
-            Text(rowFactsText(facts, pending))
-        }
-    }
-    when {
-        kept != null && (facts != null || pending) -> KeptLine(kept, text = text)
-        kept != null -> KeptBadge(kept)
-        else -> text()
-    }
-}
-
-/** A row's facts in words: "2 places", "2 places · not sent yet", "Not sent yet". */
-internal fun rowFactsText(
-    facts: String?,
-    pending: Boolean,
-): String = listOfNotNull(facts, "not sent yet".takeIf { pending }).joinToString(" · ").replaceFirstChar { it.uppercase() }
-
-/** The clock beside "Not sent yet", in sp so it grows with the text. */
-private val PendingIconSize = 16.sp
 
 /**
  * Where a page's rows are kept, said once at its top: the badge and its sentence. With [others],

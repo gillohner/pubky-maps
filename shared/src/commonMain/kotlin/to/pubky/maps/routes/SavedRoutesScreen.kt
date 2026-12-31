@@ -65,7 +65,7 @@ import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.currentDistanceUnit
-import to.pubky.maps.you.KeptAndPendingRow
+import to.pubky.maps.write.RowFacts
 
 private val MINI_MAP_LIST_SIZE = 64.dp
 private val NARROW_STACK_WIDTH = 340.dp
@@ -230,7 +230,7 @@ private fun SavedRouteRow(
                 modifier = Modifier.semantics { contentDescription = spokenFacts },
             )
             if (showStorageBadges || route.pending) {
-                KeptAndPendingRow(
+                RowFacts(
                     facts = null,
                     kept = if (showStorageBadges) route.kept else null,
                     pending = route.pending,
