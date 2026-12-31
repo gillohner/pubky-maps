@@ -131,7 +131,10 @@ class FrameTimingBenchmark {
             // scripts/ci/frame-timing.sh moves the GPS along the route meanwhile.
             settle(GUIDANCE_MS)
             tapLabel("End", "the guidance ended by itself")
-            waitForLabel(ROUTE_SUMMARY, "End did not show the route again")
+            // The guidance bar shows the same time and way left as the route sheet: the route
+            // panel's Swap is what only the route shows.
+            waitForLabel(ROUTE_SWAP, "End did not show the route again")
+            waitForLabel(ROUTE_SUMMARY, "End did not show the route's time and length again")
         }
 
     /** You -> Settings scrolled, Offline maps opened (its region list cannot be fetched: [CLOSED_PORT]), back to the map. */

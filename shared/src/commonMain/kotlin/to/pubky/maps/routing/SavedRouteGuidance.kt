@@ -2,6 +2,7 @@ package to.pubky.maps.routing
 
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routes.simplifyRoutePoints
+import to.pubky.maps.ui.FACT_SEPARATOR
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.time.ComparableTimeMark
@@ -207,9 +208,9 @@ internal fun lineOnlyReasonText(
 ): String {
     val base =
         when {
-            offlineMode -> "Offline · following the line without turns"
-            answer is RouteAnswer.NoRoute -> "Couldn't match to roads · following the line"
-            else -> "No routing server · following the line"
+            offlineMode -> "Offline${FACT_SEPARATOR}following the line without turns"
+            answer is RouteAnswer.NoRoute -> "Couldn't match to roads${FACT_SEPARATOR}following the line"
+            else -> "No routing server${FACT_SEPARATOR}following the line"
         }
     return if (hasLongPartGap) "$base. $PART_GAP_NOTICE_TEXT" else base
 }

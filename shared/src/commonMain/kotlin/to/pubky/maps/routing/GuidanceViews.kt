@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,6 +72,7 @@ import to.pubky.maps.search.OvernightFilter
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
@@ -79,6 +82,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.factsLine
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -410,7 +414,7 @@ private fun transitGuidanceText(
                     ?: placeName
             val nextHint =
                 progress.nextTransitLeg
-                    ?.let { " · ${it.badgeLabel} at ${transitDepartureClock(it, now)}" }
+                    ?.let { "$FACT_SEPARATOR${it.badgeLabel} at ${transitDepartureClock(it, now)}" }
                     .orEmpty()
             val title =
                 if (dist != null) {
@@ -450,7 +454,7 @@ private fun transitBoardHint(
     val clock = transitDepartureClock(leg, now)
     val plat =
         leg.from.shownTrack
-            ?.let { " · ${formatPlatformLabel(it, leg.mode)}" }
+            ?.let { "$FACT_SEPARATOR${formatPlatformLabel(it, leg.mode)}" }
             .orEmpty()
     return if (clock.isNotEmpty()) "${leg.badgeLabel} at $clock$plat" else "${leg.badgeLabel}$plat"
 }
@@ -462,12 +466,12 @@ private fun transitBoardDetail(
     val clock = transitDepartureClock(leg, now)
     val plat = leg.from.shownTrack?.let { formatPlatformLabel(it, leg.mode) }
     val dir = leg.headsign?.let { "→ $it" }
-    return listOfNotNull(
+    return factsLine(
         leg.from.name.takeIf { it.isNotBlank() },
         clock.takeIf { it.isNotEmpty() },
         plat,
         dir,
-    ).joinToString(" · ")
+    )
 }
 
 private fun transitAlightDetail(
@@ -488,7 +492,7 @@ private fun transitAlightDetail(
         }
     val plat = leg.to.shownTrack?.let { formatPlatformLabel(it, leg.mode) }
     val thenNext = nextTransitLeg?.let { "Then ${it.badgeLabel}" }
-    return listOfNotNull(leg.to.name, arr, plat, thenNext).joinToString(" · ")
+    return factsLine(leg.to.name, arr, plat, thenNext)
 }
 
 private fun transitRideDetail(
@@ -508,8 +512,7 @@ private fun transitRideDetail(
             "$clock$delay"
         }
     val count = if (stopsRemaining > 1) "$stopsRemaining stops" else null
-    val alight = listOfNotNull("Get off at ${leg.to.name}", arr).joinToString(" · ")
-    return listOfNotNull(count, alight).joinToString(" · ")
+    return factsLine(count, "Get off at ${leg.to.name}", arr)
 }
 
 /** "12 min · 3.4 km": the time and the way left; null before the user's place on the route is known. */
@@ -519,7 +522,7 @@ fun guidanceLeftText(
 ): String? {
     val progress = directions.progress ?: return null
     if (directions.status !is RouteStatus.Found) return null
-    return "${durationText(progress.secondsLeft)} · ${formatDistance(progress.metersLeft, unit)}"
+    return factsLine(durationText(progress.secondsLeft), formatDistance(progress.metersLeft, unit))
 }
 
 /**
@@ -1102,10 +1105,27 @@ private fun GuidanceIcon.vector(directions: Directions): ImageVector =
         GuidanceIcon.Other -> AppIcons.Navigation
     }
 
+/** The speed limit at a camera ("50 km/h") as a round pill. */
+@Composable
+private fun CameraSpeedLimitPill(limit: String) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(
+            text = limit,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = Space.sm, vertical = 2.dp),
+        )
+    }
+}
+
 /**
  * One quiet strip under [GuidanceBanner] when a Car route approaches or drives through an
  * enforcement camera, average-speed zone, or danger zone.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CameraWarningStrip(
     warning: CameraWarning?,
@@ -1139,24 +1159,22 @@ fun CameraWarningStrip(
                 horizontalArrangement = Arrangement.spacedBy(Space.sm),
             ) {
                 LabelIcon(AppIcons.Camera, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    text = cameraWarningText(shown, currentDistanceUnit),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                if (limit != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ) {
-                        Text(
-                            text = limit,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = Space.sm, vertical = 2.dp),
-                        )
-                    }
+                // The limit sits at the row's end while the words fit beside it, and goes under them
+                // when they do not: at a large font on a split screen, "50 km/h" beside the words took
+                // most of the row and left the warning a few letters a line ("camera / · 350 / m").
+                FlowRow(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(Space.xs),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = cameraWarningText(shown, currentDistanceUnit),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(end = Space.sm),
+                    )
+                    if (limit != null) CameraSpeedLimitPill(limit)
                 }
             }
         }

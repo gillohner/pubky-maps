@@ -437,6 +437,14 @@ planning fades out under them; when it ends they slide out again and route plann
   stay off across the whole route).
   A passed camera goes quiet immediately, and turning **Camera warnings** or **Camera rules by
   country** off/on updates the active guidance warning right away.
+  The limit badge sits at the strip's end while the words fit beside it, and under them when they
+  do not, so at a large font on a split screen the warning keeps the strip's width; the distance
+  keeps its number and unit on one line.
+- When a line of facts wraps at a large font during guidance or on a public transport trip (the
+  bar's time and way left, the camera warning, the next departure while walking, where to board or
+  get off, a trip's time and changes, "From … · Pl. 3", a change's walk, a missed connection, a
+  stop's platform, a run's stops and operator, a line opened from the map, the "following the
+  line" note, the guidance notification), the dot stays at the end of a line, so no line starts with "·".
 - A bar at the bottom with the time and the way left, when you get there ("Arrive at 14:32"), and
   **End**. The place's name is in the banner when you arrive, and the bar then says only when you
   did ("Arrived at 14:31").

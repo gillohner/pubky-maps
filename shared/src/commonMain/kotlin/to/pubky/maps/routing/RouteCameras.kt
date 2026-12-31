@@ -19,6 +19,7 @@ import to.pubky.maps.place.parseBoundaryBounds
 import to.pubky.maps.place.parseBoundaryRing
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.FACT_SEPARATOR
+import to.pubky.maps.ui.unbrokenFact
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
@@ -1572,20 +1573,20 @@ fun cameraWarningText(
         }
 
         CameraKind.AverageSpeed -> {
-            val dist = formatDistance(warning.metersAhead ?: 0.0, unit)
-            if (warning.inZone) "Average speed zone · $dist left" else "Average speed zone · $dist"
+            val dist = unbrokenFact(formatDistance(warning.metersAhead ?: 0.0, unit))
+            if (warning.inZone) "Average speed zone$FACT_SEPARATOR$dist left" else "Average speed zone$FACT_SEPARATOR$dist"
         }
 
         CameraKind.Speed -> {
-            "Speed camera · ${formatDistance(warning.metersAhead ?: 0.0, unit)}"
+            "Speed camera$FACT_SEPARATOR${unbrokenFact(formatDistance(warning.metersAhead ?: 0.0, unit))}"
         }
 
         CameraKind.RedLight -> {
-            "Red light camera · ${formatDistance(warning.metersAhead ?: 0.0, unit)}"
+            "Red light camera$FACT_SEPARATOR${unbrokenFact(formatDistance(warning.metersAhead ?: 0.0, unit))}"
         }
 
         CameraKind.SpeedAndRedLight -> {
-            "Speed and red light camera · ${formatDistance(warning.metersAhead ?: 0.0, unit)}"
+            "Speed and red light camera$FACT_SEPARATOR${unbrokenFact(formatDistance(warning.metersAhead ?: 0.0, unit))}"
         }
     }
 

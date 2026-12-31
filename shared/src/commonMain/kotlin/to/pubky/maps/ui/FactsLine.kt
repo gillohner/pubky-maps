@@ -16,3 +16,9 @@ fun factsLine(vararg parts: String?): String = parts.filterNotNull().joinToStrin
  * reach a row, such as a place's stored summary ("Café · Napfgasse 4, 8001 Zürich").
  */
 fun keepFactSeparators(text: String): String = text.replace(" · ", FACT_SEPARATOR)
+
+/**
+ * [fact] with its spaces as no-break spaces, so a short fact such as a distance ("350 m") never
+ * leaves its unit alone on the next line once the dot before it holds on to the word in front.
+ */
+fun unbrokenFact(fact: String): String = fact.replace(' ', '\u00A0')

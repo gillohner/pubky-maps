@@ -4,6 +4,7 @@ import kotlinx.datetime.TimeZone
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.guidanceRouteAgainPosition
+import to.pubky.maps.ui.FACT_SEPARATOR
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -75,9 +76,9 @@ class GuidanceNotificationTest {
         val now = Instant.parse("2026-12-30T10:00:00Z")
         val content = guidanceNotificationContent(d, now = now, unit = DistanceUnit.Kilometres, phoneZone = TimeZone.UTC)
         assertNotNull(content)
-        assertTrue(content.title.endsWith(" · Turn right onto Museumstrasse."), "unexpected title: ${content.title}")
+        assertTrue(content.title.endsWith("\u00A0· Turn right onto Museumstrasse."), "unexpected title: ${content.title}")
         assertTrue(content.body.contains("Arrive at 10:05") || content.body.contains("Arrive at 11:05"), "unexpected body: ${content.body}")
-        assertTrue(content.body.contains("5 min · "), "unexpected body: ${content.body}")
+        assertTrue(content.body.contains("5 min\u00A0· "), "unexpected body: ${content.body}")
     }
 
     @Test
@@ -208,6 +209,88 @@ class GuidanceNotificationTest {
         assertEquals("Get off at Kunsthaus", content.title)
         assertTrue(content.body.contains("Walk to Kunsthaus Zurich"), "unexpected body: ${content.body}")
         assertTrue(content.body.contains("Arrive at 10:35"), "unexpected body: ${content.body}")
+    }
+
+    @Test
+    fun `transit guidance lines keep the dot with the fact before it`() {
+        val t0 = Instant.parse("2026-12-30T10:05:00Z")
+        val t1 = Instant.parse("2026-12-30T10:35:00Z")
+        val t2 = Instant.parse("2026-12-30T10:40:00Z")
+
+        fun leg(
+            line: String,
+            from: TransitStopPoint,
+            to: TransitStopPoint,
+        ) = TransitLeg(
+            mode = TransitLegMode.Tram,
+            routeShortName = line,
+            routeLongName = null,
+            routeColorHex = null,
+            routeTextColorHex = null,
+            headsign = to.name,
+            agencyName = "VBZ",
+            from = from,
+            to = to,
+            durationSeconds = 1800L,
+            distanceMeters = 1400.0,
+            points = listOf(origin, dest),
+            intermediateStops = emptyList(),
+            realTime = true,
+            cancelled = false,
+        )
+        val tram =
+            leg(
+                "4",
+                TransitStopPoint("Hauptbahnhof", origin, track = "3", time = t0, timeZoneId = "UTC"),
+                TransitStopPoint("Kunsthaus", dest, track = "1", arrivalTime = t1, timeZoneId = "UTC"),
+            )
+        val bus =
+            leg(
+                "31",
+                TransitStopPoint("Kunsthaus", dest, track = "2", time = t2, timeZoneId = "UTC"),
+                TransitStopPoint("Hegibachplatz", mid, arrivalTime = t2, timeZoneId = "UTC"),
+            )
+        val trip = TransitItinerary("trip-1", t0, t2, 2100L, 1, listOf(tram, bus))
+
+        fun detail(
+            kind: TransitStepKind,
+            stopsRemaining: Int = 0,
+        ): String {
+            val d =
+                Directions(
+                    placeUri = "osm:node/1",
+                    place = dest,
+                    mode = TravelMode.Transit,
+                    position = origin,
+                    status = RouteStatus.TransitFound(plan = TransitPlan(itineraries = listOf(trip), server = "s")),
+                    guiding = true,
+                    transitProgress =
+                        TransitProgress(
+                            legIndex = 0,
+                            kind = kind,
+                            leg = tram,
+                            nextTransitLeg = bus,
+                            nextStop = null,
+                            stopsRemaining = stopsRemaining,
+                            metersToTarget = 30.0,
+                            secondsLeft = 600.0,
+                            expectedArrival = t2,
+                            expectedDelayMinutes = null,
+                            missedOrCancelled = false,
+                        ),
+                    placeName = "Kunsthaus Zurich",
+                )
+            val text = assertNotNull(guidanceText(d, "Kunsthaus Zurich", Instant.parse("2026-12-30T10:00:00Z")).detail)
+            assertFalse(" · " in text, "a plain space before the dot in '$text'")
+            return text
+        }
+        // Where to board, how far to ride, where to get off and what comes next: each fact ends with
+        // the dot, so at a large font no line of the banner starts with it.
+        assertEquals(4, detail(TransitStepKind.Board).split(FACT_SEPARATOR).size)
+        assertEquals("3 stops${FACT_SEPARATOR}Get off at Kunsthaus${FACT_SEPARATOR}10:35", detail(TransitStepKind.Ride, stopsRemaining = 3))
+        assertEquals(4, detail(TransitStepKind.GetOffNextStop).split(FACT_SEPARATOR).size)
+        assertEquals(2, detail(TransitStepKind.GetOffNow).split(FACT_SEPARATOR).size)
+        assertEquals("Walk to Kunsthaus${FACT_SEPARATOR}31 at 10:40", detail(TransitStepKind.Walk))
     }
 
     @Test
