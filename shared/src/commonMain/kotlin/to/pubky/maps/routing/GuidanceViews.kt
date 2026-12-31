@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -35,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,6 +70,7 @@ import to.pubky.maps.search.OvernightFilter
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
@@ -82,6 +85,7 @@ import kotlin.time.Instant
 internal const val GUIDANCE_BANNER_TAG = "guidance-banner"
 internal const val GUIDANCE_BAR_TAG = "guidance-bar"
 internal const val GUIDED_PLACE_CARD_TAG = "guided-place-card"
+internal const val CAMERA_WARNING_STRIP_TAG = "camera-warning-strip"
 
 /** Quick card shown over the guidance bar when the user taps a place on the map while navigating. */
 data class GuidedPlaceCardUi(
@@ -1097,3 +1101,64 @@ private fun GuidanceIcon.vector(directions: Directions): ImageVector =
         GuidanceIcon.OffRoute -> AppIcons.WrongLocation
         GuidanceIcon.Other -> AppIcons.Navigation
     }
+
+/**
+ * One quiet strip under [GuidanceBanner] when a Car route approaches or drives through an
+ * enforcement camera, average-speed zone, or danger zone.
+ */
+@Composable
+fun CameraWarningStrip(
+    warning: CameraWarning?,
+    modifier: Modifier = Modifier,
+) {
+    var kept by remember { mutableStateOf(warning) }
+    if (warning != null) kept = warning
+    AnimatedVisibility(
+        visible = warning != null,
+        modifier = modifier,
+        enter = expandVertically(Motion.spatialFast()) + fadeIn(Motion.effects()),
+        exit = shrinkVertically(Motion.spatialFast()) + fadeOut(Motion.effectsFast()),
+    ) {
+        val shown = kept ?: return@AnimatedVisibility
+        val limit = cameraSpeedLimitText(shown)
+        Surface(
+            modifier =
+                Modifier
+                    .padding(top = Space.xs)
+                    .fillMaxWidth()
+                    .testTag(CAMERA_WARNING_STRIP_TAG)
+                    .semantics(mergeDescendants = true) {},
+            shape = MaterialTheme.shapes.medium,
+            color = MapSurfaces.control,
+            border = MapSurfaces.edge,
+            shadowElevation = Elevation.raised,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                LabelIcon(AppIcons.Camera, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = cameraWarningText(shown, currentDistanceUnit),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (limit != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) {
+                        Text(
+                            text = limit,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = Space.sm, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

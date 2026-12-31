@@ -22,6 +22,7 @@ class SettingsCodecTest {
             .copy(
                 mushroomPickingBans = false,
                 cameraRulesByCountry = false,
+                cameraWarnings = false,
                 voiceGuidance = false,
                 streetPhotosLayer = true,
                 theme = ThemeChoice.Dark,
@@ -85,9 +86,11 @@ class SettingsCodecTest {
         assertFalse("waze" in text, text)
         assertFalse("mushroomPickingBans" in text, text)
         assertFalse("cameraRulesByCountry" in text, text)
+        assertFalse("cameraWarnings" in text, text)
         assertFalse("followLocalRules" in text, text)
         assertTrue("\"mushroomPickingBans\": false" in codec.encode(AppSettings(mushroomPickingBans = false)))
         assertTrue("\"cameraRulesByCountry\": false" in codec.encode(AppSettings(cameraRulesByCountry = false)))
+        assertTrue("\"cameraWarnings\": false" in codec.encode(AppSettings(cameraWarnings = false)))
         assertFalse("guidanceOnLockScreen" in text, text)
         assertTrue("\"guidanceOnLockScreen\": false" in codec.encode(AppSettings(guidanceOnLockScreen = false)))
         assertEquals(false, codec.decode("""{"guidanceOnLockScreen": false}""").guidanceOnLockScreen)

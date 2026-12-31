@@ -641,6 +641,9 @@ fun AppNavigation(
     LaunchedEffect(settings.cameraRulesByCountry, places?.directions) {
         places?.directions?.onCameraRulesChanged(settings.cameraRulesByCountry)
     }
+    LaunchedEffect(settings.cameraWarnings, places?.directions) {
+        places?.directions?.onCameraWarningsChanged(settings.cameraWarnings)
+    }
 
     var shownCollectionUri by rememberSaveable { mutableStateOf<String?>(null) }
     var shownBookmarksMap by rememberSaveable(stateSaver = BookmarksMapRequest.Saver) { mutableStateOf<BookmarksMapRequest?>(null) }
@@ -1161,6 +1164,7 @@ fun AppNavigation(
                 onOpenExperimental = { navController.open(ExperimentalDestination) },
                 onZoomButtonsChange = { on -> update { it.copy(zoomButtons = on) } },
                 onOpenMyVehicle = { navController.open(MyVehicleDestination) },
+                onCameraWarningsChange = { on -> update { it.copy(cameraWarnings = on) } },
                 onOpenMushroomPickingBans = { navController.open(MushroomPickingBansDestination) },
                 onOpenCameraRules = { navController.open(CameraRulesDestination) },
                 onGuidanceOnLockScreenChange = { on -> update { it.copy(guidanceOnLockScreen = on) } },

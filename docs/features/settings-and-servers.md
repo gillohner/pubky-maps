@@ -19,6 +19,7 @@ Confirmation, reset, and vehicle dimension dialogs scroll vertically on short or
 | Map | Distance | Automatic (from the phone's region), Kilometres or Miles (a dialog) | [Map](#map) |
 | Map | Zoom buttons | Zoom in and out buttons on the map, off by default (a switch) | [Map](#map) |
 | Map | My vehicle | Vehicle type, height/width/length/weight, fuel or EV plug, **Emissions and stickers** (Euro class, year, particle filter, country, E/H plates, German/Crit'Air/DGT stickers, city registrations), and avoid toggles, on this phone only | [Map](#map) |
+| Map | Camera warnings | Quiet banner line and spoken warning before fixed enforcement cameras while guiding by car, on by default (a switch) | [Directions](directions.md#what-the-screen-shows) |
 | Map | Offline maps | Download and manage regions and custom areas | [Offline maps](offline.md) |
 | Map | Open in other apps | Choose which apps **Open in** and which sites **Look it up on** offer | [Open in other apps](#open-in-other-apps) |
 | Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
@@ -27,7 +28,7 @@ Confirmation, reset, and vehicle dimension dialogs scroll vertically on short or
 | Privacy | Clear search history | Delete recent searches (asks first, scrolling on short screens). With none, the row only says so | [Search](search.md#recent-searches) |
 | Privacy | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
 | Local rules | Mushroom picking bans | Opens its page: switch whether banned days or hours mark an area closed and turn off sharing finds (on by default), list covered countries and cantons with sources and check dates | [Map](map.md#foraging) |
-| Local rules | Camera rules by country | Opens its page: switch whether country rules hide cameras in Switzerland and Liechtenstein and group cameras in France into 4 km danger zones (on by default), list countries with sources and check dates | [Directions](directions.md#the-route-sheet) |
+| Local rules | Camera rules by country | Opens its page: switch whether country rules hide cameras in Switzerland and Liechtenstein, group cameras in France into 4 km danger zones, and mute live warnings in Germany (on by default), list countries with sources and check dates | [Directions](directions.md#the-route-sheet) |
 | Servers | Server lists | Add, remove, reorder and reset the servers of each service | [Server lists](#server-lists) |
 | Servers | Experimental | Typed posts (experimental), off by default, and the Experimental Nexus server list | [Typed posts](typed-posts.md) |
 | About | Pubky Maps, Check for updates, Check automatically, Licence, Source code, Open-source licences | Version, updates, licence, source code, open-source licences | [About](#about) |
@@ -269,7 +270,7 @@ phone. Its line says how many settings you changed ("3 settings changed"); when 
 its default, or while the settings file could not be read from the phone, it says so and takes no
 tap.
 
-A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Distance, Zoom buttons, My vehicle, the map's type and layers, Offline mode, Download on Wi-Fi only,
+A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Distance, Zoom buttons, My vehicle, Camera warnings, the map's type and layers, Offline mode, Download on Wi-Fi only,
 Keep new regions on the SD card, Open in other apps, Show guidance on the lock screen, What is stored online (naming where each kind
 goes, "Bookmarks to Homeserver, private"), Mushroom picking bans, Camera rules by country, Voice guidance, the server lists you changed ("2 server
 lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:

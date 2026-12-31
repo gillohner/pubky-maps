@@ -9,16 +9,15 @@ import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.SectionHeader
 
 internal const val CAMERA_RULES_TITLE = "Camera rules by country"
-internal const val CAMERA_RULES_SUMMARY =
-    "Follow each country's rules on planned routes. Off: show all mapped cameras."
-internal const val CAMERA_RULES_OFF_SUMMARY = "Off: show all mapped cameras."
+internal const val CAMERA_RULES_SUMMARY = "Follow each country's camera rules"
+internal const val CAMERA_RULES_OFF_SUMMARY = "Off: show all cameras and warnings"
 
 internal const val CAMERA_RULES_BEHAVIOUR_NOTE =
-    "When on, planned Car routes hide cameras in Switzerland and Liechtenstein and group cameras in France into 4 km zones. " +
-        "Off: show every mapped camera."
+    "When on, Car routes hide cameras and warnings in Switzerland and Liechtenstein, group cameras in France into 4 km danger zones, " +
+        "and mute live warnings in Germany. Off: show all mapped cameras and warnings."
 
 internal const val CAMERA_RULES_ABSENCE_NOTE =
-    "Rules can change or apply differently to warnings while driving. Always follow local traffic laws yourself."
+    "Rules can change. Always follow local traffic laws yourself."
 
 /**
  * Settings → Local rules → Camera rules by country: toggles whether country enforcement camera

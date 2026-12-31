@@ -34,6 +34,7 @@ class SettingsResetTest {
                 guidanceOnLockScreen = false,
                 mushroomPickingBans = false,
                 cameraRulesByCountry = false,
+                cameraWarnings = false,
                 voiceGuidance = false,
                 streetPhotosLayer = true,
                 theme = ThemeChoice.Dark,
@@ -92,6 +93,7 @@ class SettingsResetTest {
                 "Distance",
                 "Zoom buttons",
                 "My vehicle",
+                "Camera warnings",
                 "The map's type and layers",
                 "Offline mode",
                 "Download on Wi-Fi only",
@@ -120,6 +122,7 @@ class SettingsResetTest {
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings(streetPhotosLayer = true)))
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings().withDetail(MapDetail.PubkyPlaces, false)))
         assertEquals(listOf("Camera rules by country"), settingsToReset(AppSettings(cameraRulesByCountry = false)))
+        assertEquals(listOf("Camera warnings"), settingsToReset(AppSettings(cameraWarnings = false)))
         // A choice equal to today's default changes nothing the user sees.
         assertEquals(emptyList(), settingsToReset(AppSettings().withStorage(DataKind.SavedPlaces, StorageChoice.HomeserverPrivate)))
         assertEquals(

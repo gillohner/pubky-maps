@@ -72,15 +72,16 @@ class CameraRulesTest {
         show()
         assertEquals(2, compose.onAllNodesWithText("Camera rules by country").fetchSemanticsNodes().size)
         compose
-            .onNodeWithText("Follow each country's rules on planned routes", substring = true)
+            .onNodeWithText("Follow each country's camera rules", substring = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        assertEquals(1, compose.onAllNodesWithText("Off: show all", substring = true).fetchSemanticsNodes().size)
         compose.onNodeWithText("Always follow local traffic laws yourself.", substring = true).assertIsDisplayed()
 
-        compose.onNodeWithText("Follow each country's rules on planned routes", substring = true).performClick()
+        compose.onNodeWithText("Follow each country's camera rules", substring = true).performClick()
         assertFalse(settings.cameraRulesByCountry)
         compose
-            .onNodeWithText("Follow each country's rules on planned routes", substring = true)
+            .onNodeWithText("Follow each country's camera rules", substring = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
 
         val list = compose.onNode(hasScrollAction())

@@ -42,7 +42,7 @@ expect fun registerBundledAssets(opener: (String) -> ByteArray?)
  */
 internal class BundledAssetLoader<T : Any>(
     private val assetPath: String,
-    private val parse: (String) -> T,
+    private val parse: (String) -> T?,
 ) {
     private class Entry<T>(
         val generation: Int = 0,

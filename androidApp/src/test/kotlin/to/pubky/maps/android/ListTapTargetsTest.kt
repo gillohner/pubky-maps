@@ -84,11 +84,11 @@ class ListTapTargetsTest {
                     offlineMaps = "2 areas on this phone",
                 )
             }
-        // Back; Account; Theme, Distance, Zoom buttons, My vehicle, Offline maps, Open in other apps, Map data;
+        // Back; Account; Theme, Distance, Zoom buttons, My vehicle, Camera warnings, Offline maps, Open in other apps, Map data;
         // What is stored online, Show guidance on the lock screen, Clear search history;
         // Mushroom picking bans, Camera rules by country; Server lists, Experimental; Check for updates,
         // Check automatically, Licence, Source code, Open-source licences.
-        assertEquals(21, found)
+        assertEquals(22, found)
     }
 
     private val areas =

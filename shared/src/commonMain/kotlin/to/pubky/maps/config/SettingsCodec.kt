@@ -224,6 +224,8 @@ private data class StoredSettings(
     /** Written only when off, as [mushroomPickingBans]. */
     val cameraRulesByCountry: Boolean? = null,
     /** Written only when off, as [mushroomPickingBans]. */
+    val cameraWarnings: Boolean? = null,
+    /** Written only when off, as [mushroomPickingBans]. */
     val voiceGuidance: Boolean? = null,
     /** Written only when on (its default is off), as [mushroomPickingBans]. */
     val streetPhotosLayer: Boolean? = null,
@@ -272,6 +274,7 @@ private fun AppSettings.toStored(schemaVersion: Int) =
         lookUp = lookUpChoices.mapKeys { it.key.key },
         mushroomPickingBans = if (mushroomPickingBans) null else false,
         cameraRulesByCountry = if (cameraRulesByCountry) null else false,
+        cameraWarnings = if (cameraWarnings) null else false,
         voiceGuidance = if (voiceGuidance) null else false,
         streetPhotosLayer = if (streetPhotosLayer) true else null,
         theme = theme.takeUnless { it == ThemeChoice.System }?.key,
@@ -349,6 +352,7 @@ private fun StoredSettings.toSettings(): AppSettings {
         lookUpChoices,
         mushroomPickingBans ?: true,
         cameraRulesByCountry ?: true,
+        cameraWarnings ?: true,
         voiceGuidance ?: true,
         streetPhotosLayer ?: false,
         theme?.let { ThemeChoice.fromKey(it) } ?: ThemeChoice.System,

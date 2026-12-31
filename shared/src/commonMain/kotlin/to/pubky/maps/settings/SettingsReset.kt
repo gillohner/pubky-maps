@@ -32,6 +32,7 @@ internal fun settingsToReset(
         if (settings.distance != DistanceChoice.Automatic) add("Distance")
         if (settings.zoomButtons) add("Zoom buttons")
         if (settings.vehicle != VehicleProfile.Default) add("My vehicle")
+        if (!settings.cameraWarnings) add("Camera warnings")
         if (settings.mapType != MapType.Default || settings.mapDetails.isNotEmpty() || settings.streetPhotosLayer) {
             add("The map's type and layers")
         }

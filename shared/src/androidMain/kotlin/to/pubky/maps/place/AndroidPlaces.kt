@@ -316,6 +316,7 @@ fun androidPlaceServices(
                 vehicle = { (settings.settings.value ?: AppSettings()).vehicle },
                 cameraRulesByCountry = { (settings.settings.value ?: AppSettings()).cameraRulesByCountry },
                 bootTime = BootTime,
+                cameraWarnings = { (settings.settings.value ?: AppSettings()).cameraWarnings },
             ),
         notes =
             settingsNoteController(

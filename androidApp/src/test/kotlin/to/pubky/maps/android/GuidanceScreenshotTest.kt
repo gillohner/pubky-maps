@@ -28,6 +28,8 @@ import to.pubky.maps.map.guidanceNotice
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routing.CameraKind
+import to.pubky.maps.routing.CameraWarning
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
@@ -986,4 +988,68 @@ class GuidanceScreenshotTest {
 
     @Test
     fun lockedTabletDark() = capture("guidance-locked", Device.Tablet, dark = true) { LockedGuidance(lockedUi) }
+
+    private fun cameraWarningGuidance(warning: CameraWarning): GuidanceUi =
+        guidance(onTheWay).let {
+            it.copy(directions = it.directions.copy(cameraWarning = warning))
+        }
+
+    private val speedCamWarning =
+        CameraWarning(
+            key = "cam:Speed:800",
+            kind = CameraKind.Speed,
+            metersAhead = 250.0,
+            maxSpeed = 50,
+        )
+
+    private val avgSpeedZoneWarning =
+        CameraWarning(
+            key = "cam:AverageSpeed:900",
+            kind = CameraKind.AverageSpeed,
+            metersAhead = 1_400.0,
+            maxSpeed = 80,
+            inZone = true,
+        )
+
+    @Test
+    fun cameraWarningPhoneLight() =
+        capture("guidance-camera-warning", Device.Phone, dark = false) {
+            Guiding(cameraWarningGuidance(speedCamWarning))
+        }
+
+    @Test
+    fun cameraWarningPhoneDark() =
+        capture("guidance-camera-warning", Device.Phone, dark = true) {
+            Guiding(cameraWarningGuidance(speedCamWarning))
+        }
+
+    @Test
+    fun cameraWarningLargeFontPhoneLight() =
+        capture("guidance-camera-warning", Device.Phone, dark = false, largeFont = true) {
+            Guiding(cameraWarningGuidance(speedCamWarning))
+        }
+
+    @Test
+    fun cameraWarningTabletLight() =
+        capture("guidance-camera-warning", Device.Tablet, dark = false) {
+            Guiding(cameraWarningGuidance(speedCamWarning))
+        }
+
+    @Test
+    fun cameraWarningTabletDark() =
+        capture("guidance-camera-warning", Device.Tablet, dark = true) {
+            Guiding(cameraWarningGuidance(speedCamWarning))
+        }
+
+    @Test
+    fun averageSpeedZonePhoneLight() =
+        capture("guidance-average-speed", Device.Phone, dark = false) {
+            Guiding(cameraWarningGuidance(avgSpeedZoneWarning))
+        }
+
+    @Test
+    fun averageSpeedZonePhoneDark() =
+        capture("guidance-average-speed", Device.Phone, dark = true) {
+            Guiding(cameraWarningGuidance(avgSpeedZoneWarning))
+        }
 }

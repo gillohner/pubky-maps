@@ -20,6 +20,8 @@ class VoicePrompts {
     private var route: Route? = null
     private val said = HashSet<Pair<Int, Prompt>>()
     private val estimatedSaid = HashSet<Pair<Int, Prompt>>()
+    private val warnedCameras = HashSet<String>()
+    private val estimatedWarnedCameras = HashSet<String>()
     private var lastNext: Int? = null
     private var started = false
     private var off = false
@@ -80,6 +82,19 @@ class VoicePrompts {
                 it.remove()
             }
         }
+        if (!directions.positionEstimated && estimatedWarnedCameras.isNotEmpty()) {
+            val activeKey = directions.cameraWarning?.key
+            val it = estimatedWarnedCameras.iterator()
+            while (it.hasNext()) {
+                val camKey = it.next()
+                if (camKey != activeKey &&
+                    isCameraWarningAhead(camKey, found.route, directions.cameras, progress.along, directions.routeTunnels)
+                ) {
+                    warnedCameras.remove(camKey)
+                }
+                it.remove()
+            }
+        }
         if (progress.arrived) {
             if (directions.positionEstimated || arrived) return null
             arrived = true
@@ -87,6 +102,73 @@ class VoicePrompts {
             val saidBefore = (steps.size - 1 to Prompt.Before) in said
             return if (saidBefore) null else arrive?.spoken?.before ?: arrive?.instruction ?: "You have arrived."
         }
+        nextStepPrompt(directions, found, progress, unit)?.let { return it }
+        val cameraWarning = directions.cameraWarning
+        if (cameraWarning != null &&
+            !isTurnPromptDueSoon(directions, found, progress) &&
+            warnedCameras.add(cameraWarning.key)
+        ) {
+            if (directions.positionEstimated) estimatedWarnedCameras += cameraWarning.key
+            return spokenCameraWarning(cameraWarning)
+        }
+        return null
+    }
+
+    private fun isTurnPromptDueSoon(
+        directions: Directions,
+        found: RouteStatus.Found,
+        progress: RouteProgress,
+    ): Boolean {
+        val steps = found.route.steps
+        val n = progress.nextStep ?: return false
+        val step = steps.getOrNull(n) ?: return false
+        val intermediateStop = intermediateStopForStep(directions, found.route, n)
+        val leading = steps.getOrNull(n - 1)
+        val leadingSpeed = leading?.takeIf { it.seconds > 0.0 && it.meters > 0.0 }?.let { it.meters / it.seconds } ?: 0.0
+        val distance = progress.toNextStep
+        if (!(directions.positionEstimated && (step.turn == Turn.Arrive || intermediateStop != null))) {
+            val (warnAt, sayAt) = promptDistances(directions.mode, leading)
+            val holdMeters = maxOf(leadingSpeed, MIN_CAMERA_HOLD_SPEED_MPS) * CAMERA_TURN_HOLD_SECONDS
+            if ((n to Prompt.Before) !in said && distance - sayAt <= holdMeters) return true
+            if ((n to Prompt.Warning) !in said &&
+                warnAt > sayAt * WARNING_ROOM &&
+                distance > sayAt * WARNING_ROOM &&
+                distance - warnAt <= holdMeters
+            ) {
+                return true
+            }
+        }
+        if ((n to Prompt.Before) in said && n + 1 < steps.size) {
+            val nextStep = steps[n + 1]
+            val nextIntermediateStop = intermediateStopForStep(directions, found.route, n + 1)
+            if (!(directions.positionEstimated && (nextStep.turn == Turn.Arrive || nextIntermediateStop != null))) {
+                val (nextWarnAt, nextSayAt) = promptDistances(directions.mode, step)
+                val stepSpeed = step.takeIf { it.seconds > 0.0 && it.meters > 0.0 }?.let { it.meters / it.seconds } ?: 0.0
+                val holdMeters = maxOf(leadingSpeed, stepSpeed, MIN_CAMERA_HOLD_SPEED_MPS) * CAMERA_TURN_HOLD_SECONDS
+                if (((n + 1) to Prompt.Before) !in said &&
+                    distance + maxOf(0.0, step.meters - nextSayAt) <= holdMeters
+                ) {
+                    return true
+                }
+                if (((n + 1) to Prompt.Warning) !in said &&
+                    nextWarnAt > nextSayAt * WARNING_ROOM &&
+                    step.meters > nextSayAt * WARNING_ROOM &&
+                    distance + maxOf(0.0, step.meters - nextWarnAt) <= holdMeters
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun nextStepPrompt(
+        directions: Directions,
+        found: RouteStatus.Found,
+        progress: RouteProgress,
+        unit: DistanceUnit,
+    ): String? {
+        val steps = found.route.steps
         val n = progress.nextStep ?: return null
         val step = steps.getOrNull(n) ?: return null
         val intermediateStop = intermediateStopForStep(directions, found.route, n)
@@ -192,6 +274,8 @@ class VoicePrompts {
         this.route = route
         said.clear()
         estimatedSaid.clear()
+        warnedCameras.clear()
+        estimatedWarnedCameras.clear()
         lastNext = null
         started = false
         off = false
@@ -269,6 +353,12 @@ private const val WARNING_ROOM = 1.5
 
 /** A warning further ahead than this is forgotten before the step. */
 private const val MAX_WARNING_METERS = 2_000.0
+
+/** Hold camera speech back while a turn instruction is due within this many seconds. */
+private const val CAMERA_TURN_HOLD_SECONDS = 5.0
+
+/** Minimum assumed car speed (m/s, ~50 km/h) when measuring how soon a turn prompt is due. */
+private const val MIN_CAMERA_HOLD_SPEED_MPS = 14.0
 
 /**
  * A distance as said aloud ("meters", "kilometers", "feet", "yards", "miles") in [unit].

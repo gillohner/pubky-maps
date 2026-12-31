@@ -37,7 +37,8 @@ private val CAMERA_MARK_SIZE = DpSize(22.dp, 22.dp)
 /**
  * The fixed cameras whose exact spots the map marks on a planned Car route: the route panel's
  * [Directions.cameras] after the country rules, while its found route is shown and not while guiding
- * (nothing is checked or shown then). France's danger zones have no spot, so they get no mark.
+ * (exact spots are not marked on the map during guidance). France's danger zones have no spot, so
+ * they get no mark.
  */
 internal fun routeCameraMarks(directions: Directions?): List<RouteCamera> {
     if (directions == null || directions.mode != TravelMode.Car || directions.guiding) return emptyList()

@@ -147,6 +147,10 @@ class SettingsRowsTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
         compose
+            .onNodeWithText("Camera warnings")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        compose
             .onNodeWithText("Show guidance on the lock screen")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
@@ -187,7 +191,7 @@ class SettingsRowsTest {
                 )
             }
         }
-        compose.onNodeWithText("Off: show all mapped cameras.").assertExists()
+        compose.onNodeWithText("Off: show all cameras and warnings").assertExists()
     }
 
     @Test
