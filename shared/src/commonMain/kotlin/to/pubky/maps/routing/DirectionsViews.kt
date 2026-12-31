@@ -73,7 +73,13 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
@@ -250,9 +256,20 @@ fun RoutePanel(
         Column {
             if (directions.stops.isEmpty() || directions.mode == TravelMode.Transit) {
                 // Back at the start and Swap / Add stop at the end, as the search bar's own buttons are.
-                Row(Modifier.heightIn(min = SearchBarHeight), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
-                    RouteEndsLine(Modifier.weight(1f)) {
+                RouteEndsRow(
+                    back = { IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") } },
+                    actions = {
+                        Row {
+                            IconButton(onClick = ui.onSwap) {
+                                Icon(AppIcons.SwapHoriz, contentDescription = "Swap start and destination")
+                            }
+                            ui.onAddStop?.let { addStop ->
+                                IconButton(onClick = addStop) { Icon(AppIcons.Add, contentDescription = "Add stop") }
+                            }
+                        }
+                    },
+                ) {
+                    RouteEndsLine {
                         RouteEnd(
                             name = ends.from,
                             spoken = "Start: ${ends.from}",
@@ -266,10 +283,6 @@ fun RoutePanel(
                             tapLabel = chooseEndText(start = false),
                             onClick = if (ends.placeIsTo) ui.onChoosePlace else ui.onChooseOther,
                         )
-                    }
-                    IconButton(onClick = ui.onSwap) { Icon(AppIcons.SwapHoriz, contentDescription = "Swap start and destination") }
-                    ui.onAddStop?.let { addStop ->
-                        IconButton(onClick = addStop) { Icon(AppIcons.Add, contentDescription = "Add stop") }
                     }
                 }
             } else {
@@ -631,7 +644,27 @@ private fun RouteEndsLine(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Layout(content, modifier) { (from, arrow, to), constraints ->
+    Layout(content, modifier, RouteEndsLinePolicy)
+}
+
+/**
+ * [RouteEndsLine]'s layout. Its narrowest width is that of its two-line form with every word whole:
+ * the start's longest word, or the arrow and the end's longest word.
+ */
+private object RouteEndsLinePolicy : MeasurePolicy {
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(
+        measurables: List<IntrinsicMeasurable>,
+        height: Int,
+    ): Int {
+        val (from, arrow, to) = measurables
+        return maxOf(from.minIntrinsicWidth(height), arrow.maxIntrinsicWidth(height) + to.minIntrinsicWidth(height))
+    }
+
+    override fun MeasureScope.measure(
+        measurables: List<Measurable>,
+        constraints: Constraints,
+    ): MeasureResult {
+        val (from, arrow, to) = measurables
         // In the panel's row, which shares out a bounded width.
         require(constraints.hasBoundedWidth) { "RouteEndsLine needs a bounded width" }
         val width = constraints.maxWidth
@@ -639,7 +672,7 @@ private fun RouteEndsLine(
         val oneLine = from.maxIntrinsicWidth(Constraints.Infinity) + arrowPlaced.width + to.maxIntrinsicWidth(Constraints.Infinity) <= width
         val fromPlaced = from.measure(Constraints(maxWidth = width))
         val toPlaced = to.measure(Constraints(maxWidth = (width - arrowPlaced.width).coerceAtLeast(0)))
-        if (oneLine) {
+        return if (oneLine) {
             val height = maxOf(fromPlaced.height, toPlaced.height, arrowPlaced.height)
             layout(width, height) {
                 fromPlaced.placeRelative(0, (height - fromPlaced.height) / 2)
@@ -652,6 +685,51 @@ private fun RouteEndsLine(
                 fromPlaced.placeRelative(0, 0)
                 arrowPlaced.placeRelative(0, fromPlaced.height + (second - arrowPlaced.height) / 2)
                 toPlaced.placeRelative(arrowPlaced.width, fromPlaced.height + (second - toPlaced.height) / 2)
+            }
+        }
+    }
+}
+
+/**
+ * The panel's first row: [back], the route's two [ends] and the [actions] (Swap, Add stop) beside
+ * them. When a word of the ends does not fit beside the buttons (200 % font on a split screen, where
+ * "Kunsthaus Zürich" broke as "Kun / st…"), the actions go under the ends, at the end, and the ends take
+ * the row's width after Back.
+ */
+@Composable
+private fun RouteEndsRow(
+    back: @Composable () -> Unit,
+    actions: @Composable () -> Unit,
+    ends: @Composable () -> Unit,
+) {
+    Layout(listOf(back, ends, actions), Modifier.heightIn(min = SearchBarHeight)) { (backM, endsM, actionsM), constraints ->
+        require(constraints.hasBoundedWidth) { "RouteEndsRow needs a bounded width" }
+        val width = constraints.maxWidth
+        val backPlaced = backM.single().measure(Constraints())
+        val actionsPlaced = actionsM.single().measure(Constraints())
+        val endsLine = endsM.single()
+        val besideWidth = (width - backPlaced.width - actionsPlaced.width).coerceAtLeast(0)
+        val beside = endsLine.minIntrinsicWidth(Constraints.Infinity) <= besideWidth
+        val endsPlaced =
+            endsLine.measure(Constraints(maxWidth = if (beside) besideWidth else (width - backPlaced.width).coerceAtLeast(0)))
+        if (beside) {
+            val height = maxOf(constraints.minHeight, backPlaced.height, endsPlaced.height, actionsPlaced.height)
+
+            // Centred as the Row this replaces centred them, rounding the same way.
+            fun centred(childHeight: Int) = Alignment.CenterVertically.align(childHeight, height)
+            layout(width, height) {
+                backPlaced.placeRelative(0, centred(backPlaced.height))
+                endsPlaced.placeRelative(backPlaced.width, centred(endsPlaced.height))
+                actionsPlaced.placeRelative(width - actionsPlaced.width, centred(actionsPlaced.height))
+            }
+        } else {
+            val top = maxOf(backPlaced.height, endsPlaced.height)
+            val height = maxOf(constraints.minHeight, top + actionsPlaced.height)
+            layout(width, height) {
+                // Back at the top, beside the start's first line, so TalkBack reads it before the start.
+                backPlaced.placeRelative(0, 0)
+                endsPlaced.placeRelative(backPlaced.width, 0)
+                actionsPlaced.placeRelative(width - actionsPlaced.width, top)
             }
         }
     }

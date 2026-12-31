@@ -83,7 +83,10 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a
   large font), the start is on a first line and the arrow and the destination on a second; each name
-  wraps up to two lines and is cut with an ellipsis only where it does not fit two lines.
+  wraps up to two lines and is cut with an ellipsis only where it does not fit two lines. When a
+  word of the names does not fit beside Back, Swap and **Add stop** (a long word, a large font on a
+  split screen), Swap and **Add stop** (where offered) go under the names, at the end, and Back
+  stays beside the start, so "Your location" and "Kunsthaus Zürich" stay whole.
 - Once one or more stops are added, the panel expands into a bounded vertical list (up to 256 dp
   tall at normal font, up to ~333 dp at large fonts, shrinking down to 88 dp on short landscape screens) of the start, numbered stops (`1`–`8`)
   and destination, with a pinned row under it for **Add stop** (while under 8 stops) and **Best order**
