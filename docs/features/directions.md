@@ -508,7 +508,7 @@ planning fades out under them; when it ends they slide out again and route plann
   **Open now**, and **No campsites** filter chips over overnight results (or text searches whose
   shown results are all overnight sites), kept visible when empty and
   re-fetching missing detour minutes at most once per stop per search when newly matched stops enter the top 8) without opening the keyboard first, plus a borderless
-  search bar with voice input where supported.
+  search bar with voice input where supported (wrapping its empty hint cleanly at large fonts while keeping the cursor on line 1).
 - On a long drive (both while planning from **Add stop** → **Overnight near 20:00** when a found road
   route is still going at the next 20:00 > 15 km ahead, and during guidance via the **Near 20:00**
   chip), overnight results search

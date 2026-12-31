@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -30,19 +29,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -71,10 +64,10 @@ import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.SearchHintInput
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
-import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.update.formatMegabytes
 
 /**
@@ -379,13 +372,12 @@ private fun SearchField(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val bodyLarge = MaterialTheme.typography.bodyLarge
-    BasicTextField(
+    SearchHintInput(
         value = query,
         onValueChange = onQueryChange,
-        singleLine = true,
-        textStyle = bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        hint = "Search regions",
+        contentDescription = "Search regions by name",
+        focusRequester = focus,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions =
             KeyboardActions(
@@ -394,26 +386,7 @@ private fun SearchField(
                     keyboard?.hide()
                 },
             ),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .focusRequester(focus)
-                .semantics { contentDescription = "Search regions by name" },
-        decorationBox = { innerTextField ->
-            Box(Modifier.fillMaxWidth().heightIn(min = TouchTarget), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) {
-                    Text(
-                        "Search regions",
-                        style = bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clearAndSetSemantics {},
-                    )
-                }
-                innerTextField()
-            }
-        },
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 

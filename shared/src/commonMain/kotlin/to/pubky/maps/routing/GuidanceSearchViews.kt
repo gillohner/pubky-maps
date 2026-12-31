@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -41,13 +40,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -76,6 +72,7 @@ import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.NoteWithAction
+import to.pubky.maps.ui.SearchHintInput
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
@@ -521,7 +518,6 @@ private fun GuidanceSearchBar(
     onSubmit: () -> Unit,
     onVoiceSearch: (() -> Unit)?,
 ) {
-    val bodyLarge = MaterialTheme.typography.bodyLarge
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val hideKeyboard = {
@@ -537,12 +533,10 @@ private fun GuidanceSearchBar(
         ) {
             Icon(AppIcons.ArrowBack, contentDescription = "Back")
         }
-        BasicTextField(
+        SearchHintInput(
             value = typed,
             onValueChange = onTypedChange,
-            singleLine = true,
-            textStyle = bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            hint = "Search or speak along route",
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions =
                 KeyboardActions(
@@ -551,23 +545,7 @@ private fun GuidanceSearchBar(
                         onSubmit()
                     },
                 ),
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .semantics { contentDescription = "Search or speak along route" },
-            decorationBox = { innerTextField ->
-                Box(Modifier.fillMaxWidth().heightIn(min = TouchTarget), contentAlignment = Alignment.CenterStart) {
-                    if (typed.isEmpty()) {
-                        Text(
-                            "Search or speak along route",
-                            style = bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.clearAndSetSemantics {},
-                        )
-                    }
-                    innerTextField()
-                }
-            },
+            modifier = Modifier.weight(1f),
         )
         if (typed.isNotEmpty()) {
             IconButton(
