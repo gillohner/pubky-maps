@@ -208,8 +208,10 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     departments) as 4 km danger zones without the spot (`2 danger zones on the way`; Code de la route
     Art. R413-15), and every other country's as they are, Germany's included (StVO § 23 Abs. 1c bans
     warnings while driving, not seeing them on a planned route). Turning **Camera rules by country**
-    off shows all mapped cameras everywhere and updates an open planned route immediately. Nothing
-    is checked or shown while guiding. No line means none is mapped or shown there, not that the
+    off shows all mapped cameras everywhere and updates an open planned route immediately. On the
+    map, from zoom 10, each counted camera has a small dark disc with a white camera at its own spot
+    (on the line, or up to 25 m beside it for a roadside camera); of marks that would overlap one is
+    left out, the map's labels make room for them, and a danger zone has no mark. Nothing is checked or shown while guiding. No line means none is mapped or shown there, not that the
     road has none.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),

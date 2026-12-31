@@ -912,6 +912,7 @@ fun MapRoute(
                     routeStart = routeStart,
                     visibleStops = visibleStops,
                     throughPoints = visibleThroughPoints(directionsState, ui.routeDragActiveState.value?.editingIndex),
+                    cameras = routeCameraMarks(directionsState),
                     markedStep = markedStep,
                     estimatedLocation = estimatedLocationOf(directionsState),
                     transitVectorActive = transitVector.active && transitOn && !transitVector.remoteFailed,

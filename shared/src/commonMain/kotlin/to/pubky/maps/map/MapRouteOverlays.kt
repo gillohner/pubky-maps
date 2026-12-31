@@ -101,6 +101,7 @@ import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.LastRouteStore
 import to.pubky.maps.routing.MapEmissionZoneDetail
+import to.pubky.maps.routing.RouteCamera
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.TransitItinerary
@@ -254,6 +255,7 @@ internal class MapStyleRouteState(
     val routeStart: GeoPoint?,
     val visibleStops: Pair<List<RouteStop>, Int>,
     val throughPoints: List<GeoPoint> = emptyList(),
+    val cameras: List<RouteCamera> = emptyList(),
     val markedStep: GeoPoint?,
     val estimatedLocation: EstimatedLocation? = null,
     val transitVectorActive: Boolean = false,
@@ -421,6 +423,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         routeStart = routes.routeStart,
         visibleStops = routes.visibleStops,
         throughPoints = routes.throughPoints,
+        cameras = routes.cameras,
         onSelectStop = if (input.guiding) null else openTapped,
         markedStep = routes.markedStep,
         locationIndicator = { UserLocationIndicator(input.locationState, routes.estimatedLocation) },
@@ -677,6 +680,7 @@ fun MapPinAndRouteOverlays(
     onSelectAlternative: ((Int) -> Unit)? = null,
     alternativesDark: Boolean = false,
     throughPoints: List<GeoPoint> = emptyList(),
+    cameras: List<RouteCamera> = emptyList(),
     alongRoutePins: State<AlongRoutePinsState?> = EmptyAlongRoutePinsState,
 ) {
     // Under the chosen route line, location dot and every pin.
@@ -695,6 +699,7 @@ fun MapPinAndRouteOverlays(
             onDrawn = onRouteDrawn,
         )
         RouteThroughDots(throughPoints)
+        RouteCameraMarks(cameras)
         if (alternativeRoutes.isNotEmpty()) {
             RouteAlternativeLabels(
                 alternatives = alternativeRoutes,
