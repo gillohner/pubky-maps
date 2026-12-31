@@ -6,12 +6,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTrackpadInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -34,6 +37,7 @@ import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.ui.PubkyMapsTheme
+import to.pubky.maps.ui.SHEET_HANDLE
 
 /** The results sheet on a phone: its handle steps it between half, full and back; the list drags it too. */
 @RunWith(RobolectricTestRunner::class)
@@ -218,5 +222,182 @@ class SearchInteractionTest {
         }
         compose.waitForIdle()
         compose.sheetHandle(OPEN).assertExists()
+    }
+
+    @Test
+    fun mouseWheelOverTheListRaisesAndLowersTheSheetAndSettlesAtAStop() {
+        showResults()
+        val halfTop =
+            compose
+                .onNodeWithContentDescription(SHEET_HANDLE)
+                .getUnclippedBoundsInRoot()
+                .top.value
+        // A small wheel scroll from Half stays settled at Half instead of stopping between heights.
+        compose.onNodeWithText("Café 2").performMouseInput {
+            moveTo(center)
+            scroll(1f)
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.sheetHandle(HALF_OPEN).assertExists()
+        assertEquals(
+            halfTop,
+            compose
+                .onNodeWithContentDescription(SHEET_HANDLE)
+                .getUnclippedBoundsInRoot()
+                .top.value,
+            1f,
+        )
+
+        // Enough wheel scroll down raises the sheet past halfway and settles cleanly at Full.
+        compose.onNodeWithText("Café 2").performMouseInput {
+            moveTo(center)
+            scroll(5f)
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.sheetHandle(OPEN).assertExists()
+        val fullTop =
+            compose
+                .onNodeWithContentDescription(SHEET_HANDLE)
+                .getUnclippedBoundsInRoot()
+                .top.value
+        assertEquals(true, fullTop < halfTop - 100f)
+        compose.onNodeWithText("Café 1").assertIsDisplayed()
+
+        // Scroll down inside the list at Full, then wheel up past the top to lower and settle at Half.
+        compose.onNodeWithText("Café 6").performMouseInput {
+            moveTo(center)
+            scroll(4f)
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.onNodeWithText("Café 8").performMouseInput {
+            moveTo(center)
+            scroll(-6f)
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.sheetHandle(HALF_OPEN).assertExists()
+        assertEquals(
+            halfTop,
+            compose
+                .onNodeWithContentDescription(SHEET_HANDLE)
+                .getUnclippedBoundsInRoot()
+                .top.value,
+            1f,
+        )
+        compose.onNodeWithText("Café 1").assertIsDisplayed()
+    }
+
+    @Test
+    fun trackpadPanOverTheListRaisesAndLowersTheSheetAndSettlesAtAStop() {
+        showResults()
+        val halfTop =
+            compose
+                .onNodeWithContentDescription(SHEET_HANDLE)
+                .getUnclippedBoundsInRoot()
+                .top.value
+        compose.onNodeWithText("Café 2").performTrackpadInput {
+            moveTo(center)
+            panStart()
+            val step = -25.dp.toPx()
+            repeat(10) { panMoveBy(Offset(0f, step), delayMillis = 40L) }
+            panEnd()
+        }
+        compose.waitForIdle()
+        compose.sheetHandle(OPEN).assertExists()
+        compose.onNodeWithText("Café 1").assertIsDisplayed()
+
+        compose.onNodeWithText("Café 8").performTrackpadInput {
+            moveTo(center)
+            panStart()
+            val step = 25.dp.toPx()
+            repeat(10) { panMoveBy(Offset(0f, step), delayMillis = 40L) }
+            panEnd()
+        }
+        compose.waitForIdle()
+        compose.sheetHandle(HALF_OPEN).assertExists()
+        assertEquals(
+            halfTop,
+            compose
+                .onNodeWithContentDescription(SHEET_HANDLE)
+                .getUnclippedBoundsInRoot()
+                .top.value,
+            1f,
+        )
+    }
+
+    @Test
+    fun mouseWheelOverAShortListRaisesAndLowersToLowestAndSettlesAtAStop() {
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        MapSearch(
+                            SearchState(
+                                mode = SearchMode.Results,
+                                query = "café",
+                                resultsQuery = "café",
+                                results = results.take(2),
+                                photon = SourceState.Answered,
+                                pinakes = SourceState.Answered,
+                            ),
+                            recents = emptyList(),
+                            userLocation = null,
+                            actions = SearchActions(),
+                        ),
+                ) { Box(Modifier.fillMaxSize()) }
+            }
+        }
+        compose.waitForIdle()
+        val halfTop =
+            compose
+                .onNodeWithContentDescription(SHEET_HANDLE)
+                .getUnclippedBoundsInRoot()
+                .top.value
+
+        // Short list cannot scroll internally, yet wheel down raises Half -> Full and settles cleanly.
+        compose.onNodeWithText("Café 2").performMouseInput {
+            moveTo(center)
+            scroll(5f)
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.sheetHandle(OPEN).assertExists()
+
+        // Wheel up from Full -> Half, then Half -> Lowest (COLLAPSED), settling at each stop.
+        compose.onNodeWithText("Café 2").performMouseInput {
+            moveTo(center)
+            scroll(-5f)
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.sheetHandle(HALF_OPEN).assertExists()
+        assertEquals(
+            halfTop,
+            compose
+                .onNodeWithContentDescription(SHEET_HANDLE)
+                .getUnclippedBoundsInRoot()
+                .top.value,
+            1f,
+        )
+
+        compose.onNodeWithText("Café 1").performMouseInput {
+            moveTo(center)
+            scroll(-5f)
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        compose.sheetHandle(COLLAPSED).assertExists()
     }
 }

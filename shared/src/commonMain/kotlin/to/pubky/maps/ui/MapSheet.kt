@@ -62,6 +62,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -83,6 +84,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -146,7 +150,8 @@ const val SHEET_HANDLE = "Drag handle"
  *   ([SheetStop.Hidden]), or closes: with one open stop an already-open cancelled close drag leaves
  *   the owner's stop as it is. A tap on the handle steps lowest → half → full → half.
  *   [body] drags it before it scrolls: up until the sheet is at its top, down once it is at its start.
- *   Only a finger does: a field scrolled into view over the keyboard leaves the sheet to its stops.
+ *   Only a finger, trackpad or mouse wheel does: a field scrolled into view over the keyboard leaves
+ *   the sheet to its stops.
  * - With [onClosed], a drag down from the lowest stop closes it: [onStopChange] hears
  *   [SheetStop.Hidden], and [onClosed] once it is off the screen. A [stop] of [SheetStop.Hidden]
  *   (Back) slides it out the same way.
@@ -307,6 +312,27 @@ fun MapSheet(
         var shownOnce by remember { mutableStateOf(false) }
         val currentOnRestStop by rememberUpdatedState(onRestStop)
 
+        // The handle and the header move with the sheet, so the drag is measured from where the finger
+        // is on the screen: Compose skips a move that leaves the finger where it was on the node, which
+        // is every second one when the sheet follows a finger that moves by equal steps a frame apart
+        // (an emulator's swipe), and the sheet would follow it only half the way.
+        val finger = remember { FingerOnScreen() }
+        // Compose scrolls a focused field into view (the keyboard came) with the same source as a finger's
+        // scroll, and nothing lets go after it: only a finger, trackpad pan or mouse wheel on the page
+        // drags the sheet.
+        val bodyTouch = remember { BodyTouch() }
+
+        fun cancelWheelSettle() {
+            bodyTouch.wheel = false
+            bodyTouch.wheelSettle?.cancel()
+            bodyTouch.wheelSettle = null
+        }
+
+        fun endWheelDrag() {
+            cancelWheelSettle()
+            dragging = false
+        }
+
         // The stop asked for as the sheet has it now: one left out (the page got shorter) is the next
         // one up, and the sheet goes back to it when it comes back.
         val wantedStop = stops.resolve(stop)
@@ -318,6 +344,7 @@ fun MapSheet(
         LaunchedEffect(wantedStop, measured) {
             if (!measured && stop != SheetStop.Hidden) return@LaunchedEffect
             if (wantedStop == userTarget) return@LaunchedEffect
+            endWheelDrag()
             userTarget = null
             val restored = restoring && wantedStop != SheetStop.Hidden
             restoring = false
@@ -408,18 +435,29 @@ fun MapSheet(
         }
 
         fun moveTo(next: SheetStop) {
+            endWheelDrag()
             userTarget = next
             currentOnStopChange(next)
             scope.launch { state.animateTo(next, Motion.sheet()) }
         }
 
-        // The handle and the header move with the sheet, so the drag is measured from where the finger
-        // is on the screen: Compose skips a move that leaves the finger where it was on the node, which
-        // is every second one when the sheet follows a finger that moves by equal steps a frame apart
-        // (an emulator's swipe), and the sheet would follow it only half the way.
-        val finger = remember { FingerOnScreen() }
+        val currentRelease by rememberUpdatedState { velocity: Float -> release(velocity) }
+
+        fun scheduleWheelSettle() {
+            bodyTouch.wheel = true
+            bodyTouch.wheelSettle?.cancel()
+            bodyTouch.wheelSettle =
+                scope.launch {
+                    delay(WHEEL_SETTLE_MS)
+                    while (finger.down) snapshotFlow { !finger.down }.first { it }
+                    bodyTouch.wheel = false
+                    bodyTouch.wheelSettle = null
+                    if (!finger.down && !bodyTouch.down && !bodyTouch.panning && dragging) currentRelease(0f)
+                }
+        }
 
         fun dragByFinger(delta: Float) {
+            cancelWheelSettle()
             val at = finger.y
             // The first move is the gesture's own, after its touch slop.
             val moved = if (!dragging || at.isNaN() || finger.followedTo.isNaN()) delta else at - finger.followedTo
@@ -433,7 +471,9 @@ fun MapSheet(
                 .pointerInput(finger) {
                     awaitPointerEventScope {
                         while (true) {
-                            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull() ?: continue
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            finger.down = event.changes.any { it.pressed }
+                            val change = event.changes.firstOrNull() ?: continue
                             finger.node?.takeIf { it.isAttached }?.let { finger.y = it.localToRoot(change.position).y }
                         }
                     }
@@ -447,23 +487,60 @@ fun MapSheet(
                         release(velocity)
                     },
                 )
-        // Compose scrolls a focused field into view (the keyboard came) with the same source as a finger's
-        // scroll, and nothing lets go after it: only with a finger on the page does a scroll drag the sheet.
-        val bodyTouch = remember { BodyTouch() }
-        val letGo by rememberUpdatedState { release(0f) }
+        val currentRoom by rememberUpdatedState(room)
+        val currentWheelStepPx by rememberUpdatedState(with(density) { MouseWheelStep.toPx() })
+        val currentDragBy by rememberUpdatedState { delta: Float -> dragBy(delta) }
         val bodyTouched =
             Modifier.pointerInput(bodyTouch) {
                 awaitPointerEventScope {
                     while (true) {
-                        val down = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
-                        val lifted = bodyTouch.down && !down
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val down = event.changes.any { it.pressed }
+                        val panning =
+                            when (event.type) {
+                                PointerEventType.PanStart, PointerEventType.PanMove -> true
+                                PointerEventType.PanEnd, PointerEventType.Exit -> false
+                                else -> bodyTouch.panning && !down
+                            }
+                        val wasActive = bodyTouch.down || bodyTouch.panning
                         bodyTouch.down = down
-                        // The page's fling lets go of the sheet at the finger's speed. Without one (a finger
-                        // that moved the cursor to a hidden line) the sheet is let go here.
-                        if (lifted && dragging) {
+                        bodyTouch.panning = panning
+                        val nowActive = down || panning
+                        if (nowActive) {
+                            cancelWheelSettle()
+                        } else if (event.type == PointerEventType.Scroll) {
+                            scheduleWheelSettle()
+                            val finalEvent = awaitPointerEvent(PointerEventPass.Final)
+                            if (finalEvent.type == PointerEventType.Scroll) {
+                                var deltaY = 0f
+                                finalEvent.changes.forEach { change ->
+                                    if (!change.isConsumed && change.scrollDelta.y != 0f) {
+                                        deltaY -= change.scrollDelta.y * currentWheelStepPx
+                                        change.consume()
+                                    }
+                                }
+                                if (deltaY != 0f) {
+                                    val stopsNow = currentStops
+                                    val highest = currentRoom - stopsNow.height(stopsNow.stops.last())
+                                    val lowestAllowed =
+                                        if (stopsNow.closable) currentRoom else currentRoom - stopsNow.height(stopsNow.stops.first())
+                                    val offset = state.offset
+                                    if (!offset.isNaN() &&
+                                        ((deltaY < 0f && offset > highest + 0.5f) || (deltaY > 0f && offset < lowestAllowed - 0.5f))
+                                    ) {
+                                        currentDragBy(deltaY)
+                                        scheduleWheelSettle()
+                                    }
+                                }
+                            }
+                        }
+                        // The page's fling lets go of the sheet at the finger's or trackpad's speed.
+                        // Without one (a finger that moved the cursor to a hidden line, or a trackpad
+                        // pan ending without a fling) the sheet is let go here.
+                        if (wasActive && !nowActive && dragging) {
                             scope.launch {
                                 repeat(FLING_WAIT_FRAMES) { withFrameNanos {} }
-                                if (!bodyTouch.down) letGo()
+                                if (!bodyTouch.active) currentRelease(0f)
                             }
                         }
                     }
@@ -476,11 +553,16 @@ fun MapSheet(
                         available: Offset,
                         source: NestedScrollSource,
                     ): Offset {
-                        if (!bodyTouch.down) return Offset.Zero
-                        // Finger up: the sheet rises to its top before the page scrolls.
-                        val top = room - currentStops.height(currentStops.stops.last())
+                        if (!bodyTouch.active) return Offset.Zero
+                        if (bodyTouch.wheel && !bodyTouch.down && !bodyTouch.panning && source == NestedScrollSource.UserInput &&
+                            available.y != 0f
+                        ) {
+                            scheduleWheelSettle()
+                        }
+                        // Finger, trackpad or wheel up: the sheet rises to its top before the page scrolls.
+                        val top = currentRoom - currentStops.height(currentStops.stops.last())
                         if (available.y < 0 && source == NestedScrollSource.UserInput && state.offset > top + 0.5f) {
-                            return Offset(0f, dragBy(available.y))
+                            return Offset(0f, currentDragBy(available.y))
                         }
                         return Offset.Zero
                     }
@@ -490,15 +572,16 @@ fun MapSheet(
                         available: Offset,
                         source: NestedScrollSource,
                     ): Offset {
-                        if (!bodyTouch.down) return Offset.Zero
-                        // Finger down with the page at its start: the sheet lowers.
-                        if (available.y > 0 && source == NestedScrollSource.UserInput) return Offset(0f, dragBy(available.y))
+                        if (!bodyTouch.active) return Offset.Zero
+                        // Finger, trackpad or wheel down with the page at its start: the sheet lowers.
+                        if (available.y > 0 && source == NestedScrollSource.UserInput) return Offset(0f, currentDragBy(available.y))
                         return Offset.Zero
                     }
 
                     override suspend fun onPreFling(available: Velocity): Velocity {
+                        cancelWheelSettle()
                         if (!dragging) return Velocity.Zero
-                        release(available.y)
+                        currentRelease(available.y)
                         return available
                     }
                 }
@@ -756,15 +839,28 @@ private class FingerOnScreen {
     var node: LayoutCoordinates? = null
     var y = Float.NaN
     var followedTo = Float.NaN
+    var down by mutableStateOf(false)
 }
 
-/** Whether a finger is on a sheet's body. */
+/** Whether a pointer input (finger, trackpad pan, or wheel scroll) is moving a sheet's body. */
 private class BodyTouch {
     var down = false
+    var panning = false
+    var wheel = false
+    var wheelSettle: Job? = null
+
+    val active: Boolean
+        get() = down || panning || wheel
 }
 
 /** How many frames after the finger lifted the page's fling has to let go of the sheet. */
 private const val FLING_WAIT_FRAMES = 2
+
+/** How long after the last wheel scroll delta before settling the sheet to its nearest stop. */
+private const val WHEEL_SETTLE_MS = 160L
+
+/** Fallback wheel scroll distance per tick when the child list is at an edge and ignores the scroll. */
+private val MouseWheelStep = 64.dp
 
 private class SheetEdgeCache {
     val path = Path()

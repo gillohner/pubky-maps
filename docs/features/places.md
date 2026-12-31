@@ -39,7 +39,8 @@ stops:
 - The handle, the header and the page drag it. Let go, it goes to the nearest stop, or after a
   flick of 400 dp/s or faster to the next stop in the flick's direction, never past it; the spring
   starts at the finger's speed. A tap on the handle steps lowest → half → full → half. The page
-  drags it before it scrolls: up until the sheet is at its top, down once the page is at its start.
+  drags it before it scrolls (by touch, trackpad pan or mouse wheel, settling to a stop once
+  scrolling ends): up until the sheet is at its top, down once the page is at its start.
 - Dragged down from the lowest stop, the sheet slides off and the place closes. Back does the same.
   A phone's sheet has no Close button.
 - A stop whose height changes (the hours come, the route arrives) is moved to, not jumped to. A
