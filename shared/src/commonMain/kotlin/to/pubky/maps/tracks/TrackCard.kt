@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -354,7 +356,7 @@ private fun TrackModeDialog(
         onDismissRequest = onDismiss,
         title = { Text("Choose travel mode") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 TrackModeOption("Walk", AppIcons.Walk) { onPick(TravelMode.Walk) }
                 TrackModeOption("Bike", AppIcons.Bike) { onPick(TravelMode.Bike) }
                 TrackModeOption("Car", AppIcons.Car) { onPick(TravelMode.Car) }
@@ -379,7 +381,7 @@ private fun TrackModeOption(
                 .fillMaxWidth()
                 .heightIn(min = TouchTarget)
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(horizontal = Space.sm),
+                .padding(horizontal = Space.sm, vertical = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LabelIcon(icon)

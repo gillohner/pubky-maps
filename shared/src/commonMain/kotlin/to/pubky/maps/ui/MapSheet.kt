@@ -237,7 +237,11 @@ fun MapSheet(
         // or a small screen with the keyboard open) scrolls with the page: kept in place it would leave
         // the page a strip, or no room at all.
         val visibleSheet = (maxSheet - imeBottomPx).coerceAtLeast(handlePx)
-        val headerScrolls = heights == SheetHeights.Three && !listBody && measured && handlePx + headerPx > visibleSheet * 0.5f
+        val headerScrolls =
+            (heights == SheetHeights.Three || heights == SheetHeights.LowestAndHalf) &&
+                !listBody &&
+                measured &&
+                handlePx + headerPx > visibleSheet * 0.5f
         // The page's column is measured with its bottom padding (the navigation bar and a margin); a sheet
         // of a header alone adds the bar itself.
         val bodyColumn = !listBody && (body != null || headerScrolls)
