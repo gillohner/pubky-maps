@@ -138,4 +138,41 @@ class TypedPostsSignInTest {
             assertTrue(state.notice!!.contains("Pubky Ring still lists it"))
             assertEquals(listOf(false), core.signInsTypedPosts, "no new sign-in until the user asks")
         }
+
+    @Test
+    fun aNewSignInThatCannotStartStopsSignedOutWithItsNotice() =
+        runTest {
+            val account = controller()
+            signedIn(account, AccountSession(USER, "homeserver"))
+            typedPosts = true
+            core.startSignInFailure = CoreFailure.Other("relay unavailable")
+
+            val result = async { account.signInAgain { false } }
+            runCurrent()
+
+            assertEquals(SignInAgain.SignedOutOnly, result.await())
+            val state = assertIs<AccountState.SignedOut>(account.state.value)
+            assertTrue(state.notice!!.contains("The sign-in could not start: relay unavailable"), state.notice)
+            assertNull(secrets.values[SecretStore.SESSION], "the old sign-in is gone")
+            assertNull(cache.stored, "as at a sign-out")
+            assertTrue(core.forgotten > 0)
+        }
+
+    @Test
+    fun aNewSignInWhosePendingStateCannotBeStoredStopsSignedOutWithStorageNotice() =
+        runTest {
+            val account = controller()
+            signedIn(account, AccountSession(USER, "homeserver"))
+            typedPosts = true
+            secrets.writeFailure = Exception("storage refuses")
+
+            val result = async { account.signInAgain { false } }
+            runCurrent()
+
+            assertEquals(SignInAgain.SignedOutOnly, result.await())
+            val state = assertIs<AccountState.SignedOut>(account.state.value)
+            assertTrue(state.notice!!.contains("could not be stored"), state.notice)
+            assertNull(secrets.values[SecretStore.SESSION], "the old sign-in is gone")
+            assertNull(cache.stored, "as at a sign-out")
+        }
 }

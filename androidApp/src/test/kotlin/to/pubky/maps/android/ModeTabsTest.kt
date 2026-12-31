@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -33,11 +35,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.VehicleProfile
+import to.pubky.maps.routing.LocalRouteOptions
+import to.pubky.maps.routing.RouteOptions
 import to.pubky.maps.routing.RoutePanel
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import kotlin.math.hypot
 
 /**
  * Verifies [RoutePanel]'s travel mode tabs show every label without truncation across standard,
@@ -75,7 +81,7 @@ class ModeTabsTest {
                 LocalLayoutDirection provides direction,
             ) {
                 PubkyMapsTheme {
-                    Box(Modifier.width(screenWidth - Space.lg * 2)) {
+                    Box(Modifier.width(screenWidth - Space.lg * 2).testTag("route-panel-host")) {
                         RoutePanel(ui, RouteFixtures.PLACE_NAME)
                     }
                 }
@@ -175,7 +181,7 @@ class ModeTabsTest {
                 LocalLayoutDirection provides direction,
             ) {
                 PubkyMapsTheme {
-                    Box(Modifier.width(screenWidth - Space.lg * 2)) {
+                    Box(Modifier.width(screenWidth - Space.lg * 2).testTag("route-panel-host")) {
                         RoutePanel(ui, RouteFixtures.PLACE_NAME)
                     }
                 }
@@ -212,7 +218,7 @@ class ModeTabsTest {
                 LocalDensity provides Density(baseDensity.density, fontScaleState.value),
             ) {
                 PubkyMapsTheme {
-                    Box(Modifier.width(screenWidth - Space.lg * 2)) {
+                    Box(Modifier.width(screenWidth - Space.lg * 2).testTag("route-panel-host")) {
                         RoutePanel(ui, RouteFixtures.PLACE_NAME)
                     }
                 }
@@ -225,5 +231,157 @@ class ModeTabsTest {
             val widths = rects.map { (it.right - it.left).value }
             widths.forEach { assertEquals("equal tab width at fontScale=$fontScale: $widths", widths.first(), it, 1f) }
         }
+    }
+
+    private fun contentBounds(mode: TravelMode): DpRect =
+        compose.onNodeWithTag("mode-tab-content-${mode.name}", useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+    private fun assertIndicatorClearsBottomCorners(
+        screenWidth: Dp,
+        fontScale: Float,
+        rtl: Boolean,
+        mode: TravelMode,
+    ) {
+        val panel = compose.onNodeWithTag("route-panel-host").getUnclippedBoundsInRoot()
+        val label = labels.first { it.first == mode }.second
+        val tab = tabBounds(label)
+        val content = contentBounds(mode)
+        val indicatorWidth = maxOf((content.right - content.left).value, 24f).coerceAtMost((tab.right - tab.left).value)
+        val tabCenter = (tab.left.value + tab.right.value) / 2f
+        val corner = 28f
+        val yInset = (panel.bottom - tab.bottom).value
+        val leftInset = (tabCenter - indicatorWidth / 2f) - panel.left.value
+        val rightInset = panel.right.value - (tabCenter + indicatorWidth / 2f)
+        for (xInset in listOf(leftInset, rightInset)) {
+            if (xInset < corner && yInset < corner) {
+                val dist = hypot((corner - xInset).toDouble(), (corner - yInset).toDouble())
+                assertTrue(
+                    "indicator corner ($xInset, $yInset) at $screenWidth font=$fontScale rtl=$rtl mode=$mode clipped by 28 dp corner (dist=$dist)",
+                    dist <= corner + 0.1,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun tabsOnSameRowKeepAtLeastSmallGapBetweenContentsAcrossWidths() {
+        val widthState = androidx.compose.runtime.mutableStateOf(298.dp)
+        val fontState = androidx.compose.runtime.mutableStateOf(2f)
+        val rtlState = androidx.compose.runtime.mutableStateOf(false)
+        val ui = RouteFixtures.ui(RouteFixtures.directions(mode = TravelMode.Transit))
+        compose.setContent {
+            val baseDensity = LocalDensity.current
+            val direction = if (rtlState.value) LayoutDirection.Rtl else LayoutDirection.Ltr
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontState.value),
+                LocalLayoutDirection provides direction,
+            ) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(widthState.value - Space.lg * 2).testTag("route-panel-host")) {
+                        RoutePanel(ui, RouteFixtures.PLACE_NAME)
+                    }
+                }
+            }
+        }
+        val configurations =
+            listOf(
+                Triple(298.dp, 2f, false),
+                Triple(298.dp, 2f, true),
+                Triple(312.dp, 2f, false),
+                Triple(360.dp, 2f, false),
+                Triple(280.dp, 1f, false),
+                Triple(296.dp, 1f, false),
+                Triple(296.dp, 1f, true),
+            )
+        for ((width, font, rtl) in configurations) {
+            widthState.value = width
+            fontState.value = font
+            rtlState.value = rtl
+            compose.waitForIdle()
+            val rects = assertAllModesUnclippedAndTouchSized(width - Space.lg * 2)
+            val contentRects = labels.map { (mode, _) -> contentBounds(mode) }
+            for (i in 0 until rects.lastIndex) {
+                if (kotlin.math.abs((rects[i].top - rects[i + 1].top).value) < 1f) {
+                    val gap =
+                        if (rtl) {
+                            contentRects[i].left - contentRects[i + 1].right
+                        } else {
+                            contentRects[i + 1].left - contentRects[i].right
+                        }
+                    assertTrue(
+                        "width=$width font=$font rtl=$rtl adjacent tabs ${labels[i].second} and ${labels[i + 1].second} gap $gap < ${Space.xs}",
+                        gap >= Space.xs - 0.5.dp,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun selectedTabIndicatorClearsPanelBottomRoundedCornersAcrossSizes() {
+        val widthState = androidx.compose.runtime.mutableStateOf(280.dp)
+        val fontState = androidx.compose.runtime.mutableStateOf(1f)
+        val rtlState = androidx.compose.runtime.mutableStateOf(false)
+        val modeState = androidx.compose.runtime.mutableStateOf(TravelMode.Transit)
+        compose.setContent {
+            val baseDensity = LocalDensity.current
+            val direction = if (rtlState.value) LayoutDirection.Rtl else LayoutDirection.Ltr
+            val ui = RouteFixtures.ui(RouteFixtures.directions(mode = modeState.value))
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontState.value),
+                LocalLayoutDirection provides direction,
+            ) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(widthState.value - Space.lg * 2).testTag("route-panel-host")) {
+                        RoutePanel(ui, RouteFixtures.PLACE_NAME)
+                    }
+                }
+            }
+        }
+        val cases =
+            listOf(
+                Triple(280.dp, 1f, false to TravelMode.Transit),
+                Triple(280.dp, 1f, true to TravelMode.Transit),
+                Triple(280.dp, 1f, false to TravelMode.Car),
+                Triple(360.dp, 2f, false to TravelMode.Transit),
+                Triple(412.dp, 1f, false to TravelMode.Transit),
+                Triple(412.dp, 1f, true to TravelMode.Transit),
+                Triple(412.dp, 1f, true to TravelMode.Car),
+            )
+        for ((width, font, rtlAndMode) in cases) {
+            val (rtl, mode) = rtlAndMode
+            widthState.value = width
+            fontState.value = font
+            rtlState.value = rtl
+            modeState.value = mode
+            compose.waitForIdle()
+            assertIndicatorClearsBottomCorners(width, font, rtl, mode)
+        }
+    }
+
+    @Test
+    fun carModeWithRouteOptionsKeepsOptionsFlushBelowModeTabsWhileTransitPadsBottom() {
+        val modeState = androidx.compose.runtime.mutableStateOf(TravelMode.Car)
+        compose.setContent {
+            val ui = RouteFixtures.ui(RouteFixtures.directions(mode = modeState.value))
+            val options = RouteOptions(VehicleProfile(), onVehicleChange = {}, onOpenMyVehicle = {})
+            CompositionLocalProvider(LocalRouteOptions provides options) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(412.dp - Space.lg * 2).testTag("route-panel-host")) {
+                        RoutePanel(ui, RouteFixtures.PLACE_NAME)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val carTab = tabBounds("Car")
+        val optionsNode = compose.onNode(hasText("Route options") and hasClickAction()).getUnclippedBoundsInRoot()
+        assertEquals(0f, (optionsNode.top - carTab.bottom).value, 0.5f)
+
+        modeState.value = TravelMode.Transit
+        compose.waitForIdle()
+        val panel = compose.onNodeWithTag("route-panel-host").getUnclippedBoundsInRoot()
+        val transitTab = tabBounds("Transit")
+        assertEquals(Space.sm.value, (panel.bottom - transitTab.bottom).value, 0.5f)
     }
 }

@@ -57,6 +57,9 @@ object MapColors {
     /** The ring of the route's start. */
     val RouteStartRing = Color(0xFF3C4043)
 
+    /** Dark grey of the camera marks on a planned route, as maps draw a speed camera. */
+    val RouteCamera = Color(0xFF3C4043)
+
     /** Public transport routes: walk legs, fallback line colours per mode, and casings. */
     val TransitWalk = Color(0xFF5F6368)
     val TransitRail = Color(0xFF1565C0)

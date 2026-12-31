@@ -105,4 +105,42 @@ class EncryptedFileSecretStoreTest {
             // No Keystore needed: a damaged file or a lost key leaves it there.
             assertTrue(EncryptedFileSecretStore(dir, { otherKey }, Dispatchers.IO).has(SecretStore.SIGNED_OUT))
         }
+
+    @Test
+    fun aMarkNeedsNoKeyAndCountsInHasUntilDeleted() =
+        runBlocking<Unit> {
+            var keyCalls = 0
+            val brokenKeyStore =
+                EncryptedFileSecretStore(
+                    dir,
+                    {
+                        keyCalls++
+                        error("keystore down")
+                    },
+                    Dispatchers.IO,
+                )
+
+            assertFalse(brokenKeyStore.has(SecretStore.SIGNED_OUT))
+            brokenKeyStore.mark(SecretStore.SIGNED_OUT)
+
+            assertEquals(0, keyCalls)
+            assertTrue(brokenKeyStore.has(SecretStore.SIGNED_OUT))
+            val file = File(dir, "signed-out.bin")
+            assertTrue(file.exists())
+            assertEquals(0L, file.length())
+
+            brokenKeyStore.delete(SecretStore.SIGNED_OUT)
+            assertEquals(0, keyCalls)
+            assertFalse(brokenKeyStore.has(SecretStore.SIGNED_OUT))
+        }
+
+    @Test
+    fun aMarkRejectsBadNameAndThrowsWhenStorageRefuses() =
+        runBlocking<Unit> {
+            assertFailsWith<IllegalArgumentException> { store.mark("../bad") }
+
+            val blocked = File(dir, "blocked").apply { writeText("x") }
+            val failingStore = EncryptedFileSecretStore(blocked, { error("keystore down") }, Dispatchers.IO)
+            assertFailsWith<java.io.IOException> { failingStore.mark(SecretStore.SIGNED_OUT) }
+        }
 }

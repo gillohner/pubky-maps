@@ -22,7 +22,8 @@ private const val TAG_BITS = 128
  * [androidKeystoreKey]). A file holds the 12-byte IV and the ciphertext; the secret's name is the
  * associated data, so a file copied to another name does not decrypt. A file that fails its
  * authentication check (a replaced key, a damaged file) reads as missing and is deleted; other
- * errors are thrown and leave the file.
+ * errors are thrown and leave the file. [mark] writes an empty file without calling [key], so
+ * presence-only flags such as [SecretStore.SIGNED_OUT] still work when the Keystore fails.
  */
 class EncryptedFileSecretStore(
     private val dir: File,
@@ -59,14 +60,13 @@ class EncryptedFileSecretStore(
         val sealed = cipher.doFinal(value.encodeToByteArray())
         val iv = cipher.iv
         check(iv.size == IV_BYTES) { "unexpected IV size ${iv.size}" }
-        dir.mkdirs()
-        val part = File(dir, "$name.part")
-        part.writeBytes(iv + sealed)
-        if (!part.renameTo(fileOf(name))) {
-            part.delete()
-            throw java.io.IOException("could not store the secret $name")
-        }
+        writeBytes(name, iv + sealed)
     }
+
+    override suspend fun mark(name: String) =
+        withContext(io) {
+            writeBytes(name, ByteArray(0))
+        }
 
     /** Throws when the file is still there: a sign-out must not take a session it could not delete for gone. */
     override suspend fun delete(name: String) {
@@ -77,6 +77,20 @@ class EncryptedFileSecretStore(
     }
 
     override suspend fun has(name: String): Boolean = withContext(io) { fileOf(name).exists() }
+
+    private fun writeBytes(
+        name: String,
+        bytes: ByteArray,
+    ) {
+        val target = fileOf(name)
+        dir.mkdirs()
+        val part = File(dir, "$name.part")
+        part.writeBytes(bytes)
+        if (!part.renameTo(target)) {
+            part.delete()
+            throw java.io.IOException("could not store the secret $name")
+        }
+    }
 
     private fun fileOf(name: String): File {
         require(name.matches(Regex("[a-z-]+"))) { "bad secret name" }

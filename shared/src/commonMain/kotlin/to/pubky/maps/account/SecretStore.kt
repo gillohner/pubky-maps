@@ -18,6 +18,12 @@ interface SecretStore {
     /** Whether [name] is stored, without reading it: also one that could not be decrypted. */
     suspend fun has(name: String): Boolean = read(name) != null
 
+    /**
+     * Marks [name] as present without needing encryption, for presence-only flags such as
+     * [SIGNED_OUT] checked with [has]; does not need to be readable with [read].
+     */
+    suspend fun mark(name: String) = write(name, "")
+
     companion object {
         /** The session's credential, while signed in. */
         const val SESSION = "session"
