@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -23,7 +24,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -45,9 +48,10 @@ import to.pubky.maps.ui.PubkyMapsTheme
 import kotlin.math.abs
 
 /**
- * Verifies that the Layers panel's detail grid never wraps a computed row onto an extra line with an
- * empty trailing column due to pixel rounding across phone widths (360, 384, 393, 412 dp), common
- * densities (1.0x, 2.625x, 2.75x, 3.0x), and font scales (1.0–2.0).
+ * Verifies that the Layers panel's map types and detail grid never wrap a computed row onto an extra
+ * line with an empty trailing column due to pixel rounding across phone widths (360, 384, 393,
+ * 412 dp), common densities (1.0x, 2.625x, 2.75x, 3.0x), and font scales (1.0–2.0), and adapt
+ * cleanly down to 280 dp split screens without mid-word breaks.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -61,6 +65,10 @@ class MapLayersGridTest {
     private var testWidth by mutableStateOf(412.dp)
     private var testDensity by mutableStateOf(1.0f)
     private var testFontScale by mutableStateOf(1.0f)
+    private var testDirection by mutableStateOf(LayoutDirection.Ltr)
+    private var testStatuses by mutableStateOf<Map<MapDetail, MapDetailStatus>>(
+        mapOf(MapDetail.Wheelchair to MapDetailStatus.TooFarOut(14.0)),
+    )
 
     private fun mountPanel(overrideDensity: Boolean = true) {
         compose.setContent {
@@ -71,7 +79,10 @@ class MapLayersGridTest {
                 } else {
                     baseDensity
                 }
-            CompositionLocalProvider(LocalDensity provides effective) {
+            CompositionLocalProvider(
+                LocalDensity provides effective,
+                LocalLayoutDirection provides testDirection,
+            ) {
                 PubkyMapsTheme {
                     val modifier = if (overrideDensity) Modifier.width(testWidth).height(915.dp) else Modifier
                     Box(modifier) {
@@ -80,7 +91,7 @@ class MapLayersGridTest {
                             layers =
                                 MapLayersUi(
                                     choice = MapLayerChoice(MapType.Default, MapLayerChoice.DEFAULT_DETAILS, usable = true),
-                                    statuses = mapOf(MapDetail.Wheelchair to MapDetailStatus.TooFarOut(14.0)),
+                                    statuses = testStatuses,
                                     foragingInSeason = true,
                                     hasEmissionClass = true,
                                 ),
@@ -167,8 +178,11 @@ class MapLayersGridTest {
         expectedCols: Int,
         tag: String,
     ) {
-        val satelliteBounds = compose.onNode(isSelectable() and hasText("Satellite")).getUnclippedBoundsInRoot()
         val defaultBounds = compose.onNode(isSelectable() and hasText("Default")).getUnclippedBoundsInRoot()
+        val terrainBounds = compose.onNode(isSelectable() and hasText("Terrain")).getUnclippedBoundsInRoot()
+        val satelliteBounds = compose.onNode(isSelectable() and hasText("Satellite")).getUnclippedBoundsInRoot()
+        val mapTypeLeft = minOf(defaultBounds.left.value, terrainBounds.left.value, satelliteBounds.left.value)
+        val mapTypeRight = maxOf(defaultBounds.right.value, terrainBounds.right.value, satelliteBounds.right.value)
 
         // Each section of the panel is a grid of its own, so its last row may be short.
         val rows =
@@ -193,13 +207,13 @@ class MapLayersGridTest {
                 }
             }
             assertTrue(
-                "$tag row=$rowIndex first left=${row.first().left} != default left=${defaultBounds.left}",
-                abs(row.first().left.value - defaultBounds.left.value) <= 2f,
+                "$tag row=$rowIndex first left=${row.first().left} != mapTypeLeft=$mapTypeLeft",
+                abs(row.first().left.value - mapTypeLeft) <= 2f,
             )
             if (row.size == expectedCols) {
                 assertTrue(
-                    "$tag row=$rowIndex last right=${row.last().right} != satellite right=${satelliteBounds.right}",
-                    abs(row.last().right.value - satelliteBounds.right.value) <= 2f,
+                    "$tag row=$rowIndex last right=${row.last().right} != mapTypeRight=$mapTypeRight",
+                    abs(row.last().right.value - mapTypeRight) <= 2f,
                 )
             }
             if (rowIndex > 0) {
@@ -210,17 +224,20 @@ class MapLayersGridTest {
             }
         }
 
-        // Verify no tile text clips or ellipsizes.
-        val texts =
-            compose
-                .onAllNodes(inPanel and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
-                .fetchSemanticsNodes()
-        assertTrue("$tag too few texts: ${texts.size}", texts.size >= MapDetail.entries.size)
-        for (node in texts) {
+        // Verify no tile text clips, ellipsizes, or breaks mid-word.
+        assertAllPanelTextsFitWithoutMidWordBreaks(tag)
+    }
+
+    private fun assertNodeTextsFitWithoutMidWordBreaks(
+        nodes: List<androidx.compose.ui.semantics.SemanticsNode>,
+        tag: String,
+    ) {
+        assertTrue("$tag too few texts: ${nodes.size}", nodes.isNotEmpty())
+        for (node in nodes) {
             val layouts = mutableListOf<TextLayoutResult>()
             node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
             val layout = layouts.single()
-            val text = layout.layoutInput.text
+            val text = layout.layoutInput.text.text
             assertFalse("$tag \"$text\" overflowed height", layout.didOverflowHeight)
             for (line in 0 until layout.lineCount) {
                 assertFalse("$tag \"$text\" ellipsized", layout.isLineEllipsized(line))
@@ -230,6 +247,147 @@ class MapLayersGridTest {
                     lineWidth <= layout.size.width + 1f,
                 )
             }
+            val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            assertTrue(
+                "$tag \"$text\" broke mid-word into ${layout.lineCount} lines",
+                layout.lineCount <= words.size.coerceAtLeast(1),
+            )
+            for (line in 0 until layout.lineCount - 1) {
+                val end = layout.getLineEnd(line)
+                val breaksAtSpace =
+                    (end > 0 && text[end - 1].isWhitespace()) ||
+                        (end < text.length && text[end].isWhitespace())
+                assertTrue("$tag \"$text\" broke mid-word at line $line end=$end", breaksAtSpace)
+            }
         }
+    }
+
+    private fun assertAllPanelTextsFitWithoutMidWordBreaks(tag: String) {
+        val texts =
+            compose
+                .onAllNodes(inPanel and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+        assertTrue("$tag too few texts: ${texts.size}", texts.size >= MapDetail.entries.size)
+        assertNodeTextsFitWithoutMidWordBreaks(texts, tag)
+    }
+
+    @Test
+    fun narrowAndStandardWidthsAtLargeFontKeepEveryWordWholeWithoutMidWordBreaks() {
+        mountPanel()
+        testStatuses =
+            mapOf(
+                MapDetail.Wheelchair to MapDetailStatus.TooFarOut(16.0),
+                MapDetail.Vegan to MapDetailStatus.Loading,
+                MapDetail.Bitcoin to MapDetailStatus.Empty(),
+                MapDetail.Hiking to MapDetailStatus.Unreachable,
+            )
+        for ((widthDp, expectedDetailCols, expectedMapTypeCols) in listOf(
+            Triple(280.dp, 1, 2),
+            Triple(320.dp, 1, 2),
+            Triple(360.dp, 2, 2),
+            Triple(412.dp, 2, 3),
+        )) {
+            testWidth = widthDp
+            testDensity = 1.0f
+            testFontScale = 2.0f
+            compose.waitForIdle()
+            val tag = "w=$widthDp font=2.0"
+            verifyCurrentGridRows(expectedCols = expectedDetailCols, tag = tag)
+
+            val defaultBounds = compose.onNode(isSelectable() and hasText("Default")).getUnclippedBoundsInRoot()
+            val terrainBounds = compose.onNode(isSelectable() and hasText("Terrain")).getUnclippedBoundsInRoot()
+            val satelliteBounds = compose.onNode(isSelectable() and hasText("Satellite")).getUnclippedBoundsInRoot()
+            assertEquals("$tag Terrain row", defaultBounds.top.value, terrainBounds.top.value, 1f)
+            if (expectedMapTypeCols == 3) {
+                assertEquals("$tag Satellite row 0", defaultBounds.top.value, satelliteBounds.top.value, 1f)
+            } else {
+                assertTrue("$tag Satellite wrapped to row 1", satelliteBounds.top.value > terrainBounds.bottom.value)
+                assertEquals("$tag Satellite left", defaultBounds.left.value, satelliteBounds.left.value, 1f)
+            }
+        }
+    }
+
+    @Test
+    fun narrowWidthsAtNormalFontKeepThreeMapTypesAndMultiColumnDetails() {
+        mountPanel()
+        for (widthDp in listOf(280.dp, 320.dp)) {
+            testWidth = widthDp
+            testDensity = 1.0f
+            testFontScale = 1.0f
+            compose.waitForIdle()
+            val tag = "w=$widthDp font=1.0"
+            verifyCurrentGridRows(expectedCols = expectedColumns(widthDp, 1.0f), tag = tag)
+            val defaultTop =
+                compose
+                    .onNode(isSelectable() and hasText("Default"))
+                    .getUnclippedBoundsInRoot()
+                    .top.value
+            val satelliteTop =
+                compose
+                    .onNode(isSelectable() and hasText("Satellite"))
+                    .getUnclippedBoundsInRoot()
+                    .top.value
+            assertEquals("$tag MapTypeRow stays single-row at 1x", defaultTop, satelliteTop, 1f)
+        }
+    }
+
+    @Test
+    fun ultraNarrowWidthSwitchesMapTypesToHorizontalRowsAndDetailsToVerticalColumn() {
+        mountPanel()
+        testWidth = 240.dp
+        testDensity = 1.0f
+        testFontScale = 2.0f
+        compose.waitForIdle()
+        val defaultBounds = compose.onNode(isSelectable() and hasText("Default")).getUnclippedBoundsInRoot()
+        val terrainBounds = compose.onNode(isSelectable() and hasText("Terrain")).getUnclippedBoundsInRoot()
+        val satelliteBounds = compose.onNode(isSelectable() and hasText("Satellite")).getUnclippedBoundsInRoot()
+        assertTrue("Terrain stacks below Default", terrainBounds.top > defaultBounds.bottom)
+        assertTrue("Satellite stacks below Terrain", satelliteBounds.top > terrainBounds.bottom)
+        assertEquals(
+            "MapType rows span width",
+            defaultBounds.right.value - defaultBounds.left.value,
+            satelliteBounds.right.value - satelliteBounds.left.value,
+            1f,
+        )
+        assertAllPanelTextsFitWithoutMidWordBreaks("w=240.dp font=2.0")
+    }
+
+    @Test
+    fun narrowLargeFontInRtlAlignsHorizontalRowsAndMapTypesAtStartEdge() {
+        testDirection = LayoutDirection.Rtl
+        mountPanel()
+        testWidth = 280.dp
+        testDensity = 1.0f
+        testFontScale = 2.0f
+        compose.waitForIdle()
+        verifyCurrentGridRows(expectedCols = 1, tag = "w=280.dp font=2.0 RTL")
+        val defaultBounds = compose.onNode(isSelectable() and hasText("Default")).getUnclippedBoundsInRoot()
+        val terrainBounds = compose.onNode(isSelectable() and hasText("Terrain")).getUnclippedBoundsInRoot()
+        assertTrue("In RTL Terrain sits to the left of Default", terrainBounds.right < defaultBounds.left)
+        val bookmarksRow = compose.onNode(isToggleable() and hasText("Bookmarks")).getUnclippedBoundsInRoot()
+        val bookmarksText = compose.onNode(inPanel and hasText("Bookmarks"), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("Bookmarks fits inside 280 dp in RTL: $bookmarksRow", bookmarksRow.left >= 0.dp && bookmarksRow.right <= 280.dp)
+        // In RTL horizontal row, the 56 dp icon box + 12 dp gap sit at the right (start), so text starts right beside it.
+        assertEquals(
+            "RTL label starts right next to 56 dp icon + 12 dp gap: text=$bookmarksText row=$bookmarksRow",
+            bookmarksRow.right.value - 56f - 12f,
+            bookmarksText.right.value,
+            2f,
+        )
+    }
+
+    @Test
+    fun rtlMultiColumnGridOrdersColumnsRightToLeft() {
+        testDirection = LayoutDirection.Rtl
+        mountPanel()
+        testWidth = 360.dp
+        testDensity = 1.0f
+        testFontScale = 2.0f
+        compose.waitForIdle()
+        val pubky = compose.onNode(isToggleable() and hasText("Pubky places")).getUnclippedBoundsInRoot()
+        val bookmarks = compose.onNode(isToggleable() and hasText("Bookmarks")).getUnclippedBoundsInRoot()
+        assertEquals("Same row in RTL 2-col", pubky.top.value, bookmarks.top.value, 1f)
+        assertTrue("Bookmarks sits left of Pubky places in RTL", bookmarks.right < pubky.left)
+        assertAllPanelTextsFitWithoutMidWordBreaks("w=360.dp font=2.0 RTL")
     }
 }

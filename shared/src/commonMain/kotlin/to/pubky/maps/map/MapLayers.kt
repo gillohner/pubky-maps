@@ -63,7 +63,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.MapDetail
@@ -217,30 +221,32 @@ private fun SectionTitle(text: String) {
     )
 }
 
-/** The three map types side by side, one picked: TalkBack reads each as a radio button. */
+/** The map types side by side (3 columns when every word fits, else 2, else 1 horizontal row), one picked: TalkBack reads each as a radio button. */
 @Composable
 private fun MapTypeRow(
     choice: MapLayerChoice,
     onPick: (MapType) -> Unit,
 ) {
-    Row(
-        Modifier
-            .padding(horizontal = Space.xl)
-            .widthIn(max = LAYER_ROWS_MAX_WIDTH)
-            .fillMaxWidth()
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(Space.md),
-    ) {
-        for (type in MapType.entries) {
-            val available = choice.available(type)
-            MapTypeTile(
-                type = type,
-                picked = type == choice.type,
-                available = available,
-                onPick = { onPick(type) },
-                modifier = Modifier.weight(1f),
-            )
-        }
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val measurer = rememberTextMeasurer()
+    val maxWordPx = remember(measurer, labelStyle) { longestWordPx(MapType.entries.map { it.title }, labelStyle, measurer) }
+    AdaptiveTileGrid(
+        items = MapType.entries,
+        maxColumnsFor = { _, _ -> MapType.entries.size },
+        maxWordPx = maxWordPx,
+        horizontalReservedPx = with(LocalDensity.current) { (DETAIL_ICON_BOX * PREVIEW_ASPECT + Space.md + Space.xs * 2).roundToPx() },
+        modifier = Modifier.padding(horizontal = Space.xl).selectableGroup(),
+        itemHorizontalPadding = Space.xs,
+    ) { type, horizontal, compactVertical, itemModifier ->
+        MapTypeTile(
+            type = type,
+            picked = type == choice.type,
+            available = choice.available(type),
+            onPick = { onPick(type) },
+            modifier = itemModifier,
+            horizontal = horizontal,
+            compactPreview = compactVertical,
+        )
     }
 }
 
@@ -251,6 +257,8 @@ private fun MapTypeTile(
     available: Boolean,
     onPick: () -> Unit,
     modifier: Modifier = Modifier,
+    horizontal: Boolean = false,
+    compactPreview: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     // Read while drawing, so a pick's frame animates without composing the little map again.
@@ -266,30 +274,120 @@ private fun MapTypeTile(
             }
         }
     val label by animateColorAsState(if (picked) colors.primary else colors.onSurface, Motion.effects(), label = "label")
-    Column(
+    val tileModifier =
         modifier
             .clip(MaterialTheme.shapes.large)
             .selectable(selected = picked, enabled = available, role = Role.RadioButton, onClick = onPick)
             .semantics { if (!available) stateDescription = needsConnectionState(if (picked) "Selected" else "Not selected") }
             .alpha(if (available) 1f else DISABLED_ALPHA)
-            .padding(Space.xs),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        MapTypePreview(
-            type,
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(PREVIEW_ASPECT)
-                .clip(shape)
-                .then(frame),
-        )
-        Text(
-            type.title,
-            style = MaterialTheme.typography.labelLarge,
-            color = label,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = Space.sm),
-        )
+            .padding(Space.xs)
+    if (horizontal) {
+        Row(tileModifier, verticalAlignment = Alignment.CenterVertically) {
+            MapTypePreview(
+                type,
+                Modifier
+                    .size(width = DETAIL_ICON_BOX * PREVIEW_ASPECT, height = DETAIL_ICON_BOX)
+                    .clip(shape)
+                    .then(frame),
+            )
+            Text(
+                type.title,
+                style = MaterialTheme.typography.labelLarge,
+                color = label,
+                modifier = Modifier.weight(1f).padding(start = Space.md),
+            )
+        }
+    } else {
+        Column(tileModifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            val previewModifier =
+                if (compactPreview) {
+                    Modifier.size(width = DETAIL_ICON_BOX * PREVIEW_ASPECT, height = DETAIL_ICON_BOX)
+                } else {
+                    Modifier.fillMaxWidth().aspectRatio(PREVIEW_ASPECT)
+                }
+            MapTypePreview(
+                type,
+                previewModifier
+                    .clip(shape)
+                    .then(frame),
+            )
+            Text(
+                type.title,
+                style = MaterialTheme.typography.labelLarge,
+                color = label,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = Space.sm),
+            )
+        }
+    }
+}
+
+/** Width in pixels of the widest whitespace-separated word across [texts] at [style]. */
+private fun longestWordPx(
+    texts: List<String>,
+    style: TextStyle,
+    measurer: TextMeasurer,
+): Int {
+    var widest = 0
+    for (text in texts) {
+        for (word in text.trim().split(WORD_SPLIT)) {
+            if (word.isEmpty()) continue
+            val width = measurer.measure(word, style, maxLines = 1, softWrap = false, constraints = Constraints()).size.width
+            if (width > widest) widest = width
+        }
+    }
+    return widest
+}
+
+private val WORD_SPLIT = Regex("\\s+")
+
+/**
+ * Lays out [items] in weighted rows of up to [maxColumnsFor] columns, shrinking the column count so
+ * [maxWordPx] never breaks mid-word; when 2 columns are still too narrow, switches to 1 horizontal row
+ * if the text beside the icon/preview fits [maxWordPx], else 1 vertical column across the full width.
+ */
+@Composable
+private fun <T> AdaptiveTileGrid(
+    items: List<T>,
+    maxColumnsFor: (availableWidth: Dp, fontScale: Float) -> Int,
+    maxWordPx: Int,
+    horizontalReservedPx: Int,
+    modifier: Modifier = Modifier,
+    itemHorizontalPadding: Dp = 0.dp,
+    tileContent: @Composable (item: T, horizontal: Boolean, compactVertical: Boolean, itemModifier: Modifier) -> Unit,
+) {
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier.widthIn(max = LAYER_ROWS_MAX_WIDTH).fillMaxWidth()) {
+        val gapPx = with(density) { Space.md.roundToPx() }
+        val innerPadPx = with(density) { itemHorizontalPadding.roundToPx() } * 2
+        val maxCols = maxColumnsFor(maxWidth, density.fontScale).coerceAtLeast(1)
+        val columns =
+            (maxCols downTo 2).firstOrNull { cols ->
+                val textWidthPx = ((constraints.maxWidth - gapPx * (cols - 1)) / cols) - innerPadPx
+                maxWordPx <= textWidthPx
+            } ?: 1
+        if (columns == 1) {
+            val horizontal = maxWordPx <= constraints.maxWidth - horizontalReservedPx
+            Column(verticalArrangement = Arrangement.spacedBy(if (horizontal) Space.xs else Space.md)) {
+                for (item in items) {
+                    tileContent(item, horizontal, !horizontal, Modifier.fillMaxWidth())
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
+                for (row in items.chunked(columns)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Space.md),
+                    ) {
+                        for (item in row) {
+                            tileContent(item, false, false, Modifier.weight(1f))
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -302,7 +400,7 @@ internal fun detailGridColumns(
     return ((availableWidth + Space.md) / (least + Space.md)).toInt().coerceIn(2, 4)
 }
 
-/** The map details as toggles, in weighted rows so pixel rounding never wraps a tile off its row: TalkBack reads each as a switch. */
+/** The map details as toggles, in weighted rows so pixel rounding never wraps a tile off its row (or 1 column when narrow at large fonts): TalkBack reads each as a switch. */
 @Composable
 private fun DetailGrid(
     details: List<MapDetail>,
@@ -310,28 +408,33 @@ private fun DetailGrid(
     statuses: Map<MapDetail, MapDetailStatus>,
     onChange: (MapDetail, Boolean) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.padding(horizontal = Space.xl).widthIn(max = LAYER_ROWS_MAX_WIDTH).fillMaxWidth()) {
-        val columns = detailGridColumns(maxWidth, LocalDensity.current.fontScale)
-        Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
-            for (row in details.chunked(columns)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Space.md),
-                ) {
-                    for (detail in row) {
-                        DetailToggle(
-                            detail = detail,
-                            on = detail in choice.details,
-                            available = choice.available(detail),
-                            status = statuses[detail],
-                            onChange = { onChange(detail, it) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val statusStyle = MaterialTheme.typography.labelSmall
+    val measurer = rememberTextMeasurer()
+    val statusKey = details.map { if (it in choice.details && choice.available(it)) statuses[it]?.let(::tileStatusLabel) else null }
+    val maxWordPx =
+        remember(measurer, details, statusKey, labelStyle, statusStyle) {
+            maxOf(
+                longestWordPx(details.map { it.title }, labelStyle, measurer),
+                longestWordPx(statusKey.filterNotNull(), statusStyle, measurer),
+            )
         }
+    AdaptiveTileGrid(
+        items = details,
+        maxColumnsFor = ::detailGridColumns,
+        maxWordPx = maxWordPx,
+        horizontalReservedPx = with(LocalDensity.current) { (DETAIL_ICON_BOX + Space.md).roundToPx() },
+        modifier = Modifier.padding(horizontal = Space.xl),
+    ) { detail, horizontal, _, itemModifier ->
+        DetailToggle(
+            detail = detail,
+            on = detail in choice.details,
+            available = choice.available(detail),
+            status = statuses[detail],
+            onChange = { onChange(detail, it) },
+            modifier = itemModifier,
+            horizontal = horizontal,
+        )
     }
 }
 
@@ -343,6 +446,7 @@ private fun DetailToggle(
     status: MapDetailStatus?,
     onChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    horizontal: Boolean = false,
 ) {
     val look = detail.look
     val colors = MaterialTheme.colorScheme
@@ -364,7 +468,7 @@ private fun DetailToggle(
         } else {
             null
         }
-    Column(
+    val toggleModifier =
         modifier
             .clip(MaterialTheme.shapes.large)
             .toggleable(value = on, enabled = available, role = Role.Switch, onValueChange = onChange)
@@ -375,9 +479,8 @@ private fun DetailToggle(
                     stateDescription = statusDescription
                 }
             }.alpha(if (available) 1f else DISABLED_ALPHA)
-            .padding(vertical = Space.xs),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+            .padding(vertical = Space.xs)
+    val iconBox: @Composable () -> Unit = {
         Box(
             Modifier
                 .size(DETAIL_ICON_BOX)
@@ -403,22 +506,61 @@ private fun DetailToggle(
                 )
             }
         }
-        Text(
-            detail.title,
-            style = MaterialTheme.typography.labelMedium,
-            color = label,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = Space.xs),
-        )
-        if (statusLabel != null) {
-            Text(
-                statusLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (status == MapDetailStatus.Unreachable) colors.error else colors.onSurfaceVariant,
+    }
+    if (horizontal) {
+        Row(toggleModifier, verticalAlignment = Alignment.CenterVertically) {
+            iconBox()
+            Column(Modifier.weight(1f).padding(start = Space.md)) {
+                DetailLabels(
+                    title = detail.title,
+                    statusLabel = statusLabel,
+                    labelColor = label,
+                    isUnreachable = status == MapDetailStatus.Unreachable,
+                    textAlign = TextAlign.Unspecified,
+                    titleModifier = Modifier,
+                )
+            }
+        }
+    } else {
+        Column(toggleModifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            iconBox()
+            DetailLabels(
+                title = detail.title,
+                statusLabel = statusLabel,
+                labelColor = label,
+                isUnreachable = status == MapDetailStatus.Unreachable,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.clearAndSetSemantics {},
+                titleModifier = Modifier.padding(top = Space.xs),
             )
         }
+    }
+}
+
+@Composable
+private fun DetailLabels(
+    title: String,
+    statusLabel: String?,
+    labelColor: Color,
+    isUnreachable: Boolean,
+    textAlign: TextAlign,
+    titleModifier: Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        title,
+        style = MaterialTheme.typography.labelMedium,
+        color = labelColor,
+        textAlign = textAlign,
+        modifier = titleModifier,
+    )
+    if (statusLabel != null) {
+        Text(
+            statusLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isUnreachable) colors.error else colors.onSurfaceVariant,
+            textAlign = textAlign,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 

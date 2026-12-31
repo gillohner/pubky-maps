@@ -274,7 +274,9 @@ tapped above it), a link's place once it is read,
 the search (including tapping the search field over open results on a wide screen), the offline sheet,
 Map data, the list of missing parts, a foraging forecast or a place's post composer:
 
-1. **Map type**: three little maps side by side, one picked. **Default** is the base map alone.
+1. **Map type**: three little maps side by side (wrapping to two columns, or one horizontal row per
+   type on very narrow screens at large fonts, so no label breaks mid-word), one picked.
+   **Default** is the base map alone.
    **Terrain** shades the hills over the base map's fills, buildings, roads and bridges, under
    the labels after them (thin border lines that sit after street names in a dark style may cross
    over Terrain). **Satellite** draws national
@@ -316,7 +318,8 @@ Map data, the list of missing parts, a foraging forecast or a place's post compo
    POI icons and names, and Pubky places, Bookmarks and route lines on top (the same in light and
    dark themes; restored when switched off).
 2. **On the map**: one toggle per layer, four to a row on a phone (fewer on a narrow phone or at a
-   large font, each row filled edge to edge).
+   large font, each row filled edge to edge, or one horizontal row per toggle on narrow screens at
+   large fonts so no label or status breaks mid-word).
    **Pubky places** and **Bookmarks** are on until you turn them off; **Street view**,
    **Transit** (trains, subways, light rail, trams, buses and ferries with tappable lines and
    stops), **Cycling** (signed cycle routes), and
