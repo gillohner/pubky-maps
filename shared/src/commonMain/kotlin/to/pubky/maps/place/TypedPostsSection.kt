@@ -74,6 +74,10 @@ import to.pubky.maps.write.title
 import kotlin.math.roundToInt
 import kotlin.time.Instant
 
+/** Why a sent `maps` typed post has no Delete: the place page and You → Posts say it the same way. */
+const val TYPED_POSTS_DELETE_NOT_ALLOWED_LINE =
+    "Your sign-in does not allow typed posts: sign in again in Settings → Experimental to delete them."
+
 /**
  * A place page's typed posts (experimental, only while Settings > Experimental's switch is on): the
  * title with **Add** ([writes]' `onTypedPost`), what the typed posts about the place say grouped by
@@ -128,7 +132,7 @@ internal fun TypedPostsSection(
             SentRow(post, context, onDelete = if (canDeleteThis) ({ deleting = post.uri }) else null)
         }
         if (hasUndeletableMapsPost) {
-            Line("Your sign-in does not allow typed posts: sign in again in Settings → Experimental to delete them.")
+            Line(TYPED_POSTS_DELETE_NOT_ALLOWED_LINE)
         }
     }
     deleting?.let { uri ->

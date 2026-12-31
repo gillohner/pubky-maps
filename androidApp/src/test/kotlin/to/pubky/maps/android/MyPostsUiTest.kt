@@ -78,6 +78,7 @@ import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.LocalRemoteImage
+import to.pubky.maps.place.TYPED_POSTS_DELETE_NOT_ALLOWED_LINE
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.typed.StoredTypedIndex
 import to.pubky.maps.typed.TypedContent
@@ -343,6 +344,67 @@ class MyPostsUiTest {
         compose.waitForIdle()
 
         assertEquals(listOf(paidUri), deleted.map { it.uri })
+    }
+
+    @Test
+    fun aSignInWithoutTypedPostsSaysWhyASentPaymentHasNoDelete() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(
+                            cafe,
+                            TypedDraft.Paid(true, listOf(PaidHow.Lightning)),
+                            at = now - 60_000L,
+                            uri = "pubky://$pk/pub/maps/v1/posts/pay1",
+                        ),
+                        OwnTypedPost(
+                            cafe,
+                            TypedDraft.Rating(9, "Great coffee"),
+                            at = now - 120_000L,
+                            uri = "pubky://$pk/pub/social/v1/posts/r1",
+                        ),
+                    ),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        var granted by mutableStateOf<Boolean?>(false)
+        compose.setContent {
+            PubkyMapsTheme {
+                MyPostsScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedIn(user, cached, Connection.Online, typedPostsGranted = granted),
+                            own = own,
+                            placeLabel = { own.names[it] ?: it },
+                            settings = AppSettings(typedPosts = true),
+                        ),
+                    onBack = {},
+                    onDeletePost = {},
+                    nowMillis = now,
+                    timeZone = TimeZone.UTC,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onAllNodesWithContentDescription("Delete typed post").assertCountEquals(0)
+        compose.onNodeWithText(TYPED_POSTS_DELETE_NOT_ALLOWED_LINE).assertIsDisplayed()
+
+        // The Ratings chip hides the payment, and the line with it.
+        compose.onNodeWithText("Ratings").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(TYPED_POSTS_DELETE_NOT_ALLOWED_LINE).assertCountEquals(0)
+        compose.onNodeWithText("All").performClick()
+        compose.waitForIdle()
+
+        // Not known (an older sign-in): Delete is offered and the line goes.
+        granted = null
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Delete typed post").assertHasClickAction()
+        compose.onAllNodesWithText(TYPED_POSTS_DELETE_NOT_ALLOWED_LINE).assertCountEquals(0)
     }
 
     @Test

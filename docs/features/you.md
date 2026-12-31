@@ -50,7 +50,9 @@ Sections appear in this order:
    post address with waiting and just-sent writes; when Settings → Experimental → **Typed posts**
    is on, your own payments, conditions, facts and finds from the homeserver index
    `typed-posts.json` and this session also appear, each sent one with **Delete** unless your
-   sign-in is known not to allow typed posts); place ratings stay listed even when typed posts are
+   sign-in is known not to allow typed posts, which a line above the posts (here and on **Posts**)
+   then says, as the place page does: "Your sign-in does not allow typed posts: sign in again in Settings → Experimental to
+   delete them."); place ratings stay listed even when typed posts are
    switched off, each with **Delete** to remove every version after confirmation. Sent public place
    posts and photo posts carry **Post options** (`⋮`) with **Edit** (opening **Edit
    post**, with **Save** and a font-scaled public globe icon in the top bar, to revise text or
