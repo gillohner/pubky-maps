@@ -1065,8 +1065,8 @@ class TransitDirectionsTest {
 
         // Ride step shows next stop and remaining time with live delay
         compose.onNodeWithText("Next stop: Zug").assertIsDisplayed()
-        compose.onNodeWithText("41 min left").assertIsDisplayed()
-        compose.onNodeWithText("Arrive at 21:51 (+1 min)").assertIsDisplayed()
+        compose.onNodeWithText("41\u00A0min left").assertIsDisplayed()
+        compose.onNodeWithText("Arrive at 21:51 (+1\u00A0min)").assertIsDisplayed()
 
         // Get off at the next stop notice
         progress =

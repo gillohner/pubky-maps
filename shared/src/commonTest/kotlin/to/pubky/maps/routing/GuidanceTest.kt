@@ -129,7 +129,7 @@ class GuidanceTest {
         assertFalse(text.routeAgain)
         val near = guidanceText(guiding(routeProgress(route, pointAlong(along[7] - 4))), "Kunsthaus Zürich")
         assertEquals("Now", near.title)
-        assertEquals("5 min\u00A0· 1.4 km", guidanceLeftText(d))
+        assertEquals("5\u00A0min\u00A0· 1.4\u00A0km", guidanceLeftText(d))
     }
 
     @Test
@@ -174,7 +174,7 @@ class GuidanceTest {
     @Test
     fun theBarSaysTheTimeLeftAndWhenAndOnceArrivedOnlyWhenTheyDid() {
         val onTheWay = guiding(routeProgress(route, route.points[0]))
-        assertEquals("5 min\u00A0· 1.4 km" to "Arrive at 12:05", guidanceBarText(onTheWay, "12:05"))
+        assertEquals("5\u00A0min\u00A0· 1.4\u00A0km" to "Arrive at 12:05", guidanceBarText(onTheWay, "12:05"))
         val arrived = guiding(routeProgress(route, route.points.last(), previousAlong = along[80]))
         assertTrue(arrived.progress!!.arrived)
         // No "1 min · 10 m" under "You have arrived".

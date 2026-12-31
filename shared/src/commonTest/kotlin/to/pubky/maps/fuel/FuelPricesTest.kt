@@ -4507,12 +4507,74 @@ class FuelPricesTest {
             preferredFuelGradeForQuery("Tankstelle Bahnhofstrasse 91", switzerland, preferredFuel = "octane_95"),
         )
         assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("Tankstelle 8091 Zürich", switzerland))
-        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("ulp", switzerland))
+        // ULP where nobody sells Petrol 91 still asks for petrol, not Diesel.
+        assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("ulp", switzerland))
+        assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("ulp91", switzerland, preferredFuel = "diesel"))
         val wa = listOf(FuelGrade.Diesel, FuelGrade.Petrol91, FuelGrade.Petrol95)
-        for (query in listOf("ULP", "unleaded 91", "Octane 91", "RON91", "petrol 91 Perth")) {
+        for (query in listOf("ULP", "ULP91", "unleaded 91", "Octane 91", "RON91", "petrol 91 Perth")) {
             assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery(query, wa), query)
         }
         assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("station 91 Albany Hwy", wa))
+    }
+
+    @Test
+    fun unleadedWithoutAGradePicksTheRegularPetrolOfThePlace() {
+        val wa = listOf(FuelGrade.Diesel, FuelGrade.Petrol91, FuelGrade.Petrol95, FuelGrade.Petrol98)
+        for (query in listOf("unleaded", "Unleaded near me", "ULP", "ulp Perth", "petrol", "Caltex unleaded")) {
+            assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery(query, wa, preferredFuel = "diesel"), query)
+        }
+        // Premium unleaded is 95 in Australia; a number still wins.
+        for (query in listOf("PULP", "premium unleaded", "unleaded premium", "premium ULP", "ULP premium", "pulp 95", "ULP 95", "95 ULP")) {
+            assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery(query, wa), query)
+        }
+        for (query in listOf("pulp 98", "98 PULP", "unleaded 98", "ULP 98", "98 ulp")) {
+            assertEquals(FuelGrade.Petrol98, preferredFuelGradeForQuery(query, wa), query)
+        }
+        // A petrol car's own grade wins over the regular one where it is sold.
+        assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("unleaded", wa, preferredFuel = "octane_95"))
+        assertEquals(FuelGrade.Petrol98, preferredFuelGradeForQuery("petrol", wa, preferredFuel = "octane_98"))
+        assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("unleaded", wa, preferredFuel = "e10"))
+
+        val mx = listOf(FuelGrade.Diesel, FuelGrade.Petrol87, FuelGrade.Petrol91)
+        for (query in listOf("unleaded", "gasolina sin plomo", "sin plomo")) {
+            assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery(query, mx, preferredFuel = "diesel"), query)
+        }
+        assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("sin plomo", mx, preferredFuel = "octane_91"))
+        // In Mexico premium is Petrol 91, also beside unleaded.
+        assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("premium unleaded", mx))
+
+        val france = listOf(FuelGrade.Diesel, FuelGrade.E10, FuelGrade.Petrol95, FuelGrade.Petrol98)
+        for (
+        query in listOf(
+            "unleaded",
+            "sans plomb",
+            "Sans-plomb Lyon",
+            "bleifrei",
+            "senza piombo",
+            "sem chumbo",
+            "blyfri",
+            "prix essence Lyon",
+        )
+        ) {
+            assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery(query, france, preferredFuel = "diesel"), query)
+        }
+        assertEquals(FuelGrade.E10, preferredFuelGradeForQuery("sans plomb", france, preferredFuel = "e10"))
+        assertEquals(FuelGrade.Petrol98, preferredFuelGradeForQuery("bleifrei", france, preferredFuel = "octane_98"))
+        // The station itself is no word for petrol: the vehicle's fuel stays.
+        for (query in listOf("station essence", "station-essence Total", "stations essence", "station d'essence", "pompe à essence")) {
+            assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery(query, france, preferredFuel = "diesel"), query)
+        }
+        val slovenia = listOf(FuelGrade.Diesel, FuelGrade.Petrol95)
+        assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("bencin", slovenia, preferredFuel = "diesel"))
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("bencinski servis", slovenia, preferredFuel = "diesel"))
+        val e10Only = listOf(FuelGrade.Diesel, FuelGrade.E10)
+        assertEquals(FuelGrade.E10, preferredFuelGradeForQuery("unleaded", e10Only, preferredFuel = "diesel"))
+        // A diesel or LPG word still wins, and where no petrol is sold nothing is picked rather than Diesel.
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("unleaded or diesel", france))
+        assertEquals(FuelGrade.Lpg, preferredFuelGradeForQuery("unleaded lpg", france + FuelGrade.Lpg))
+        assertNull(preferredFuelGradeForQuery("unleaded", listOf(FuelGrade.Diesel, FuelGrade.Lpg)))
+        // Words that only contain the letters are no unleaded word.
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("Gulpener", france))
     }
 
     @Test
@@ -4596,11 +4658,13 @@ class FuelPricesTest {
         assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("station e50 Bonn", france))
         // After the number, SP, Euro, premium and gas before another word are a state, a price, a shop or a street,
         // and a road number glued to a letter stays a road.
-        for (query in listOf("Posto Rua Augusta 95 SP", "98 euro", "95 Premium Outlets", "95 Gas Street", "Shell I-95 unleaded")) {
+        for (query in listOf("Posto Rua Augusta 95 SP", "98 euro", "95 Premium Outlets", "95 Gas Street")) {
             assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery(query, france), query)
         }
         val us = listOf(FuelGrade.Diesel, FuelGrade.Petrol87, FuelGrade.Petrol91)
         assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery("gas station I-95", us, preferredFuel = "octane_87"))
+        // Unleaded beside the road asks for the regular petrol, not a grade 95 nobody there sells.
+        assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery("Shell I-95 unleaded", us, preferredFuel = "diesel"))
         for (query in listOf("i 95 gas", "exit 98 gas")) {
             assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery(query, us, preferredFuel = "octane_87"), query)
         }

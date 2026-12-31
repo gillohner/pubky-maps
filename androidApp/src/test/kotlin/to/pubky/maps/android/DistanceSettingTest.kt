@@ -247,7 +247,7 @@ class DistanceSettingTest {
         }
         compose.onNodeWithText("Café · 0.5 mi").assertExists()
         compose.onNodeWithText("330 ft").assertExists()
-        compose.onNodeWithText("5 min\u00A0· 1 mi").assertExists()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1\u00A0mi").assertExists()
         compose.onNodeWithContentDescription("Track, 1.1 mi, 328 ft up, 164 ft down").assertExists()
         compose.onNodeWithContentDescription("Elevation profile, lowest 328 ft, highest 656 ft").assertExists()
         compose.onNodeWithText("656\u00A0ft", useUnmergedTree = true).assertExists()

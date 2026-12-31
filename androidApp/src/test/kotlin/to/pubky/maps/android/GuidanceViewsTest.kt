@@ -231,7 +231,7 @@ class GuidanceViewsTest {
         guiding()
         compose.onNodeWithText("150 m").assertIsDisplayed()
         compose.onNodeWithText("Turn left onto Rudolf-Brun-Brücke.").assertIsDisplayed()
-        compose.onNodeWithText("3 min\u00A0· 870 m").assertIsDisplayed()
+        compose.onNodeWithText("3\u00A0min\u00A0· 870\u00A0m").assertIsDisplayed()
         compose.onNodeWithText("Arrive at 12:05").assertIsDisplayed()
         compose.onNodeWithContentDescription("Re-centre").assertDoesNotExist()
         compose.onNodeWithText("Find a new route").assertDoesNotExist()
@@ -327,7 +327,7 @@ class GuidanceViewsTest {
         compose.onNodeWithText("Finding a new route…").assertIsDisplayed()
         compose.onNodeWithText("You're about 120 m off the route").assertIsDisplayed()
         compose.onNodeWithText("Find a new route").assertDoesNotExist()
-        compose.onNodeWithText("3 min\u00A0· 870 m").assertIsDisplayed()
+        compose.onNodeWithText("3\u00A0min\u00A0· 870\u00A0m").assertIsDisplayed()
     }
 
     @Test
@@ -346,7 +346,7 @@ class GuidanceViewsTest {
         assertEquals(1, compose.onAllNodes(hasText("Can't reach routing")).fetchSemanticsNodes().size)
         compose.onNodeWithText("Find a new route").performClick()
         assertEquals(listOf("new route"), tapped)
-        compose.onNodeWithText("3 min\u00A0· 870 m").assertIsDisplayed()
+        compose.onNodeWithText("3\u00A0min\u00A0· 870\u00A0m").assertIsDisplayed()
         // Another missing part is still named under the banner.
         missing = setOf(ServicePart.Routing, ServicePart.Homeserver)
         compose.waitForIdle()
@@ -367,18 +367,18 @@ class GuidanceViewsTest {
         }
         repeat(3) { compose.mainClock.advanceTimeByFrame() }
         // Both for a moment: the route's sheet on its way out, the bar on its way in.
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertExists()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertExists()
         compose.onNodeWithText("End").assertExists()
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertDoesNotExist()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertDoesNotExist()
         compose.onNodeWithContentDescription("Swap start and destination").assertDoesNotExist()
         assertEquals(3, tapTargets().size)
         guidance = null
         compose.waitForIdle()
         compose.onNodeWithText("End").assertDoesNotExist()
         compose.onNodeWithContentDescription("Swap start and destination").assertIsDisplayed()
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertIsDisplayed()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertIsDisplayed()
     }
 
     @Test
@@ -389,7 +389,7 @@ class GuidanceViewsTest {
         // The bar says when, not a minute and metres left under "You have arrived".
         compose.onNodeWithText("Arrived at 12:05").assertIsDisplayed()
         compose.onNodeWithText("Arrive at 12:05").assertDoesNotExist()
-        compose.onNodeWithText(" min\u00A0· ", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("\u00A0min\u00A0· ", substring = true).assertDoesNotExist()
         compose.onNodeWithText("End").assertIsDisplayed()
     }
 
@@ -416,7 +416,7 @@ class GuidanceViewsTest {
                 }
         guiding(multiStopUi)
         compose.onNodeWithText("You have arrived at Central.").assertIsDisplayed()
-        compose.onNodeWithText("6 min\u00A0· 1.6 km").assertIsDisplayed()
+        compose.onNodeWithText("6\u00A0min\u00A0· 1.6\u00A0km").assertIsDisplayed()
         compose.onNodeWithText("destination", substring = true, ignoreCase = true).assertDoesNotExist()
     }
 

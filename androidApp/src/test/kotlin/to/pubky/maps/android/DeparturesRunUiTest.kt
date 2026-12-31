@@ -912,7 +912,7 @@ class DeparturesRunUiTest {
         assertEquals(browsedUri, uiRef?.tappedState?.value?.uri)
         assertNull(uiRef?.browsingDepartureStopState?.value)
         compose.onNodeWithContentDescription("Destination: Centraal Station").assertIsDisplayed()
-        compose.onNodeWithText("3 min", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("3\u00A0min", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Start", substring = true).assertIsDisplayed()
     }
 

@@ -9,6 +9,7 @@ import to.pubky.maps.config.withoutAvoidsPhrase
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.unbrokenFact
 import kotlin.math.roundToInt
 
 /** What the route panel calls the user's position as an end of the route. */
@@ -27,6 +28,20 @@ fun durationText(seconds: Double): String {
         else -> "$hours h $rest min"
     }
 }
+
+/**
+ * [durationText] with each number held to its unit by a no-break space ("1 h 5 min" breaks only
+ * between "1 h" and "5 min"), for a line of facts where a wrap would leave "5" over "min".
+ */
+fun durationFact(seconds: Double): String = durationText(seconds).replace(numberBeforeUnit, "$1\u00A0")
+
+private val numberBeforeUnit = Regex("""(\d) """)
+
+/** A route's or step's length as a fact whose number never leaves its unit ("1.4 km", not "1.4" over "km"). */
+fun lengthFact(
+    meters: Double,
+    unit: DistanceUnit,
+): String = unbrokenFact(formatDistance(meters, unit))
 
 /** "by car", "by bike", "on foot", "by transit". */
 val TravelMode.phrase: String
@@ -82,13 +97,13 @@ fun chooseEndText(start: Boolean): String = if (start) "Choose start" else "Choo
 fun routeSummaryText(
     route: Route,
     unit: DistanceUnit = DistanceUnit.Kilometres,
-): String = factsLine(durationText(route.seconds), formatDistance(route.meters, unit))
+): String = factsLine(durationFact(route.seconds), lengthFact(route.meters, unit))
 
 /** "5 min · 1.4 km": a leg's time and length. */
 fun legSummaryText(
     leg: RouteLeg,
     unit: DistanceUnit = DistanceUnit.Kilometres,
-): String = factsLine(durationText(leg.seconds), formatDistance(leg.meters, unit))
+): String = factsLine(durationFact(leg.seconds), lengthFact(leg.meters, unit))
 
 /** "Arrive at 14:15 · 5 min · 1.4 km": a stop's arrival and leg summary. */
 fun stopArrivalAndLegText(
@@ -115,7 +130,7 @@ fun stepPositionText(
 ): String {
     val position = "Step ${index + 1} of $count"
     // Below 5 m the distance would read "0 m", as in the list.
-    return if (meters >= 5) factsLine(position, formatDistance(meters, unit)) else position
+    return if (meters >= 5) factsLine(position, lengthFact(meters, unit)) else position
 }
 
 /** Secondary line under a turn step: its distance (when >= 5 m) and `"Toll"` on non-vignette tolled car stretches. */
@@ -125,7 +140,7 @@ fun stepDetailText(
     unit: DistanceUnit = DistanceUnit.Kilometres,
     showToll: Boolean = mode == TravelMode.Car && step.toll,
 ): String? {
-    val distance = if (step.meters >= 5) formatDistance(step.meters, unit) else null
+    val distance = if (step.meters >= 5) lengthFact(step.meters, unit) else null
     val toll = if (mode == TravelMode.Car && showToll) "Toll" else null
     return factsLine(distance, toll).ifEmpty { null }
 }

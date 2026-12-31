@@ -243,7 +243,7 @@ class RoutePlanningTest {
         }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertIsDisplayed()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertIsDisplayed()
         assertEquals(listOf(SHEET_HANDLE, "Start", "Keep route", "More"), sheetTargets())
         // Another mode: asked for again, the sheet as high as before.
         route = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding, TravelMode.Walk), tapped = tapped)
@@ -345,7 +345,7 @@ class RoutePlanningTest {
     fun aNewRoutesTimeIsReadOutButNotTheArrivalThatMovesWithTheClock() {
         show()
         val live = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)
-        compose.onNode(hasText("5 min\u00A0· 1.4 km") and live).assertExists()
+        compose.onNode(hasText("5\u00A0min\u00A0· 1.4\u00A0km") and live).assertExists()
         compose.onNode(hasText("Arrive at 12:05") and live).assertDoesNotExist()
         compose.onNode(hasText("Arrive at 12:05")).assertIsDisplayed()
         // What is in the way is read out too.
@@ -367,7 +367,7 @@ class RoutePlanningTest {
     @Test
     fun theSheetSaysTheRoutesTimeAndLengthAndWhenItGetsThere() {
         show()
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertIsDisplayed()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertIsDisplayed()
         compose.onNodeWithText("Arrive at 12:05").assertIsDisplayed()
         // TalkBack announces the sheet by which way the route goes.
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Directions to Kunsthaus Zürich")).assertExists()
@@ -428,7 +428,7 @@ class RoutePlanningTest {
         compose.onNode(hasText("Directions") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithContentDescription("You").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertDoesNotExist()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertDoesNotExist()
     }
 
     @Test
@@ -638,16 +638,16 @@ class RoutePlanningTest {
         assertEquals(listOf("step 1"), tapped)
         assertEquals(SheetStop.Lowest, stop)
         // The step takes the time's place, with the way to the previous and the next one.
-        compose.onNodeWithText("Step 2 of 9\u00A0· 50 m").assertIsDisplayed()
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertDoesNotExist()
+        compose.onNodeWithText("Step 2 of 9\u00A0· 50\u00A0m").assertIsDisplayed()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertDoesNotExist()
         assertEquals(listOf(SHEET_HANDLE, "Previous step", "Next step"), sheetTargets())
         compose.onNodeWithContentDescription("Next step").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Step 3 of 9\u00A0· 30 m").assertIsDisplayed()
+        compose.onNodeWithText("Step 3 of 9\u00A0· 30\u00A0m").assertIsDisplayed()
         compose.onNodeWithContentDescription("Previous step").performClick()
         compose.onNodeWithContentDescription("Previous step").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Step 1 of 9\u00A0· 40 m").assertIsDisplayed()
+        compose.onNodeWithText("Step 1 of 9\u00A0· 40\u00A0m").assertIsDisplayed()
         compose.onNodeWithContentDescription("Previous step").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Next step").assertIsEnabled()
         assertEquals(listOf("step 1", "step 2", "step 1", "step 0"), tapped)
@@ -656,11 +656,11 @@ class RoutePlanningTest {
     @Test
     fun raisedAgainTheSheetSaysTheRoutesTimeOverTheListWithTheStepMarked() {
         show(RouteFixtures.ui(RouteFixtures.directions(shownStep = 1), tapped = tapped))
-        compose.onNodeWithText("Step 2 of 9\u00A0· 50 m").assertIsDisplayed()
+        compose.onNodeWithText("Step 2 of 9\u00A0· 50\u00A0m").assertIsDisplayed()
         stop = SheetStop.Half
         compose.waitForIdle()
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertIsDisplayed()
-        compose.onNodeWithText("Step 2 of 9\u00A0· 50 m").assertDoesNotExist()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertIsDisplayed()
+        compose.onNodeWithText("Step 2 of 9\u00A0· 50\u00A0m").assertDoesNotExist()
         val marked = compose.onNode(hasText("Turn right onto Museumstrasse.") and hasClickAction()).fetchSemanticsNode()
         assertEquals(true, marked.config.getOrNull(SemanticsProperties.Selected))
         assertEquals("Show on map", marked.config[SemanticsActions.OnClick].label)
@@ -772,7 +772,7 @@ class RoutePlanningTest {
         compose.waitForIdle()
 
         val startBounds = compose.onNode(hasText("Start") and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
-        val timeBounds = compose.onNodeWithText("5 min\u00A0· 1.4 km").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val timeBounds = compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertIsDisplayed().getUnclippedBoundsInRoot()
         val tollBounds =
             compose.onNodeWithText("Over 3.5 t: Swiss heavy vehicle charge applies").assertIsDisplayed().getUnclippedBoundsInRoot()
         val noteBounds =
@@ -1104,7 +1104,7 @@ class RoutePlanningWideTest {
         compose.setContent { PubkyMapsTheme { RouteScreen(RouteFixtures.ui(tapped = tapped)) } }
         compose.waitForIdle()
         val back = compose.onNodeWithContentDescription("Back").getUnclippedBoundsInRoot()
-        val time = compose.onNodeWithText("5 min\u00A0· 1.4 km").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val time = compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertIsDisplayed().getUnclippedBoundsInRoot()
         val walk = compose.onNode(hasText("Walk") and hasClickAction()).getUnclippedBoundsInRoot()
         assertTrue("the route's time is under the tabs", time.top > walk.bottom)
         assertTrue("both are in the panel's 400 dp at the start", back.left.value < 60f && walk.right.value <= 416f + 1f)
@@ -1114,7 +1114,7 @@ class RoutePlanningWideTest {
         compose.onNode(hasText("Start") and hasClickAction() and !hasContentDescription("Start: Your location")).performClick()
         assertEquals(listOf("step 1", "start"), tapped)
         // A tapped step is marked in the list; the time stays at the panel's top.
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertIsDisplayed()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertIsDisplayed()
     }
 
     @Test
@@ -1164,7 +1164,7 @@ class RoutePlanningWideTest {
         compose
             .onNodeWithText("Over 3.5 t: Swiss heavy vehicle charge applies\u00A0· Tolls, class 3 in France")
             .assertIsDisplayed()
-        compose.onNodeWithText("1.2 km\u00A0· Toll").assertIsDisplayed()
+        compose.onNodeWithText("1.2\u00A0km\u00A0· Toll").assertIsDisplayed()
 
         // While /trace_attributes is pending, both the toll line and step "Toll" tag stay hidden.
         ui =
@@ -1176,8 +1176,8 @@ class RoutePlanningWideTest {
         compose.waitForIdle()
         compose.onNodeWithText("Includes tolls").assertDoesNotExist()
         compose.onNodeWithText("Motorway vignette needed").assertDoesNotExist()
-        compose.onNodeWithText("1.2 km\u00A0· Toll").assertDoesNotExist()
-        compose.onNodeWithText("1.2 km").assertIsDisplayed()
+        compose.onNodeWithText("1.2\u00A0km\u00A0· Toll").assertDoesNotExist()
+        compose.onNodeWithText("1.2\u00A0km").assertIsDisplayed()
 
         // When /trace_attributes fails, plain "Includes tolls" shows without marking individual steps "Toll".
         ui =
@@ -1188,8 +1188,8 @@ class RoutePlanningWideTest {
             )
         compose.waitForIdle()
         compose.onNodeWithText("Includes tolls").assertIsDisplayed()
-        compose.onNodeWithText("1.2 km\u00A0· Toll").assertDoesNotExist()
-        compose.onNodeWithText("1.2 km").assertIsDisplayed()
+        compose.onNodeWithText("1.2\u00A0km\u00A0· Toll").assertDoesNotExist()
+        compose.onNodeWithText("1.2\u00A0km").assertIsDisplayed()
 
         // Austria + Italy > 3.5 t keeps uncovered tolls visible alongside the Austrian notice.
         ui =
@@ -1205,7 +1205,7 @@ class RoutePlanningWideTest {
             )
         compose.waitForIdle()
         compose.onNodeWithText("Over 3.5 t: GO-Box or toll needed in Austria\u00A0· Includes tolls").assertIsDisplayed()
-        compose.onNodeWithText("1.2 km\u00A0· Toll").assertIsDisplayed()
+        compose.onNodeWithText("1.2\u00A0km\u00A0· Toll").assertIsDisplayed()
 
         // Austria/RO/BG/MD up to 3.5 t shows "Vignette or toll needed" without "Toll" on steps.
         ui =
@@ -1220,7 +1220,7 @@ class RoutePlanningWideTest {
             )
         compose.waitForIdle()
         compose.onNodeWithText("Vignette or toll needed").assertIsDisplayed()
-        compose.onNodeWithText("1.2 km\u00A0· Toll").assertDoesNotExist()
+        compose.onNodeWithText("1.2\u00A0km\u00A0· Toll").assertDoesNotExist()
 
         // Plain car in a List 1 vignette country shows "Motorway vignette needed" and hides "Toll" on its steps.
         ui =
@@ -1235,8 +1235,8 @@ class RoutePlanningWideTest {
             )
         compose.waitForIdle()
         compose.onNodeWithText("Motorway vignette needed").assertIsDisplayed()
-        compose.onNodeWithText("1.2 km\u00A0· Toll").assertDoesNotExist()
-        compose.onNodeWithText("1.2 km").assertIsDisplayed()
+        compose.onNodeWithText("1.2\u00A0km\u00A0· Toll").assertDoesNotExist()
+        compose.onNodeWithText("1.2\u00A0km").assertIsDisplayed()
 
         // Switching to a Van in Germany shows the HGV warning; switching to Bike hides car toll lines.
         ui =
@@ -1256,8 +1256,8 @@ class RoutePlanningWideTest {
         compose.waitForIdle()
         compose.onNodeWithText("Includes tolls").assertDoesNotExist()
         compose.onNodeWithText("Motorway vignette needed").assertDoesNotExist()
-        compose.onNodeWithText("1.2 km\u00A0· Toll").assertDoesNotExist()
-        compose.onNodeWithText("1.2 km").assertIsDisplayed()
+        compose.onNodeWithText("1.2\u00A0km\u00A0· Toll").assertDoesNotExist()
+        compose.onNodeWithText("1.2\u00A0km").assertIsDisplayed()
     }
 }
 
@@ -1316,15 +1316,15 @@ class RoutePlanningWithoutAnimationsTest {
         fewFrames()
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
         compose.onNodeWithContentDescription("You").assertDoesNotExist()
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertIsDisplayed()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertIsDisplayed()
         compose.onNode(hasText("Directions") and hasClickAction()).assertDoesNotExist()
         assertEquals("the route's sheet is at its lowest stop", 108f, sheetHeight().value, 1f)
 
         // A step shown on the map: the step is in the header at once.
         set(RouteFixtures.ui(RouteFixtures.directions(shownStep = 1)))
         fewFrames()
-        compose.onNodeWithText("Step 2 of 9\u00A0· 50 m").assertIsDisplayed()
-        compose.onNodeWithText("5 min\u00A0· 1.4 km").assertDoesNotExist()
+        compose.onNodeWithText("Step 2 of 9\u00A0· 50\u00A0m").assertIsDisplayed()
+        compose.onNodeWithText("5\u00A0min\u00A0· 1.4\u00A0km").assertDoesNotExist()
 
         // A route asked for again and found again: the sheet stays at its lowest stop's height.
         set(RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding)))

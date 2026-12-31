@@ -276,7 +276,8 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
 - A line of facts on the route sheet that wraps at a large font (the route's time and length, a
   stop's arrival, a leg's heading, a step's position, length and toll, the vehicle, toll and camera
   lines, an emission zone's source) ends with the dot after a fact, so the next line never starts
-  with "·" (`factsLine` in `ui/FactsLine.kt`).
+  with "·" (`factsLine` in `ui/FactsLine.kt`). The route's and a leg's time and length and a step's length
+  keep each number with its unit ("1.4 km", "5 min"; "1 h 5 min" breaks only between "1 h" and "5 min").
 - When the route has intermediate stops, the raised sheet (and side panel) adds a **Stops** section
   listing each stop and the destination with its arrival time and leg summary (`<duration> · <distance>`),
   and groups the turn steps under each leg ("To <stop or destination> · <leg summary>"). Both the
@@ -458,6 +459,8 @@ planning fades out under them; when it ends they slide out again and route plann
   get off, a trip's time and changes, "From … · Pl. 3", a change's walk, a missed connection, a
   stop's platform, a run's stops and operator, a line opened from the map, the "following the
   line" note, the guidance notification), the dot stays at the end of a line, so no line starts with "·".
+  The bar's time and way left keep each number with its unit ("12 min · 3.4 km", "41 min left",
+  "Arrive at 21:51 (+1 min)").
 - A bar at the bottom with the time and the way left, when you get there ("Arrive at 14:32"), and
   **End**. The place's name is in the banner when you arrive, and the bar then says only when you
   did ("Arrived at 14:31").

@@ -31,15 +31,24 @@ class DirectionsTextsTest {
     }
 
     @Test
+    fun aRoutesTimeAndLengthHoldEachNumberToItsUnit() {
+        // A wrap may fall between hours and minutes, never between a number and its unit.
+        assertEquals("1\u00A0h 5\u00A0min", durationFact(3_900.0))
+        assertEquals("2\u00A0h", durationFact(7_200.0))
+        assertEquals("1.4\u00A0km", lengthFact(1_401.0, DistanceUnit.Kilometres))
+        assertEquals("0.9\u00A0mi", lengthFact(1_401.0, DistanceUnit.MilesFeet))
+    }
+
+    @Test
     fun aFoundRouteSaysItsTimeAndLengthAndWhenItGetsThere() {
-        assertEquals("5 min\u00A0· 1.4 km", routeSummaryText(found.route))
+        assertEquals("5\u00A0min\u00A0· 1.4\u00A0km", routeSummaryText(found.route))
         assertEquals("Arrive at 14:32", arrivalLine("14:32"))
     }
 
     @Test
     fun aStepSaysWhereItIsInTheRouteAndHowFarItGoes() {
-        assertEquals("Step 2 of 9\u00A0· 50 m", stepPositionText(1, 9, 52.0))
-        assertEquals("Step 1 of 9\u00A0· 1.4 km", stepPositionText(0, 9, 1_401.0))
+        assertEquals("Step 2 of 9\u00A0· 50\u00A0m", stepPositionText(1, 9, 52.0))
+        assertEquals("Step 1 of 9\u00A0· 1.4\u00A0km", stepPositionText(0, 9, 1_401.0))
         // The end, and a step of a few metres, have no distance.
         assertEquals("Step 9 of 9", stepPositionText(8, 9, 0.0))
         assertEquals("Step 3 of 9", stepPositionText(2, 9, 4.9))
@@ -206,9 +215,9 @@ class DirectionsTextsTest {
     @Test
     fun stopArrivalAndLegTextFormatsWithAndWithoutArrival() {
         val leg = RouteLeg(seconds = 300.0, meters = 1400.0, stepRange = 0 until 2)
-        assertEquals("5 min\u00A0· 1.4 km", legSummaryText(leg))
-        assertEquals("Arrive at 14:15\u00A0· 5 min\u00A0· 1.4 km", stopArrivalAndLegText(leg, "14:15"))
-        assertEquals("5 min\u00A0· 1.4 km", stopArrivalAndLegText(leg, null))
+        assertEquals("5\u00A0min\u00A0· 1.4\u00A0km", legSummaryText(leg))
+        assertEquals("Arrive at 14:15\u00A0· 5\u00A0min\u00A0· 1.4\u00A0km", stopArrivalAndLegText(leg, "14:15"))
+        assertEquals("5\u00A0min\u00A0· 1.4\u00A0km", stopArrivalAndLegText(leg, null))
     }
 
     @Test
