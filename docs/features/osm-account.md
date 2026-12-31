@@ -12,8 +12,9 @@ works without an OpenStreetMap account.
 - See your OpenStreetMap display name and refresh it, or tap **Sign out** to revoke the token on
   the server (`/oauth2/revoke`) and remove it from the phone. When the phone cannot delete it, the
   sign-out still ends and the page says so (and that the revoke failed, when it did).
-- A sign-in waiting in the browser survives the app being closed: the next start restores it, and
-  the link back from OpenStreetMap still finishes it. When the phone's key store does not answer,
+- A sign-in waiting in the browser survives the app being closed: the next start within an hour of
+  starting the sign-in restores it, and the link back from OpenStreetMap still finishes it. Later the
+  page starts signed out and you tap **Sign in** again. When the phone's key store does not answer,
   the app reads the stored sign-in once more; if that fails too, the page says the saved sign-in
   could not be read. It stays on the phone: restart the app to try again.
 - On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
@@ -99,7 +100,7 @@ works without an OpenStreetMap account.
   (stray or mismatched callbacks are ignored). When the phone cannot delete them, the restore, the
   callback, the cancel and the sign-out go on all the same. A sign-in that ended (cancelled,
   signed out, refused or failed) is not finished by a link that comes back later in the same
-  run; one left on the phone can show again after a restart.
+  run; one left on the phone can show again after a restart within an hour of its start, never later.
 - The OAuth access token is kept encrypted in `SecretStore` (outside Android backups) and never
   logged or exposed to the UI state.
 - A token is sent only to the exact server URL it was issued for. If the server rejects a request

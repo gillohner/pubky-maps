@@ -506,8 +506,11 @@ class OsmAccountControllerTest {
             ),
         )
 
-    private fun storedPending() =
-        encodePendingOsmSignIn(PendingOsmSignIn(devServer.url, devServer.name, "client", "old-state", "old-verifier"))
+    /** A fixed "now" for tests that restore a running sign-in kept on the phone (2026-12-31 12:00 UTC). */
+    private val startTime = 1_798_718_400_000L
+
+    private fun storedPending(startedAt: Long = startTime) =
+        encodePendingOsmSignIn(PendingOsmSignIn(devServer.url, devServer.name, "client", "old-state", "old-verifier", startedAt))
 
     @Test
     fun aStaleRunningSignInThatCannotBeDeletedNeverStopsTheRestore() =
@@ -718,6 +721,7 @@ class OsmAccountControllerTest {
                     scope = backgroundScope,
                     io = StandardTestDispatcher(testScheduler),
                     createSignInId = { "signin-new" },
+                    now = { startTime },
                 ).apply { start() }
             runCurrent()
             assertIs<OsmAccountState.SigningIn>(controller.state.value)
@@ -769,5 +773,129 @@ class OsmAccountControllerTest {
             assertEquals(2, secrets.reads[SecretStore.OSM_SESSION])
             assertNull(controller.currentAuth())
             assertNotNull(store.values[SecretStore.OSM_SESSION], "a sign-in that could not be read stays for the next start")
+        }
+
+    @Test
+    fun aRunningSignInIsRestoredWithinAnHourOfItsStartAndDroppedAfter() =
+        runTest {
+            val minute = 60_000L
+            // Kept on the phone (restored, callback finishes it) up to the limit, either way of the clock.
+            for (offset in listOf(0L, 59 * minute, 60 * minute, -5 * minute)) {
+                val secrets = MemorySecretStore()
+                secrets.values[SecretStore.OSM_PENDING_SIGN_IN] = storedPending()
+                val auth = FakeOsmAuthClient()
+                val controller =
+                    OsmAccountController(
+                        authClient = auth,
+                        secrets = secrets,
+                        scope = backgroundScope,
+                        io = StandardTestDispatcher(testScheduler),
+                        now = { startTime + offset },
+                    ).apply { start() }
+                runCurrent()
+                assertIs<OsmAccountState.SigningIn>(controller.state.value, "offset $offset")
+                controller.onCallback("pubkymaps://osm?code=code-123&state=old-state")
+                runCurrent()
+                assertEquals(1, auth.exchanges, "offset $offset")
+                assertIs<OsmAccountState.SignedIn>(controller.state.value, "offset $offset")
+            }
+            // Older than the hour, far ahead of the clock, or stored before the app kept its start: dropped.
+            for ((name, stored, offset) in listOf(
+                Triple("61 minutes", storedPending(), 61 * minute),
+                Triple("a day", storedPending(), 24 * 60 * minute),
+                Triple("clock 2 hours behind", storedPending(), -120 * minute),
+                Triple("no start kept", storedPending(startedAt = 0L), 0L),
+            )) {
+                val secrets = MemorySecretStore()
+                secrets.values[SecretStore.OSM_PENDING_SIGN_IN] = stored
+                val auth = FakeOsmAuthClient()
+                val controller =
+                    OsmAccountController(
+                        authClient = auth,
+                        secrets = secrets,
+                        scope = backgroundScope,
+                        io = StandardTestDispatcher(testScheduler),
+                        now = { startTime + offset },
+                    ).apply { start() }
+                runCurrent()
+                assertEquals(OsmAccountState.SignedOut(), controller.state.value, name)
+                assertNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN], name)
+                var matched = false
+                controller.onCallback("pubkymaps://osm?code=code-123&state=old-state") { matched = true }
+                runCurrent()
+                assertFalse(matched, name)
+                assertEquals(0, auth.exchanges, name)
+                assertEquals(OsmAccountState.SignedOut(), controller.state.value, name)
+            }
+        }
+
+    @Test
+    fun aCancelledSignInThePhoneCannotDeleteIsNotBackAfterAnHour() =
+        runTest {
+            var clock = startTime
+            val secrets = MemorySecretStore()
+            val auth = FakeOsmAuthClient()
+            val first =
+                OsmAccountController(
+                    authClient = auth,
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    createState = { "state-abc" },
+                    now = { clock },
+                ).apply { start() }
+            runCurrent()
+            secrets.deleteFailure = Exception("storage refuses")
+            secrets.failOnly = setOf(SecretStore.OSM_PENDING_SIGN_IN)
+            first.signIn(devServer)
+            runCurrent()
+            first.cancelSignIn()
+            runCurrent()
+            assertNotNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN])
+
+            // Each later start, still unable to delete it: within the hour it shows again (as the docs say), then never.
+            fun restart() =
+                OsmAccountController(
+                    authClient = auth,
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { clock },
+                ).apply { start() }
+            clock = startTime + 30 * 60_000L
+            val soon = restart()
+            runCurrent()
+            assertIs<OsmAccountState.SigningIn>(soon.state.value)
+
+            clock = startTime + 61 * 60_000L
+            for (run in 1..2) {
+                val later = restart()
+                runCurrent()
+                assertEquals(OsmAccountState.SignedOut(), later.state.value, "start $run")
+                later.onCallback("pubkymaps://osm?code=code-123&state=state-abc")
+                runCurrent()
+                assertEquals(0, auth.exchanges, "start $run")
+                assertEquals(OsmAccountState.SignedOut(), later.state.value, "start $run")
+                assertNotNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN], "start $run: the phone still cannot delete it")
+            }
+        }
+
+    @Test
+    fun aNewSignInStoresWhenItStarted() =
+        runTest {
+            val secrets = MemorySecretStore()
+            val controller =
+                OsmAccountController(
+                    authClient = FakeOsmAuthClient(),
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { startTime },
+                ).apply { start() }
+            runCurrent()
+            controller.signIn(devServer)
+            runCurrent()
+            val stored = assertNotNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN]?.let(::decodePendingOsmSignIn))
+            assertEquals(startTime, stored.startedAt)
         }
 }

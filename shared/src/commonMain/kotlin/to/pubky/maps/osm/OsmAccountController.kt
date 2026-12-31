@@ -14,6 +14,10 @@ import kotlinx.coroutines.withContext
 import to.pubky.maps.account.SecretStore
 import to.pubky.maps.config.ServerEntry
 import kotlin.concurrent.Volatile
+import kotlin.math.absoluteValue
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 
 /** What the UI shows for the user's OpenStreetMap account. Never holds the OAuth access token. */
 sealed interface OsmAccountState {
@@ -76,6 +80,14 @@ private const val OSM_NOT_DELETED = "Signed out, but this phone could not delete
 private const val OSM_FALLBACK_NAME = "OpenStreetMap user"
 
 /**
+ * How long after its start a running sign-in kept on the phone is restored at the next app start.
+ * An older one is dropped (signed out): it is one the phone could not delete when it ended, or a
+ * browser tab long left alone, whose OpenStreetMap code has expired (codes last minutes). The hour
+ * leaves room to create an OpenStreetMap account and confirm its email in the same tab.
+ */
+private val OSM_PENDING_SIGN_IN_MAX_AGE: Duration = 1.hours
+
+/**
  * Manages the optional OpenStreetMap OAuth 2 sign-in: PKCE S256 in a browser tab, token exchange,
  * encrypted storage in [SecretStore], user profile details, and revocation on sign-out.
  *
@@ -90,6 +102,7 @@ class OsmAccountController(
     private val createVerifier: () -> String = ::generatePkceVerifier,
     private val createState: () -> String = ::generateOAuthState,
     private val createSignInId: () -> String = ::generateOAuthState,
+    private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private val mutableState = MutableStateFlow<OsmAccountState>(OsmAccountState.Loading)
     val state: StateFlow<OsmAccountState> = mutableState.asStateFlow()
@@ -148,7 +161,12 @@ class OsmAccountController(
                     return@enqueue
                 }
                 val savedPending = readSecret(SecretStore.OSM_PENDING_SIGN_IN)?.let(::decodePendingOsmSignIn)
-                if (savedPending != null) {
+                if (savedPending != null && !savedPending.isRecent()) {
+                    // Too old to finish (its code has expired, or it ended in a run whose delete failed),
+                    // or stored before startedAt was kept.
+                    deleteSecret(SecretStore.OSM_PENDING_SIGN_IN)
+                    mutableState.value = OsmAccountState.SignedOut()
+                } else if (savedPending != null) {
                     pending = savedPending
                     val url = authorizeUrl(savedPending)
                     mutableState.value = OsmAccountState.SigningIn(url, savedPending.serverName, savedPending.serverUrl)
@@ -178,7 +196,7 @@ class OsmAccountController(
                 }
                 val verifier = createVerifier()
                 val stateNonce = createState()
-                val flow = PendingOsmSignIn(server.url, server.name, clientId, stateNonce, verifier)
+                val flow = PendingOsmSignIn(server.url, server.name, clientId, stateNonce, verifier, startedAt = now())
                 io { secrets.write(SecretStore.OSM_PENDING_SIGN_IN, encodePendingOsmSignIn(flow)) }
                 pending = flow
                 val url = authorizeUrl(flow)
@@ -391,6 +409,10 @@ class OsmAccountController(
         } catch (_: Exception) {
             io { secrets.read(name) }
         }
+
+    /** False for one stored before the app kept its start (0), older than the limit, or far ahead of the clock. */
+    private fun PendingOsmSignIn.isRecent(): Boolean =
+        startedAt > 0L && (now() - startedAt).absoluteValue <= OSM_PENDING_SIGN_IN_MAX_AGE.inWholeMilliseconds
 
     /**
      * Deletes the secret [name] and returns the failure (a delete throws when its file stays), or null.
