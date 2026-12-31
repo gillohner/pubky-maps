@@ -207,6 +207,33 @@ class WordSearchTest {
     }
 
     @Test
+    fun aTownBesideTheTownLookedAroundIsHiddenByAnyTownTypedInFullBesideIt() {
+        val city = OfflinePlace("Bern", OsmId(OsmType.Node, 1), "place", "city", "City", bern)
+        val ostermundigen = GeoPoint(46.9564, 7.4874)
+        val nearest = OfflinePlace("Ostermundigen", OsmId(OsmType.Node, 2), "place", "town", "Town", ostermundigen)
+        val muri = GeoPoint(46.9290, 7.4871)
+        val town = OfflinePlace("Muri bei Bern", OsmId(OsmType.Node, 3), "place", "town", "Town", muri)
+        val shops = chain + shop(7_000L, "Coop", muri, "Muri bei Bern")
+        // Ostermundigen, nearer the map, is the town typed in full that is looked around; Muri bei
+        // Bern, named by "bern" alone, lies 3 km from Bern, also typed in full: not looked around.
+        val index = Places(shops + city + nearest + town)
+        WordSearch(index).search("coop bern ostermundigen", zurich)
+        assertEquals(listOf(ostermundigen), index.fromAt.filter { it.first == "coop" && it.second != zurich.centre }.map { it.second })
+
+        // With the city of that name more than 10 km from it, the town still counts by "bern".
+        val far = Places(shops + city.copy(point = GeoPoint(46.75, 7.30)) + nearest + town)
+        WordSearch(far).search("coop bern ostermundigen", zurich)
+        assertTrue("coop" to muri in far.fromAt)
+
+        // With the town looked around far from it ("coop zurich bern" looks around Zürich), the town
+        // beside Bern is the only one looked around there.
+        val zurichCity = OfflinePlace("Zürich", OsmId(OsmType.Node, 4), "place", "city", "City", GeoPoint(47.3800, 8.5450))
+        val elsewhere = Places(shops + city + zurichCity + town)
+        WordSearch(elsewhere).search("coop zurich bern", zurich)
+        assertTrue("coop" to muri in elsewhere.fromAt)
+    }
+
+    @Test
     fun aTownBesideTheCityNamedInFullIsStillLookedAroundByAWholePartOfItsName() {
         val bielBienne = GeoPoint(47.1368, 7.2468)
         val biel = GeoPoint(47.1700, 7.2900)

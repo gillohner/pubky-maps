@@ -148,22 +148,31 @@ internal class WordSearch(
         val wholeCandidates = labels.map { it to Town.byName(it, words) }
         val whole = wholeCandidates.mapNotNull { it.second }.minByOrNull { distanceMeters(it.label.point, centre) }
         // Once a city or town matched in full, identical town names do not run twice, and a city or
-        // town beside it named only by words of the one typed in full counts only by a whole part
-        // of its name or a word of its other names: "coop bern" does not look around Muri bei Bern
-        // too, while "coop bern muri" does, Biel/Bienne still counts beside a city named Biel, and
-        // Landsberg am Lech when the Landsberg typed in full lies far away ([NEIGHBOUR_METERS]).
+        // town beside the one looked around and named only by words of the cities and towns typed in
+        // full that lie beside it counts only by a whole part of its name or a word of its other names:
+        // "coop bern" does not look around Muri bei Bern too, nor does "coop bern ostermundigen", while
+        // "coop bern muri" does, Biel/Bienne still counts beside a city named Biel, and Landsberg am
+        // Lech when the Landsberg typed in full lies far away ([NEIGHBOUR_METERS]). "coop zurich bern"
+        // still looks around Muri bei Bern: nothing near it is looked around but itself.
         val wholeTown = whole?.takeIf { it.label.value in TOWNS }
+        val wholeTowns =
+            if (wholeTown == null) emptyList() else wholeCandidates.mapNotNull { it.second }.filter { it.label.value in TOWNS }
+        val wholeTyped = wholeTowns.flatMapTo(HashSet()) { it.typed }
         val byPart =
             wholeCandidates
                 .filter { (label, asWhole) -> label != whole?.label && (wholeTown == null || asWhole == null) }
                 .mapNotNull { (label, _) ->
-                    // Kind and words first: the distance only for a town the typed one could hide.
+                    // Kind and words first: the distances only for a town the typed ones could hide.
                     val town = Town.byPart(label, words, wholeNamesOnly = false)
                     val hidden =
                         town != null &&
                             wholeTown != null &&
-                            wholeTown.typed.containsAll(town.typed) &&
-                            distanceMeters(label.point, wholeTown.label.point) <= NEIGHBOUR_METERS
+                            wholeTyped.containsAll(town.typed) &&
+                            distanceMeters(label.point, wholeTown.label.point) <= NEIGHBOUR_METERS &&
+                            wholeTowns
+                                .filter { distanceMeters(label.point, it.label.point) <= NEIGHBOUR_METERS }
+                                .flatMapTo(HashSet()) { it.typed }
+                                .containsAll(town.typed)
                     if (hidden) Town.byPart(label, words, wholeNamesOnly = true) else town
                 }.minWithOrNull(compareByDescending<Town> { it.typed.size }.thenBy { distanceMeters(it.label.point, centre) })
         val aroundTown = words.filter { it in asked || it.length >= MIN_COMMON_LETTERS }

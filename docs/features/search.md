@@ -616,8 +616,8 @@ These rules hold for regions and custom areas alike.
   other names, of 4 letters or more: "coop biel" is the Coops of Biel/Bienne. Beside a city or town
   named in full (within 10 km), another city or town named by no other typed word counts only by
   a whole part of its name or a word of its other names: "restaurant bern" lists the restaurants
-  of Bern, not those of Muri bei Bern, which lie nearer Zürich, while "coop bern muri" lists the
-  Coops of Muri bei Bern. A word of another
+  of Bern, not those of Muri bei Bern, which lie nearer Zürich ("coop bern ostermundigen" does
+  not look around Muri bei Bern either), while "coop bern muri" lists the Coops of Muri bei Bern. A word of another
   name stands for the town only when no place has the words as typed: "coop genf" is the Coops
   of Genève, whose rows say "Genève", while "restaurant felix" stays the restaurant named Felix
   and not the restaurants of Arbon (Arbor Felix). Alone, "berne" or "geneva" finds the city
