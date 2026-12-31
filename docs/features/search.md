@@ -593,6 +593,14 @@ These rules hold for regions and custom areas alike.
   matching names after them (ranked and bounded by distance like online name matches).
 - At least one word must match the name or category, so a town's name finds the town and its
   streets, not every shop in it.
+- Umlauts typed as "ae", "oe" and "ue", as on a keyboard without them, find the places written
+  with them: "baeckerei" finds Bäckerei, "zuerich" finds Zürich and "coop kuessnacht" the Coops
+  of Küssnacht. A place must have the umlaut where the letters were typed, so "blue" does not
+  find Blumen; a place spelled with "ue" ("Mueller Optik") is found as well. Words of fewer than
+  4 letters stay as typed ("rue" is no Rüti), and so does a "ue" after "a", "e" or "q" ("feuer",
+  "quelle"). A region keeps a place's other names without accents, so there the letters count
+  as the plain vowel ("backerei"). The results' ranking reads them the same way, online too:
+  "zuerich" puts Zürich above a place named "Zuerich Apotheke".
 - The rarest word, and every other word that is not in thousands of places, looks them up nearest
   first.
 - A word in more than 5,000 places ("s" as you start typing "street") is looked up within a box

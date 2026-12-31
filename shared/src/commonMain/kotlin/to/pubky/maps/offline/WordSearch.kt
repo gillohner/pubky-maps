@@ -8,6 +8,9 @@ import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.hasNormalizedWordStartingWith
 import to.pubky.maps.search.normalizeForMatch
+import to.pubky.maps.search.umlautSpellingFolded
+import to.pubky.maps.search.umlautsSpelled
+import to.pubky.maps.search.withUmlautSpelling
 import kotlin.math.sqrt
 
 /**
@@ -91,7 +94,28 @@ internal class WordSearch(
         val typed = normalizeForMatch(query)
         val words = typed.split(' ').filter { it.isNotEmpty() }.distinct()
         if (words.isEmpty()) return emptyList()
-        val counts = words.associateWith { index.countFrom(it) }
+        val looked = HashMap<String, Long>()
+
+        fun countFrom(word: String) = looked.getOrPut(word) { index.countFrom(word) }
+
+        // "baeckerei" for Bäckerei, as a keyboard without umlauts writes it: the index folds "ä" to
+        // "a", so such a word also looks up "backerei", and a place found so must have "ä" where
+        // "ae" was typed ([umlautsSpelled]): "blue" looks up "blu" too, but never finds "Blumen".
+        // Not for a shorter word, still being typed or French ("rue de berne" is no "Rüti").
+        val spelled = words.mapNotNull { w -> umlautSpellingFolded(w)?.takeIf { countFrom(it) > 0 }?.let { w to it } }.toMap()
+
+        // The words the index is asked for: [word] as typed, and its umlauts' spelling unless that
+        // is too common to look up beside it ("coeur" is not read through every "cour").
+        fun forms(word: String): List<String> {
+            val folded = spelled[word] ?: return listOf(word)
+            return when {
+                countFrom(word) == 0L -> listOf(folded)
+                countFrom(folded) <= COMMON -> listOf(word, folded)
+                else -> listOf(word)
+            }
+        }
+        // How rare a word is: as typed, or as its spelling when no place has it as typed.
+        val counts = words.associateWith { w -> countFrom(forms(w).first()) }
         val centre = area.centre
 
         // Every word looks up the places it names, the rarest first (often the name, not the
@@ -100,7 +124,7 @@ internal class WordSearch(
         // others may match where it lies: "bahnhofstrasse winterthur", and a town's name finds
         // the town and its streets, not every shop in it.
         val asked = words.sortedBy { counts.getValue(it) }.filterIndexed { i, w -> i == 0 || counts.getValue(w) <= COMMON }
-        val candidates = asked.associateWith { candidates(it, centre, counts.getValue(it)) }
+        val candidates = asked.flatMap(::forms).distinct().associateWith { candidates(it, centre, countFrom(it)) }
         val nearCentre = candidates.values.flatMap { it.all }
         // The map in view too: an upright phone's view reaches twice as far up and down as to its
         // sides, so the places nearest its centre can all lie beside it while its own lie farther.
@@ -109,9 +133,9 @@ internal class WordSearch(
         val inView =
             view
                 ?.let { v ->
-                    asked
+                    candidates.keys
                         .filterNot { candidates.getValue(it).nearestIn(v, centre) }
-                        .flatMap { within(it, v, centre, counts.getValue(it)) }
+                        .flatMap { within(it, v, centre, countFrom(it)) }
                 }.orEmpty()
         // "cafe uster": the other words, common ones too (but not one or two letters still being
         // typed), are looked up around the town or district as well, which can be farther than
@@ -145,7 +169,7 @@ internal class WordSearch(
         val aroundTown = words.filter { it in asked || it.length >= MIN_COMMON_LETTERS }
         val nearTown =
             listOfNotNull(whole, byPart).flatMap { town ->
-                (aroundTown - town.typed).flatMap { named(it, town.label.point, counts.getValue(it)) }
+                (aroundTown - town.typed).flatMap(::forms).distinct().flatMap { named(it, town.label.point, countFrom(it)) }
             }
         val found = (nearCentre + nearTown + inView).distinct()
         // "coop genf": the places of Genève have "Genève" as their town, so there the word typed for
@@ -156,6 +180,9 @@ internal class WordSearch(
         val normalized = HashMap<String, String>()
 
         fun norm(text: String?): String = if (text.isNullOrEmpty()) "" else normalized.getOrPut(text) { normalizeForMatch(text) }
+        val withUmlauts = HashMap<String, String>()
+
+        fun spell(text: String?): String = if (text.isNullOrEmpty()) "" else withUmlauts.getOrPut(text) { umlautsSpelled(text).orEmpty() }
 
         fun matching(otherName: List<String>) =
             found
@@ -170,7 +197,17 @@ internal class WordSearch(
                             hasNormalizedWordStartingWith(category, w) ||
                             hasNormalizedWordStartingWith(other, w) ||
                             hasNormalizedWordStartingWith(locality, w) ||
-                            (inTown && w in otherName)
+                            (inTown && w in otherName) ||
+                            (
+                                w in spelled &&
+                                    (
+                                        hasNormalizedWordStartingWith(spell(place.name), w) ||
+                                            hasNormalizedWordStartingWith(spell(place.category), w) ||
+                                            hasNormalizedWordStartingWith(spell(place.locality), w) ||
+                                            // A region's other names are kept without accents ("backerei konditorei"): there the spelling alone.
+                                            hasNormalizedWordStartingWith(other, spelled.getValue(w))
+                                    )
+                            )
                     }
                 }.sortedBy { distanceMeters(it.point, centre) }
         // Only when nothing has the words as typed: a town's other names are a bag of words ("arbor
@@ -265,8 +302,33 @@ internal class WordSearch(
             fun byName(
                 label: OfflinePlace,
                 words: List<String>,
-            ): Town? =
-                nameWordsOf(label).takeIf { it.isNotEmpty() && it.size < words.size && words.containsAll(it) }?.let { Town(label, it) }
+            ): Town? {
+                val name = typedNameWords(label, words) ?: return null
+                return Town(label, name).takeIf { name.isNotEmpty() && name.size < words.size }
+            }
+
+            /**
+             * The [words] that name each word of [label]'s name, as written or by its umlauts'
+             * spelling ("zuerich" for Zürich), or null when one of its words is not typed.
+             */
+            private fun typedNameWords(
+                label: OfflinePlace,
+                words: List<String>,
+            ): Set<String>? {
+                val spelled = umlautsSpelled(label.name)?.split(' ')
+                val name = normalizeForMatch(label.name).split(' ')
+                if (spelled == null || spelled.size != name.size) return nameWordsOf(label).takeIf { words.containsAll(it) }
+                val typed = HashSet<String>()
+                for (i in name.indices) {
+                    typed +=
+                        when {
+                            name[i] in words -> name[i]
+                            withUmlautSpelling(spelled[i]) && spelled[i] in words -> spelled[i]
+                            else -> return null
+                        }
+                }
+                return typed
+            }
 
             /**
              * [label] as the city or town [words] name by a whole word of its name ("biel" for
@@ -281,23 +343,34 @@ internal class WordSearch(
                 wholeNamesOnly: Boolean,
             ): Town? {
                 if (label.value !in TOWNS) return null
-                val names = if (wholeNamesOnly) namesTypedWhole(label, words) else nameWordsOf(label)
+                val names =
+                    if (wholeNamesOnly) {
+                        namesTypedWhole(label, words)
+                    } else {
+                        nameWordsOf(label) +
+                            umlautsSpelled(label.name)?.split(' ').orEmpty()
+                    }
                 val known = names + label.otherWords.orEmpty().split(' ')
                 val typed = words.filter { it.length >= MIN_TOWN_LETTERS && it in known }.toSet()
                 return if (typed.isEmpty() || typed.size == words.size) null else Town(label, typed)
             }
 
-            /** The words of those of [label]'s names (Biel/Bienne has two) all of whose words are among [words]. */
+            /**
+             * The words of those of [label]'s names (Biel/Bienne has two) all of whose words are
+             * among [words], as written or with umlauts spelled out ("zuerich").
+             */
             private fun namesTypedWhole(
                 label: OfflinePlace,
                 words: List<String>,
             ): Set<String> =
                 label.name
                     .split('/')
-                    .map { name -> normalizeForMatch(name).split(' ').filter { it.isNotEmpty() } }
-                    .filter { words.containsAll(it) }
-                    .flatten()
-                    .toSet()
+                    .flatMap { name ->
+                        listOfNotNull(normalizeForMatch(name), umlautsSpelled(name))
+                            .map { written -> written.split(' ').filter { it.isNotEmpty() } }
+                            .firstOrNull { words.containsAll(it) }
+                            .orEmpty()
+                    }.toSet()
         }
     }
 
@@ -439,6 +512,8 @@ internal class WordSearch(
  */
 internal fun OfflinePlace.isNamed(typed: String): Boolean {
     if (normalizeForMatch(name) == typed) return true
+    // "zuerich" names Zürich: a keyboard without umlauts writes them so.
+    if (withUmlautSpelling(typed) && umlautsSpelled(name) == typed) return true
     val other = otherWords?.takeIf { key == "place" && value in WordSearch.TOWNS }?.split(' ') ?: return false
     return typed.split(' ').all { it.length >= WordSearch.MIN_TOWN_LETTERS && it in other }
 }
