@@ -508,6 +508,8 @@ class OsmAccountControllerTest {
             ),
         )
 
+    private val expiredNotice = "This OpenStreetMap sign-in has expired. Please sign in again."
+
     /** A fixed "now" for tests that restore a running sign-in kept on the phone (2026-12-31 12:00 UTC). */
     private val startTime = 1_798_718_400_000L
 
@@ -857,13 +859,89 @@ class OsmAccountControllerTest {
                 runCurrent()
                 assertEquals(OsmAccountState.SignedOut(), controller.state.value, name)
                 assertNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN], name)
-                var matched = false
-                controller.onCallback("pubkymaps://osm?code=code-123&state=old-state") { matched = true }
+                // Its link comes back: never exchanged, but the page comes back once and says why.
+                var matched = 0
+                controller.onCallback("pubkymaps://osm?code=code-123&state=old-state") { matched++ }
                 runCurrent()
-                assertFalse(matched, name)
+                assertEquals(1, matched, name)
                 assertEquals(0, auth.exchanges, name)
-                assertEquals(OsmAccountState.SignedOut(), controller.state.value, name)
+                assertEquals(OsmAccountState.SignedOut(expiredNotice), controller.state.value, name)
+                controller.onCallback("pubkymaps://osm?code=code-123&state=old-state") { matched++ }
+                runCurrent()
+                assertEquals(1, matched, name)
+                assertEquals(0, auth.exchanges, name)
             }
+        }
+
+    @Test
+    fun onlyTheLinkOfTheDroppedSignInSaysItExpired() =
+        runTest {
+            fun dropped(
+                auth: FakeOsmAuthClient,
+                secrets: MemorySecretStore = MemorySecretStore(),
+            ) = OsmAccountController(
+                authClient = auth,
+                secrets = secrets.apply { values[SecretStore.OSM_PENDING_SIGN_IN] = storedPending() },
+                scope = backgroundScope,
+                io = StandardTestDispatcher(testScheduler),
+                createState = { "new-state" },
+                now = { startTime + 2 * 60 * 60_000L },
+            ).apply { start() }
+
+            // A link of another sign-in, or one without its state, stays ignored.
+            val auth = FakeOsmAuthClient()
+            val controller = dropped(auth)
+            runCurrent()
+            var matched = false
+            for (link in listOf(
+                "pubkymaps://osm?code=code-123&state=other",
+                "pubkymaps://osm?code=code-123",
+                "pubkymaps://osm?error=access_denied",
+            )) {
+                controller.onCallback(link) { matched = true }
+                runCurrent()
+                assertFalse(matched, link)
+                assertEquals(OsmAccountState.SignedOut(), controller.state.value, link)
+            }
+            controller.onCallback("pubkymaps://osm?code=code-123&state=old-state") { matched = true }
+            runCurrent()
+            assertTrue(matched, "the stray links left the dropped sign-in's notice")
+            assertEquals(OsmAccountState.SignedOut(expiredNotice), controller.state.value)
+            assertEquals(0, auth.exchanges)
+
+            // Refused in the browser: says so, as for a running sign-in.
+            val refused = dropped(FakeOsmAuthClient())
+            runCurrent()
+            refused.onCallback("pubkymaps://osm?error=access_denied&state=old-state") { matched = true }
+            runCurrent()
+            assertTrue(matched)
+            assertEquals(OsmAccountState.SignedOut("Sign-in was cancelled."), refused.state.value)
+
+            // A new sign-in that could not be stored did not start: the old link still says why.
+            val brokenStore = MemorySecretStore()
+            val unsaved = dropped(FakeOsmAuthClient(), brokenStore)
+            runCurrent()
+            brokenStore.writeFailure = Exception("storage refuses")
+            assertNull(unsaved.signIn(devServer))
+            runCurrent()
+            unsaved.onCallback("pubkymaps://osm?code=code-123&state=old-state")
+            runCurrent()
+            assertEquals(OsmAccountState.SignedOut(expiredNotice), unsaved.state.value)
+
+            // A new sign-in started: the old link is a stray one and leaves it running.
+            val retried = dropped(auth)
+            runCurrent()
+            assertNotNull(retried.signIn(devServer))
+            runCurrent()
+            matched = false
+            retried.onCallback("pubkymaps://osm?code=code-123&state=old-state") { matched = true }
+            runCurrent()
+            assertFalse(matched)
+            assertIs<OsmAccountState.SigningIn>(retried.state.value)
+            retried.onCallback("pubkymaps://osm?code=code-456&state=new-state")
+            runCurrent()
+            assertEquals(1, auth.exchanges)
+            assertIs<OsmAccountState.SignedIn>(retried.state.value)
         }
 
     @Test
@@ -912,7 +990,7 @@ class OsmAccountControllerTest {
                 later.onCallback("pubkymaps://osm?code=code-123&state=state-abc")
                 runCurrent()
                 assertEquals(0, auth.exchanges, "start $run")
-                assertEquals(OsmAccountState.SignedOut(), later.state.value, "start $run")
+                assertEquals(OsmAccountState.SignedOut(expiredNotice), later.state.value, "start $run")
                 assertNotNull(secrets.values[SecretStore.OSM_PENDING_SIGN_IN], "start $run: the phone still cannot delete it")
             }
         }

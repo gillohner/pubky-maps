@@ -80,6 +80,7 @@ private const val OSM_NOT_REVOKED_ON_SERVER =
 private const val OSM_NOT_REVOKED = "Signed out on this phone. $OSM_NOT_REVOKED_ON_SERVER"
 private const val OSM_NOT_DELETED = "Signed out, but this phone could not delete the OpenStreetMap sign-in"
 private const val OSM_FALLBACK_NAME = "OpenStreetMap user"
+private const val OSM_SIGN_IN_EXPIRED = "This OpenStreetMap sign-in has expired. Please sign in again."
 
 /**
  * How long after its start a running sign-in kept on the phone is restored at the next app start.
@@ -121,6 +122,9 @@ class OsmAccountController(
     @Volatile
     private var credentials: OsmCredentials? = null
     private var pending: PendingOsmSignIn? = null
+
+    /** The `state` of a running sign-in [start] dropped for age, so its link can say why it does nothing. */
+    private var expiredState: String? = null
 
     init {
         scope.launch {
@@ -173,6 +177,7 @@ class OsmAccountController(
                     // Too old to finish (its code has expired, or it ended in a run whose delete failed),
                     // or stored before startedAt was kept.
                     deleteSecret(SecretStore.OSM_PENDING_SIGN_IN)
+                    expiredState = savedPending.state
                     mutableState.value = OsmAccountState.SignedOut()
                 } else if (savedPending != null) {
                     pending = savedPending
@@ -207,6 +212,7 @@ class OsmAccountController(
                 val flow = PendingOsmSignIn(server.url, server.name, clientId, stateNonce, verifier, startedAt = now())
                 io { secrets.write(SecretStore.OSM_PENDING_SIGN_IN, encodePendingOsmSignIn(flow)) }
                 pending = flow
+                expiredState = null
                 val url = authorizeUrl(flow)
                 mutableState.value = OsmAccountState.SigningIn(url, server.name, server.url)
                 result.complete(url)
@@ -228,7 +234,8 @@ class OsmAccountController(
 
     /**
      * Completes or rejects the `pubkymaps://osm?...` OAuth 2 callback. Calls [onMatched] only when
-     * the link carries the `state` of the running sign-in flow; stray, incomplete, or mismatched
+     * the link carries the `state` of the running sign-in flow, or of the one [start] dropped for age
+     * while none runs (never exchanged; the page says it expired); stray, incomplete, or mismatched
      * callbacks leave any running flow untouched.
      */
     fun onCallback(
@@ -242,20 +249,18 @@ class OsmAccountController(
             // ended in this run (cancel, sign-out, a matched callback) may still lie on the phone when
             // its delete failed; reading it back would let a late link finish a cancelled sign-in.
             val flow = pending
-            if (currentCredentials != null || flow == null) return@enqueue
+            if (currentCredentials != null) return@enqueue
+            if (flow == null) {
+                answerExpiredSignIn(parseOsmCallback(url), onMatched)
+                return@enqueue
+            }
             when (val parsed = parseOsmCallback(url)) {
                 is OsmCallback.Error -> {
                     if (parsed.state != flow.state) return@enqueue
                     onMatched()
                     pending = null
                     deleteSecret(SecretStore.OSM_PENDING_SIGN_IN)
-                    val message =
-                        if (parsed.error == "access_denied") {
-                            "Sign-in was cancelled."
-                        } else {
-                            "OpenStreetMap did not complete the sign-in."
-                        }
-                    mutableState.value = OsmAccountState.SignedOut(message)
+                    mutableState.value = OsmAccountState.SignedOut(errorMessage(parsed))
                 }
 
                 OsmCallback.Invalid -> {}
@@ -419,6 +424,30 @@ class OsmAccountController(
             delay(OSM_SECRET_READ_RETRY)
             io { secrets.read(name) }
         }
+
+    /**
+     * A link of the running sign-in [start] dropped for age: its code is never exchanged, but the page comes
+     * back and says why, instead of the link doing nothing. Once; any other link stays ignored.
+     */
+    private fun answerExpiredSignIn(
+        parsed: OsmCallback,
+        onMatched: () -> Unit,
+    ) {
+        val linkState =
+            when (parsed) {
+                is OsmCallback.Code -> parsed.state
+                is OsmCallback.Error -> parsed.state
+                OsmCallback.Invalid -> return
+            }
+        if (expiredState == null || linkState != expiredState) return
+        expiredState = null
+        onMatched()
+        mutableState.value =
+            OsmAccountState.SignedOut(if (parsed is OsmCallback.Error) errorMessage(parsed) else OSM_SIGN_IN_EXPIRED)
+    }
+
+    private fun errorMessage(error: OsmCallback.Error): String =
+        if (error.error == "access_denied") "Sign-in was cancelled." else "OpenStreetMap did not complete the sign-in."
 
     /** False for one stored before the app kept its start (0), older than the limit, or far ahead of the clock. */
     private fun PendingOsmSignIn.isRecent(): Boolean =

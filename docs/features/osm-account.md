@@ -14,7 +14,9 @@ works without an OpenStreetMap account.
   sign-out still ends and the page says so (and that the revoke failed, when it did).
 - A sign-in waiting in the browser survives the app being closed: the next start within an hour of
   starting the sign-in restores it, and the link back from OpenStreetMap still finishes it. Later the
-  page starts signed out and you tap **Sign in** again. When the phone's key store does not answer,
+  page starts signed out and you tap **Sign in** again; when the link of that old sign-in comes back
+  before you do, the page opens and says the sign-in has expired (or that it was cancelled, when you
+  refused it). When the phone's key store does not answer,
   the app reads the stored sign-in once more a moment later; if that fails too, the page says the
   saved sign-in could not be read. It stays on the phone: restart the app to try again.
 - On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
