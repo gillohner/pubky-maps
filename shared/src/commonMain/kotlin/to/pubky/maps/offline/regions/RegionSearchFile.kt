@@ -40,6 +40,8 @@ import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.matchesRequiredFacts
 import to.pubky.maps.search.normalizeForMatch
+import to.pubky.maps.search.umlautSpellingFolded
+import to.pubky.maps.search.umlautsSpelled
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -692,6 +694,11 @@ internal class RegionSearchFile private constructor(
      * number; the others must each start a word of the street's name, of the house's postcode and
      * town, or of the district and town its point lies in, and one of them a word of the street's name.
      *
+     * Words that may spell umlauts as "ae", "oe" or "ue" ([umlautSpellingFolded]: "muehlestrasse 5
+     * zuerich") are read a second time, spelled: those houses come after all the houses the words
+     * find as typed, so a spelling never takes the place of a house found as typed. Without
+     * [umlautSpellings] the words are read only as typed (the tests compare both).
+     *
      * After the houses come what a person who types an address also means: the named places with
      * the address of one of the first [WITH_PLACES] houses (the museum at Heimplatz 1), and the
      * street of the first.
@@ -700,6 +707,7 @@ internal class RegionSearchFile private constructor(
         words: List<String>,
         at: GeoPoint,
         limit: Int,
+        umlautSpellings: Boolean = true,
     ): List<OfflinePlace> {
         val numbers = numbersIn(words)
         if (numbers.isEmpty()) return emptyList()
@@ -710,6 +718,8 @@ internal class RegionSearchFile private constructor(
             val number: String,
             val elsewhere: List<String>,
             val numberWords: Int,
+            /** Found with umlauts spelled ([Streets.named]). */
+            val spelled: Boolean,
         )
 
         class Found(
@@ -719,45 +729,66 @@ internal class RegionSearchFile private constructor(
             val distance = near.distance(house.lat, house.lon)
         }
         val streets = Streets(numbers.map { joined(it.first) }.toSet())
+        val spelling = umlautSpellings && words.any { umlautSpellingFolded(it) != null }
+        val passes = if (spelling) listOf(false, true) else listOf(false)
         val asked = ArrayList<Asked>()
         for ((typed, others) in numbers) {
-            for (street in streets.named(others)) {
-                // What the street's name does not have must be where the house is: its town, its postcode.
-                val elsewhere = others.filterNot { word -> street.words.any { it.startsWith(word) } }
-                if (elsewhere.size < others.size) asked += Asked(street, joined(typed), elsewhere, typed.count { it == ' ' } + 1)
+            for (spelled in passes) {
+                for (street in streets.named(others, spelled)) {
+                    // What the street's name does not have must be where the house is: its town, its postcode.
+                    val elsewhere = others.filterNot { street.has(it, spelled && umlautSpellingFolded(it) != null) }
+                    if (elsewhere.size < others.size) {
+                        asked += Asked(street, joined(typed), elsewhere, typed.count { it == ' ' } + 1, spelled)
+                    }
+                }
             }
         }
         streets.read(asked.map { it.street.id })
-        val found = asked.flatMap { ask -> streets.housesOf(ask.street.id).filter { it.second == ask.number }.map { Found(ask, it.first) } }
-        val areas = names("area", found.map { it.house.area })
+        val hits = asked.flatMap { ask -> streets.housesOf(ask.street.id).filter { it.second == ask.number }.map { Found(ask, it.first) } }
+        val areas = names("area", hits.map { it.house.area })
+        val found = hits.sortedWith(compareByDescending<Found> { it.asked.numberWords }.thenBy { it.distance })
+
+        // The houses of [hits] whose town, postcode or district has the words their street does not;
+        // with [spelled], also where those words spell its umlauts.
+        fun housesIn(
+            hits: List<Found>,
+            spelled: Boolean,
+        ) = hits.asSequence().mapNotNull { hit ->
+            val housePoint = pointOrNull(hit.house.lat, hit.house.lon) ?: return@mapNotNull null
+            val area = areas[hit.house.area]
+            val locality = localities.at(hit.house.lat / E7, hit.house.lon / E7)
+            if (hit.asked.elsewhere.isNotEmpty()) {
+                val text = listOfNotNull(area, locality).joinToString(" ")
+                val where = normalizeForMatch(text).split(' ')
+                val spelledWhere by lazy(LazyThreadSafetyMode.NONE) { umlautsSpelled(text)?.split(' ').orEmpty() }
+                val inPlace =
+                    hit.asked.elsewhere.all { word ->
+                        where.any { it.startsWith(word) } ||
+                            (spelled && umlautSpellingFolded(word) != null && spelledWhere.any { it.startsWith(word) })
+                    }
+                if (!inPlace) return@mapNotNull null
+            }
+            // As Photon answers a house: a building, named by its street and number.
+            hit to
+                OfflinePlace(
+                    name = "${hit.asked.street.name} ${hit.house.number}",
+                    osm = hit.house.osm,
+                    key = "building",
+                    value = "yes",
+                    category = null,
+                    point = housePoint,
+                    locality = locality,
+                    address = area,
+                    house = true,
+                )
+        }
+        // The houses as typed first, as without spellings; the spelled ones only after them.
+        val asTyped = housesIn(found.filterNot { it.asked.spelled }, spelled = false)
         val kept = ArrayList<OfflinePlace>()
         val listed =
-            found
-                .sortedWith(compareByDescending<Found> { it.asked.numberWords }.thenBy { it.distance })
-                .asSequence()
-                .mapNotNull { hit ->
-                    val housePoint = pointOrNull(hit.house.lat, hit.house.lon) ?: return@mapNotNull null
-                    val area = areas[hit.house.area]
-                    val locality = localities.at(hit.house.lat / E7, hit.house.lon / E7)
-                    if (hit.asked.elsewhere.isNotEmpty()) {
-                        val where = normalizeForMatch(listOfNotNull(area, locality).joinToString(" ")).split(' ')
-                        if (!hit.asked.elsewhere.all { word -> where.any { it.startsWith(word) } }) return@mapNotNull null
-                    }
-                    // As Photon answers a house: a building, named by its street and number.
-                    hit to
-                        OfflinePlace(
-                            name = "${hit.asked.street.name} ${hit.house.number}",
-                            osm = hit.house.osm,
-                            key = "building",
-                            value = "yes",
-                            category = null,
-                            point = housePoint,
-                            locality = locality,
-                            address = area,
-                            house = true,
-                        )
-                    // One element once for a number.
-                }.distinctBy { (_, place) -> place.osm?.let { it to place.name } ?: place }
+            (if (spelling) asTyped + housesIn(found, spelled = true) else asTyped)
+                // One element once for a number.
+                .distinctBy { (_, place) -> place.osm?.let { it to place.name } ?: place }
                 // A house that is no element of its own is the address of a named place: four shops
                 // at Bahnhofplatz 15 are one address, the nearest of them.
                 .filter { (_, place) ->
@@ -840,6 +871,34 @@ internal class RegionSearchFile private constructor(
         val name: String,
     ) {
         val words: List<String> = normalizeForMatch(name).split(' ').filter { it.isNotEmpty() }
+
+        /** [words] with umlauts spelled "ae", "oe" and "ue" ([umlautsSpelled]); empty for a name without them. */
+        private val spelledWords: List<String> by lazy(LazyThreadSafetyMode.NONE) {
+            umlautsSpelled(name)?.split(' ')?.filter { it.isNotEmpty() }.orEmpty()
+        }
+
+        /**
+         * Whether the word at [index] starts with [word]; with [spelled] (a [word] that may spell
+         * umlauts, [umlautSpellingFolded]) also where the name has them: "bluetenweg" is Blütenweg,
+         * "blue" no Blumenweg.
+         */
+        fun hasAt(
+            index: Int,
+            word: String,
+            spelled: Boolean,
+        ): Boolean = words[index].startsWith(word) || (spelled && spelledWords.getOrNull(index)?.startsWith(word) == true)
+
+        /** Whether a word of the name starts with [word], as [hasAt]. */
+        fun has(
+            word: String,
+            spelled: Boolean,
+        ): Boolean = words.indices.any { hasAt(it, word, spelled) }
+
+        /** Whether [word] is a whole word of the name, as [hasAt]. */
+        fun hasWhole(
+            word: String,
+            spelled: Boolean,
+        ): Boolean = word in words || (spelled && word in spelledWords)
     }
 
     /** The address streets and houses one search reads, each read once however many numbers the query may hold. */
@@ -861,18 +920,26 @@ internal class RegionSearchFile private constructor(
          * the hundreds of "Grand ...", "Rue de Berne" before "Rue de ...", and "Hofstr" finds
          * Hofstrasse beside a town that hundreds of streets are named after. Then those with the most
          * typed words whole, then those with the fewest words nobody typed.
+         *
+         * [spelled] reads the words with umlauts spelled "ae", "oe" or "ue" ([umlautSpellingFolded]):
+         * such a word is looked up and counted as the index writes the umlauts ("zuercher" as
+         * "zurcher"), and a street has it as typed or where its name has the umlauts ([Street.hasAt]).
          */
-        fun named(words: List<String>): List<Street> {
+        fun named(
+            words: List<String>,
+            spelled: Boolean,
+        ): List<Street> {
+            // Each word, the form looked up (with [spelled] its folded umlauts) and that form's streets.
             val typed =
                 words
                     .distinct()
-                    .map { it to count(it) }
-                    .filter { it.second > 0 }
-                    .sortedBy { it.second }
+                    .map { word -> (if (spelled) umlautSpellingFolded(word) ?: word else word).let { Triple(word, it, count(it)) } }
+                    .filter { it.third > 0 }
+                    .sortedBy { it.third }
             val ids = LinkedHashSet<Long>()
             for ((index, entry) in typed.withIndex()) {
-                if (index > 0 && entry.second > MAX_STREETS_A_WORD) break
-                ids += rowsOf(entry.first)
+                if (index > 0 && entry.third > MAX_STREETS_A_WORD) break
+                ids += rowsOf(entry.second)
             }
             val unread = ids.filterNot { it in read }
             if (unread.isNotEmpty()) {
@@ -883,9 +950,9 @@ internal class RegionSearchFile private constructor(
             class Ranked(
                 val street: Street,
             ) {
-                val weight = typed.sumOf { (word, streets) -> if (street.words.any { it.startsWith(word) }) 1.0 / streets else 0.0 }
-                val whole = typed.count { it.first in street.words }
-                val untyped = street.words.count { own -> typed.none { own.startsWith(it.first) } }
+                val weight = typed.sumOf { (word, form, streets) -> if (street.has(word, form != word)) 1.0 / streets else 0.0 }
+                val whole = typed.count { (word, form) -> street.hasWhole(word, form != word) }
+                val untyped = street.words.indices.count { i -> typed.none { (word, form) -> street.hasAt(i, word, form != word) } }
             }
             return ids
                 .mapNotNull { read[it] }

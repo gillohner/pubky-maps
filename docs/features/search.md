@@ -533,7 +533,10 @@ read-only at the first search or place page that needs it.
   the words: "geneva" lists Genève before a street that only starts with the word.
 - **Houses:** a street and a house number ("Bahnhofstrasse 12", "12 rue de Berne") find the house,
   the nearest first, up to 10 from a region. A town, district or postcode with them
-  ("Hauptstrasse 5 Olten", "4600 Hauptstrasse 5") narrows the houses to it. The number must be
+  ("Hauptstrasse 5 Olten", "4600 Hauptstrasse 5") narrows the houses to it. Umlauts typed as
+  "ae", "oe" and "ue" work in street and town names by the same rules as for places
+  ("muehlestrasse 5", "bahnhofstrasse 5 zuerich"); the houses found with the letters as typed
+  come first. The number must be
   whole: "1" does not find "10". A number with a dot, a dash or letters is found as typed
   ("11.1", "4-6", "12a" or "12 a", "12bis" or "12 bis"), and "4.1" does not find 41. A house whose number takes more
   of the typed words comes first: "Hauptstrasse 5 a" lists 5a before a house 5 in a town that
@@ -606,14 +609,15 @@ These rules hold for regions and custom areas alike.
   matching names after them (ranked and bounded by distance like online name matches).
 - At least one word must match the name or category, so a town's name finds the town and its
   streets, not every shop in it.
-- Umlauts typed as "ae", "oe" and "ue", as on a keyboard without them, find the places written
-  with them: "baeckerei" finds Bäckerei, "zuerich" finds Zürich and "coop kuessnacht" the Coops
-  of Küssnacht. A place must have the umlaut where the letters were typed, so "blue" does not
-  find Blumen; a place spelled with "ue" ("Mueller Optik") is found as well. Words of fewer than
-  4 letters stay as typed ("rue" is no Rüti), and so does a "ue" after "a", "e" or "q" ("feuer",
-  "quelle"). A region keeps a place's other names without accents, so there the letters count
-  as the plain vowel ("backerei"). The results' ranking reads them the same way, online too:
-  "zuerich" puts Zürich above a place named "Zuerich Apotheke".
+- Umlauts typed as "ae", "oe" and "ue", as on a keyboard without them, find the places and
+  addresses written with them: "baeckerei" finds Bäckerei, "zuerich" finds Zürich, "coop
+  kuessnacht" the Coops of Küssnacht, and "muehlestrasse 5" the house there. A place must have the
+  umlaut where the letters were typed, so "blue" does not find Blumen; a place spelled with "ue"
+  ("Mueller Optik") is found as well. Words of fewer than 4 letters stay as typed ("rue" is no
+  Rüti), and so does a "ue" after "a", "e" or "q" ("feuer", "quelle"). A region keeps a place's
+  other names without accents, so there the letters count as the plain vowel ("backerei"). The
+  results' ranking reads them the same way, online too: "zuerich" puts Zürich above a place named
+  "Zuerich Apotheke".
 - The rarest word, and every other word that is not in thousands of places, looks them up nearest
   first.
 - A word in more than 5,000 places ("s" as you start typing "street") is looked up within a box
