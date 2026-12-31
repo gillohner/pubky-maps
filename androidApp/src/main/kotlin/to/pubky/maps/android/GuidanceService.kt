@@ -26,6 +26,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
@@ -157,10 +161,22 @@ class AndroidGuidanceRuntime(
         }
     }
 
-    internal fun bindPermissionRequester(requester: ((onResult: () -> Unit) -> Unit)?) {
+    /**
+     * [restored]: the binding screen's saved state came back (a configuration change, or Android
+     * recreating it after closing it for memory), so its launcher gets the answer to a question an
+     * earlier activity showed. A fresh one (no saved state) never does: that question's Start is
+     * dropped so it cannot block every later Start.
+     */
+    internal fun bindPermissionRequester(
+        restored: Boolean = true,
+        requester: ((onResult: () -> Unit) -> Unit)?,
+    ) {
         if (requester == null) {
             unbindPermissionRequester(preservePending = false)
             return
+        }
+        if (!restored && permissionRequester == null && notificationsPromptPending && promptDispatched) {
+            clearPendingStart()
         }
         permissionRequester = requester
         awaitingRecreatedHost = false
@@ -368,8 +384,13 @@ internal fun BindGuidanceNotificationPermission(runtime: AndroidGuidanceRuntime)
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
             runtime.completePermissionRequest()
         }
+    // Saved with the screen's state like the launcher's key: true only when that state came back,
+    // the one case in which an answer to an earlier activity's question reaches this launcher.
+    val savedMarker = rememberSaveable { mutableStateOf(false) }
+    val restored = remember { Snapshot.withoutReadObservation { savedMarker.value } }
     DisposableEffect(runtime, launcher) {
-        runtime.bindPermissionRequester { complete ->
+        savedMarker.value = true
+        runtime.bindPermissionRequester(restored = restored) { complete ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 runCatching { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }.onFailure { complete() }
             } else {

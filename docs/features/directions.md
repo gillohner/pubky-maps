@@ -567,7 +567,8 @@ planning fades out under them; when it ends they slide out again and route plann
   **Start** is dropped: coming back later never asks or starts guidance on its own; tap **Start**
   again. Once the notification question shows, switching away does not drop it, nor does Android
   closing the map's screen behind it while the app keeps running: your answer still starts
-  guidance.
+  guidance. If that screen never comes back (you swipe the app away from recent apps and open it
+  again), the old question's **Start** is dropped and the next **Start** works at once.
 - While it guides, tapping a place on the map or long-pressing to drop a pin opens a compact card
   over the bar (or at the top end beside the round buttons on short wide screens so the banner,
   buttons, and credits stay clear, scrolling the text if needed so **Close** and **Add stop** never
