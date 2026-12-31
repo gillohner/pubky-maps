@@ -148,13 +148,23 @@ Tags go directly on the place page in a row right under the action buttons, on t
   20); an error shows only when non-whitespace typing leaves nothing usable left (`:,`) or goes past
   20 characters.
 
-### Posts and photos
+### Posts, photos and Slept here
 
 Tapping **Share your experience** at the top of **Posts** (or **Post** under **More**) opens one
-composer bottom sheet over the place page, so the place stays visible above the scrim. The keyboard
+composer bottom sheet over the place page, so the place stays visible above the scrim. On
+motorhome sites, campsites and car parks, **Slept here** opens the same composer sheet in stay
+mode to record the night date (`Last night`, `Tonight` or `Earlier`, by the phone's date), noise (`Quiet`, `Moderate`
+or `Noisy`), ground (`Level` or `Sloped`), legal signs seen (`Overnight allowed`, `No overnight
+signs` or `No signs seen`), half-star rating, photos and optional note as one public stay post;
+its stars are in the post's text, so editing or deleting it in **You** changes or removes the whole
+stay. Under the night's date the sheet always says "Public: anyone can see this place and date."
+(TalkBack reads it on the globe beside **Post**, before **Post**); the first-time note about public
+writes is not shown beside it. A post is read as a stay only when its text is exactly what the app
+writes (first line `Slept here · YYYY-MM-DD`, whole or half stars from 0.5 to 5, the known words in
+their order); any other text, from another app or typed by hand, shows in full as an ordinary post. The keyboard
 pushes the composer up: the stars, the text and **Post** stay over it. Swiping the sheet down, tapping the scrim or pressing
-Back closes it and keeps your draft (text, star rating and attached photos) while that place page
-stays open; text and star rating (plus an active camera/picker flow) also survive an activity
+Back closes it and keeps your draft (text, star rating, stay choices and attached photos) while that place page
+stays open; text, star rating and stay choices (plus an active camera/picker flow) also survive an activity
 restart, whereas attached photo previews stay in memory for the current session and need to be
 re-attached after an activity restart.
 

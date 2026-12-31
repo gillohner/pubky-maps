@@ -30,6 +30,7 @@ import to.pubky.maps.write.WriteTarget
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -147,10 +148,20 @@ class AppAccountWiringTest {
             runCurrent()
             assertTrue(writes.calls.any { it.startsWith("tag(${target.uri}, coffee") })
 
-            // Post/Photo opens composer sheet.
+            // Post/Photo opens composer sheet; SleptHere opens it in stay mode.
             controller.signInFirst(target, WriteIntent.Post)
             resumeWriteAfterSignIn(controller, { cleared++ }, { popped++ }) { intent, t -> openedDestinations += intent to t }
             assertEquals(target.uri, controller.composerRequested.value)
+            assertFalse(controller.composerSleptHere.value)
+            controller.clearComposerRequest(target.uri)
+
+            controller.signInFirst(target, WriteIntent.SleptHere)
+            resumeWriteAfterSignIn(controller, { cleared++ }, { popped++ }) { intent, t -> openedDestinations += intent to t }
+            assertEquals(target.uri, controller.composerRequested.value)
+            assertTrue(controller.composerSleptHere.value)
+            controller.clearComposerRequest(target.uri)
+            assertNull(controller.composerRequested.value)
+            assertFalse(controller.composerSleptHere.value)
 
             // AddToList navigates to WriteDestination.
             controller.signInFirst(target, WriteIntent.AddToList)

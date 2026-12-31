@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -2404,8 +2405,9 @@ fun rememberPlacePage(
         }
     LaunchedEffect(matchingComposer, shown?.place?.uri) {
         if (matchingComposer != null) {
+            val openSleptHere = writes?.composerSleptHere?.value == true
             writes?.clearComposerRequest(matchingComposer)
-            composer.open()
+            if (openSleptHere) composer.openSleptHere() else composer.open()
         }
     }
     LaunchedEffect(route != null) {
@@ -2448,6 +2450,8 @@ fun rememberPlacePage(
     val openInActions =
         remember(openIn, openInPlace.uri, openInPlace.point, openInPlace.name) { openIn?.actions?.invoke(openInPlace).orEmpty() }
     val zone = TimeZone.currentSystemDefault()
+    // A night's stop is dated by the phone's day, as its posts' dates are shown: not by the place's.
+    val phoneToday = now.toLocalDateTime(zone).date
     val context =
         PlacePageContext(
             // Opening hours are the place's own times: judged at its local time, not the phone's.
@@ -2485,7 +2489,16 @@ fun rememberPlacePage(
                     own != null &&
                     canWrite
                 ) {
-                    placeWriteActions(page, pageDepartures, own, writes, onWrite, typedPosts) { composer.open() }
+                    placeWriteActions(
+                        page = page,
+                        departures = pageDepartures,
+                        own = own,
+                        writes = writes,
+                        onWrite = onWrite,
+                        typedPosts = typedPosts,
+                        onOpenComposer = { composer.open() },
+                        onOpenSleptHere = { composer.openSleptHere() },
+                    )
                 } else {
                     null
                 },
@@ -2596,6 +2609,7 @@ fun rememberPlacePage(
                                 typedPosts = typedPosts,
                                 grant = typedPostsGrant,
                                 visible = visible,
+                                today = phoneToday,
                                 compose = controller::compose,
                             )
                         },
@@ -2606,6 +2620,12 @@ fun rememberPlacePage(
                         onSignInAgain = onSignInAgainForTypedPosts,
                         publicExplained = publicWritesExplained,
                         snackbars = snackbars,
+                        today = phoneToday,
+                        onNightChoiceChange = composer::updateNightChoice,
+                        onEarlierDateChange = composer::updateEarlierDate,
+                        onQuietToggle = composer::toggleQuiet,
+                        onLevelToggle = composer::toggleLevel,
+                        onLegalSignsToggle = composer::toggleLegalSigns,
                     )
                 }
             },

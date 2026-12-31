@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.CAMPING_FILLED_GLYPH
 import to.pubky.maps.ui.CAMPING_GLYPH
+import to.pubky.maps.ui.HOTEL_GLYPH
 import to.pubky.maps.ui.LOCAL_PARKING_GLYPH
 import to.pubky.maps.ui.RV_HOOKUP_GLYPH
 
@@ -54,12 +55,7 @@ private val KIND_GLYPHS: Map<PlaceKind, String> =
             "l-44 80h440q17 0 28.5 11.5T760-320q0 17-11.5 28.5T720-280H280q-45 0-68-39.5t-2-78.5l54-98-144-304H80" +
             "q-17 0-28.5-11.5T40-840q0-17 11.5-28.5T80-880h65q11 0 21 6t15 17l27 57Zm134 280h280-280Z",
         // hotel
-        PlaceKind.Hotel to
-            "M80-200q-17 0-28.5-11.5T40-240v-520q0-17 11.5-28.5T80-800q17 0 28.5 11.5T120-760v360h320v-240" +
-            "q0-33 23.5-56.5T520-720h240q66 0 113 47t47 113v320q0 17-11.5 28.5T880-200q-17 0-28.5-11.5T840-240v-80" +
-            "H120v80q0 17-11.5 28.5T80-200Zm200-240q-50 0-85-35t-35-85q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85" +
-            "t-85 35Zm240 40h320v-160q0-33-23.5-56.5T760-640H520v240ZM280-520q17 0 28.5-11.5T320-560q0-17-11.5-28.5" +
-            "T280-600q-17 0-28.5 11.5T240-560q0 17 11.5 28.5T280-520Zm0-40Zm240-80v240-240Z",
+        PlaceKind.Hotel to HOTEL_GLYPH,
         // local_pharmacy
         PlaceKind.Pharmacy to
             "M204-120q-42 0-65.5-33T128-225l72-215-72-215q-13-39 10.5-72t65.5-33h424l41-113q7-20 25.5-28.5" +

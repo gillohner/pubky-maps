@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.LocalDate
 import to.pubky.maps.account.ARTICLE
 import to.pubky.maps.account.AccountController
 import to.pubky.maps.account.AccountSession
@@ -3042,6 +3043,45 @@ class WriteControllerTest {
                 writer.own.value.posts
                     .single()
                     .text,
+            )
+        }
+
+    @Test
+    fun sleptHereWithStarsAndTypedPostsQueuesOneObjectThatOneDeleteRemoves() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val composer = PlaceComposerState(placeUri = OSM, open = true)
+            composer.openSleptHere()
+            composer.toggleQuiet(SleptQuiet.Quiet)
+            composer.updateRating(9)
+
+            composer.submit(target, OSM, typedPosts = true, today = LocalDate(2026, 12, 31), compose = writer::compose)
+            runCurrent()
+
+            // One stay is one object: its stars are in its text, no separate rating could outlive it.
+            val stayText = "Slept here · 2026-12-30\n★ 4.5 · Quiet"
+            assertEquals(listOf("post($OSM, $stayText)"), writes.builds)
+            assertFalse(sent.any { it.startsWith("putTyped(") })
+            assertTrue(
+                writer.own.value.typedPosts
+                    .isEmpty(),
+            )
+            val stay =
+                writer.own.value.posts
+                    .single()
+            assertEquals(stayText, stay.text)
+
+            writer.deletePost(target, requireNotNull(stay.uri))
+            runCurrent()
+
+            assertTrue(
+                writer.own.value.posts
+                    .isEmpty(),
+            )
+            assertTrue(
+                writer.own.value.typedPosts
+                    .isEmpty(),
             )
         }
 

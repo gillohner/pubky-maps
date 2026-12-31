@@ -1346,7 +1346,14 @@ fun AppNavigation(
                         ListRoute(writes.controller, settings, target, page, signedIn, onClose = back)
                     }
 
-                    WriteIntent.Save, WriteIntent.Tag, WriteIntent.ConfirmCondition, WriteIntent.Post, WriteIntent.Photo, null -> {
+                    WriteIntent.Save,
+                    WriteIntent.Tag,
+                    WriteIntent.ConfirmCondition,
+                    WriteIntent.Post,
+                    WriteIntent.Photo,
+                    WriteIntent.SleptHere,
+                    null,
+                    -> {
                         PopInvalidDestination(navController, entry)
                     }
                 }
@@ -1768,6 +1775,10 @@ internal fun resumeWriteAfterSignIn(
 
         WriteIntent.Post, WriteIntent.Photo -> {
             controller.requestComposer(waiting.target.uri)
+        }
+
+        WriteIntent.SleptHere -> {
+            controller.requestComposer(waiting.target.uri, sleptHere = true)
         }
 
         else -> {

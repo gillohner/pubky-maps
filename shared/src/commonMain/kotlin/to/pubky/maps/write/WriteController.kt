@@ -226,6 +226,11 @@ class WriteController(
     /** Place URI whose composer sheet should open once its place page is back in view (after sign-in). */
     val composerRequested: StateFlow<String?> = mutableComposerRequested.asStateFlow()
 
+    private val mutableComposerSleptHere = MutableStateFlow(false)
+
+    /** True when the pending [composerRequested] flow should open in stay ("Slept here") mode. */
+    val composerSleptHere: StateFlow<Boolean> = mutableComposerSleptHere.asStateFlow()
+
     private val mutableWaiting = MutableStateFlow<Boolean?>(null)
 
     /**
@@ -507,6 +512,7 @@ class WriteController(
             WriteIntent.ConfirmCondition,
             WriteIntent.Post,
             WriteIntent.Photo,
+            WriteIntent.SleptHere,
             WriteIntent.TypedPost,
             WriteIntent.AddLink,
             -> true
@@ -535,13 +541,20 @@ class WriteController(
     }
 
     /** Marks [placeUri] to open its composer sheet when the place page is shown after sign-in. */
-    fun requestComposer(placeUri: String) {
+    fun requestComposer(
+        placeUri: String,
+        sleptHere: Boolean = false,
+    ) {
+        mutableComposerSleptHere.value = sleptHere
         mutableComposerRequested.value = placeUri
     }
 
     /** Clears the pending composer request once the place page has opened the sheet. */
     fun clearComposerRequest(placeUri: String) {
-        if (mutableComposerRequested.value == placeUri) mutableComposerRequested.value = null
+        if (mutableComposerRequested.value == placeUri) {
+            mutableComposerRequested.value = null
+            mutableComposerSleptHere.value = false
+        }
     }
 
     /** The waiting write, once: the app continues with it after the sign-in. */

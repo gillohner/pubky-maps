@@ -461,7 +461,7 @@ data class BookmarkActionTarget(
 )
 
 /** What the user wanted to do when the app asked them to sign in first. */
-enum class WriteIntent { Save, Tag, ConfirmCondition, Post, Photo, AddToList, TypedPost, AddLink }
+enum class WriteIntent { Save, Tag, ConfirmCondition, Post, Photo, SleptHere, AddToList, TypedPost, AddLink }
 
 /** A write that waits for the user to sign in. */
 data class SignInFirst(

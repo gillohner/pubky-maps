@@ -10,7 +10,8 @@ on Pubky. It opens from search, from the map, and from links of other apps.
   map.
 - Get [directions](directions.md) to it, or start directions from it (**Start here**).
 - Share it or open it in another map app (**Open in**).
-- Signed in: Bookmark it, Tag it, write a Post, add a photo, add it to a collection (see
+- Signed in: Bookmark it, Tag it, log an overnight stay (**Slept here** on any motorhome site,
+  campsite or car park), write a Post, add a photo, add it to a collection (see
   [Pubky social](pubky-social.md)).
 - [Correct this place](osm-account.md#correcting-a-place) (for OpenStreetMap places) or
   [Report a map problem](map-notes.md) to OpenStreetMap's mappers (for OpenStreetMap places,
@@ -233,11 +234,16 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    Stations present only in the live feed open as standalone live-charger pins (`Live charger status:
    NDW Open Data` in Map data) without OpenStreetMap edits, map-problem reports, Pinakes resolve,
    or Nexus lookups.
-9. **Posts**: a single section holding a borderless **Share your experience** prompt row at the top (opening
-   the composer bottom sheet when signed in, or sign-in when signed out) followed by the posts
-   about the place from Nexus and your own posts written here, newest first. Each post card shows its author's picture and name,
-   date (or a small clock when waiting to be sent), text, and attached photos in one card.
-   Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
+9. **Posts**: a single section holding a **Slept here** row on any motorhome site, campsite or car
+   park (when signed in, opening the stay sheet for night date, quietness, levelness, legal signs
+   seen, half-star rating, photos and optional note), followed by a borderless **Share your
+   experience** prompt row at the top (opening the composer bottom sheet when signed in, or sign-in
+   when signed out) and the posts about the place from Nexus and your own posts written here, with
+   your own posts and posts from people you follow shown first (newest first within each group).
+   Each post card shows its author's picture and name, date (always shown as a calendar date on
+   stay reports and on posts on overnight sites and car parks; otherwise relative until a week old),
+   stay details (star rating, quiet, level, legal signs seen) when present, text, and attached photos
+   in one card. Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
 10. The same place on other services ("Also on"), as full-width rows.
 11. **Look it up on**: for hotels (Booking.com, Tripadvisor, Google Maps) and for food places and
     sights (Tripadvisor, Google Maps), once the place card has settled, as full-width rows. When an exact link is known
@@ -384,7 +390,7 @@ by `scripts/place/record-fixtures.py`).
 
 Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 
-- `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`, `place/WebsitePreview.kt`: loading, website preview resolution/filtering and layout.
+- `place/PlacePageController.kt`, `place/PlacePage.kt`, `place/PlaceSheet.kt`, `place/WebsitePreview.kt`, `write/SleptHere.kt`, `write/PlaceComposer.kt`: loading, website preview resolution/filtering, stay reports (**Slept here**) and layout.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`: per-country official fuel prices, station matching, and freshness checks.
 - `place/FollowedPlaces.kt`: bounded direct homeserver fallback for followed users' public Tags and Posts.
 - `place/Wikipedia.kt`: Wikipedia introductions and Wikivoyage travel guides in the phone's language (else English).

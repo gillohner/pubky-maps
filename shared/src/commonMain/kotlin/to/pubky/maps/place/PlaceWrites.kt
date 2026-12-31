@@ -4,6 +4,7 @@ import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.WriteTarget
+import to.pubky.maps.write.isOvernightStayPlace
 
 /**
  * The page's place as the user's writes name it: its link, its resolved name (null when unnamed),
@@ -41,6 +42,7 @@ internal fun placeWriteActions(
     onWrite: (WriteTarget, WriteIntent) -> Unit,
     typedPosts: Boolean = false,
     onOpenComposer: () -> Unit = {},
+    onOpenSleptHere: (() -> Unit)? = null,
 ): PlaceWriteActions {
     val links = ownLinks(page, writes)
     val ownPlace = own.forPlace(links)
@@ -50,6 +52,9 @@ internal fun placeWriteActions(
     fun open(intent: WriteIntent) = if (writes.needsSignIn(intent)) writes.signInFirst(target, intent) else onWrite(target, intent)
 
     fun openComposer(intent: WriteIntent) = if (writes.needsSignIn(intent)) writes.signInFirst(target, intent) else onOpenComposer()
+
+    fun openSleptHere() =
+        if (writes.needsSignIn(WriteIntent.SleptHere)) writes.signInFirst(target, WriteIntent.SleptHere) else onOpenSleptHere?.invoke()
     return PlaceWriteActions(
         own = ownPlace,
         viewer = own.viewer,
@@ -84,6 +89,7 @@ internal fun placeWriteActions(
         busy = own.busy,
         onTypedPost = if (typedPosts) ({ open(WriteIntent.TypedPost) }) else null,
         onAddLink = if (typedPosts) ({ open(WriteIntent.AddLink) }) else null,
+        onSleptHere = if (page.isOvernightStayPlace() && onOpenSleptHere != null) ({ openSleptHere() }) else null,
         ownPostsDeleted = own.deletedPosts,
     )
 }

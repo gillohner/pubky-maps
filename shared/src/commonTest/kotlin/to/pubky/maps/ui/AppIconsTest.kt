@@ -53,6 +53,7 @@ class AppIconsTest {
             AppIcons.LocalParking,
             AppIcons.RvHookup,
             AppIcons.Camping,
+            AppIcons.Hotel,
             AppIcons.Valve,
             AppIcons.Wc,
             AppIcons.Group,

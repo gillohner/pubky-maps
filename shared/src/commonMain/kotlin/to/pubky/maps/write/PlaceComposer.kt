@@ -34,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +68,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -77,12 +79,17 @@ import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
+import to.pubky.maps.place.dateText
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSheet
 import to.pubky.maps.ui.MapSurfaces
+import to.pubky.maps.ui.OutlinedSingleLineField
 import to.pubky.maps.ui.PanelSheetMaxWidth
 import to.pubky.maps.ui.SheetHeights
 import to.pubky.maps.ui.SheetStop
@@ -91,6 +98,7 @@ import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.floatingLabelClearance
+import kotlin.time.Clock
 
 /** The spec's limit for a note post and a photo's caption, in characters (code points). */
 const val POST_MAX = 2000
@@ -154,6 +162,12 @@ data class ComposerPhoto(
     val alt: String = "",
 )
 
+/** Whether the place composer is writing a general post or a `"Slept here"` stay report. */
+enum class ComposerMode {
+    Post,
+    SleptHere,
+}
+
 /** Draft held across closing/swiping away the composer sheet for one place. */
 data class PlaceComposerDraft(
     val text: String = "",
@@ -163,7 +177,41 @@ data class PlaceComposerDraft(
     val preparing: Boolean = false,
     val posting: Boolean = false,
     val error: String? = null,
+    val mode: ComposerMode = ComposerMode.Post,
+    val nightChoice: SleptNightChoice = SleptNightChoice.LastNight,
+    val earlierDateText: String = "",
+    val quiet: SleptQuiet? = null,
+    val level: SleptLevel? = null,
+    val legalSigns: SleptLegalSigns? = null,
 ) {
+    /** Resolves the selected night date for [ComposerMode.SleptHere] against [today], or null if invalid. */
+    fun resolvedNightDate(today: LocalDate): LocalDate? =
+        when (nightChoice) {
+            SleptNightChoice.LastNight -> defaultSleptNightDate(today)
+            SleptNightChoice.Tonight -> today
+            SleptNightChoice.Earlier -> parseSleptNightDate(earlierDateText, today)
+        }
+
+    /** Formats the text sent for this draft, or null when [ComposerMode.SleptHere] has an invalid date. */
+    fun formattedText(today: LocalDate): String? =
+        when (mode) {
+            ComposerMode.Post -> {
+                text
+            }
+
+            ComposerMode.SleptHere -> {
+                val night = resolvedNightDate(today) ?: return null
+                formatSleptHerePost(
+                    nightDate = night,
+                    rating = rating,
+                    quiet = quiet,
+                    level = level,
+                    legalSigns = legalSigns,
+                    note = text,
+                )
+            }
+        }
+
     /**
      * Appends up to [maxPhotos] total photos (assigning unique ids), drops any extras returned past
      * that limit with an error message, and clears the preparing flag.
@@ -208,12 +256,17 @@ data class PlaceComposerDraft(
         typedPosts: Boolean,
         grant: TypedPostsGrant = TypedPostsGrant.Allowed,
         maxPhotos: Int? = null,
+        today: LocalDate? = null,
     ): Boolean {
         if (preparing || posting) return false
-        val textLen = postLength(text)
-        if (textLen > POST_MAX) return false
         if (maxPhotos != null && photos.size > maxPhotos) return false
         if (photos.any { altLength(it.alt) > ALT_MAX }) return false
+        if (mode == ComposerMode.SleptHere) {
+            val formatted = today?.let(::formattedText) ?: return false
+            return postLength(formatted) in 1..POST_MAX
+        }
+        val textLen = postLength(text)
+        if (textLen > POST_MAX) return false
         val rated = typedPosts && rating in TypedLimits.RATING_MIN_HALF_STARS..TypedLimits.RATING_MAX_HALF_STARS
         return textLen > 0 || photos.isNotEmpty() || rated
     }
@@ -272,6 +325,16 @@ class PlaceComposerState(
     }
 
     fun open() {
+        if (draft.mode != ComposerMode.Post) {
+            draft = draft.copy(mode = ComposerMode.Post, error = null)
+        }
+        open = true
+    }
+
+    fun openSleptHere() {
+        if (draft.mode != ComposerMode.SleptHere) {
+            draft = draft.copy(mode = ComposerMode.SleptHere, error = null)
+        }
         open = true
     }
 
@@ -288,6 +351,31 @@ class PlaceComposerState(
     fun updateRating(value: Int) {
         if (posting) return
         rating = value
+    }
+
+    fun updateNightChoice(choice: SleptNightChoice) {
+        if (posting) return
+        draft = draft.copy(nightChoice = choice, error = null)
+    }
+
+    fun updateEarlierDate(value: String) {
+        if (posting) return
+        draft = draft.copy(earlierDateText = value.take(10), error = null)
+    }
+
+    fun toggleQuiet(value: SleptQuiet) {
+        if (posting) return
+        draft = draft.copy(quiet = if (draft.quiet == value) null else value)
+    }
+
+    fun toggleLevel(value: SleptLevel) {
+        if (posting) return
+        draft = draft.copy(level = if (draft.level == value) null else value)
+    }
+
+    fun toggleLegalSigns(value: SleptLegalSigns) {
+        if (posting) return
+        draft = draft.copy(legalSigns = if (draft.legalSigns == value) null else value)
     }
 
     fun removePhoto(id: Int) {
@@ -322,6 +410,7 @@ class PlaceComposerState(
         typedPosts: Boolean,
         grant: TypedPostsGrant = TypedPostsGrant.Allowed,
         visible: Boolean = open,
+        today: LocalDate = Clock.System.todayIn(TimeZone.currentSystemDefault()),
         compose: (
             target: WriteTarget,
             text: String,
@@ -332,14 +421,16 @@ class PlaceComposerState(
     ) {
         if (!visible || !open || isPosting(targetUri)) return
         val currentDraft = draft.copy(text = text, rating = rating, posting = false)
-        if (!currentDraft.canPost(typedPosts, grant, maxPhotos)) return
+        if (!currentDraft.canPost(typedPosts, grant, maxPhotos, today)) return
+        val submitText = currentDraft.formattedText(today) ?: return
         postingPlaces.value = postingPlaces.value + targetUri
         open = false
         compose(
             target,
-            currentDraft.text,
+            submitText,
             currentDraft.photos,
-            if (typedPosts) currentDraft.rating else 0,
+            // A stay's stars are in its own text: a second rating object could outlive an edit or delete of it.
+            if (typedPosts && currentDraft.mode == ComposerMode.Post) currentDraft.rating else 0,
         ) { queued ->
             // Clear before the open-place guard so switching away and back never leaves Post off.
             postingPlaces.value = postingPlaces.value - targetUri
@@ -366,10 +457,16 @@ class PlaceComposerState(
                         state.rating,
                         state.pickingPlaceUri,
                         state.maxPhotos,
+                        state.draft.mode.name,
+                        state.draft.nightChoice.name,
+                        state.draft.earlierDateText,
+                        state.draft.quiet?.name,
+                        state.draft.level?.name,
+                        state.draft.legalSigns?.name,
                     )
                 },
                 restore = { saved ->
-                    if (saved.size != 6) return@listSaver null
+                    if (saved.size != 6 && saved.size != 12) return@listSaver null
                     val placeUri =
                         when (val raw = saved[0]) {
                             null -> null
@@ -394,6 +491,29 @@ class PlaceComposerState(
                             is Int -> raw.takeIf { it >= 0 } ?: return@listSaver null
                             else -> return@listSaver null
                         }
+                    val restoredDraft =
+                        if (saved.size == 12) {
+                            val mode =
+                                (saved[6] as? String)?.let { name -> ComposerMode.entries.firstOrNull { it.name == name } }
+                                    ?: ComposerMode.Post
+                            val night =
+                                (saved[7] as? String)?.let { name -> SleptNightChoice.entries.firstOrNull { it.name == name } }
+                                    ?: SleptNightChoice.LastNight
+                            val earlier = saved[8] as? String ?: ""
+                            val quiet = (saved[9] as? String)?.let { name -> SleptQuiet.entries.firstOrNull { it.name == name } }
+                            val level = (saved[10] as? String)?.let { name -> SleptLevel.entries.firstOrNull { it.name == name } }
+                            val signs = (saved[11] as? String)?.let { name -> SleptLegalSigns.entries.firstOrNull { it.name == name } }
+                            PlaceComposerDraft(
+                                mode = mode,
+                                nightChoice = night,
+                                earlierDateText = earlier,
+                                quiet = quiet,
+                                level = level,
+                                legalSigns = signs,
+                            )
+                        } else {
+                            PlaceComposerDraft()
+                        }
                     PlaceComposerState(
                         placeUri = placeUri,
                         open = open,
@@ -401,7 +521,7 @@ class PlaceComposerState(
                         rating = rating,
                         pickingPlaceUri = pickingPlaceUri,
                         maxPhotos = maxPhotos,
-                    )
+                    ).apply { draft = restoredDraft }
                 },
             )
     }
@@ -448,6 +568,12 @@ fun PlaceComposerSheet(
     focusOnOpen: Boolean = true,
     publicExplained: Boolean = true,
     snackbars: @Composable () -> Unit = {},
+    today: LocalDate = Clock.System.todayIn(TimeZone.currentSystemDefault()),
+    onNightChoiceChange: (SleptNightChoice) -> Unit = {},
+    onEarlierDateChange: (String) -> Unit = {},
+    onQuietToggle: (SleptQuiet) -> Unit = {},
+    onLevelToggle: (SleptLevel) -> Unit = {},
+    onLegalSignsToggle: (SleptLegalSigns) -> Unit = {},
 ) {
     // Composed while open, and while it slides out after.
     var composed by remember { mutableStateOf(false) }
@@ -464,7 +590,20 @@ fun PlaceComposerSheet(
             if (editingAltId != null) editingAltId = null else currentOnClose()
         }
     }
-    val canSubmit = visible && draft.canPost(typedPosts, grant, maxPhotos)
+    val sleptHereMode = draft.mode == ComposerMode.SleptHere
+    val canSubmit = visible && draft.canPost(typedPosts, grant, maxPhotos, today)
+    val headerTitle =
+        if (sleptHereMode) {
+            placeName?.let { "Slept here · $it" } ?: "Slept here"
+        } else {
+            placeName
+        }
+    val paneTitle =
+        if (sleptHereMode) {
+            placeName?.let { "Slept here at $it" } ?: "Slept here"
+        } else {
+            placeName?.let { "Post about $it" } ?: "Share your experience"
+        }
     val navBottom =
         WindowInsets.navigationBars
             .exclude(WindowInsets.ime)
@@ -480,7 +619,7 @@ fun PlaceComposerSheet(
         stop = if (visible) SheetStop.Lowest else SheetStop.Hidden,
         onStopChange = { if (it == SheetStop.Hidden) currentOnClose() },
         onClosed = { composed = false },
-        paneTitle = placeName?.let { "Post about $it" } ?: "Share your experience",
+        paneTitle = paneTitle,
         topSpace = statusTop + Space.lg,
         bottomInset = navBottom,
         snackbarSpace = snackbarBottom,
@@ -491,9 +630,10 @@ fun PlaceComposerSheet(
         snackbars = snackbars,
         header = {
             PlaceComposerHeader(
-                placeName = placeName,
+                placeName = headerTitle,
                 canSubmit = canSubmit,
                 onPost = onPost,
+                publicDescription = if (sleptHereMode) SLEPT_HERE_PUBLIC else POSTS_ARE_PUBLIC,
             )
         },
         body = {
@@ -504,10 +644,16 @@ fun PlaceComposerSheet(
                 maxPhotos = maxPhotos,
                 focusOnOpen = focusOnOpen,
                 publicExplained = publicExplained,
+                today = today,
                 editingAltId = editingAltId,
                 onEditingAltChange = { editingAltId = it },
                 onTextChange = onTextChange,
                 onRatingChange = onRatingChange,
+                onNightChoiceChange = onNightChoiceChange,
+                onEarlierDateChange = onEarlierDateChange,
+                onQuietToggle = onQuietToggle,
+                onLevelToggle = onLevelToggle,
+                onLegalSignsToggle = onLegalSignsToggle,
                 onChoosePhotos = onChoosePhotos,
                 onTakePhoto = onTakePhoto,
                 onRemovePhoto = onRemovePhoto,
@@ -522,6 +668,7 @@ private fun PlaceComposerHeader(
     placeName: String?,
     canSubmit: Boolean,
     onPost: () -> Unit,
+    publicDescription: String = POSTS_ARE_PUBLIC,
 ) {
     val currentOnPost by rememberUpdatedState(onPost)
     Layout(
@@ -541,7 +688,7 @@ private fun PlaceComposerHeader(
                         horizontalArrangement = Arrangement.spacedBy(Space.sm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        PublicPostIcon()
+                        PublicPostIcon(description = publicDescription)
                         Button(onClick = { if (canSubmit) currentOnPost() }, enabled = canSubmit) {
                             Text("Post")
                         }
@@ -616,20 +763,27 @@ private fun PlaceComposerBody(
     maxPhotos: Int?,
     focusOnOpen: Boolean,
     publicExplained: Boolean,
+    today: LocalDate,
     editingAltId: Int?,
     onEditingAltChange: (Int?) -> Unit,
     onTextChange: (String) -> Unit,
     onRatingChange: (Int) -> Unit,
+    onNightChoiceChange: (SleptNightChoice) -> Unit,
+    onEarlierDateChange: (String) -> Unit,
+    onQuietToggle: (SleptQuiet) -> Unit,
+    onLevelToggle: (SleptLevel) -> Unit,
+    onLegalSignsToggle: (SleptLegalSigns) -> Unit,
     onChoosePhotos: (() -> Unit)?,
     onTakePhoto: (() -> Unit)?,
     onRemovePhoto: (Int) -> Unit,
     onAltChange: (Int, String) -> Unit,
 ) {
+    val sleptHereMode = draft.mode == ComposerMode.SleptHere
     val textFocus = remember { FocusRequester() }
     val altFocus = remember { FocusRequester() }
     val altBringIntoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(visible, focusOnOpen) {
-        if (visible && focusOnOpen) textFocus.requestFocus()
+    LaunchedEffect(visible, focusOnOpen, sleptHereMode) {
+        if (visible && focusOnOpen && !sleptHereMode) textFocus.requestFocus()
     }
     LaunchedEffect(editingAltId) {
         if (editingAltId != null) {
@@ -644,21 +798,39 @@ private fun PlaceComposerBody(
             .padding(horizontal = Space.lg),
         verticalArrangement = Arrangement.spacedBy(Space.md),
     ) {
-        if (!publicExplained) KeptNote(Kept.Public)
-        if (typedPosts) {
+        // A stay always says what goes public (its line under the night), so the first-time note would say it twice.
+        if (!publicExplained && !sleptHereMode) KeptNote(Kept.Public)
+        if (sleptHereMode) {
+            SleptHereFields(
+                draft = draft,
+                today = today,
+                editable = editable,
+                onNightChoiceChange = onNightChoiceChange,
+                onEarlierDateChange = onEarlierDateChange,
+                onQuietToggle = onQuietToggle,
+                onLevelToggle = onLevelToggle,
+                onLegalSignsToggle = onLegalSignsToggle,
+            )
+        }
+        if (sleptHereMode || typedPosts) {
             StarsRow(
                 rating = draft.rating,
                 enabled = editable,
                 onRatingChange = onRatingChange,
             )
         }
-        val textLength = postLength(draft.text)
+        val textLength =
+            if (sleptHereMode) {
+                draft.formattedText(today)?.let(::postLength) ?: postLength(draft.text)
+            } else {
+                postLength(draft.text)
+            }
         val showTextCount = textLength >= POST_MAX - POST_COUNT_FROM
         OutlinedTextField(
             value = draft.text,
             onValueChange = { if (editable) onTextChange(it) },
             enabled = editable,
-            placeholder = { Text("Share your experience") },
+            placeholder = { Text(if (sleptHereMode) "What was the night like? (optional)" else "Share your experience") },
             supportingText = if (showTextCount) ({ Text(countText(textLength, POST_MAX)) }) else null,
             isError = textLength > POST_MAX,
             minLines = 2,
@@ -963,6 +1135,114 @@ internal fun AddPhotosButton(
                         menuOpen = false
                         onTake()
                     },
+                )
+            }
+        }
+    }
+}
+
+/** Said on every stay: it tells where someone slept and when ("Tonight" is where they are now). */
+internal const val SLEPT_HERE_PUBLIC = "Public: anyone can see this place and date."
+
+@Composable
+private fun SleptHereFields(
+    draft: PlaceComposerDraft,
+    today: LocalDate,
+    editable: Boolean,
+    onNightChoiceChange: (SleptNightChoice) -> Unit,
+    onEarlierDateChange: (String) -> Unit,
+    onQuietToggle: (SleptQuiet) -> Unit,
+    onLevelToggle: (SleptLevel) -> Unit,
+    onLegalSignsToggle: (SleptLegalSigns) -> Unit,
+) {
+    val resolvedNight = draft.resolvedNightDate(today)
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        Text("Night", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            for (choice in SleptNightChoice.entries) {
+                FilterChip(
+                    selected = draft.nightChoice == choice,
+                    onClick = { if (editable) onNightChoiceChange(choice) },
+                    enabled = editable,
+                    label = { Text(choice.label) },
+                )
+            }
+        }
+        if (draft.nightChoice == SleptNightChoice.Earlier) {
+            val invalidEarlier = draft.earlierDateText.isNotBlank() && resolvedNight == null
+            OutlinedSingleLineField(
+                value = draft.earlierDateText,
+                onValueChange = { if (editable) onEarlierDateChange(it) },
+                enabled = editable,
+                label = { Text("Date") },
+                placeholder = { Text("YYYY-MM-DD") },
+                isError = invalidEarlier,
+                supportingText =
+                    if (invalidEarlier) {
+                        { Text("Enter YYYY-MM-DD (not in the future)") }
+                    } else {
+                        null
+                    },
+                modifier = Modifier.fillMaxWidth().floatingLabelClearance("Date"),
+            )
+        }
+        Text(
+            text = resolvedNight?.let { "Night of ${dateText(it)}" } ?: "Pick a valid date",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        // TalkBack hears this line on the globe beside Post, before Post, so it is not read a second time here.
+        Text(
+            text = SLEPT_HERE_PUBLIC,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { hideFromAccessibility() },
+        )
+    }
+    SleptChipGroup(
+        title = "Noise",
+        entries = SleptQuiet.entries,
+        selected = draft.quiet,
+        label = { it.label },
+        enabled = editable,
+        onToggle = onQuietToggle,
+    )
+    SleptChipGroup(
+        title = "Ground",
+        entries = SleptLevel.entries,
+        selected = draft.level,
+        label = { it.label },
+        enabled = editable,
+        onToggle = onLevelToggle,
+    )
+    SleptChipGroup(
+        title = "Legal signs seen",
+        entries = SleptLegalSigns.entries,
+        selected = draft.legalSigns,
+        label = { it.label },
+        enabled = editable,
+        onToggle = onLegalSignsToggle,
+    )
+}
+
+@Composable
+private fun <T> SleptChipGroup(
+    title: String,
+    entries: List<T>,
+    selected: T?,
+    label: (T) -> String,
+    enabled: Boolean,
+    onToggle: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            for (item in entries) {
+                FilterChip(
+                    selected = selected == item,
+                    onClick = { if (enabled) onToggle(item) },
+                    enabled = enabled,
+                    label = { Text(label(item)) },
                 )
             }
         }
