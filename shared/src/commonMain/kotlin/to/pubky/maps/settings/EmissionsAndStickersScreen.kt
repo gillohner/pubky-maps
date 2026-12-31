@@ -46,9 +46,11 @@ import to.pubky.maps.config.sortedRegistrationCountries
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.NoteWithAction
+import to.pubky.maps.ui.OutlinedSingleLineField
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.RadioRow
 import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.ScrollableDialogBody
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 
@@ -434,8 +436,9 @@ private fun <T> SuggestedOptionDialog(
     )
 }
 
+/** Dialog to enter or clear the vehicle's first registration year ([MIN_REGISTRATION_YEAR]–[MAX_REGISTRATION_YEAR]). */
 @Composable
-private fun FirstRegistrationDialog(
+fun FirstRegistrationDialog(
     initialYear: Int?,
     onSave: (Int?) -> Unit,
     onDismiss: () -> Unit,
@@ -455,7 +458,7 @@ private fun FirstRegistrationDialog(
         onDismissRequest = onDismiss,
         title = { Text("First registration") },
         text = {
-            Column {
+            ScrollableDialogBody {
                 Text(
                     "Year of first registration ($MIN_REGISTRATION_YEAR–$MAX_REGISTRATION_YEAR). Leave blank to clear.",
                     modifier = Modifier.padding(bottom = Space.sm),
@@ -521,7 +524,7 @@ fun RegistrationCountryDialog(
         onDismissRequest = onDismiss,
         title = { Text("Country of registration") },
         text = {
-            Column {
+            ScrollableDialogBody {
                 if (selectedCode == null && suggestedCode != null) {
                     val suggestedName = registrationCountryName(suggestedCode) ?: suggestedCode
                     Text(
@@ -531,11 +534,10 @@ fun RegistrationCountryDialog(
                         modifier = Modifier.padding(bottom = Space.sm),
                     )
                 }
-                OutlinedTextField(
+                OutlinedSingleLineField(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = { Text("Search country or code") },
-                    singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(bottom = Space.sm),
                     trailingIcon =
                         if (query.isNotEmpty()) {

@@ -232,7 +232,9 @@ hiding others.
 registration**, **German E plate** (needs no German sticker since 1 Oct 2026), **Historic H plate** and
 **Exempt under 35. BImSchV Annex 3**, **German sticker** (`Green (4)`, `Yellow (3)`, `Red (2)`,
 `None`), **French Crit'Air** (`0`–`5`, `None`), **Spanish DGT label** (`0`, `ECO`, `C`, `B`, `None`),
-and **Registered for city zones** (**Brussels**, **Antwerp**, **Ghent**, **London**). Only values
+and **Registered for city zones** (**Brussels**, **Antwerp**, **Ghent**, **London**). Its **First
+registration** and **Country of registration** dialogs scroll on short or large-font screens (with
+a wrapped-placeholder search field in the country picker). Only values
 you pick are stored or used for route and map zone checks; when an unset field can be worked out from
 your fuel, year, particle filter or German plate, the page shows it live (`Probably …`) with one-tap
 **Use** — your vehicle papers count. Belgian and Dutch plates are shown as exempt from separate
