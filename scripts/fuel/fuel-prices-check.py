@@ -427,6 +427,81 @@ class BuildFuelPricesTest(unittest.TestCase):
             )
             self.assertEqual(["it-old00000.json.gz"], obsolete)
 
+    def _run_prune_with_fake_gh(
+        self, root: Path, view_exit: int, failing_delete: str, failing_age_hours: int = 3
+    ) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """Runs prune-fuel-assets.py against a fake `gh` that lists `it-old*`/`fr-old*`/`hr-old*` and fails as told."""
+        now = datetime.now(timezone.utc).timestamp()
+
+        def ago(hours: int) -> str:
+            return datetime.fromtimestamp(now - hours * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        manifest = root / "fuel-manifest.json"
+        manifest.write_text(json.dumps({"version": 1, "countries": [{"country": "it", "file": "it-curr0000.json.gz"}]}), encoding="utf-8")
+        assets = {
+            "assets": [
+                {"name": "fuel-manifest.json", "updatedAt": "2020-01-01T00:00:00Z"},
+                {"name": "it-curr0000.json.gz", "updatedAt": "2020-01-01T00:00:00Z"},
+                {"name": "fr-old00000.json.gz", "updatedAt": ago(3)},
+                {"name": "hr-old00000.json.gz", "updatedAt": ago(failing_age_hours)},
+                {"name": "it-old00000.json.gz", "updatedAt": ago(3)},
+            ]
+        }
+        (root / "assets.json").write_text(json.dumps(assets), encoding="utf-8")
+        deleted = root / "deleted.txt"
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        fake_gh = bin_dir / "gh"
+        fake_gh.write_text(
+            textwrap.dedent(
+                f"""\
+                #!/bin/sh
+                if [ "$2" = view ]; then
+                  [ {view_exit} -eq 0 ] || {{ echo "HTTP 500: Server Error" >&2; exit {view_exit}; }}
+                  cat "{root / 'assets.json'}"
+                  exit 0
+                fi
+                if [ "$4" = "{failing_delete}" ]; then echo "HTTP 500: Server Error" >&2; exit 1; fi
+                echo "$4" >> "{deleted}"
+                """
+            ),
+            encoding="utf-8",
+        )
+        fake_gh.chmod(0o755)
+        env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+        result = subprocess.run(
+            [sys.executable, "-I", str(HERE / "prune-fuel-assets.py"), "--manifest", str(manifest), "--repo", "owner/repo"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        names = deleted.read_text(encoding="utf-8").split() if deleted.exists() else []
+        return result, names
+
+    def test_prune_warns_on_a_failed_delete_and_deletes_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, deleted = self._run_prune_with_fake_gh(Path(tmp), view_exit=0, failing_delete="hr-old00000.json.gz")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(["fr-old00000.json.gz", "it-old00000.json.gz"], deleted)
+            self.assertIn("::warning::could not delete hr-old00000.json.gz", result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_prune_fails_when_a_file_due_for_a_day_still_cannot_be_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1 h before it may be deleted, then a day of runs that could not delete it.
+            result, deleted = self._run_prune_with_fake_gh(Path(tmp), view_exit=0, failing_delete="hr-old00000.json.gz", failing_age_hours=26)
+            self.assertEqual(1, result.returncode, result.stdout)
+            self.assertEqual(["fr-old00000.json.gz", "it-old00000.json.gz"], deleted)
+            self.assertIn("::error::could not delete files due for a day: hr-old00000.json.gz", result.stdout)
+
+    def test_prune_warns_when_the_release_cannot_be_listed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, deleted = self._run_prune_with_fake_gh(Path(tmp), view_exit=1, failing_delete="")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual([], deleted)
+            self.assertIn("::warning::could not list the fuel-prices release's files", result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+
     def test_dk_merges_ok_shell_and_q8_with_dkk_currency_and_prev_coords(self):
         ok_payload = {
             "items": [
