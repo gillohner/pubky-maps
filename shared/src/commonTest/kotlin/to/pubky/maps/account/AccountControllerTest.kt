@@ -35,6 +35,7 @@ class AccountControllerTest {
         webPages: WebPagePlaces = FakeWebPagePlaces(),
         io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
         avatars: AvatarStore = NoAvatarStore,
+        secrets: SecretStore = this@AccountControllerTest.secrets,
         createCore: suspend () -> PubkyCore = { core },
     ): AccountController =
         AccountController(
@@ -1470,6 +1471,69 @@ class AccountControllerTest {
             advanceTimeBy(31.seconds)
             runCurrent()
             assertEquals(Connection.Online, (account.state.value as AccountState.SignedIn).connection)
+        }
+
+    /** [secrets] whose first [failures] reads of the secret [name] throw, as a Keystore that does not answer. */
+    private inner class FlakyReads(
+        private val name: String,
+        private val failures: Int,
+    ) : SecretStore by secrets {
+        val reads = mutableMapOf<String, Int>()
+
+        override suspend fun read(name: String): String? {
+            val n = reads.getOrElse(name) { 0 } + 1
+            reads[name] = n
+            if (name == this.name && n <= failures) throw IllegalStateException("Keystore did not answer")
+            return secrets.read(name)
+        }
+    }
+
+    @Test
+    fun aStoredSessionWhoseFirstReadFailsIsStillRestored() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            core.restore = { AccountSession(USER, "homeserver") }
+            val flaky = FlakyReads(SecretStore.SESSION, failures = 1)
+            val account = controller(secrets = flaky)
+            account.start()
+            runCurrent()
+            assertEquals(AccountState.Loading, account.state.value, "the second read waits a moment")
+
+            advanceTimeBy(SECRET_READ_RETRY)
+            runCurrent()
+            assertEquals(USER, assertIs<AccountState.SignedIn>(account.state.value).user.publicKey)
+            assertEquals("grant-secret", secrets.values[SecretStore.SESSION])
+        }
+
+    @Test
+    fun aRunningSignInWhoseFirstReadFailsStillWaitsForRing() =
+        runTest {
+            secrets.values[SecretStore.PENDING_SIGN_IN] = "state4"
+            val flaky = FlakyReads(SecretStore.PENDING_SIGN_IN, failures = 1)
+            val account = controller(secrets = flaky)
+            account.start()
+            advanceTimeBy(SECRET_READ_RETRY)
+            runCurrent()
+
+            assertEquals(AccountState.SigningIn(core.link(4).url), account.state.value)
+            assertEquals(2, flaky.reads[SecretStore.PENDING_SIGN_IN])
+        }
+
+    @Test
+    fun aStoredSessionThatCannotBeReadTwiceStartsSignedOutWithANoticeAndStays() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            core.restore = { AccountSession(USER, "homeserver") }
+            val flaky = FlakyReads(SecretStore.SESSION, failures = 2)
+            val account = controller(secrets = flaky)
+            account.start()
+            advanceTimeBy(SECRET_READ_RETRY)
+            runCurrent()
+
+            val notice = assertIs<AccountState.SignedOut>(account.state.value).notice.orEmpty()
+            assertTrue(notice.contains("could not be read") && notice.contains("Restart the app"), notice)
+            assertEquals(2, flaky.reads[SecretStore.SESSION])
+            assertEquals("grant-secret", secrets.values[SecretStore.SESSION], "kept for the next start")
         }
 
     @Test

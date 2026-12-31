@@ -21,6 +21,7 @@ import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** How [AccountController.signInAgain] ended. */
@@ -112,6 +113,9 @@ private const val SESSION_ENDED = "Your sign-in has ended. Please sign in again.
 /** After a sign-out that could not reach the homeserver. */
 private const val NOT_REVOKED =
     "Signed out on this phone. The sign-in could not be revoked now; Pubky Ring still lists it, and you can revoke it there."
+
+/** The wait before a stored secret is read again at start, so a Keystore busy for a moment can answer. */
+internal val SECRET_READ_RETRY = 250.milliseconds
 
 /** After a sign-in Ring approved that ended without being kept: it is dropped on the phone only. */
 private const val RING_MAY_LIST = "Pubky Ring may still list this sign-in; you can revoke it there."
@@ -594,8 +598,8 @@ class AccountController(
                 AccountState.SignedOut(notice = listOfNotNull(RING_MAY_LIST, left?.let { incomplete(it, marked = true) }).joinToString(" "))
             return
         }
-        val secret = secrets.read(SecretStore.SESSION)
-        val pending = secrets.read(SecretStore.PENDING_SIGN_IN)
+        val secret = readSecret(SecretStore.SESSION)
+        val pending = readSecret(SecretStore.PENDING_SIGN_IN)
         if (secret == null && pending == null) {
             io {
                 cache.clear()
@@ -636,6 +640,23 @@ class AccountController(
             }
         }
     }
+
+    /**
+     * Reads the secret [name], once more after [SECRET_READ_RETRY] when the first read throws: a Keystore
+     * that does not answer once would otherwise show a signed-in user signed out until the app restarts.
+     * A second failure is thrown, and [failed] keeps the secret for the next start.
+     */
+    private suspend fun readSecret(name: String): String? =
+        try {
+            secrets.read(name)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Exception,
+        ) {
+            delay(SECRET_READ_RETRY)
+            secrets.read(name)
+        }
 
     private suspend fun startSignIn(signer: Signer = Signer.PubkyRing): String? {
         when (val state = state.value) {
