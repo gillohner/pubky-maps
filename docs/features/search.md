@@ -593,6 +593,14 @@ These rules hold for regions and custom areas alike.
   matching names after them (ranked and bounded by distance like online name matches).
 - At least one word must match the name or category, so a town's name finds the town and its
   streets, not every shop in it.
+- Umlauts typed as "ae", "oe" and "ue", as on a keyboard without them, find the places written
+  with them: "baeckerei" finds Bäckerei, "zuerich" finds Zürich and "coop kuessnacht" the Coops
+  of Küssnacht. A place must have the umlaut where the letters were typed, so "blue" does not
+  find Blumen; a place spelled with "ue" ("Mueller Optik") is found as well. Words of fewer than
+  4 letters stay as typed ("rue" is no Rüti), and so does a "ue" after "a", "e" or "q" ("feuer",
+  "quelle"). A region keeps a place's other names without accents, so there the letters count
+  as the plain vowel ("backerei"). The results' ranking reads them the same way, online too:
+  "zuerich" puts Zürich above a place named "Zuerich Apotheke".
 - The rarest word, and every other word that is not in thousands of places, looks them up nearest
   first.
 - A word in more than 5,000 places ("s" as you start typing "street") is looked up within a box
@@ -605,7 +613,11 @@ These rules hold for regions and custom areas alike.
 - When the query names a town or district, the other words are looked up around it too ("cafe
   uster" from Zürich). The town is the label whose whole name is typed: "coop bern" is the Coops
   of Bern. A city or a town is also told by one whole word of its name or, in a region, of its
-  other names, of 4 letters or more: "coop biel" is the Coops of Biel/Bienne. A word of another
+  other names, of 4 letters or more: "coop biel" is the Coops of Biel/Bienne. Beside a city or town
+  named in full (within 10 km), another city or town named by no other typed word counts only by
+  a whole part of its name or a word of its other names: "restaurant bern" lists the restaurants
+  of Bern, not those of Muri bei Bern, which lie nearer Zürich, while "coop bern muri" lists the
+  Coops of Muri bei Bern. A word of another
   name stands for the town only when no place has the words as typed: "coop genf" is the Coops
   of Genève, whose rows say "Genève", while "restaurant felix" stays the restaurant named Felix
   and not the restaurants of Arbon (Arbor Felix). Alone, "berne" or "geneva" finds the city

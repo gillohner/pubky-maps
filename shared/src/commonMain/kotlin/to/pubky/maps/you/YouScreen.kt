@@ -69,9 +69,11 @@ import to.pubky.maps.routes.SavedRoute
 import to.pubky.maps.routes.SavedRouteMessage
 import to.pubky.maps.routes.savedRouteFactsText
 import to.pubky.maps.routes.showSavedRouteMessage
+import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.typed.TypedContent
 import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.typed.toDraftSummary
+import to.pubky.maps.typedPostsGrant
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
@@ -174,6 +176,9 @@ data class YouPostItem(
 ) {
     val editableText: String get() = if (hasText) text else ""
     val isRating: Boolean get() = typedKind == TypedKind.Rating || (typedKind == null && typedKindTitle != null && rawPost == null)
+
+    /** A `maps` typed post (payment, condition, facts or find): deleted as a typed post, not as a place post. */
+    val isMapsTyped: Boolean get() = typedKind != null && !isRating
 }
 
 /** One tag put on a place. */
@@ -287,6 +292,8 @@ fun youUiState(
         } else {
             val viewer = account.user.publicKey
             val seenTypedUris = own.typedPosts.mapNotNull { it.uri }.toSet()
+            // As on the place page: `maps` typed posts can be deleted unless the sign-in is known not to allow them.
+            val mapsTypedDeletable = typedPostsGrant(account) != TypedPostsGrant.NotAllowed
             val sessionTyped =
                 own.typedPosts
                     .filter { it.uri == null || it.uri !in own.deletedTypedPosts }
@@ -302,7 +309,7 @@ fun youUiState(
                             typedKindTitle = typed.kind.title,
                             typedKind = typed.kind,
                             uri = typed.uri,
-                            canDelete = typed.uri != null && typed.draft is TypedDraft.Rating,
+                            canDelete = typed.uri != null && (typed.draft is TypedDraft.Rating || mapsTypedDeletable),
                         )
                     }
             val indexedTyped =
@@ -324,7 +331,7 @@ fun youUiState(
                             typedKindTitle = kind.title,
                             typedKind = kind,
                             uri = post.uri,
-                            canDelete = post.content is TypedContent.Rating,
+                            canDelete = post.content is TypedContent.Rating || mapsTypedDeletable,
                         )
                     }
             (
@@ -595,6 +602,7 @@ fun YouScreen(
         DeletePostDialog(
             isRating = deletingPost.isRating,
             hasPhotos = deletingPost.photo,
+            isMapsTyped = deletingPost.isMapsTyped,
             onConfirm = {
                 deletingPostUri = null
                 deletePost(deletingPost)
@@ -1093,7 +1101,7 @@ private fun PostPreviewRow(
         },
         trailingContent =
             if (onEdit != null || onDelete != null) {
-                { PostRowActions(onEdit = onEdit, onDelete = onDelete, isRating = item.isRating) }
+                { PostRowActions(onEdit = onEdit, onDelete = onDelete, isRating = item.isRating, isMapsTyped = item.isMapsTyped) }
             } else {
                 null
             },
@@ -1107,6 +1115,7 @@ internal fun PostRowActions(
     onDelete: (() -> Unit)?,
     isRating: Boolean,
     modifier: Modifier = Modifier,
+    isMapsTyped: Boolean = false,
 ) {
     if (onEdit != null && onDelete != null) {
         var menuOpen by remember { mutableStateOf(false) }
@@ -1135,7 +1144,15 @@ internal fun PostRowActions(
         }
     } else if (onDelete != null) {
         IconButton(onClick = onDelete, modifier = modifier) {
-            Icon(AppIcons.Delete, contentDescription = if (isRating) "Delete rating" else "Delete post")
+            Icon(
+                AppIcons.Delete,
+                contentDescription =
+                    when {
+                        isRating -> "Delete rating"
+                        isMapsTyped -> "Delete typed post"
+                        else -> "Delete post"
+                    },
+            )
         }
     } else if (onEdit != null) {
         IconButton(onClick = onEdit, modifier = modifier) {
@@ -1210,6 +1227,7 @@ internal fun KeptAndPendingRow(
 internal fun DeletePostDialog(
     isRating: Boolean,
     hasPhotos: Boolean = false,
+    isMapsTyped: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1221,7 +1239,15 @@ internal fun DeletePostDialog(
         }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isRating) "Delete this rating?" else "Delete this post?") },
+        title = {
+            Text(
+                when {
+                    isRating -> "Delete this rating?"
+                    isMapsTyped -> "Delete this typed post?"
+                    else -> "Delete this post?"
+                },
+            )
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(message)

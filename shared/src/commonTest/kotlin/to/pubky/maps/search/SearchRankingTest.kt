@@ -108,6 +108,19 @@ class SearchRankingTest {
         assertEquals(0.5, t("bahnhof", "Zürich Hauptbahnhof"))
         assertEquals(0.4, t("sprungli bahnhofstrasse", "Sprüngli", "Bahnhofstrasse 21, 8001 Zürich"))
         assertEquals(0.2, t("xyz", "Sprüngli"))
+        // Umlauts typed as "ae", "oe" and "ue" grade as the umlauts: Zürich above a place spelled "Zuerich".
+        assertEquals(1.0, t("zuerich", "Zürich"))
+        assertEquals(0.9, t("zuerich", "Zuerich Apotheke"))
+        assertEquals(0.4, t("spruengli bahnhofstrasse", "Sprüngli", "Bahnhofstrasse 21, 8001 Zürich"))
+        assertEquals(0.2, t("blue", "Blumen Krämer"))
+        assertEquals("backerei", umlautSpellingFolded("baeckerei"))
+        assertEquals("feuerwehrgeratehaus", umlautSpellingFolded("feuerwehrgeraetehaus"))
+        assertEquals("steuerburo", umlautSpellingFolded("steuerbuero"))
+        assertEquals(null, umlautSpellingFolded("rue"))
+        assertEquals(null, umlautSpellingFolded("quelle"))
+        assertEquals(null, umlautSpellingFolded("neue"))
+        assertEquals(null, umlautSpellingFolded("bern"))
+        assertEquals("baeckerei kuendig", umlautsSpelled("Bäckerei Kündig"))
     }
 
     @Test

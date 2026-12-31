@@ -24,18 +24,20 @@ import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
 import com.github.takahirom.roborazzi.uiMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.CritAirSticker
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.EmissionClass
+import to.pubky.maps.config.GermanSticker
 import to.pubky.maps.config.VehicleDimension
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
-import to.pubky.maps.config.VehicleSticker
 import to.pubky.maps.settings.MyVehicleScreen
 import to.pubky.maps.settings.VehicleDimensionDialog
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -91,7 +93,8 @@ class MyVehicleScreenshotTest {
             avoidFerries = true,
             avoidMotorways = false,
             emissionClass = EmissionClass.Euro4,
-            stickers = setOf(VehicleSticker.GermanGreen, VehicleSticker.CritAir3),
+            germanSticker = GermanSticker.Green,
+            critAirSticker = CritAirSticker.CritAir3,
         )
 
     @Test
@@ -324,8 +327,36 @@ class MyVehicleInteractionTest {
     }
 
     @Test
-    fun selectsEmissionClassAndStickers() {
-        var current by mutableStateOf(VehicleProfile(kind = VehicleKind.Car, fuelOrPlug = "fuel:diesel"))
+    fun opensEmissionsAndStickersRow() {
+        var openedEmissions = 0
+        compose.setContent {
+            PubkyMapsTheme {
+                MyVehicleScreen(
+                    vehicle = VehicleProfile(kind = VehicleKind.Car, fuelOrPlug = "fuel:diesel", emissionClass = EmissionClass.Euro4),
+                    distanceUnit = DistanceUnit.Kilometres,
+                    onVehicleChange = {},
+                    onOpenEmissionsAndStickers = { openedEmissions++ },
+                    onBack = {},
+                )
+            }
+        }
+
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Emissions and stickers"))
+        compose.onNodeWithText("Euro 4").assertExists()
+        compose.onNodeWithText("Emissions and stickers").performClick()
+        assertEquals(1, openedEmissions)
+    }
+
+    @Test
+    fun changingFuelKeepsPickedStickersAndPickingEvPlugDoesNotStoreStickers() {
+        var current by mutableStateOf(
+            VehicleProfile(
+                kind = VehicleKind.Car,
+                fuelOrPlug = "fuel:diesel",
+                emissionClass = EmissionClass.Euro4,
+                critAirSticker = CritAirSticker.CritAir3,
+            ),
+        )
         compose.setContent {
             PubkyMapsTheme {
                 MyVehicleScreen(
@@ -337,17 +368,21 @@ class MyVehicleInteractionTest {
             }
         }
 
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Emission class"))
-        compose.onNodeWithText("Emission class").performClick()
-        compose.onNodeWithText("Euro 4").performClick()
-        assertEquals(EmissionClass.Euro4, current.emissionClass)
+        // Changing fuel from Diesel to Petrol 95 keeps user-picked Crit'Air 3.
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Fuel or EV plug"))
+        compose.onNodeWithText("Fuel or EV plug").performClick()
+        compose.onNodeWithText("Petrol 95").performScrollTo().performClick()
+        assertEquals("fuel:octane_95", current.fuelOrPlug)
+        assertEquals(CritAirSticker.CritAir3, current.critAirSticker)
 
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Stickers"))
-        compose.onNodeWithText("Stickers").performClick()
-        compose.onNodeWithText("German green sticker").performClick()
-        compose.onNodeWithText("Crit'Air 2").performClick()
-        compose.onNodeWithText("Crit'Air 3").performClick()
-        compose.onNodeWithText("Save").performClick()
-        assertEquals(setOf(VehicleSticker.GermanGreen, VehicleSticker.CritAir3), current.stickers)
+        // Switching to an EV plug on a fresh profile never stores German, Crit'Air, or DGT stickers.
+        current = VehicleProfile.Default
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Fuel or EV plug"))
+        compose.onNodeWithText("Fuel or EV plug").performClick()
+        compose.onNodeWithText("CCS").performScrollTo().performClick()
+        assertEquals("socket:type2_combo", current.fuelOrPlug)
+        assertNull(current.germanSticker)
+        assertNull(current.critAirSticker)
+        assertNull(current.spanishDgtLabel)
     }
 }

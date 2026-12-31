@@ -158,7 +158,7 @@ internal fun postDeleteHandler(controller: WriteController?): ((YouPostItem) -> 
             val uri = item.uri
             if (uri != null) {
                 val target = WriteTarget(item.place, item.placeName)
-                if (item.isRating) c.deleteTypedPost(target, uri) else c.deletePost(target, uri)
+                if (item.isRating || item.isMapsTyped) c.deleteTypedPost(target, uri) else c.deletePost(target, uri)
             }
         }
     }

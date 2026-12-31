@@ -3,9 +3,12 @@ package to.pubky.maps.offline
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.offline.regions.ordered
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.squaredDegreeDistance
 import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.normalizeForMatch
+import to.pubky.maps.search.umlautSpellingFolded
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -152,6 +155,187 @@ class WordSearchTest {
             listOf(6_000L),
             WordSearch(Places(chain + bielCity + bielBienne + bielShop)).search("coop biel", zurich).map { it.osm?.id },
         )
+    }
+
+    @Test
+    fun aCityNamedInFullIsNotLookedAroundAgainAtATownNamedAfterIt() {
+        val city = OfflinePlace("Bern", OsmId(OsmType.Node, 1), "place", "city", "City", bern)
+        val muri = GeoPoint(46.9290, 7.4871)
+        val town = OfflinePlace("Muri bei Bern", OsmId(OsmType.Node, 2), "place", "town", "Town", muri)
+        val shops = chain + shop(7_000L, "Coop", muri, "Muri bei Bern")
+        val index = Places(shops + city + town)
+        val found = WordSearch(index).search("coop bern", zurich)
+        // Bern's lookup reads the shop of its neighbour too; the neighbour is not looked around a second time.
+        assertEquals(setOf(5_000L, 5_001L, 5_002L, 7_000L), found.map { it.osm?.id }.toSet())
+        assertEquals(listOf("bern" to zurich.centre, "coop" to zurich.centre, "coop" to bern), index.fromAt)
+
+        // Without a city of that name, the town named after it still narrows the search.
+        val alone = Places(shops + town)
+        assertTrue(7_000L in WordSearch(alone).search("coop bern", zurich).map { it.osm?.id })
+        assertEquals(listOf("bern" to zurich.centre, "coop" to zurich.centre, "coop" to muri), alone.fromAt)
+
+        // A word of the neighbour's other names still names it.
+        val otherNames = Places(shops + city + town.copy(otherWords = "bern muri"))
+        WordSearch(otherNames).search("coop bern", zurich)
+        assertEquals(listOf("bern" to zurich.centre, "coop" to zurich.centre, "coop" to bern, "coop" to muri), otherNames.fromAt)
+    }
+
+    @Test
+    fun aTownBesideTheCityNamedInFullIsLookedAroundWhenAnotherWordOfItsNameIsTyped() {
+        val city = OfflinePlace("Bern", OsmId(OsmType.Node, 1), "place", "city", "City", bern)
+        val muri = GeoPoint(46.9290, 7.4871)
+        val town = OfflinePlace("Muri bei Bern", OsmId(OsmType.Node, 2), "place", "town", "Town", muri)
+        // 450 shops within 1 km of Bern: the look-up around Bern holds none of its neighbour's.
+        val inBern =
+            (0 until 450).map {
+                shop(
+                    8_000L + it,
+                    "Coop",
+                    GeoPoint(bern.lat + (it % 30) * 0.0002, bern.lon + (it / 30) * 0.0002),
+                    "Bern",
+                )
+            }
+        val index = Places(chain + inBern + city + town + shop(7_000L, "Coop", muri, "Muri bei Bern"))
+        // "muri" is typed too: the neighbour is the place meant, and its shop is found around it.
+        assertEquals(listOf(7_000L), WordSearch(index).search("coop bern muri", zurich).map { it.osm?.id })
+        assertTrue("coop" to muri in index.fromAt)
+
+        // Named by "bern" alone, it is still not looked around.
+        index.fromAt.clear()
+        WordSearch(index).search("restaurant bern", zurich)
+        assertTrue(index.fromAt.none { it.second == muri })
+    }
+
+    @Test
+    fun aTownBesideTheCityNamedInFullIsStillLookedAroundByAWholePartOfItsName() {
+        val bielBienne = GeoPoint(47.1368, 7.2468)
+        val biel = GeoPoint(47.1700, 7.2900)
+        val city = OfflinePlace("Biel", OsmId(OsmType.Node, 1), "place", "city", "City", biel)
+        val twoNames = OfflinePlace("Biel/Bienne", OsmId(OsmType.Node, 2), "place", "city", "City", bielBienne)
+        val index = Places(chain + city + twoNames + shop(7_000L, "Coop", bielBienne, "Biel/Bienne"))
+        // 5 km apart, "biel" is all of one of the other city's names: it is looked around too.
+        assertEquals(listOf(7_000L), WordSearch(index).search("coop biel", zurich).map { it.osm?.id })
+        assertEquals(listOf("biel" to zurich.centre, "coop" to zurich.centre, "coop" to biel, "coop" to bielBienne), index.fromAt)
+    }
+
+    @Test
+    fun aTownFarFromTheCityNamedInFullIsStillLookedAroundByAWordOfItsName() {
+        val far = GeoPoint(51.5274, 12.1609)
+        val lech = GeoPoint(48.0480, 10.8820)
+        val landsberg = OfflinePlace("Landsberg", OsmId(OsmType.Node, 1), "place", "town", "Town", far)
+        val town = OfflinePlace("Landsberg am Lech", OsmId(OsmType.Node, 2), "place", "town", "Town", lech)
+        val index = Places(chain + landsberg + town + shop(7_000L, "Coop", lech, "Landsberg am Lech"))
+        val found = WordSearch(index).search("coop landsberg", zurich)
+        // 400 km apart they are two places: the nearer town's shop is found, looked up around it.
+        assertEquals(listOf(7_000L), found.map { it.osm?.id })
+        assertEquals(listOf("landsberg" to zurich.centre, "coop" to zurich.centre, "coop" to far, "coop" to lech), index.fromAt)
+    }
+
+    @Test
+    fun umlautsTypedAsAeOeUeFindThePlacesWrittenWithThem() {
+        val bakery = OfflinePlace("Bäckerei Kündig", OsmId(OsmType.Node, 7_000), "shop", "bakery", "Bakery", GeoPoint(47.3770, 8.5420))
+        val city = OfflinePlace("Zürich", OsmId(OsmType.Node, 7_001), "place", "city", "City", GeoPoint(47.3800, 8.5450))
+        val street = OfflinePlace("Zürichstrasse", null, "highway", "residential", "Street", GeoPoint(47.3771, 8.5418))
+        val index = Places(chain + bakery + city + street)
+        assertEquals(listOf(7_000L), WordSearch(index).search("baeckerei", zurich).map { it.osm?.id })
+        assertEquals(listOf(7_000L), WordSearch(index).search("baeckerei kuendig", zurich).map { it.osm?.id })
+        // A region keeps a place's other names without accents: there the spelling alone finds it.
+        val sterchi = shop(7_002, "Sterchi", GeoPoint(47.3768, 8.5416), "Zürich").copy(otherWords = "backerei konditorei")
+        assertEquals(listOf(7_002L), WordSearch(Places(chain + sterchi)).search("baeckerei", zurich).map { it.osm?.id })
+        // Typed so far, the spelling finds the places too: "baeck" is "back".
+        assertEquals(listOf(7_000L), WordSearch(index).search("baeck", zurich).map { it.osm?.id })
+        // The city before the street named after it, though the street is nearer: "zuerich" names Zürich,
+        // in one source's answer and in the answers of regions and areas put together, which read the query as typed.
+        assertEquals(listOf("Zürich", "Zürichstrasse"), WordSearch(index).search("zuerich", zurich).map { it.name })
+        assertEquals(listOf("Zürich", "Zürichstrasse"), ordered(listOf(street, city), normalizeForMatch("zuerich"), zurich).map { it.name })
+    }
+
+    @Test
+    fun anUmlautsSpellingFindsOnlyPlacesWithTheUmlautWhereItWasTyped() {
+        val aesch = OfflinePlace("Aesch", OsmId(OsmType.Node, 7_100), "place", "village", "Village", GeoPoint(47.47, 7.59))
+        val asch = OfflinePlace("Äsch", OsmId(OsmType.Node, 7_101), "place", "hamlet", "Hamlet", GeoPoint(47.30, 8.50))
+        val blueBar = shop(7_102, "Blue Bar", GeoPoint(47.3772, 8.5419), "Zürich")
+        val flowers = shop(7_103, "Blumen Krämer", GeoPoint(47.3770, 8.5417), "Zürich")
+        val mueller = shop(7_104, "Mueller Optik", GeoPoint(47.3775, 8.5425), "Zürich")
+        val muller = shop(7_105, "Müller Reisen", GeoPoint(47.3765, 8.5410), "Zürich")
+        val index = Places(chain + aesch + asch + blueBar + flowers + mueller + muller)
+        // Both spellings are places' names: Aesch as written, Äsch by its umlaut.
+        assertEquals(setOf(7_100L, 7_101L), WordSearch(index).search("aesch", zurich).map { it.osm?.id }.toSet())
+        assertEquals(setOf(7_104L, 7_105L), WordSearch(index).search("mueller", zurich).map { it.osm?.id }.toSet())
+        // "blue" also looks up "blu", but Blumen has no "ü" where "ue" was typed.
+        assertEquals(listOf(7_102L), WordSearch(index).search("blue", zurich).map { it.osm?.id })
+        // A word of three letters is still being typed, or French: "rue" is not "Rüti".
+        val rueti = shop(7_106, "Rüti Beck", GeoPoint(47.3771, 8.5421), "Rüti")
+        assertEquals(emptyList(), WordSearch(Places(chain + rueti)).search("rue", zurich))
+        // A word nothing has either way finds nothing.
+        assertEquals(emptyList(), WordSearch(index).search("queue", zurich))
+        assertEquals("munchen", umlautSpellingFolded("muenchen"))
+    }
+
+    @Test
+    fun aWordWithItsOwnPlacesDoesNotReadEveryPlaceOfACommonSpelling() {
+        // 5,001 places start a word with "cour", more than a word beside another may look up.
+        val courts =
+            (0 until 5_001).map {
+                shop(
+                    9_000L + it,
+                    "Cour ${it % 50}",
+                    GeoPoint(
+                        47.3769 + (it % 70) * 0.001,
+                        8.5417 + (it / 70) * 0.001,
+                    ),
+                    null,
+                )
+            }
+        val coeur = shop(7_300, "Coeur Bar", GeoPoint(46.95, 7.45), "Bern")
+        val index = Places(courts + coeur)
+        assertEquals(listOf(7_300L), WordSearch(index).search("coeur", zurich).map { it.osm?.id })
+        // "coeur" is read as typed alone: no box around the map for every "cour".
+        assertEquals(listOf("coeur" to zurich.centre), index.fromAt)
+        assertEquals(emptyList(), index.boxes)
+    }
+
+    @Test
+    fun aTownNamedByItsUmlautsSpellingNarrowsTheSearch() {
+        val point = GeoPoint(47.0847, 8.4325)
+        val village = OfflinePlace("Küssnacht", OsmId(OsmType.Node, 7_200), "place", "village", "Village", point)
+        val shops = (0 until 2).map { shop(7_210L + it, "Coop", GeoPoint(point.lat + it * 0.001, point.lon), "Küssnacht") }
+        val index = Places(chain + shops + village)
+        // The 400 Coops nearest the map are all in Zürich: those of Küssnacht are looked up around it.
+        assertEquals(listOf(7_211L, 7_210L), WordSearch(index).search("coop kussnacht", zurich).map { it.osm?.id })
+        assertEquals(listOf(7_211L, 7_210L), WordSearch(index).search("coop kuessnacht", zurich).map { it.osm?.id })
+    }
+
+    @Test
+    fun aCityNamedInFullByItsUmlautsSpellingIsNotLookedAroundAgainAtATownNamedAfterIt() {
+        val gottingen = GeoPoint(51.5413, 9.9158)
+        val rosdorf = GeoPoint(51.5000, 9.9000)
+        val city = OfflinePlace("Göttingen", OsmId(OsmType.Node, 1), "place", "city", "City", gottingen)
+        val town = OfflinePlace("Rosdorf bei Göttingen", OsmId(OsmType.Node, 2), "place", "town", "Town", rosdorf)
+        val shops = chain + shop(7_300L, "Coop", gottingen, "Göttingen") + shop(7_301L, "Coop", rosdorf, "Rosdorf bei Göttingen")
+
+        // "goettingen" names the city in full: its look-up reads its neighbour's shop, the neighbour is not looked around.
+        val index = Places(shops + city + town)
+        assertEquals(setOf(7_300L, 7_301L), WordSearch(index).search("coop goettingen", zurich).map { it.osm?.id }.toSet())
+        assertTrue("coop" to gottingen in index.fromAt)
+        assertTrue(index.fromAt.none { it.second == rosdorf })
+
+        // Another word of the neighbour's name is typed too: it is looked around.
+        index.fromAt.clear()
+        assertEquals(listOf(7_301L), WordSearch(index).search("coop goettingen rosdorf", zurich).map { it.osm?.id })
+        assertTrue("coop" to rosdorf in index.fromAt)
+
+        // Without the city, the town named after it narrows the search by the same spelling.
+        val alone = Places(shops + town)
+        assertTrue(7_301L in WordSearch(alone).search("coop goettingen", zurich).map { it.osm?.id })
+        assertTrue("coop" to rosdorf in alone.fromAt)
+
+        // A city 5 km away, all of one of whose names is typed by its umlauts' spelling, is still looked around.
+        val twoNames = OfflinePlace("Göttingen/Gottinga", OsmId(OsmType.Node, 3), "place", "city", "City", rosdorf)
+        val beside = Places(shops + city + twoNames)
+        WordSearch(beside).search("coop goettingen", zurich)
+        assertTrue("coop" to gottingen in beside.fromAt)
+        assertTrue("coop" to rosdorf in beside.fromAt)
     }
 
     @Test

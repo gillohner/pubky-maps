@@ -145,10 +145,26 @@ private data class StoredVehicle(
     val avoidFerries: Boolean? = null,
     val avoidMotorways: Boolean? = null,
     val emissionClass: String? = null,
+    val firstRegistrationYear: Int? = null,
+    val particleFilter: Boolean? = null,
+    val registrationCountry: String? = null,
+    val germanPlate: String? = null,
+    val germanAnnex3Exempt: Boolean? = null,
+    val germanSticker: String? = null,
+    val critAirSticker: String? = null,
+    val spanishDgtLabel: String? = null,
+    val registeredZones: List<String> = emptyList(),
+    /** Legacy v4 sticker array (`"de_green"`, `"crit_air_0"`..`"crit_air_5"`), read for backwards compatibility. */
     val stickers: List<String> = emptyList(),
 ) {
-    fun toVehicle(): VehicleProfile =
-        VehicleProfile(
+    fun toVehicle(): VehicleProfile {
+        val decodedGermanSticker =
+            germanSticker?.let(GermanSticker::fromKey)
+                ?: if ("de_green" in stickers) GermanSticker.Green else null
+        val decodedCritAir =
+            critAirSticker?.let(CritAirSticker::fromKey)
+                ?: stickers.firstNotNullOfOrNull(CritAirSticker::fromKey)
+        return VehicleProfile(
             kind = kind?.let(VehicleKind::fromKey) ?: VehicleKind.Car,
             heightMeters = heightMeters,
             widthMeters = widthMeters,
@@ -159,8 +175,17 @@ private data class StoredVehicle(
             avoidFerries = avoidFerries ?: false,
             avoidMotorways = avoidMotorways ?: false,
             emissionClass = emissionClass?.let(EmissionClass::fromKey),
-            stickers = stickers.mapNotNull(VehicleSticker::fromKey).toSet(),
+            firstRegistrationYear = firstRegistrationYear,
+            particleFilter = particleFilter ?: false,
+            registrationCountry = registrationCountry,
+            germanPlate = germanPlate?.let(GermanPlate::fromKey),
+            germanAnnex3Exempt = germanAnnex3Exempt ?: false,
+            germanSticker = decodedGermanSticker,
+            critAirSticker = decodedCritAir,
+            spanishDgtLabel = spanishDgtLabel?.let(SpanishDgtLabel::fromKey),
+            registeredZones = registeredZones.mapNotNull(RegisteredCityZone::fromKey).toSet(),
         ).sanitized()
+    }
 }
 
 private fun VehicleProfile.toStored(): StoredVehicle =
@@ -175,7 +200,15 @@ private fun VehicleProfile.toStored(): StoredVehicle =
         avoidFerries = if (avoidFerries) true else null,
         avoidMotorways = if (avoidMotorways) true else null,
         emissionClass = emissionClass?.key,
-        stickers = VehicleSticker.entries.filter { it in stickers }.map { it.key },
+        firstRegistrationYear = firstRegistrationYear,
+        particleFilter = if (particleFilter) true else null,
+        registrationCountry = registrationCountry,
+        germanPlate = germanPlate?.key,
+        germanAnnex3Exempt = if (germanAnnex3Exempt) true else null,
+        germanSticker = germanSticker?.key,
+        critAirSticker = critAirSticker?.key,
+        spanishDgtLabel = spanishDgtLabel?.key,
+        registeredZones = RegisteredCityZone.entries.filter { it in registeredZones }.map { it.key },
     )
 
 /** The file format. Maps are keyed by the stable keys of [Service], [DataKind] and [OpenInApp]. */

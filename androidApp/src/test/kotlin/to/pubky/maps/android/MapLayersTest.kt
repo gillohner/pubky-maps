@@ -1051,6 +1051,48 @@ class MapLayersTest {
     }
 
     @Test
+    @Config(qualifiers = "w280dp-h780dp-notnight-mdpi")
+    fun theLargestFontOnSplitPhoneKeepsEveryNameWholeAndStacksDetails() {
+        RuntimeEnvironment.setFontScale(2f)
+        someChosen()
+        unreachable = listOf("the hiking layer")
+        show()
+        openLayers()
+        captureScreenRoboImage("screenshots/map-layers-large-font-splitphone-light.png")
+        val texts =
+            compose
+                .onAllNodes(inPanel and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+        assertTrue("only ${texts.size} texts in the panel", texts.size >= 12)
+        for (node in texts) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            val layout = layouts.single()
+            val text = layout.layoutInput.text.text
+            assertFalse("\"$text\" is cut at its bottom", layout.didOverflowHeight)
+            val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            assertTrue("\"$text\" broke mid-word into ${layout.lineCount} lines", layout.lineCount <= words.size.coerceAtLeast(1))
+            for (line in 0 until layout.lineCount) {
+                if (line < layout.lineCount - 1) {
+                    val end = layout.getLineEnd(line)
+                    val breaksAtSpace =
+                        (end > 0 && text[end - 1].isWhitespace()) ||
+                            (end < text.length && text[end].isWhitespace())
+                    assertTrue("\"$text\" broke mid-word at line $line end=$end", breaksAtSpace)
+                }
+                assertFalse("\"$text\" is ellipsized", layout.isLineEllipsized(line))
+                val width = layout.getLineRight(line) - layout.getLineLeft(line)
+                assertTrue("\"$text\" line $line is ${width}px in ${layout.size.width}px", width <= layout.size.width + 1f)
+            }
+        }
+        expandPanel()
+        compose.onNodeWithText("Try again").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Can't reach the hiking layer").assertIsDisplayed()
+        detail("Wheelchair access").performScrollTo().assertIsDisplayed()
+        captureScreenRoboImage("screenshots/map-layers-large-font-end-splitphone-light.png")
+    }
+
+    @Test
     fun foragingLayerShowsForecastDisclaimerAndForecastPanel() {
         details = details + MapDetail.Foraging
         show()

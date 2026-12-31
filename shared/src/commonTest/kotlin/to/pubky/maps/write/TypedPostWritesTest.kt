@@ -14,9 +14,12 @@ import to.pubky.maps.account.CoreFailure
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.you.YouPostItem
+import to.pubky.maps.you.postDeleteHandler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -166,6 +169,24 @@ class TypedPostWritesTest {
             assertTrue(store.queue().isEmpty())
             assertEquals(setOf(uri), writer.own.value.deletedTypedPosts, "and once deleted")
             assertEquals(setOf(uri), writer.own.value.sentTypedPostDeletes, "the kept index may forget it now")
+        }
+
+    @Test
+    fun deletingAPaymentFromYouPostsGoesThroughTheTypedPostDelete() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            writes.failures += CoreFailure.Network("offline")
+            val uri = "pubky://$ME/pub/maps/v1/posts/P"
+            val item =
+                YouPostItem(OSM, "Conditorei Schober", "Paid with Lightning", 1L, typedKind = TypedKind.Paid, uri = uri, canDelete = true)
+
+            assertNotNull(postDeleteHandler(writer)).invoke(item)
+            runCurrent()
+
+            assertEquals(WriteOp.DeleteTypedPost(OSM, uri), store.queue().single().op, "not a place post delete")
+            assertEquals(listOf("deleteTyped($uri)"), sent)
+            assertEquals(setOf(uri), writer.own.value.deletedTypedPosts)
         }
 
     @Test

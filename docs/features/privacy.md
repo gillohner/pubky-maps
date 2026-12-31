@@ -38,15 +38,15 @@ These are kept in the no-backup folder, so they are never in an Android backup:
 - the names, points and summaries of your Bookmarked places (never sent).
 
 Your settings, custom server lists, **Show guidance on the lock screen** toggle (on by default), and **My vehicle** profile (kind, dimensions, weight, fuel or EV
-plug, emission class, stickers, and avoid toggles) are stored in `filesDir` (`datastore/settings.json`,
+plug, emissions, first registration, country, plates, stickers, city-zone registrations, and avoid toggles) are stored in `filesDir` (`datastore/settings.json`,
 never synced online) and excluded from Android backups and device transfers by the manifest's backup
 rules. When **Show guidance on the lock screen** is on, anyone holding the locked phone during
 active pre-arrival guidance can see your live position, active route, destination, upcoming banner
 turn/stop names, remaining time and distance, and arrival time in `LockedGuidanceActivity`, while
 `MainActivity` (bookmarks, collections, tracks, searches, stop editing, place sheets, account
 screens, settings, and opened links) stays behind the OS lock screen; turning it off keeps guidance
-behind the lock screen with only the private ongoing notification. Emission class, stickers and low
-emission zone checks run strictly offline on this phone and
+behind the lock screen with only the private ongoing notification. Emission details, stickers, plates,
+registration country, city registrations and low emission zone checks run strictly offline on this phone and
 are never sent to Valhalla or any external LEZ server.
 
 A file you share (a route's GPX, your Bookmarks, a Collection, the track shown) is copied to its

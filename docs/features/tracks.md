@@ -19,7 +19,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   from Pubky Maps) opens that place's page, with its details, Tags and Posts.
 - Tap **Start** on the sheet of any saved route or opened track with a line to begin turn-by-turn
   navigation along it (using the route's saved travel mode, or asking once for **Walk**, **Bike**,
-  or **Car** on an opened GPX track and remembering your choice while kept). Starting waits for a
+  or **Car** in a scrollable dialog on an opened GPX track and remembering your choice while kept). Starting waits for a
   fresh (up to 5 s) precise (within 50 m) position—or shows `"Only approximate location is
   allowed"` immediately when only approximate location is allowed—before matching the track. Within
   50 m of the
@@ -124,7 +124,7 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   ("29 Nov 2026, 09:12 · From a GPX file"): the first time of its first part, in the phone's time
   zone. The name is the file's own (`metadata/name`), else its first track's or route's, else
   the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only).
-- At half (the sheet's other stop, half the screen or as high as its content; tracks without heights open here so **Start** shows right away), under the climb, the
+- At half (the sheet's other stop, half the screen or as high as its content; tracks without heights open here so **Start** shows right away, and on short windows where the handle and header take more than half the sheet the header scrolls with the details once expanded—or at once when only one stop fits—so **Start** and the other buttons stay reachable), under the climb, the
   elevation profile: how high the track is from its start (left) to its end
   (right), a purple line filled below, between its lowest height (bottom line) and its highest (top
   line), both named at its right ("869 m", "408 m", or `ft` when miles are active in

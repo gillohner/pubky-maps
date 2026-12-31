@@ -9,10 +9,14 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import to.pubky.maps.config.BundledAssetLoader
+import to.pubky.maps.config.CritAirSticker
+import to.pubky.maps.config.GermanPlate
+import to.pubky.maps.config.GermanSticker
+import to.pubky.maps.config.RegisteredCityZone
+import to.pubky.maps.config.SpanishDgtLabel
 import to.pubky.maps.config.TestOnlyReset
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
-import to.pubky.maps.config.VehicleSticker
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.BoundaryPolygon
 import to.pubky.maps.place.BoundaryRing
@@ -718,11 +722,35 @@ private fun evaluateSingleZoneHit(
             zone.petrolMinEuro == null &&
             zone.otherMinEuro == null &&
             !zone.zeroEmissionOnly &&
+            zone.exemptions.isEmpty() &&
             zone.sticker.isNotEmpty()
     val hasRelevantSticker =
-        (zone.sticker == "de_green" && VehicleSticker.GermanGreen in vehicle.stickers) ||
-            (zone.sticker.startsWith("crit_air:") && vehicle.bestCritAirLevel() != null)
-    if (vehicle.emissionClass == null && !vehicle.isElectricOrHydrogen() && !(stickerOnlyZone && hasRelevantSticker)) {
+        (zone.sticker == "de_green" && (vehicle.germanSticker != null || vehicle.hasGermanStickerExemption())) ||
+            (zone.sticker.startsWith("crit_air:") && vehicle.critAirSticker != null)
+    val coversStickerIfAny = zone.sticker.isEmpty() || hasRelevantSticker
+    val knownNonZeroZeroEmissionOnly =
+        zone.zeroEmissionOnly &&
+            zone.exemptions.isEmpty() &&
+            zone.dieselMinEuro == null &&
+            zone.petrolMinEuro == null &&
+            zone.otherMinEuro == null &&
+            coversStickerIfAny &&
+            (vehicle.isDiesel() || vehicle.isPetrol() || vehicle.isGas())
+    val hasGermanExemptionForDeZone =
+        zone.country == "DE" &&
+            (vehicle.germanPlate == GermanPlate.Historic || vehicle.germanAnnex3Exempt) &&
+            (zone.sticker.isEmpty() || zone.sticker == "de_green")
+    val hasSpanishLabel =
+        zone.country == "ES" &&
+            vehicle.spanishDgtLabel != null &&
+            coversStickerIfAny
+    if (vehicle.emissionClass == null &&
+        !vehicle.isElectricOrHydrogen() &&
+        !(stickerOnlyZone && hasRelevantSticker) &&
+        !knownNonZeroZeroEmissionOnly &&
+        !hasGermanExemptionForDeZone &&
+        !hasSpanishLabel
+    ) {
         val ruleDesc = zone.ruleNote.ifEmpty { "Emission rules apply." }
         return ZoneHitOutcome.PendingUnknownClass(
             RouteEmissionZoneDetail(
@@ -1176,6 +1204,37 @@ private fun evaluateCompliantOrWarning(
     val euro = vehicle.emissionClass?.euroNumber
     val outOfHours = hoursEval == HoursEvaluation.OutOfHours
 
+    val hasEuroOrZevRule =
+        zone.dieselMinEuro != null ||
+            zone.petrolMinEuro != null ||
+            zone.otherMinEuro != null ||
+            zone.zeroEmissionOnly ||
+            zone.exemptions.isNotEmpty()
+
+    if (!electric && zone.country == "ES" && vehicle.spanishDgtLabel == SpanishDgtLabel.None && hasEuroOrZevRule) {
+        return listOf(emissionBanWarning(zone, shortName, crossing, "DGT label needed", hoursEval, dateValidityChanges))
+    }
+
+    if (!electric && euro == null && zone.country == "ES" && vehicle.spanishDgtLabel != null && hasEuroOrZevRule) {
+        spanishLabelWarning(zone, shortName, crossing, vehicle, vehicle.spanishDgtLabel, hoursEval, dateValidityChanges)?.let {
+            return listOf(it)
+        }
+    }
+
+    if (!electric && euro == null && zone.country == "DE" &&
+        (vehicle.germanPlate == GermanPlate.Historic || vehicle.germanAnnex3Exempt) &&
+        hasEuroOrZevRule
+    ) {
+        return listOf(germanExemptionCheckWarning(zone, shortName, crossing, vehicle, hoursEval, dateValidityChanges))
+    }
+
+    if (!electric && euro == null && zone.zeroEmissionOnly && zone.exemptions.isEmpty() &&
+        (vehicle.isDiesel() || vehicle.isPetrol() || vehicle.isGas()) &&
+        vehicle.spanishDgtLabel != SpanishDgtLabel.Zero
+    ) {
+        return listOf(zeroEmissionOnlyWarning(zone, shortName, crossing, hoursEval, dateValidityChanges))
+    }
+
     if (!electric && euro != null) {
         if (zone.zeroEmissionOnly) {
             when (euroExemptionStatus(zone, euro, nowDateIso, endDateIso)) {
@@ -1186,45 +1245,7 @@ private fun evaluateCompliantOrWarning(
                 }
 
                 ExemptionStatus.NotExempt -> {
-                    val ruleText =
-                        if (zone.exemptions.isNotEmpty()) {
-                            "Only zero-emission vehicles allowed."
-                        } else {
-                            zone.ruleNote.ifEmpty { "Only zero-emission vehicles allowed." }
-                        }
-                    val (sev, line) =
-                        when {
-                            dateValidityChanges -> {
-                                EmissionZoneSeverity.Check to "$shortName: check rules for this drive"
-                            }
-
-                            outOfHours && zone.hours.isNotEmpty() -> {
-                                EmissionZoneSeverity.Note to "$shortName: outside active hours (${zone.hours})"
-                            }
-
-                            hoursEval == HoursEvaluation.Check && zone.hours.isNotEmpty() -> {
-                                EmissionZoneSeverity.Check to "$shortName: check active hours (${zone.hours})"
-                            }
-
-                            hoursEval == HoursEvaluation.Check -> {
-                                EmissionZoneSeverity.Check to "$shortName: check hours"
-                            }
-
-                            else -> {
-                                EmissionZoneSeverity.Blocked to "$shortName: zero-emission vehicles only"
-                            }
-                        }
-                    return listOf(
-                        buildWarning(
-                            zone = zone,
-                            shortName = shortName,
-                            crossing = crossing,
-                            severity = sev,
-                            line = line,
-                            ruleText = ruleText,
-                            outOfHours = outOfHours,
-                        ),
-                    )
+                    return listOf(zeroEmissionOnlyWarning(zone, shortName, crossing, hoursEval, dateValidityChanges))
                 }
             }
         }
@@ -1235,10 +1256,11 @@ private fun evaluateCompliantOrWarning(
                 if (otherMin != null && euro < otherMin) {
                     val activeMin = maxOfNullable(activeMinEuro(zone, endDateIso) ?: activeMinEuro(zone, nowDateIso), otherMin)
                     return listOf(
-                        emissionBanWarning(
+                        germanBanOrExemptWarning(
                             zone = zone,
                             shortName = shortName,
                             crossing = crossing,
+                            vehicle = vehicle,
                             banPhrase = "diesel below Euro $activeMin not allowed",
                             hoursEval = hoursEval,
                             dateValidityChanges = dateValidityChanges,
@@ -1261,10 +1283,11 @@ private fun evaluateCompliantOrWarning(
                                 "diesel not allowed"
                             }
                         return listOf(
-                            emissionBanWarning(
+                            germanBanOrExemptWarning(
                                 zone = zone,
                                 shortName = shortName,
                                 crossing = crossing,
+                                vehicle = vehicle,
                                 banPhrase = banPhrase,
                                 hoursEval = hoursEval,
                                 dateValidityChanges = dateValidityChanges,
@@ -1276,10 +1299,11 @@ private fun evaluateCompliantOrWarning(
                 val minEuro = maxOfNullable(zone.dieselMinEuro, zone.otherMinEuro)
                 if (minEuro != null && euro < minEuro) {
                     return listOf(
-                        emissionBanWarning(
+                        germanBanOrExemptWarning(
                             zone = zone,
                             shortName = shortName,
                             crossing = crossing,
+                            vehicle = vehicle,
                             banPhrase = "diesel below Euro $minEuro not allowed",
                             hoursEval = hoursEval,
                             dateValidityChanges = dateValidityChanges,
@@ -1288,26 +1312,32 @@ private fun evaluateCompliantOrWarning(
                 }
             }
             if (zone.id == STUTTGART_RELATION_ID && euro == 5) {
-                results +=
-                    buildWarning(
-                        zone = zone,
-                        shortName = shortName,
-                        crossing = crossing,
-                        severity = EmissionZoneSeverity.Note,
-                        line = "Stuttgart (inner zone): diesel below Euro 6 not allowed",
-                        ruleText = "Stuttgart inner basin (kleine Umweltzone) bans Euro 5 diesels.",
-                        outOfHours = outOfHours,
-                    )
+                if (vehicle.germanPlate == GermanPlate.Historic || vehicle.germanAnnex3Exempt) {
+                    results +=
+                        germanExemptionCheckWarning(zone, "Stuttgart (inner zone)", crossing, vehicle, hoursEval, dateValidityChanges)
+                } else {
+                    results +=
+                        buildWarning(
+                            zone = zone,
+                            shortName = shortName,
+                            crossing = crossing,
+                            severity = EmissionZoneSeverity.Note,
+                            line = "Stuttgart (inner zone): diesel below Euro 6 not allowed",
+                            ruleText = "Stuttgart inner basin (kleine Umweltzone) bans Euro 5 diesels.",
+                            outOfHours = outOfHours,
+                        )
+                }
             }
         } else if (vehicle.isPetrol() || vehicle.isGas()) {
             val minEuro = maxOfNullable(zone.petrolMinEuro, zone.otherMinEuro)
             if (minEuro != null && euro < minEuro) {
                 val fuelWord = if (vehicle.isPetrol()) "petrol" else "vehicle"
                 return listOf(
-                    emissionBanWarning(
+                    germanBanOrExemptWarning(
                         zone = zone,
                         shortName = shortName,
                         crossing = crossing,
+                        vehicle = vehicle,
                         banPhrase = "$fuelWord below Euro $minEuro not allowed",
                         hoursEval = hoursEval,
                         dateValidityChanges = dateValidityChanges,
@@ -1318,10 +1348,11 @@ private fun evaluateCompliantOrWarning(
             val otherMin = zone.otherMinEuro
             if (otherMin != null && euro < otherMin) {
                 return listOf(
-                    emissionBanWarning(
+                    germanBanOrExemptWarning(
                         zone = zone,
                         shortName = shortName,
                         crossing = crossing,
+                        vehicle = vehicle,
                         banPhrase = "below Euro $otherMin not allowed",
                         hoursEval = hoursEval,
                         dateValidityChanges = dateValidityChanges,
@@ -1351,10 +1382,11 @@ private fun evaluateCompliantOrWarning(
                 val dieselPhrase =
                     if (activeDieselMin != null) "Euro $activeDieselMin diesel" else "diesel"
                 return listOf(
-                    emissionBanWarning(
+                    germanBanOrExemptWarning(
                         zone = zone,
                         shortName = shortName,
                         crossing = crossing,
+                        vehicle = vehicle,
                         banPhrase = "below $dieselPhrase / Euro $petrolMin petrol not allowed",
                         hoursEval = hoursEval,
                         dateValidityChanges = dateValidityChanges,
@@ -1362,6 +1394,9 @@ private fun evaluateCompliantOrWarning(
                 )
             }
             if (dieselBlocked || petrolBlocked || dieselChanges) {
+                if (zone.country == "DE" && (vehicle.germanPlate == GermanPlate.Historic || vehicle.germanAnnex3Exempt)) {
+                    return listOf(germanExemptionCheckWarning(zone, shortName, crossing, vehicle, hoursEval, dateValidityChanges))
+                }
                 return listOf(
                     buildWarning(
                         zone = zone,
@@ -1378,38 +1413,74 @@ private fun evaluateCompliantOrWarning(
         }
     }
 
-    // Check required windscreen sticker (German green sticker or French Crit'Air)
-    if (zone.sticker == "de_green" && VehicleSticker.GermanGreen !in vehicle.stickers) {
-        results +=
-            buildWarning(
-                zone = zone,
-                shortName = shortName,
-                crossing = crossing,
-                severity =
-                    if (hoursEval == HoursEvaluation.Check ||
-                        dateValidityChanges
-                    ) {
-                        EmissionZoneSeverity.Check
-                    } else {
-                        EmissionZoneSeverity.Note
-                    },
-                line =
-                    when {
-                        dateValidityChanges -> "$shortName: check rules for this drive"
-                        outOfHours && zone.hours.isNotEmpty() -> "$shortName: outside active hours (${zone.hours})"
-                        hoursEval == HoursEvaluation.Check && zone.hours.isNotEmpty() -> "$shortName: check active hours (${zone.hours})"
-                        hoursEval == HoursEvaluation.Check -> "$shortName: check hours"
-                        else -> "$shortName: green sticker needed"
-                    },
-                ruleText = zone.ruleNote.ifEmpty { "German green environmental sticker (Umweltplakette) required." },
-                outOfHours = outOfHours,
-            )
+    // Check required windscreen sticker (German Umweltplakette or French Crit'Air).
+    // German E plates (since 2026-10-01), H plates, and 35. BImSchV Annex 3 exempt vehicles need no DE sticker.
+    if (zone.sticker == "de_green" && !vehicle.hasGermanStickerExemption()) {
+        when (val sticker = vehicle.germanSticker) {
+            GermanSticker.Green -> {
+            }
+
+            GermanSticker.Yellow, GermanSticker.Red, GermanSticker.None -> {
+                val banPhrase =
+                    when (sticker) {
+                        GermanSticker.Yellow -> "green sticker required (yellow sticker)"
+                        GermanSticker.Red -> "green sticker required (red sticker)"
+                        GermanSticker.None -> "green sticker required (no sticker)"
+                    }
+                results += emissionBanWarning(zone, shortName, crossing, banPhrase, hoursEval, dateValidityChanges)
+            }
+
+            null -> {
+                results +=
+                    buildWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        severity =
+                            if (hoursEval == HoursEvaluation.Check ||
+                                dateValidityChanges
+                            ) {
+                                EmissionZoneSeverity.Check
+                            } else {
+                                EmissionZoneSeverity.Note
+                            },
+                        line =
+                            when {
+                                dateValidityChanges -> {
+                                    "$shortName: check rules for this drive"
+                                }
+
+                                outOfHours && zone.hours.isNotEmpty() -> {
+                                    "$shortName: outside active hours (${zone.hours})"
+                                }
+
+                                hoursEval == HoursEvaluation.Check && zone.hours.isNotEmpty() -> {
+                                    "$shortName: check active hours (${zone.hours})"
+                                }
+
+                                hoursEval == HoursEvaluation.Check -> {
+                                    "$shortName: check hours"
+                                }
+
+                                else -> {
+                                    "$shortName: green sticker needed"
+                                }
+                            },
+                        ruleText = zone.ruleNote.ifEmpty { "German green environmental sticker (Umweltplakette) required." },
+                        outOfHours = outOfHours,
+                    )
+            }
+        }
     }
     if (critReq != null) {
         val userCrit = vehicle.bestCritAirLevel()
         val inferredCrit = vehicle.inferredMinCritAirLevel()
         val reqLabel = if (critReq == 5) "Crit'Air sticker" else "Crit'Air $critReq or better"
         when {
+            vehicle.critAirSticker == CritAirSticker.None -> {
+                results += emissionBanWarning(zone, shortName, crossing, "$reqLabel needed", hoursEval, dateValidityChanges)
+            }
+
             userCrit != null && userCrit > critReq -> {
                 results += emissionBanWarning(zone, shortName, crossing, "$reqLabel needed", hoursEval, dateValidityChanges)
             }
@@ -1452,7 +1523,214 @@ private fun evaluateCompliantOrWarning(
             }
         }
     }
+    val cityZone = cityZoneFor(zone)
+    if (cityZone != null &&
+        vehicle.registrationCountry != null &&
+        vehicle.registrationCountry !in cityZone.exemptCountries &&
+        cityZone !in vehicle.registeredZones &&
+        results.isEmpty()
+    ) {
+        results +=
+            buildWarning(
+                zone = zone,
+                shortName = shortName,
+                crossing = crossing,
+                severity = EmissionZoneSeverity.Check,
+                line = "$shortName: foreign-plate registration needed",
+                ruleText =
+                    "Vehicles registered outside ${cityZone.exemptAreaLabel} must register in advance for " +
+                        "${cityZone.title}, even when compliant.",
+                outOfHours = outOfHours,
+                needsEmissionClassAction = true,
+            )
+    }
     return results
+}
+
+private fun germanBanOrExemptWarning(
+    zone: EmissionZone,
+    shortName: String,
+    crossing: ZoneCrossing,
+    vehicle: VehicleProfile,
+    banPhrase: String,
+    hoursEval: HoursEvaluation,
+    dateValidityChanges: Boolean,
+): RouteEmissionZoneWarning =
+    if (zone.country == "DE" && (vehicle.germanPlate == GermanPlate.Historic || vehicle.germanAnnex3Exempt)) {
+        germanExemptionCheckWarning(zone, shortName, crossing, vehicle, hoursEval, dateValidityChanges)
+    } else {
+        emissionBanWarning(zone, shortName, crossing, banPhrase, hoursEval, dateValidityChanges)
+    }
+
+private fun germanExemptionCheckWarning(
+    zone: EmissionZone,
+    shortName: String,
+    crossing: ZoneCrossing,
+    vehicle: VehicleProfile,
+    hoursEval: HoursEvaluation,
+    dateValidityChanges: Boolean,
+): RouteEmissionZoneWarning {
+    val outOfHours = hoursEval == HoursEvaluation.OutOfHours
+    if (outOfHours && zone.hours.isNotEmpty()) {
+        return buildWarning(
+            zone = zone,
+            shortName = shortName,
+            crossing = crossing,
+            severity = EmissionZoneSeverity.Note,
+            line = "$shortName: outside active hours (${zone.hours})",
+            ruleText = zone.ruleNote.ifEmpty { "Outside active hours." },
+            outOfHours = true,
+        )
+    }
+    val reason = if (vehicle.germanPlate == GermanPlate.Historic) "H plate" else "Annex 3"
+    val line =
+        if (dateValidityChanges) {
+            "$shortName: check rules for this drive"
+        } else {
+            "$shortName: check $reason exemption"
+        }
+    return buildWarning(
+        zone = zone,
+        shortName = shortName,
+        crossing = crossing,
+        severity = EmissionZoneSeverity.Check,
+        line = line,
+        ruleText = "German H plates and 35. BImSchV Annex 3 vehicles are exempt from Umweltzonen; verify local passage-ban exemptions.",
+        outOfHours = false,
+    )
+}
+
+private fun zeroEmissionOnlyWarning(
+    zone: EmissionZone,
+    shortName: String,
+    crossing: ZoneCrossing,
+    hoursEval: HoursEvaluation,
+    dateValidityChanges: Boolean,
+): RouteEmissionZoneWarning {
+    val outOfHours = hoursEval == HoursEvaluation.OutOfHours
+    val ruleText =
+        if (zone.exemptions.isNotEmpty()) {
+            "Only zero-emission vehicles allowed."
+        } else {
+            zone.ruleNote.ifEmpty { "Only zero-emission vehicles allowed." }
+        }
+    val (sev, line) =
+        when {
+            dateValidityChanges -> {
+                EmissionZoneSeverity.Check to "$shortName: check rules for this drive"
+            }
+
+            outOfHours && zone.hours.isNotEmpty() -> {
+                EmissionZoneSeverity.Note to "$shortName: outside active hours (${zone.hours})"
+            }
+
+            hoursEval == HoursEvaluation.Check && zone.hours.isNotEmpty() -> {
+                EmissionZoneSeverity.Check to "$shortName: check active hours (${zone.hours})"
+            }
+
+            hoursEval == HoursEvaluation.Check -> {
+                EmissionZoneSeverity.Check to "$shortName: check hours"
+            }
+
+            else -> {
+                EmissionZoneSeverity.Blocked to "$shortName: zero-emission vehicles only"
+            }
+        }
+    return buildWarning(
+        zone = zone,
+        shortName = shortName,
+        crossing = crossing,
+        severity = sev,
+        line = line,
+        ruleText = ruleText,
+        outOfHours = outOfHours,
+    )
+}
+
+private fun spanishLabelWarning(
+    zone: EmissionZone,
+    shortName: String,
+    crossing: ZoneCrossing,
+    vehicle: VehicleProfile,
+    label: SpanishDgtLabel,
+    hoursEval: HoursEvaluation,
+    dateValidityChanges: Boolean,
+): RouteEmissionZoneWarning? {
+    val dieselMin = maxOfNullable(zone.dieselMinEuro, zone.otherMinEuro) ?: 0
+    val petrolMin = maxOfNullable(zone.petrolMinEuro, zone.otherMinEuro) ?: 0
+    val needsCheck =
+        when (label) {
+            SpanishDgtLabel.Zero -> {
+                false
+            }
+
+            SpanishDgtLabel.Eco, SpanishDgtLabel.C -> {
+                zone.zeroEmissionOnly ||
+                    zone.exemptions.isNotEmpty() ||
+                    when {
+                        vehicle.isDiesel() -> dieselMin > 6
+                        vehicle.isPetrol() || vehicle.isGas() -> petrolMin > 4
+                        else -> dieselMin > 6 || petrolMin > 4
+                    }
+            }
+
+            SpanishDgtLabel.B -> {
+                zone.zeroEmissionOnly ||
+                    zone.exemptions.isNotEmpty() ||
+                    when {
+                        vehicle.isDiesel() -> dieselMin > 4
+                        vehicle.isPetrol() || vehicle.isGas() -> petrolMin > 3
+                        else -> dieselMin > 4 || petrolMin > 3
+                    }
+            }
+
+            SpanishDgtLabel.None -> {
+                true
+            }
+        }
+    if (!needsCheck) return null
+    val outOfHours = hoursEval == HoursEvaluation.OutOfHours
+    return buildWarning(
+        zone = zone,
+        shortName = shortName,
+        crossing = crossing,
+        severity = EmissionZoneSeverity.Check,
+        line =
+            if (dateValidityChanges) {
+                "$shortName: check rules for this drive"
+            } else {
+                "$shortName: check ${label.shortLabel} rules"
+            },
+        ruleText = zone.ruleNote.ifEmpty { "Check local Spanish DGT label requirements before entering." },
+        outOfHours = outOfHours,
+        needsEmissionClassAction = true,
+    )
+}
+
+private fun cityZoneFor(zone: EmissionZone): RegisteredCityZone? {
+    if (zone.isToll) return null
+    val name = zone.name.lowercase()
+    return when {
+        zone.country == "BE" && (zone.id == "osm:r7966939" || "brussel" in name || "brux" in name) -> {
+            RegisteredCityZone.Brussels
+        }
+
+        zone.country == "BE" && (zone.id == "osm:r7966961" || "antwerp" in name) -> {
+            RegisteredCityZone.Antwerp
+        }
+
+        zone.country == "BE" && (zone.id == "osm:r9626436" || "gent" in name || "ghent" in name) -> {
+            RegisteredCityZone.Ghent
+        }
+
+        zone.country == "GB" && (zone.id == "osm:r3937563" || "london" in name) -> {
+            RegisteredCityZone.London
+        }
+
+        else -> {
+            null
+        }
+    }
 }
 
 private fun emissionBanWarning(

@@ -252,7 +252,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     at first (**Show all N reviews** opens the rest in place), each showing reviewer name (or
     "Anonymous"), date, 5-star rating, review text, attached photos (auto-loading thumbnails
     only from `files.mangrove.reviews`; images on other HTTPS hosts show a **Load photo** tile with
-    their host name and load only when tapped; all review photos refuse HTTP redirects to another
+    a font-scaled gallery icon, up to two centered label lines, and up to two centered host lines,
+    loading only when tapped; all review photos refuse HTTP redirects to another
     host), **Read on Mangrove** as a text button and
     clickable licence credits (such as CC BY 4.0 or CC BY-SA 4.0). Only publicly known places
     (OpenStreetMap places, Photon results, Pinakes places, Overture places with a stored

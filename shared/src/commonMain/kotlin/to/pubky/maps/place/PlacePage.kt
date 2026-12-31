@@ -3092,16 +3092,21 @@ private fun MangroveReviewPhotos(
     }
 }
 
+/** Test tag on [ExternalReviewPhotoTile]'s gallery icon. */
+const val EXTERNAL_PHOTO_ICON_TAG = "external-review-photo-icon"
+
+/** Placeholder tile for a Mangrove review photo hosted outside `files.mangrove.reviews`, loaded on tap. */
 @Composable
-private fun ExternalReviewPhotoTile(
+fun ExternalReviewPhotoTile(
     image: MangroveReviewImage,
     onLoad: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val host = mangrovePhotoHost(image.url)
     val clickLabel = host?.let { "Show photo from $it" } ?: "Show this photo"
     Box(
         modifier =
-            Modifier
+            modifier
                 .widthIn(min = 96.dp, max = 220.dp)
                 .heightIn(min = 96.dp)
                 .clip(MaterialTheme.shapes.small)
@@ -3114,10 +3119,11 @@ private fun ExternalReviewPhotoTile(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
+            TextIcon(
                 AppIcons.Gallery,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp),
+                size = EXTERNAL_PHOTO_ICON_SIZE,
+                modifier = Modifier.semantics { testTag = EXTERNAL_PHOTO_ICON_TAG },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(Space.xs))
@@ -3125,7 +3131,8 @@ private fun ExternalReviewPhotoTile(
                 "Load photo",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (host != null) {
@@ -3141,6 +3148,8 @@ private fun ExternalReviewPhotoTile(
         }
     }
 }
+
+private val EXTERNAL_PHOTO_ICON_SIZE = 20.sp
 
 private const val LARGE_FONT_SCALE = 1.3f
 

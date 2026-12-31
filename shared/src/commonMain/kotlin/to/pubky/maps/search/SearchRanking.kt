@@ -1346,28 +1346,29 @@ object SearchRanking {
         address: String?,
     ): Double {
         if (normalizedQuery.isEmpty()) return 0.0
-        val t = normalizeForMatch(title)
+        val asTyped = textMatch(normalizedQuery, normalizeForMatch(title)) { address?.let { normalizeForMatch("$title $it") } }
+        // "zuerich" names Zürich as "zurich" does, above a place named "Zuerich Apotheke".
+        if (asTyped == 1.0 || !withUmlautSpelling(normalizedQuery)) return asTyped
+        val spelled = umlautsSpelled(title) ?: return asTyped
+        return maxOf(asTyped, textMatch(normalizedQuery, spelled) { address?.let { umlautsSpelled("$title $it") } })
+    }
+
+    /** [textMatch] of [normalizedQuery] in title [t] and, read only when needed, the title with the address. */
+    private fun textMatch(
+        normalizedQuery: String,
+        t: String,
+        withAddress: () -> String?,
+    ): Double {
         val queryWords = normalizedQuery.split(' ')
         val titleWords = t.split(' ')
         return when {
             t == normalizedQuery -> 1.0
-
             t.startsWith("$normalizedQuery ") -> 0.9
-
             queryWords.all { it in titleWords } -> 0.8
-
             t.startsWith(normalizedQuery) -> 0.75
-
             queryWords.all { w -> titleWords.any { it.startsWith(w) } } -> 0.7
-
             normalizedQuery in t -> 0.5
-
-            address != null &&
-                normalizeForMatch("$title $address").split(' ').let { words ->
-                    queryWords.all { w -> words.any { it.startsWith(w) } }
-                }
-            -> 0.4
-
+            withAddress()?.split(' ')?.let { words -> queryWords.all { w -> words.any { it.startsWith(w) } } } == true -> 0.4
             else -> 0.2
         }
     }
@@ -1611,6 +1612,55 @@ private val SETTLEMENT_OSM_VALUES =
 
 private fun PhotonPlace.isSettlement(): Boolean =
     type in SETTLEMENT_PHOTON_TYPES || (osmKey == "place" && osmValue in SETTLEMENT_OSM_VALUES)
+
+/**
+ * [word] ([normalizeForMatch]) with umlauts typed as "ae", "oe" and "ue" written "a", "o" and "u",
+ * as [normalizeForMatch] folds "ä", "ö" and "ü" ("baeckerei" -> "backerei", "zuerich" -> "zurich");
+ * null for a word of fewer than [MIN_SPELLING_LETTERS] letters ("rue") and one without them. A "ue"
+ * after "a", "e" or "q" stays: "au", "eu" and "qu" are sounds of their own ("feuerwehrgeraetehaus"
+ * -> "feuerwehrgeratehaus").
+ */
+internal fun umlautSpellingFolded(word: String): String? {
+    if (word.length < MIN_SPELLING_LETTERS) return null
+    val folded = StringBuilder(word.length)
+    var i = 0
+    while (i < word.length) {
+        val c = word[i]
+        val umlaut =
+            i + 1 < word.length &&
+                word[i + 1] == 'e' &&
+                (c == 'a' || c == 'o' || (c == 'u' && word.getOrNull(i - 1).let { it != 'a' && it != 'e' && it != 'q' }))
+        folded.append(c)
+        i += if (umlaut) 2 else 1
+    }
+    return if (folded.length == word.length) null else folded.toString()
+}
+
+/** Whether a word of [typed] ([normalizeForMatch]) may spell umlauts as "ae", "oe" or "ue" ([umlautSpellingFolded]). */
+internal fun withUmlautSpelling(typed: String): Boolean = typed.split(' ').any { umlautSpellingFolded(it) != null }
+
+/**
+ * [text] as [normalizeForMatch] writes it with "ä", "ö" and "ü" spelled "ae", "oe" and "ue"
+ * ("Bäckerei" -> "baeckerei"), as a keyboard without umlauts types them; null when it has none.
+ */
+internal fun umlautsSpelled(text: String): String? {
+    if (text.none { it in UMLAUTS }) return null
+    val spelled = StringBuilder(text.length + 4)
+    for (c in text) {
+        when (c) {
+            'ä', 'Ä' -> spelled.append("ae")
+            'ö', 'Ö' -> spelled.append("oe")
+            'ü', 'Ü' -> spelled.append("ue")
+            else -> spelled.append(c)
+        }
+    }
+    return normalizeForMatch(spelled.toString())
+}
+
+private const val UMLAUTS = "äöüÄÖÜ"
+
+/** A typed word shorter than this is not read as umlauts spelled "ae", "oe" and "ue": it is still being typed, or French ("rue"). */
+internal const val MIN_SPELLING_LETTERS = 4
 
 private val FOLDS: Map<Char, String> =
     buildMap {

@@ -303,6 +303,49 @@ class MyPostsUiTest {
     }
 
     @Test
+    fun aSentPaymentHasDeleteThatAsksAsATypedPost() {
+        val deleted = mutableListOf<YouPostItem>()
+        val paidUri = "pubky://$pk/pub/maps/v1/posts/pay1"
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                postsKnown = true,
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(cafe, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = now - 60_000L, uri = paidUri),
+                    ),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                MyPostsScreen(
+                    state =
+                        youUiState(
+                            account = AccountState.SignedIn(user, cached, Connection.Online),
+                            own = own,
+                            placeLabel = { own.names[it] ?: it },
+                            settings = AppSettings(typedPosts = true),
+                        ),
+                    onBack = {},
+                    onDeletePost = { deleted += it },
+                    nowMillis = now,
+                    timeZone = TimeZone.UTC,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription("Delete typed post").assertHasClickAction().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete this typed post?").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf(paidUri), deleted.map { it.uri })
+    }
+
+    @Test
     fun emptyStatesAndAccessibilityAreClean() {
         var postsKnown by mutableStateOf(false)
         compose.setContent {

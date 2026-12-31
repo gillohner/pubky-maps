@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -56,10 +57,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.place.LiveChargerStatus
+import to.pubky.maps.place.OpeningLine
+import to.pubky.maps.place.OvernightRowSummary
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.OvernightSummaryLine
+import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.alongRouteDetourLabel
 import to.pubky.maps.search.alongRouteFuelEntry
 import to.pubky.maps.search.alongRouteImportantOpeningText
@@ -417,20 +422,15 @@ private fun AlongRoutePickedCard(
     onAddStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val place = picked.result.place
     val unit = currentDistanceUnit
     val fuelPrices = picked.fuelPrices ?: picked.result.fuelPrices
     val fuelEntry = alongRouteFuelEntry(picked, preferredFuelGrade)
     val nowEpochSec = now?.now?.epochSeconds ?: fuelPrices?.meta?.fetchedAt ?: 0L
     val fuelStale = fuelPrices != null && fuelEntry != null && fuelEntry.isOld(fuelPrices.meta, nowEpochSec)
     val detourText = alongRouteDetourLabel(picked, unit)
-    val importantOpening =
-        remember(picked.result.openingHours, now, place.point) {
-            alongRouteImportantOpeningText(picked.result.openingHours, now, place.point)
-        }
-    val chargerStatus = picked.result.chargerStatus
-    val nowMillis = now?.now?.toEpochMilliseconds()
-    val statusOld = chargerStatus != null && nowMillis != null && chargerStatus.isOld(nowMillis)
+    val importantOpening = rememberImportantOpening(picked.result, now)
+    val overnightSummary = rememberOvernightSummary(picked.result)
+    val statusLine = alongRouteStatusLine(detourText, importantOpening, picked.result.chargerStatus, now?.now?.toEpochMilliseconds())
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(horizontal = Space.xs, vertical = Space.xs),
         verticalArrangement = Arrangement.spacedBy(Space.xs),
@@ -473,24 +473,7 @@ private fun AlongRoutePickedCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val statusLine =
-            buildAnnotatedString {
-                append(detourText)
-                if (importantOpening != null) {
-                    append(" · ")
-                    val color = if (importantOpening.open) successColor else MaterialTheme.colorScheme.error
-                    withStyle(SpanStyle(color = color)) { append(importantOpening.text) }
-                }
-                if (chargerStatus != null) {
-                    append(" · ")
-                    val color = if (chargerStatus.hasAvailable) successColor else MaterialTheme.colorScheme.error
-                    withStyle(SpanStyle(color = color)) { append(chargerStatus.availabilitySummaryText()) }
-                    if (statusOld) {
-                        append(" · ")
-                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Old") }
-                    }
-                }
-            }
+        overnightSummary?.let { OvernightSummaryLine(it) }
         Text(
             statusLine,
             style = MaterialTheme.typography.bodySmall,
@@ -608,6 +591,57 @@ private fun AlongRouteCategoryTile(
 }
 
 @Composable
+private fun rememberOvernightSummary(result: SearchResult): OvernightRowSummary? =
+    remember(
+        result.isOvernightPlace,
+        result.isChargingStation,
+        result.isFuelStation,
+        result.osmDetails,
+    ) {
+        result.overnightSummary()
+    }
+
+@Composable
+private fun rememberImportantOpening(
+    result: SearchResult,
+    now: PlaceClock?,
+): OpeningLine? =
+    remember(result.openingHours, now, result.place.point) {
+        alongRouteImportantOpeningText(result.openingHours, now, result.place.point)
+    }
+
+@Composable
+private fun alongRouteStatusLine(
+    detourText: String,
+    importantOpening: OpeningLine?,
+    chargerStatus: LiveChargerStatus?,
+    nowMillis: Long?,
+): AnnotatedString {
+    val statusOld = chargerStatus != null && nowMillis != null && chargerStatus.isOld(nowMillis)
+    val openColor = successColor
+    val errorColor = MaterialTheme.colorScheme.error
+    return buildAnnotatedString {
+        append(detourText)
+        if (importantOpening != null) {
+            append(" · ")
+            withStyle(SpanStyle(color = if (importantOpening.open) openColor else errorColor)) {
+                append(importantOpening.text)
+            }
+        }
+        if (chargerStatus != null) {
+            append(" · ")
+            withStyle(SpanStyle(color = if (chargerStatus.hasAvailable) openColor else errorColor)) {
+                append(chargerStatus.availabilitySummaryText())
+            }
+            if (statusOld) {
+                append(" · ")
+                withStyle(SpanStyle(color = errorColor)) { append("Old") }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AlongRouteResultRow(
     item: AlongRoutePlace,
     now: PlaceClock?,
@@ -615,7 +649,6 @@ private fun AlongRouteResultRow(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val place = item.result.place
     val unit = currentDistanceUnit
     val title = remember(item.result) { alongRoutePlaceTitle(item.result) }
     val rowFuelPrices = item.fuelPrices ?: item.result.fuelPrices
@@ -623,22 +656,9 @@ private fun AlongRouteResultRow(
     val nowEpochSec = now?.now?.epochSeconds ?: rowFuelPrices?.meta?.fetchedAt ?: 0L
     val fuelStale = rowFuelPrices != null && fuelEntry != null && fuelEntry.isOld(rowFuelPrices.meta, nowEpochSec)
     val detourText = alongRouteDetourLabel(item, unit)
-    val importantOpening =
-        remember(item.result.openingHours, now, place.point) {
-            alongRouteImportantOpeningText(item.result.openingHours, now, place.point)
-        }
-    val overnightSummary =
-        remember(
-            item.result.isOvernightPlace,
-            item.result.isChargingStation,
-            item.result.isFuelStation,
-            item.result.osmDetails,
-        ) {
-            item.result.overnightSummary()
-        }
-    val chargerStatus = item.result.chargerStatus
-    val nowMillis = now?.now?.toEpochMilliseconds()
-    val statusOld = chargerStatus != null && nowMillis != null && chargerStatus.isOld(nowMillis)
+    val importantOpening = rememberImportantOpening(item.result, now)
+    val overnightSummary = rememberOvernightSummary(item.result)
+    val secondaryLine = alongRouteStatusLine(detourText, importantOpening, item.result.chargerStatus, now?.now?.toEpochMilliseconds())
     Row(
         Modifier
             .fillMaxWidth()
@@ -697,24 +717,6 @@ private fun AlongRouteResultRow(
                     },
                 modifier = Modifier.fillMaxWidth(),
             )
-            val secondaryLine =
-                buildAnnotatedString {
-                    append(detourText)
-                    if (importantOpening != null) {
-                        append(" · ")
-                        val color = if (importantOpening.open) successColor else MaterialTheme.colorScheme.error
-                        withStyle(SpanStyle(color = color)) { append(importantOpening.text) }
-                    }
-                    if (chargerStatus != null) {
-                        append(" · ")
-                        val color = if (chargerStatus.hasAvailable) successColor else MaterialTheme.colorScheme.error
-                        withStyle(SpanStyle(color = color)) { append(chargerStatus.availabilitySummaryText()) }
-                        if (statusOld) {
-                            append(" · ")
-                            withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Old") }
-                        }
-                    }
-                }
             if (overnightSummary != null) {
                 OvernightSummaryLine(overnightSummary)
             }

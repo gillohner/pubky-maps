@@ -5,9 +5,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDateTime
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.config.EmissionClass
+import to.pubky.maps.config.GermanSticker
 import to.pubky.maps.config.VehicleKind
 import to.pubky.maps.config.VehicleProfile
-import to.pubky.maps.config.VehicleSticker
 import to.pubky.maps.routing.EmissionZoneMapCompliance
 import to.pubky.maps.routing.EmissionZoneStore
 import kotlin.test.Test
@@ -37,7 +37,7 @@ class EmissionZoneLayersTest {
                 kind = VehicleKind.Car,
                 fuelOrPlug = "fuel:diesel",
                 emissionClass = EmissionClass.Euro4,
-                stickers = setOf(VehicleSticker.GermanGreen),
+                germanSticker = GermanSticker.Green,
             )
 
         val data = emissionZoneMapData(zones, euro4Diesel) { weekdayMorning }
