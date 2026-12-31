@@ -65,7 +65,9 @@ import to.pubky.maps.routing.TransitItinerary
 import to.pubky.maps.routing.TransitLeg
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitPlan
+import to.pubky.maps.routing.TransitRunState
 import to.pubky.maps.routing.TransitStopPoint
+import to.pubky.maps.routing.TransitTripRun
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
@@ -287,7 +289,10 @@ class FactsWrapLargeFontTest {
      * Luzern to Zürich HB with a missed connection and a walk in Zug, its trip page open; with
      * [stopWithoutATime], the S5 also calls at Kilchberg, for which the timetable gives no time.
      */
-    private fun missedConnectionTrip(stopWithoutATime: Boolean = false): DirectionsUi {
+    private fun missedConnectionTrip(
+        stopWithoutATime: Boolean = false,
+        s5RunOpen: Boolean = false,
+    ): DirectionsUi {
         val luzern = GeoPoint(47.0502, 8.3093)
         val zug = GeoPoint(47.1744, 8.5155)
         val zurich = GeoPoint(47.3769, 8.5417)
@@ -387,7 +392,22 @@ class FactsWrapLargeFontTest {
                     RouteFixtures.kunsthaus,
                     TravelMode.Transit,
                     RouteFixtures.hb,
-                    RouteStatus.TransitFound(plan, selectedIndex = 0, tripPageOpen = true),
+                    RouteStatus.TransitFound(
+                        plan,
+                        selectedIndex = 0,
+                        tripPageOpen = true,
+                        // The S5's whole run, from Zug Bahnhofplatz on, as its line page shows it.
+                        tripRun =
+                            if (s5RunOpen) {
+                                TransitRunState.Found(
+                                    s5,
+                                    "trip-S5",
+                                    TransitTripRun("trip-S5", trip.copy(id = "trip-S5", legs = listOf(s5)), plan.server),
+                                )
+                            } else {
+                                null
+                            },
+                    ),
                 ),
             onMode = {},
             onStep = {},
@@ -525,6 +545,52 @@ class FactsWrapLargeFontTest {
         compose.onNodeWithText("next leaves 21:30", substring = true).assertExists()
         // The missed connection's "Walk 3 min (180 m)": never "(180" over "m)".
         assertTheNumberStaysWithItsUnit("180")
+    }
+
+    @Test
+    fun aNarrowVehicleRunAtLargeFontBreaksNoWordInTheMiddle() {
+        show { RouteScreen(missedConnectionTrip(s5RunOpen = true), stop = SheetStop.Full) }
+        compose.onNodeWithText("Thalwil", useUnmergedTree = true).assertExists()
+        // As on the trip page: below about 330 dp at 200 % the times go above the stops, so
+        // "Zug Bahnhofplatz" never reads "Bahnhofpla" / "tz" beside a time column.
+        for (w in 238..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            assertNoWordBreaksInTheMiddle(w, except = setOf("Kunsthaus Zürich"))
+            // Nor cut short to "Zug Bahnhofpl…" by its two lines.
+            for (stop in listOf("Zug Bahnhofplatz", "Thalwil", "Zürich HB")) assertWhole(stop, w)
+        }
+        assertTrue(
+            "at 412 dp 21:30 is beside Zug Bahnhofplatz",
+            top("21:30") < bottom("Zug Bahnhofplatz") && bottom("21:30") > top("Zug Bahnhofplatz"),
+        )
+        compose.runOnUiThread { width = 280 }
+        compose.waitForIdle()
+        assertTrue("at 280 dp 21:30 is above Zug Bahnhofplatz", bottom("21:30") <= top("Zug Bahnhofplatz"))
+        // The time is the button that shows its stop on the map, and the line passes every stop alike.
+        compose
+            .onNode(
+                hasText("21:30") and
+                    SemanticsMatcher("shows Zug Bahnhofplatz on the map") {
+                        it.config.getOrNull(SemanticsActions.OnClick)?.label == "Show Zug Bahnhofplatz on map"
+                    },
+            ).assertHasClickAction()
+        assertEquals("at 280 dp the line", trackLeft("transit-run-track-0"), trackLeft("transit-run-track-1"), 0.5f)
+    }
+
+    private fun assertWhole(
+        text: String,
+        w: Int,
+    ) {
+        for (node in compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes()) {
+            val results = mutableListOf<TextLayoutResult>()
+            node.config
+                .getOrNull(SemanticsActions.GetTextLayoutResult)
+                ?.action
+                ?.invoke(results) ?: continue
+            val layout = results.single()
+            assertTrue("at $w dp '$text' is cut short", (0 until layout.lineCount).none(layout::isLineEllipsized))
+        }
     }
 
     private fun trackLeft(tag: String) =

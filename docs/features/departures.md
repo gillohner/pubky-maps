@@ -85,7 +85,9 @@ with its next departures, as Google Maps lists them on a stop's page.
   along the shape so loop lines that pass the same stop twice split at the tapped departure), draws
   the line in its feed colour or mode fallback, dims stops already passed before this stop, and
   marks this stop; stops earlier on the timeline are muted too, with `"This stop"` on the tapped
-  stop and `"Cancelled"` in red when a run or stop is cancelled.
+  stop and `"Cancelled"` in red when a run or stop is cancelled. On a narrow window at a large font
+  the times go on their own line above each stop, as on a [trip page](transit.md), so stop names
+  keep their words whole.
 - Tapping a stop in the timeline or on the map line moves the map there; tapping a stop's arrow
   opens that stop's place page with its departures (where **Directions** targets that stop).
   Pressing **Back** returns to the run, and pressing **Back** again returns to the first stop's

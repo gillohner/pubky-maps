@@ -28,6 +28,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -1075,6 +1077,69 @@ class DeparturesRunUiTest {
             "Headsign (${subBounds.right}) must fit within 280 dp screen",
             subBounds.right <= 280.dp,
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun narrowLargeFontDepartureRunPutsTheTimesAboveTheStopsSoNamesKeepTheirWords() {
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                departureRun =
+                    DepartureRunUi(run = sampleRun(), onBack = {}, onFocusStop = {}, onOpenStopPlace = { _, _ -> }, onOpenLink = {}),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        PlaceSheet(
+                            damPage,
+                            context,
+                            actions,
+                            SheetStop.Full,
+                            {},
+                            frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp, opensAtOnce = true),
+                            modifier = Modifier.align(Alignment.BottomCenter).height(915.dp),
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        // Beside an 81 dp time column it read "Amsterda" / "m, Dam"; above the name the time leaves it the width.
+        // The stop's name in the run, inside the button that opens it (not the board's title).
+        val name =
+            compose
+                .onNode(
+                    hasText("Amsterdam, Dam") and
+                        hasAnyAncestor(
+                            SemanticsMatcher("opens Amsterdam, Dam") {
+                                it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open Amsterdam, Dam"
+                            },
+                        ),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        name.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        val layout = layouts.single()
+        for (line in 0 until layout.lineCount - 1) {
+            val end = layout.getLineEnd(line)
+            assertFalse(
+                "'Amsterdam, Dam' breaks inside a word after '${layout.layoutInput.text.text.substring(0, end)}'",
+                layout.layoutInput.text.text[end - 1]
+                    .isLetter() &&
+                    layout.layoutInput.text.text[end]
+                        .isLetter(),
+            )
+        }
+        val time = compose.onNodeWithText("00:11", substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("00:11 (${time.bottom}) is above its stop (${name.boundsInRoot.top})", time.bottom <= name.boundsInRoot.top + 0.5f)
     }
 
     private fun assertNoTextEllipsis(text: String) {
