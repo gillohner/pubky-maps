@@ -2101,6 +2101,21 @@ internal fun transitTimesInline(
     fontScale: Float,
 ): Boolean = contentWidth - transitTimeColWidth(fontScale) - Space.xs - 16.dp - Space.sm < 96.dp * fontScale
 
+/**
+ * The stops of a vehicle's whole run (from a trip or a departure), laid out as a trip page's: on a narrow
+ * window at a large font the times go above the names ([transitTimesInline]), so a name keeps its words.
+ */
+@Composable
+private fun TransitRunStops(content: @Composable (timeColWidth: Dp, timesInline: Boolean) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val fontScale = LocalDensity.current.fontScale
+        val timesInline = transitTimesInline(maxWidth, fontScale)
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            content(if (timesInline) 0.dp else transitTimeColWidth(fontScale), timesInline)
+        }
+    }
+}
+
 @Composable
 private fun TransitTimelineStopRow(
     stop: TransitStopPoint,
@@ -2409,7 +2424,6 @@ internal fun TransitTripRunView(
                 val stops = remember(fullLeg) { fullLeg.allStops() }
                 val rideRange = remember(stops, run.leg) { findRideRangeInTripRun(stops, run.leg.from, run.leg.to) }
                 val legColor = transitLegColor(fullLeg, dark)
-                val timeColWidth = transitTimeColWidth()
                 val focusedPoint = ui.directions.focusedTransitStop
                 val summary =
                     factsLine(
@@ -2422,10 +2436,7 @@ internal fun TransitTripRunView(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Column(
-                    Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
+                TransitRunStops { timeColWidth, timesInline ->
                     stops.forEachIndexed { idx, stop ->
                         val inRide = rideRange == null || idx in rideRange
                         val roleTag =
@@ -2455,6 +2466,7 @@ internal fun TransitTripRunView(
                             now = now,
                             legColor = legColor,
                             timeColWidth = timeColWidth,
+                            timesInline = timesInline,
                             topSegment = topSegment,
                             bottomSegment = bottomSegment,
                             isMajor = idx == 0 || idx == stops.lastIndex || roleTag != null,
@@ -2528,7 +2540,6 @@ internal fun DepartureRunBody(
     val stops = remember(fullLeg) { fullLeg.allStops() }
     val boardIdx = run.boardStopIndex
     val legColor = transitLegColor(fullLeg, isAppDark)
-    val timeColWidth = transitTimeColWidth()
     val focusedPoint = run.focusedStop?.point
     val cancelledRun = fullLeg.cancelled || (stops.isNotEmpty() && stops.all { it.cancelled })
     val summary =
@@ -2556,10 +2567,7 @@ internal fun DepartureRunBody(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(0.dp),
-        ) {
+        TransitRunStops { timeColWidth, timesInline ->
             stops.forEachIndexed { idx, stop ->
                 val passedBefore = boardIdx != null && idx < boardIdx
                 val isThisStop = boardIdx != null && idx == boardIdx
@@ -2584,6 +2592,7 @@ internal fun DepartureRunBody(
                     now = now,
                     legColor = legColor,
                     timeColWidth = timeColWidth,
+                    timesInline = timesInline,
                     topSegment = topSegment,
                     bottomSegment = bottomSegment,
                     isMajor = idx == 0 || idx == stops.lastIndex || isThisStop,

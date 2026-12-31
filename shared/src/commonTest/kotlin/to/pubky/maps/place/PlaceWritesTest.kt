@@ -411,6 +411,7 @@ class PlaceWritesTest {
                     onWrite = { target, intent -> writeCalls += target to intent },
                     typedPosts = false,
                     onOpenComposer = { composerOpens++ },
+                    onOpenSleptHere = { composerOpens++ },
                 )
             assertTrue(signedOutActions.signInToTag)
             assertNull(signedOutActions.onTypedPost)
@@ -430,6 +431,19 @@ class PlaceWritesTest {
             assertEquals(WriteIntent.Photo, writes.signInFirst.value?.intent)
             signedOutActions.onAddToList()
             assertEquals(WriteIntent.AddToList, writes.signInFirst.value?.intent)
+            val stayPage = page.copy(place = page.place.copy(facts = mapOf("amenity" to "parking")))
+            val staySignedOut =
+                placeWriteActions(
+                    page = stayPage,
+                    own = writes.own.value,
+                    writes = writes,
+                    onWrite = { target, intent -> writeCalls += target to intent },
+                    typedPosts = false,
+                    onOpenComposer = { composerOpens++ },
+                    onOpenSleptHere = { composerOpens++ },
+                )
+            staySignedOut.onSleptHere?.invoke()
+            assertEquals(WriteIntent.SleptHere, writes.signInFirst.value?.intent)
 
             // Signed in: composer, AddToList, and optional TypedPost open directly, and status flags propagate.
             signedIn(connection = Connection.Offline)

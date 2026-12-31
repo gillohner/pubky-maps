@@ -686,6 +686,9 @@ object AppIcons {
     /** Campsite tent icon (Material Symbols Rounded "camping"). */
     val Camping: ImageVector by lazy { icon("Camping", CAMPING_GLYPH) }
 
+    /** Hotel / bed glyph used for overnight stay ("Slept here") prompts (Material Symbols Rounded "hotel"). */
+    val Hotel: ImageVector by lazy { icon("Hotel", HOTEL_GLYPH) }
+
     /** Sanitary dump station indicator on overnight result rows (Material Symbols Rounded "valve"). */
     val Valve: ImageVector by lazy { icon("Valve", VALVE_GLYPH) }
 
@@ -1342,6 +1345,14 @@ internal const val RV_HOOKUP_GLYPH =
 internal const val LOCAL_PARKING_GLYPH =
     "M400-360v160q0 33-23.5 56.5T320-120q-33 0-56.5-23.5T240-200v-560q0-33 23.5-56.5T320-840h200q100 0 170 70t70 170" +
         "q0 100-70 170t-170 70H400Zm0-160h128q33 0 56.5-23.5T608-600q0-33-23.5-56.5T528-680H400v160Z"
+
+/** Material Symbols Rounded "hotel" (weight 400; Apache-2.0), used by [AppIcons.Hotel] and hotel pins. */
+internal const val HOTEL_GLYPH =
+    "M80-200q-17 0-28.5-11.5T40-240v-520q0-17 11.5-28.5T80-800q17 0 28.5 11.5T120-760v360h320v-240" +
+        "q0-33 23.5-56.5T520-720h240q66 0 113 47t47 113v320q0 17-11.5 28.5T880-200q-17 0-28.5-11.5T840-240v-80" +
+        "H120v80q0 17-11.5 28.5T80-200Zm200-240q-50 0-85-35t-35-85q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85" +
+        "t-85 35Zm240 40h320v-160q0-33-23.5-56.5T760-640H520v240ZM280-520q17 0 28.5-11.5T320-560q0-17-11.5-28.5" +
+        "T280-600q-17 0-28.5 11.5T240-560q0 17 11.5 28.5T280-520Zm0-40Zm240-80v240-240Z"
 
 /** Material Symbols Rounded "camping" (unfilled, weight 400; Apache-2.0), used by [PlaceKind.CampSite] rows. */
 internal const val CAMPING_GLYPH =

@@ -163,12 +163,18 @@ import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.successColor
 import to.pubky.maps.ui.unbrokenFact
 import to.pubky.maps.write.OwnPlace
+import to.pubky.maps.write.SleptHerePost
+import to.pubky.maps.write.SleptLegalSigns
+import to.pubky.maps.write.formatSleptStarValue
 import to.pubky.maps.write.inlineTagDone
 import to.pubky.maps.write.inlineTagFeedback
 import to.pubky.maps.write.inlineTagInput
+import to.pubky.maps.write.isOvernightStayPlace
 import to.pubky.maps.write.mergeOwnTags
 import to.pubky.maps.write.ownPostRows
+import to.pubky.maps.write.parseSleptHerePost
 import to.pubky.maps.write.pendingText
+import to.pubky.maps.write.sortPlacePosts
 import to.pubky.maps.write.tagSuggestions
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -274,6 +280,8 @@ data class PlaceWriteActions(
     val onTypedPost: (() -> Unit)? = null,
     /** Opens "Add a link" in the typed post page's Facts kind; null while Settings > Experimental's switch is off. */
     val onAddLink: (() -> Unit)? = null,
+    /** Opens the `"Slept here"` stay composer for motorhome sites, campsites, and car parks; null elsewhere. */
+    val onSleptHere: (() -> Unit)? = null,
     /** Social posts deleted locally in this run (so stale Nexus results stay hidden). */
     val ownPostsDeleted: Set<String> = emptySet(),
 )
@@ -843,11 +851,16 @@ fun PlaceSections(
                 }
             }
         }
-        val posts = (ownRows + visibleNexusPosts).sortedByDescending { it.indexedAt }
+        // Dates stay calendar dates where a night was logged, also on a place that is no site or car park.
+        val stayPlace = page.isOvernightStayPlace() || (ownRows + visibleNexusPosts).any { parseSleptHerePost(it.content) != null }
+        val posts = sortPlacePosts(ownRows + visibleNexusPosts, page.people, viewer, actions.typed?.follows.orEmpty())
         val postsLoading = PlacePart.Posts in page.loading && posts.isEmpty()
         val postsSay = postsLoading && !loadingSaid
         if (writes != null) {
             SectionTitle("Posts")
+            if (stayPlace) {
+                writes.onSleptHere?.let { SleptHereRow(onClick = it) }
+            }
             ShareYourExperienceRow(viewerPerson = viewer?.let { page.people[it] }, onClick = writes.onPost)
             Loading(
                 postsLoading,
@@ -859,7 +872,17 @@ fun PlaceSections(
             ) {
                 if (posts.isNotEmpty()) {
                     Column {
-                        posts.forEach { post -> PostCard(post, page.people[post.author], context, writes, actions) }
+                        posts.forEach { post ->
+                            PostCard(
+                                post = post,
+                                author = page.people[post.author],
+                                context = context,
+                                writes = writes,
+                                actions = actions,
+                                viewer = viewer,
+                                alwaysShowDate = stayPlace,
+                            )
+                        }
                         if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)
                     }
                 }
@@ -868,7 +891,17 @@ fun PlaceSections(
             Loading(postsLoading, skeleton = { SectionSkeleton(spoken = postsSay) }) {
                 Column {
                     SectionTitle("Posts")
-                    posts.forEach { post -> PostCard(post, page.people[post.author], context, writes, actions) }
+                    posts.forEach { post ->
+                        PostCard(
+                            post = post,
+                            author = page.people[post.author],
+                            context = context,
+                            writes = writes,
+                            actions = actions,
+                            viewer = viewer,
+                            alwaysShowDate = stayPlace,
+                        )
+                    }
                     if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)
                 }
             }
@@ -2690,6 +2723,40 @@ private fun SuggestionTagChip(
     }
 }
 
+/** Prompt row at the top of Posts on motorhome sites, campsites, and car parks to log a night's stay. */
+@Composable
+private fun SleptHereRow(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.lg, vertical = Space.xs)
+                .heightIn(min = TouchTarget)
+                .semantics { role = Role.Button },
+    ) {
+        Row(
+            Modifier.padding(horizontal = Space.md, vertical = Space.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                AppIcons.Hotel,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Spacer(Modifier.width(Space.md))
+            Text(
+                "Slept here",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
 /** The prompt row at the top of the Posts list that opens the unified post/photo composer. */
 @Composable
 private fun ShareYourExperienceRow(
@@ -2737,7 +2804,12 @@ private fun PostCard(
     context: PlacePageContext,
     writes: PlaceWriteActions?,
     actions: PlacePageActions,
+    viewer: String? = null,
+    alwaysShowDate: Boolean = false,
 ) {
+    val slept = remember(post.content) { parseSleptHerePost(post.content) }
+    val follows = actions.typed?.follows.orEmpty()
+    val isFollowed = viewer != null && post.author != viewer && (author?.followed == true || post.author in follows)
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -2770,23 +2842,111 @@ private fun PostCard(
                             )
                         }
                     }
-                    if (!post.pending) {
-                        val then = Instant.fromEpochMilliseconds(post.indexedAt).toLocalDateTime(context.timeZone)
+                    val subtitle =
+                        when {
+                            slept != null -> {
+                                val thenDate =
+                                    if (!post.pending) {
+                                        Instant.fromEpochMilliseconds(post.indexedAt).toLocalDateTime(context.timeZone).date
+                                    } else {
+                                        null
+                                    }
+                                buildList {
+                                    add(unbrokenFact("Night of ${dateText(slept.nightDate)}"))
+                                    if (isFollowed) add("Following")
+                                    if (thenDate != null && thenDate != slept.nightDate) {
+                                        add(unbrokenFact("Posted ${dateText(thenDate)}"))
+                                    }
+                                }.joinToString(FACT_SEPARATOR)
+                            }
+
+                            !post.pending -> {
+                                val then = Instant.fromEpochMilliseconds(post.indexedAt).toLocalDateTime(context.timeZone)
+                                val dateLabel =
+                                    if (alwaysShowDate) {
+                                        unbrokenFact(dateText(then.date))
+                                    } else {
+                                        ageText(context.nowMillis, post.indexedAt, then.date)
+                                    }
+                                if (alwaysShowDate && isFollowed) "$dateLabel${FACT_SEPARATOR}Following" else dateLabel
+                            }
+
+                            isFollowed -> {
+                                "Following"
+                            }
+
+                            else -> {
+                                null
+                            }
+                        }
+                    if (subtitle != null) {
                         Text(
-                            ageText(context.nowMillis, post.indexedAt, then.date),
+                            subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
-            if (post.content.isNotEmpty()) {
+            if (slept != null) {
+                SleptHereCardBody(slept)
+            } else if (post.content.isNotEmpty()) {
                 Text(post.content, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis)
             }
             if (post.images.isNotEmpty()) {
                 PostCardPhotos(post.images, actions)
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SleptHereCardBody(slept: SleptHerePost) {
+    val hasAttrs =
+        slept.rating != null ||
+            slept.quiet != null ||
+            slept.level != null ||
+            slept.legalSigns != null
+    if (hasAttrs) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            slept.rating?.let { rating ->
+                val ratingText = formatSleptStarValue(rating)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clearAndSetSemantics { contentDescription = "Rated $ratingText out of 5" },
+                ) {
+                    TextIcon(AppIcons.Star, contentDescription = null, size = 16.sp, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(Space.xs))
+                    Text(ratingText, style = MaterialTheme.typography.titleSmall)
+                }
+            }
+            slept.quiet?.let { quiet ->
+                Text(quiet.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            slept.level?.let { level ->
+                Text(level.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            slept.legalSigns?.let { signs ->
+                Text(
+                    signs.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color =
+                        if (signs == SleptLegalSigns.NoOvernight) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                )
+            }
+        }
+    }
+    slept.note?.let { note ->
+        Text(note, style = MaterialTheme.typography.bodyLarge, maxLines = 8, overflow = TextOverflow.Ellipsis)
     }
 }
 

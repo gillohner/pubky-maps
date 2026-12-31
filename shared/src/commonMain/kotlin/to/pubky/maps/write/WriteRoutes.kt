@@ -68,6 +68,7 @@ val WriteIntent.signInReason: String
             WriteIntent.ConfirmCondition -> "Sign in to confirm this condition."
             WriteIntent.Post -> "Sign in to write about this place."
             WriteIntent.Photo -> "Sign in to add a photo of this place."
+            WriteIntent.SleptHere -> "Sign in to log a night at this place."
             WriteIntent.AddToList -> "Sign in to add this place to a collection."
             WriteIntent.TypedPost -> "Sign in to add a typed post about this place."
             WriteIntent.AddLink -> "Sign in to add a link to this place."

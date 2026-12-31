@@ -152,6 +152,26 @@ class WriteSaversTest {
         assertNull(PlaceComposerState.Saver.restore(listOf(null, false, "hi", -1, null, null)))
         assertNull(PlaceComposerState.Saver.restore(listOf(null, false, "hi", TypedLimits.RATING_MAX_HALF_STARS + 1, null, null)))
         assertNull(PlaceComposerState.Saver.restore(listOf(null, false, "hi", 0, null, -1)))
+
+        // Slept here stay mode fields round-trip across process/activity restore.
+        val sleptState =
+            PlaceComposerState(placeUri = "https://www.openstreetmap.org/way/123", rating = 9).apply {
+                openSleptHere()
+                updateNightChoice(SleptNightChoice.Earlier)
+                updateEarlierDate("2026-12-20")
+                toggleQuiet(SleptQuiet.Quiet)
+                toggleLevel(SleptLevel.Sloped)
+                toggleLegalSigns(SleptLegalSigns.Allowed)
+            }
+        val sleptSaved = with(PlaceComposerState.Saver) { scope.save(sleptState) }
+        val sleptRestored = assertNotNull(PlaceComposerState.Saver.restore(assertNotNull(sleptSaved)))
+        assertEquals(ComposerMode.SleptHere, sleptRestored.draft.mode)
+        assertEquals(SleptNightChoice.Earlier, sleptRestored.draft.nightChoice)
+        assertEquals("2026-12-20", sleptRestored.draft.earlierDateText)
+        assertEquals(SleptQuiet.Quiet, sleptRestored.draft.quiet)
+        assertEquals(SleptLevel.Sloped, sleptRestored.draft.level)
+        assertEquals(SleptLegalSigns.Allowed, sleptRestored.draft.legalSigns)
+        assertEquals(9, sleptRestored.rating)
     }
 
     @Test

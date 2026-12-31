@@ -429,12 +429,18 @@ private fun WriteBar(
 /** The globe icon beside **Post** or **Save**, sized in sp so it grows with the button label at 200 % font. */
 private val PublicPostIconSize = 18.sp
 
-/** Globe icon beside **Post** or **Save** indicating that posts are public. */
+/** What TalkBack reads on the globe beside **Post** or **Save**. */
+internal const val POSTS_ARE_PUBLIC = "Posts are public"
+
+/** Globe icon beside **Post** or **Save** indicating that posts are public; TalkBack reads [description]. */
 @Composable
-internal fun PublicPostIcon(modifier: Modifier = Modifier) {
+internal fun PublicPostIcon(
+    modifier: Modifier = Modifier,
+    description: String = POSTS_ARE_PUBLIC,
+) {
     TextIcon(
         AppIcons.Public,
-        contentDescription = "Posts are public",
+        contentDescription = description,
         size = PublicPostIconSize,
         modifier = modifier,
         tint = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -687,29 +687,39 @@ class TransitScreenshotTest {
                 ).let { RouteScreen(it, SheetStop.Full) }
         }
 
-    @Test
-    fun tripRunLargeFontSplitPhoneLight() =
-        capture("transit-run", Device.SplitPhone, dark = false, largeFont = true) {
-            val base = transitUi(tripPageOpen = true, fullRun = true)
-            val found = base.directions.status as RouteStatus.TransitFound
-            val runFound = found.tripRun as TransitRunState.Found
-            val longHeadsign = "Zürich Flughafen, Bahnhof"
-            val longLeg = runFound.leg.copy(routeShortName = "IR 70", routeLongName = "InterRegio 70", headsign = longHeadsign)
-            base
-                .copy(
-                    directions =
-                        base.directions.copy(
-                            status =
-                                found.copy(
-                                    tripRun =
-                                        runFound.copy(
-                                            leg = longLeg,
-                                            run = runFound.run.copy(itinerary = runFound.run.itinerary.copy(legs = listOf(longLeg))),
-                                        ),
+    private fun interRegioRunUi(): DirectionsUi {
+        val base = transitUi(tripPageOpen = true, fullRun = true)
+        val found = base.directions.status as RouteStatus.TransitFound
+        val runFound = found.tripRun as TransitRunState.Found
+        val longHeadsign = "Zürich Flughafen, Bahnhof"
+        val longLeg = runFound.leg.copy(routeShortName = "IR 70", routeLongName = "InterRegio 70", headsign = longHeadsign)
+        return base.copy(
+            directions =
+                base.directions.copy(
+                    status =
+                        found.copy(
+                            tripRun =
+                                runFound.copy(
+                                    leg = longLeg,
+                                    run = runFound.run.copy(itinerary = runFound.run.itinerary.copy(legs = listOf(longLeg))),
                                 ),
                         ),
-                ).let { RouteScreen(it, SheetStop.Full) }
-        }
+                ),
+        )
+    }
+
+    @Test
+    fun tripRunLargeFontSplitPhoneLight() =
+        capture("transit-run", Device.SplitPhone, dark = false, largeFont = true) { RouteScreen(interRegioRunUi(), SheetStop.Full) }
+
+    // At 200 % on a 280 dp split screen the run's times go above its stops, as on the trip page.
+    @Test
+    fun tripRunLargeFontTallSplitPhoneLight() =
+        capture("transit-run", Device.TallSplitPhone, dark = false, largeFont = true) { RouteScreen(interRegioRunUi(), SheetStop.Full) }
+
+    @Test
+    fun tripRunLargeFontTallSplitPhoneDark() =
+        capture("transit-run", Device.TallSplitPhone, dark = true, largeFont = true) { RouteScreen(interRegioRunUi(), SheetStop.Full) }
 
     @Test
     fun tripPlanNarrowSplitPhoneLight() =
