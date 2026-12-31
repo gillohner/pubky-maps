@@ -4,12 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -34,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -42,6 +40,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import to.pubky.maps.config.ServerUrl
@@ -679,6 +680,12 @@ private fun ConflictDetails(
     }
 }
 
+/**
+ * A switch with its [title] and [summary]; the whole row is one control. The switch sits beside the
+ * text while every word of it fits there, else under the text at the end: at 200 % font on a 280 dp
+ * split screen the column beside the switch is narrower than "OpenStreetMap", which then broke
+ * mid-word ("OpenStreetMa / p").
+ */
 @Composable
 internal fun SwitchOptionRow(
     title: String,
@@ -687,8 +694,17 @@ internal fun SwitchOptionRow(
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Layout(
+        contents =
+            listOf(
+                {
+                    Column {
+                        Text(title, style = MaterialTheme.typography.bodyLarge)
+                        Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                { Switch(checked = checked, enabled = enabled, onCheckedChange = null) },
+            ),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -699,13 +715,40 @@ internal fun SwitchOptionRow(
                     role = Role.Switch,
                     onValueChange = onCheckedChange,
                 ),
-    ) {
-        Column(Modifier.weight(1f).padding(end = Space.md)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ) { (textParts, switchParts), constraints ->
+        val switchPlaceable = switchParts.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val text = textParts.single()
+        val gap = (Space.md + Space.sm).roundToPx()
+        val width =
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                constraints.constrainWidth(text.maxIntrinsicWidth(Constraints.Infinity) + gap + switchPlaceable.width)
+            }
+        val besideWidth = (width - gap - switchPlaceable.width).coerceAtLeast(0)
+        // A text's min intrinsic width is its longest word.
+        val beside = text.minIntrinsicWidth(Constraints.Infinity) <= besideWidth
+        val textPlaceable = text.measure(Constraints(maxWidth = if (beside) besideWidth else width))
+        val under = Space.xs.roundToPx()
+        val contentHeight =
+            if (beside) {
+                maxOf(textPlaceable.height, switchPlaceable.height)
+            } else {
+                textPlaceable.height + under + switchPlaceable.height
+            }
+        val height = constraints.constrainHeight(contentHeight)
+        layout(width, height) {
+            if (beside) {
+                textPlaceable.placeRelative(0, Alignment.CenterVertically.align(textPlaceable.height, height))
+                switchPlaceable.placeRelative(
+                    width - switchPlaceable.width,
+                    Alignment.CenterVertically.align(switchPlaceable.height, height),
+                )
+            } else {
+                textPlaceable.placeRelative(0, 0)
+                switchPlaceable.placeRelative(width - switchPlaceable.width, textPlaceable.height + under)
+            }
         }
-        Spacer(Modifier.width(Space.sm))
-        Switch(checked = checked, enabled = enabled, onCheckedChange = null)
     }
 }
 

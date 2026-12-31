@@ -24,6 +24,8 @@ works without an OpenStreetMap account.
   **No** chips stacking below full-width labels when narrow or at large fonts), or to mark a place
   closed for good (`disused:<tag>`). Outlined text fields reserve top clearance when floating labels
   grow or wrap at large fonts so labels stay clear of section headings and earlier hints or errors.
+  The switches (**Closed for good**, **I checked this in person**) move under their text when a
+  word would not fit beside them.
 - On a dropped pin or typed coordinates page, tap **Add a missing place** to check nearby
   OpenStreetMap places and add a new place node (`PUT /api/0.6/node/create`) with its category,
   name and optional details.
@@ -73,7 +75,8 @@ works without an OpenStreetMap account.
 - **Update instead of duplicating:** tapping **Update instead** on a nearby place switches straight
   to **Correct this place** for that existing OpenStreetMap element (stacking **Update instead**
   below full-width place details when narrow or at large fonts). If a nearby place looks like
-  the same place, you must confirm **This is a different place** before continuing.
+  the same place, you must confirm **This is a different place** before continuing (its switch moves
+  under the text when a word would not fit beside it).
 - **Place type, name and details:** pick a place type (searchable by name and OpenStreetMap preset
   translations in your phone's and the pin's local languages, wrapping its example placeholder with
   the cursor aligned to line 1 on narrow large-font screens), enter the name (optional for utilities
