@@ -24,6 +24,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.place.GeoBox
+import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.OverpassCellAnswer
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -1021,10 +1022,14 @@ class OverpassCategoryTest {
         assertTrue("\"fuel:lpg\"" in fuelQuery)
         assertTrue("\"fuel:adblue\"" in fuelQuery)
         val fuelExtras = extraDetailKeysFor(fuel)
+        assertTrue("fuel:octane_87" in fuelExtras)
+        assertTrue("fuel:octane_92" in fuelExtras)
         val fuelCols =
             fuelExtras.joinToString("\t") { key ->
                 when (key) {
                     "fuel:diesel" -> "yes"
+                    "fuel:octane_92" -> "yes"
+                    "fuel:octane_87" -> "yes"
                     "fuel:lpg" -> "yes"
                     "fuel:adblue" -> "yes"
                     "payment:dkv" -> "yes"
@@ -1039,7 +1044,13 @@ class OverpassCategoryTest {
         assertEquals(1, parsedFuel.size)
         assertEquals("yes", parsedFuel.single().facts["fuel:lpg"])
         assertEquals("yes", parsedFuel.single().facts["fuel:adblue"])
+        assertEquals("yes", parsedFuel.single().facts["fuel:octane_92"])
+        assertEquals("yes", parsedFuel.single().facts["fuel:octane_87"])
         assertEquals("yes", parsedFuel.single().facts["payment:dkv"])
+        assertEquals(
+            listOf("Diesel", "Petrol 91", "Petrol 87", "LPG", "AdBlue"),
+            OsmDetails.from(parsedFuel.single().facts)?.fuels,
+        )
     }
 
     @Test

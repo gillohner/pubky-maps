@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -1220,7 +1222,11 @@ internal fun DeletePostDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isRating) "Delete this rating?" else "Delete this post?") },
-        text = { Text(message) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(message)
+            }
+        },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

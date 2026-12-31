@@ -1,9 +1,13 @@
 package to.pubky.maps.settings
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.Service
 import to.pubky.maps.ui.PageIntro
@@ -71,7 +75,11 @@ fun ExperimentalScreen(
             AlertDialog(
                 onDismissRequest = onDialogDone,
                 title = { Text("Sign in again?") },
-                text = { Text(SIGN_IN_AGAIN_TEXT) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(SIGN_IN_AGAIN_TEXT)
+                    }
+                },
                 confirmButton = {
                     TextButton(onClick = {
                         onDialogDone()
@@ -86,7 +94,11 @@ fun ExperimentalScreen(
             AlertDialog(
                 onDismissRequest = onDialogDone,
                 title = { Text("Sign in again later") },
-                text = { Text(signInAfterWaitingText(dialog.waiting)) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(signInAfterWaitingText(dialog.waiting))
+                    }
+                },
                 confirmButton = { TextButton(onClick = onDialogDone) { Text("OK") } },
             )
         }

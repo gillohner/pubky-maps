@@ -255,7 +255,11 @@ fun EditPostPage(
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text("Discard changes?") },
-            text = { Text("Your edits to this post have not been saved.") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Your edits to this post have not been saved.")
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {

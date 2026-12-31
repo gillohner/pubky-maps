@@ -56,11 +56,11 @@ Sections appear in this order:
    captions, edit/add/remove photos and their alt text—with a font-scaled check mark on each filled
    **Alt** pill and extra top clearance under the place heading and thumbnails when floating field
    labels grow at large fonts—up to the homeserver limit while keeping the last photo of an image post, and ask
-   before discarding unsaved changes; when saving photos fails on the phone, the editor stays open
+   before discarding unsaved changes (scrolling on short screens); when saving photos fails on the phone, the editor stays open
    with your draft and shows why). When another app edited the same post since your last scan, your saved text or
    caption and kept or removed photos win for those fields, while `parent`, `embed`, `lock`, unknown
    fields, kept attachment metadata, and photos added concurrently by the other app are preserved
-   from the newest version on the homeserver. **Delete** asks `"Delete this post?"` (noting for
+   from the newest version on the homeserver. **Delete** asks `"Delete this post?"` (or `"Delete this rating?"`, scrolling on short screens and noting for
    photo posts that attached photos stay public in your files) before removing
    every version under `/pub/social/v1/posts/<id>/` while leaving shared `/pub/social/v1/files/`
    media intact. Both edits and deletes queue through the outbox when offline, update **You**,

@@ -45,7 +45,8 @@ SHA-256 go to the log.
 | A later check no longer offers the update | **Install** or **Try again** checks in the dialog, which says why |
 
 **Cancel** on a check dialog closes it. The check still ends, and a found update then waits behind
-Settings (the dot, the card), and the map offers it at a later start.
+Settings (the dot, the card), and the map offers it at a later start. All update dialogs scroll their
+body when height is short (such as in landscape at 200 % font) so the buttons stay reachable.
 
 ## Where a found update shows
 

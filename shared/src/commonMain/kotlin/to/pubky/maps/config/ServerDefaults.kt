@@ -300,6 +300,7 @@ object ServerDefaults {
             ),
             AttributionLink("Gasvaktin", "https://gasvaktin.is/"),
             AttributionLink("FuelWatch", "https://www.fuelwatch.wa.gov.au/"),
+            AttributionLink("Comisión Reguladora de Energía", "https://www.gob.mx/cre"),
         )
     val ndwChargers =
         AttributionLink("NDW Open Data (CC0 1.0)", "https://opendata.ndw.nu", chipLabel = "NDW Open Data")

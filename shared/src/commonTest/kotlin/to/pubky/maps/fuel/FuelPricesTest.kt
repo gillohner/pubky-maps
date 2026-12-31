@@ -4571,4 +4571,201 @@ class FuelPricesTest {
             assertEquals(brand.lowercase(), normalizeFuelBrand(brand), brand)
         }
     }
+
+    @Test
+    fun formatsMxnPricesEnforcesBoundsAndMatchesMexicanQueriesAndBrands() {
+        assertTrue("mx" in SUPPORTED_FUEL_COUNTRIES)
+        assertEquals("MXN", defaultCurrencyForCountry("mx"))
+        assertEquals("MX$23.99", formatFuelPrice(23.99, "L", includeLiterUnit = false, currency = "MXN"))
+        assertEquals("MX$23.99/L", formatFuelPrice(23.99, "L", includeLiterUnit = true, currency = "MXN"))
+        assertEquals("MX$24.00", formatFuelPrice(24.0, "L", includeLiterUnit = false, currency = "MXN"))
+        assertEquals("mx" to "cre-2039", parseFuelStationUri("fuel:mx:cre-2039"))
+
+        val raw =
+            """
+            {
+              "country": "mx",
+              "currency": "MXN",
+              "fetchedAt": 1798682404,
+              "sourceUpdatedAt": 1798682404,
+              "stations": [
+                {
+                  "id": "cre-2039",
+                  "lat": 19.38992,
+                  "lon": -99.17508,
+                  "name": "INN NUEVA YORK S.A. DE C.V.",
+                  "prices": [
+                    {"grade": "petrol87", "price": 9.99, "at": 1798682404},
+                    {"grade": "petrol87", "price": 23.99, "at": 1798682404},
+                    {"grade": "petrol91", "price": 26.49, "at": 1798682404},
+                    {"grade": "diesel", "price": 25.89, "at": 1798682404}
+                  ]
+                },
+                {
+                  "id": "cre-2040",
+                  "lat": 25.67123,
+                  "lon": -100.3104,
+                  "name": "PETROMAX S.A. DE C.V.",
+                  "prices": [
+                    {"grade": "petrol87", "price": 24.49, "at": 1798682404},
+                    {"grade": "petrol91", "price": 100.00, "at": 1798682404},
+                    {"grade": "diesel", "price": 100.01, "at": 1798682404}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val parsed = parseFuelCountryBundle(raw, expectedCountry = "mx")
+        assertEquals(2, parsed.stations.size)
+        assertEquals(
+            listOf(FuelGrade.Petrol87, FuelGrade.Petrol91, FuelGrade.Diesel),
+            parsed.stations[0].prices.map { it.grade },
+        )
+        assertEquals(
+            listOf(FuelGrade.Petrol87, FuelGrade.Petrol91),
+            parsed.stations[1].prices.map { it.grade },
+        )
+        val mxnEntry = parsed.stations[0].prices.first()
+        assertEquals("MXN", mxnEntry.currency)
+        assertEquals(23.99 / 21.0, mxnEntry.euroPriceForSort(), 1e-9)
+
+        val mx = listOf(FuelGrade.Diesel, FuelGrade.Petrol87, FuelGrade.Petrol91)
+        assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery("magna", mx))
+        assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery("regular", mx))
+        assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery("octane 87", mx))
+        assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery("gasolina", mx))
+        assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("premium", mx))
+        assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("gasolina premium", mx))
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("diésel", mx))
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("gasoleo premium", mx))
+        assertEquals(FuelGrade.Petrol87, preferredFuelGradeForQuery("Petrol station", mx, preferredFuel = "fuel:octane_87"))
+        assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("Petrol station", mx, preferredFuel = "fuel:octane_92"))
+        // Bare 87 in an address/road name never picks Petrol 87, and explicit 95/e5 stays null when absent.
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("station 87 Reforma", mx))
+        assertNull(preferredFuelGradeForQuery("petrol 95", mx))
+        assertNull(preferredFuelGradeForQuery("e5", mx))
+        val wa = listOf(FuelGrade.Diesel, FuelGrade.Petrol91, FuelGrade.Petrol95)
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("premium", wa))
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("magna", wa))
+
+        // SearchRanking boosts a Mexican station tagged fuel:octane_91=no + fuel:octane_92=yes when My vehicle is Petrol 91.
+        val cdmx = GeoPoint(19.39, -99.17)
+        val octane92Station =
+            OfflinePlace(
+                osm = OsmId(OsmType.Node, 8101),
+                name = "Pemex Premium",
+                point = GeoPoint(19.392, -99.17),
+                category = "Petrol station",
+                key = "amenity",
+                value = "fuel",
+                facts = mapOf("amenity" to "fuel", "fuel:octane_91" to "no", "fuel:octane_92" to "yes"),
+            )
+        val dieselOnlyCloser =
+            OfflinePlace(
+                osm = OsmId(OsmType.Node, 8102),
+                name = "Pemex Diesel",
+                point = GeoPoint(19.3905, -99.17),
+                category = "Petrol station",
+                key = "amenity",
+                value = "fuel",
+                facts = mapOf("amenity" to "fuel", "fuel:diesel" to "yes"),
+            )
+        val rankedByOctane91 =
+            SearchRanking.rank(
+                query = "fuel",
+                area = SearchArea(centre = cdmx, zoom = 14.0, halfDiagonalMeters = 2_000.0),
+                photon = emptyList(),
+                pinakes = emptyList(),
+                overpass = listOf(dieselOnlyCloser, octane92Station),
+                scope = SearchScope.ThisArea,
+                filters = SearchFilters(),
+                category = SearchCategory(tags = listOf(OsmTag("amenity", "fuel")), kind = PlaceKind.Fuel),
+                preferredFuel = "fuel:octane_91",
+            )
+        assertEquals("Pemex Premium", rankedByOctane91.first().place.name)
+
+        val mxMeta =
+            FuelCountryMeta(
+                country = "mx",
+                sourceName = "Comisión Reguladora de Energía",
+                sourceUrl = "https://www.gob.mx/cre",
+                currency = "MXN",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = 1_798_682_404L,
+                sourceUpdatedAt = 1_798_682_404L,
+                file = "mx.json.gz",
+            )
+        assertEquals(
+            "Diesel MX$25.89 · Petrol 91 MX$26.49",
+            fuelSummaryText(FuelStationPrices(parsed.stations[0], mxMeta), null, 1_798_682_500L),
+        )
+        assertEquals(
+            "Petrol 87 MX$23.99 · Diesel MX$25.89",
+            fuelSummaryText(FuelStationPrices(parsed.stations[0], mxMeta), FuelGrade.Petrol87, 1_798_682_500L),
+        )
+        val pins =
+            searchFuelPins(
+                results =
+                    listOf(
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    uri = "osm:node/1",
+                                    name = "Pemex",
+                                    point = GeoPoint(19.38992, -99.17508),
+                                    osm = OsmId(OsmType.Node, 1),
+                                    source = PlaceSource.Map,
+                                ),
+                            kind = PlaceKind.Fuel,
+                            inView = true,
+                            fuelPrices = FuelStationPrices(parsed.stations[0], mxMeta),
+                        ),
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    uri = "osm:node/2",
+                                    name = "Petro Seven",
+                                    point = GeoPoint(25.67123, -100.3104),
+                                    osm = OsmId(OsmType.Node, 2),
+                                    source = PlaceSource.Map,
+                                ),
+                            kind = PlaceKind.Fuel,
+                            inView = true,
+                            fuelPrices = FuelStationPrices(parsed.stations[1], mxMeta),
+                        ),
+                    ),
+                preferredGrade = FuelGrade.Petrol87,
+                nowEpochSec = 1_798_682_500L,
+            )
+        assertEquals(listOf("MX$23.99", "MX$24.49"), pins.map { it.label })
+        assertEquals(listOf(true, false), pins.map { it.isCheapest })
+
+        // Unbranded CRE permittee name matches OSM Pemex within 100 m; Petromax matches Petro Seven up to 150 m.
+        val loaded = LoadedFuelCountry(mxMeta, parsed.stations)
+        assertEquals(
+            "cre-2039",
+            matchSingleFuelStation(
+                point = GeoPoint(19.3900, -99.1751),
+                name = "Pemex",
+                brand = "Pemex",
+                operator = "PEMEX",
+                loaded = loaded,
+            )?.station?.id,
+        )
+        assertEquals(
+            "cre-2040",
+            matchSingleFuelStation(
+                point = GeoPoint(25.6723, -100.3104),
+                name = "Petro Seven",
+                brand = "Petro Seven",
+                operator = null,
+                loaded = loaded,
+            )?.station?.id,
+        )
+        assertEquals(emptySet(), knownFuelBrandsFromName("Arco de la Independencia"))
+        assertEquals("oxxo gas", normalizeFuelBrand("Oxxo"))
+        assertEquals("gulf", normalizeFuelBrand("Gulf"))
+        assertEquals("arco", normalizeFuelBrand("Arco"))
+    }
 }

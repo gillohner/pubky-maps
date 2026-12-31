@@ -9,6 +9,7 @@ information about the app.
 Settings has six groups. Each row has an icon, a title and one line under it, and its end says
 what a tap does: a chevron opens a page, `open_in_new` opens a link in the browser, a switch flips,
 and a row without an end opens a dialog (its line shows the current choice) or only informs.
+Confirmation, reset, and vehicle dimension dialogs scroll vertically on short or large-font screens.
 
 | Group | Row | What it does | Details |
 | --- | --- | --- | --- |
@@ -23,7 +24,7 @@ and a row without an end opens a dialog (its line shows the current choice) or o
 | Map | Map data | Opens the map's own **Map data** sheet over Settings, with the credits of every server list and **Report a map error**; Back closes it, and TalkBack reaches only the sheet while it is open | [Map](map.md#controls), [Data sources](../data-sources.md) |
 | Privacy | Show guidance on the lock screen | Show only active turn-by-turn guidance over Android's secure lock screen (on by default) | [Directions](directions.md#on-the-lock-screen) |
 | Privacy | What is stored online | Choose where Bookmarks, Collections and photo locations go | [Privacy](privacy.md#what-is-stored-online) |
-| Privacy | Clear search history | Delete recent searches (asks first). With none, the row only says so | [Search](search.md#recent-searches) |
+| Privacy | Clear search history | Delete recent searches (asks first, scrolling on short screens). With none, the row only says so | [Search](search.md#recent-searches) |
 | Privacy | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
 | Local rules | Mushroom picking bans | Opens its page: switch whether banned days or hours mark an area closed and turn off sharing finds (on by default), list covered countries and cantons with sources and check dates | [Map](map.md#foraging) |
 | Local rules | Camera rules by country | Opens its page: switch whether country rules hide cameras in Switzerland and Liechtenstein and group cameras in France into 4 km danger zones (on by default), list countries with sources and check dates | [Directions](directions.md#the-route-sheet) |
@@ -93,7 +94,7 @@ Every service has an ordered list of servers:
 - Panoramax
 - Terrain map, Satellite map, Transit layer, Cycling layer, Hiking layer (the Layers panel's tiles)
 - Bitcoin layer (BTC Map)
-- Fuel prices (`fuel-manifest.json` and per-country gzipped bundles built by CI for `fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `au`)
+- Fuel prices (`fuel-manifest.json` and per-country gzipped bundles built by CI for `fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `au`, `mx`)
 - Foraging forecast (Open-Meteo)
 - Departures (Transport API and Transitous / MOTIS)
 - Pkarr relays
@@ -102,7 +103,7 @@ Every service has an ordered list of servers:
 
 Server lists shows them in groups: Map, Map layers (the five lists of the Layers panel's tiles,
 the Bitcoin layer's and the Foraging forecast's),
-Search and places (including Fuel prices), Directions, OpenStreetMap and Pubky. You can add, remove, reorder and reset them. A server you add to the Places (Pinakes) list is
+Search and places (including Fuel prices), Directions, OpenStreetMap and Pubky. You can add, remove, reorder and reset them (the reset dialog scrolls on short screens). A server you add to the Places (Pinakes) list is
 asked for its `/v1/info` first, with the search timeouts (5 s to connect, 8 s in all), while the
 button says "Checking…":
 

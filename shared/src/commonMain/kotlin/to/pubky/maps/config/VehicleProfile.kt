@@ -263,6 +263,7 @@ data class VehicleProfile(
                 "fuel:e5",
                 "fuel:octane_98",
                 "fuel:octane_91",
+                "fuel:octane_87",
                 "fuel:octane_100",
                 "fuel:e85",
             )

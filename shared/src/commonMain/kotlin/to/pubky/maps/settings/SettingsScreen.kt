@@ -409,7 +409,11 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear search history?") },
-            text = { Text("Your recent searches are deleted from this phone.") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Your recent searches are deleted from this phone.")
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false

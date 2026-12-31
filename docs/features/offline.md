@@ -221,7 +221,9 @@ region's name ("Download Zürich", "Pause the download of Zürich").
 ### Wi-Fi and mobile data
 
 - With **Download on Wi-Fi only** on, a download started on mobile data asks: **Wait for Wi-Fi** or
-  **Download now**. Download all and Update ask the same.
+  **Download now**. Download all and Update ask the same. Both the mobile-data question and region
+  or custom-area delete dialogs scroll their body when height is short (such as in landscape at
+  200 % font) so the buttons stay reachable.
 - A download waiting for Wi-Fi starts when the phone is on a network Android does not count as
   metered, and goes back to waiting when the phone leaves it.
 - With the switch off, downloads use any network.

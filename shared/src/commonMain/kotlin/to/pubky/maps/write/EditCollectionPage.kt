@@ -345,7 +345,11 @@ internal fun EditCollectionPage(
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text("Discard changes?") },
-            text = { Text("Your changes to this collection have not been saved.") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Your changes to this collection have not been saved.")
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDiscard = false

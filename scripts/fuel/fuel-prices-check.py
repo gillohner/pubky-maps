@@ -427,6 +427,81 @@ class BuildFuelPricesTest(unittest.TestCase):
             )
             self.assertEqual(["it-old00000.json.gz"], obsolete)
 
+    def _run_prune_with_fake_gh(
+        self, root: Path, view_exit: int, failing_delete: str, failing_age_hours: int = 3
+    ) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """Runs prune-fuel-assets.py against a fake `gh` that lists `it-old*`/`fr-old*`/`hr-old*` and fails as told."""
+        now = datetime.now(timezone.utc).timestamp()
+
+        def ago(hours: int) -> str:
+            return datetime.fromtimestamp(now - hours * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        manifest = root / "fuel-manifest.json"
+        manifest.write_text(json.dumps({"version": 1, "countries": [{"country": "it", "file": "it-curr0000.json.gz"}]}), encoding="utf-8")
+        assets = {
+            "assets": [
+                {"name": "fuel-manifest.json", "updatedAt": "2020-01-01T00:00:00Z"},
+                {"name": "it-curr0000.json.gz", "updatedAt": "2020-01-01T00:00:00Z"},
+                {"name": "fr-old00000.json.gz", "updatedAt": ago(3)},
+                {"name": "hr-old00000.json.gz", "updatedAt": ago(failing_age_hours)},
+                {"name": "it-old00000.json.gz", "updatedAt": ago(3)},
+            ]
+        }
+        (root / "assets.json").write_text(json.dumps(assets), encoding="utf-8")
+        deleted = root / "deleted.txt"
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        fake_gh = bin_dir / "gh"
+        fake_gh.write_text(
+            textwrap.dedent(
+                f"""\
+                #!/bin/sh
+                if [ "$2" = view ]; then
+                  [ {view_exit} -eq 0 ] || {{ echo "HTTP 500: Server Error" >&2; exit {view_exit}; }}
+                  cat "{root / 'assets.json'}"
+                  exit 0
+                fi
+                if [ "$4" = "{failing_delete}" ]; then echo "HTTP 500: Server Error" >&2; exit 1; fi
+                echo "$4" >> "{deleted}"
+                """
+            ),
+            encoding="utf-8",
+        )
+        fake_gh.chmod(0o755)
+        env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+        result = subprocess.run(
+            [sys.executable, "-I", str(HERE / "prune-fuel-assets.py"), "--manifest", str(manifest), "--repo", "owner/repo"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        names = deleted.read_text(encoding="utf-8").split() if deleted.exists() else []
+        return result, names
+
+    def test_prune_warns_on_a_failed_delete_and_deletes_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, deleted = self._run_prune_with_fake_gh(Path(tmp), view_exit=0, failing_delete="hr-old00000.json.gz")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(["fr-old00000.json.gz", "it-old00000.json.gz"], deleted)
+            self.assertIn("::warning::could not delete hr-old00000.json.gz", result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_prune_fails_when_a_file_due_for_a_day_still_cannot_be_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1 h before it may be deleted, then a day of runs that could not delete it.
+            result, deleted = self._run_prune_with_fake_gh(Path(tmp), view_exit=0, failing_delete="hr-old00000.json.gz", failing_age_hours=26)
+            self.assertEqual(1, result.returncode, result.stdout)
+            self.assertEqual(["fr-old00000.json.gz", "it-old00000.json.gz"], deleted)
+            self.assertIn("::error::could not delete files due for a day: hr-old00000.json.gz", result.stdout)
+
+    def test_prune_warns_when_the_release_cannot_be_listed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, deleted = self._run_prune_with_fake_gh(Path(tmp), view_exit=1, failing_delete="")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual([], deleted)
+            self.assertIn("::warning::could not list the fuel-prices release's files", result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+
     def test_dk_merges_ok_shell_and_q8_with_dkk_currency_and_prev_coords(self):
         ok_payload = {
             "items": [
@@ -1959,6 +2034,250 @@ class BuildFuelPricesTest(unittest.TestCase):
                 stale_dir = root / "stale"
                 with self.assertRaises(RuntimeError):
                     MOD.build(["au"], stale_dir, good_dir, now_epoch=fetched_at + 4 * 86400)
+        finally:
+            MOD.http_get = orig_get
+
+    def _mx_places_xml(self, rows: list[tuple[str, str, float, float]]) -> bytes:
+        items = "\n".join(
+            f'<place place_id="{pid}"><name>{name}</name><cre_id>PL/{pid}</cre_id>'
+            f"<location><x>{lon}</x><y>{lat}</y></location></place>"
+            for pid, name, lat, lon in rows
+        )
+        return ("\ufeff<?xml version=\"1.0\" encoding=\"utf-8\"?><places>" + items + "</places>").encode("utf-8")
+
+    def _mx_prices_xml(self, rows: list[tuple[str, list[tuple[str, str]]]]) -> bytes:
+        items = []
+        for pid, prices in rows:
+            gp = "".join(f'<gas_price type="{kind}">{val}</gas_price>' for kind, val in prices)
+            items.append(f'<place place_id="{pid}">{gp}</place>')
+        return ("\ufeff<?xml version=\"1.0\" encoding=\"utf-8\"?><places>" + "".join(items) + "</places>").encode("utf-8")
+
+    def test_mx_joins_places_prices_bounds_and_rejects_bad_coords_or_xml(self):
+        fetched_at = 1_798_682_200
+        places_xml = self._mx_places_xml([
+            ("2039", "ESTACION HIPODROMO, S.A. DE C.V.", 32.47641, -116.9214),
+            ("2040", "PETROMAX S.A. DE C.V.", 25.67123, -100.3104),
+            ("13014", "ZERO COORDS S.A.", 0.0, 0.0),
+            ("99999", "OUTSIDE MEXICO", 40.7128, -74.0060),
+        ])
+        prices_xml = self._mx_prices_xml([
+            ("2039", [("regular", "23.99"), ("regular", "24.19"), ("premium", "26.49"), ("diesel", "25.89")]),
+            ("2040", [("regular", "0.01"), ("regular", "9.99"), ("premium", "10.00"), ("diesel", "100.00"), ("diesel", "100.01")]),
+            ("13014", [("regular", "23.50"), ("diesel", "25.50")]),
+            ("99999", [("regular", "23.50"), ("diesel", "25.50")]),
+            ("88888", [("regular", "23.50"), ("diesel", "25.50")]),
+        ])
+        out = MOD.parse_mx_feeds(places_xml, prices_xml, fetched_at=fetched_at)
+        self.assertEqual("mx", out["country"])
+        self.assertEqual("MXN", out["currency"])
+        self.assertEqual(fetched_at, out["sourceUpdatedAt"])
+        self.assertEqual(2, len(out["stations"]))
+        by_id = {s["id"]: s for s in out["stations"]}
+        s1 = by_id["cre-2039"]
+        self.assertIsNone(s1.get("brand"))
+        self.assertEqual("ESTACION HIPODROMO, S.A. DE C.V.", s1["name"])
+        self.assertEqual(
+            [
+                {"grade": "petrol87", "price": 23.99, "at": fetched_at},
+                {"grade": "petrol91", "price": 26.49, "at": fetched_at},
+                {"grade": "diesel", "price": 25.89, "at": fetched_at},
+            ],
+            s1["prices"],
+        )
+        s2 = by_id["cre-2040"]
+        self.assertEqual(
+            [
+                {"grade": "petrol91", "price": 10.0, "at": fetched_at},
+                {"grade": "diesel", "price": 100.0, "at": fetched_at},
+            ],
+            s2["prices"],
+        )
+
+        # NaN and Inf coordinates and unknown <gas_price type=...> are dropped cleanly.
+        nan_places = self._mx_places_xml([("2039", "GOOD", 19.43, -99.13)])
+        nan_places = nan_places.replace(
+            b"</places>",
+            b'<place place_id="777"><name>NAN</name><location><x>NaN</x><y>19.4</y></location></place>'
+            b'<place place_id="778"><name>INF</name><location><x>-99.1</x><y>Infinity</y></location></place></places>',
+        )
+        out_nan = MOD.parse_mx_feeds(
+            nan_places,
+            self._mx_prices_xml([
+                ("2039", [("regular", "23.99"), ("premium", "26.49"), ("unknown_grade", "20.00"), ("diesel", "25.89")]),
+                ("777", [("regular", "23.99")]),
+                ("778", [("regular", "23.99")]),
+            ]),
+            fetched_at=fetched_at,
+        )
+        self.assertEqual(["cre-2039"], [s["id"] for s in out_nan["stations"]])
+        self.assertEqual(["petrol87", "petrol91", "diesel"], [p["grade"] for p in out_nan["stations"][0]["prices"]])
+
+        # Slight Last-Modified skew (<= 900 s) clamps to fetched_at rather than raising.
+        clamped = MOD.parse_mx_feeds(places_xml, prices_xml, fetched_at=fetched_at, source_updated=fetched_at + 300)
+        self.assertEqual(fetched_at, clamped["sourceUpdatedAt"])
+
+        with self.assertRaises(ValueError):
+            MOD.parse_mx_feeds(places_xml, prices_xml, fetched_at=fetched_at, source_updated=fetched_at + 1800)
+        with self.assertRaisesRegex(ValueError, "DOCTYPE"):
+            MOD._mx_root(b"<!DOCTYPE foo><places/>", "places")
+        with self.assertRaisesRegex(ValueError, "not UTF-8|NUL"):
+            MOD._mx_root("<places/>".encode("utf-16-le"), "places")
+
+    def test_mx_keeps_previous_file_on_missing_or_shrunk_core_grades_and_fetch_error(self):
+        fetched_at = 1_798_682_200
+        ten_places = self._mx_places_xml([(str(100 + i), f"GAS {i}", 19.4 + i * 0.01, -99.1) for i in range(10)])
+        ten_prices = self._mx_prices_xml(
+            [(str(100 + i), [("regular", "23.99"), ("premium", "26.49"), ("diesel", "25.89")]) for i in range(10)]
+        )
+        half_diesel = self._mx_prices_xml(
+            [
+                (str(100 + i), [("regular", "23.99"), ("premium", "26.49")] + ([("diesel", "25.89")] if i < 5 else []))
+                for i in range(10)
+            ]
+        )
+        no_regular = self._mx_prices_xml(
+            [(str(100 + i), [("premium", "26.49"), ("diesel", "25.89")]) for i in range(10)]
+        )
+        no_premium = self._mx_prices_xml(
+            [(str(100 + i), [("regular", "23.99"), ("diesel", "25.89")]) for i in range(10)]
+        )
+        half_premium = self._mx_prices_xml(
+            [
+                (str(100 + i), [("regular", "23.99"), ("diesel", "25.89")] + ([("premium", "26.49")] if i < 5 else []))
+                for i in range(10)
+            ]
+        )
+
+        with self.assertRaises(ValueError):
+            MOD.parse_mx_feeds(ten_places, no_regular, fetched_at)
+        with self.assertRaises(ValueError):
+            MOD.parse_mx_feeds(ten_places, no_premium, fetched_at)
+        with self.assertRaises(ValueError):
+            MOD.parse_mx_feeds(ten_places, half_diesel, fetched_at, {"petrol87": 10, "petrol91": 10, "diesel": 10})
+        with self.assertRaises(ValueError):
+            MOD.parse_mx_feeds(ten_places, half_premium, fetched_at, {"petrol87": 10, "petrol91": 10, "diesel": 10})
+
+        orig_get = MOD.http_get
+        current_prices = ten_prices
+        fail_places = False
+
+        def fake_get(url, **kwargs):
+            if "places" in url:
+                if fail_places:
+                    raise OSError("places down")
+                return {}, ten_places
+            return {"last-modified": "Thu, 31 Dec 2026 02:00:00 GMT"}, current_prices
+
+        MOD.http_get = fake_get
+        try:
+            lm_out = MOD.fetch_mx(fetched_at + 3600)
+            self.assertEqual(1_798_682_400, lm_out["sourceUpdatedAt"])
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                good_dir = root / "good"
+                manifest = MOD.build(["mx"], good_dir, None, now_epoch=fetched_at)
+                entry = manifest["countries"][0]
+                self.assertEqual("mx", entry["country"])
+                self.assertEqual("MXN", entry["currency"])
+                self.assertEqual(24, entry["rhythmHours"])
+                self.assertEqual(168, entry["priceRhythmHours"])
+                self.assertEqual(10, entry["stationCount"])
+
+                current_prices = half_diesel
+                shrunk_dir = root / "shrunk"
+                fb = MOD.build(["mx"], shrunk_dir, good_dir, now_epoch=fetched_at + 3600)
+                self.assertEqual(fetched_at, fb["countries"][0]["fetchedAt"])
+
+                current_prices = ten_prices
+                fail_places = True
+                err_dir = root / "err"
+                fb2 = MOD.build(["mx"], err_dir, good_dir, now_epoch=fetched_at + 3600)
+                self.assertEqual(fetched_at, fb2["countries"][0]["fetchedAt"])
+
+                current_prices = no_premium
+                fail_places = False
+                no_prem_dir = root / "no_prem"
+                fb3 = MOD.build(["mx"], no_prem_dir, good_dir, now_epoch=fetched_at + 3600)
+                self.assertEqual(fetched_at, fb3["countries"][0]["fetchedAt"])
+        finally:
+            MOD.http_get = orig_get
+
+    def test_mx_frozen_feed_keeps_previous_times_and_moves_on_change(self):
+        t0 = 1_798_682_200
+        t1 = t0 + 2 * 3600
+        t2 = t0 + 25 * 3600
+        t3 = t0 + 27 * 3600
+        places_a = self._mx_places_xml([("100", "GAS A", 19.43, -99.13), ("101", "GAS B", 19.44, -99.14)])
+        places_reordered_renamed = self._mx_places_xml(
+            [("101", "GAS B RENAMED", 19.44, -99.14), ("100", "GAS A", 19.43, -99.13)]
+        )
+        prices_v1 = self._mx_prices_xml([
+            ("100", [("regular", "23.99"), ("premium", "26.49"), ("diesel", "25.89")]),
+            ("101", [("regular", "24.19"), ("premium", "26.69"), ("diesel", "25.99")]),
+        ])
+        prices_v1_reordered = self._mx_prices_xml([
+            ("101", [("diesel", "25.99"), ("premium", "26.69"), ("regular", "24.19")]),
+            ("100", [("diesel", "25.89"), ("premium", "26.49"), ("regular", "23.99")]),
+        ])
+        prices_v2_one_changed = self._mx_prices_xml([
+            ("100", [("regular", "23.99"), ("premium", "26.49"), ("diesel", "25.89")]),
+            ("101", [("regular", "24.29"), ("premium", "26.69"), ("diesel", "25.99")]),
+        ])
+
+        orig_get = MOD.http_get
+        cur_places = places_a
+        cur_prices = prices_v1
+        price_headers: dict[str, str] = {}
+
+        def fake_get(url, **kwargs):
+            if "places" in url:
+                return {}, cur_places
+            return dict(price_headers), cur_prices
+
+        MOD.http_get = fake_get
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                d1 = root / "d1"
+                d2 = root / "d2"
+                d3 = root / "d3"
+                d4 = root / "d4"
+
+                # First run without a previous file: uses fetched_at (even if Last-Modified is unreadable).
+                price_headers = {"last-modified": "not-a-valid-date"}
+                m1 = MOD.build(["mx"], d1, None, now_epoch=t0)
+                self.assertEqual(t0, m1["countries"][0]["sourceUpdatedAt"])
+                j1 = json.loads(gzip.decompress((d1 / m1["countries"][0]["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual(t0, j1["sourceUpdatedAt"])
+                self.assertTrue(all(p["at"] == t0 for st in j1["stations"] for p in st["prices"]))
+
+                # Two hours later with identical prices (different XML order/name, absent Last-Modified): keeps t0.
+                cur_places = places_reordered_renamed
+                cur_prices = prices_v1_reordered
+                price_headers = {}
+                m2 = MOD.build(["mx"], d2, d1, now_epoch=t1)
+                self.assertEqual(t1, m2["countries"][0]["fetchedAt"])
+                self.assertEqual(t0, m2["countries"][0]["sourceUpdatedAt"])
+                j2 = json.loads(gzip.decompress((d2 / m2["countries"][0]["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual(t0, j2["sourceUpdatedAt"])
+                self.assertTrue(all(p["at"] == t0 for st in j2["stations"] for p in st["prices"]))
+
+                # 25 hours later with still identical prices (unreadable Last-Modified): keeps t0 so app marks Old.
+                price_headers = {"last-modified": "not-a-valid-date"}
+                m3 = MOD.build(["mx"], d3, d2, now_epoch=t2)
+                self.assertEqual(t2, m3["countries"][0]["fetchedAt"])
+                self.assertEqual(t0, m3["countries"][0]["sourceUpdatedAt"])
+                j3 = json.loads(gzip.decompress((d3 / m3["countries"][0]["file"]).read_bytes()).decode("utf-8"))
+                self.assertTrue(all(p["at"] == t0 for st in j3["stations"] for p in st["prices"]))
+
+                # One changed price moves sourceUpdatedAt and price timestamps to t3.
+                cur_prices = prices_v2_one_changed
+                price_headers = {}
+                m4 = MOD.build(["mx"], d4, d3, now_epoch=t3)
+                self.assertEqual(t3, m4["countries"][0]["sourceUpdatedAt"])
+                j4 = json.loads(gzip.decompress((d4 / m4["countries"][0]["file"]).read_bytes()).decode("utf-8"))
+                self.assertEqual(t3, j4["sourceUpdatedAt"])
+                self.assertTrue(all(p["at"] == t3 for st in j4["stations"] for p in st["prices"]))
         finally:
             MOD.http_get = orig_get
 

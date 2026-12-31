@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -1338,7 +1339,11 @@ private fun DeleteCollectionDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Delete “${list.name}”?") },
-        text = { Text(where + extra) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(where + extra)
+            }
+        },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text("Delete", color = MaterialTheme.colorScheme.error)

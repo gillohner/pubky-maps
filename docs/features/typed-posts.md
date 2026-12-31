@@ -50,7 +50,7 @@ under `/pub/social/v1/posts/`. With the switch on, the sign-in also asks Pubky R
 
 - Signed in before you switched them on, your sign-in already allows writing social `rating` posts,
   while `/pub/maps/v1/posts/` and `/priv/maps/v1/posts/` are not allowed yet (new routes stay on
-  this phone until you sign in again). Switching on then asks "Sign in again?", and Experimental
+  this phone until you sign in again). Switching on then asks "Sign in again?" (or "Sign in again later" while changes wait, both scrolling on short screens), and Experimental
   shows a **Sign in again** row until you do. Signing in again signs you out and starts a new
   sign-in at once.
 - While changes wait on the phone to be sent, the app does not sign you out for this: it says to
@@ -126,7 +126,7 @@ under **You → Posts** with **Delete**.
 Your own sent `maps` typed posts have **Delete** (TalkBack: "Delete typed post") while your sign-in
 allows `/pub/maps/v1/posts/`; social **Rating** posts can always be deleted. Without the maps
 permission, the section says to sign in again in Settings → Experimental for `maps` posts. Delete
-asks first ("Delete this typed post?"), then deletes every version of it through the outbox, and
+asks first ("Delete this typed post?", scrolling on short screens), then deletes every version of it through the outbox, and
 hides it at once, also after a restart while the delete waits. Once the homeserver confirms the
 delete, the kept index forgets the post too; a delete the homeserver refuses shows the post again,
 with a message.

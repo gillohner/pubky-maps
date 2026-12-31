@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -134,7 +136,11 @@ internal fun TypedPostsSection(
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete this typed post?") },
-            text = { Text("It is deleted from your homeserver. Apps and indexers that read it may still show it for a while.") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("It is deleted from your homeserver. Apps and indexers that read it may still show it for a while.")
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null

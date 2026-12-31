@@ -22,7 +22,7 @@ import kotlin.math.roundToLong
 import kotlin.time.Instant
 
 /** Supported keyless countries whose fuel-price feeds are built into per-country files. */
-val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk", "lu", "be", "is", "au")
+val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk", "lu", "be", "is", "au", "mx")
 
 /** Supported countries whose feed holds only the legal maximum price, no station's own price. */
 val COUNTRY_MAX_ONLY_FUEL_COUNTRIES: Set<String> = setOf("lu", "be")
@@ -39,6 +39,9 @@ internal const val MIN_PLAUSIBLE_ISK_FUEL_PRICE = 50.0
 /** Minimum plausible fuel price in AUD/unit. */
 internal const val MIN_PLAUSIBLE_AUD_FUEL_PRICE = 0.50
 
+/** Minimum plausible fuel price in MXN/unit. */
+internal const val MIN_PLAUSIBLE_MXN_FUEL_PRICE = 10.0
+
 /** Maximum plausible fuel price in EUR/unit. */
 internal const val MAX_PLAUSIBLE_FUEL_PRICE = 10.0
 
@@ -51,6 +54,9 @@ internal const val MAX_PLAUSIBLE_ISK_FUEL_PRICE = 1000.0
 /** Maximum plausible fuel price in AUD/unit. */
 internal const val MAX_PLAUSIBLE_AUD_FUEL_PRICE = 10.0
 
+/** Maximum plausible fuel price in MXN/unit. */
+internal const val MAX_PLAUSIBLE_MXN_FUEL_PRICE = 100.0
+
 /** Fixed DKK-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
 internal const val DKK_PER_EUR_FOR_SORT = 7.46
 
@@ -60,12 +66,16 @@ internal const val ISK_PER_EUR_FOR_SORT = 145.0
 /** Fixed AUD-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
 internal const val AUD_PER_EUR_FOR_SORT = 1.67
 
+/** Fixed MXN-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
+internal const val MXN_PER_EUR_FOR_SORT = 21.0
+
 /** Returns the default ISO 4217 currency code for a supported fuel-price [country]. */
 fun defaultCurrencyForCountry(country: String): String =
     when (country.lowercase()) {
         "dk" -> "DKK"
         "is" -> "ISK"
         "au" -> "AUD"
+        "mx" -> "MXN"
         else -> "EUR"
     }
 
@@ -74,6 +84,7 @@ internal fun minPlausibleFuelPrice(currency: String): Double =
         "DKK" -> MIN_PLAUSIBLE_DKK_FUEL_PRICE
         "ISK" -> MIN_PLAUSIBLE_ISK_FUEL_PRICE
         "AUD" -> MIN_PLAUSIBLE_AUD_FUEL_PRICE
+        "MXN" -> MIN_PLAUSIBLE_MXN_FUEL_PRICE
         else -> MIN_PLAUSIBLE_FUEL_PRICE
     }
 
@@ -82,6 +93,7 @@ internal fun maxPlausibleFuelPrice(currency: String): Double =
         "DKK" -> MAX_PLAUSIBLE_DKK_FUEL_PRICE
         "ISK" -> MAX_PLAUSIBLE_ISK_FUEL_PRICE
         "AUD" -> MAX_PLAUSIBLE_AUD_FUEL_PRICE
+        "MXN" -> MAX_PLAUSIBLE_MXN_FUEL_PRICE
         else -> MAX_PLAUSIBLE_FUEL_PRICE
     }
 
@@ -92,6 +104,7 @@ internal fun FuelPriceEntry.euroPriceForSort(): Double =
         "DKK" -> price / DKK_PER_EUR_FOR_SORT
         "ISK" -> price / ISK_PER_EUR_FOR_SORT
         "AUD" -> price / AUD_PER_EUR_FOR_SORT
+        "MXN" -> price / MXN_PER_EUR_FOR_SORT
         else -> Double.POSITIVE_INFINITY
     }
 
@@ -117,7 +130,8 @@ enum class FuelGrade(
     E10("e10", "E10", listOf("fuel:e10")),
     Petrol98("petrol98", "Petrol 98", listOf("fuel:octane_98")),
     Petrol100("petrol100", "Petrol 100", listOf("fuel:octane_100")),
-    Petrol91("petrol91", "Petrol 91", listOf("fuel:octane_91")),
+    Petrol91("petrol91", "Petrol 91", listOf("fuel:octane_91", "fuel:octane_92")),
+    Petrol87("petrol87", "Petrol 87", listOf("fuel:octane_87")),
     Lpg("lpg", "LPG", listOf("fuel:lpg")),
     Cng("cng", "CNG", listOf("fuel:cng"), defaultUnit = "kg"),
     CngM3("cng_m3", "CNG (m³)", listOf("fuel:cng"), defaultUnit = "m³"),
@@ -680,7 +694,8 @@ internal fun normalizeFuelUnit(
 
 /**
  * Formats a fuel price in [currency] (`EUR` 3 decimals with `€`, `AUD` 3 decimals with `A$`,
- * `DKK` 2 decimals with `kr`, `ISK` 1 decimal with `ISK`, others 2 decimals with ISO code).
+ * `MXN` 2 decimals with `MX$`, `DKK` 2 decimals with `kr`, `ISK` 1 decimal with `ISK`, others
+ * 2 decimals with ISO code).
  */
 fun formatFuelPrice(
     price: Double,
@@ -707,7 +722,11 @@ fun formatFuelPrice(
     val cents = (price * 100.0).roundToLong().coerceAtLeast(0L)
     val whole = cents / 100L
     val frac = (cents % 100L).toString().padStart(2, '0')
-    return if (code == "DKK") "$whole.$frac kr$suffix" else "$whole.$frac $code$suffix"
+    return when (code) {
+        "DKK" -> "$whole.$frac kr$suffix"
+        "MXN" -> "MX\$$whole.$frac$suffix"
+        else -> "$whole.$frac $code$suffix"
+    }
 }
 
 /** Formats a fuel price in euros with 3 decimal places without JVM-only formatters. */
@@ -798,7 +817,13 @@ private val ICELANDIC_PETROL_QUERY_REGEX = Regex("""\bbens[ií]n\b""")
  * Petrol 91 as its own fuel word ("ULP", "unleaded 91", "RON 91"), never a bare 91: a postcode, house
  * or road number ("station 91000", "N91") must not pick a grade that most countries do not sell.
  */
-private val PETROL_91_QUERY_REGEX = Regex("""\bulp\b|\b(?:petrol|unleaded|octane|ron)\s*91\b""")
+private val PETROL_91_QUERY_REGEX = Regex("""\bulp\b|\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*9[12]\b""")
+
+/** Petrol 87 / Magna / regular as its own fuel word, never a bare 87. */
+private val PETROL_87_QUERY_REGEX = Regex("""\bmagna\b|\bregular\b|\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*87\b""")
+
+/** Mexican Premium gasoline (`"premium"` / `"gasolina premium"`), matched only where Petrol 87 coexists. */
+private val MX_PREMIUM_QUERY_REGEX = Regex("""\b(?:gasolina\s+)?premium\b""")
 
 /** Grades shown, in this order, when a station has no price for the grade the user looks for. */
 internal val FUEL_FALLBACK_GRADES =
@@ -808,6 +833,7 @@ internal val FUEL_FALLBACK_GRADES =
         FuelGrade.E10,
         FuelGrade.Petrol98,
         FuelGrade.Petrol91,
+        FuelGrade.Petrol87,
         FuelGrade.Lpg,
         FuelGrade.Cng,
     )
@@ -849,6 +875,7 @@ fun preferredFuelGradeForQuery(
             "fuel:diesel" in requiredFactKeys ||
                 "fuel:HGV_diesel" in requiredFactKeys ||
                 q.contains("diesel") ||
+                q.contains("diésel") ||
                 q.contains("dísel") ||
                 q.contains("disel") ||
                 q.contains("gazole") ||
@@ -893,27 +920,40 @@ fun preferredFuelGradeForQuery(
                 listOf(FuelGrade.E10, FuelGrade.Petrol95)
             }
 
-            // A Petrol 91 word where nobody sells it falls through: "petrol 91" to petrol, "ULP" to the defaults.
+            // A Petrol 91 / 87 word where nobody sells it falls through to petrol or the defaults.
             "fuel:octane_91" in requiredFactKeys ||
-                (PETROL_91_QUERY_REGEX.containsMatchIn(q) && FuelGrade.Petrol91 in available) -> {
+                "fuel:octane_92" in requiredFactKeys ||
+                (
+                    (
+                        PETROL_91_QUERY_REGEX.containsMatchIn(q) ||
+                            (FuelGrade.Petrol87 in available && MX_PREMIUM_QUERY_REGEX.containsMatchIn(q))
+                    ) &&
+                        FuelGrade.Petrol91 in available
+                ) -> {
                 listOf(FuelGrade.Petrol91)
+            }
+
+            "fuel:octane_87" in requiredFactKeys ||
+                (PETROL_87_QUERY_REGEX.containsMatchIn(q) && FuelGrade.Petrol87 in available) -> {
+                listOf(FuelGrade.Petrol87)
             }
 
             "fuel:octane_95" in requiredFactKeys ||
                 "fuel:e5" in requiredFactKeys ||
                 q.contains("95") ||
-                q.contains("e5") ||
+                q.contains("e5") -> {
+                listOf(FuelGrade.Petrol95, FuelGrade.E10)
+            }
+
+            !q.contains("petrol station") &&
                 (
-                    !q.contains("petrol station") &&
-                        (
-                            q.contains("petrol") ||
-                                q.contains("benzin") ||
-                                ICELANDIC_PETROL_QUERY_REGEX.containsMatchIn(q) ||
-                                q.contains("benzina") ||
-                                q.contains("gasolina")
-                        )
+                    q.contains("petrol") ||
+                        q.contains("benzin") ||
+                        ICELANDIC_PETROL_QUERY_REGEX.containsMatchIn(q) ||
+                        q.contains("benzina") ||
+                        q.contains("gasolina")
                 ) -> {
-                listOf(FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol91)
+                listOf(FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol87, FuelGrade.Petrol91)
             }
 
             else -> {

@@ -4,7 +4,11 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -71,6 +75,8 @@ class PlaceCopyTest {
     private val actions =
         PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
 
+    private val haptics = mutableListOf<HapticFeedbackType>()
+
     private val clipboard: ClipboardManager
         get() = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
 
@@ -83,11 +89,21 @@ class PlaceCopyTest {
 
     @Before
     fun showPage() {
+        haptics.clear()
         compose.setContent {
             PubkyMapsTheme {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    PlaceHeader(page, context, actions)
-                    PlaceSections(page, context, actions)
+                CompositionLocalProvider(
+                    LocalHapticFeedback provides
+                        object : HapticFeedback {
+                            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                                haptics.add(hapticFeedbackType)
+                            }
+                        },
+                ) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        PlaceHeader(page, context, actions)
+                        PlaceSections(page, context, actions)
+                    }
                 }
             }
         }
@@ -109,12 +125,69 @@ class PlaceCopyTest {
     }
 
     @Test
+    fun aSecondTapOnTheCoordinatesRestartsTheTwoSecondCopiedMark() {
+        compose.onNodeWithText("47.3701, 8.5481").performClick()
+        frames()
+        compose.onNodeWithText("Copied").assertExists()
+
+        compose.mainClock.advanceTimeBy(1_500)
+        frames()
+        compose.onNodeWithText("Copied").assertExists()
+
+        compose.onNodeWithText("47.3701, 8.5481").performClick()
+        frames()
+        compose.onNodeWithText("Copied").assertExists()
+
+        // 2,500 ms after the first tap (past its 2 s deadline), 1,000 ms after the second tap.
+        compose.mainClock.advanceTimeBy(1_000)
+        frames()
+        compose.onNodeWithText("Copied").assertExists()
+
+        // 2,200 ms after the second tap, the restarted timer clears the mark.
+        compose.mainClock.advanceTimeBy(1_200)
+        frames()
+        assertEquals(0, compose.onAllNodesWithText("Copied").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun aLongPressOnTheAddressCopiesTheAddressAloneNotWhereTheLinkCameFrom() {
         // A long press waits out its timeout on the clock.
         compose.mainClock.autoAdvance = true
         compose.onNodeWithText("Heimplatz 1, 8001 Zürich · From a Google Maps link").performTouchInput { longClick() }
 
         assertEquals("Heimplatz 1, 8001 Zürich", clipText)
+        assertEquals(listOf(HapticFeedbackType.LongPress), haptics)
+    }
+
+    @Test
+    fun aLongPressOnTheAddressTriggersLongPressHapticAndRestartsTheCopiedMark() {
+        compose.onNodeWithText("Heimplatz 1, 8001 Zürich · From a Google Maps link").performTouchInput { longClick() }
+        frames()
+
+        assertEquals("Heimplatz 1, 8001 Zürich", clipText)
+        assertEquals(listOf(HapticFeedbackType.LongPress), haptics)
+        compose.onNodeWithText("Address copied").assertExists()
+
+        // longClick() advances ~500 ms for the long-press timeout, so 1,000 ms keeps us inside the first 2 s timer.
+        compose.mainClock.advanceTimeBy(1_000)
+        frames()
+        compose.onNodeWithText("Address copied").assertExists()
+
+        // Second long press on the row while "Address copied" is shown restarts the timer and fires haptics again.
+        compose.onNodeWithText("Address copied").performTouchInput { longClick() }
+        frames()
+        assertEquals(listOf(HapticFeedbackType.LongPress, HapticFeedbackType.LongPress), haptics)
+        compose.onNodeWithText("Address copied").assertExists()
+
+        // Past the first 2 s deadline (~2,500+ ms after the first copy), ~1,050 ms into the restarted timer.
+        compose.mainClock.advanceTimeBy(1_000)
+        frames()
+        compose.onNodeWithText("Address copied").assertExists()
+
+        // Past the restarted 2 s deadline (~2,250+ ms after the second copy).
+        compose.mainClock.advanceTimeBy(1_200)
+        frames()
+        assertEquals(0, compose.onAllNodesWithText("Address copied").fetchSemanticsNodes().size)
     }
 
     @Test

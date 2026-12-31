@@ -254,7 +254,7 @@ fun VehicleDimensionDialog(
         onDismissRequest = onDismiss,
         title = { Text(dimension.title) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     vehicleDimensionRangeHint(dimension, distanceUnit),
                     modifier = Modifier.padding(bottom = Space.sm),

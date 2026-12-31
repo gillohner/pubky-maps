@@ -335,6 +335,7 @@ internal fun extraDetailKeysFor(category: SearchCategory): List<String> {
             add("brand")
             addAll(OsmDetails.FUEL_TAG_LABELS.map { it.first })
             add("fuel:hgv_diesel")
+            add("fuel:octane_92")
         }
         if (hasMotorhome) {
             addAll(MOTORHOME_DETAIL_KEYS)

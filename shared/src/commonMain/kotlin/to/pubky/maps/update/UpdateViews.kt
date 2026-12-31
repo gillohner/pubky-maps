@@ -18,7 +18,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -27,6 +26,8 @@ import androidx.compose.ui.window.DialogProperties
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.ScrollableDialogBody
+import to.pubky.maps.ui.ScrollableDialogText
 import to.pubky.maps.ui.Space
 
 /**
@@ -133,7 +134,7 @@ fun UpdateDialogHost(
                 onDismissRequest = onDismiss,
                 title = { Text("Update available") },
                 text = {
-                    Text(
+                    ScrollableDialogText(
                         "Pubky Maps ${dialog.update.versionName} is ready to install " +
                             "(${formatMegabytes(dialog.update.sizeBytes)}). " +
                             "You have ${dialog.installedVersionName}.",
@@ -160,7 +161,7 @@ fun UpdateDialogHost(
                 onDismissRequest = onDismiss,
                 title = { Text("Allow updates") },
                 text = {
-                    Text(
+                    ScrollableDialogText(
                         "Android asks once before Pubky Maps may install its updates. In the settings " +
                             "that open, turn on \"Allow from this source\" and come back.",
                     )
@@ -174,7 +175,7 @@ fun UpdateDialogHost(
             AlertDialog(
                 onDismissRequest = onDismiss,
                 title = { Text("Update not installed") },
-                text = { Text(dialog.message) },
+                text = { ScrollableDialogText(dialog.message) },
                 confirmButton = {
                     when (dialog.next) {
                         // As Google Play's "Try again" after a failed download: one tap downloads it anew.
@@ -212,7 +213,7 @@ fun UpdateDialogHost(
             AlertDialog(
                 onDismissRequest = onDismiss,
                 title = { Text("Checking for updates") },
-                text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+                text = { ScrollableDialogBody { LinearProgressIndicator(Modifier.fillMaxWidth()) } },
                 confirmButton = {},
                 dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
             )
@@ -223,7 +224,7 @@ fun UpdateDialogHost(
 @Composable
 private fun DownloadProgress(dialog: UpdateDialog.Downloading) {
     val total = dialog.update.sizeBytes
-    Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
+    ScrollableDialogBody(verticalArrangement = Arrangement.spacedBy(Space.md)) {
         Text("Pubky Maps ${dialog.update.versionName}")
         LinearProgressIndicator(
             progress = { (dialog.downloadedBytes.toFloat() / total).coerceIn(0f, 1f) },

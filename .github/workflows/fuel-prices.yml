@@ -68,7 +68,7 @@ jobs:
             gh release create fuel-prices -R "$GITHUB_REPOSITORY" \
               --prerelease --latest=false \
               --title "Per-country fuel prices" \
-              --notes "Per-country fuel price files built from the keyless feeds (FR, ES, IT, AT, PT, SI, HR, DK, LU, BE, IS, AU/WA)."
+              --notes "Per-country fuel price files built from the keyless feeds (FR, ES, IT, AT, PT, SI, HR, DK, LU, BE, IS, AU/WA, MX)."
           fi
           shopt -s nullglob
           country_files=(dist/*.json.gz)

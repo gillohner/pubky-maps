@@ -64,6 +64,7 @@ import to.pubky.maps.ui.PageBarTitle
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.RowEnd
+import to.pubky.maps.ui.ScrollableDialogText
 import to.pubky.maps.ui.SearchHintInput
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
@@ -228,7 +229,7 @@ fun OfflineMapsScreen(
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete this offline map?") },
-            text = { Text("${confirming.name} is deleted from this phone and no longer shows without a connection.") },
+            text = { ScrollableDialogText("${confirming.name} is deleted from this phone and no longer shows without a connection.") },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null

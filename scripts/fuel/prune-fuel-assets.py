@@ -3,6 +3,9 @@
 
 Keeps every file referenced by the current or previous manifest plus fuel-manifest.json itself,
 and deletes older country bundles only after they have aged past the phone manifest cache lifetime.
+Pruning runs after every price file is published, so a failed list or delete is only a warning: the
+files it leaves are kept by no manifest and the next scheduled run takes them again. A file that is
+still there a day after it could first be deleted fails the run, so a delete that never works is seen.
 """
 from __future__ import annotations
 
@@ -11,7 +14,6 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import subprocess
-import sys
 
 
 def parse_iso_epoch(raw: str) -> int | None:
@@ -64,15 +66,20 @@ def main() -> int:
     parser.add_argument("--repo", required=True)
     parser.add_argument("--tag", default="fuel-prices")
     parser.add_argument("--min-age-seconds", type=int, default=3600)
+    parser.add_argument("--fail-after-seconds", type=int, default=86400)
     args = parser.parse_args()
 
     active_files = read_manifest_files(args.manifest)
     previous_files = read_manifest_files(args.previous_manifest)
-    raw_assets = subprocess.check_output(
-        ["gh", "release", "view", args.tag, "-R", args.repo, "--json", "assets"],
-        text=True,
-    )
-    assets = json.loads(raw_assets).get("assets") or []
+    try:
+        raw_assets = subprocess.check_output(
+            ["gh", "release", "view", args.tag, "-R", args.repo, "--json", "assets"],
+            text=True,
+        )
+        assets = json.loads(raw_assets).get("assets") or []
+    except (subprocess.CalledProcessError, ValueError, AttributeError) as e:
+        print(f"::warning::could not list the {args.tag} release's files, nothing pruned this run: {e}")
+        return 0
     now_epoch = int(datetime.now(timezone.utc).timestamp())
     obsolete = select_obsolete_assets(
         assets,
@@ -81,12 +88,23 @@ def main() -> int:
         args.min_age_seconds,
         previous_files=previous_files,
     )
+    ages = {
+        str(asset.get("name")): now_epoch - ts
+        for asset in assets
+        if (ts := parse_iso_epoch(str(asset.get("updatedAt") or asset.get("createdAt") or ""))) is not None
+    }
+    overdue: list[str] = []
     for name in obsolete:
-        subprocess.run(
-            ["gh", "release", "delete-asset", args.tag, name, "-R", args.repo, "-y"],
-            check=True,
-        )
-        print(f"pruned obsolete asset: {name}")
+        result = subprocess.run(["gh", "release", "delete-asset", args.tag, name, "-R", args.repo, "-y"])
+        if result.returncode == 0:
+            print(f"pruned obsolete asset: {name}")
+        elif ages.get(name, 0) >= args.min_age_seconds + args.fail_after_seconds:
+            overdue.append(name)
+        else:
+            print(f"::warning::could not delete {name} (exit {result.returncode}); the next run tries again")
+    if overdue:
+        print(f"::error::could not delete files due for a day: {', '.join(overdue)}")
+        return 1
     return 0
 
 
