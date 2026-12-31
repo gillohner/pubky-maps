@@ -2,6 +2,7 @@ package to.pubky.maps.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,10 +22,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -32,9 +35,13 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
 
 /*
  * The parts every list page is made of (Settings and its pages, Offline maps, Bookmarks, Account and
@@ -180,7 +187,9 @@ sealed interface RowEnd {
  * a row that only informs: TalkBack reads it as one, and it takes no tap. A [RowEnd.Toggle] row calls
  * [onCheckedChange]. [leading] replaces the icon (the Account row's avatar), [trailing] the end's
  * mark (a ring while the row's action runs), [headline] the title's text (a title with a badge) and
- * [supporting] the summary's (a line with a badge).
+ * [supporting] the summary's (a line with a badge). When a word of the title or summary does not
+ * fit beside the icon and the end's switch or mark (200 % font on a split screen), the end goes
+ * under the text, at the end.
  */
 @Composable
 fun ListRow(
@@ -222,34 +231,110 @@ fun ListRow(
             }
         }
     val look = if (enabled) modifier else modifier.alpha(DISABLED_ROW_ALPHA)
-    ListItem(
-        headlineContent = headline ?: { Text(title, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis) },
-        supportingContent = supporting ?: summary?.let { { Text(it) } },
-        leadingContent =
-            leading ?: icon?.let {
-                { Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-            },
-        trailingContent =
-            trailing ?: when (end) {
-                RowEnd.Page -> {
-                    { EndMark(AppIcons.ChevronRight) }
-                }
+    val endMark: (@Composable () -> Unit)? =
+        trailing ?: when (end) {
+            RowEnd.Page -> {
+                { EndMark(AppIcons.ChevronRight) }
+            }
 
-                RowEnd.Link -> {
-                    { EndMark(AppIcons.OpenInNew) }
-                }
+            RowEnd.Link -> {
+                { EndMark(AppIcons.OpenInNew) }
+            }
 
-                is RowEnd.Toggle -> {
-                    { Switch(checked = end.checked, onCheckedChange = null) }
-                }
+            is RowEnd.Toggle -> {
+                { Switch(checked = end.checked, onCheckedChange = null) }
+            }
 
-                RowEnd.None -> {
-                    null
-                }
-            },
-        modifier = look.then(action),
-    )
+            RowEnd.None -> {
+                null
+            }
+        }
+    // The end's width is known for the app's own marks and switch, not for a caller's [trailing] or [leading].
+    val endWidth =
+        when {
+            trailing != null || leading != null -> null
+            end is RowEnd.Toggle -> SWITCH_WIDTH
+            end == RowEnd.Page || end == RowEnd.Link -> MARK_SIZE
+            else -> null
+        }
+    val summaryContent: (@Composable () -> Unit)? = supporting ?: summary?.let { { Text(it) } }
+
+    // The row's own modifier stays on the ListItem: it merges its texts, so the click or toggle must be on it.
+    @Composable
+    fun Item(under: Boolean) =
+        ListItem(
+            headlineContent = headline ?: { Text(title, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis) },
+            supportingContent =
+                if (under && endMark != null) {
+                    {
+                        Column {
+                            summaryContent?.invoke()
+                            Box(Modifier.fillMaxWidth().padding(top = Space.xs), contentAlignment = Alignment.CenterEnd) {
+                                endMark()
+                            }
+                        }
+                    }
+                } else {
+                    summaryContent
+                },
+            leadingContent =
+                leading ?: icon?.let {
+                    { Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                },
+            trailingContent = if (under) null else endMark,
+            modifier = look.then(action),
+        )
+    if (endWidth == null || endMark == null) {
+        Item(under = false)
+    } else {
+        BoxWithConstraints { Item(under = !wordsFitBeside(title, summary, maxWidth, icon != null, endWidth)) }
+    }
 }
+
+/**
+ * Whether every word of [title] (`bodyLarge`) and [summary] (`bodyMedium`) fits in the column a
+ * [ListItem] of [width] leaves beside its icon and an end [endWidth] wide (Material 3 keeps 16 dp at
+ * each side and between the parts, each rounded to whole pixels as Compose lays them out). At 200 %
+ * font on a 280 dp split screen it does not: "Experimental" broke as "Experimenta / l" beside the
+ * chevron, so the end goes under the text instead. A caller's own headline or supporting text is not
+ * measured, only these strings.
+ */
+@Composable
+private fun wordsFitBeside(
+    title: String,
+    summary: String?,
+    width: Dp,
+    hasIcon: Boolean,
+    endWidth: Dp,
+): Boolean {
+    val density = LocalDensity.current
+    // The words' widths are remembered here, so the measurer keeps no cache of its own.
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val titleStyle = MaterialTheme.typography.bodyLarge
+    val summaryStyle = MaterialTheme.typography.bodyMedium
+    val longestWord =
+        remember(title, summary, titleStyle, summaryStyle, measurer) {
+            fun longest(
+                text: String,
+                style: TextStyle,
+            ) = measurer
+                .measure(text, style)
+                .multiParagraph.intrinsics.minIntrinsicWidth
+            maxOf(longest(title, titleStyle), summary?.let { longest(it, summaryStyle) } ?: 0f)
+        }
+    return with(density) {
+        val gaps = LIST_ITEM_PADDING.roundToPx() * if (hasIcon) 4 else 3
+        val icon = if (hasIcon) MARK_SIZE.roundToPx() else 0
+        ceil(longestWord) <= width.roundToPx() - gaps - endWidth.roundToPx() - icon
+    }
+}
+
+/** Material 3's room at a [ListItem]'s sides and between its parts. */
+private val LIST_ITEM_PADDING = 16.dp
+
+/** A Material 3 switch's width, and an icon's size. */
+private val SWITCH_WIDTH = 52.dp
+private val MARK_SIZE = 24.dp
 
 private const val DISABLED_ROW_ALPHA = 0.38f
 

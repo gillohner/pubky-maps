@@ -112,6 +112,12 @@ class SearchRankingTest {
         assertEquals(1.0, t("zuerich", "Zürich"))
         assertEquals(0.9, t("zuerich", "Zuerich Apotheke"))
         assertEquals(0.4, t("spruengli bahnhofstrasse", "Sprüngli", "Bahnhofstrasse 21, 8001 Zürich"))
+        assertEquals(0.4, t("spruengli bahnhofstrasse", "Sprüngli", "Bahnhofstrasse 21, 3000 Bern"))
+        assertEquals(0.4, t("spruengli kuessnacht", "Sprüngli", "Küssnacht"))
+        assertEquals(0.4, t("kuessnacht", "", "Küssnacht"))
+        assertEquals(0.4, t("coop kuessnacht", "Coop", "Küssnacht"))
+        assertEquals(0.4, t("coop kuessnacht", "Coop", "Bahnhofstrasse 1, 6403 Küssnacht"))
+        assertEquals(0.2, t("coop blue", "Coop", "Blumenweg 1, Zürich"))
         assertEquals(0.2, t("blue", "Blumen Krämer"))
         assertEquals("backerei", umlautSpellingFolded("baeckerei"))
         assertEquals("feuerwehrgeratehaus", umlautSpellingFolded("feuerwehrgeraetehaus"))
@@ -224,6 +230,167 @@ class SearchRankingTest {
             PinakesPlace("https://www.openstreetmap.org/node/1", "Genève", here, "City", OsmId(OsmType.Node, 1), collections = 0, rank = 0)
         val withCard = SearchRanking.rank("geneva", Fixtures.zurich, emptyList(), listOf(card), listOf(street, lake, city))
         assertEquals(listOf("Genève", "Genevastrasse", "Lac de Genève"), withCard.map { it.place.title })
+    }
+
+    @Test
+    fun umlautsSpelledInLocalityAddressAndOtherNamesRankAboveWeakerMatches() {
+        val here = Fixtures.zurich.centre
+        // Offline locality match when the title itself has no umlaut ("Coop" in "Küssnacht").
+        val coopBern = OfflinePlace("Coop", OsmId(OsmType.Node, 10), "shop", "supermarket", "Supermarket", here, locality = "Bern")
+        val coopKuessnacht =
+            OfflinePlace(
+                "Coop",
+                OsmId(OsmType.Node, 11),
+                "shop",
+                "supermarket",
+                "Supermarket",
+                GeoPoint(here.lat + 0.002, here.lon),
+                locality = "Küssnacht",
+            )
+        val offlineLocality =
+            SearchRanking.rank("coop kuessnacht", Fixtures.zurich, emptyList(), emptyList(), listOf(coopBern, coopKuessnacht))
+        assertEquals(listOf("Küssnacht", "Bern"), offlineLocality.map { it.place.locality })
+
+        // Online address match when the title itself has no umlaut.
+        val onlineBern = photonPlace(12, "Coop", here.lat, here.lon, rank = 0, key = "shop", value = "supermarket").copy(city = "Bern")
+        val onlineKuessnacht =
+            PhotonPlace(
+                osm = OsmId(OsmType.Node, 13),
+                name = "Coop",
+                point = GeoPoint(here.lat + 0.002, here.lon),
+                osmKey = "shop",
+                osmValue = "supermarket",
+                type = "house",
+                street = "Bahnhofstrasse",
+                houseNumber = "1",
+                postcode = "6403",
+                city = "Küssnacht",
+                state = null,
+                country = null,
+                rank = 0,
+            )
+        val onlineAddress = SearchRanking.rank("coop kuessnacht", Fixtures.zurich, listOf(onlineBern, onlineKuessnacht), emptyList())
+        assertEquals(listOf("Bahnhofstrasse 1, 6403 Küssnacht", "Bern"), onlineAddress.map { it.place.address })
+
+        // Alternate name stored without accents ("backerei konditorei") ranks 0.8 / 0.7 for "baeckerei" / "baeck".
+        val sterchi =
+            OfflinePlace(
+                "Sterchi",
+                OsmId(OsmType.Node, 14),
+                "shop",
+                "bakery",
+                "Bakery",
+                GeoPoint(here.lat + 0.002, here.lon),
+                otherWords = "backerei konditorei",
+            )
+        val streetMatch =
+            OfflinePlace(
+                "Café",
+                OsmId(OsmType.Node, 15),
+                "amenity",
+                "cafe",
+                "Café",
+                here,
+                address = "Bäckereistrasse 1",
+            )
+        val backhaus = OfflinePlace("Backhaus", OsmId(OsmType.Node, 16), "shop", "bakery", "Bakery", here)
+        val baeckereihaus = OfflinePlace("Baeckereihaus", OsmId(OsmType.Node, 22), "shop", "bakery", "Bakery", here)
+        assertEquals(
+            listOf("Sterchi", "Baeckereihaus", "Café", "Backhaus"),
+            SearchRanking
+                .rank(
+                    "baeckerei",
+                    Fixtures.zurich,
+                    emptyList(),
+                    emptyList(),
+                    listOf(backhaus, baeckereihaus, streetMatch, sterchi),
+                ).map {
+                    it.place.title
+                },
+        )
+        assertEquals(
+            listOf("Baeckereihaus", "Sterchi", "Café", "Backhaus"),
+            SearchRanking
+                .rank(
+                    "baeck",
+                    Fixtures.zurich,
+                    emptyList(),
+                    emptyList(),
+                    listOf(backhaus, baeckereihaus, streetMatch, sterchi),
+                ).map {
+                    it.place.title
+                },
+        )
+        // Words shorter than MIN_SPELLING_LETTERS do not fold against otherWords.
+        val baecker = OfflinePlace("Baecker", OsmId(OsmType.Node, 17), "shop", "bakery", "Bakery", GeoPoint(here.lat + 0.01, here.lon))
+        assertEquals(
+            listOf("Baecker", "Sterchi"),
+            SearchRanking.rank("bae", Fixtures.zurich, emptyList(), emptyList(), listOf(sterchi.copy(point = here), baecker)).map {
+                it.place.title
+            },
+        )
+
+        // Umlaut in title combines with a word of otherWords (whole words 0.8 and prefixes 0.7).
+        val mueller =
+            OfflinePlace(
+                "Müller",
+                OsmId(OsmType.Node, 18),
+                "shop",
+                "bakery",
+                "Bakery",
+                GeoPoint(here.lat + 0.002, here.lon),
+                otherWords = "konditorei",
+            )
+        val konditorei =
+            OfflinePlace(
+                "Konditorei",
+                OsmId(OsmType.Node, 19),
+                "shop",
+                "bakery",
+                "Bakery",
+                here,
+                address = "Müllergasse 1",
+            )
+        assertEquals(
+            listOf("Müller", "Konditorei"),
+            SearchRanking.rank("mueller konditorei", Fixtures.zurich, emptyList(), emptyList(), listOf(konditorei, mueller)).map {
+                it.place.title
+            },
+        )
+        assertEquals(
+            listOf("Müller", "Konditorei"),
+            SearchRanking.rank("muell kond", Fixtures.zurich, emptyList(), emptyList(), listOf(konditorei, mueller)).map {
+                it.place.title
+            },
+        )
+
+        // An unaccented title ("Blumen") with otherWords is never treated as an umlaut match for "blue".
+        val blumen =
+            OfflinePlace(
+                "Blumen",
+                OsmId(OsmType.Node, 20),
+                "shop",
+                "florist",
+                "Florist",
+                here,
+                otherWords = "florist",
+            )
+        val bluemenStreet =
+            OfflinePlace(
+                "Café",
+                OsmId(OsmType.Node, 21),
+                "amenity",
+                "cafe",
+                "Café",
+                GeoPoint(here.lat + 0.002, here.lon),
+                address = "Blümenweg 1",
+            )
+        assertEquals(
+            listOf("Café", "Blumen"),
+            SearchRanking.rank("blue", Fixtures.zurich, emptyList(), emptyList(), listOf(blumen, bluemenStreet)).map {
+                it.place.title
+            },
+        )
     }
 
     @Test

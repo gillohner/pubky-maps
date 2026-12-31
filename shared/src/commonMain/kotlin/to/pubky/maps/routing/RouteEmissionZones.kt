@@ -492,47 +492,24 @@ fun evaluateMapEmissionZone(
 ): MapEmissionZoneDetail? {
     val nowLocal = emissionZoneActiveLocalTime(zone, nowAtPoint) ?: return null
     val shortName = shortZoneDisplayName(zone)
-    when (matchVehicleKindAndWeight(zone, vehicle)) {
-        WeightAndKindMatch.NotApplicable -> {
-            val ruleDesc = zone.ruleNote.ifEmpty { "Applies to heavier or commercial vehicles." }
-            return MapEmissionZoneDetail(
-                zone = zone,
-                compliance = EmissionZoneMapCompliance.Allowed,
-                detail =
-                    RouteEmissionZoneDetail(
-                        zone = zone,
-                        shortName = shortName,
-                        crossing = ZoneCrossing.Crosses,
-                        severity = EmissionZoneSeverity.Note,
-                        ruleText = ruleDesc,
-                        hoursText = zone.hours.takeIf { it.isNotEmpty() },
-                        outOfHours = false,
-                        needsEmissionClassAction = false,
-                    ),
-            )
-        }
-
-        WeightAndKindMatch.NeedsWeightCheck -> {
-            val hoursEval = evaluateZoneHours(zone.hours, nowLocal, nowLocal)
-            return MapEmissionZoneDetail(
-                zone = zone,
-                compliance = EmissionZoneMapCompliance.CheckOrNote,
-                detail =
-                    RouteEmissionZoneDetail(
-                        zone = zone,
-                        shortName = shortName,
-                        crossing = ZoneCrossing.Crosses,
-                        severity = EmissionZoneSeverity.Check,
-                        ruleText = weightCheckRuleText(zone),
-                        hoursText = zone.hours.takeIf { it.isNotEmpty() },
-                        outOfHours = hoursEval == HoursEvaluation.OutOfHours,
-                        needsEmissionClassAction = true,
-                    ),
-            )
-        }
-
-        WeightAndKindMatch.Applies -> {
-        }
+    val weightMatch = matchVehicleKindAndWeight(zone, vehicle)
+    if (weightMatch == WeightAndKindMatch.NotApplicable) {
+        val ruleDesc = zone.ruleNote.ifEmpty { "Applies to heavier or commercial vehicles." }
+        return MapEmissionZoneDetail(
+            zone = zone,
+            compliance = EmissionZoneMapCompliance.Allowed,
+            detail =
+                RouteEmissionZoneDetail(
+                    zone = zone,
+                    shortName = shortName,
+                    crossing = ZoneCrossing.Crosses,
+                    severity = EmissionZoneSeverity.Note,
+                    ruleText = ruleDesc,
+                    hoursText = zone.hours.takeIf { it.isNotEmpty() },
+                    outOfHours = false,
+                    needsEmissionClassAction = false,
+                ),
+        )
     }
     val hit =
         ZoneHit(
@@ -541,6 +518,7 @@ fun evaluateMapEmissionZone(
             nowLocal = nowLocal,
             endLocal = nowLocal,
             dateValidityChanges = false,
+            needsWeightCheck = weightMatch == WeightAndKindMatch.NeedsWeightCheck,
         )
     val hoursEval = evaluateZoneHours(zone.hours, nowLocal, nowLocal)
     val outOfHours = hoursEval == HoursEvaluation.OutOfHours
@@ -631,14 +609,11 @@ private fun evaluateSingleZoneHit(
     if (hit.needsWeightCheck) {
         val warning =
             if (!hit.dateValidityChanges && outOfHours && zone.hours.isNotEmpty()) {
-                buildWarning(
+                outsideActiveHoursWarning(
                     zone = zone,
                     shortName = shortName,
                     crossing = crossing,
-                    severity = EmissionZoneSeverity.Note,
-                    line = "$shortName: outside active hours (${zone.hours})",
                     ruleText = weightCheckRuleText(zone),
-                    outOfHours = true,
                     needsEmissionClassAction = true,
                 )
             } else {
@@ -649,7 +624,7 @@ private fun evaluateSingleZoneHit(
                     severity = EmissionZoneSeverity.Check,
                     line = "Check $shortName — weight in My vehicle decides",
                     ruleText = weightCheckRuleText(zone),
-                    outOfHours = false,
+                    outOfHours = outOfHours,
                     needsEmissionClassAction = true,
                 )
             }
@@ -660,24 +635,27 @@ private fun evaluateSingleZoneHit(
         return ZoneHitOutcome.Warnings(listOf(evaluateTollZone(zone, shortName, crossing, hoursEval, hit.dateValidityChanges)))
     }
     if (zone.unknownRule) {
-        val detail =
-            RouteEmissionZoneDetail(
-                zone = zone,
-                shortName = shortName,
-                crossing = crossing,
-                severity = EmissionZoneSeverity.Check,
-                ruleText = "No detailed rules in data — check local regulations before entering.",
-                hoursText = zone.hours.takeIf { it.isNotEmpty() },
-                outOfHours = outOfHours,
-                needsEmissionClassAction = false,
-            )
-        val line =
-            if (outOfHours && zone.hours.isNotEmpty()) {
-                "$shortName: outside active hours (${zone.hours})"
+        val ruleText = "No detailed rules in data — check local regulations before entering."
+        val warning =
+            if (!hit.dateValidityChanges && outOfHours && zone.hours.isNotEmpty()) {
+                outsideActiveHoursWarning(
+                    zone = zone,
+                    shortName = shortName,
+                    crossing = crossing,
+                    ruleText = ruleText,
+                )
             } else {
-                "Check the rules for $shortName"
+                buildWarning(
+                    zone = zone,
+                    shortName = shortName,
+                    crossing = crossing,
+                    severity = EmissionZoneSeverity.Check,
+                    line = "Check the rules for $shortName",
+                    ruleText = ruleText,
+                    outOfHours = outOfHours,
+                )
             }
-        return ZoneHitOutcome.Warnings(listOf(RouteEmissionZoneWarning(EmissionZoneSeverity.Check, line, listOf(detail), false)))
+        return ZoneHitOutcome.Warnings(listOf(warning))
     }
 
     val critReq =
@@ -697,18 +675,29 @@ private fun evaluateSingleZoneHit(
         val satisfiesAll = bestHeld != null && critReq.maxStrictestLevel != null && bestHeld <= critReq.maxStrictestLevel
         val warnings =
             if (!satisfiesAll) {
-                listOf(
-                    buildWarning(
-                        zone = zone,
-                        shortName = shortName,
-                        crossing = crossing,
-                        severity = EmissionZoneSeverity.Check,
-                        line = "Check the rules for $shortName — set weight in My vehicle",
-                        ruleText = zone.ruleNote.ifEmpty { "Set your vehicle weight in My vehicle to check this zone." },
-                        outOfHours = outOfHours,
-                        needsEmissionClassAction = true,
-                    ),
-                )
+                val ruleText = zone.ruleNote.ifEmpty { "Set your vehicle weight in My vehicle to check this zone." }
+                val warning =
+                    if (!hit.dateValidityChanges && outOfHours && zone.hours.isNotEmpty()) {
+                        outsideActiveHoursWarning(
+                            zone = zone,
+                            shortName = shortName,
+                            crossing = crossing,
+                            ruleText = ruleText,
+                            needsEmissionClassAction = true,
+                        )
+                    } else {
+                        buildWarning(
+                            zone = zone,
+                            shortName = shortName,
+                            crossing = crossing,
+                            severity = EmissionZoneSeverity.Check,
+                            line = "Check the rules for $shortName — set weight in My vehicle",
+                            ruleText = ruleText,
+                            outOfHours = outOfHours,
+                            needsEmissionClassAction = true,
+                        )
+                    }
+                listOf(warning)
             } else {
                 emptyList()
             }
@@ -751,6 +740,19 @@ private fun evaluateSingleZoneHit(
         !hasSpanishLabel
     ) {
         val ruleDesc = zone.ruleNote.ifEmpty { "Emission rules apply." }
+        if (!hit.dateValidityChanges && outOfHours && zone.hours.isNotEmpty()) {
+            return ZoneHitOutcome.Warnings(
+                listOf(
+                    outsideActiveHoursWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        ruleText = ruleDesc,
+                        needsEmissionClassAction = true,
+                    ),
+                ),
+            )
+        }
         return ZoneHitOutcome.PendingUnknownClass(
             RouteEmissionZoneDetail(
                 zone = zone,
@@ -1391,18 +1393,29 @@ private fun evaluateCompliantOrWarning(
                 if (zone.country == "DE" && (vehicle.germanPlate == GermanPlate.Historic || vehicle.germanAnnex3Exempt)) {
                     return listOf(germanExemptionCheckWarning(zone, shortName, crossing, vehicle, hoursEval, dateValidityChanges))
                 }
-                return listOf(
-                    buildWarning(
-                        zone = zone,
-                        shortName = shortName,
-                        crossing = crossing,
-                        severity = EmissionZoneSeverity.Check,
-                        line = "Check the rules for $shortName — set fuel in My vehicle",
-                        ruleText = zone.ruleNote.ifEmpty { "Set your vehicle fuel to check this zone." },
-                        outOfHours = outOfHours,
-                        needsEmissionClassAction = true,
-                    ),
-                )
+                val ruleText = zone.ruleNote.ifEmpty { "Set your vehicle fuel to check this zone." }
+                val warning =
+                    if (!dateValidityChanges && outOfHours && zone.hours.isNotEmpty()) {
+                        outsideActiveHoursWarning(
+                            zone = zone,
+                            shortName = shortName,
+                            crossing = crossing,
+                            ruleText = ruleText,
+                            needsEmissionClassAction = true,
+                        )
+                    } else {
+                        buildWarning(
+                            zone = zone,
+                            shortName = shortName,
+                            crossing = crossing,
+                            severity = EmissionZoneSeverity.Check,
+                            line = "Check the rules for $shortName — set fuel in My vehicle",
+                            ruleText = ruleText,
+                            outOfHours = outOfHours,
+                            needsEmissionClassAction = true,
+                        )
+                    }
+                return listOf(warning)
             }
         }
     }
@@ -1524,19 +1537,30 @@ private fun evaluateCompliantOrWarning(
         cityZone !in vehicle.registeredZones &&
         results.isEmpty()
     ) {
+        val ruleText =
+            "Vehicles registered outside ${cityZone.exemptAreaLabel} must register in advance for " +
+                "${cityZone.title}, even when compliant."
         results +=
-            buildWarning(
-                zone = zone,
-                shortName = shortName,
-                crossing = crossing,
-                severity = EmissionZoneSeverity.Check,
-                line = "$shortName: foreign-plate registration needed",
-                ruleText =
-                    "Vehicles registered outside ${cityZone.exemptAreaLabel} must register in advance for " +
-                        "${cityZone.title}, even when compliant.",
-                outOfHours = outOfHours,
-                needsEmissionClassAction = true,
-            )
+            if (!dateValidityChanges && outOfHours && zone.hours.isNotEmpty()) {
+                outsideActiveHoursWarning(
+                    zone = zone,
+                    shortName = shortName,
+                    crossing = crossing,
+                    ruleText = ruleText,
+                    needsEmissionClassAction = true,
+                )
+            } else {
+                buildWarning(
+                    zone = zone,
+                    shortName = shortName,
+                    crossing = crossing,
+                    severity = EmissionZoneSeverity.Check,
+                    line = "$shortName: foreign-plate registration needed",
+                    ruleText = ruleText,
+                    outOfHours = outOfHours,
+                    needsEmissionClassAction = true,
+                )
+            }
     }
     if (results.isEmpty() &&
         zone.hasChargeOrPermitRule() &&
@@ -1548,22 +1572,37 @@ private fun evaluateCompliantOrWarning(
             } else {
                 "Charge rules apply — check local regulations before entering."
             }
-        val (sev, line) =
-            if (outOfHours && zone.hours.isNotEmpty()) {
-                EmissionZoneSeverity.Note to "$shortName: outside active hours (${zone.hours})"
-            } else {
-                EmissionZoneSeverity.Check to "Check the rules for $shortName"
-            }
+        val ruleText = zone.ruleNote.ifEmpty { defaultRule }
         results +=
-            buildWarning(
-                zone = zone,
-                shortName = shortName,
-                crossing = crossing,
-                severity = sev,
-                line = line,
-                ruleText = zone.ruleNote.ifEmpty { defaultRule },
-                outOfHours = outOfHours,
-            )
+            when {
+                dateValidityChanges -> {
+                    buildWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        severity = EmissionZoneSeverity.Check,
+                        line = "$shortName: check rules for this drive",
+                        ruleText = ruleText,
+                        outOfHours = outOfHours,
+                    )
+                }
+
+                outOfHours && zone.hours.isNotEmpty() -> {
+                    outsideActiveHoursWarning(zone, shortName, crossing, ruleText)
+                }
+
+                else -> {
+                    buildWarning(
+                        zone = zone,
+                        shortName = shortName,
+                        crossing = crossing,
+                        severity = EmissionZoneSeverity.Check,
+                        line = "Check the rules for $shortName",
+                        ruleText = ruleText,
+                        outOfHours = outOfHours,
+                    )
+                }
+            }
     }
     return results
 }
@@ -1601,15 +1640,12 @@ private fun germanExemptionCheckWarning(
     dateValidityChanges: Boolean,
 ): RouteEmissionZoneWarning {
     val outOfHours = hoursEval == HoursEvaluation.OutOfHours
-    if (outOfHours && zone.hours.isNotEmpty()) {
-        return buildWarning(
+    if (!dateValidityChanges && outOfHours && zone.hours.isNotEmpty()) {
+        return outsideActiveHoursWarning(
             zone = zone,
             shortName = shortName,
             crossing = crossing,
-            severity = EmissionZoneSeverity.Note,
-            line = "$shortName: outside active hours (${zone.hours})",
             ruleText = zone.ruleNote.ifEmpty { "Outside active hours." },
-            outOfHours = true,
         )
     }
     val reason = if (vehicle.germanPlate == GermanPlate.Historic) "H plate" else "Annex 3"
@@ -1626,7 +1662,7 @@ private fun germanExemptionCheckWarning(
         severity = EmissionZoneSeverity.Check,
         line = line,
         ruleText = "German H plates and 35. BImSchV Annex 3 vehicles are exempt from Umweltzonen; verify local passage-ban exemptions.",
-        outOfHours = false,
+        outOfHours = outOfHours,
     )
 }
 
@@ -1720,6 +1756,16 @@ private fun spanishLabelWarning(
         }
     if (!needsCheck) return null
     val outOfHours = hoursEval == HoursEvaluation.OutOfHours
+    val ruleText = zone.ruleNote.ifEmpty { "Check local Spanish DGT label requirements before entering." }
+    if (!dateValidityChanges && outOfHours && zone.hours.isNotEmpty()) {
+        return outsideActiveHoursWarning(
+            zone = zone,
+            shortName = shortName,
+            crossing = crossing,
+            ruleText = ruleText,
+            needsEmissionClassAction = true,
+        )
+    }
     return buildWarning(
         zone = zone,
         shortName = shortName,
@@ -1731,7 +1777,7 @@ private fun spanishLabelWarning(
             } else {
                 "$shortName: check ${label.shortLabel} rules"
             },
-        ruleText = zone.ruleNote.ifEmpty { "Check local Spanish DGT label requirements before entering." },
+        ruleText = ruleText,
         outOfHours = outOfHours,
         needsEmissionClassAction = true,
     )
@@ -1783,14 +1829,11 @@ private fun emissionBanWarning(
         )
     }
     if (hoursEval == HoursEvaluation.OutOfHours && zone.hours.isNotEmpty()) {
-        return buildWarning(
+        return outsideActiveHoursWarning(
             zone = zone,
             shortName = shortName,
             crossing = crossing,
-            severity = EmissionZoneSeverity.Note,
-            line = "$shortName: outside active hours (${zone.hours})",
             ruleText = zone.ruleNote.ifEmpty { "$shortName ($banPhrase during ${zone.hours})." },
-            outOfHours = true,
         )
     }
     if (zone.permitNonCompliantOnly) {
@@ -1863,6 +1906,24 @@ private fun emissionBanWarning(
         outOfHours = false,
     )
 }
+
+private fun outsideActiveHoursWarning(
+    zone: EmissionZone,
+    shortName: String,
+    crossing: ZoneCrossing,
+    ruleText: String,
+    needsEmissionClassAction: Boolean = false,
+): RouteEmissionZoneWarning =
+    buildWarning(
+        zone = zone,
+        shortName = shortName,
+        crossing = crossing,
+        severity = EmissionZoneSeverity.Note,
+        line = "$shortName: outside active hours (${zone.hours})",
+        ruleText = ruleText,
+        outOfHours = true,
+        needsEmissionClassAction = needsEmissionClassAction,
+    )
 
 private fun buildWarning(
     zone: EmissionZone,

@@ -257,6 +257,24 @@ class RoutingDialogsLargeFontTest {
     }
 
     @Test
+    @Config(sdk = [36], qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun destinationEmissionZoneDialogButtonsStaySingleLineAtLargeFontOnPhone() {
+        RuntimeEnvironment.setFontScale(2f)
+        var started = false
+        val ui = emissionZoneUi().copy(onStart = { started = true }, onParkAndRide = {})
+        compose.setContent {
+            PubkyMapsTheme { RouteScreen(ui, SheetStop.Lowest, {}, startSearch = null) }
+        }
+        compose.onNodeWithText("Start").performClick()
+        compose.waitForIdle()
+        val startAnyway = assertSingleLineButton("Start anyway")
+        val cancel = assertSingleLineButton("Cancel")
+        assertDisjoint("Start anyway", startAnyway, "Cancel", cancel)
+        startAnyway.performClick()
+        assertTrue(started)
+    }
+
+    @Test
     fun transitTimeDialogButtonsWrapCleanlyAtLargeFontOnNarrowDialog() {
         RuntimeEnvironment.setFontScale(2f)
         var picked: TransitTimeChoice? = null

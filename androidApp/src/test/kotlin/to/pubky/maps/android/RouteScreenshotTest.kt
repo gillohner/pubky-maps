@@ -30,6 +30,7 @@ import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.NoRouteReason
 import to.pubky.maps.routing.RouteCamera
 import to.pubky.maps.routing.RouteCameras
+import to.pubky.maps.routing.RouteEmissionBypass
 import to.pubky.maps.routing.RouteEmissionZoneDetail
 import to.pubky.maps.routing.RouteEmissionZoneWarning
 import to.pubky.maps.routing.RouteStatus
@@ -609,6 +610,63 @@ class RouteScreenshotTest {
 
     @Test
     fun lezLargeFontPhoneLight() = capture("route-plan-lez", Device.Phone, dark = false, largeFont = true) { RouteScreen(lezRoute) }
+
+    private val lezBypassRoute =
+        RouteFixtures
+            .ui(
+                RouteFixtures.directions(mode = TravelMode.Car).copy(
+                    emissionBypass =
+                        RouteEmissionBypass(
+                            avoidedZoneNames = listOf("Berlin"),
+                            extraSeconds = 900.0,
+                            taken = true,
+                            directRouteIndex = 0,
+                            bypassRouteIndex = 1,
+                        ),
+                ),
+            ).copy(onUseDirectRoute = {})
+
+    @Test
+    fun lezBypassPhoneLight() = capture("route-plan-lez-bypass", Device.Phone, dark = false) { RouteScreen(lezBypassRoute) }
+
+    @Test
+    fun lezBypassPhoneDark() = capture("route-plan-lez-bypass", Device.Phone, dark = true) { RouteScreen(lezBypassRoute) }
+
+    @Test
+    fun lezBypassTabletLight() = capture("route-plan-lez-bypass", Device.Tablet, dark = false) { RouteScreen(lezBypassRoute) }
+
+    @Test
+    fun lezBypassLargeFontPhoneLight() =
+        capture("route-plan-lez-bypass", Device.Phone, dark = false, largeFont = true) {
+            RouteScreen(lezBypassRoute)
+        }
+
+    private val lezDetourOfferedRoute =
+        lezRoute.copy(
+            directions =
+                lezRoute.directions.copy(
+                    emissionBypass =
+                        RouteEmissionBypass(
+                            avoidedZoneNames = listOf("Munich"),
+                            extraSeconds = 2_100.0,
+                            taken = false,
+                            directRouteIndex = 0,
+                            bypassRouteIndex = 1,
+                        ),
+                ),
+            onUseEmissionBypass = {},
+            onParkAndRide = {},
+        )
+
+    @Test
+    fun lezDetourOfferedPhoneLight() =
+        capture("route-plan-lez-detour-offered", Device.Phone, dark = false) {
+            RouteScreen(lezDetourOfferedRoute)
+        }
+
+    @Test
+    fun lezDetourOfferedPhoneDark() =
+        capture("route-plan-lez-detour-offered", Device.Phone, dark = true) { RouteScreen(lezDetourOfferedRoute) }
 
     // The route panel's camera line; which cameras a route gets and the country rules are RouteCamerasTest's.
     private val camerasRoute =

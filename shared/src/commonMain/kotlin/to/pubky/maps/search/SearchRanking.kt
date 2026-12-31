@@ -1331,10 +1331,27 @@ object SearchRanking {
                 .orEmpty()
         if (other.isEmpty() || normalizedQuery.isEmpty()) return 0.0
         val queryWords = normalizedQuery.split(' ')
-        val words = other + normalizeForMatch(result.place.title).split(' ')
+        val titleWords = normalizeForMatch(result.place.title).split(' ')
+        val spelledTitleWords = umlautsSpelled(result.place.title)?.split(' ').orEmpty()
+        val typedWords = other + titleWords
+
+        fun matchesWhole(w: String): Boolean {
+            if (w in typedWords) return true
+            val folded = umlautSpellingFolded(w) ?: return false
+            // otherWords is stored without accents, so compare eligible folded query words there
+            // while keeping unaccented titles compared as typed.
+            return folded in other || w in spelledTitleWords
+        }
+
+        fun matchesPrefix(w: String): Boolean {
+            if (typedWords.any { it.startsWith(w) }) return true
+            val folded = umlautSpellingFolded(w) ?: return false
+            return other.any { it.startsWith(folded) } || spelledTitleWords.any { it.startsWith(w) }
+        }
+
         return when {
-            queryWords.all { it in words } -> 0.8
-            queryWords.all { w -> words.any { it.startsWith(w) } } -> 0.7
+            queryWords.all(::matchesWhole) -> 0.8
+            queryWords.all(::matchesPrefix) -> 0.7
             else -> 0.0
         }
     }
@@ -1346,11 +1363,27 @@ object SearchRanking {
         address: String?,
     ): Double {
         if (normalizedQuery.isEmpty()) return 0.0
-        val asTyped = textMatch(normalizedQuery, normalizeForMatch(title)) { address?.let { normalizeForMatch("$title $it") } }
+        val normalizedTitle = normalizeForMatch(title)
+        val asTyped = textMatch(normalizedQuery, normalizedTitle) { address?.let { normalizeForMatch("$title $it") } }
         // "zuerich" names Zürich as "zurich" does, above a place named "Zuerich Apotheke".
         if (asTyped == 1.0 || !withUmlautSpelling(normalizedQuery)) return asTyped
-        val spelled = umlautsSpelled(title) ?: return asTyped
-        return maxOf(asTyped, textMatch(normalizedQuery, spelled) { address?.let { umlautsSpelled("$title $it") } })
+        val spelledTitle = umlautsSpelled(title)
+        val spelledAddress = address?.let(::umlautsSpelled)
+        if (spelledTitle == null && spelledAddress == null) return asTyped
+        val titleForSpelled = spelledTitle ?: normalizedTitle
+        return maxOf(
+            asTyped,
+            textMatch(normalizedQuery, titleForSpelled) {
+                address?.let { addr ->
+                    val addrPart = spelledAddress ?: normalizeForMatch(addr)
+                    when {
+                        titleForSpelled.isEmpty() -> addrPart
+                        addrPart.isEmpty() -> titleForSpelled
+                        else -> "$titleForSpelled $addrPart"
+                    }
+                }
+            },
+        )
     }
 
     /** [textMatch] of [normalizedQuery] in title [t] and, read only when needed, the title with the address. */

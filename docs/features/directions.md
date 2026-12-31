@@ -83,7 +83,10 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a
   large font), the start is on a first line and the arrow and the destination on a second; each name
-  wraps up to two lines and is cut with an ellipsis only where it does not fit two lines.
+  wraps up to two lines and is cut with an ellipsis only where it does not fit two lines. When a
+  word of the names does not fit beside Back, Swap and **Add stop** (a long word, a large font on a
+  split screen), Swap and **Add stop** (where offered) go under the names, at the end, and Back
+  stays beside the start, so "Your location" and "Kunsthaus Zürich" stay whole.
 - Once one or more stops are added, the panel expands into a bounded vertical list (up to 256 dp
   tall at normal font, up to ~333 dp at large fonts, shrinking down to 88 dp on short landscape screens) of the start, numbered stops (`1`–`8`)
   and destination, with a pinned row under it for **Add stop** (while under 8 stops) and **Best order**
@@ -179,7 +182,8 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     missing unset sticker, urban toll (`charge applies`, without stale OpenStreetMap prices; small
     toll plazas and car parks are omitted), Stuttgart inner-zone Euro 5 diesel note, or zone
     consistently outside active hours for the drive shows a muted note (`Berlin: green sticker
-    needed`, `Milan Area B: outside active hours (...)`); German E plates need no sticker in Germany
+    needed`, `Milan Area B: outside active hours (...)`) regardless of whether fuel, emission class,
+    weight, DGT label, or foreign-plate registration is set; German E plates need no sticker in Germany
     (since 1 Oct 2026), H plates and 35. BImSchV Annex 3 exemptions need no sticker and show `Check` on
     German passage-ban zones (and require an emission class check on charge- or permit-only zones),
     foreign-registered vehicles without a saved city registration show
@@ -198,9 +202,22 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     not cross any of the primary route's blocked zones), the app picks the first completely
     warning-free alternative (else the first remaining clear alternative) automatically (with no
     extra routing request) and labels blocked (`Emission zone`) or warning-free (`Avoids zone`) pills
-    on the map; when no returned alternative
-    clears the zone (including destinations inside a zone or metro-spanning zones), the app warns
-    only. The app never says a route is allowed or clear of zones.
+    on the map. When no returned alternative clears the blocked zone and start, stops and destination all
+    lie outside every blocked zone, the app sends up to four `type: "through"` requests round the
+    crossed zone cluster (1.25 × box half-size in eight directions, nearest side with minimal
+    straight-line zone overlap first, one request a second) and evaluates each returned route offline
+    on the phone. If the quickest route with no blocked zone takes at most `1.5` times the direct route's
+    time, the app takes it automatically and shows **Avoids &lt;zone&gt; zone, +&lt;N&gt; min** with
+    **Use the direct route**; if it takes over `1.5` times as long, the direct route stays selected
+    and the detour is offered with **Use detour**. Bypass `through` points stay invisible (no map
+    dots, stops or arrival times), are dropped once passed during guidance, and keep the zone avoided
+    on dragged points and off-route reroutes unless you tapped **Use the direct route**; while bypass
+    points remain, **Avoids &lt;zone&gt; zone** and **Use the direct route** stay shown (re-asking the
+    direct route when it is no longer in the current set), and **Best order** excludes bypass points
+    and searches for a bypass again after reordering. When the destination is inside
+    a blocked zone, tapping **Start** warns before starting guidance and offers **Park and ride**
+    search outside the zone (also offered under the blocked zone warning). The app never says a route
+    is allowed or clear of zones.
   - **Speed and red light cameras:** a muted line counts the fixed cameras on the way
     (`3 speed cameras on the way`, `5 cameras on the way: 3 speed, 1 red light, 1 average speed`),
     checked on the phone against a bundled worldwide file (`routing/cameras.tsv.gz`, OpenStreetMap
@@ -707,9 +724,10 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`,
   `search/AlongRouteSearch.kt`: along-route fuel prices and **Cheapest** / grade sorting.
 - `routing/DirectionsViews.kt`, `routing/RouteOptions.kt`, `routing/RouteTexts.kt`,
-  `routing/RouteTolls.kt`, `routing/RouteCameras.kt`, `routing/RouteTunnels.kt`: the route
-  panel, its Car options, the route sheet's header, toll, camera, tunnel/speed spans, and
-  vehicle-weight/height notices, steps, and their texts.
+  `routing/RouteTolls.kt`, `routing/RouteEmissionZones.kt`, `routing/RouteEmissionBypass.kt`,
+  `routing/RouteCameras.kt`, `routing/RouteTunnels.kt`: the route
+  panel, its Car options, the route sheet's header, toll, low-emission-zone checks and bypasses,
+  camera, tunnel/speed spans, and vehicle-weight/height notices, steps, and their texts.
 - `place/PlaceSheet.kt`: the place's sheet and side panel, which the route takes while it is open.
 - `map/StartSearchRoute.kt`, `map/StartSearchPage.kt`: the search for an end of the route.
 - `map/RouteLine.kt`: the route's line and its draw-in.

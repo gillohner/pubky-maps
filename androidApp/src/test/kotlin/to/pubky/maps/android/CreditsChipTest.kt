@@ -20,11 +20,15 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -58,7 +62,8 @@ import kotlin.math.ceil
 /**
  * The map's credits chip ([to.pubky.maps.map.CreditsChip]) hugs its longest wrapped line when its
  * text wraps onto two or more lines (at 200 % font, with extra layers, or in RTL), instead of
- * stretching to the whole available width.
+ * stretching to the whole available width; where a credit is wider than the chip can grow (200 %
+ * font on a 280 dp split screen) its text shrinks just enough to keep each word (a © with its name) whole.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -299,5 +304,69 @@ class CreditsChipTest {
     fun satelliteCreditsWithSentinel2AndSwisstopoHugAtLargestFont() {
         showMap(attribution = satelliteSwisstopoCredits, fontScale = 2f)
         assertChipHugsLongestLine(expectedLines = 4)
+    }
+
+    /** The chip's lines break only at spaces (a credit's copyright sign is held to its name by a no-break space). */
+    private fun assertCreditsWhole(): TextLayoutResult {
+        val layout = chipTextLayout()
+        val text = layout.layoutInput.text.text
+        for (line in 0 until layout.lineCount - 1) {
+            val end = layout.getLineEnd(line)
+            val atSpace = text[end - 1] == ' ' || (end < text.length && text[end] == ' ')
+            assertTrue("\"$text\" broke mid-word after \"${text.substring(0, end)}\"", atSpace)
+        }
+        for (line in 0 until layout.lineCount) assertFalse("line $line is cut", layout.isLineEllipsized(line))
+        return layout
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun onASplitScreenAtLargestFontEachCreditStaysWhole() {
+        showMap(fontScale = 2f)
+        compose.onRoot().captureRoboImage("screenshots/map-credits-large-font-splitphone-light.png")
+        val layout = assertCreditsWhole()
+        assertEquals("one credit per line", 2, layout.lineCount)
+        val size = layout.layoutInput.style.fontSize
+        // labelSmall is 11 sp, drawn twice as large at 200 %: smaller than that, only as small as the
+        // widest credit needs, and still above 130 % of the normal size.
+        assertTrue("credits at $size between 130 % and 200 % of the normal size", size.value > 11f * 1.3f / 2 && size.value < 11f)
+        assertChipHugsLongestLine(expectedLines = 2)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-night-mdpi")
+    fun onASplitScreenAtLargestFontInTheDarkEachCreditStaysWhole() {
+        showMap(fontScale = 2f)
+        compose.onRoot().captureRoboImage("screenshots/map-credits-large-font-splitphone-dark.png")
+        assertCreditsWhole()
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun onASplitScreenInRtlAtLargestFontEachCreditStaysWhole() {
+        showMap(fontScale = 2f, layoutDirection = LayoutDirection.Rtl)
+        assertCreditsWhole()
+        assertChipHugsLongestLine(expectedLines = 2)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h915dp-notnight-mdpi")
+    fun onASplitScreenAtNormalFontTheCreditsKeepTheirSize() {
+        showMap(fontScale = 1f)
+        assertEquals(11.sp, chipTextLayout().layoutInput.style.fontSize)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
+    fun onAPhoneAtLargestFontWholeCreditsKeepTheFullSize() {
+        showMap(fontScale = 2f)
+        assertEquals("labelSmall stays 11 sp, scaled by the font", 11.sp, assertCreditsWhole().layoutInput.style.fontSize)
+    }
+
+    @Test
+    @Config(qualifiers = "w160dp-h915dp-notnight-mdpi")
+    fun neverSmallerThanAtNormalFont() {
+        showMap(fontScale = 2f)
+        assertEquals(5.5.sp, chipTextLayout().layoutInput.style.fontSize)
     }
 }

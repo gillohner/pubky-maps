@@ -45,6 +45,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,7 +74,13 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
@@ -212,6 +219,12 @@ data class DirectionsUi(
     val isRouteSaved: (placeName: String) -> Boolean = { false },
     /** Saves or removes the found route for [placeName] on this phone; null hides Save. */
     val onSaveRoute: ((placeName: String) -> Unit)? = null,
+    /** Switches back to the direct route when an LEZ bypass detour is active. */
+    val onUseDirectRoute: (() -> Unit)? = null,
+    /** Switches from a blocked direct route to an offered LEZ bypass detour. */
+    val onUseEmissionBypass: (() -> Unit)? = null,
+    /** Opens Park & Ride search outside the blocked destination emission zone. */
+    val onParkAndRide: (() -> Unit)? = null,
 )
 
 /** Test tag of a stop row's drag handle in the multi-stop route panel. */
@@ -250,9 +263,20 @@ fun RoutePanel(
         Column {
             if (directions.stops.isEmpty() || directions.mode == TravelMode.Transit) {
                 // Back at the start and Swap / Add stop at the end, as the search bar's own buttons are.
-                Row(Modifier.heightIn(min = SearchBarHeight), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
-                    RouteEndsLine(Modifier.weight(1f)) {
+                RouteEndsRow(
+                    back = { IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") } },
+                    actions = {
+                        Row {
+                            IconButton(onClick = ui.onSwap) {
+                                Icon(AppIcons.SwapHoriz, contentDescription = "Swap start and destination")
+                            }
+                            ui.onAddStop?.let { addStop ->
+                                IconButton(onClick = addStop) { Icon(AppIcons.Add, contentDescription = "Add stop") }
+                            }
+                        }
+                    },
+                ) {
+                    RouteEndsLine {
                         RouteEnd(
                             name = ends.from,
                             spoken = "Start: ${ends.from}",
@@ -266,10 +290,6 @@ fun RoutePanel(
                             tapLabel = chooseEndText(start = false),
                             onClick = if (ends.placeIsTo) ui.onChoosePlace else ui.onChooseOther,
                         )
-                    }
-                    IconButton(onClick = ui.onSwap) { Icon(AppIcons.SwapHoriz, contentDescription = "Swap start and destination") }
-                    ui.onAddStop?.let { addStop ->
-                        IconButton(onClick = addStop) { Icon(AppIcons.Add, contentDescription = "Add stop") }
                     }
                 }
             } else {
@@ -631,7 +651,27 @@ private fun RouteEndsLine(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Layout(content, modifier) { (from, arrow, to), constraints ->
+    Layout(content, modifier, RouteEndsLinePolicy)
+}
+
+/**
+ * [RouteEndsLine]'s layout. Its narrowest width is that of its two-line form with every word whole:
+ * the start's longest word, or the arrow and the end's longest word.
+ */
+private object RouteEndsLinePolicy : MeasurePolicy {
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(
+        measurables: List<IntrinsicMeasurable>,
+        height: Int,
+    ): Int {
+        val (from, arrow, to) = measurables
+        return maxOf(from.minIntrinsicWidth(height), arrow.maxIntrinsicWidth(height) + to.minIntrinsicWidth(height))
+    }
+
+    override fun MeasureScope.measure(
+        measurables: List<Measurable>,
+        constraints: Constraints,
+    ): MeasureResult {
+        val (from, arrow, to) = measurables
         // In the panel's row, which shares out a bounded width.
         require(constraints.hasBoundedWidth) { "RouteEndsLine needs a bounded width" }
         val width = constraints.maxWidth
@@ -639,7 +679,7 @@ private fun RouteEndsLine(
         val oneLine = from.maxIntrinsicWidth(Constraints.Infinity) + arrowPlaced.width + to.maxIntrinsicWidth(Constraints.Infinity) <= width
         val fromPlaced = from.measure(Constraints(maxWidth = width))
         val toPlaced = to.measure(Constraints(maxWidth = (width - arrowPlaced.width).coerceAtLeast(0)))
-        if (oneLine) {
+        return if (oneLine) {
             val height = maxOf(fromPlaced.height, toPlaced.height, arrowPlaced.height)
             layout(width, height) {
                 fromPlaced.placeRelative(0, (height - fromPlaced.height) / 2)
@@ -652,6 +692,51 @@ private fun RouteEndsLine(
                 fromPlaced.placeRelative(0, 0)
                 arrowPlaced.placeRelative(0, fromPlaced.height + (second - arrowPlaced.height) / 2)
                 toPlaced.placeRelative(arrowPlaced.width, fromPlaced.height + (second - toPlaced.height) / 2)
+            }
+        }
+    }
+}
+
+/**
+ * The panel's first row: [back], the route's two [ends] and the [actions] (Swap, Add stop) beside
+ * them. When a word of the ends does not fit beside the buttons (200 % font on a split screen, where
+ * "Kunsthaus Zürich" broke as "Kun / st…"), the actions go under the ends, at the end, and the ends take
+ * the row's width after Back.
+ */
+@Composable
+private fun RouteEndsRow(
+    back: @Composable () -> Unit,
+    actions: @Composable () -> Unit,
+    ends: @Composable () -> Unit,
+) {
+    Layout(listOf(back, ends, actions), Modifier.heightIn(min = SearchBarHeight)) { (backM, endsM, actionsM), constraints ->
+        require(constraints.hasBoundedWidth) { "RouteEndsRow needs a bounded width" }
+        val width = constraints.maxWidth
+        val backPlaced = backM.single().measure(Constraints())
+        val actionsPlaced = actionsM.single().measure(Constraints())
+        val endsLine = endsM.single()
+        val besideWidth = (width - backPlaced.width - actionsPlaced.width).coerceAtLeast(0)
+        val beside = endsLine.minIntrinsicWidth(Constraints.Infinity) <= besideWidth
+        val endsPlaced =
+            endsLine.measure(Constraints(maxWidth = if (beside) besideWidth else (width - backPlaced.width).coerceAtLeast(0)))
+        if (beside) {
+            val height = maxOf(constraints.minHeight, backPlaced.height, endsPlaced.height, actionsPlaced.height)
+
+            // Centred as the Row this replaces centred them, rounding the same way.
+            fun centred(childHeight: Int) = Alignment.CenterVertically.align(childHeight, height)
+            layout(width, height) {
+                backPlaced.placeRelative(0, centred(backPlaced.height))
+                endsPlaced.placeRelative(backPlaced.width, centred(endsPlaced.height))
+                actionsPlaced.placeRelative(width - actionsPlaced.width, centred(actionsPlaced.height))
+            }
+        } else {
+            val top = maxOf(backPlaced.height, endsPlaced.height)
+            val height = maxOf(constraints.minHeight, top + actionsPlaced.height)
+            layout(width, height) {
+                // Back at the top, beside the start's first line, so TalkBack reads it before the start.
+                backPlaced.placeRelative(0, 0)
+                endsPlaced.placeRelative(backPlaced.width, 0)
+                actionsPlaced.placeRelative(width - actionsPlaced.width, top)
             }
         }
     }
@@ -1239,13 +1324,16 @@ private fun RouteSummary(
     val gpx = ui.onShareGpx?.takeIf { directions.hasGpxLine }
     val more = gpx != null || ui.openIn.isNotEmpty() || ui.onOpenMapData != null || ui.onReportMapError != null
     var openedZoneWarning by remember { mutableStateOf<RouteEmissionZoneWarning?>(null) }
+    var confirmBlockedDestinationStart by rememberSaveable(directions.opening, directions.request) { mutableStateOf(false) }
     val openUrl = rememberSafeLinkOpener()
     val routeOptions = LocalRouteOptions.current
     val isCar = directions.mode == TravelMode.Car
     // RouteOptionsRow in the top panel already displays active avoids only when they match this route's.
     val hasAvoidsButton = isCar && routeOptions?.vehicle?.let { it.hasAvoids && it.sameAvoidsAs(directions.vehicle) } == true
     val tollLine = if (isCar) routeTollLine(directions, route) else null
+    val emissionBypass = if (isCar) directions.emissionBypass else null
     val emissionZones = if (isCar) directions.emissionZones else emptyList()
+    val hasBlockedDestination = isCar && directions.hasBlockedDestinationZone()
     val cameraLine = if (isCar) routeCameraLine(directions.cameras) else null
     val avoidCostLine = if (isCar) routeAvoidCostLine(directions, route) else null
     val vehicleSummary =
@@ -1261,7 +1349,9 @@ private fun RouteSummary(
     val limitsNote = VEHICLE_LIMITS_NOTE.takeIf { isCar && directions.vehicle?.hasDimensions == true }
     val hasSecondaryLines =
         tollLine != null ||
+            emissionBypass != null ||
             emissionZones.isNotEmpty() ||
+            (hasBlockedDestination && ui.onParkAndRide != null) ||
             cameraLine != null ||
             avoidCostLine != null ||
             vehicleSummary != null ||
@@ -1292,7 +1382,15 @@ private fun RouteSummary(
                     {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (start != null) {
-                                Button(onClick = start) {
+                                Button(
+                                    onClick = {
+                                        if (hasBlockedDestination) {
+                                            confirmBlockedDestinationStart = true
+                                        } else {
+                                            start()
+                                        }
+                                    },
+                                ) {
                                     LabelIcon(AppIcons.Navigation)
                                     Spacer(Modifier.width(Space.sm))
                                     Text("Start")
@@ -1331,6 +1429,24 @@ private fun RouteSummary(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                emissionBypass?.let { bypass ->
+                    val actionLabel = if (bypass.taken) "Use the direct route" else "Use detour"
+                    val onAction = if (bypass.taken) ui.onUseDirectRoute else ui.onUseEmissionBypass
+                    NoteWithAction(
+                        note = {
+                            Text(
+                                emissionBypassSummaryText(bypass),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = Space.sm),
+                            )
+                        },
+                        action =
+                            onAction?.let { act ->
+                                { TextButton(onClick = act) { Text(actionLabel) } }
+                            },
+                    )
+                }
                 for (warning in emissionZones) {
                     val color =
                         if (warning.severity == EmissionZoneSeverity.Blocked) {
@@ -1348,6 +1464,21 @@ private fun RouteSummary(
                                 .heightIn(min = TouchTarget)
                                 .clickable(role = Role.Button, onClickLabel = "Details") { openedZoneWarning = warning }
                                 .padding(vertical = Space.sm),
+                    )
+                }
+                if (hasBlockedDestination && ui.onParkAndRide != null) {
+                    NoteWithAction(
+                        note = {
+                            Text(
+                                "Destination is inside an emission zone",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = Space.sm),
+                            )
+                        },
+                        action = {
+                            TextButton(onClick = ui.onParkAndRide) { Text("Park and ride") }
+                        },
                     )
                 }
                 cameraLine?.let { line ->
@@ -1387,6 +1518,82 @@ private fun RouteSummary(
             onDismiss = { openedZoneWarning = null },
         )
     }
+    if (confirmBlockedDestinationStart && start != null) {
+        DestinationEmissionZoneDialog(
+            warnings = emissionZones,
+            onParkAndRide =
+                ui.onParkAndRide?.let { parkAndRide ->
+                    {
+                        confirmBlockedDestinationStart = false
+                        parkAndRide()
+                    }
+                },
+            onStartAnyway = {
+                confirmBlockedDestinationStart = false
+                start()
+            },
+            onDismiss = { confirmBlockedDestinationStart = false },
+        )
+    }
+}
+
+@Composable
+internal fun DestinationEmissionZoneDialog(
+    warnings: List<RouteEmissionZoneWarning>,
+    onParkAndRide: (() -> Unit)?,
+    onStartAnyway: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val details =
+        warnings
+            .asSequence()
+            .filter { it.severity == EmissionZoneSeverity.Blocked }
+            .flatMap { it.details.asSequence() }
+            .filter { it.crossing == ZoneCrossing.EndsInZone }
+            .distinctBy { it.zone.id }
+            .toList()
+    val title =
+        if (details.size == 1) {
+            val name = details.single().shortName
+            val zoneWord = if (name.endsWith("zone", ignoreCase = true)) name else "$name zone"
+            "Destination in $zoneWord"
+        } else {
+            "Destination in emission zone"
+        }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Space.md),
+            ) {
+                for (detail in details) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        if (details.size > 1) {
+                            Text(detail.zone.name, style = MaterialTheme.typography.titleSmall)
+                        }
+                        Text(detail.ruleText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Text(
+                    "Your destination is inside this zone. Warn only — always follow local road signs.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                onParkAndRide?.let { parkAndRide ->
+                    OutlinedButton(
+                        onClick = parkAndRide,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
+                    ) {
+                        Text("Park and ride outside zone")
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onStartAnyway) { Text("Start anyway") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

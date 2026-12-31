@@ -1,6 +1,7 @@
 package to.pubky.maps.map
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -10,14 +11,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.ui.AppIcons
@@ -68,8 +75,50 @@ internal fun creditsChipText(map: List<AttributionLink>): String {
 }
 
 /**
+ * [style] made just small enough that the widest word of [text] (a credit such as
+ * "©\u00A0OpenStreetMap", whose copyright sign is held to its name) fits in [maxWidth] px, so the
+ * chip's lines break only between credits and words; never smaller than [style] at 100 % font
+ * ([fontScale] taken out). [style] itself when its words already fit.
+ */
+internal fun creditsWordsFitStyle(
+    text: String,
+    style: TextStyle,
+    maxWidth: Int,
+    fontScale: Float,
+    measurer: TextMeasurer,
+): TextStyle {
+    if (text.isBlank() || maxWidth <= 0 || !style.fontSize.isSp) return style
+    val words = text.split(' ').filter { it.isNotEmpty() }
+
+    fun widest(of: TextStyle) = words.maxOf { measurer.measure(it, of, softWrap = false, maxLines = 1).size.width }
+
+    val size = style.fontSize.value
+    val widest = widest(style)
+    if (widest <= maxWidth) return style
+    val floor = size / fontScale.coerceAtLeast(1f)
+
+    fun scaled(to: Float): TextStyle {
+        val ratio = to / size
+
+        fun TextUnit.scaled() = if (isSp) (value * ratio).sp else this
+        return style.copy(fontSize = to.sp, lineHeight = style.lineHeight.scaled(), letterSpacing = style.letterSpacing.scaled())
+    }
+    // Text widths grow about linearly with the size: start there, then step down by half points
+    // for the font's rounding, to the 100 % size at most.
+    var to = (size * maxWidth / widest).coerceIn(floor, size)
+    var fitted = scaled(to)
+    while (to > floor && widest(fitted) > maxWidth) {
+        to = (to - 0.5f).coerceAtLeast(floor)
+        fitted = scaled(to)
+    }
+    return fitted
+}
+
+/**
  * The map's credits on the map: one chip at the bottom start, a 48 dp touch target, that opens the
- * Map data panel. TalkBack reads it as the button "Map data" with the credits it shows.
+ * Map data panel. TalkBack reads it as the button "Map data" with the credits it shows. Where a
+ * credit is wider than the chip can grow (200 % font on a split screen), its text gets just small
+ * enough to keep each word whole, a © with its name ([creditsWordsFitStyle]); Map data shows them at full size.
  */
 @Composable
 internal fun CreditsChip(
@@ -79,7 +128,7 @@ internal fun CreditsChip(
     enabled: Boolean = true,
 ) {
     val text = creditsChipText(map)
-    val style = LocalTextStyle.current.merge(MaterialTheme.typography.labelSmall)
+    val fullStyle = LocalTextStyle.current.merge(MaterialTheme.typography.labelSmall)
     val measurer = rememberTextMeasurer()
     // A clickable Surface is a 48 dp touch target around its smaller chip (minimumInteractiveComponentSize).
     Surface(
@@ -90,39 +139,47 @@ internal fun CreditsChip(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        // When wrapped onto two or more lines, Compose's Text takes the full available width instead
-        // of its longest line, so narrow the chip to that line on the first frame.
-        Layout(
-            content = { Text(text = text, style = style) },
-            modifier = Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
-        ) { measurables, constraints ->
-            val maxTextWidth =
-                if (constraints.hasBoundedWidth && text.isNotEmpty()) {
-                    val measured = measurer.measure(text, style, constraints = Constraints(maxWidth = constraints.maxWidth))
-                    if (measured.lineCount > 1) {
-                        val longest =
-                            (0 until measured.lineCount)
-                                .maxOf { ceil(measured.getLineRight(it) - measured.getLineLeft(it)).toInt() }
-                                .coerceIn(constraints.minWidth, constraints.maxWidth)
-                        val rechecked = measurer.measure(text, style, constraints = Constraints(maxWidth = longest))
-                        when {
-                            rechecked.lineCount <= measured.lineCount -> longest
+        BoxWithConstraints {
+            val density = LocalDensity.current
+            val textRoom = if (constraints.hasBoundedWidth) constraints.maxWidth - with(density) { (Space.sm * 2).roundToPx() } else 0
+            val style =
+                remember(text, fullStyle, textRoom, density.fontScale, measurer) {
+                    creditsWordsFitStyle(text, fullStyle, textRoom, density.fontScale, measurer)
+                }
+            // When wrapped onto two or more lines, Compose's Text takes the full available width instead
+            // of its longest line, so narrow the chip to that line on the first frame.
+            Layout(
+                content = { Text(text = text, style = style) },
+                modifier = Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
+            ) { measurables, constraints ->
+                val maxTextWidth =
+                    if (constraints.hasBoundedWidth && text.isNotEmpty()) {
+                        val measured = measurer.measure(text, style, constraints = Constraints(maxWidth = constraints.maxWidth))
+                        if (measured.lineCount > 1) {
+                            val longest =
+                                (0 until measured.lineCount)
+                                    .maxOf { ceil(measured.getLineRight(it) - measured.getLineLeft(it)).toInt() }
+                                    .coerceIn(constraints.minWidth, constraints.maxWidth)
+                            val rechecked = measurer.measure(text, style, constraints = Constraints(maxWidth = longest))
+                            when {
+                                rechecked.lineCount <= measured.lineCount -> longest
 
-                            longest < constraints.maxWidth &&
-                                measurer
-                                    .measure(text, style, constraints = Constraints(maxWidth = longest + 1))
-                                    .lineCount <= measured.lineCount -> longest + 1
+                                longest < constraints.maxWidth &&
+                                    measurer
+                                        .measure(text, style, constraints = Constraints(maxWidth = longest + 1))
+                                        .lineCount <= measured.lineCount -> longest + 1
 
-                            else -> constraints.maxWidth
+                                else -> constraints.maxWidth
+                            }
+                        } else {
+                            constraints.maxWidth
                         }
                     } else {
                         constraints.maxWidth
                     }
-                } else {
-                    constraints.maxWidth
-                }
-            val placeable = measurables.single().measure(constraints.copy(maxWidth = maxTextWidth))
-            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+                val placeable = measurables.single().measure(constraints.copy(maxWidth = maxTextWidth))
+                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+            }
         }
     }
 }

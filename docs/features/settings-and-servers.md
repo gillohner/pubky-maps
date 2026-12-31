@@ -48,7 +48,9 @@ parts (`ui/ListParts.kt`):
   icon on every row. The end is one of the four above; the chevron and the link mark are not read
   by TalkBack, the row's action is ("Double-tap to open", "Double-tap to open in the browser"). A
   switch row is one switch with its state; a row that only informs is read as one text and takes no
-  tap.
+  tap. When a word of the title or the line does not fit beside the icon and the chevron, link mark
+  or switch (200 % font on a split screen), that end goes under the text, at the end, so no word
+  breaks ("Experimental", "Typed posts (experimental)").
 - **The group title** (`SectionHeader`): `titleSmall` in `primary`, 24 dp over it and 8 dp under it,
   a heading for TalkBack (Search's "Recent searches" and "Elsewhere" use it too).
 - **The intro paragraph** (`PageIntro`): `bodyMedium` in `onSurfaceVariant`, for what explains a page
@@ -216,9 +218,11 @@ row opening its page, and Avoid tolls, Avoid ferries and Avoid motorways switche
 only. The avoid switches are also under **Route options** while planning a car route, whose **My vehicle**
 row opens this page. Car routing checks the active sizes and avoids against mapped OpenStreetMap limits
 (`costing_options.auto`), low emission zones are checked offline on this phone using fuel, emissions,
-plates, stickers, vehicle kind, weight and city registrations (without sending them to Valhalla), an EV
-plug pre-selects the matching **Plug** filter on charging station searches, and a fuel preference ranks
-stations offering that fuel higher without hiding others.
+plates, stickers, vehicle kind, weight and city registrations (without sending them to Valhalla, routing
+around blocked zones via `through` coordinates when start and destination lie outside and warning with
+Park &amp; Ride outside the zone when the destination is inside), an EV plug pre-selects the matching **Plug**
+filter on charging station searches, and a fuel preference ranks stations offering that fuel higher without
+hiding others.
 
 **Emissions and stickers** (inside **My vehicle**): **Emission class** (`Euro 1`–`6`, `Euro 6d`, or
 `Not known`), **First registration** year (`1900`–`2035`), **Particle filter**, **Country of
