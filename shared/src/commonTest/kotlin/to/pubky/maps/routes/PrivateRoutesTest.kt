@@ -4185,6 +4185,9 @@ class PrivateRoutesTest {
 
         /** When set, the next scan waits for it, so a test can act while that scan runs. */
         var scanGate: CompletableDeferred<Unit>? = null
+
+        /** Scans asked of the homeserver, counted as they start (a cancelled one too). */
+        var scansAsked = 0
         var onDelete: () -> Unit = {}
         val account =
             MutableStateFlow<AccountState>(
@@ -4202,6 +4205,7 @@ class PrivateRoutesTest {
                     limit: Int,
                     knownEditIds: Map<String, String>,
                 ): PrivateRouteScanResult {
+                    scansAsked++
                     scanGate?.let {
                         scanGate = null
                         it.await()
@@ -4355,6 +4359,38 @@ class PrivateRoutesTest {
             assertEquals(1, setup.fakeWrites.lastLimit)
             assertFalse(setup.writeStore.hasPrivateRoutes(), "the check found no route: the flag clears")
             assertFalse(setup.writes.privateRoutesHidden.value, "the note about hidden routes goes")
+        }
+
+    @Test
+    fun experimentalOffReportedTwiceAsksTheOneItemCheckOnce() =
+        runTest {
+            // As above; the 1-item check is still waiting for the homeserver when the second "off"
+            // arrives (App and the Application both report the setting).
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 2
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertEquals(2, setup.fakeWrites.listCalls)
+            val asked = setup.scansAsked
+
+            val gate = CompletableDeferred<Unit>()
+            setup.scanGate = gate
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(asked + 1, setup.scansAsked, "the second off keeps the running check: one request")
+
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(asked + 1, setup.scansAsked)
+            assertEquals(1, setup.fakeWrites.lastLimit)
+            assertFalse(setup.writeStore.hasPrivateRoutes(), "the check found no route: the flag clears")
+            assertFalse(setup.writes.privateRoutesHidden.value, "the note about hidden routes goes")
+            assertFalse(setup.writeStore.privateRoutesCheckDue())
         }
 
     @Test

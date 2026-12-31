@@ -775,7 +775,10 @@ class WriteController(
     fun setTypedPostsEnabled(enabled: Boolean) =
         enqueue {
             if (!enabled) {
-                clearPrivateRoutesState()
+                // A 1-item check runs only while Experimental is off, so one already running stays: a switch is
+                // reported twice (the Experimental screen, then the Application's settings watcher), and the
+                // second "off" must not cancel the check the first one started and ask again.
+                clearPrivateRoutesState(keepRunningReconcile = true)
                 ioOrNull { privateRouteCache?.clear() }
                 publish()
                 // A delete left the flag for a scan that failed or was just cancelled: the 1-item check decides.
@@ -3296,7 +3299,10 @@ class WriteController(
     /** [place] spelled as the core stores places, to compare it with the user's own data ([OwnData.forPlace]). */
     fun normalize(place: String): String = core?.normalize(place) ?: place
 
-    private suspend fun clearPrivateRoutesState(clearReconcilePending: Boolean = false) {
+    private suspend fun clearPrivateRoutesState(
+        clearReconcilePending: Boolean = false,
+        keepRunningReconcile: Boolean = false,
+    ) {
         privateRoutesScanGen++
         privateRoutesJob?.cancel()
         privateRoutesJob = null
@@ -3306,7 +3312,7 @@ class WriteController(
         privateRoutesSinceScan = emptyMap()
         privateRouteDeletesSinceScan = emptySet()
         cachedPrivateRoutes = emptyList()
-        cancelPrivateRoutesReconcile(clearPending = clearReconcilePending)
+        if (!keepRunningReconcile) cancelPrivateRoutesReconcile(clearPending = clearReconcilePending)
     }
 
     /**
