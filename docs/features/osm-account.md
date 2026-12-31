@@ -12,6 +12,10 @@ works without an OpenStreetMap account.
 - See your OpenStreetMap display name and refresh it, or tap **Sign out** to revoke the token on
   the server (`/oauth2/revoke`) and remove it from the phone. When the phone cannot delete it, the
   sign-out still ends and the page says so (and that the revoke failed, when it did).
+- A sign-in waiting in the browser survives the app being closed: the next start restores it, and
+  the link back from OpenStreetMap still finishes it. When the phone's key store does not answer,
+  the app reads the stored sign-in once more; if that fails too, the page says the saved sign-in
+  could not be read. It stays on the phone: restart the app to try again.
 - On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
   website, wheelchair access, vegan and vegetarian diet options, payment methods (with **Yes** /
   **No** chips stacking below full-width labels when narrow or at large fonts), or to mark a place

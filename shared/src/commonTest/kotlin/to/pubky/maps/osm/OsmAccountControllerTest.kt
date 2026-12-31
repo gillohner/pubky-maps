@@ -688,4 +688,86 @@ class OsmAccountControllerTest {
             assertTrue(notice.contains("could not be revoked on OpenStreetMap"), notice)
             assertNull(controller.currentAuth())
         }
+
+    /** A [MemorySecretStore] whose first [failures] reads of each secret throw, as a Keystore that does not answer. */
+    private class FlakyReads(
+        val store: MemorySecretStore,
+        private val failures: Int,
+    ) : SecretStore by store {
+        val reads = mutableMapOf<String, Int>()
+
+        override suspend fun read(name: String): String? {
+            val n = reads.getOrElse(name) { 0 } + 1
+            reads[name] = n
+            if (n <= failures) throw IllegalStateException("Keystore did not answer")
+            return store.read(name)
+        }
+    }
+
+    @Test
+    fun aRunningSignInWhoseFirstReadsFailIsStillFinishedByItsCallback() =
+        runTest {
+            val store = MemorySecretStore()
+            store.values[SecretStore.OSM_PENDING_SIGN_IN] = storedPending()
+            val secrets = FlakyReads(store, failures = 1)
+            val auth = FakeOsmAuthClient()
+            val controller =
+                OsmAccountController(
+                    authClient = auth,
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    createSignInId = { "signin-new" },
+                ).apply { start() }
+            runCurrent()
+            assertIs<OsmAccountState.SigningIn>(controller.state.value)
+            assertEquals(2, secrets.reads[SecretStore.OSM_PENDING_SIGN_IN])
+
+            controller.onCallback("pubkymaps://osm?code=code-123&state=old-state")
+            runCurrent()
+            assertEquals(1, auth.exchanges)
+            assertEquals("TestMapper", assertIs<OsmAccountState.SignedIn>(controller.state.value).user.displayName)
+            assertEquals(OsmNoteAuth(devServer.url, "tok-dev", userId = 7L, signInId = "signin-new"), controller.currentAuth())
+        }
+
+    @Test
+    fun aSessionWhoseFirstReadFailsIsStillRestored() =
+        runTest {
+            val store = MemorySecretStore()
+            store.values[SecretStore.OSM_SESSION] = storedSession()
+            val secrets = FlakyReads(store, failures = 1)
+            val controller =
+                OsmAccountController(
+                    authClient = FakeOsmAuthClient(),
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                ).apply { start() }
+            runCurrent()
+
+            assertEquals("MapperB", assertIs<OsmAccountState.SignedIn>(controller.state.value).user.displayName)
+            assertEquals("tok-b", controller.currentAuth()?.accessToken)
+        }
+
+    @Test
+    fun aSignInThatCannotBeReadTwiceStartsSignedOutWithANotice() =
+        runTest {
+            val store = MemorySecretStore()
+            store.values[SecretStore.OSM_SESSION] = storedSession()
+            val secrets = FlakyReads(store, failures = 2)
+            val controller =
+                OsmAccountController(
+                    authClient = FakeOsmAuthClient(),
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                ).apply { start() }
+            runCurrent()
+
+            val notice = assertIs<OsmAccountState.SignedOut>(controller.state.value).notice.orEmpty()
+            assertTrue(notice.contains("could not be read") && notice.contains("Restart the app"), notice)
+            assertEquals(2, secrets.reads[SecretStore.OSM_SESSION])
+            assertNull(controller.currentAuth())
+            assertNotNull(store.values[SecretStore.OSM_SESSION], "a sign-in that could not be read stays for the next start")
+        }
 }
