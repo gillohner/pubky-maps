@@ -643,4 +643,62 @@ class GuidanceLocationRecoveryTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun savedRouteShowingALocationNoticeSaysAccessIsNeededAtOnceWhenTheProviderReportsNotDetermined() {
+        val line = listOf(GeoPoint(47.000, 8.500), GeoPoint(47.005, 8.500), GeoPoint(47.010, 8.500))
+        val routing =
+            object : Routing, TraceRouteRouting {
+                override suspend fun route(
+                    points: List<GeoPoint>,
+                    mode: TravelMode,
+                ): RouteAnswer = RouteAnswer.Unreachable
+
+                override suspend fun traceRoute(
+                    points: List<GeoPoint>,
+                    mode: TravelMode,
+                    vehicle: VehicleProfile,
+                    stopIndices: Set<Int>,
+                ): RouteAnswer = RouteAnswer.Unreachable
+            }
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val directions =
+                DirectionsController(
+                    routing = routing,
+                    scope = scope,
+                    work = dispatcher,
+                    timeSource = scheduler.timeSource,
+                    camerasOnRoute = { _, _ -> null },
+                )
+            val provider = FakeLocationProvider()
+            provider.setPermission(LocationPermission.Granted(LocationAccuracyAuthorization.Approximate))
+            lateinit var starter: TrackGuidanceStarter
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                val locationState = rememberLocationState(provider = provider)
+                rememberStartDirections(directions, locationState)
+                starter = rememberStartTrackGuidance(directions, locationState)
+            }
+            compose.mainClock.advanceTimeBy(100)
+            provider.emitFix(
+                GeoPoint(47.020, 8.520),
+                Instant.parse("2026-12-30T10:00:00Z"),
+                scheduler.timeSource.markNow(),
+                accuracyMeters = 2_000.0,
+            )
+            compose.mainClock.advanceTimeBy(100)
+            starter.start(OpenTrack(Track("Approx", listOf(line)), "Approx", 2L), TravelMode.Walk)
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.Approximate), directions.directions.value?.status)
+
+            // A provider reports NotDetermined (Android's says NotGranted instead): the saved route says at
+            // once that location access is needed, as for a refusal, instead of locating for the 30 s wait.
+            provider.setPermission(LocationPermission.NotDetermined)
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.AccessNotAllowed), directions.directions.value?.status)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
