@@ -66,6 +66,7 @@ import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.PlacePhoto
+import to.pubky.maps.place.TYPED_POSTS_DELETE_NOT_ALLOWED_LINE
 import to.pubky.maps.place.ageText
 import to.pubky.maps.place.nexusImage
 import to.pubky.maps.typed.TypedIndexState
@@ -388,6 +389,10 @@ fun MyPostsScreen(
                         PageIntro(hint)
                     }
                 } else {
+                    // As on the place page: say, above the list, why a sent typed post has no Delete.
+                    if (shownPosts.any { it.isMapsTyped && it.uri != null && !it.canDelete }) {
+                        item(key = "typed-not-allowed") { PageIntro(TYPED_POSTS_DELETE_NOT_ALLOWED_LINE) }
+                    }
                     val postKeys = postRowKeys(shownPosts)
                     itemsIndexed(shownPosts, key = { idx, _ -> postKeys[idx] }) { index, item ->
                         MyPostRow(

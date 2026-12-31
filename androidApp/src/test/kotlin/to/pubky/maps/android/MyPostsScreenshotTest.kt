@@ -57,7 +57,10 @@ class MyPostsScreenshotTest {
     private val bench = "geo:47.37689,8.54169"
     private val now = 1_795_600_000_000L
 
-    private fun sampleState(withMapsKinds: Boolean = false): YouUiState {
+    private fun sampleState(
+        withMapsKinds: Boolean = false,
+        typedNotAllowed: Boolean = false,
+    ): YouUiState {
         val typed =
             buildList {
                 if (withMapsKinds) {
@@ -96,7 +99,8 @@ class MyPostsScreenshotTest {
                 )
             }
         return youUiState(
-            account = AccountState.SignedIn(user, cached, Connection.Online),
+            account =
+                AccountState.SignedIn(user, cached, Connection.Online, typedPostsGranted = if (typedNotAllowed) false else null),
             own =
                 OwnData(
                     viewer = pk,
@@ -159,6 +163,7 @@ class MyPostsScreenshotTest {
         dark: Boolean,
         largeFont: Boolean = false,
         withMapsKinds: Boolean = false,
+        typedNotAllowed: Boolean = false,
     ) {
         val theme = if (dark) "dark" else "light"
         val font = if (largeFont) "-large-font" else ""
@@ -178,7 +183,7 @@ class MyPostsScreenshotTest {
                     },
                 ) {
                     MyPostsScreen(
-                        state = sampleState(withMapsKinds = withMapsKinds),
+                        state = sampleState(withMapsKinds = withMapsKinds, typedNotAllowed = typedNotAllowed),
                         onBack = {},
                         onOpenPlace = {},
                         onRetryWrites = {},
@@ -222,4 +227,20 @@ class MyPostsScreenshotTest {
 
     @Test
     fun myPostsKindsLargeFontPhoneLight() = capture("my-posts-kinds", Device.Phone, dark = false, largeFont = true, withMapsKinds = true)
+
+    @Test
+    fun myPostsTypedNotAllowedPhoneLight() =
+        capture("my-posts-typed-not-allowed", Device.Phone, dark = false, withMapsKinds = true, typedNotAllowed = true)
+
+    @Test
+    fun myPostsTypedNotAllowedPhoneDark() =
+        capture("my-posts-typed-not-allowed", Device.Phone, dark = true, withMapsKinds = true, typedNotAllowed = true)
+
+    @Test
+    fun myPostsTypedNotAllowedTabletLight() =
+        capture("my-posts-typed-not-allowed", Device.Tablet, dark = false, withMapsKinds = true, typedNotAllowed = true)
+
+    @Test
+    fun myPostsTypedNotAllowedTabletDark() =
+        capture("my-posts-typed-not-allowed", Device.Tablet, dark = true, withMapsKinds = true, typedNotAllowed = true)
 }

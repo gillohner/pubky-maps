@@ -235,6 +235,39 @@ internal fun distanceToSegmentMeters(
     b: GeoPoint,
 ): Pair<Double, Double> = offSegment(p, a, b)
 
+/** Allocation-free fraction along [a]-[b] (0 at [a], 1 at [b]) of the point nearest [p]. */
+internal fun segmentClosestFraction(
+    p: GeoPoint,
+    a: GeoPoint,
+    b: GeoPoint,
+): Double {
+    val radians = PI / 180.0
+    val scaleLat = radians * EARTH_RADIUS_METERS
+    val scaleLon = scaleLat * cos(a.lat * radians)
+    val bx = shortestLonDelta(a.lon, b.lon) * scaleLon
+    val by = (b.lat - a.lat) * scaleLat
+    val px = shortestLonDelta(a.lon, p.lon) * scaleLon
+    val py = (p.lat - a.lat) * scaleLat
+    val length2 = bx * bx + by * by
+    return if (length2 == 0.0) 0.0 else ((px * bx + py * by) / length2).coerceIn(0.0, 1.0)
+}
+
+/** Allocation-free planar distance in metres from [p] to the point at fraction [t] on [a]-[b]. */
+internal fun metersToSegmentPoint(
+    p: GeoPoint,
+    a: GeoPoint,
+    b: GeoPoint,
+    t: Double,
+): Double {
+    val clamped = t.coerceIn(0.0, 1.0)
+    val lat = (a.lat + clamped * (b.lat - a.lat)).coerceIn(-90.0, 90.0)
+    val lon = wrapLongitude(a.lon + clamped * shortestLonDelta(a.lon, b.lon))
+    val radians = PI / 180.0
+    val x = shortestLonDelta(p.lon, lon) * radians * EARTH_RADIUS_METERS * cos(p.lat * radians)
+    val y = (lat - p.lat) * radians * EARTH_RADIUS_METERS
+    return sqrt(x * x + y * y)
+}
+
 /** How far [p] is from the segment [a]-[b], and where on it the nearest point is (0 at [a], 1 at [b]). */
 private fun offSegment(
     p: GeoPoint,

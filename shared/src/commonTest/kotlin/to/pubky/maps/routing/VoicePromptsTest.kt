@@ -445,4 +445,339 @@ class VoicePromptsTest {
         )
         assertNull(prompts.next(guiding(8, 20.0, arrived = true).copy(positionEstimated = false)))
     }
+
+    @Test
+    fun cameraWarningsSpeakOnceNeverOverATurnAndRespectVoiceAndEstimation() {
+        val prompts = VoicePrompts()
+        val camWarning =
+            CameraWarning(
+                key = "cam:Speed:800",
+                kind = CameraKind.Speed,
+                metersAhead = 250.0,
+                maxSpeed = 50,
+            )
+        // Start of guidance: turn/depart takes precedence over camera warning on the same snapshot.
+        val first = guiding(1, 700.0).copy(cameraWarning = camWarning)
+        assertEquals("Drive north. Then, in 40 meters, Turn right onto Museumstrasse.", prompts.next(first))
+
+        // Next state without a turn prompt (> 5 s before warnAt=500 m) speaks the camera warning once.
+        val second = guiding(1, 690.0).copy(cameraWarning = camWarning.copy(metersAhead = 240.0))
+        assertEquals("Speed camera ahead, 50 kilometers per hour.", prompts.next(second))
+        assertNull(prompts.next(guiding(1, 680.0).copy(cameraWarning = camWarning.copy(metersAhead = 230.0))))
+
+        // Average speed zone speaks once across approach and inside-zone ticks.
+        val avgStart = CameraWarning("cam:AverageSpeed:900", CameraKind.AverageSpeed, 200.0, maxSpeed = 80, inZone = false)
+        assertEquals("Average speed zone ahead, 80 kilometers per hour.", prompts.next(guiding(1, 670.0).copy(cameraWarning = avgStart)))
+        assertNull(prompts.next(guiding(1, 660.0).copy(cameraWarning = avgStart.copy(metersAhead = 1_200.0, inZone = true))))
+
+        // Mph camera and danger zone sentences.
+        val mphRed = CameraWarning("cam:RedLight:950", CameraKind.RedLight, 200.0, maxSpeed = 30, maxSpeedMph = true)
+        assertEquals("Red light camera ahead, 30 miles per hour.", prompts.next(guiding(1, 650.0).copy(cameraWarning = mphRed)))
+        val frZone = CameraWarning("zone:1200", kind = null, metersAhead = null, inZone = false)
+        assertEquals("Danger zone ahead.", prompts.next(guiding(1, 640.0).copy(cameraWarning = frZone)))
+
+        // Voice off suppresses speaking while consuming the prompt so turning voice back on does not replay it.
+        val speaker = FakeSpeaker()
+        val offPrompts = VoicePrompts()
+        offPrompts.next(guiding(1, 700.0))
+        processGuidancePrompt(guiding(1, 690.0).copy(cameraWarning = camWarning), offPrompts, speaker, voice = false)
+        assertEquals(emptyList(), speaker.said)
+        processGuidancePrompt(guiding(1, 680.0).copy(cameraWarning = camWarning), offPrompts, speaker, voice = true)
+        assertEquals(emptyList(), speaker.said)
+
+        // Camera spoken while position was estimated repeats if real fix puts driver before its warning window.
+        val routeWithCam = Route(listOf(GeoPoint(47.0, 8.0), GeoPoint(47.0, 8.03)), seconds = 120.0, meters = 2_280.0)
+        val parsedCam = parseFixedCameras("#\t2026-12-31\t1\nC\tn:1\t47.00000\t8.02000\tspeed\t50\t\t\t\t")
+        val routeCameras = routeCameras(routeWithCam.points, parsedCam)
+        val cam = routeCameras.cameras.single()
+        val estPrompts = VoicePrompts()
+        val estWarn = CameraWarning(cam.warningKey(), cam.kind, 150.0, maxSpeed = 50)
+        estPrompts.next(
+            Directions(
+                "u",
+                routeWithCam.points.last(),
+                TravelMode.Car,
+                routeWithCam.points.first(),
+                RouteStatus.Found(routeWithCam, "v"),
+                guiding = true,
+                progress =
+                    RouteProgress(
+                        0,
+                        cam.metersAlong - 150.0,
+                        0.0,
+                        false,
+                        false,
+                        null,
+                        0.0,
+                        500.0,
+                        30.0,
+                        90.0,
+                    ),
+                cameras = routeCameras,
+            ),
+        )
+        assertEquals(
+            "Speed camera ahead, 50 kilometers per hour.",
+            estPrompts.next(
+                Directions(
+                    "u",
+                    routeWithCam.points.last(),
+                    TravelMode.Car,
+                    routeWithCam.points.first(),
+                    RouteStatus.Found(routeWithCam, "v"),
+                    guiding = true,
+                    progress =
+                        RouteProgress(
+                            0,
+                            cam.metersAlong - 150.0,
+                            0.0,
+                            false,
+                            false,
+                            null,
+                            0.0,
+                            500.0,
+                            30.0,
+                            90.0,
+                        ),
+                    cameras = routeCameras,
+                    cameraWarning = estWarn,
+                    positionEstimated = true,
+                ),
+            ),
+        )
+        // Real fix arrives 500 m before the camera (outside 300 m lead -> cameraWarning is null) -> re-arms!
+        assertNull(
+            estPrompts.next(
+                Directions(
+                    "u",
+                    routeWithCam.points.last(),
+                    TravelMode.Car,
+                    routeWithCam.points.first(),
+                    RouteStatus.Found(routeWithCam, "v"),
+                    guiding = true,
+                    progress =
+                        RouteProgress(
+                            0,
+                            cam.metersAlong - 500.0,
+                            0.0,
+                            false,
+                            false,
+                            null,
+                            0.0,
+                            850.0,
+                            50.0,
+                            90.0,
+                        ),
+                    cameras = routeCameras,
+                    cameraWarning = null,
+                    positionEstimated = false,
+                ),
+            ),
+        )
+        assertEquals(
+            "Speed camera ahead, 50 kilometers per hour.",
+            estPrompts.next(
+                Directions(
+                    "u",
+                    routeWithCam.points.last(),
+                    TravelMode.Car,
+                    routeWithCam.points.first(),
+                    RouteStatus.Found(routeWithCam, "v"),
+                    guiding = true,
+                    progress =
+                        RouteProgress(
+                            0,
+                            cam.metersAlong - 150.0,
+                            0.0,
+                            false,
+                            false,
+                            null,
+                            0.0,
+                            500.0,
+                            30.0,
+                            90.0,
+                        ),
+                    cameras = routeCameras,
+                    cameraWarning = estWarn,
+                    positionEstimated = false,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun cameraSentenceHeldBackWithinFiveSecondsOfTurnAndSpokenAfterTurn() {
+        val prompts = VoicePrompts()
+        val customRoute =
+            Route(
+                points = listOf(GeoPoint(47.0, 8.0), GeoPoint(47.0, 8.01), GeoPoint(47.01, 8.01)),
+                seconds = 120.0,
+                meters = 1_800.0,
+                steps =
+                    listOf(
+                        RouteStep("Drive east.", Turn.Depart, 500.0, GeoPoint(47.0, 8.0), 0, seconds = 35.0),
+                        RouteStep("Turn left onto Bahnhofstrasse.", Turn.Left, 800.0, GeoPoint(47.0, 8.01), 1, seconds = 55.0),
+                        RouteStep("Arrive.", Turn.Arrive, 0.0, GeoPoint(47.01, 8.01), 2, seconds = 0.0),
+                    ),
+            )
+        val camWarning =
+            CameraWarning(
+                key = "cam:Speed:680",
+                kind = CameraKind.Speed,
+                metersAhead = 230.0,
+                maxSpeed = 50,
+            )
+        // Consume Depart and Warning for step 1 so Before (at 120 m) is the next due turn prompt.
+        prompts.next(guiding(1, 600.0, on = customRoute))
+        assertEquals("In 500 meters, turn left onto Bahnhofstrasse.", prompts.next(guiding(1, 480.0, on = customRoute)))
+
+        // 170 m to turn (50 m before sayAt=120 m, ~3.5 s at 14.3 m/s < 5 s) -> camera warning held back!
+        val log = mutableListOf<Pair<Double, String?>>()
+        log += 170.0 to prompts.next(guiding(1, 170.0, on = customRoute).copy(cameraWarning = camWarning))
+        assertNull(log.last().second)
+
+        // At 115 m -> turn prompt speaks on time without delay.
+        log += 115.0 to prompts.next(guiding(1, 115.0, on = customRoute).copy(cameraWarning = camWarning.copy(metersAhead = 175.0)))
+        assertEquals("Turn left onto Bahnhofstrasse.", log.last().second)
+
+        // Past the turn (approaching step 2 at 700 m, > 5 s before warnAt=500 m) with camera 140 m ahead -> camera speaks now!
+        log += 700.0 to prompts.next(guiding(2, 700.0, on = customRoute).copy(cameraWarning = camWarning.copy(metersAhead = 140.0)))
+        assertEquals("Speed camera ahead, 50 kilometers per hour.", log.last().second)
+    }
+
+    @Test
+    fun cameraSentenceDoesNotRepeatLateIfPassedBeforeTurnFinishes() {
+        val prompts = VoicePrompts()
+        val customRoute =
+            Route(
+                points = listOf(GeoPoint(47.0, 8.0), GeoPoint(47.0, 8.01), GeoPoint(47.01, 8.01)),
+                seconds = 120.0,
+                meters = 1_800.0,
+                steps =
+                    listOf(
+                        RouteStep("Drive east.", Turn.Depart, 500.0, GeoPoint(47.0, 8.0), 0, seconds = 35.0),
+                        RouteStep("Turn left onto Bahnhofstrasse.", Turn.Left, 800.0, GeoPoint(47.0, 8.01), 1, seconds = 55.0),
+                        RouteStep("Arrive.", Turn.Arrive, 0.0, GeoPoint(47.01, 8.01), 2, seconds = 0.0),
+                    ),
+            )
+        val camWarning =
+            CameraWarning(
+                key = "cam:Speed:350",
+                kind = CameraKind.Speed,
+                metersAhead = 20.0,
+                maxSpeed = 50,
+            )
+        prompts.next(guiding(1, 600.0, on = customRoute))
+        prompts.next(guiding(1, 480.0, on = customRoute))
+        assertNull(prompts.next(guiding(1, 160.0, on = customRoute).copy(cameraWarning = camWarning)))
+        assertEquals("Turn left onto Bahnhofstrasse.", prompts.next(guiding(1, 115.0, on = customRoute).copy(cameraWarning = null)))
+        assertNull(prompts.next(guiding(2, 700.0, on = customRoute).copy(cameraWarning = null)))
+    }
+
+    @Test
+    fun suppressedArrivePromptWhileEstimatedDoesNotSwallowCameraWarning() {
+        val cam = RouteCamera(CameraKind.Speed, route.points.last(), route.meters - 20.0, maxSpeed = 50)
+        val cams = RouteCameras(listOf(cam), 0)
+        val warn = CameraWarning(cam.warningKey(), CameraKind.Speed, 120.0, maxSpeed = 50)
+        val prompts = VoicePrompts()
+        // Within sayAt of Turn.Arrive while positionEstimated=true -> Arrive is suppressed, so camera still speaks!
+        assertEquals(
+            "Speed camera ahead, 50 kilometers per hour.",
+            prompts.next(
+                guiding(next = route.steps.lastIndex, toNext = 40.0).copy(
+                    cameras = cams,
+                    cameraWarning = warn,
+                    positionEstimated = true,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun cameraSentenceHeldBackWhenSecondTurnCloseAfterFirstIsDueSoon() {
+        val prompts = VoicePrompts()
+        val closeTurnsRoute =
+            Route(
+                points = listOf(GeoPoint(47.0, 8.0), GeoPoint(47.0, 8.01), GeoPoint(47.0005, 8.01), GeoPoint(47.0005, 8.02)),
+                seconds = 120.0,
+                meters = 1_500.0,
+                steps =
+                    listOf(
+                        RouteStep("Drive east.", Turn.Depart, 500.0, GeoPoint(47.0, 8.0), 0, seconds = 35.0),
+                        RouteStep("Turn left onto First St.", Turn.Left, 60.0, GeoPoint(47.0, 8.01), 1, seconds = 5.0),
+                        RouteStep("Turn right onto Second St.", Turn.Right, 800.0, GeoPoint(47.0005, 8.01), 2, seconds = 55.0),
+                        RouteStep("Arrive.", Turn.Arrive, 0.0, GeoPoint(47.0005, 8.02), 3, seconds = 0.0),
+                    ),
+            )
+        val camWarning =
+            CameraWarning(
+                key = "cam:Speed:800",
+                kind = CameraKind.Speed,
+                metersAhead = 250.0,
+                maxSpeed = 50,
+            )
+
+        // Speak Depart, Warning for step 1, and Before for step 1.
+        prompts.next(guiding(1, 600.0, on = closeTurnsRoute))
+        assertEquals("In 500 meters, turn left onto First St.", prompts.next(guiding(1, 480.0, on = closeTurnsRoute)))
+        assertEquals("Turn left onto First St.", prompts.next(guiding(1, 115.0, on = closeTurnsRoute)))
+
+        // At 40 m before turn 1 (~2.8 s), step 1 is only 60 m long (< 120 m sayAt for turn 2),
+        // so turn 2's Before prompt is due right after turn 1 (~2.8 s away): camera must be held back!
+        assertNull(prompts.next(guiding(1, 40.0, on = closeTurnsRoute).copy(cameraWarning = camWarning)))
+
+        // Passing turn 1 fires turn 2's Before prompt immediately without delay.
+        assertEquals(
+            "Turn right onto Second St.",
+            prompts.next(guiding(2, 55.0, on = closeTurnsRoute).copy(cameraWarning = camWarning.copy(metersAhead = 205.0))),
+        )
+
+        // After turn 2 (> 5 s before turn 3's warnAt=500 m), camera speaks cleanly.
+        assertEquals(
+            "Speed camera ahead, 50 kilometers per hour.",
+            prompts.next(guiding(3, 700.0, on = closeTurnsRoute).copy(cameraWarning = camWarning.copy(metersAhead = 150.0))),
+        )
+
+        // When turn 2's Warning prompt (rather than Before) is due right after turn 1, camera is also held back.
+        val warningSoonPrompts = VoicePrompts()
+        val warningSoonRoute =
+            closeTurnsRoute.copy(
+                steps =
+                    listOf(
+                        RouteStep("Drive east.", Turn.Depart, 500.0, GeoPoint(47.0, 8.0), 0, seconds = 35.0),
+                        RouteStep("Turn left onto First St.", Turn.Left, 250.0, GeoPoint(47.0, 8.01), 1, seconds = 18.0),
+                        RouteStep("Turn right onto Second St.", Turn.Right, 800.0, GeoPoint(47.002, 8.01), 2, seconds = 55.0),
+                        RouteStep("Arrive.", Turn.Arrive, 0.0, GeoPoint(47.002, 8.02), 3, seconds = 0.0),
+                    ),
+            )
+        warningSoonPrompts.next(guiding(1, 600.0, on = warningSoonRoute))
+        warningSoonPrompts.next(guiding(1, 480.0, on = warningSoonRoute))
+        warningSoonPrompts.next(guiding(1, 115.0, on = warningSoonRoute))
+        assertNull(warningSoonPrompts.next(guiding(1, 40.0, on = warningSoonRoute).copy(cameraWarning = camWarning)))
+        assertEquals(
+            "In 250 meters, turn right onto Second St.",
+            warningSoonPrompts.next(guiding(2, 245.0, on = warningSoonRoute).copy(cameraWarning = camWarning)),
+        )
+
+        // When step n + 1 is Turn.Arrive while positionEstimated=true, Arrive is suppressed so camera is NOT held back.
+        val estArrivePrompts = VoicePrompts()
+        val estArriveRoute =
+            closeTurnsRoute.copy(
+                steps =
+                    listOf(
+                        RouteStep("Drive east.", Turn.Depart, 500.0, GeoPoint(47.0, 8.0), 0, seconds = 35.0),
+                        RouteStep("Turn left onto First St.", Turn.Left, 60.0, GeoPoint(47.0, 8.01), 1, seconds = 5.0),
+                        RouteStep("Arrive.", Turn.Arrive, 0.0, GeoPoint(47.0005, 8.01), 2, seconds = 0.0),
+                    ),
+            )
+        estArrivePrompts.next(guiding(1, 600.0, on = estArriveRoute))
+        estArrivePrompts.next(guiding(1, 480.0, on = estArriveRoute))
+        estArrivePrompts.next(guiding(1, 115.0, on = estArriveRoute))
+        assertEquals(
+            "Speed camera ahead, 50 kilometers per hour.",
+            estArrivePrompts.next(
+                guiding(1, 40.0, on = estArriveRoute).copy(cameraWarning = camWarning, positionEstimated = true),
+            ),
+        )
+    }
 }

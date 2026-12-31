@@ -687,10 +687,8 @@ private fun evaluateSingleZoneHit(
             null
         }
     if (critReq is CritAirRequirement.NotApplicable &&
-        zone.dieselMinEuro == null &&
-        zone.petrolMinEuro == null &&
-        zone.otherMinEuro == null &&
-        !zone.zeroEmissionOnly
+        !zone.hasEuroOrZevThreshold() &&
+        !zone.hasChargeOrPermitRule()
     ) {
         return ZoneHitOutcome.NotApplicable
     }
@@ -717,12 +715,10 @@ private fun evaluateSingleZoneHit(
         return ZoneHitOutcome.Warnings(warnings)
     }
 
+    val hasChargeOrPermitRule = zone.hasChargeOrPermitRule()
     val stickerOnlyZone =
-        zone.dieselMinEuro == null &&
-            zone.petrolMinEuro == null &&
-            zone.otherMinEuro == null &&
-            !zone.zeroEmissionOnly &&
-            zone.exemptions.isEmpty() &&
+        !zone.hasEuroOrZevThreshold() &&
+            !hasChargeOrPermitRule &&
             zone.sticker.isNotEmpty()
     val hasRelevantSticker =
         (zone.sticker == "de_green" && (vehicle.germanSticker != null || vehicle.hasGermanStickerExemption())) ||
@@ -735,15 +731,18 @@ private fun evaluateSingleZoneHit(
             zone.petrolMinEuro == null &&
             zone.otherMinEuro == null &&
             coversStickerIfAny &&
-            (vehicle.isDiesel() || vehicle.isPetrol() || vehicle.isGas())
+            (vehicle.isDiesel() || vehicle.isPetrol() || vehicle.isGas()) &&
+            vehicle.spanishDgtLabel != SpanishDgtLabel.Zero
     val hasGermanExemptionForDeZone =
         zone.country == "DE" &&
             (vehicle.germanPlate == GermanPlate.Historic || vehicle.germanAnnex3Exempt) &&
-            (zone.sticker.isEmpty() || zone.sticker == "de_green")
+            (zone.sticker.isEmpty() || zone.sticker == "de_green") &&
+            !hasChargeOrPermitRule
     val hasSpanishLabel =
         zone.country == "ES" &&
             vehicle.spanishDgtLabel != null &&
-            coversStickerIfAny
+            coversStickerIfAny &&
+            !hasChargeOrPermitRule
     if (vehicle.emissionClass == null &&
         !vehicle.isElectricOrHydrogen() &&
         !(stickerOnlyZone && hasRelevantSticker) &&
@@ -1204,12 +1203,7 @@ private fun evaluateCompliantOrWarning(
     val euro = vehicle.emissionClass?.euroNumber
     val outOfHours = hoursEval == HoursEvaluation.OutOfHours
 
-    val hasEuroOrZevRule =
-        zone.dieselMinEuro != null ||
-            zone.petrolMinEuro != null ||
-            zone.otherMinEuro != null ||
-            zone.zeroEmissionOnly ||
-            zone.exemptions.isNotEmpty()
+    val hasEuroOrZevRule = zone.hasEuroOrZevThreshold() || zone.hasChargeOrPermitRule()
 
     if (!electric && zone.country == "ES" && vehicle.spanishDgtLabel == SpanishDgtLabel.None && hasEuroOrZevRule) {
         return listOf(emissionBanWarning(zone, shortName, crossing, "DGT label needed", hoursEval, dateValidityChanges))
@@ -1544,8 +1538,44 @@ private fun evaluateCompliantOrWarning(
                 needsEmissionClassAction = true,
             )
     }
+    if (results.isEmpty() &&
+        zone.hasChargeOrPermitRule() &&
+        !zone.hasEuroOrZevThreshold()
+    ) {
+        val defaultRule =
+            if (zone.permitNonCompliantOnly) {
+                "Permit rules apply — check local regulations before entering."
+            } else {
+                "Charge rules apply — check local regulations before entering."
+            }
+        val (sev, line) =
+            if (outOfHours && zone.hours.isNotEmpty()) {
+                EmissionZoneSeverity.Note to "$shortName: outside active hours (${zone.hours})"
+            } else {
+                EmissionZoneSeverity.Check to "Check the rules for $shortName"
+            }
+        results +=
+            buildWarning(
+                zone = zone,
+                shortName = shortName,
+                crossing = crossing,
+                severity = sev,
+                line = line,
+                ruleText = zone.ruleNote.ifEmpty { defaultRule },
+                outOfHours = outOfHours,
+            )
+    }
     return results
 }
+
+private fun EmissionZone.hasEuroOrZevThreshold(): Boolean =
+    dieselMinEuro != null ||
+        petrolMinEuro != null ||
+        otherMinEuro != null ||
+        zeroEmissionOnly ||
+        exemptions.isNotEmpty()
+
+private fun EmissionZone.hasChargeOrPermitRule(): Boolean = chargeNonCompliantOnly || permitNonCompliantOnly
 
 private fun germanBanOrExemptWarning(
     zone: EmissionZone,

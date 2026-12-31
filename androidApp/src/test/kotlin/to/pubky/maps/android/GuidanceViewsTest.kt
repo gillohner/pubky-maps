@@ -58,6 +58,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
@@ -82,6 +83,9 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.routing.CONTINUE_FROM_HERE
 import to.pubky.maps.routing.CONTINUE_FROM_HERE_SPOKEN
+import to.pubky.maps.routing.CameraKind
+import to.pubky.maps.routing.CameraWarning
+import to.pubky.maps.routing.CameraWarningStrip
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceSearchUi
@@ -2151,5 +2155,100 @@ class GuidanceOverlaySystemBarsTest {
             "Results sheet height collapsed (${listBottom - closeBounds.top})",
             listBottom - closeBounds.top >= 100.dp,
         )
+    }
+
+    @Test
+    fun cameraWarningStripShowsSpeedLimitAverageZoneDangerZoneAndHidesWhenNull() {
+        var warning by mutableStateOf<CameraWarning?>(
+            CameraWarning("cam:Speed:800", CameraKind.Speed, metersAhead = 250.0, maxSpeed = 50),
+        )
+        compose.setContent {
+            PubkyMapsTheme {
+                CameraWarningStrip(warning)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("camera-warning-strip").assertIsDisplayed()
+        compose.onNodeWithTag("camera-warning-strip").assert(hasText("Speed camera · 250 m") and hasText("50 km/h"))
+        compose.onNodeWithText("Speed camera · 250 m").assertIsDisplayed()
+        compose.onNodeWithText("50 km/h").assertIsDisplayed()
+
+        warning = CameraWarning("cam:AverageSpeed:900", CameraKind.AverageSpeed, metersAhead = 1_200.0, maxSpeed = 80, inZone = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Average speed zone · 1.2 km left").assertIsDisplayed()
+        compose.onNodeWithText("80 km/h").assertIsDisplayed()
+
+        warning = CameraWarning("zone:1200", kind = null, metersAhead = null, inZone = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Danger zone").assertIsDisplayed()
+
+        warning = null
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithTag("camera-warning-strip").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-notnight-mdpi")
+    fun cameraWarningStripWrapsCleanlyAt200PercentFont() {
+        val warning = CameraWarning("cam:SpeedAndRedLight:100", CameraKind.SpeedAndRedLight, metersAhead = 350.0, maxSpeed = 50)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    CameraWarningStrip(warning)
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Speed and red light camera · 350 m").assertIsDisplayed()
+        compose.onNodeWithText("50 km/h").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h640dp-notnight-mdpi")
+    fun cameraWarningStripWrapsCleanlyWithMphAt200PercentFontOnNarrowPhone() {
+        val warning =
+            CameraWarning(
+                "cam:SpeedAndRedLight:100",
+                CameraKind.SpeedAndRedLight,
+                metersAhead = 402.336,
+                maxSpeed = 60,
+                maxSpeedMph = true,
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme(distanceUnit = DistanceUnit.MilesFeet) {
+                    CameraWarningStrip(warning)
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("camera-warning-strip").assertIsDisplayed()
+        compose.onNodeWithText("60 mph").assertIsDisplayed()
+        compose.onNodeWithText("Speed and red light camera", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-notnight-mdpi")
+    fun cameraWarningStripDoesNotOverlapStopsCardOrEndButtonInShortLandscape() {
+        val base = GuidanceFixtures.ui(voice = true, onSearchAlongRoute = {})
+        val ui =
+            base.copy(
+                directions =
+                    base.directions.copy(
+                        stops = listOf(RouteFixtures.stop1, RouteFixtures.stop2),
+                        cameraWarning = CameraWarning("cam:Speed:800", CameraKind.Speed, metersAhead = 250.0, maxSpeed = 50),
+                    ),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                PlaceholderMap(guidance = ui)
+            }
+        }
+        compose.waitForIdle()
+        val stripBounds = compose.onNodeWithTag("camera-warning-strip").getUnclippedBoundsInRoot()
+        val endBounds = compose.onNodeWithText("End").getUnclippedBoundsInRoot()
+        assertTrue(stripBounds.bottom <= endBounds.top)
     }
 }

@@ -39,6 +39,7 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.routing.ALONG_ROUTE_RESULTS_MAX_HEIGHT
 import to.pubky.maps.routing.AlongRouteResultsSheet
 import to.pubky.maps.routing.AlongRouteTilesSheet
+import to.pubky.maps.routing.CameraWarningStrip
 import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
 import to.pubky.maps.routing.GuidanceSearchUi
@@ -110,15 +111,18 @@ fun GuidanceOverlay(
         val wide = maxWidth >= SidePanelMinWidth
         val panelWidth = sidePanelWidth(maxWidth)
         val width = if (wide) Modifier.width(panelWidth) else Modifier.fillMaxWidth()
+        val hasCameraWarning = ui.directions.cameraWarning != null
+        val cameraWarningReserve = if (hasCameraWarning) (if (largeFont) 84.dp else 52.dp) else 0.dp
         val bannerReserve =
-            if (wide) {
-                if (largeFont) 184.dp else 128.dp
-            } else if (largeFont) {
-                // Leave room for the top turn banner plus the floating credits/buttons row above the bottom sheet.
-                336.dp
-            } else {
-                216.dp
-            }
+            cameraWarningReserve +
+                if (wide) {
+                    if (largeFont) 184.dp else 128.dp
+                } else if (largeFont) {
+                    // Leave room for the top turn banner plus the floating credits/buttons row above the bottom sheet.
+                    336.dp
+                } else {
+                    216.dp
+                }
         val resultsSheetMaxHeight = (maxHeight - bannerReserve).coerceAtLeast(156.dp)
         val sideOverlayAtTopEnd = wide && resultsSheetMaxHeight < 264.dp
         val resultsListMaxHeight =
@@ -134,6 +138,7 @@ fun GuidanceOverlay(
         ) {
             Column {
                 GuidanceBanner(ui)
+                CameraWarningStrip(ui.directions.cameraWarning)
                 notice()
             }
         }

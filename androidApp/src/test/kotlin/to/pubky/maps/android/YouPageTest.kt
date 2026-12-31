@@ -27,6 +27,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -58,6 +59,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.place.LocalRemoteImage
+import to.pubky.maps.place.TYPED_POSTS_DELETE_NOT_ALLOWED_LINE
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -579,6 +581,54 @@ class YouPageTest {
         compose.onNodeWithText("Delete this rating?").assertIsDisplayed()
         compose.onNodeWithText("Delete").performClick()
         assertEquals(listOf(ratingUri), deleted.map { it.uri })
+    }
+
+    @Test
+    fun aSignInWithoutTypedPostsSaysWhyAPaymentHasNoDeleteOnYou() {
+        val own =
+            OwnData(
+                viewer = pk,
+                known = true,
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(
+                            cafe,
+                            TypedDraft.Rating(9, "Great coffee"),
+                            at = 200L,
+                            uri = "pubky://$pk/pub/social/v1/posts/r1",
+                        ),
+                        OwnTypedPost(cafe, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = 100L, uri = "u1"),
+                    ),
+                names = mapOf(cafe to "Café Henrici"),
+            )
+        val cached = CachedAccount(pk, user.name, refreshedAt = 1L, tags = emptyList(), bookmarks = emptyList())
+        show(
+            account = AccountState.SignedIn(user, cached, Connection.Online, typedPostsGranted = false),
+            own = own,
+            settings = AppSettings(typedPosts = true),
+            onDeletePost = {},
+        )
+        scrollTo(TYPED_POSTS_DELETE_NOT_ALLOWED_LINE)
+        compose.onNodeWithText(TYPED_POSTS_DELETE_NOT_ALLOWED_LINE).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Delete rating").assertHasClickAction()
+        compose.onAllNodesWithContentDescription("Delete typed post").assertCountEquals(0)
+
+        // Only a rating (always deletable) and a payment not sent yet: no line.
+        ownState =
+            own.copy(
+                typedPosts =
+                    listOf(
+                        OwnTypedPost(
+                            cafe,
+                            TypedDraft.Rating(9, "Great coffee"),
+                            at = 200L,
+                            uri = "pubky://$pk/pub/social/v1/posts/r1",
+                        ),
+                        OwnTypedPost(cafe, TypedDraft.Paid(true, listOf(PaidHow.Lightning)), at = 100L, uri = null),
+                    ),
+            )
+        compose.waitForIdle()
+        compose.onAllNodesWithText(TYPED_POSTS_DELETE_NOT_ALLOWED_LINE).assertCountEquals(0)
     }
 
     @Test

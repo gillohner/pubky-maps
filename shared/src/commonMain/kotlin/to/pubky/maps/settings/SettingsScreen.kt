@@ -106,6 +106,7 @@ fun SettingsScreen(
     onOpenExperimental: () -> Unit = {},
     onZoomButtonsChange: (Boolean) -> Unit = {},
     onOpenMyVehicle: () -> Unit = {},
+    onCameraWarningsChange: (Boolean) -> Unit = {},
     onOpenMushroomPickingBans: () -> Unit = {},
     onOpenCameraRules: () -> Unit = {},
     onGuidanceOnLockScreenChange: (Boolean) -> Unit = {},
@@ -203,6 +204,15 @@ fun SettingsScreen(
                         summary = vehicleSettingsSummary(settings.vehicle, settings.distance.resolve(phoneDistanceUnit)),
                         onClick = onOpenMyVehicle,
                         icon = AppIcons.Car,
+                    )
+                }
+                item {
+                    SwitchRow(
+                        title = CAMERA_WARNINGS_TITLE,
+                        summary = CAMERA_WARNINGS_SUMMARY,
+                        checked = settings.cameraWarnings,
+                        onCheckedChange = onCameraWarningsChange,
+                        icon = AppIcons.Camera,
                     )
                 }
                 if (offlineMaps != null) {
@@ -427,6 +437,10 @@ fun SettingsScreen(
 
 /** The Zoom buttons switch's line. */
 internal const val ZOOM_BUTTONS_SUMMARY = "Always shown with assistive apps"
+
+/** Title and summary of Settings → Map → Camera warnings. */
+internal const val CAMERA_WARNINGS_TITLE = "Camera warnings"
+internal const val CAMERA_WARNINGS_SUMMARY = "Quiet warning and voice alert before speed cameras"
 
 /** Title and summary of Settings → Privacy → Show guidance on the lock screen. */
 internal const val GUIDANCE_ON_LOCK_SCREEN_TITLE = "Show guidance on the lock screen"

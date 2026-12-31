@@ -181,7 +181,8 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     consistently outside active hours for the drive shows a muted note (`Berlin: green sticker
     needed`, `Milan Area B: outside active hours (...)`); German E plates need no sticker in Germany
     (since 1 Oct 2026), H plates and 35. BImSchV Annex 3 exemptions need no sticker and show `Check` on
-    German passage-ban zones, foreign-registered vehicles without a saved city registration show
+    German passage-ban zones (and require an emission class check on charge- or permit-only zones),
+    foreign-registered vehicles without a saved city registration show
     `Check` (`foreign-plate registration needed`) in Brussels, Antwerp, Ghent (exempting Belgian
     and Dutch plates) and London, permit-based
     zones (`Brussels: pass needed, check`),
@@ -219,8 +220,9 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     off shows all mapped cameras everywhere and updates an open planned route immediately. On the
     map, from zoom 10, each counted camera has a small dark disc with a white camera at its own spot
     (on the line, or up to 25 m beside it for a roadside camera); of marks that would overlap one is
-    left out, the map's labels make room for them, and a danger zone has no mark. Nothing is checked or shown while guiding. No line means none is mapped or shown there, not that the
-    road has none.
+    left out, the map's labels make room for them, and a danger zone (including a cross-border
+    French–German average-speed section) has no mark. Planned-route camera marks are hidden while
+    guiding. No line means none is mapped or shown there, not that the road has none.
 - **Start** is there for a route from your position to the place ([Guidance](#guidance)).
 - **More** opens a menu: **Share as GPX file** ([Share as a GPX file](#share-as-a-gpx-file)),
   **Open in** entries for enabled map apps (including Google Maps `waypoints=` and Apple Maps
@@ -392,6 +394,21 @@ planning fades out under them; when it ends they slide out again and route plann
   the same turn changes in place. Approaching or arriving at an intermediate stop names that stop
   ("Arrive at Central.", "You have arrived at Central."), keeping "destination" for the last leg
   only; numbered pins on the map stay visible for the stops still ahead.
+- Under the banner on a Car route (while Settings → Map → **Camera warnings** is on, the default),
+  a quiet single strip warns before a fixed speed, red-light, or combined camera (`"Speed camera · 250 m"`
+  with its limit badge such as `50 km/h` or `30 mph`), tracks an average-speed zone from start to
+  end (`"Average speed zone · 1.4 km left"`), or shows `"Danger zone ahead"` / `"Danger zone"`
+  in France without pinpointing a spot when Settings → Local rules → **Camera rules by country** is
+  on (computed once per route using `cumulativeMeters` across any distance or the antimeridian, and
+  enforced against the car's own position along bundled simplified borders `routing/camera-borders.tsv.gz`
+  that must hold all four restricted countries (`CH`, `LI`, `DE`, `FR`) and err on the quiet side
+  near borders: silent inside Switzerland, Liechtenstein, and Germany even when a camera or French
+  danger zone lies across the border ahead, danger zones only inside France with exact neighbouring
+  spots hidden, and no live warnings on cross-border French–German sections; if that border file is
+  missing, unreadable, or incomplete, planned counts and marks stay unchanged while live warnings
+  stay off across the whole route).
+  A passed camera goes quiet immediately, and turning **Camera warnings** or **Camera rules by
+  country** off/on updates the active guidance warning right away.
 - A bar at the bottom with the time and the way left, when you get there ("Arrive at 14:32"), and
   **End**. The place's name is in the banner when you arrive, and the bar then says only when you
   did ("Arrived at 14:31").
@@ -657,6 +674,7 @@ and formats warning distances in the active [Distance](settings-and-servers.md#m
 | How long a long stretch after a step is ("Continue for 2 kilometers.") | After the step | once per route |
 | Arriving | At the end | once per route |
 | Going off the route | Each time; again only after coming back within 35 m of the line | each time |
+| Fixed enforcement camera or danger zone (Car, **Camera warnings** on) | About 18 s ahead at the road's speed (300–700 m), held back if a turn prompt is due within ~5 s and spoken after the turn if still ahead | once per camera or zone |
 
 - What was said is kept with the guidance, so a recreated screen does not say it again.
 - For an intermediate stop, the voice says `"Arrive at <stop>."` at the step's distance when at

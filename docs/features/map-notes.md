@@ -28,6 +28,8 @@ centre has no button.
   point of its own (a dropped pin, typed coordinates).
 - At large fonts or narrow widths, the note field reserves extra top clearance so its wrapped
   floating label stays clear of the explanation and (when signed in) the anonymous switch above it.
+- When a word of the **Stay anonymous** row would not fit beside its switch (200 % font on a split
+  screen), the switch moves under the text at the end, so no word is broken.
 
 ## Sending
 

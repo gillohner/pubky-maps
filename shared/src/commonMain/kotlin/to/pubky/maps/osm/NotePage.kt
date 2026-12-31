@@ -2,16 +2,12 @@ package to.pubky.maps.osm
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,10 +17,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -32,9 +26,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import to.pubky.maps.place.formatCoordinate
-import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
-import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.floatingLabelClearance
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
@@ -134,29 +126,13 @@ fun NotePage(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (osmUser != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = TouchTarget)
-                                .toggleable(
-                                    value = stayAnonymous,
-                                    enabled = !sending,
-                                    role = Role.Switch,
-                                    onValueChange = onStayAnonymousChange,
-                                ),
-                    ) {
-                        Column(Modifier.weight(1f).padding(end = Space.md)) {
-                            Text("Stay anonymous", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "Send without your OpenStreetMap account",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = stayAnonymous, enabled = !sending, onCheckedChange = null)
-                    }
+                    SwitchOptionRow(
+                        title = "Stay anonymous",
+                        summary = "Send without your OpenStreetMap account",
+                        checked = stayAnonymous,
+                        enabled = !sending,
+                        onCheckedChange = onStayAnonymousChange,
+                    )
                 }
             }
             val left = noteCharactersLeft(target, text)

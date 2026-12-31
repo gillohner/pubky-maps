@@ -31,12 +31,18 @@ MAX_BUNDLED_RAW_BYTES = 16 * 1024 * 1024
 MIN_BUNDLED_SHOW_CAMERAS = 40_000
 MIN_BUNDLED_HIDE_CAMERAS = 700
 MIN_BUNDLED_DANGER_ZONE_CAMERAS = 4_000
+MIN_BUNDLED_NO_WARNINGS_CAMERAS = 3_000
 MIN_BUNDLED_LIECHTENSTEIN_CAMERAS = 5
 MIN_BUNDLED_CH_LI_CORE_HIDE = 600
 MIN_BUNDLED_FR_METRO_DANGER = 4_000
-MIN_BUNDLED_DE_CORE_SHOW = 1_000
+MIN_BUNDLED_DE_CORE_NO_WARNINGS = 1_000
 VALID_BUNDLED_KINDS = frozenset({"speed", "red_light", "speed_and_red_light", "average_speed"})
-VALID_BUNDLED_RULES = frozenset({"", "h", "z"})
+VALID_BUNDLED_RULES = frozenset({"", "h", "z", "w", "x"})
+BUNDLED_BORDERS_PATH = ROOT / "androidApp/src/main/assets/routing/camera-borders.tsv.gz"
+MIN_BUNDLED_BORDERS_GZ_BYTES = 20_000
+MAX_BUNDLED_BORDERS_GZ_BYTES = 300_000
+MIN_BUNDLED_BORDERS_RAW_BYTES = 50_000
+MAX_BUNDLED_BORDERS_RAW_BYTES = 2 * 1024 * 1024
 
 
 def _read_gzip_bounded(path: pathlib.Path, max_raw_bytes: int) -> bytes:
@@ -66,6 +72,7 @@ def check_bundled_cameras(
     min_show: int = MIN_BUNDLED_SHOW_CAMERAS,
     min_hide: int = MIN_BUNDLED_HIDE_CAMERAS,
     min_danger_zone: int = MIN_BUNDLED_DANGER_ZONE_CAMERAS,
+    min_no_warnings: int = MIN_BUNDLED_NO_WARNINGS_CAMERAS,
     check_boxes: bool = True,
 ) -> str:
     """Validates the committed gzipped cameras TSV (size, header, row count, rules per country)."""
@@ -111,12 +118,12 @@ def check_bundled_cameras(
         raise RuntimeError(f"Expected >= {min_total} bundled cameras, got {actual_count}")
 
     relations_count = 0
-    rule_counts = {"": 0, "h": 0, "z": 0}
+    rule_counts = {"": 0, "h": 0, "z": 0, "w": 0, "x": 0}
     anchor_counts = [0] * len(build_cameras.ANCHOR_BOXES)
     li_hide = 0
     ch_li_hide = 0
     fr_danger = 0
-    de_show = 0
+    de_no_warnings = 0
 
     for idx, line in enumerate(lines[1:], start=2):
         cols = line.split("\t")
@@ -166,8 +173,8 @@ def check_bundled_cameras(
             elif rule == "z":
                 if 41.30 <= lat <= 51.10 and -5.20 <= lon <= 9.60:
                     fr_danger += 1
-            elif 50.00 <= lat <= 54.00 and 6.50 <= lon <= 14.00:
-                de_show += 1
+            elif rule == "w" and 50.00 <= lat <= 54.00 and 6.50 <= lon <= 14.00:
+                de_no_warnings += 1
 
     if relations_count < min_relations:
         raise RuntimeError(f"Expected >= {min_relations} relation cameras, got {relations_count}")
@@ -178,6 +185,10 @@ def check_bundled_cameras(
     if rule_counts["z"] < min_danger_zone:
         raise RuntimeError(
             f"Expected >= {min_danger_zone} danger-zone (FR) cameras, got {rule_counts['z']}"
+        )
+    if rule_counts["w"] < min_no_warnings:
+        raise RuntimeError(
+            f"Expected >= {min_no_warnings} no-warnings (DE) cameras, got {rule_counts['w']}"
         )
     if check_boxes:
         for box_idx, (name, _, _, _, _, min_box_count) in enumerate(build_cameras.ANCHOR_BOXES):
@@ -197,16 +208,84 @@ def check_bundled_cameras(
             raise RuntimeError(
                 f"Expected >= {MIN_BUNDLED_FR_METRO_DANGER} danger-zone cameras in FR, got {fr_danger}"
             )
-        if de_show < MIN_BUNDLED_DE_CORE_SHOW:
+        if de_no_warnings < MIN_BUNDLED_DE_CORE_NO_WARNINGS:
             raise RuntimeError(
-                f"Expected >= {MIN_BUNDLED_DE_CORE_SHOW} shown cameras in DE, got {de_show}"
+                f"Expected >= {MIN_BUNDLED_DE_CORE_NO_WARNINGS} no-warnings cameras in DE, got {de_no_warnings}"
             )
 
     return (
         f"Bundled cameras OK ({path}): date={header[1]}, rows={actual_count}, "
         f"relations={relations_count}, rules(show={rule_counts['']}, hide={rule_counts['h']}, "
-        f"danger_zone={rule_counts['z']}), size={gz_size} B gz / {len(raw_bytes)} B raw"
+        f"danger_zone={rule_counts['z']}, no_warnings={rule_counts['w']}, "
+        f"danger_zone_no_warnings={rule_counts['x']}), "
+        f"size={gz_size} B gz / {len(raw_bytes)} B raw"
     )
+
+
+def check_bundled_borders(
+    path: pathlib.Path,
+    *,
+    min_gz_bytes: int = MIN_BUNDLED_BORDERS_GZ_BYTES,
+    max_gz_bytes: int = MAX_BUNDLED_BORDERS_GZ_BYTES,
+    min_raw_bytes: int = MIN_BUNDLED_BORDERS_RAW_BYTES,
+    max_raw_bytes: int = MAX_BUNDLED_BORDERS_RAW_BYTES,
+) -> str:
+    """Validates the committed gzipped simplified camera-rule country borders TSV."""
+    if not path.is_file():
+        raise RuntimeError(f"Missing bundled camera borders dataset: {path}")
+    gz_size = path.stat().st_size
+    if gz_size < min_gz_bytes or gz_size > max_gz_bytes:
+        raise RuntimeError(
+            f"Bundled camera borders compressed size {gz_size} B outside [{min_gz_bytes}, {max_gz_bytes}]"
+        )
+    raw_bytes = _read_gzip_bounded(path, max_raw_bytes)
+    if len(raw_bytes) < min_raw_bytes:
+        raise RuntimeError(
+            f"Bundled camera borders raw size {len(raw_bytes)} B below minimum {min_raw_bytes}"
+        )
+    if not raw_bytes.endswith(b"\n"):
+        raise RuntimeError(f"Bundled camera borders TSV missing trailing newline: {path}")
+    lines = raw_bytes.decode("utf-8")[:-1].split("\n")
+    if len(lines) < 5:
+        raise RuntimeError(f"Bundled camera borders TSV has too few rows: {path}")
+    header = lines[0].split("\t")
+    if len(header) != 3 or header[0] != "#" or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", header[1]):
+        raise RuntimeError(f"Unexpected bundled camera borders header: {lines[0]!r}")
+    dt.date.fromisoformat(header[1])
+    pad_meters = int(header[2])
+    if pad_meters <= 0 or pad_meters > 2_000:
+        raise RuntimeError(f"Invalid border pad meters in header: {pad_meters}")
+
+    poly_counts = {"CH": 0, "LI": 0, "DE": 0, "FR": 0}
+    has_outer = False
+    for idx, line in enumerate(lines[1:], start=2):
+        cols = line.split("\t")
+        tag = cols[0]
+        if tag == "B":
+            if len(cols) != 3 or cols[1] not in poly_counts:
+                raise RuntimeError(f"Line {idx}: invalid border header {line!r}")
+            bounds = [float(v) for v in cols[2].split(",")]
+            if len(bounds) != 4 or not all(math.isfinite(v) for v in bounds):
+                raise RuntimeError(f"Line {idx}: invalid bounds {cols[2]!r}")
+            poly_counts[cols[1]] += 1
+            has_outer = False
+        elif tag in ("O", "H"):
+            if len(cols) != 2 or not cols[1]:
+                raise RuntimeError(f"Line {idx}: empty ring {line!r}")
+            pairs = cols[1].split(";")
+            if len(pairs) < 3:
+                raise RuntimeError(f"Line {idx}: ring with < 3 points")
+            if tag == "O":
+                has_outer = True
+            elif not has_outer:
+                raise RuntimeError(f"Line {idx}: hole before outer ring")
+        else:
+            raise RuntimeError(f"Line {idx}: unexpected tag {tag!r}")
+
+    for iso, count in poly_counts.items():
+        if count < 1:
+            raise RuntimeError(f"Missing simplified border polygons for {iso}")
+    return f"Bundled camera borders OK ({path}): date={header[1]}, pad={pad_meters} m, polys={poly_counts}, size={gz_size} B gz"
 
 
 SAMPLE_NODES_TSV = "\n".join(
@@ -475,16 +554,16 @@ class BuildCamerasTests(unittest.TestCase):
         border_seeds = [
             (47.55, 7.59, "h", 700),    # Basel + CH quota
             (47.59, 7.56, "z", 2),      # Basel FR Saint-Louis
-            (47.59, 7.62, "", 4),       # Basel DE Weil
+            (47.59, 7.62, "w", 4),      # Basel DE Weil
             (46.20, 6.14, "h", 50),     # Geneva CH
             (46.19, 6.23, "z", 4),      # Geneva FR Annemasse
             (45.84, 9.01, "h", 2),      # Chiasso CH
             (45.81, 9.04, "", 2),       # Chiasso IT Como
             (47.64, 9.18, "h", 4),      # Kreuzlingen CH
-            (47.67, 9.17, "", 10),      # Kreuzlingen DE Konstanz
+            (47.67, 9.17, "w", 3_000),  # Kreuzlingen DE Konstanz + DE quota
             (47.14, 9.52, "h", 6),      # Liechtenstein
             (48.57, 7.75, "z", 4_000),  # Strasbourg + FR quota
-            (48.57, 7.81, "", 1),       # Strasbourg DE Kehl
+            (48.57, 7.81, "w", 1),      # Strasbourg DE Kehl
             (50.63, 3.06, "z", 15),     # Lille FR
         ]
         for lat, lon, rule, count in border_seeds:
@@ -733,25 +812,28 @@ class BuildCamerasTests(unittest.TestCase):
                 "C\tr:1\t47.37000\t8.54000\tspeed\t50\tt:0\t\t\th",
                 "C\tr:2\t47.14000\t9.52000\tspeed\t50\tt:0\t\t\th",
                 "C\tn:3\t48.85000\t2.35000\tspeed\t50\tn:0\t\t\tz",
-                "C\tn:4\t52.52000\t13.40000\tspeed\t50\tn:0\t\t\t",
+                "C\tn:4\t52.52000\t13.40000\tspeed\t50\tn:0\t\t\tw",
+                "C\tn:5\t48.20000\t16.37000\tspeed\t50\tn:0\t\t\t",
             ]
             good = tmp_dir / "good.tsv.gz"
             good.write_bytes(
-                gzip.compress(("#\t2026-12-30\t4\n" + "\n".join(rows) + "\n").encode("utf-8"), mtime=0)
+                gzip.compress(("#\t2026-12-30\t5\n" + "\n".join(rows) + "\n").encode("utf-8"), mtime=0)
             )
             summary = check_bundled_cameras(
                 good,
                 min_gz_bytes=1,
                 min_raw_bytes=1,
-                min_total=4,
+                min_total=5,
                 min_relations=2,
                 min_show=1,
                 min_hide=2,
                 min_danger_zone=1,
+                min_no_warnings=1,
                 check_boxes=False,
             )
-            self.assertIn("rows=4", summary)
+            self.assertIn("rows=5", summary)
             self.assertIn("hide=2", summary)
+            self.assertIn("no_warnings=1", summary)
 
             # Real size and row-count defaults reject tiny datasets.
             with self.assertRaises(RuntimeError):
@@ -775,6 +857,7 @@ class BuildCamerasTests(unittest.TestCase):
                     min_show=0,
                     min_hide=0,
                     min_danger_zone=0,
+                    min_no_warnings=0,
                     check_boxes=False,
                 )
 
@@ -784,11 +867,12 @@ class BuildCamerasTests(unittest.TestCase):
                     good,
                     min_gz_bytes=1,
                     min_raw_bytes=1,
-                    min_total=4,
+                    min_total=5,
                     min_relations=2,
                     min_show=1,
                     min_hide=3,
                     min_danger_zone=1,
+                    min_no_warnings=1,
                     check_boxes=False,
                 )
 
@@ -802,11 +886,12 @@ class BuildCamerasTests(unittest.TestCase):
                     bad_count,
                     min_gz_bytes=1,
                     min_raw_bytes=1,
-                    min_total=4,
+                    min_total=5,
                     min_relations=2,
                     min_show=1,
                     min_hide=2,
                     min_danger_zone=1,
+                    min_no_warnings=1,
                     check_boxes=False,
                 )
 
@@ -817,19 +902,20 @@ class BuildCamerasTests(unittest.TestCase):
                     min_gz_bytes=1,
                     min_raw_bytes=1,
                     max_raw_bytes=20,
-                    min_total=4,
+                    min_total=5,
                     min_relations=2,
                     min_show=1,
                     min_hide=2,
                     min_danger_zone=1,
+                    min_no_warnings=1,
                     check_boxes=False,
                 )
 
             # Non-hyphenated ISO date, missing trailing newline, invalid rule, and unpaired end coords fail.
             for bad_name, bad_payload in (
-                ("compact_date.tsv.gz", f"#\t20261230\t4\n" + "\n".join(rows) + "\n"),
-                ("no_nl.tsv.gz", "#\t2026-12-30\t4\n" + "\n".join(rows)),
-                ("bad_rule.tsv.gz", "#\t2026-12-30\t1\nC\tr:1\t47.37\t8.54\tspeed\t50\tt:0\t\t\tx\n"),
+                ("compact_date.tsv.gz", f"#\t20261230\t5\n" + "\n".join(rows) + "\n"),
+                ("no_nl.tsv.gz", "#\t2026-12-30\t5\n" + "\n".join(rows)),
+                ("bad_rule.tsv.gz", "#\t2026-12-30\t1\nC\tr:1\t47.37\t8.54\tspeed\t50\tt:0\t\t\tk\n"),
                 ("unpaired_end.tsv.gz", "#\t2026-12-30\t1\nC\tr:1\t47.37\t8.54\taverage_speed\t50\tt:0\t47.38\t\th\n"),
             ):
                 bad_path = tmp_dir / bad_name
@@ -844,6 +930,7 @@ class BuildCamerasTests(unittest.TestCase):
                         min_show=0,
                         min_hide=0,
                         min_danger_zone=0,
+                        min_no_warnings=0,
                         check_boxes=False,
                     )
 
@@ -854,11 +941,12 @@ class BuildCamerasTests(unittest.TestCase):
                     min_gz_bytes=1,
                     max_gz_bytes=10,
                     min_raw_bytes=1,
-                    min_total=4,
+                    min_total=5,
                     min_relations=2,
                     min_show=1,
                     min_hide=2,
                     min_danger_zone=1,
+                    min_no_warnings=1,
                     check_boxes=False,
                 )
             with self.assertRaises(RuntimeError):
@@ -866,11 +954,12 @@ class BuildCamerasTests(unittest.TestCase):
                     good,
                     min_gz_bytes=1,
                     min_raw_bytes=10_000,
-                    min_total=4,
+                    min_total=5,
                     min_relations=2,
                     min_show=1,
                     min_hide=2,
                     min_danger_zone=1,
+                    min_no_warnings=1,
                     check_boxes=False,
                 )
 
@@ -894,8 +983,8 @@ class BuildCamerasTests(unittest.TestCase):
             for _ in range(MIN_BUNDLED_FR_METRO_DANGER):
                 rows.append(f"C\tn:{idx}\t48.85000\t2.35000\tspeed\t50\tn:0\t\t\tz")
                 idx += 1
-            for _ in range(MIN_BUNDLED_DE_CORE_SHOW):
-                rows.append(f"C\tn:{idx}\t52.52000\t13.40000\tspeed\t50\tn:0\t\t\t")
+            for _ in range(MIN_BUNDLED_DE_CORE_NO_WARNINGS):
+                rows.append(f"C\tn:{idx}\t52.52000\t13.40000\tspeed\t50\tn:0\t\t\tw")
                 idx += 1
 
             path = tmp_dir / "world.tsv.gz"
@@ -907,9 +996,10 @@ class BuildCamerasTests(unittest.TestCase):
                 min_raw_bytes=1,
                 min_total=len(rows),
                 min_relations=100,
-                min_show=MIN_BUNDLED_DE_CORE_SHOW,
+                min_show=MIN_BUNDLED_DE_CORE_NO_WARNINGS,
                 min_hide=MIN_BUNDLED_CH_LI_CORE_HIDE,
                 min_danger_zone=MIN_BUNDLED_FR_METRO_DANGER,
+                min_no_warnings=MIN_BUNDLED_DE_CORE_NO_WARNINGS,
                 check_boxes=True,
             )
             self.assertIn(f"rows={len(rows)}", summary)
@@ -930,25 +1020,28 @@ class BuildCamerasTests(unittest.TestCase):
                     min_raw_bytes=1,
                     min_total=len(no_li_rows),
                     min_relations=100,
-                    min_show=MIN_BUNDLED_DE_CORE_SHOW,
+                    min_show=MIN_BUNDLED_DE_CORE_NO_WARNINGS,
                     min_hide=MIN_BUNDLED_CH_LI_CORE_HIDE,
                     min_danger_zone=MIN_BUNDLED_FR_METRO_DANGER,
+                    min_no_warnings=MIN_BUNDLED_DE_CORE_NO_WARNINGS,
                     check_boxes=True,
                 )
 
-    def test_bundled_cameras_dataset_if_present(self) -> None:
-        if BUNDLED_CAMERAS_PATH.exists():
-            check_bundled_cameras(BUNDLED_CAMERAS_PATH)
+    def test_bundled_cameras_dataset_is_present_and_valid(self) -> None:
+        check_bundled_cameras(BUNDLED_CAMERAS_PATH)
+        check_bundled_borders(BUNDLED_BORDERS_PATH)
 
     def test_boundaries_rules_holes_and_section_stricter_end(self) -> None:
         # Synthetic CH square (46..48, 6..10) with an enclave hole (47.65..47.75, 8.65..8.75),
-        # LI square (47.0..47.3, 9.45..9.65), and FR multipolygon ((48..51, 2..8)) + island ((-21.5..-20.5, 55..56)).
+        # LI square (47.0..47.3, 9.45..9.65), FR multipolygon ((48..51, 2..8)) + island ((-21.5..-20.5, 55..56)),
+        # and DE square (50..54, 8..14).
         boundaries_tsv = "\n".join(
             [
                 "?r\t?iso\t?wkt",
                 '<https://www.openstreetmap.org/relation/51701>\t"CH"\t"POLYGON((6.0 46.0, 10.0 46.0, 10.0 48.0, 6.0 48.0, 6.0 46.0),(8.65 47.65, 8.75 47.65, 8.75 47.75, 8.65 47.75, 8.65 47.65))"^^<http://www.opengis.net/ont/geosparql#wktLiteral>',
                 '<https://www.openstreetmap.org/relation/1155955>\t"LI"\t"POLYGON((9.45 47.0, 9.65 47.0, 9.65 47.3, 9.45 47.3, 9.45 47.0))"',
                 '<https://www.openstreetmap.org/relation/2202162>\t"FR"\t"MULTIPOLYGON(((2.0 48.0, 8.0 48.0, 8.0 51.0, 2.0 51.0, 2.0 48.0)),((55.0 -21.5, 56.0 -21.5, 56.0 -20.5, 55.0 -20.5, 55.0 -21.5)))"',
+                '<https://www.openstreetmap.org/relation/51477>\t"DE"\t"POLYGON((8.0 50.0, 14.0 50.0, 14.0 54.0, 8.0 54.0, 8.0 50.0))"',
             ]
         ) + "\n"
         boundaries = build_cameras.parse_boundaries_tsv(boundaries_tsv)
@@ -959,21 +1052,36 @@ class BuildCamerasTests(unittest.TestCase):
         self.assertEqual("h", build_cameras.rule_for_point(47.14, 9.52, boundaries))   # LI
         self.assertEqual("z", build_cameras.rule_for_point(48.57, 7.75, boundaries))   # FR mainland
         self.assertEqual("z", build_cameras.rule_for_point(-20.88, 55.45, boundaries)) # FR overseas
-        self.assertEqual("", build_cameras.rule_for_point(52.52, 13.40, boundaries))   # DE
+        self.assertEqual("w", build_cameras.rule_for_point(52.52, 13.40, boundaries))  # DE
+        self.assertEqual("", build_cameras.rule_for_point(48.20, 16.37, boundaries))   # AT
 
-        # Missing LI must fail validate_boundaries.
+        # Missing DE must fail validate_boundaries.
         with self.assertRaises(RuntimeError):
-            build_cameras.validate_boundaries({"CH": boundaries["CH"], "FR": boundaries["FR"]})
+            build_cameras.validate_boundaries({"CH": boundaries["CH"], "LI": boundaries["LI"], "FR": boundaries["FR"]})
 
-        # Cross-border average_speed section takes stricter rule of its two ends: Show -> Hide => Hide, Show -> DangerZone => DangerZone.
+        # Cross-border average_speed section takes stricter rule of its two ends:
+        # Show -> Hide => Hide, Show -> DangerZone => DangerZone, Show -> NoWarnings => NoWarnings,
+        # FR <-> DE => x (danger zone without exact spot, never warned in Germany).
         records = [
             build_cameras.CameraRecord("n:1", 47.70, 8.70, "speed", "50", ""),
             build_cameras.CameraRecord("r:2", 45.50, 7.50, "average_speed", "110", "t:0", end_lat=46.50, end_lon=7.50),
             build_cameras.CameraRecord("r:3", 47.90, 5.50, "average_speed", "110", "t:0", end_lat=48.10, end_lon=5.50),
             build_cameras.CameraRecord("r:4", 48.20, 5.90, "average_speed", "110", "t:90", end_lat=47.50, end_lon=6.50),
+            build_cameras.CameraRecord("r:5", 49.50, 10.00, "average_speed", "110", "t:0", end_lat=50.50, end_lon=10.00),
+            build_cameras.CameraRecord("r:6", 50.50, 7.50, "average_speed", "110", "t:90", end_lat=50.50, end_lon=8.50),
+            build_cameras.CameraRecord("r:7", 50.50, 8.50, "average_speed", "110", "t:270", end_lat=50.50, end_lon=7.50),
         ]
         ruled = build_cameras.apply_country_rules(records, boundaries)
-        self.assertEqual(["", "h", "z", "h"], [r.rule for r in ruled])
+        self.assertEqual(["", "h", "z", "h", "w", "x", "x"], [r.rule for r in ruled])
+
+        # Overlapping FR + DE boundary polygon point must emit "x", never "z".
+        overlap_tsv = (
+            "?r\t?iso\t?wkt\n"
+            '<https://www.openstreetmap.org/relation/2202162>\t"FR"\t"POLYGON((7.0 48.0, 8.0 48.0, 8.0 49.0, 7.0 49.0, 7.0 48.0))"\n'
+            '<https://www.openstreetmap.org/relation/51477>\t"DE"\t"POLYGON((7.5 48.0, 8.5 48.0, 8.5 49.0, 7.5 49.0, 7.5 48.0))"\n'
+        )
+        overlap_bounds = build_cameras.parse_boundaries_tsv(overlap_tsv)
+        self.assertEqual("x", build_cameras.rule_for_point(48.5, 7.75, overlap_bounds))
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = pathlib.Path(tmp)
@@ -986,11 +1094,13 @@ class BuildCamerasTests(unittest.TestCase):
                 "<https://www.openstreetmap.org/node/1>\tPOINT(7.59000 47.55000)\t\"50\"\t\t\"maxspeed\"\n"
                 "<https://www.openstreetmap.org/node/2>\tPOINT(9.52000 47.14000)\t\"50\"\t\t\"maxspeed\"\n"
                 "<https://www.openstreetmap.org/node/3>\tPOINT(7.75000 48.57000)\t\"50\"\t\t\"maxspeed\"\n"
-                "<https://www.openstreetmap.org/node/4>\tPOINT(13.40000 52.52000)\t\"50\"\t\t\"maxspeed\"\n",
+                "<https://www.openstreetmap.org/node/4>\tPOINT(13.40000 52.52000)\t\"50\"\t\t\"maxspeed\"\n"
+                "<https://www.openstreetmap.org/node/5>\tPOINT(16.37000 48.20000)\t\"50\"\t\t\"maxspeed\"\n",
                 encoding="utf-8",
             )
             rels_path.write_text("?r\t?enf\t?maxspeed\t?rdir\t?role\t?m\t?mgeom\t?mdir\t?mpos\n", encoding="utf-8")
             bounds_path.write_text(boundaries_tsv, encoding="utf-8")
+            borders_out = tmp_dir / "borders.tsv.gz"
             rc = build_cameras.main(
                 [
                     "--nodes-tsv",
@@ -999,6 +1109,8 @@ class BuildCamerasTests(unittest.TestCase):
                     str(rels_path),
                     "--boundaries-tsv",
                     str(bounds_path),
+                    "--borders-out",
+                    str(borders_out),
                     "--date",
                     "2026-12-30",
                     "--skip-validate",
@@ -1008,17 +1120,17 @@ class BuildCamerasTests(unittest.TestCase):
             )
             self.assertEqual(0, rc)
             rows = gzip.decompress(out_path.read_bytes()).decode("utf-8").splitlines()[1:]
-            self.assertEqual(["h", "h", "z", ""], [row.split("\t")[9] for row in rows])
+            self.assertEqual(["h", "h", "", "z", "w"], [row.split("\t")[9] for row in rows])
+            check_bundled_borders(borders_out, min_gz_bytes=1, min_raw_bytes=1)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] == "--check-bundled":
         target = pathlib.Path(args[1]) if len(args) >= 2 else BUNDLED_CAMERAS_PATH
-        if len(args) == 1 and not target.exists():
-            print(f"Bundled cameras dataset not present yet at {target}; skipping.")
-            return 0
         print(check_bundled_cameras(target))
+        if len(args) < 2:
+            print(check_bundled_borders(BUNDLED_BORDERS_PATH))
         return 0
     unittest.main(argv=[sys.argv[0], *args])
     return 0

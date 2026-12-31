@@ -167,11 +167,17 @@ data class AppSettings(
      */
     val mushroomPickingBans: Boolean = true,
     /**
-     * Follow each country's speed-camera rules on planned Car routes (hide in Switzerland and
-     * Liechtenstein, group as 4 km danger zones without spots in France); off shows every mapped
-     * camera as it is. Toggled in Settings → Local rules → Camera rules by country.
+     * Follow each country's speed-camera rules on Car routes and warnings (hide in Switzerland
+     * and Liechtenstein, group as 4 km danger zones without spots in France, mute live warnings in
+     * Germany); off shows and warns for every mapped camera. Toggled in Settings → Local rules →
+     * Camera rules by country.
      */
     val cameraRulesByCountry: Boolean = true,
+    /**
+     * Warn with a quiet line and spoken alert before fixed enforcement cameras while guiding by
+     * car; toggled in Settings → Map → Camera warnings.
+     */
+    val cameraWarnings: Boolean = true,
     /** A route guiding the user says its turns aloud; switched on the guidance bar, kept for the next route. */
     val voiceGuidance: Boolean = true,
     /** The map draws where Panoramax has street-level photos; switched in the map's layers, off until the user turns it on. */

@@ -1373,4 +1373,182 @@ class RouteEmissionZonesTest {
         val bExemptOnly = evaluateRouteEmissionZones(toGetafe, dgtB, esExemptOnlyZone) { weekdayMorning }
         assertTrue(bExemptOnly.any { it.severity == EmissionZoneSeverity.Check }, "got=$bExemptOnly")
     }
+
+    @Test
+    fun chargeAndPermitOnlyZonesWithoutEuroClassStillRequireCheck() {
+        val toBerlin = routeOf(GeoPoint(52.45, 13.18), GeoPoint(52.517, 13.388))
+        val toGetafe = routeOf(GeoPoint(40.25, -3.78), GeoPoint(40.308, -3.732))
+
+        val deChargeOnly =
+            EmissionZoneStore.parse(
+                "Z\tde:test-charge\tDE\tTest Charge DE\tlez\tcharge_non_compliant\t\t\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\t" +
+                    "Charge applies\n" +
+                    "P\t13.1,52.4,13.5,52.6\t13.1,52.4;13.5,52.4;13.5,52.6;13.1,52.6;13.1,52.4\n",
+            )
+        val dePermitOnly =
+            EmissionZoneStore.parse(
+                "Z\tde:test-permit\tDE\tTest Permit DE\tlez\tpermit_non_compliant\t\t\t\tde_green\t\t\t24/7\t\t\tTest\t2026-12-31\t\t" +
+                    "Permit required\n" +
+                    "P\t13.1,52.4,13.5,52.6\t13.1,52.4;13.5,52.4;13.5,52.6;13.1,52.6;13.1,52.4\n",
+            )
+        val deChargeWithEuro =
+            EmissionZoneStore.parse(
+                "Z\tde:test-charge-euro\tDE\tTest Charge DE Euro\tlez\tcharge_non_compliant\t6\t4\t\tde_green\t\t\t24/7\t\t\tTest\t" +
+                    "2026-12-31\t\tdiesel Euro 6+; Charge applies\n" +
+                    "P\t13.1,52.4,13.5,52.6\t13.1,52.4;13.5,52.4;13.5,52.6;13.1,52.6;13.1,52.4\n",
+            )
+
+        val hPlateNoEuro = VehicleProfile(fuelOrPlug = "fuel:diesel", germanPlate = GermanPlate.Historic)
+        val annex3NoEuro = VehicleProfile(fuelOrPlug = "fuel:diesel", germanAnnex3Exempt = true)
+        val greenStickerNoEuro = VehicleProfile(fuelOrPlug = "fuel:diesel", germanSticker = GermanSticker.Green)
+
+        for (zoneSet in listOf(deChargeOnly, dePermitOnly, deChargeWithEuro)) {
+            for (vehicle in listOf(hPlateNoEuro, annex3NoEuro, greenStickerNoEuro)) {
+                val warnings = evaluateRouteEmissionZones(toBerlin, vehicle, zoneSet) { weekdayMorning }
+                assertTrue(
+                    warnings.any { it.severity == EmissionZoneSeverity.Check && it.needsEmissionClassAction },
+                    "zone=${zoneSet.single().id} vehicle=$vehicle got=$warnings",
+                )
+                assertEquals(
+                    EmissionZoneMapCompliance.CheckOrNote,
+                    evaluateMapEmissionZone(zoneSet.single(), vehicle) { weekdayMorning }?.compliance,
+                    "zone=${zoneSet.single().id} vehicle=$vehicle",
+                )
+            }
+        }
+
+        // Known Euro class on a charge/permit-only zone lacking any Euro/ZEV/sticker threshold still asks to check instead of Allowed.
+        val euro6DieselWithGreen =
+            VehicleProfile(
+                kind = VehicleKind.Car,
+                fuelOrPlug = "fuel:diesel",
+                emissionClass = EmissionClass.Euro6,
+                germanSticker = GermanSticker.Green,
+            )
+        val knownEuroOnRulelessCharge = evaluateRouteEmissionZones(toBerlin, euro6DieselWithGreen, deChargeOnly) { weekdayMorning }
+        assertTrue(knownEuroOnRulelessCharge.any { it.severity == EmissionZoneSeverity.Check }, "got=$knownEuroOnRulelessCharge")
+        assertEquals(
+            EmissionZoneMapCompliance.CheckOrNote,
+            evaluateMapEmissionZone(deChargeOnly.single(), euro6DieselWithGreen) { weekdayMorning }?.compliance,
+        )
+
+        // Alternative crossing an unchecked charge-only DE zone must not be selected automatically.
+        val toMunich = routeOf(GeoPoint(48.05, 11.40), GeoPoint(48.137, 11.575))
+        val blockedPrimary = evaluateRouteEmissionZones(toMunich, euro4Diesel, bundledZones) { weekdayMorning }
+        val uncheckedAlt = evaluateRouteEmissionZones(toBerlin, hPlateNoEuro, deChargeOnly) { weekdayMorning }
+        assertEquals(0, selectPreferredCarRouteIndex(listOf(blockedPrimary, uncheckedAlt)))
+
+        val esChargeOnly =
+            EmissionZoneStore.parse(
+                "Z\tes:test-charge\tES\tZBE Charge\tlez\tcharge_non_compliant\t\t\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\t" +
+                    "Charge applies\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val esPermitOnly =
+            EmissionZoneStore.parse(
+                "Z\tes:test-permit\tES\tZBE Permit\tlez\tpermit_non_compliant\t\t\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\t" +
+                    "Permit required\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val esChargeWithEuro =
+            EmissionZoneStore.parse(
+                "Z\tes:test-charge-euro\tES\tZBE Charge Euro\tlez\tcharge_non_compliant\t6\t4\t\t\t\t\t24/7\t\t\tTest\t" +
+                    "2026-12-31\t\tdiesel Euro 6+; Charge applies\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+
+        val dgtB = VehicleProfile(fuelOrPlug = "fuel:diesel", spanishDgtLabel = SpanishDgtLabel.B)
+        val dgtZeroDiesel = VehicleProfile(fuelOrPlug = "fuel:diesel", spanishDgtLabel = SpanishDgtLabel.Zero)
+        for (zoneSet in listOf(esChargeOnly, esPermitOnly, esChargeWithEuro)) {
+            for (vehicle in listOf(dgtB, dgtZeroDiesel)) {
+                val warnings = evaluateRouteEmissionZones(toGetafe, vehicle, zoneSet) { weekdayMorning }
+                assertTrue(
+                    warnings.any { it.severity == EmissionZoneSeverity.Check && it.needsEmissionClassAction },
+                    "zone=${zoneSet.single().id} vehicle=$vehicle got=$warnings",
+                )
+                assertEquals(
+                    EmissionZoneMapCompliance.CheckOrNote,
+                    evaluateMapEmissionZone(zoneSet.single(), vehicle) { weekdayMorning }?.compliance,
+                    "zone=${zoneSet.single().id} vehicle=$vehicle",
+                )
+            }
+        }
+
+        // Spanish DGT None with known Euro class in charge-only / permit-only ES zone triggers DGT-label charge/permit warning.
+        val dgtNoneEuro4 = euro4Diesel.copy(spanishDgtLabel = SpanishDgtLabel.None)
+        val esChargeDgtNone = evaluateRouteEmissionZones(toGetafe, dgtNoneEuro4, esChargeOnly) { weekdayMorning }
+        assertTrue(
+            esChargeDgtNone.any { it.severity == EmissionZoneSeverity.Note && "charge applies" in it.line.lowercase() },
+            "got=$esChargeDgtNone",
+        )
+        val esPermitDgtNone = evaluateRouteEmissionZones(toGetafe, dgtNoneEuro4, esPermitOnly) { weekdayMorning }
+        assertTrue(
+            esPermitDgtNone.any { it.severity == EmissionZoneSeverity.Check && "pass needed, check" in it.line.lowercase() },
+            "got=$esPermitDgtNone",
+        )
+
+        // Sticker + permit/charge-only zone without Euro thresholds still checks when Euro class is set (no Allowed leak).
+        for (vehicle in listOf(euro6DieselWithGreen, hPlateNoEuro.copy(emissionClass = EmissionClass.Euro1))) {
+            val permitKnown = evaluateRouteEmissionZones(toBerlin, vehicle, dePermitOnly) { weekdayMorning }
+            assertTrue(permitKnown.any { it.severity == EmissionZoneSeverity.Check }, "vehicle=$vehicle got=$permitKnown")
+            assertEquals(
+                EmissionZoneMapCompliance.CheckOrNote,
+                evaluateMapEmissionZone(dePermitOnly.single(), vehicle) { weekdayMorning }?.compliance,
+            )
+        }
+
+        // CritAirRequirement.NotApplicable + charge_non_compliant (pl=2 for a Car) must not bypass as NotApplicable/Allowed.
+        val frCritPlCharge =
+            EmissionZoneStore.parse(
+                "Z\tfr:test-pl-charge\tFR\tTest PL Charge\tlez\tcharge_non_compliant\t\t\t\tcrit_air:pl=2\t\t\t24/7\t\t\t" +
+                    "Test\t2026-12-31\t\tCharge applies\n" +
+                    "P\t2.2,48.7,2.5,48.95\t2.2,48.7;2.5,48.7;2.5,48.95;2.2,48.95;2.2,48.7\n",
+            )
+        val toParis = routeOf(GeoPoint(48.75, 2.25), GeoPoint(48.85, 2.35))
+        val carNoEuro = VehicleProfile(kind = VehicleKind.Car, fuelOrPlug = "fuel:diesel")
+        val plUnknown = evaluateRouteEmissionZones(toParis, carNoEuro, frCritPlCharge) { weekdayMorning }
+        assertTrue(plUnknown.any { it.severity == EmissionZoneSeverity.Check && it.needsEmissionClassAction }, "got=$plUnknown")
+        assertEquals(
+            EmissionZoneMapCompliance.CheckOrNote,
+            evaluateMapEmissionZone(frCritPlCharge.single(), carNoEuro) { weekdayMorning }?.compliance,
+        )
+        val plKnown = evaluateRouteEmissionZones(toParis, euro6DieselWithGreen, frCritPlCharge) { weekdayMorning }
+        assertTrue(plKnown.any { it.severity == EmissionZoneSeverity.Check }, "got=$plKnown")
+        assertEquals(
+            EmissionZoneMapCompliance.CheckOrNote,
+            evaluateMapEmissionZone(frCritPlCharge.single(), euro6DieselWithGreen) { weekdayMorning }?.compliance,
+        )
+
+        // Diesel with DGT Zero label and no Euro class on a zeroEmissionOnly DE zone must prompt Check, not Allowed.
+        val deZevZone =
+            EmissionZoneStore.parse(
+                "Z\tde:test-zev\tDE\tTest ZEV\tlez\tzero_emission\t\t\t\t\t\t\t24/7\t\t\tTest\t2026-12-31\t\t" +
+                    "Zero-emission only\n" +
+                    "P\t13.1,52.4,13.5,52.6\t13.1,52.4;13.5,52.4;13.5,52.6;13.1,52.6;13.1,52.4\n",
+            )
+        val zevDgtZero = evaluateRouteEmissionZones(toBerlin, dgtZeroDiesel, deZevZone) { weekdayMorning }
+        assertTrue(zevDgtZero.any { it.severity == EmissionZoneSeverity.Check && it.needsEmissionClassAction }, "got=$zevDgtZero")
+        assertEquals(
+            EmissionZoneMapCompliance.CheckOrNote,
+            evaluateMapEmissionZone(deZevZone.single(), dgtZeroDiesel) { weekdayMorning }?.compliance,
+        )
+
+        // Out-of-hours ruleless charge-only zone returns Note ("outside active hours") instead of Check.
+        val deChargeTimed =
+            EmissionZoneStore.parse(
+                "Z\tde:test-charge-timed\tDE\tTest Charge Timed\tlez\tcharge_non_compliant\t\t\t\t\t\t\tMo-Fr 07:00-19:00\t\t\t" +
+                    "Test\t2026-12-31\t\tCharge applies\n" +
+                    "P\t13.1,52.4,13.5,52.6\t13.1,52.4;13.5,52.4;13.5,52.6;13.1,52.6;13.1,52.4\n",
+            )
+        val timedOutOfHours = evaluateRouteEmissionZones(toBerlin, euro6DieselWithGreen, deChargeTimed) { saturdayAfternoon }
+        assertEquals(
+            listOf("Test Charge Timed: outside active hours (Mo-Fr 07:00-19:00)"),
+            timedOutOfHours.map { it.line },
+        )
+        assertEquals(listOf(EmissionZoneSeverity.Note), timedOutOfHours.map { it.severity })
+        assertEquals(
+            EmissionZoneMapCompliance.CheckOrNote,
+            evaluateMapEmissionZone(deChargeTimed.single(), euro6DieselWithGreen) { saturdayAfternoon }?.compliance,
+        )
+    }
 }

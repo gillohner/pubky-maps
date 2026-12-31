@@ -404,4 +404,113 @@ class SavedRoutePlaceTest {
         val inbound = continuePlaceOnLine(route, user, lastAlong = 1_040.0)
         assertTrue(inbound.along in 1_015.0..1_025.0, "expected inbound pass ~1020 m, got $inbound")
     }
+
+    @Test
+    fun nearestInWindowPicksClosestStretchWhenLateSegmentNarrowsNearBand() {
+        // Seg 0 passes 6 m east of user (along ~20, |20 - 45| = 25 m from place=45).
+        // Seg 1 moves past 15 m away (> 6 + 5), splitting the runs.
+        // Seg 2..3 return 0.5 m east of user (along ~73.7, |73.7 - 45| = 28.7 m from place=45).
+        // With near = 0.5 + 5.0 = 5.5 m, seg 0 (6 m) drops out so seg 2..3 wins even though
+        // seg 0 is closer in along-distance to place=45.
+        val line =
+            listOf(
+                at(0.0, 6.0),
+                at(40.0, 6.0),
+                at(40.0, 15.0),
+                at(20.0, 0.5),
+                at(0.0, 0.5),
+            )
+        val route = buildLineOnlyRoute(line, TravelMode.Walk)
+        val time = TestTimeSource()
+        val locator = SavedLineLocator(route, startAlong = 45.0, startMark = time.markNow())
+        time += 5.seconds
+        val fix = assertNotNull(locator.locate(at(20.0, 0.0), 5.0, time.markNow()))
+        assertTrue(fix.onLine)
+        assertTrue(fix.progress.along > 70.0, "expected late closer stretch ~73.7 m along, got ${fix.progress.along}")
+    }
+
+    @Test
+    fun nearestInWindowPrefersAfterPlaceWithinTieMeters() {
+        // Outbound leg (0..40) is 0.0 m off at along=30 (< place=45), while inbound leg (40..80)
+        // is ~0.09 m off at along=50 (> place=45) — strictly farther, but within WINDOW_TIE_METERS
+        // (0.5 m), so the tie-breaker advances place past 45 m to ~50 m.
+        val line = listOf(at(0.0, 0.0), at(40.0, 0.0), at(0.0, 0.35))
+        val route = buildLineOnlyRoute(line, TravelMode.Walk)
+        val time = TestTimeSource()
+        val locator = SavedLineLocator(route, startAlong = 45.0, startMark = time.markNow())
+        time += 2.seconds
+        val fix = assertNotNull(locator.locate(at(30.0, 0.0), 5.0, time.markNow()))
+        assertTrue(fix.onLine)
+        assertTrue(fix.progress.along >= 49.5, "expected progress ~50 m on second leg, got ${fix.progress.along}")
+    }
+
+    @Test
+    fun buildLineOnlyRouteSimplifiesDenseTracksBeyondMaxTracePoints() {
+        val cornerIndex = 20_000
+        val denseL =
+            (0 until cornerIndex).map { at(it * 0.1, 0.0) } +
+                (0..20_000).map { at(2_000.0, it * 0.1) }
+        val routeL = buildLineOnlyRoute(denseL, TravelMode.Walk)
+        assertTrue(routeL.points.size in 3..MAX_TRACE_POINTS, "size=${routeL.points.size}")
+        assertEquals(denseL.first(), routeL.points.first())
+        assertEquals(denseL.last(), routeL.points.last())
+        assertTrue(routeL.points.any { metersBetween(it, denseL[cornerIndex]) < 1.0 })
+        assertTrue(abs(routeL.meters - cumulativeMeters(denseL).last()) < 5.0)
+
+        // Quarter-circle arc of 40,000 points preserves curve shape and stays under the point cap.
+        val radius = 1_000.0
+        val denseArc =
+            (0 until 40_000).map { i ->
+                val angle = (i.toDouble() / 39_999.0) * (kotlin.math.PI / 2.0)
+                at(radius * kotlin.math.sin(angle), radius * (1.0 - kotlin.math.cos(angle)))
+            }
+        val routeArc = buildLineOnlyRoute(denseArc, TravelMode.Bike)
+        assertTrue(routeArc.points.size in 10..MAX_TRACE_POINTS, "arc size=${routeArc.points.size}")
+        assertEquals(denseArc.first(), routeArc.points.first())
+        assertEquals(denseArc.last(), routeArc.points.last())
+        assertTrue(abs(routeArc.meters - cumulativeMeters(denseArc).last()) < 10.0)
+    }
+
+    @Test
+    fun buildLineOnlyRouteKeepsOriginalPointsWhenSimplificationCollapsesToZeroLength() {
+        // Closed 16,000-point loop with radius 0.5 m around at(0, 0): every point is <= 1.0 m from
+        // start == end, so Douglas-Peucker collapses to [start, end] (0 m), while the path is ~314 m.
+        val laps = 100
+        val pointsPerLap = 160
+        val totalPoints = laps * pointsPerLap
+        val smallLoop =
+            List(totalPoints) { i ->
+                val step = if (i == totalPoints - 1) 0 else i % pointsPerLap
+                val angle = (step.toDouble() / pointsPerLap) * (2.0 * kotlin.math.PI)
+                at(0.5 * kotlin.math.sin(angle), 0.5 * kotlin.math.cos(angle))
+            }
+        assertEquals(smallLoop.first(), smallLoop.last())
+        val rawMeters = cumulativeMeters(smallLoop).last()
+        assertTrue(rawMeters > 300.0, "expected rawMeters > 300, got $rawMeters")
+
+        val route = buildLineOnlyRoute(smallLoop, TravelMode.Walk)
+        assertEquals(smallLoop.size, route.points.size)
+        assertEquals(smallLoop, route.points)
+        assertEquals(rawMeters, route.meters, 1e-6)
+
+        val time = TestTimeSource()
+        val locator = SavedLineLocator(route, startMark = time.markNow())
+        time += 5.seconds
+        val fix = assertNotNull(locator.locate(smallLoop.first(), 5.0, time.markNow()))
+        assertTrue(fix.onLine)
+        assertFalse(fix.progress.arrived, "small closed track must not arrive immediately at start")
+    }
+
+    @Test
+    fun scaleSavedAlongMapsProgressAcrossDifferentRouteLengths() {
+        val shortRoute = buildLineOnlyRoute(listOf(at(0.0), at(1_000.0)), TravelMode.Walk)
+        val longRoute = buildLineOnlyRoute(listOf(at(0.0), at(3_000.0)), TravelMode.Walk)
+        val expected = 600.0 * longRoute.meters / shortRoute.meters
+        assertEquals(expected, scaleSavedAlong(600.0, shortRoute, longRoute), 1e-6)
+        assertEquals(longRoute.meters, scaleSavedAlong(shortRoute.meters * 1.5, shortRoute, longRoute), 1e-6)
+        assertEquals(600.0, scaleSavedAlong(600.0, null, longRoute))
+        assertEquals(600.0, scaleSavedAlong(600.0, shortRoute, shortRoute))
+        assertEquals(0.0, scaleSavedAlong(0.0, shortRoute, longRoute))
+        assertEquals(0.0, scaleSavedAlong(Double.NaN, shortRoute, longRoute))
+    }
 }
