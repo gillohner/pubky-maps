@@ -4009,6 +4009,26 @@ class PrivateRoutesTest {
                     privateRoutesGranted = true,
                 )
             runCurrent()
+            assertTrue(writeStore.hasPrivateRoutes(), "online refresh emissions do not retry failed scan")
+
+            accountState.value =
+                AccountState.SignedIn(
+                    user,
+                    cachedUser,
+                    Connection.Offline,
+                    typedPostsGranted = true,
+                    privateRoutesGranted = true,
+                )
+            runCurrent()
+            accountState.value =
+                AccountState.SignedIn(
+                    user,
+                    cachedUser,
+                    Connection.Online,
+                    typedPostsGranted = true,
+                    privateRoutesGranted = true,
+                )
+            runCurrent()
             assertFalse(writeStore.hasPrivateRoutes(), "reconnect after failed scan retries loadPrivateRoutes and clears flag")
             typedPostsOn = false
             writes.setTypedPostsEnabled(false)
@@ -4180,6 +4200,7 @@ class PrivateRoutesTest {
         cached: List<String>,
     ) {
         var failScans = 1
+        var scanFailure: CoreFailure = CoreFailure.Network("offline")
         var unreadableScans = 0
         var typedPostsOn = true
 
@@ -4216,7 +4237,7 @@ class PrivateRoutesTest {
                     if (failScans > 0) {
                         failScans--
                         listCalls++
-                        throw CoreFailure.Network("offline")
+                        throw scanFailure
                     }
                     val scan = super.privateRoutes(limit, knownEditIds)
                     if (unreadableScans > 0) {
@@ -4666,6 +4687,174 @@ class PrivateRoutesTest {
             writes.setTypedPostsEnabled(false)
             runCurrent()
             assertTrue(writes.privateRoutesHidden.value, "the note about hidden routes stays")
+        }
+
+    @Test
+    fun failedPrivateRouteScanRetriesOnlyOnNetworkFailureWhenOnlineAgainOrRefreshed() =
+        runTest {
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), emptyList())
+            val baseSignedIn = setup.account.value as AccountState.SignedIn
+
+            // 1. Non-network failure (e.g. alpha homeserver refusing /priv): does not repeat on
+            // account updates, reconnects, or flush; only explicit refresh asks again.
+            setup.scanFailure = CoreFailure.Other("alpha homeserver refuses /priv")
+            setup.failScans = 2
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls)
+            assertTrue(setup.names().isEmpty())
+
+            setup.account.value = baseSignedIn.copy(refreshing = true)
+            runCurrent()
+            setup.account.value = baseSignedIn.copy(refreshing = false)
+            runCurrent()
+            val bookmark = CachedBookmark("/pub/pubky.app/bookmarks/1", "geo:47.37,8.54", 1L)
+            setup.account.value = baseSignedIn.copy(cached = baseSignedIn.cached.copy(bookmarks = listOf(bookmark)))
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls, "non-network /priv error must not repeat on account changes")
+
+            setup.account.value = baseSignedIn.copy(connection = Connection.Offline)
+            runCurrent()
+            setup.account.value = baseSignedIn.copy(connection = Connection.Online)
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls, "non-network /priv error must not repeat on reconnect")
+
+            setup.writes.flush()
+            runCurrent()
+            assertEquals(1, setup.fakeWrites.listCalls, "non-network /priv error must not repeat on flush")
+
+            setup.failScans = 0
+            setup.writes.refreshPrivateRoutes()
+            runCurrent()
+            assertEquals(2, setup.fakeWrites.listCalls, "explicit refresh retries after a non-network failure")
+            assertEquals(listOf("Ridge"), setup.names())
+
+            // 2. Network failure: stays quiet across online account changes, retries on reconnect or flush.
+            val setupNet =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), emptyList())
+            val netSignedIn = setupNet.account.value as AccountState.SignedIn
+            setupNet.failScans = 1
+            runCurrent()
+            assertEquals(1, setupNet.fakeWrites.listCalls)
+
+            setupNet.account.value = netSignedIn.copy(refreshing = true)
+            runCurrent()
+            setupNet.account.value = netSignedIn.copy(refreshing = false)
+            runCurrent()
+            val netBookmark = CachedBookmark("/pub/pubky.app/bookmarks/1", "geo:47.37,8.54", 1L)
+            setupNet.account.value = netSignedIn.copy(cached = netSignedIn.cached.copy(bookmarks = listOf(netBookmark)))
+            runCurrent()
+            assertEquals(1, setupNet.fakeWrites.listCalls, "network /priv error must not repeat on online account changes")
+
+            setupNet.account.value = netSignedIn.copy(connection = Connection.Offline)
+            runCurrent()
+            setupNet.account.value = netSignedIn.copy(connection = Connection.Online)
+            runCurrent()
+            assertEquals(2, setupNet.fakeWrites.listCalls, "reconnect after network failure retries /priv scan")
+            assertEquals(listOf("Ridge"), setupNet.names())
+
+            // Network failure while already online also retries on flush().
+            val setupFlush =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), emptyList())
+            setupFlush.failScans = 1
+            runCurrent()
+            assertEquals(1, setupFlush.fakeWrites.listCalls)
+            setupFlush.writes.flush()
+            runCurrent()
+            assertEquals(2, setupFlush.fakeWrites.listCalls, "flush retries /priv scan after a network failure")
+            assertEquals(listOf("Ridge"), setupFlush.names())
+        }
+
+    @Test
+    fun failedOneItemCheckRetriesOnlyForNetworkErrorsAndNotOnOnlineAccountUpdates() =
+        runTest {
+            // 1. Non-network error on the 1-item check clears the due flag and never hammers /priv.
+            val firstRun = Job(backgroundScope.coroutineContext[Job])
+            val setup =
+                FailedScanSetup(
+                    me,
+                    CoroutineScope(backgroundScope.coroutineContext + firstRun),
+                    StandardTestDispatcher(testScheduler),
+                    listOf("Ridge"),
+                    listOf("Ridge"),
+                )
+            val baseSignedIn = setup.account.value as AccountState.SignedIn
+            setup.failScans = 2
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            setup.scanFailure = CoreFailure.Other("alpha homeserver refuses /priv")
+            setup.failScans = 5
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "the 1-item check ran once after Experimental turned off")
+            assertTrue(setup.writeStore.hasPrivateRoutes(), "flag stays safe when check fails")
+            assertFalse(setup.writeStore.privateRoutesCheckDue(), "non-network error clears due check")
+
+            setup.failScans = 0
+            setup.account.value = baseSignedIn.copy(refreshing = true)
+            runCurrent()
+            setup.account.value = baseSignedIn.copy(refreshing = false)
+            runCurrent()
+            setup.writes.flush()
+            runCurrent()
+            setup.account.value = baseSignedIn.copy(connection = Connection.Offline)
+            runCurrent()
+            setup.account.value = baseSignedIn.copy(connection = Connection.Online)
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "non-network error does not repeat on refresh, flush, or reconnect")
+            firstRun.cancel()
+
+            setup.start(backgroundScope)
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "non-network error does not repeat on next start either")
+
+            // 2. Network error on the 1-item check stays quiet on online account updates and retries on reconnect.
+            val setupNet =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            val netSignedIn = setupNet.account.value as AccountState.SignedIn
+            setupNet.failScans = 3
+            runCurrent()
+            setupNet.writes.deletePrivateRoute(setupNet.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            setupNet.typedPostsOn = false
+            setupNet.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, setupNet.fakeWrites.listCalls)
+            assertTrue(setupNet.writeStore.privateRoutesCheckDue(), "network error keeps due check")
+
+            setupNet.account.value = netSignedIn.copy(refreshing = true)
+            runCurrent()
+            setupNet.account.value = netSignedIn.copy(refreshing = false)
+            runCurrent()
+            assertEquals(3, setupNet.fakeWrites.listCalls, "online account changes do not retry 1-item check")
+
+            setupNet.account.value = netSignedIn.copy(connection = Connection.Offline)
+            runCurrent()
+            setupNet.account.value = netSignedIn.copy(connection = Connection.Online)
+            runCurrent()
+            assertEquals(4, setupNet.fakeWrites.listCalls, "reconnect retries network-failed 1-item check")
+            assertFalse(setupNet.writeStore.hasPrivateRoutes())
+            assertFalse(setupNet.writeStore.privateRoutesCheckDue())
+
+            // Network failure on the 1-item check also retries on flush().
+            val setupNetFlush =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setupNetFlush.failScans = 3
+            runCurrent()
+            setupNetFlush.writes.deletePrivateRoute(setupNetFlush.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            setupNetFlush.typedPostsOn = false
+            setupNetFlush.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, setupNetFlush.fakeWrites.listCalls)
+            assertTrue(setupNetFlush.writeStore.privateRoutesCheckDue())
+            setupNetFlush.writes.flush()
+            runCurrent()
+            assertEquals(4, setupNetFlush.fakeWrites.listCalls, "flush retries network-failed 1-item check")
+            assertFalse(setupNetFlush.writeStore.hasPrivateRoutes())
+            assertFalse(setupNetFlush.writeStore.privateRoutesCheckDue())
         }
 
     private open class FakePrivateRouteWrites(
