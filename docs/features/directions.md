@@ -181,7 +181,8 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     consistently outside active hours for the drive shows a muted note (`Berlin: green sticker
     needed`, `Milan Area B: outside active hours (...)`); German E plates need no sticker in Germany
     (since 1 Oct 2026), H plates and 35. BImSchV Annex 3 exemptions need no sticker and show `Check` on
-    German passage-ban zones, foreign-registered vehicles without a saved city registration show
+    German passage-ban zones (and require an emission class check on charge- or permit-only zones),
+    foreign-registered vehicles without a saved city registration show
     `Check` (`foreign-plate registration needed`) in Brussels, Antwerp, Ghent (exempting Belgian
     and Dutch plates) and London, permit-based
     zones (`Brussels: pass needed, check`),
