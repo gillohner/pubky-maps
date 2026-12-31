@@ -2207,6 +2207,7 @@ class BuildFuelPricesTest(unittest.TestCase):
         t1 = t0 + 2 * 3600
         t2 = t0 + 25 * 3600
         t3 = t0 + 27 * 3600
+        t4 = t0 + 29 * 3600
         places_a = self._mx_places_xml([("100", "GAS A", 19.43, -99.13), ("101", "GAS B", 19.44, -99.14)])
         places_reordered_renamed = self._mx_places_xml(
             [("101", "GAS B RENAMED", 19.44, -99.14), ("100", "GAS A", 19.43, -99.13)]
@@ -2222,6 +2223,15 @@ class BuildFuelPricesTest(unittest.TestCase):
         prices_v2_one_changed = self._mx_prices_xml([
             ("100", [("regular", "23.99"), ("premium", "26.49"), ("diesel", "25.89")]),
             ("101", [("regular", "24.29"), ("premium", "26.69"), ("diesel", "25.99")]),
+        ])
+
+        places_with_new = self._mx_places_xml(
+            [("100", "GAS A", 19.43, -99.13), ("101", "GAS B", 19.44, -99.14), ("102", "GAS C", 19.45, -99.15)]
+        )
+        prices_v3_changed_and_new = self._mx_prices_xml([
+            ("100", [("regular", "23.99"), ("premium", "26.49"), ("diesel", "25.79")]),
+            ("101", [("regular", "24.29"), ("premium", "26.69"), ("diesel", "25.99")]),
+            ("102", [("regular", "23.89"), ("premium", "26.39"), ("diesel", "25.69")]),
         ])
 
         orig_get = MOD.http_get
@@ -2242,6 +2252,10 @@ class BuildFuelPricesTest(unittest.TestCase):
                 d2 = root / "d2"
                 d3 = root / "d3"
                 d4 = root / "d4"
+                d5 = root / "d5"
+
+                def price_times(payload):
+                    return {(st["id"], p["grade"]): p["at"] for st in payload["stations"] for p in st["prices"]}
 
                 # First run without a previous file: uses fetched_at (even if Last-Modified is unreadable).
                 price_headers = {"last-modified": "not-a-valid-date"}
@@ -2270,14 +2284,38 @@ class BuildFuelPricesTest(unittest.TestCase):
                 j3 = json.loads(gzip.decompress((d3 / m3["countries"][0]["file"]).read_bytes()).decode("utf-8"))
                 self.assertTrue(all(p["at"] == t0 for st in j3["stations"] for p in st["prices"]))
 
-                # One changed price moves sourceUpdatedAt and price timestamps to t3.
+                # One changed price moves sourceUpdatedAt and that price's time to t3; the others keep t0.
                 cur_prices = prices_v2_one_changed
                 price_headers = {}
                 m4 = MOD.build(["mx"], d4, d3, now_epoch=t3)
                 self.assertEqual(t3, m4["countries"][0]["sourceUpdatedAt"])
                 j4 = json.loads(gzip.decompress((d4 / m4["countries"][0]["file"]).read_bytes()).decode("utf-8"))
                 self.assertEqual(t3, j4["sourceUpdatedAt"])
-                self.assertTrue(all(p["at"] == t3 for st in j4["stations"] for p in st["prices"]))
+                times4 = price_times(j4)
+                self.assertEqual(t3, times4[("cre-101", "petrol87")])
+                self.assertEqual(
+                    {t0},
+                    {at for key, at in times4.items() if key != ("cre-101", "petrol87")},
+                )
+
+                # A valid Last-Modified dates the changed and new prices; unchanged ones keep their time.
+                price_headers = {"last-modified": "Fri, 01 Jan 2027 05:00:00 GMT"}
+                last_modified = 1_798_779_600
+                self.assertTrue(t3 < last_modified < t4)
+                cur_places = places_with_new
+                cur_prices = prices_v3_changed_and_new
+                m5 = MOD.build(["mx"], d5, d4, now_epoch=t4)
+                self.assertEqual(last_modified, m5["countries"][0]["sourceUpdatedAt"])
+                j5 = json.loads(gzip.decompress((d5 / m5["countries"][0]["file"]).read_bytes()).decode("utf-8"))
+                times5 = price_times(j5)
+                self.assertEqual(last_modified, times5[("cre-100", "diesel")])
+                self.assertEqual(t3, times5[("cre-101", "petrol87")])
+                self.assertEqual(t0, times5[("cre-100", "petrol87")])
+                self.assertEqual(t0, times5[("cre-101", "diesel")])
+                self.assertEqual(
+                    {last_modified},
+                    {at for (sid, _), at in times5.items() if sid == "cre-102"},
+                )
         finally:
             MOD.http_get = orig_get
 

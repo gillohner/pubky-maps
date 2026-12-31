@@ -174,8 +174,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    price per unit, fuel grade, update time, **`Old`** badge on stale grade rows and `Old · …` on the
    summary timestamp when the feed or latest timestamp itself is older than that source's own
    rhythm, and a tappable `Source: …` link) in supported countries (`fr`, `es`, `it`, `at`,
-   `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `mx` (where a feed without a source date keeps the time we
-   first saw the current prices until any price changes), and Western Australia in `au` (where a FuelWatch day's prices
+   `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `mx` (where the feed has no time per price, so a station's price keeps the
+   time it first appeared (the feed's date, else the fetch) until that price changes, and turns `Old` after a week unchanged), and Western Australia in `au` (where a FuelWatch day's prices
    hold from 06:00 to 06:00 Perth time and are `Old` after it) when the station matches a feed entry by 1-to-1 distance and brand (or an
    unambiguous single unbranded feed station within 100 m with none within 200 m), falls back to the
    country's legal maximum price (`at most €…/L` and `Legal maximum · Updated …`, filtered by the
