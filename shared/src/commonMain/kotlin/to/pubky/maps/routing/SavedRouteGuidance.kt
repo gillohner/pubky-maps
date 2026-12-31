@@ -1,6 +1,7 @@
 package to.pubky.maps.routing
 
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routes.simplifyRoutePoints
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.time.ComparableTimeMark
@@ -135,20 +136,59 @@ internal fun flattenTrackLinesWithGaps(lines: List<List<GeoPoint>>): FlattenedTr
     return if (out.size >= 2) FlattenedTrackLine(out, hasLongGap) else FlattenedTrackLine(emptyList(), false)
 }
 
+/** Maximum points kept in a line-only fallback route, matching `/trace_route`'s trace cap. */
+internal const val MAX_LINE_ONLY_POINTS = MAX_TRACE_POINTS
+
+/**
+ * Simplifies dense polylines past [maxPoints] while preserving start, end, and shape turns,
+ * keeping [points] unchanged if simplification collapses the line to zero length.
+ */
+internal fun simplifyLineOnlyPoints(
+    points: List<GeoPoint>,
+    maxPoints: Int = MAX_LINE_ONLY_POINTS,
+): List<GeoPoint> {
+    require(points.size >= 2) { "A line-only route needs at least two points" }
+    if (points.size <= maxPoints || maxPoints < 2) return points
+    val simplified = simplifyRoutePoints(points) { it.size <= maxPoints }
+    if (simplified.size < 2) return points
+    val simplifiedMeters = cumulativeMeters(simplified).last()
+    if (!simplifiedMeters.isFinite() || simplifiedMeters <= 0.0) return points
+    return simplified
+}
+
+/**
+ * Scales [alongMeters] measured along [fromRoute] onto [toRoute] by their cumulative polyline
+ * lengths so progress on a simplified line-only track maps proportionally onto a full or
+ * road-matched route on retry.
+ */
+internal fun scaleSavedAlong(
+    alongMeters: Double,
+    fromRoute: Route?,
+    toRoute: Route,
+): Double {
+    if (!alongMeters.isFinite() || alongMeters <= 0.0) return 0.0
+    if (fromRoute == null || fromRoute === toRoute) return alongMeters
+    if (fromRoute.points.size < 2 || toRoute.points.size < 2) return alongMeters
+    val fromLength = cumulativeMeters(fromRoute.points).last()
+    val toLength = cumulativeMeters(toRoute.points).last()
+    if (!fromLength.isFinite() || !toLength.isFinite() || fromLength <= 0.0 || toLength <= 0.0) return alongMeters
+    return (alongMeters * toLength / fromLength).coerceIn(0.0, toLength)
+}
+
 /** Builds a turn-free [Route] directly from [points] for [mode] when offline or map-matching fails. */
 internal fun buildLineOnlyRoute(
     points: List<GeoPoint>,
     mode: TravelMode,
 ): Route {
-    require(points.size >= 2) { "A line-only route needs at least two points" }
-    val meters = cumulativeMeters(points).last().coerceAtLeast(0.0)
+    val routePoints = simplifyLineOnlyPoints(points)
+    val meters = cumulativeMeters(routePoints).last().coerceAtLeast(0.0)
     val seconds = meters / defaultSpeedMetersPerSecond(mode)
     return Route(
-        points = points,
+        points = routePoints,
         seconds = seconds,
         meters = meters,
         steps = emptyList(),
-        legs = listOf(RouteLeg(seconds = seconds, meters = meters, endPointIndex = points.lastIndex)),
+        legs = listOf(RouteLeg(seconds = seconds, meters = meters, endPointIndex = routePoints.lastIndex)),
     )
 }
 
@@ -371,6 +411,10 @@ internal class SavedLineLocator(
     internal var segmentsLooked: Long = 0
         private set
 
+    private var matchSegment = 0
+    private var matchAlong = 0.0
+    private var matchOff = 0.0
+
     /**
      * The user's [position] (within [accuracyMeters]), measured at [fixMark] on the time since boot:
      * null when it is less accurate than [SAVED_GOOD_ACCURACY_METERS], which changes nothing. Else it
@@ -390,14 +434,14 @@ internal class SavedLineLocator(
         val moved = metersBetween(placePoint, position)
         val seconds = placeMark?.let { (fixMark - it).toDouble(DurationUnit.SECONDS).coerceAtLeast(0.0) }
         val ahead = minOf(moved * SAVED_PROGRESS_AHEAD_FACTOR, seconds?.let { it * SAVED_MAX_SPEED_MPS } ?: Double.MAX_VALUE)
-        val found = nearestInWindow(position, place - SAVED_PROGRESS_BACK_METERS, place + ahead + SAVED_PROGRESS_BASE_AHEAD_METERS)
-        if (found == null || found.off > OFF_ROUTE_METERS) {
+        val found = findNearestInWindow(position, place - SAVED_PROGRESS_BACK_METERS, place + ahead + SAVED_PROGRESS_BASE_AHEAD_METERS)
+        if (!found || matchOff > OFF_ROUTE_METERS) {
             return SavedLineFix(held(metersBetween(position, placePoint)), onLine = false)
         }
-        if (found.along > place) place = found.along
+        if (matchAlong > place) place = matchAlong
         placeMark = fixMark
-        val segment = if (place == found.along) found.segment else segmentAt(place)
-        val progress = progressOnLine(route, along, segment, place, found.off, offRoute = false, arrived = total - place < ARRIVED_METERS)
+        val segment = if (place == matchAlong) matchSegment else segmentAt(place)
+        val progress = progressOnLine(route, along, segment, place, matchOff, offRoute = false, arrived = total - place < ARRIVED_METERS)
         return SavedLineFix(progress, onLine = true)
     }
 
@@ -405,48 +449,88 @@ internal class SavedLineLocator(
     fun held(offBy: Double): RouteProgress = progressOnLine(route, along, segmentAt(place), place, offBy, offRoute = false, arrived = false)
 
     /**
-     * The nearest place of the line to [position] between [from] and [to] metres along. Of stretches
-     * of line about as near as the nearest (within 5 m), the one closest along to the place; within
-     * a stretch, of places as near (the two sides of a turn), the first at or after the place.
+     * Streams the nearest place of the line to [position] between [from] and [to] metres along
+     * into [matchSegment], [matchAlong], and [matchOff] without per-segment heap allocations. Of
+     * stretches of line about as near as the nearest (within 5 m), the one closest along to the
+     * place; within a stretch, of places as near (the two sides of a turn), the first at or after
+     * the place.
      */
-    private fun nearestInWindow(
+    private fun findNearestInWindow(
         position: GeoPoint,
         from: Double,
         to: Double,
-    ): WindowPlace? {
+    ): Boolean {
         val start = from.coerceIn(0.0, total)
         val end = to.coerceIn(start, total)
-        val found = ArrayList<WindowPlace>()
-        var i = segmentAt(start)
+        val firstSeg = segmentAt(start)
+        var lastSeg = firstSeg - 1
+        var minOff = Double.POSITIVE_INFINITY
+        var i = firstSeg
         while (i < points.size - 1 && along[i] <= end) {
             segmentsLooked++
-            val length = along[i + 1] - along[i]
-            val minT = if (length > 0.0) ((start - along[i]) / length).coerceIn(0.0, 1.0) else 0.0
-            val maxT = if (length > 0.0) ((end - along[i]) / length).coerceIn(minT, 1.0) else 0.0
-            val t = distanceToSegmentMeters(position, points[i], points[i + 1]).second.coerceIn(minT, maxT)
-            found += WindowPlace(i, along[i] + t * length, metersBetween(position, interpolateGeoPoint(points[i], points[i + 1], t)))
+            val t = segmentInWindowT(position, i, start, end)
+            val off = metersToSegmentPoint(position, points[i], points[i + 1], t)
+            if (off < minOff) minOff = off
+            lastSeg = i
             i++
         }
-        if (found.isEmpty()) return null
-        val near = found.minOf { it.off } + WINDOW_SAME_METERS
-        var best: WindowPlace? = null
-        var k = 0
-        while (k < found.size) {
-            if (found[k].off > near) {
-                k++
-                continue
+        if (lastSeg < firstSeg) return false
+        val near = minOff + WINDOW_SAME_METERS
+        var hasBest = false
+        var bestSeg = 0
+        var bestAlong = 0.0
+        var bestOff = 0.0
+        var inRun = false
+        var pickSeg = 0
+        var pickAlong = 0.0
+        var pickOff = 0.0
+        for (k in firstSeg..lastSeg) {
+            val t = segmentInWindowT(position, k, start, end)
+            val off = metersToSegmentPoint(position, points[k], points[k + 1], t)
+            if (off <= near) {
+                val segAlong = along[k] + t * (along[k + 1] - along[k])
+                if (!inRun) {
+                    inRun = true
+                    pickSeg = k
+                    pickAlong = segAlong
+                    pickOff = off
+                } else {
+                    val closer = off < pickOff - WINDOW_TIE_METERS
+                    val asNear = off <= pickOff + WINDOW_TIE_METERS
+                    if (closer || (asNear && pickAlong < place && segAlong > pickAlong)) {
+                        pickSeg = k
+                        pickAlong = segAlong
+                        pickOff = off
+                    }
+                }
             }
-            var pick = found[k]
-            while (k < found.size && found[k].off <= near) {
-                val c = found[k]
-                val closer = c.off < pick.off - WINDOW_TIE_METERS
-                val asNear = c.off <= pick.off + WINDOW_TIE_METERS
-                if (closer || (asNear && pick.along < place && c.along > pick.along)) pick = c
-                k++
+            if (inRun && (off > near || k == lastSeg)) {
+                if (!hasBest || abs(pickAlong - place) < abs(bestAlong - place)) {
+                    hasBest = true
+                    bestSeg = pickSeg
+                    bestAlong = pickAlong
+                    bestOff = pickOff
+                }
+                inRun = false
             }
-            if (best == null || abs(pick.along - place) < abs(best.along - place)) best = pick
         }
-        return best
+        if (!hasBest) return false
+        matchSegment = bestSeg
+        matchAlong = bestAlong
+        matchOff = bestOff
+        return true
+    }
+
+    private fun segmentInWindowT(
+        position: GeoPoint,
+        segment: Int,
+        start: Double,
+        end: Double,
+    ): Double {
+        val length = along[segment + 1] - along[segment]
+        val minT = if (length > 0.0) ((start - along[segment]) / length).coerceIn(0.0, 1.0) else 0.0
+        val maxT = if (length > 0.0) ((end - along[segment]) / length).coerceIn(minT, 1.0) else 0.0
+        return segmentClosestFraction(position, points[segment], points[segment + 1]).coerceIn(minT, maxT)
     }
 
     private fun segmentAt(at: Double): Int {
@@ -465,12 +549,6 @@ internal class SavedLineLocator(
         val length = along[i + 1] - along[i]
         return interpolateGeoPoint(points[i], points[i + 1], if (length > 0.0) (at - along[i]) / length else 0.0)
     }
-
-    private data class WindowPlace(
-        val segment: Int,
-        val along: Double,
-        val off: Double,
-    )
 }
 
 /** Stretches of line about this much farther than the nearest in a saved route's window are as near. */

@@ -3,6 +3,7 @@ package to.pubky.maps.routes
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routing.MAX_ROUTE_POLYLINE_POINTS
 import to.pubky.maps.routing.PolylinePointBudget
+import to.pubky.maps.routing.shortestLonDelta
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -205,17 +206,13 @@ private fun perpendicularMeters(
     b: GeoPoint,
 ): Double {
     val refLatRad = ((a.lat + b.lat) * 0.5) * (PI / 180.0)
-    val cosLat = cos(refLatRad).coerceAtLeast(1e-6)
-    val ax = a.lon * METERS_PER_DEG_LAT * cosLat
-    val ay = a.lat * METERS_PER_DEG_LAT
-    val bx = b.lon * METERS_PER_DEG_LAT * cosLat
-    val by = b.lat * METERS_PER_DEG_LAT
-    val px = p.lon * METERS_PER_DEG_LAT * cosLat
-    val py = p.lat * METERS_PER_DEG_LAT
-    val dx = bx - ax
-    val dy = by - ay
+    val scaleLon = METERS_PER_DEG_LAT * cos(refLatRad).coerceAtLeast(1e-6)
+    val dx = shortestLonDelta(a.lon, b.lon) * scaleLon
+    val dy = (b.lat - a.lat) * METERS_PER_DEG_LAT
+    val px = shortestLonDelta(a.lon, p.lon) * scaleLon
+    val py = (p.lat - a.lat) * METERS_PER_DEG_LAT
     val lenSq = dx * dx + dy * dy
-    if (lenSq <= 0.0) return hypot(px - ax, py - ay)
-    val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
-    return hypot(px - (ax + t * dx), py - (ay + t * dy))
+    if (lenSq <= 0.0) return hypot(px, py)
+    val t = ((px * dx + py * dy) / lenSq).coerceIn(0.0, 1.0)
+    return hypot(px - t * dx, py - t * dy)
 }

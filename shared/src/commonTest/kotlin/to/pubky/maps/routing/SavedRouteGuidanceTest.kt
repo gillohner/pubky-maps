@@ -1114,4 +1114,107 @@ class SavedRouteGuidanceTest {
                     .lineOnly,
             )
         }
+
+    @Test
+    fun startSavedRouteLineOnlySimplifiesDenseFortyThousandPointTrack() =
+        runTest {
+            val d = StandardTestDispatcher(testScheduler)
+            val dense =
+                (0 until 40_000).map { i ->
+                    val angle = (i.toDouble() / 39_999.0) * (kotlin.math.PI / 2.0)
+                    GeoPoint(47.0 + 0.01 * kotlin.math.sin(angle), 8.0 + 0.01 * (1.0 - kotlin.math.cos(angle)))
+                }
+            val fake =
+                FakeSavedRouting(
+                    onRoute = { _, _ -> error("no approach needed") },
+                    onTrace = { _, _, _ -> RouteAnswer.NoRoute(NoRouteReason.NotConnected) },
+                )
+            val ctrl = DirectionsController(fake, backgroundScope, work = d)
+            ctrl.startSavedRoute(OpenTrack(Track("Dense", listOf(dense)), "Dense", 28L), TravelMode.Walk, dense.first())
+            runCurrent()
+
+            val dir = assertNotNull(ctrl.directions.value)
+            val saved = assertNotNull(dir.savedRoute)
+            assertTrue(saved.lineOnly)
+            assertEquals(40_000, saved.line.size)
+            val found = assertIs<RouteStatus.Found>(dir.status)
+            assertTrue(found.route.points.size <= MAX_TRACE_POINTS, "route points=${found.route.points.size}")
+        }
+
+    @Test
+    fun tryAgainOnDenseOutAndBackTrackScalesSimplifiedAlongToFullMatchedRoute() =
+        runTest {
+            val d = StandardTestDispatcher(testScheduler)
+            val time = TestTimeSource()
+
+            fun at(
+                north: Double,
+                east: Double = 0.0,
+            ) = GeoPoint(47.0 + north / 111_195.0, 8.0 + east / 75_836.0)
+
+            // 16,002 points (~6,734 m raw, ~2,030 m simplified): 8,000 zigzag points out at east=0..0.4 m,
+            // 30 m across at north=1,000 m, and 8,000 zigzag points back at east=30..30.4 m.
+            val dense = ArrayList<GeoPoint>(16_002)
+            for (i in 0 until 8_000) {
+                dense += at((i.toDouble() / 8_000.0) * 1_000.0, if (i % 2 == 0) 0.0 else 0.4)
+            }
+            dense += at(1_000.0, 0.0)
+            dense += at(1_000.0, 30.0)
+            for (i in 0 until 8_000) {
+                dense += at(1_000.0 - (i.toDouble() / 8_000.0) * 1_000.0, if (i % 2 == 0) 30.0 else 30.4)
+            }
+            val rawMeters = cumulativeMeters(dense).last()
+            val health = ServiceHealth()
+            var traceShouldFail = true
+            val fake =
+                FakeSavedRouting(
+                    onRoute = { _, _ -> error("approach not needed within 50 m") },
+                    onTrace = { _, _, _ ->
+                        if (traceShouldFail) {
+                            RouteAnswer.Unreachable
+                        } else {
+                            RouteAnswer.Found(stepRoute(dense, meters = rawMeters, seconds = 600.0), "https://v.test")
+                        }
+                    },
+                )
+            val ctrl = DirectionsController(fake, backgroundScope, health = health, timeSource = time, work = d)
+            ctrl.startSavedRoute(
+                OpenTrack(Track("Dense out and back", listOf(dense)), "Dense out and back", 29L),
+                TravelMode.Walk,
+                dense.first(),
+            )
+            runCurrent()
+            assertTrue(
+                ctrl.directions.value!!
+                    .savedRoute!!
+                    .lineOnly,
+            )
+            assertEquals(setOf(ServicePart.Routing), health.missing.value)
+
+            // Walk out, round the turn, and move 300 m down the inbound leg (~1,330 m on the 2,030 m simplified route,
+            // then step to the midpoint 15 m from both passes).
+            time += 600.seconds
+            ctrl.guide(at(500.0, 0.0), accuracyMeters = 5.0)
+            time += 600.seconds
+            ctrl.guide(at(1_000.0, 0.0), accuracyMeters = 5.0)
+            time += 60.seconds
+            ctrl.guide(at(1_000.0, 30.0), accuracyMeters = 5.0)
+            time += 300.seconds
+            ctrl.guide(at(700.0, 30.0), accuracyMeters = 5.0)
+            time += 30.seconds
+            ctrl.guide(at(700.0, 15.0), accuracyMeters = 5.0)
+
+            // Now trace succeeds with the unsimplified ~6,734 m route (turnaround at ~3,350 m).
+            // Unscaled lastAlong (~1,330 m) would pick the outbound pass (~2,345 m) instead of inbound (~4,385 m).
+            traceShouldFail = false
+            health.tryAgain()
+            runCurrent()
+
+            val updated = assertNotNull(ctrl.directions.value?.savedRoute)
+            assertFalse(updated.lineOnly)
+            assertTrue(
+                updated.joinedAlongMeters > rawMeters * 0.5,
+                "expected inbound pass past turnaround (~${rawMeters * 0.65} m), got ${updated.joinedAlongMeters} m",
+            )
+        }
 }

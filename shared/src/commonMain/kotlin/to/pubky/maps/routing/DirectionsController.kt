@@ -3675,6 +3675,7 @@ class DirectionsController(
         state.value = asked
         asking = asked
         val lastAlong = lastSavedAlong(saved)
+        val previousTarget = saved.targetRoute
         request =
             scope.launch {
                 val offline = OfflineMode.on
@@ -3712,7 +3713,18 @@ class DirectionsController(
                     startDist <= NEAR_SAVED_LINE_METERS && targetProj.alongMeters >= targetProj.totalMeters - NEAR_SAVED_LINE_METERS
                 val nearStart = startDist <= minOf(NEAR_SAVED_LINE_METERS, targetProj.offMeters + 25.0) || nearClosingTail
                 // Matched again after the line was reached (Try again, Continue from here): as Continue from here.
-                val continued = if (saved.reachedLine) withContext(work) { continuePlaceOnLine(fullRoute, position, lastAlong) } else null
+                val continued =
+                    if (saved.reachedLine) {
+                        withContext(work) {
+                            continuePlaceOnLine(
+                                fullRoute,
+                                position,
+                                scaleSavedAlong(lastAlong, previousTarget, fullRoute),
+                            )
+                        }
+                    } else {
+                        null
+                    }
                 val joinAlong =
                     when {
                         continued != null -> continued.along
