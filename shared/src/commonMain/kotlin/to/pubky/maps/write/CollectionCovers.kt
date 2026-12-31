@@ -31,7 +31,7 @@ import to.pubky.maps.ui.MapSurfaces
 internal const val MAX_COLLECTION_COVER_BYTES = 4 * 1024 * 1024
 
 internal val COLLECTION_COVER_MAX_HEIGHT = 220.dp
-private val COLLECTION_THUMBNAIL_SIZE = 48.dp
+internal val COLLECTION_THUMBNAIL_SIZE = 48.dp
 
 /** Keeps phone-only collection covers and cached homeserver collection covers in the no-backup folder. */
 interface CollectionCoverStore {

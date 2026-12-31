@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -190,9 +191,10 @@ sealed interface RowEnd {
  * [onCheckedChange]. [leading] replaces the icon (the Account row's avatar), [trailing] the end's
  * mark (a ring while the row's action runs), [headline] the title's text (a title with a badge),
  * [supporting] the summary's (a line with a badge), and [colors] overrides [ListItemDefaults.colors]
- * (such as a transparent container over a sheet). When a word of the title or summary does not
- * fit beside the icon and the end's switch or mark (200 % font on a split screen), the end goes
- * under the text, at the end.
+ * (such as a transparent container over a sheet). When a word of [title], [summary],
+ * [supportingTexts] (`bodyMedium`), or [supportingMonospaceTexts] (monospace `bodyMedium`) does not
+ * fit beside [icon] (or a caller's [leading] whose width is given by [leadingWidth]) and the end's
+ * switch or mark (200 % font on a split screen), the end goes under the text, at the end.
  */
 @Composable
 fun ListRow(
@@ -202,6 +204,7 @@ fun ListRow(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     leading: (@Composable () -> Unit)? = null,
+    leadingWidth: Dp = 0.dp,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     onCheckedChange: (Boolean) -> Unit = {},
@@ -209,6 +212,8 @@ fun ListRow(
     trailing: (@Composable () -> Unit)? = null,
     headline: (@Composable () -> Unit)? = null,
     supporting: (@Composable () -> Unit)? = null,
+    supportingTexts: List<String> = emptyList(),
+    supportingMonospaceTexts: List<String> = emptyList(),
     enabled: Boolean = true,
     colors: ListItemColors = ListItemDefaults.colors(),
 ) {
@@ -253,10 +258,17 @@ fun ListRow(
                 null
             }
         }
-    // The end's width is known for the app's own marks and switch, not for a caller's [trailing] or [leading].
+    // The end's width and leading width are known for the app's own marks/switch and sized leading slots,
+    // not for an unmeasured caller's [trailing] or [leading] without [leadingWidth].
+    val knownLeadingWidth =
+        when {
+            leading != null -> leadingWidth.takeIf { it > 0.dp }
+            icon != null -> MARK_SIZE
+            else -> 0.dp
+        }
     val endWidth =
         when {
-            trailing != null || leading != null -> null
+            trailing != null || knownLeadingWidth == null -> null
             end is RowEnd.Toggle -> SWITCH_WIDTH
             end == RowEnd.Page || end == RowEnd.Link -> MARK_SIZE
             else -> null
@@ -289,27 +301,42 @@ fun ListRow(
             colors = colors,
             modifier = look.then(action),
         )
-    if (endWidth == null || endMark == null) {
+    if (endWidth == null || endMark == null || knownLeadingWidth == null) {
         Item(under = false)
     } else {
-        BoxWithConstraints { Item(under = !wordsFitBeside(title, summary, maxWidth, icon != null, endWidth)) }
+        BoxWithConstraints {
+            Item(
+                under =
+                    !wordsFitBeside(
+                        title = title,
+                        summary = summary,
+                        supportingTexts = supportingTexts,
+                        supportingMonospaceTexts = supportingMonospaceTexts,
+                        width = maxWidth,
+                        leadingWidth = knownLeadingWidth,
+                        endWidth = endWidth,
+                    ),
+            )
+        }
     }
 }
 
 /**
- * Whether every word of [title] (`bodyLarge`) and [summary] (`bodyMedium`) fits in the column a
- * [ListItem] of [width] leaves beside its icon and an end [endWidth] wide (Material 3 keeps 16 dp at
- * each side and between the parts, each rounded to whole pixels as Compose lays them out). At 200 %
- * font on a 280 dp split screen it does not: "Experimental" broke as "Experimenta / l" beside the
- * chevron, so the end goes under the text instead. A caller's own headline or supporting text is not
- * measured, only these strings.
+ * Whether every word of [title] (`bodyLarge`), [summary] / [supportingTexts] (`bodyMedium`), and
+ * [supportingMonospaceTexts] (monospace `bodyMedium`) fits in the column a [ListItem] of [width]
+ * leaves beside a [leadingWidth] slot and an end [endWidth] wide (Material 3 keeps 16 dp at each
+ * side and between the parts, each rounded to whole pixels as Compose lays them out). At 200 % font
+ * on a 280 dp split screen it does not: "Experimental" broke as "Experimenta / l" beside the
+ * chevron, so the end goes under the text instead.
  */
 @Composable
 private fun wordsFitBeside(
     title: String,
     summary: String?,
+    supportingTexts: List<String>,
+    supportingMonospaceTexts: List<String>,
     width: Dp,
-    hasIcon: Boolean,
+    leadingWidth: Dp,
     endWidth: Dp,
 ): Boolean {
     val density = LocalDensity.current
@@ -318,11 +345,23 @@ private fun wordsFitBeside(
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val titleStyle = MaterialTheme.typography.bodyLarge
     val summaryStyle = MaterialTheme.typography.bodyMedium
+    val monospaceStyle = summaryStyle.copy(fontFamily = FontFamily.Monospace)
     val longestToken =
-        remember(title, summary, titleStyle, summaryStyle, measurer, density, layoutDirection) {
+        remember(
+            title,
+            summary,
+            supportingTexts,
+            supportingMonospaceTexts,
+            titleStyle,
+            summaryStyle,
+            monospaceStyle,
+            measurer,
+            density,
+            layoutDirection,
+        ) {
             // Measure whitespace-delimited tokens rather than minIntrinsicWidth so domain names
-            // (e.g. open-meteo.com, openfreemap.org) match Text wrapping and are not split at dots
-            // or hyphens beside the trailing mark.
+            // (e.g. open-meteo.com, openfreemap.org) and shortened IDs match Text wrapping and
+            // are not split at dots or hyphens beside the trailing mark.
             fun longest(
                 text: String,
                 style: TextStyle,
@@ -331,12 +370,17 @@ private fun wordsFitBeside(
                 .filter { it.isNotEmpty() }
                 .maxOfOrNull { token -> measurer.measure(token, style, softWrap = false, maxLines = 1).size.width }
                 ?: 0
-            maxOf(longest(title, titleStyle), summary?.let { longest(it, summaryStyle) } ?: 0)
+            var maxWidth = longest(title, titleStyle)
+            summary?.let { maxWidth = maxOf(maxWidth, longest(it, summaryStyle)) }
+            for (text in supportingTexts) maxWidth = maxOf(maxWidth, longest(text, summaryStyle))
+            for (text in supportingMonospaceTexts) maxWidth = maxOf(maxWidth, longest(text, monospaceStyle))
+            maxWidth
         }
     return with(density) {
-        val gaps = LIST_ITEM_PADDING.roundToPx() * if (hasIcon) 4 else 3
-        val icon = if (hasIcon) MARK_SIZE.roundToPx() else 0
-        longestToken <= width.roundToPx() - gaps - endWidth.roundToPx() - icon
+        val hasLeading = leadingWidth > 0.dp
+        val gaps = LIST_ITEM_PADDING.roundToPx() * if (hasLeading) 4 else 3
+        val leadingPx = if (hasLeading) leadingWidth.roundToPx() else 0
+        longestToken <= width.roundToPx() - gaps - endWidth.roundToPx() - leadingPx
     }
 }
 

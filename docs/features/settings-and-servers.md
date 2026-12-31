@@ -41,16 +41,19 @@ An update ready to install shows as a card above the groups, with **Install**.
 Settings and its pages, Offline maps, Bookmarks, Account and the write pages are made of the same
 parts (`ui/ListParts.kt`):
 
-- **The row** (`ListRow`): a 24 dp icon in `onSurfaceVariant`, the title in `bodyLarge`, one line in
-  `bodyMedium`, 16 dp padding, the text starting at 56 dp. Only the signed-in Account row has its
-  40 dp avatar in the icon's place, so its text starts at 72 dp. A page that lists one kind of thing
+- **The row** (`ListRow`): a 24 dp icon in `onSurfaceVariant` (or a caller's leading avatar or
+  thumbnail whose width is passed as `leadingWidth`), the title in `bodyLarge`, one line in
+  `bodyMedium` (or custom `supporting` text whose lines are passed for measurement), 16 dp padding,
+  the text starting at 56 dp (or 72 dp with Settings' 40 dp Account avatar; 80 dp with **You**'s and
+  **Bookmarks**' 48 dp avatars and collection thumbnails). A page that lists one kind of thing
   (the regions, the servers of a list, the apps, a collection's places) has no icons, or the kind's
   icon on every row. The end is one of the four above; the chevron and the link mark are not read
   by TalkBack, the row's action is ("Double-tap to open", "Double-tap to open in the browser"). A
   switch row is one switch with its state; a row that only informs is read as one text and takes no
-  tap. When a word of the title or the line does not fit beside the icon and the chevron, link mark
-  or switch (200 % font on a split screen), that end goes under the text, at the end, so no word
-  breaks ("Experimental", "Typed posts (experimental)").
+  tap. When a word of the title, the line, or measured supporting lines (including monospace shortened
+  pubkys) does not fit beside the leading part and the chevron, link mark or switch (200 % font on a
+  split screen), that end goes under the text, at the end, so no word breaks ("Experimental",
+  "Typed posts (experimental)", signed-in profile names, collection descriptions).
 - **The group title** (`SectionHeader`): `titleSmall` in `primary`, 24 dp over it and 8 dp under it,
   a heading for TalkBack (Search's "Recent searches" and "Elsewhere" use it too).
 - **The intro paragraph** (`PageIntro`): `bodyMedium` in `onSurfaceVariant`, for what explains a page

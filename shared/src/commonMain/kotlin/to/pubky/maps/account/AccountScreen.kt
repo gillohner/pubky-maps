@@ -447,12 +447,14 @@ fun AccountSettingsRow(
         title = headline,
         summary = supporting,
         end = RowEnd.Page,
+        icon = if (state !is AccountState.SignedIn) AppIcons.AccountCircle else null,
         leading =
             if (state is AccountState.SignedIn) {
                 { ProfileAvatar(state.user, size = RowAvatarSize) }
             } else {
-                { Icon(AppIcons.AccountCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                null
             },
+        leadingWidth = if (state is AccountState.SignedIn) RowAvatarSize else 0.dp,
         // The headline is capped at two lines because a profile name can be of any length; the line wraps.
         titleMaxLines = 2,
         onClick = onOpen,
