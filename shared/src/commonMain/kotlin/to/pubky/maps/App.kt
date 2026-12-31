@@ -21,7 +21,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -399,7 +401,7 @@ fun App(
     voiceQueryInput: VoiceQueryInput? = null,
     osmAccount: OsmAccountUi? = null,
     guidanceBackground: GuidanceBackground? = null,
-    openMapFromNotification: Flow<Unit> = emptyFlow(),
+    incomingIntents: Flow<IncomingActivityIntent> = emptyFlow(),
     onMapDestinationChange: (Boolean) -> Unit = {},
 ) {
     val loaded by settingsRepository.settings.collectAsStateWithLifecycle()
@@ -444,7 +446,7 @@ fun App(
                     voiceQueryInput,
                     osmAccount,
                     guidanceBackground,
-                    openMapFromNotification,
+                    incomingIntents,
                     onMapDestinationChange = onMapDestinationChange,
                     update = update,
                     navController = navController,
@@ -509,6 +511,19 @@ private fun regionsUi(
     )
 }
 
+/** Incoming intents that bring the app back to the map, handled in arrival order. */
+sealed interface IncomingActivityIntent {
+    data class Link(
+        val text: String,
+    ) : IncomingActivityIntent
+
+    data class Track(
+        val uri: String,
+    ) : IncomingActivityIntent
+
+    data object OpenMapFromNotification : IncomingActivityIntent
+}
+
 /** Map-route inputs exposed to [AppNavigation]'s optional test slot so navigation wiring can be tested without MapLibre. */
 data class AppMapScreenUi(
     val onOpenYou: () -> Unit,
@@ -541,7 +556,7 @@ fun AppNavigation(
     voiceQueryInput: VoiceQueryInput? = null,
     osmAccount: OsmAccountUi? = null,
     guidanceBackground: GuidanceBackground? = null,
-    openMapFromNotification: Flow<Unit> = emptyFlow(),
+    incomingIntents: Flow<IncomingActivityIntent> = emptyFlow(),
     onMapDestinationChange: (Boolean) -> Unit = {},
     update: ((AppSettings) -> AppSettings) -> Unit = remember(settingsRepository) { { settingsRepository.update(it) } },
     navController: NavHostController = rememberNavController(),
@@ -695,30 +710,43 @@ fun AppNavigation(
         }
     }
 
-    // A link from another app opens on the map, whichever page is showing.
-    if (links != null) {
-        val pinakes by rememberUpdatedState(settings.servers[Service.Pinakes].map { it.url })
-        LaunchedEffect(links) {
-            links.incoming.collect { text ->
-                clearShownMapList()
-                ownOpener.cancel()
-                navController.popBackStack(MapDestination, inclusive = false)
-                search?.controller?.close()
-                links.linkedPlaces.open(text, pinakes)
-            }
-        }
-    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val currentLinks by rememberUpdatedState(links)
+    val currentTracks by rememberUpdatedState(tracks)
+    val pinakes by rememberUpdatedState(settings.servers[Service.Pinakes].map { it.url })
 
-    // A GPX file from another app shows its track on the map, whichever page is showing, as a link
-    // opens its place. Once it has a track, the map closes search and the open place as it fits the
-    // track (MapRoute), so the track's card shows; a file with none leaves them open, under its message.
-    if (tracks != null) {
-        LaunchedEffect(tracks) {
-            tracks.incoming.collect { uri ->
-                clearShownMapList()
-                ownOpener.cancel()
-                navController.popBackStack(MapDestination, inclusive = false)
-                tracks.files.open(uri)
+    // Links, GPX files, and guidance notification taps share one arrival-ordered queue and one
+    // collector, active only while STARTED so events during stop/recreation wait for the live NavHost.
+    LaunchedEffect(incomingIntents, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            incomingIntents.collect { event ->
+                when (event) {
+                    is IncomingActivityIntent.Link -> {
+                        val activeLinks = currentLinks
+                        if (activeLinks != null) {
+                            clearShownMapList()
+                            ownOpener.cancel()
+                            navController.popBackStack(MapDestination, inclusive = false)
+                            search?.controller?.close()
+                            currentTracks?.files?.suppressAutoFit()
+                            activeLinks.linkedPlaces.open(event.text, pinakes)
+                        }
+                    }
+
+                    is IncomingActivityIntent.Track -> {
+                        val activeTracks = currentTracks
+                        if (activeTracks != null) {
+                            clearShownMapList()
+                            ownOpener.cancel()
+                            navController.popBackStack(MapDestination, inclusive = false)
+                            activeTracks.files.open(event.uri)
+                        }
+                    }
+
+                    IncomingActivityIntent.OpenMapFromNotification -> {
+                        navController.popBackStack(MapDestination, inclusive = false)
+                    }
+                }
             }
         }
     }
@@ -758,12 +786,6 @@ fun AppNavigation(
                 )
             }
         }
-
-    LaunchedEffect(openMapFromNotification) {
-        openMapFromNotification.collect {
-            navController.popBackStack(MapDestination, inclusive = false)
-        }
-    }
 
     NavHost(
         navController = navController,

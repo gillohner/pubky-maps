@@ -24,7 +24,6 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -542,7 +541,6 @@ class AccountWiringTest {
             AppLinks(
                 mapLinks = mapLinks,
                 linkedPlaces = linkedPlaces,
-                incoming = emptyFlow(),
                 share = {},
                 installedApps =
                     object : InstalledApps {

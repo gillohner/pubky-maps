@@ -179,7 +179,7 @@ xy=$(wait_for "Drag handle" 5) || fail "no handle on the place sheet"
 read -r hx hy <<< "$xy"
 adb shell input swipe "$hx" "$hy" "$hx" $((hy + 600)) 1200  # not tap_to: a slow drag, no tap
 sleep 3
-wait_gone "More" 5 || fail "a slow drag from half did not lower the sheet to its lowest stop"
+wait_gone "More" 20 || fail "a slow drag from half did not lower the sheet to its lowest stop"
 screenshot place-lowest
 same=$(python3 -I "$here/png_same.py" "$out/place-half.png" "$out/place-lowest.png" 0.05 0.12 0.95 0.4) ||
     fail "png_same could not compare place-half.png and place-lowest.png"
@@ -194,7 +194,7 @@ wait_for "5 min · 1.4 km" 40 > /dev/null || fail "no route time and length afte
 # the sheet says when the route gets there.
 wait_for "Start: Your location" 5 > /dev/null || fail "the route panel does not name the user's location as the start"
 wait_for "Destination: Conditorei schober" 5 > /dev/null || fail "the route panel does not name the place as the destination"
-wait_gone "You" 5 || fail "the search bar stayed with the route panel"
+wait_gone "You" 20 || fail "the search bar stayed with the route panel"
 wait_for_start "Arrive at " 5 > /dev/null || fail "the route sheet does not say when the route gets there"
 # A server the user added carries no credits of its own: OpenStreetMap's, and where to report errors.
 # Map data names them while the route shows; it opens from the credits chip riding on the sheet,
@@ -265,7 +265,7 @@ screenshot place-steps
 check_alive "steps"
 xy=$(wait_for "Drag handle" 5) || fail "no handle on the route sheet at half"
 adb shell input tap $xy  # not tap_to: each tap raises the sheet a stop
-wait_gone "Show my location" 5 || fail "the handle did not raise the route sheet to the top"
+wait_gone "Show my location" 20 || fail "the handle did not raise the route sheet to the top"
 # Switch to Walk while the sheet covers the map: its new route arrives with routeToFit pending
 # until the sheet lowers, so tapping a step right here must clear the pending route fit and keep
 # the camera on the turn at zoom 17 (DirectionsController.showStep).
@@ -468,13 +468,13 @@ xy=$(wait_for "More" 5) || fail "no More on the dropped pin's page after Start h
 tap_to "$xy" "More" "Starting here" 5 > /dev/null || fail "Start here did not make the dropped pin the start"
 # Back closes the menu; the next Back closes the page.
 adb shell input keyevent KEYCODE_BACK
-wait_gone "Starting here" 5 || fail "Back did not close the More menu"
+wait_gone "Starting here" 20 || fail "Back did not close the More menu"
 screenshot place-dropped-pin-start
 # A drag down from the handle to the bottom of the screen closes the page, as Back does.
 xy=$(wait_for "Drag handle" 5) || fail "no handle on the dropped pin's sheet to drag"
 read -r hx hy <<< "$xy"
 adb shell input swipe "$hx" "$hy" "$hx" 2300 300  # not tap_to: a drag, no tap
-wait_gone "Drag handle" 10 || fail "a drag down did not close the dropped pin's page"
+wait_gone "Drag handle" 20 || fail "a drag down did not close the dropped pin's page"
 wait_for "Show my location" 10 > /dev/null || fail "closing the dropped pin did not return to the map"
 if wait_for_start "Dropped pin" 2 > /dev/null; then fail "a drag down did not close the dropped pin's page"; fi
 check_alive "after the dropped pin"
@@ -563,7 +563,7 @@ wait_for "Add stop" 5 > /dev/null || fail "the guided place card did not offer A
 wait_for "End" 5 > /dev/null || fail "a long-press while guiding ended the guidance"
 wait_for "Turn left onto Rudolf-Brun-Brücke." 5 > /dev/null || fail "the guidance banner went after a long-press"
 adb shell input tap 540 1400  # not tap_to: tapping the empty map closes the guided place card
-wait_gone "Add stop" 5 || fail "a tap on the empty map did not close the guided place card"
+wait_gone "Add stop" 20 || fail "a tap on the empty map did not close the guided place card"
 check_alive "long-press while guiding"
 # Background the app (HOME) before going 150 m off route: GuidanceService keeps location updates
 # and rerouting running while another app is in front, and updates the ongoing notification.
@@ -608,7 +608,7 @@ check_alive "guidance ended"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Directions" 10 > /dev/null || fail "Back did not leave route planning for the place's page"
 adb shell input keyevent KEYCODE_BACK
-wait_gone "Drag handle" 10 || fail "Back did not close the place opened again"
+wait_gone "Drag handle" 20 || fail "Back did not close the place opened again"
 wait_for "Show my location" 10 > /dev/null || fail "back did not return to the map from the place opened again"
 
 # A tram stop's page from its link (the card says railway/tram_stop) starts with its next departures

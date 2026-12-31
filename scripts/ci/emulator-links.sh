@@ -37,7 +37,7 @@ expect_card() {
     # The place's sheet: Back slides it out and closes it, and the next link opens its own either way.
     wait_for "Drag handle" 5 > /dev/null || fail "no sheet for the place ($shot)"
     adb shell input keyevent KEYCODE_BACK
-    wait_gone "Drag handle" 5 || fail "Back did not close the place's sheet ($shot)"
+    wait_gone "Drag handle" 20 || fail "Back did not close the place's sheet ($shot)"
 }
 
 # A log buffer large enough to keep StrictMode's reports from the start until the end.

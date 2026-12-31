@@ -44,12 +44,16 @@ data class OfflineMap(
      * fast enough never to show as updating.
      */
     val newDataAt: Long = 0,
+    /** Style URLs of the packs in this area ([StoredPack.style]). */
+    val styles: Set<String> = emptySet(),
 )
 
 /**
- * Whether the area's map is whole on the phone: Ready, or an update of a Ready area (the old
- * release's tiles are all still there). A first download, a paused one or one stopped at the limit
- * would draw with holes.
+ * Whether the area's map counts as whole on the phone: Ready, or an update of a Ready area, running
+ * or paused (off Wi-Fi, or the app closed during a check). An update keeps the release before's
+ * tiles; once the online map has stored the server's new release, the area draws that release's
+ * tiles fetched so far, running or paused alike, which beats no map at all. A first download, a
+ * paused one or one stopped at the limit would draw with holes.
  */
 val OfflineMap.complete: Boolean
     get() =
@@ -61,15 +65,19 @@ val OfflineMap.complete: Boolean
         }
 
 /**
- * Where the custom areas whose map is whole ([complete]) are: the ground of their zoom-14 tiles
- * ([tileBounds]), which is what MapLibre keeps on the phone. Those take the map and silence the
- * region notice. None while [state] is not read yet.
+ * Where the custom areas whose map is whole ([complete]) and that hold at least one style in
+ * [styleUrls] are: the ground of their zoom-14 tiles ([tileBounds]), which is what MapLibre keeps
+ * on the phone. Those take the map and silence the region notice. None while [state] is not read
+ * yet; an area none of whose styles remain in settings for the current theme is left out.
  */
-fun wholeAreaBounds(state: OfflineMapsState?): List<AreaBounds> =
+fun wholeAreaBounds(
+    state: OfflineMapsState?,
+    styleUrls: Set<String>,
+): List<AreaBounds> =
     (state as? OfflineMapsState.Ready)
         ?.maps
         .orEmpty()
-        .filter { it.complete }
+        .filter { it.complete && it.styles.any { style -> style in styleUrls } }
         .mapNotNull { it.bounds?.let(::tileBounds) }
 
 sealed interface OfflineMapStatus {
@@ -966,6 +974,7 @@ internal fun areas(
                         progress.maxOf { it.completedTileBytes } + progress.sumOf { it.completedBytes - it.completedTileBytes },
                     ),
                 bounds = first?.let { AreaBounds(it.west, it.south, it.east, it.north) },
+                styles = area.mapNotNullTo(HashSet()) { it.style },
             )
         }.sortedByDescending { it.createdAt }
 

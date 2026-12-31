@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -20,6 +21,7 @@ import kotlinx.coroutines.launch
 import to.pubky.maps.AppTheme
 import to.pubky.maps.config.SettingsRepository
 import to.pubky.maps.map.LockedGuidancePage
+import to.pubky.maps.map.mapStylesShown
 import to.pubky.maps.offline.OfflineMaps
 import to.pubky.maps.offline.regions.Regions
 import to.pubky.maps.offline.wholeAreaBounds
@@ -132,19 +134,20 @@ class LockedGuidanceActivity : ComponentActivity() {
                     ?.collectAsStateWithLifecycle()
                     ?.value
             val hasRegions = phone != null && (phone.installed.isNotEmpty() || phone.world != null)
-            val customAreas =
-                wholeAreaBounds(
-                    resolvedHost.offlineMaps
-                        ?.state
-                        ?.collectAsStateWithLifecycle()
-                        ?.value,
-                )
+            val offlineState =
+                resolvedHost.offlineMaps
+                    ?.state
+                    ?.collectAsStateWithLifecycle()
+                    ?.value
             AppTheme(settings, onDarkChange = ::applyAppSystemBars) {
                 if (settings != null) {
                     val override = resolvedHost.pageOverride
                     if (override != null) {
                         override(directions, settingsRepo, ::requestUnlock)
                     } else {
+                        val onlineStyles = mapStylesShown(settings.servers)
+                        val activeStyleUrls = remember(onlineStyles) { onlineStyles.mapTo(HashSet()) { it.url } }
+                        val customAreas = wholeAreaBounds(offlineState, activeStyleUrls)
                         LockedGuidancePage(
                             directions = directions,
                             servers = settings.servers,

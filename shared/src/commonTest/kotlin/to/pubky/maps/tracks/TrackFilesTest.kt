@@ -119,6 +119,30 @@ class TrackFilesTest {
         }
 
     @Test
+    fun suppressAutoFitClearsFitOnOpenForPendingAndLoadedTracks() =
+        runTest(StandardTestDispatcher()) {
+            val gate1 = CompletableDeferred<TrackFile>()
+            val gate2 = CompletableDeferred<TrackFile>()
+            var reads = 0
+            val files = files { if (reads++ == 0) gate1.await() else gate2.await() }
+            files.open("content://downloads/pending")
+            runCurrent()
+            files.suppressAutoFit()
+            gate1.complete(TrackFile.Read("ride.gpx", gpx))
+            runCurrent()
+            assertEquals(false, files.state.value?.fitOnOpen)
+
+            files.open("content://downloads/second")
+            runCurrent()
+            gate2.complete(TrackFile.Read("ride.gpx", gpx))
+            runCurrent()
+            assertEquals(true, files.state.value?.fitOnOpen)
+
+            files.suppressAutoFit()
+            assertEquals(false, files.state.value?.fitOnOpen)
+        }
+
+    @Test
     fun theSameFileOpenedAgainIsFittedAgain() =
         runTest(StandardTestDispatcher()) {
             val files = files { TrackFile.Read(null, gpx) }

@@ -121,7 +121,7 @@ class OsmAccountController(
     fun start() {
         enqueue {
             try {
-                val savedSession = io { secrets.read(SecretStore.OSM_SESSION) }?.let(::decodeOsmCredentials)
+                val savedSession = readSecret(SecretStore.OSM_SESSION)?.let(::decodeOsmCredentials)
                 if (savedSession != null) {
                     val session =
                         if (savedSession.signInId != null) {
@@ -147,7 +147,7 @@ class OsmAccountController(
                     }
                     return@enqueue
                 }
-                val savedPending = io { secrets.read(SecretStore.OSM_PENDING_SIGN_IN) }?.let(::decodePendingOsmSignIn)
+                val savedPending = readSecret(SecretStore.OSM_PENDING_SIGN_IN)?.let(::decodePendingOsmSignIn)
                 if (savedPending != null) {
                     pending = savedPending
                     val url = authorizeUrl(savedPending)
@@ -379,6 +379,20 @@ class OsmAccountController(
     }
 
     /**
+     * Reads the secret [name], once more when the first read throws: a Keystore that does not answer once
+     * would otherwise sign the user out until a restart, and lose a running sign-in for good, because
+     * [onCallback] only finishes the sign-in that [start] restored. A second failure is thrown.
+     */
+    private suspend fun readSecret(name: String): String? =
+        try {
+            io { secrets.read(name) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            io { secrets.read(name) }
+        }
+
+    /**
      * Deletes the secret [name] and returns the failure (a delete throws when its file stays), or null.
      * So a secret left on the phone never stops a restore, a callback, a cancel or a sign-out; only a
      * session that stays is worth a notice.
@@ -406,7 +420,8 @@ class OsmAccountController(
         when (state.value) {
             OsmAccountState.Loading -> {
                 restored.complete(Unit)
-                mutableState.value = OsmAccountState.SignedOut("Saved OpenStreetMap sign-in could not be read ($what).")
+                mutableState.value =
+                    OsmAccountState.SignedOut("Saved OpenStreetMap sign-in could not be read ($what). Restart the app to try again.")
             }
 
             is OsmAccountState.SigningIn, is OsmAccountState.SignedOut -> {

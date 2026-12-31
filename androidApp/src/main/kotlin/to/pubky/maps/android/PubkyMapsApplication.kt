@@ -114,6 +114,9 @@ class PubkyMapsApplication : Application() {
     /** The last planned route with its stops, kept across restarts. */
     val lastRoute: LastRouteStore by lazy { androidLastRouteStore(this, scope) }
 
+    /** Incoming map links, GPX files, and notification taps kept across MainActivity recreation. */
+    internal val pendingActivityIntents = PendingActivityIntents()
+
     /** The update feeds of this build; not user settings. */
     private val serverConfigRepository: ServerConfigRepository = InMemoryServerConfigRepository()
 

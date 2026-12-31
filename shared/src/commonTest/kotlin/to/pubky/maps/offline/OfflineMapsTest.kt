@@ -1541,4 +1541,39 @@ class OfflineMapsTest {
         assertNull(PackMetadata.decode("Seattle".encodeToByteArray()))
         assertNull(PackMetadata.decode(null))
     }
+
+    @Test
+    fun anAreasPackStylesAreKeptOnItsOfflineMapAndFilteredByWholeAreaBounds() =
+        runTest(UnconfinedTestDispatcher()) {
+            var unmetered = true
+            val store = FakeStore()
+            val offline = offlineMaps(store, unmetered = { unmetered })
+            offline.download(zurich, listOf(light, dark))
+            val complete = PackProgress(PackState.Complete, 100, 100, 3_000_000, 80, 2_500_000)
+            store.progress(light, complete)
+            store.progress(dark, complete)
+            runCurrent()
+
+            val readyMap = offline.maps().single()
+            assertEquals(OfflineMapStatus.Ready, readyMap.status)
+            assertEquals(setOf(light, dark), readyMap.styles)
+            assertEquals(listOf(tileBounds(zurich)), wholeAreaBounds(offline.state.value, setOf(light)))
+            assertEquals(listOf(tileBounds(zurich)), wholeAreaBounds(offline.state.value, setOf(dark)))
+            assertEquals(emptyList(), wholeAreaBounds(offline.state.value, setOf("https://tiles.example.org/styles/other")))
+
+            // An interrupted update pauses as Update paused and still counts as whole: its map stays.
+            unmetered = false
+            advanceTimeBy(FIRST_CHECK)
+            runCurrent()
+            store.progress(light, PackProgress(PackState.Downloading, 5, 100))
+            advanceTimeBy(QUIET_CHECK)
+            runCurrent()
+            store.progress(light, complete)
+            val pausedMap = offline.maps().single()
+            assertEquals(OfflineMapStatus.Paused(99, update = true), pausedMap.status)
+            assertEquals(setOf(light, dark), pausedMap.styles)
+            assertTrue(pausedMap.complete)
+            assertEquals(listOf(tileBounds(zurich)), wholeAreaBounds(offline.state.value, setOf(light)))
+            assertEquals(emptyList(), wholeAreaBounds(offline.state.value, setOf("https://tiles.example.org/styles/other")))
+        }
 }

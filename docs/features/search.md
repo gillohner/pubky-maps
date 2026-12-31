@@ -48,6 +48,9 @@ With an empty field the page shows, in this order:
   has the same page without the grid, **Events** and **Bookmarks**: an end is a place, not a kind of place or an event.
 - Under the page nothing of the map is in reach, for a finger or for TalkBack. The page's field has
   the focus, so the keyboard stays up while the bar grows into the page.
+- An empty search bar's hint ("Search", "Search offline", "Choose start", "Choose destination",
+  "Add stop", "Choose stop") wraps up to three lines at large font sizes or narrow widths instead
+  of clipping, and notices, the wide side panel, and full result sheets sit below the grown bar.
 
 ## How a search runs
 
@@ -130,7 +133,8 @@ Results show in the list and as pins with an icon of their kind.
 
 - On a phone the list is a sheet at the bottom (`ui/MapSheet.kt`, the one sheet of the map) with
   three stops: its lowest shows the handle and the whole first result, then half the room under the
-  search bar, then all of it. The handle, a 48 dp strip, and the list drag it; a tap on the handle
+  search bar, then all of it. The handle, a 48 dp strip, and the list (by touch, trackpad pan or
+  mouse wheel, settling to a stop once scrolling ends) drag it; a tap on the handle
   steps it. It does not close by a drag: the search bar's Back closes search.
 - It opens at half. When there is nothing to list, it holds only the line saying so and the chips
   over it, and sits at its lowest stop, so the map above it stays in view. Results that come in

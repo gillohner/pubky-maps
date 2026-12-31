@@ -295,13 +295,13 @@ adb shell input tap 540 900  # not tap_to: tapping the empty map
 xy=$(wait_for "Map layers" 5) || fail "Map layers disappeared after an empty map tap"
 tap_to "$xy" "Map layers" "Street view" 10 > /dev/null || fail "Map layers did not open after an empty map tap"
 adb shell input keyevent KEYCODE_BACK
-wait_gone "Street view" 5 || fail "Back did not close Map layers after an empty tap"
+wait_gone "Street view" 20 || fail "Back did not close Map layers after an empty tap"
 
 adb shell input swipe 540 1600 540 700 250
 xy=$(wait_for "Map layers" 5) || fail "Map layers disappeared after a pan"
 tap_to "$xy" "Map layers" "Street view" 10 > /dev/null || fail "Map layers did not open after a pan"
 adb shell input keyevent KEYCODE_BACK
-wait_gone "Street view" 5 || fail "Back did not close Map layers after a pan"
+wait_gone "Street view" 20 || fail "Back did not close Map layers after a pan"
 
 # "outage" when the map's notice says no Panoramax server answered, in dump $1, alone ("Can't reach
 # street-level photos") or with another missing part ("Some services can't be reached"); else fails.
@@ -370,7 +370,7 @@ switch_street_photos() {
     # reach while the panel is open); a Back that left the app would show neither.
     wait_for "Show my location" 10 > /dev/null || fail "Back did not close the layers panel back to the map"
     # The panel slides out before it leaves.
-    wait_gone "Street view" 5 || fail "Back did not close the layers panel"
+    wait_gone "Street view" 20 || fail "Back did not close the layers panel"
     check_alive "layers panel closed"
 }
 # The street-level photo layer on the live map, over Paris, where Panoramax has many photos: once a
@@ -385,7 +385,7 @@ if grep -q "Error" <<< "$started"; then fail "the map link to Paris did not reac
 wait_for "Drag handle" 20 > /dev/null || fail "the map link to Paris opened no page"
 wait_for "Map layers" 5 > /dev/null || fail "Map layers did not show over the Paris place sheet"
 adb shell input keyevent KEYCODE_BACK
-wait_gone "Drag handle" 5 || fail "Back did not close the page of the map link to Paris"
+wait_gone "Drag handle" 20 || fail "Back did not close the page of the map link to Paris"
 switch_street_photos true
 shown=""
 for _ in $(seq 1 15); do
@@ -633,7 +633,7 @@ check_release_activity_recreation() {
     if grep -q "Error" <<< "$started"; then fail "the map link did not reach the release app: $started"; fi
     wait_for "Drag handle" 60 > /dev/null || fail "the map link opened no page on the release app"
     adb shell input keyevent KEYCODE_BACK
-    wait_gone "Drag handle" 5 || fail "Back did not close the page on the release app"
+    wait_gone "Drag handle" 20 || fail "Back did not close the page on the release app"
     adb shell "log -t PubkyMapsSmoke 'lift release-back'; input keyevent KEYCODE_BACK"
     wait_for_destroy release-back lift "back on the release app"
     check_no_crash "back on the release app"

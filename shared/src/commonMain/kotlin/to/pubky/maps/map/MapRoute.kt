@@ -585,16 +585,20 @@ fun MapRoute(
     val layerChoice = MapLayerChoice(layers.mapType, layers.mapDetails, usable = connected && !regions.offlineMode)
     val shownDetails = layerChoice.shownDetails
     val hasRegions = phone != null && (phone.installed.isNotEmpty() || phone.world != null)
+    val onlineStyles = mapStylesShown(servers)
+    val activeStyleUrls = remember(onlineStyles) { onlineStyles.mapTo(HashSet()) { it.url } }
     // The custom areas on the phone whose map is whole: their map is the online style's kept copy, from
-    // MapLibre's database. An area still downloading, paused or stopped would draw with holes.
-    val areas = wholeAreaBounds(offline?.state?.collectAsStateWithLifecycle()?.value)
+    // MapLibre's database ([complete]: an update, also a paused one, keeps the area). A first download
+    // still running, paused or stopped would draw with holes, and an area whose style server was
+    // removed from settings has no configured style for this theme.
+    val areas = wholeAreaBounds(offline?.state?.collectAsStateWithLifecycle()?.value, activeStyleUrls)
     // Where the camera rests (longitude, latitude, zoom, visible bounds): the start view until the map has moved.
     val restState = remember { mutableStateOf(if (startView == null) null else MapRestView(startView.lon, startView.lat, startView.zoom)) }
     var rest by restState
     val areaInView = customAreaInView(rest, areas, hasRegions)
     val sources =
         mapStyleList(
-            mapStylesShown(servers),
+            onlineStyles,
             regionsStyle(dark),
             regions.offlineMode,
             hasRegions,

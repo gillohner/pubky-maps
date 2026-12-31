@@ -53,6 +53,10 @@ while the app is on the screen, as Ring's does.
   (`/pub/maps/v1/posts/`); off, it asks for exactly the folders it always did.
 - A running sign-in and the session are stored encrypted with an Android Keystore key, never in a
   backup.
+- When the Keystore does not answer at start, the app reads the stored sign-in once more a moment
+  later, so you stay signed in. When that fails too, the Account page says the stored sign-in could
+  not be read and to restart the app; the sign-in stays on the phone for the next start. A sign-in
+  left over beside a stored session is deleted without being read, so it never signs you out.
 - Sign out deletes the session, a running sign-in and your data on the phone step by step; when one
   step fails the others still run, and the Account page says what is left. What is left (also when
   the app was closed during the sign-out, even before the homeserver answered the revoke) is deleted

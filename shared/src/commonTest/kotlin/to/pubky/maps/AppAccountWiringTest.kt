@@ -3,7 +3,6 @@ package to.pubky.maps
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -67,7 +66,6 @@ class AppAccountWiringTest {
         return AppLinks(
             mapLinks = mapLinks,
             linkedPlaces = LinkedPlaces(mapLinks, backgroundScope, clock = TestClock()),
-            incoming = emptyFlow(),
             share = {},
             installedApps =
                 object : InstalledApps {

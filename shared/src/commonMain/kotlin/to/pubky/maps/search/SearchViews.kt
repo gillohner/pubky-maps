@@ -3,6 +3,7 @@ package to.pubky.maps.search
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -174,15 +176,19 @@ data class SearchActions(
     val onZoomInForMarks: (() -> Unit)? = null,
 )
 
+private const val SEARCH_HINT_MAX_LINES = 3
+
 /**
  * The search bar: a magnifier and "Search" on the map, with [endActions] at its end (the offline
  * icon and Settings); while searching, a back arrow and a clear button take the place of the
  * magnifier and of those. Focus follows the mode: typing raises the keyboard, anything else lowers
  * it. [hint] is what the empty bar says and TalkBack calls the field ("Choose start" for the route
- * card's start). On the search page, which is the bar grown to a page, it has no [container] of its
- * own: the page is its container, in the same fill. While the bar and the page are both on screen
- * (one grows into the other), only the one search is going to [takesFocus]: two fields asking for
- * it in one frame would leave it with the one that is leaving, and the keyboard would go with it.
+ * card's start); at large fonts or on narrow screens a long hint wraps cleanly up to
+ * [SEARCH_HINT_MAX_LINES] lines instead of clipping on one line. On the search page, which is the
+ * bar grown to a page, it has no [container] of its own: the page is its container, in the same
+ * fill. While the bar and the page are both on screen (one grows into the other), only the one
+ * search is going to [takesFocus]: two fields asking for it in one frame would leave it with the
+ * one that is leaving, and the keyboard would go with it.
  */
 @Composable
 fun SearchBar(
@@ -230,34 +236,49 @@ fun SearchBar(
                     container -> 0.dp
                     else -> Space.sm
                 }
-            Box(Modifier.weight(1f).padding(start = textStart)) {
-                if (field.text.isEmpty()) {
-                    Text(
-                        hint,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+            Box(
+                Modifier
+                    .weight(1f)
+                    .padding(start = textStart)
+                    .heightIn(min = TouchTarget)
+                    .padding(vertical = Space.xs)
+                    .pointerInput(focusRequester) {
+                        detectTapGestures { focusRequester.requestFocus() }
+                    },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                // Keep the 1-line field aligned with line 1 of a wrapped hint, while still
+                // centering a 1-line field or hint inside the 48 dp touch target above.
+                Box(contentAlignment = Alignment.TopStart) {
+                    if (field.text.isEmpty()) {
+                        Text(
+                            hint,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = SEARCH_HINT_MAX_LINES,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = field,
+                        onValueChange = {
+                            val textChanged = it.text != field.text
+                            field = it
+                            if (textChanged) actions.onQueryChange(it.text)
+                        },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, keyboardType = KeyboardType.Text),
+                        keyboardActions = KeyboardActions(onSearch = { actions.onSubmit() }),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .onFocusChanged { if (it.isFocused && !editing) actions.onStartEditing() }
+                                .semantics { contentDescription = hint },
                     )
                 }
-                BasicTextField(
-                    value = field,
-                    onValueChange = {
-                        val textChanged = it.text != field.text
-                        field = it
-                        if (textChanged) actions.onQueryChange(it.text)
-                    },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, keyboardType = KeyboardType.Text),
-                    keyboardActions = KeyboardActions(onSearch = { actions.onSubmit() }),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                            .onFocusChanged { if (it.isFocused && !editing) actions.onStartEditing() }
-                            .semantics { contentDescription = hint },
-                )
             }
             if (field.text.isNotEmpty()) {
                 IconButton(onClick = actions.onClearQuery) { Icon(AppIcons.Cancel, contentDescription = "Clear search") }

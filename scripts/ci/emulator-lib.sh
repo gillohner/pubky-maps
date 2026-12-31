@@ -38,6 +38,24 @@ read_logcat() {
     timeout 30 adb logcat -d "$@"
 }
 
+# Clears logcat (`adb logcat -c`) and checks that no line holding $1 is left in
+# `read_logcat "${@:2}"`: a clear that failed would leave an earlier step's lines, which a later count
+# of such lines takes as this step's (a search the app did not log, a start time from the start
+# before). Tries 3 times, 1 s apart; returns 1 when the lines stay or the log cannot be read.
+clear_logcat() {
+    local pattern=$1 left try
+    shift
+    for try in 1 2 3; do
+        if [ "$try" -gt 1 ]; then sleep 1; fi
+        timeout 10 adb logcat -c > /dev/null 2>&1 || true
+        read_logcat "$@" > "$out/cleared-logcat.txt" 2> /dev/null || return 1
+        left=$(grep -c -- "$pattern" "$out/cleared-logcat.txt" || true)
+        if [ "$left" -eq 0 ]; then return 0; fi
+        echo "logcat still holds $left earlier lines with '$pattern' after clearing it (try $try of 3)" >&2
+    done
+    return 1
+}
+
 hide_error_dialogs
 
 screenshot() { adb exec-out screencap -p > "$out/$1.png"; }

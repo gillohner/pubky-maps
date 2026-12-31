@@ -81,7 +81,9 @@ open_map() {
     printf '{"version":1,"view":{"lat":%s,"lon":%s,"zoom":%s}}' "$1" "$2" "$3" > "$out/map-view.json"
     adb shell am force-stop "$pkg"
     put "$out/map-view.json" no_backup/map-view.json
-    adb logcat -c || true
+    # The start's "Fully drawn" and the searches after it must be this start's, not an earlier one's.
+    clear_logcat "Fully drawn $pkg/\|searched the regions in" -s ActivityTaskManager:I PubkyMapsRegionSearch:D \
+        || fail "logcat kept an earlier start's or search's lines after clearing it (zoom $3)"
     local started
     started=$(adb shell am start -W -n "$pkg/.android.MainActivity" 2>&1) || true
     if grep -q "Error" <<< "$started"; then fail "the app did not start: $started"; fi
@@ -306,7 +308,9 @@ run_zurich_searches() {
     open_map 47.3769 8.5417 14
     # Room for every search's line until the end: the app's other lines must not push the first ones out.
     adb logcat -G 16M || true
-    adb logcat -c || true
+    # Only this round's searches may be in the log: round 1's would count as round 2's.
+    clear_logcat "searched the regions in" -s PubkyMapsRegionSearch:D \
+        || fail "logcat kept earlier searches of the regions after clearing it"
     xy=$(wait_for "Search offline" 20) || fail "no search bar that says Search offline over Zürich"
     tap_to "$xy" "Search offline" "Back" 10 > /dev/null || fail "the search bar did not open (no Back)"
     sleep 1

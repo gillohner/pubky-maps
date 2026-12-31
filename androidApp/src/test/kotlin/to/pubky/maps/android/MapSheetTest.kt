@@ -34,7 +34,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTrackpadInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -405,6 +407,262 @@ class MapSheetTest {
         ask(SheetStop.Full)
         compose.waitForIdle()
         assertEquals("the sheet still goes to a new stop", 800f, sheetHeight().value, 1f)
+    }
+
+    @Test
+    fun mouseWheelOverTheBodyRaisesAndSettlesWithoutLeavingItBetweenStops() {
+        val field = BringIntoViewRequester()
+        stop = SheetStop.Half
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    val scope = rememberCoroutineScope()
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        bottomInset = 0.dp,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(100.dp)
+                                    .testTag("header")
+                                    .clickable { scope.launch { field.bringIntoView() } },
+                            )
+                        },
+                        body = {
+                            Column(Modifier.testTag("body")) {
+                                Box(Modifier.fillMaxWidth().height(600.dp))
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(56.dp)
+                                        .bringIntoViewRequester(field)
+                                        .testTag("field"),
+                                )
+                                Box(Modifier.fillMaxWidth().height(600.dp))
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        // Small wheel scroll down + hover move: must settle back to Half (400 dp), never stuck mid-way.
+        compose.onNodeWithTag("body").performMouseInput {
+            moveTo(Offset(centerX, 100f))
+            scroll(1f)
+            moveBy(Offset(4f, 4f))
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(SheetStop.Half, stop)
+        assertEquals(400f, sheetHeight().value, 1f)
+
+        // Larger wheel scroll down raises to Full (800 dp) and settles cleanly.
+        compose.onNodeWithTag("body").performMouseInput {
+            moveTo(Offset(centerX, 100f))
+            scroll(5f)
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(SheetStop.Full, stop)
+        assertEquals(800f, sheetHeight().value, 1f)
+
+        // Wheel scroll up lowers from Full back to Half (400 dp) and settles cleanly.
+        compose.onNodeWithTag("body").performMouseInput {
+            moveTo(Offset(centerX, 100f))
+            scroll(-5f)
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(SheetStop.Half, stop)
+        assertEquals(400f, sheetHeight().value, 1f)
+
+        // BringIntoView after wheel settles still leaves the sheet at its stop (Half -> stays Half).
+        compose.onNodeWithTag("header").performClick()
+        compose.waitForIdle()
+        assertEquals(SheetStop.Half, stop)
+        assertEquals(400f, sheetHeight().value, 1f)
+    }
+
+    @Test
+    fun trackpadPanOverTheBodyDragsAndSettlesAtAStop() {
+        stop = SheetStop.Half
+        show()
+        // Slow pan under halfway without fling settles back to Half via the no-fling fallback.
+        compose.onNodeWithTag("sheet").performTrackpadInput {
+            moveTo(Offset(centerX, 300f))
+            panStart()
+            panMoveBy(Offset(0f, -80f), delayMillis = 500L)
+            panEnd(delayMillis = 300L)
+        }
+        compose.waitForIdle()
+        assertEquals(SheetStop.Half, stop)
+        assertEquals(400f, sheetHeight().value, 1f)
+
+        compose.onNodeWithTag("sheet").performTrackpadInput {
+            moveTo(Offset(centerX, 300f))
+            panStart()
+            repeat(10) { panMoveBy(Offset(0f, -25f), delayMillis = 40L) }
+            panEnd()
+        }
+        compose.waitForIdle()
+        assertEquals(SheetStop.Full, stop)
+        assertEquals(800f, sheetHeight().value, 1f)
+    }
+
+    @Test
+    fun wheelThenTapOnTheHeaderStillSettlesTheSheet() {
+        stop = SheetStop.Half
+        show()
+        // Quick tap on the header within 160 ms of a wheel step must still let the sheet settle.
+        compose.onNodeWithTag("sheet").performMouseInput {
+            moveTo(Offset(centerX, 300f))
+            scroll(2f)
+        }
+        compose.mainClock.advanceTimeBy(40)
+        compose.onNodeWithText("Kunsthaus").performTouchInput { click() }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(SheetStop.Half, stop)
+        assertEquals(400f, sheetHeight().value, 1f)
+
+        // Pressing and holding on the header past 160 ms without dragging waits for release, then settles.
+        compose.onNodeWithTag("sheet").performMouseInput {
+            moveTo(Offset(centerX, 300f))
+            scroll(2f)
+        }
+        compose.mainClock.advanceTimeBy(40)
+        compose.onNodeWithText("Kunsthaus").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(250)
+        compose.onNodeWithText("Kunsthaus").performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(SheetStop.Half, stop)
+        assertEquals(400f, sheetHeight().value, 1f)
+        assertEquals(listOf("Expand", "Collapse", "Close"), actionsOfTheHandle())
+    }
+
+    @Test
+    fun wheelThenBackClosesTheSheetInsteadOfReopening() {
+        // Wheel scroll from Half raises toward Full; Back within 160 ms must close instead of bouncing back.
+        stop = SheetStop.Half
+        show()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("sheet").performMouseInput {
+            moveTo(Offset(centerX, 300f))
+            scroll(5f)
+        }
+        compose.mainClock.advanceTimeBy(120)
+        ask(SheetStop.Hidden)
+        compose.mainClock.autoAdvance = true
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(1, closed)
+        assertEquals(SheetStop.Hidden, stop)
+        assertEquals(0f, sheetHeight().value, 1f)
+    }
+
+    @Test
+    fun wheelThenHandleTapAdvancesInsteadOfBouncingBack() {
+        // Wheel scroll up 2 steps from Half leaves it closer to Half; handle tap within 160 ms goes to Full.
+        stop = SheetStop.Half
+        show()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("sheet").performMouseInput {
+            moveTo(Offset(centerX, 300f))
+            scroll(2f)
+        }
+        compose.mainClock.advanceTimeBy(120)
+        compose.onNodeWithContentDescription(SHEET_HANDLE).performTouchInput { click() }
+        compose.mainClock.autoAdvance = true
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(SheetStop.Full, stop)
+        assertEquals(800f, sheetHeight().value, 1f)
+    }
+
+    @Test
+    fun wheelThenScrimTapClosesInsteadOfReopening() {
+        stop = SheetStop.Half
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        bottomInset = 0.dp,
+                        heights = SheetHeights.Three,
+                        scrim = true,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Kunsthaus") } },
+                        body = { Column { Box(Modifier.fillMaxWidth().height(1200.dp)) } },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("sheet").performMouseInput {
+            moveTo(Offset(centerX, 300f))
+            scroll(2f)
+        }
+        compose.mainClock.advanceTimeBy(40)
+        compose.onRoot().performTouchInput { click(Offset(centerX, 100f)) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(1, closed)
+        assertEquals(SheetStop.Hidden, stop)
+        assertEquals(0f, sheetHeight().value, 1f)
+    }
+
+    @Test
+    fun wheelAfterContainerResizeUsesCurrentRoomAndWheelStep() {
+        var containerHeight by mutableStateOf(915.dp)
+        stop = SheetStop.Half
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxWidth().height(containerHeight)) {
+                    MapSheet(
+                        stop = stop,
+                        onStopChange = { stop = it },
+                        paneTitle = "Kunsthaus",
+                        topSpace = 115.dp,
+                        bottomInset = 0.dp,
+                        onClosed = { closed++ },
+                        sheetModifier = Modifier.testTag("sheet"),
+                        header = { Box(Modifier.fillMaxWidth().height(100.dp)) { Text("Kunsthaus") } },
+                        body = { Box(Modifier.testTag("body").fillMaxWidth().height(200.dp)) },
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(364f, sheetHeight().value, 1f)
+
+        // Shrink container like split-screen resize; a wheel scroll on the short body still moves to Full.
+        compose.runOnUiThread {
+            containerHeight = 500.dp
+            Snapshot.sendApplyNotifications()
+        }
+        compose.waitForIdle()
+        assertEquals(192.5f, sheetHeight().value, 1f)
+
+        compose.onNodeWithTag("body").performMouseInput {
+            moveTo(Offset(centerX, 20f))
+            scroll(5f)
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(SheetStop.Full, stop)
+        assertEquals(364f, sheetHeight().value, 1f)
     }
 
     @Test

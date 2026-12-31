@@ -28,7 +28,8 @@ a chosen start to any place.
   (`Stop C` for bus/tram/ferry, `Pl. 11` for trains) and a small people icon when 1st or 2nd class
   occupancy is medium or high (read aloud in full by TalkBack); when times and delays leave too
   little room on one line (narrow split-screen windows or large fonts), duration and changes move
-  cleanly onto a line below the times instead of truncating. Inline icons across the trip list
+  cleanly onto a line below the departure-to-arrival times (with the arrow pointing toward arrival
+  in both left-to-right and right-to-left layouts) instead of truncating. Inline icons across the trip list
   and trip page (mode badges, walk badges, leg chevrons, occupancy, tight-change warning, timeline
   walk/transfer icons and stop-list chevron) scale with the font size. Fields that a feed does not
   provide

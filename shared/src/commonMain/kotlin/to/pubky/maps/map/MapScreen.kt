@@ -425,10 +425,17 @@ fun MapScreen(
                     page?.bar
                 }
             }
+        val searchPage = search != null && !wide && mode == SearchMode.Editing
         var keptRouteBar by remember { mutableStateOf(routeBar) }
         if (routeBar != null) keptRouteBar = routeBar
         var routeBarHeight by remember { mutableStateOf(0.dp) }
-        val barHeight = if (routeBar != null && routeBarHeight > 0.dp) routeBarHeight else SearchBarHeight
+        var searchBarHeight by remember { mutableStateOf(0.dp) }
+        val barHeight =
+            when {
+                routeBar != null && routeBarHeight > 0.dp -> routeBarHeight
+                search != null && !searchPage && searchBarHeight > 0.dp -> searchBarHeight
+                else -> SearchBarHeight
+            }
         val underBar by animateDpAsState(barHeight + Space.sm, Motion.spatial(), label = "under the bar")
         // The notices: one chip at a time, by priority (MapNotices.kt).
         val notices =
@@ -510,7 +517,6 @@ fun MapScreen(
                 layers = layers,
                 onOpenLayers = { layersOpen = true },
             )
-        val searchPage = search != null && !wide && mode == SearchMode.Editing
         val closePanels = searchPage || startSearch != null
         val composerShown = placePage?.composer != null && placePage.composerOpen && !pickingMode && guidance == null && !closePanels
         val foragingOpen = foragingCell != null || foragingForest != null || foragingFind != null
@@ -724,7 +730,10 @@ fun MapScreen(
                                                 SearchBar(
                                                     state = shownSearch.state,
                                                     actions = shownSearch.actions,
-                                                    modifier = Modifier.sharedBoundsOf(SEARCH_BAR_BOUNDS, pillShape(SearchBarHeight)),
+                                                    modifier =
+                                                        Modifier
+                                                            .sharedBoundsOf(SEARCH_BAR_BOUNDS, pillShape(SearchBarHeight))
+                                                            .onSizeChanged { searchBarHeight = with(density) { it.height.toDp() } },
                                                     hint = searchHint,
                                                     // The page's field has the focus once the bar has grown into it.
                                                     takesFocus = staying,
@@ -940,7 +949,7 @@ fun MapScreen(
                                                     rest = resultsSheetRest(shownSearch.state, shownSearch.recents),
                                                     frame =
                                                         SheetFrame(
-                                                            topSpace = underSafeTop + SearchBarHeight + Space.sm,
+                                                            topSpace = underSafeTop + barHeight + Space.sm,
                                                             bottomInset = barInsets.calculateBottomPadding(),
                                                             sheetModifier = if (staying) reportsSheetTop else Modifier,
                                                             above = { riding(false) },

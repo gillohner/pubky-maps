@@ -67,8 +67,10 @@ class AccountReconnectRaceTest {
                 check(release.await(10, TimeUnit.SECONDS)) { "release latch timed out" }
             }
             try {
-                account.start()
+                // Foreground first: called after start, its immediate retry can run after the first restore
+                // failed but before that failure is handled, and restore a second time.
                 account.onForeground()
+                account.start()
                 assertTrue(woke.await(10, TimeUnit.SECONDS), "retry never woke")
                 val pendingJobs =
                     scope.coroutineContext.job.children
