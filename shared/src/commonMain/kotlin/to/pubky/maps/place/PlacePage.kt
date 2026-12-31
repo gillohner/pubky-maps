@@ -83,6 +83,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -106,6 +107,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -1750,7 +1752,7 @@ private fun OsmDetailRows(
     actions: PlacePageActions,
 ) {
     Column {
-        osm.openingHours?.let { HoursRow(it, context) }
+        osm.openingHours?.let { OpeningHoursRow(it, context) }
         if (osm.sockets.isNotEmpty()) {
             DetailRow(AppIcons.Bolt, osm.sockets.joinToString(" · ") { it.displayText() })
         } else if (showMissingPlug) {
@@ -2080,7 +2082,7 @@ private fun rememberCopyText(): (String) -> Unit {
 
 /** The opening hours: the week from today, opened with a tap; as written when the page cannot read them. */
 @Composable
-private fun HoursRow(
+private fun OpeningHoursRow(
     text: String,
     context: PlacePageContext,
 ) {
@@ -2115,19 +2117,103 @@ private fun HoursRow(
             }
         }
         if (week != null && expanded) {
-            Column(Modifier.padding(start = 40.dp, top = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                week.forEach { row ->
-                    val weight = if (row.today) FontWeight.Bold else FontWeight.Normal
-                    Row {
-                        Text(row.day, style = MaterialTheme.typography.bodyMedium, fontWeight = weight, modifier = Modifier.width(112.dp))
-                        Text(row.hours, style = MaterialTheme.typography.bodyMedium, fontWeight = weight)
-                    }
+            HoursWeekTable(week)
+        }
+        if (schedule?.mentionsHolidays == true) {
+            SmallText("Hours may differ on holidays.", Modifier.padding(start = HOURS_WEEK_INDENT, top = Space.xs))
+        }
+    }
+}
+
+/**
+ * The seven days of opening hours under [OpeningHoursRow]: side-by-side aligned columns (`112 dp`
+ * minimum, widened to fit the longest day name at large fonts) when the remaining width can hold
+ * the widest time span on one line, and stacked day-above-hours on narrower windows so neither day
+ * names nor time ranges break mid-token.
+ */
+@Composable
+private fun HoursWeekTable(week: List<HoursRow>) {
+    if (week.isEmpty()) return
+    val bodyMedium = MaterialTheme.typography.bodyMedium
+    val dayStyle = bodyMedium.copy(fontWeight = FontWeight.Bold)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val (widestDayPx, widestTokenPx) =
+        remember(week, dayStyle, measurer, density, layoutDirection) {
+            val dayMax = week.maxOf { measurer.measure(it.day, dayStyle, maxLines = 1).size.width }
+            val tokenMax =
+                week.maxOf { row ->
+                    row.hours
+                        .split(HOURS_TOKEN_SPLIT)
+                        .filter { it.isNotEmpty() }
+                        .maxOfOrNull { token -> measurer.measure(token, dayStyle, maxLines = 1).size.width }
+                        ?: 0
+                }
+            dayMax to tokenMax
+        }
+    Layout(
+        content = {
+            week.forEach { row ->
+                val weight = if (row.today) FontWeight.Bold else FontWeight.Normal
+                Text(row.day, style = bodyMedium, fontWeight = weight)
+                Text(row.hours, style = bodyMedium, fontWeight = weight)
+            }
+        },
+        modifier = Modifier.fillMaxWidth().padding(start = HOURS_WEEK_INDENT, top = Space.sm),
+    ) { measurables, constraints ->
+        val rowGap = Space.xs.roundToPx()
+        val stackedDayGap = Space.sm.roundToPx()
+        val dayCol = maxOf(HOURS_DAY_MIN_WIDTH.roundToPx(), widestDayPx + Space.md.roundToPx())
+        val maxW = if (constraints.hasBoundedWidth) constraints.maxWidth else maxOf(constraints.minWidth, dayCol + widestTokenPx)
+        val sideBySide = dayCol + widestTokenPx <= maxW
+        if (sideBySide) {
+            val hoursMaxW = (maxW - dayCol).coerceAtLeast(0)
+            val dayConstraints = Constraints(maxWidth = dayCol)
+            val hoursConstraints = Constraints(maxWidth = hoursMaxW)
+            var totalH = 0
+            val rows =
+                week.indices.map { i ->
+                    val dayPlaceable = measurables[i * 2].measure(dayConstraints)
+                    val hoursPlaceable = measurables[i * 2 + 1].measure(hoursConstraints)
+                    val rowH = maxOf(dayPlaceable.height, hoursPlaceable.height)
+                    totalH += rowH + if (i < week.lastIndex) rowGap else 0
+                    Triple(dayPlaceable, hoursPlaceable, rowH)
+                }
+            layout(maxW, constraints.constrainHeight(totalH)) {
+                var y = 0
+                for ((dayPlaceable, hoursPlaceable, rowH) in rows) {
+                    dayPlaceable.placeRelative(0, y)
+                    hoursPlaceable.placeRelative(dayCol, y)
+                    y += rowH + rowGap
+                }
+            }
+        } else {
+            val fullConstraints = Constraints(maxWidth = maxW)
+            var totalH = 0
+            val rows =
+                week.indices.map { i ->
+                    val dayPlaceable = measurables[i * 2].measure(fullConstraints)
+                    val hoursPlaceable = measurables[i * 2 + 1].measure(fullConstraints)
+                    totalH += dayPlaceable.height + hoursPlaceable.height + if (i < week.lastIndex) stackedDayGap else 0
+                    dayPlaceable to hoursPlaceable
+                }
+            layout(maxW, constraints.constrainHeight(totalH)) {
+                var y = 0
+                for ((dayPlaceable, hoursPlaceable) in rows) {
+                    dayPlaceable.placeRelative(0, y)
+                    y += dayPlaceable.height
+                    hoursPlaceable.placeRelative(0, y)
+                    y += hoursPlaceable.height + stackedDayGap
                 }
             }
         }
-        if (schedule?.mentionsHolidays == true) SmallText("Hours may differ on holidays.", Modifier.padding(start = 40.dp, top = Space.xs))
     }
 }
+
+private val HOURS_WEEK_INDENT = 40.dp
+private val HOURS_DAY_MIN_WIDTH = 112.dp
+private val HOURS_TOKEN_SPLIT = Regex("\\s+")
 
 /** A person's name, else their short key. */
 internal fun personName(

@@ -211,7 +211,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    now. The app looks up the place's IANA time zone worldwide offline from bundled simplified
    timezone boundaries (`place/timezones.tsv.gz`), falling back to the phone's zone over open
    ocean or when no point is known (and to Central European boxes while the file finishes loading at
-   start).
+   start). Tapping the opening-hours row expands the seven-day week (starting today, in aligned day
+   and hours columns at least 112 dp wide and widened for larger fonts, or stacked day-above-hours
+   on narrow screens when a time range would otherwise split across lines).
    In **Details**, when Experimental [typed posts](typed-posts.md) are switched on, **Add a link**
    opens **Facts** directly on a link picker (`Website`, `Menu`, `Booking`, `Instagram`, `Facebook`,
    `Tripadvisor`) so you can attach a normalized link under its OpenStreetMap key (`website`,
