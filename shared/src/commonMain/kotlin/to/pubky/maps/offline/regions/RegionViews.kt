@@ -35,6 +35,7 @@ import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Motion
+import to.pubky.maps.ui.ScrollableDialogText
 import to.pubky.maps.ui.TouchTarget
 
 /** What Offline maps shows of the regions: the list, what is on the phone, and what a download has to ask first. */
@@ -173,7 +174,7 @@ internal fun RegionQuestionDialogs(
             onDismissRequest = { questions.asking = null },
             title = { Text("Download on mobile data?") },
             text = {
-                Text(
+                ScrollableDialogText(
                     "${ask.what} ${if (ask is MeteredAsk.UpdateAll) "are" else "is"} ${formatRegionSize(ask.bytes)}. " +
                         "Wait for Wi-Fi, or download now on mobile data.",
                 )
@@ -186,7 +187,7 @@ internal fun RegionQuestionDialogs(
         AlertDialog(
             onDismissRequest = { questions.deleting = null },
             title = { Text("Delete ${row.name}?") },
-            text = { Text("${row.name} is deleted from this phone and no longer shows without a connection.") },
+            text = { ScrollableDialogText("${row.name} is deleted from this phone and no longer shows without a connection.") },
             confirmButton = {
                 TextButton(onClick = {
                     questions.deleting = null
