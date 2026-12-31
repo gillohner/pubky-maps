@@ -597,7 +597,8 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   bans** off, the picker keeps the rule and shows "Sharing is on although picking is banned today"
   (or "at night") with a **Change** link to that page.
 - **Map data** and the forecast sheet credit Open-Meteo (CC BY 4.0) while shown, and credit
-  OpenStreetMap while forest leaf types are shown.
+  OpenStreetMap while forest leaf types are shown; at large fonts on narrow split screens each
+  attribution row puts its link icon underneath when a word or host does not fit beside it.
 - Tapping a 0.1° cell's centre badge opens **Foraging forecast**, showing the 14-day rain and 7-day
   temperature summary, any forest leaf types loaded in that cell (`"Forests loaded here: …"`, counted
   once per element), in-season species with their habitat and scores (matching species listed first
@@ -638,9 +639,10 @@ one is wider than the chip can grow (the largest font on a split screen), the ch
 small enough for it, never smaller than at the normal font size. TalkBack reads it as "Map data" with
 its credits. A tap opens **Map data**, a panel at the bottom with every credit of what the map
 shows in full, each a link: the map's style and layers, search's sources while results are on the
-map, the routing server's while a route is on it, and last **Report a map error**. The panel
-reaches at most under the status bar; on a short screen (a phone in landscape, the largest font) its
-rows scroll under its title. See [Data sources](../data-sources.md).
+map, the routing server's while a route is on it, and last **Report a map error**; at large fonts on
+narrow split screens a row puts its link icon under the text when a word or host does not fit
+beside it. The panel reaches at most under the status bar; on a short screen (a phone in landscape,
+the largest font) its rows scroll under its title. See [Data sources](../data-sources.md).
 
 The results, the route sheet and guidance show no credits of their own; the route sheet's **More**
 opens Map data too. A search page that covers the whole map names its results' sources under them.

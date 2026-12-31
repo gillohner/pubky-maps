@@ -16,6 +16,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemColors
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -28,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -41,7 +44,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.ceil
 
 /*
  * The parts every list page is made of (Settings and its pages, Offline maps, Bookmarks, Account and
@@ -186,8 +188,9 @@ sealed interface RowEnd {
  * the [title] in `bodyLarge`, one [summary] line, and [end]. [onClick] null with [RowEnd.None] makes
  * a row that only informs: TalkBack reads it as one, and it takes no tap. A [RowEnd.Toggle] row calls
  * [onCheckedChange]. [leading] replaces the icon (the Account row's avatar), [trailing] the end's
- * mark (a ring while the row's action runs), [headline] the title's text (a title with a badge) and
- * [supporting] the summary's (a line with a badge). When a word of the title or summary does not
+ * mark (a ring while the row's action runs), [headline] the title's text (a title with a badge),
+ * [supporting] the summary's (a line with a badge), and [colors] overrides [ListItemDefaults.colors]
+ * (such as a transparent container over a sheet). When a word of the title or summary does not
  * fit beside the icon and the end's switch or mark (200 % font on a split screen), the end goes
  * under the text, at the end.
  */
@@ -207,6 +210,7 @@ fun ListRow(
     headline: (@Composable () -> Unit)? = null,
     supporting: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
+    colors: ListItemColors = ListItemDefaults.colors(),
 ) {
     val action =
         when {
@@ -282,6 +286,7 @@ fun ListRow(
                     { Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 },
             trailingContent = if (under) null else endMark,
+            colors = colors,
             modifier = look.then(action),
         )
     if (endWidth == null || endMark == null) {
@@ -308,26 +313,34 @@ private fun wordsFitBeside(
     endWidth: Dp,
 ): Boolean {
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     // The words' widths are remembered here, so the measurer keeps no cache of its own.
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val titleStyle = MaterialTheme.typography.bodyLarge
     val summaryStyle = MaterialTheme.typography.bodyMedium
-    val longestWord =
-        remember(title, summary, titleStyle, summaryStyle, measurer) {
+    val longestToken =
+        remember(title, summary, titleStyle, summaryStyle, measurer, density, layoutDirection) {
+            // Measure whitespace-delimited tokens rather than minIntrinsicWidth so domain names
+            // (e.g. open-meteo.com, openfreemap.org) match Text wrapping and are not split at dots
+            // or hyphens beside the trailing mark.
             fun longest(
                 text: String,
                 style: TextStyle,
-            ) = measurer
-                .measure(text, style)
-                .multiParagraph.intrinsics.minIntrinsicWidth
-            maxOf(longest(title, titleStyle), summary?.let { longest(it, summaryStyle) } ?: 0f)
+            ) = text
+                .split(WHITESPACE_SPLIT)
+                .filter { it.isNotEmpty() }
+                .maxOfOrNull { token -> measurer.measure(token, style, softWrap = false, maxLines = 1).size.width }
+                ?: 0
+            maxOf(longest(title, titleStyle), summary?.let { longest(it, summaryStyle) } ?: 0)
         }
     return with(density) {
         val gaps = LIST_ITEM_PADDING.roundToPx() * if (hasIcon) 4 else 3
         val icon = if (hasIcon) MARK_SIZE.roundToPx() else 0
-        ceil(longestWord) <= width.roundToPx() - gaps - endWidth.roundToPx() - icon
+        longestToken <= width.roundToPx() - gaps - endWidth.roundToPx() - icon
     }
 }
+
+private val WHITESPACE_SPLIT = Regex("\\s+")
 
 /** Material 3's room at a [ListItem]'s sides and between its parts. */
 private val LIST_ITEM_PADDING = 16.dp

@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -108,9 +107,11 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.ECO_GLYPH
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.FOREST_GLYPH
+import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.NoteWithAction
+import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TAG_GLYPH
@@ -1244,17 +1245,17 @@ internal fun ForagingForecastPanel(
                 emptyList()
             }
         val shownCredits = (weatherCredits + osmCredits).distinctBy { it.url }
-        for (credit in shownCredits) {
-            ListItem(
-                headlineContent = { Text(credit.label) },
-                supportingContent = { Text(foragingAttributionHost(credit.url)) },
-                trailingContent = { Icon(AppIcons.OpenInNew, contentDescription = null) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier =
-                    Modifier
-                        .padding(horizontal = Space.sm)
-                        .clickable(role = Role.Button, onClickLabel = "Open") { openLink(credit.url) },
-            )
+        Column(Modifier.padding(horizontal = Space.sm)) {
+            for (credit in shownCredits) {
+                ListRow(
+                    title = credit.label,
+                    summary = foragingAttributionHost(credit.url),
+                    end = RowEnd.Link,
+                    onClick = { openLink(credit.url) },
+                    onClickLabel = "Open",
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+            }
         }
         Spacer(Modifier.height(Space.sm))
     }
