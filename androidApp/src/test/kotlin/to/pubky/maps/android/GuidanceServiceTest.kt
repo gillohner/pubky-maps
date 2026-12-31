@@ -1006,6 +1006,277 @@ class GuidanceServiceTest {
         }
 
     @Test
+    fun coldStartPrepareStartDropsRecreatedPendingStartWhenAppNeverBecomesVisible() =
+        runTest {
+            // (a) askedFile missing: config-change recreation deferred in background drops Start past handoff.
+            assertFalse(askedFile.exists())
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+            val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+            try {
+                val foreground = MutableStateFlow(true)
+                val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope)
+                val runtime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = directions,
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = ioScope,
+                        isAppForeground = foreground,
+                    )
+                var firstAskCalls = 0
+                runtime.bindPermissionRequester { _ -> firstAskCalls += 1 }
+                runtime.start()
+
+                var staleStarted = false
+                runtime.prepareStart { staleStarted = true }
+                foreground.value = false
+                runtime.unbindPermissionRequester(preservePending = true)
+                runCurrent()
+
+                // Recreated Activity never becomes visible while app stays backgrounded past the handoff window.
+                advanceTimeBy(AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS - 1L)
+                runCurrent()
+                advanceTimeBy(1L)
+                runCurrent()
+
+                var returnAskCalls = 0
+                foreground.value = true
+                runtime.bindPermissionRequester { onResult ->
+                    returnAskCalls += 1
+                    onResult()
+                }
+                runCurrent()
+
+                assertEquals(0, firstAskCalls)
+                assertEquals("Must not prompt on later return after recreated host stayed backgrounded", 0, returnAskCalls)
+                assertFalse("Must not fire stale Start on later return", staleStarted)
+                assertFalse(askedFile.exists())
+
+                // A fresh Start tap still prompts once and proceeds.
+                var freshStarted = false
+                runtime.prepareStart { freshStarted = true }
+                runCurrent()
+                assertEquals(1, returnAskCalls)
+                assertTrue(freshStarted)
+                assertTrue(askedFile.exists())
+
+                // (b) askedFile already present: deferred recreation still drops stale Start without firing on return.
+                val secondRuntime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = directions,
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = ioScope,
+                        isAppForeground = foreground,
+                    )
+                secondRuntime.bindPermissionRequester { /* already asked */ }
+                secondRuntime.start()
+
+                var secondStaleStarted = false
+                secondRuntime.prepareStart { secondStaleStarted = true }
+                foreground.value = false
+                secondRuntime.unbindPermissionRequester(preservePending = true)
+                runCurrent()
+                advanceTimeBy(AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS)
+                runCurrent()
+
+                foreground.value = true
+                secondRuntime.bindPermissionRequester { /* no-op */ }
+                runCurrent()
+                assertFalse("Must not silently fire stale Start on return when askedFile existed", secondStaleStarted)
+
+                var secondFreshStarted = false
+                secondRuntime.prepareStart { secondFreshStarted = true }
+                assertTrue("Fresh Start tap must still work after stale pending Start was dropped", secondFreshStarted)
+
+                // (c) Recreation completing just before the handoff timeout still preserves Start,
+                // even when combine() was already collecting foreground=true before recreate() ran.
+                askedFile.delete()
+                val thirdIoDispatcher = StandardTestDispatcher()
+                val thirdIoScope = CoroutineScope(SupervisorJob() + thirdIoDispatcher)
+                val thirdRuntime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = directions,
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = thirdIoScope,
+                        isAppForeground = foreground,
+                    )
+                try {
+                    thirdRuntime.bindPermissionRequester { /* disposed on recreate */ }
+                    thirdRuntime.start()
+                    // Flush start()'s combine collector while askedLoad is still paused on thirdIoScope.
+                    runCurrent()
+
+                    var thirdStarted = false
+                    thirdRuntime.prepareStart { thirdStarted = true }
+                    foreground.value = false
+                    thirdRuntime.unbindPermissionRequester(preservePending = true)
+                    runCurrent()
+                    thirdIoDispatcher.scheduler.advanceUntilIdle()
+                    runCurrent()
+                    advanceTimeBy(AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS - 1L)
+                    runCurrent()
+
+                    var thirdAskCalls = 0
+                    foreground.value = true
+                    thirdRuntime.bindPermissionRequester { onResult ->
+                        thirdAskCalls += 1
+                        onResult()
+                    }
+                    runCurrent()
+                    assertEquals("Handoff before timeout must still prompt once", 1, thirdAskCalls)
+                    assertTrue("Handoff before timeout must still start guidance", thirdStarted)
+                } finally {
+                    thirdIoScope.cancel()
+                }
+            } finally {
+                mainScope.cancel()
+                ioScope.cancel()
+            }
+        }
+
+    @Test
+    fun coldStartPrepareStartDropsRecreatedPendingStartWhenRecreatedActivityStopsWithoutComposing() =
+        runTest {
+            assertFalse(askedFile.exists())
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val ioDispatcher = StandardTestDispatcher()
+            val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+            val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+            try {
+                val foreground = MutableStateFlow(true)
+                val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope)
+                val runtime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = directions,
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = ioScope,
+                        isAppForeground = foreground,
+                    )
+                var firstAskCalls = 0
+                runtime.bindPermissionRequester { _ -> firstAskCalls += 1 }
+                runtime.start()
+                // Flush start()'s combine collector so wasForeground == true before recreation.
+                runCurrent()
+
+                var staleStarted = false
+                runtime.prepareStart { staleStarted = true }
+                // Old Activity stops and destroys with config change before askedLoad finishes.
+                foreground.value = false
+                runtime.unbindPermissionRequester(preservePending = true)
+                runCurrent()
+                ioDispatcher.scheduler.advanceUntilIdle()
+                runCurrent()
+
+                // Recreated Activity starts, is still shown when the first window ends, and stops
+                // before composing BindGuidanceNotificationPermission: the user left the app.
+                foreground.value = true
+                runCurrent()
+                advanceTimeBy(AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS + 100L)
+                runCurrent()
+                foreground.value = false
+                runCurrent()
+                // The stop opened a window of its own.
+                advanceTimeBy(AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS - 1L)
+                runCurrent()
+                advanceTimeBy(1L)
+                runCurrent()
+
+                // Returning later must not fire the dropped Start or prompt.
+                var returnAskCalls = 0
+                foreground.value = true
+                runtime.bindPermissionRequester { onResult ->
+                    returnAskCalls += 1
+                    onResult()
+                }
+                runCurrent()
+
+                assertEquals(0, firstAskCalls)
+                assertEquals("Must drop pending Start once the recreated host stopped and stayed hidden", 0, returnAskCalls)
+                assertFalse("Must not fire stale Start when returning after recreated host stopped", staleStarted)
+                assertFalse(askedFile.exists())
+
+                var freshStarted = false
+                runtime.prepareStart { freshStarted = true }
+                runCurrent()
+                assertEquals(1, returnAskCalls)
+                assertTrue(freshStarted)
+            } finally {
+                mainScope.cancel()
+                ioScope.cancel()
+            }
+        }
+
+    @Test
+    fun coldStartPrepareStartKeepsPendingStartAcrossTwoQuickRecreations() =
+        runTest {
+            // A fold or unfold can relaunch the activity twice: the first recreated activity starts
+            // and stops again without composing, the second one binds.
+            assertFalse(askedFile.exists())
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val ioDispatcher = StandardTestDispatcher()
+            val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+            val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+            try {
+                val foreground = MutableStateFlow(true)
+                val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope)
+                val runtime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = directions,
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = ioScope,
+                        isAppForeground = foreground,
+                    )
+                runtime.bindPermissionRequester { /* disposed on recreate */ }
+                runtime.start()
+                runCurrent()
+
+                var started = false
+                runtime.prepareStart { started = true }
+                foreground.value = false
+                runtime.unbindPermissionRequester(preservePending = true)
+                runCurrent()
+                ioDispatcher.scheduler.advanceUntilIdle()
+                runCurrent()
+
+                // First recreated activity: started, then relaunched again before it composed.
+                foreground.value = true
+                runCurrent()
+                foreground.value = false
+                runCurrent()
+                // Second recreated activity starts and binds within the window.
+                foreground.value = true
+                runCurrent()
+                var askCalls = 0
+                runtime.bindPermissionRequester { onResult ->
+                    askCalls += 1
+                    onResult()
+                }
+                runCurrent()
+
+                assertEquals("The second recreated activity asks once", 1, askCalls)
+                assertTrue("Start goes on after two quick recreations", started)
+                // Nothing left over fires later.
+                advanceTimeBy(AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS * 2)
+                runCurrent()
+                assertEquals(1, askCalls)
+            } finally {
+                mainScope.cancel()
+                ioScope.cancel()
+            }
+        }
+
+    @Test
     fun prepareStartClearsSpeechOwnedWhenStartGuidanceReturnsEarly() {
         shadowOf(context).grantPermissions(
             Manifest.permission.ACCESS_FINE_LOCATION,

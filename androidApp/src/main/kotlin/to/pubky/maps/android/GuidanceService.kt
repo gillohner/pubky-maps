@@ -103,6 +103,7 @@ class AndroidGuidanceRuntime(
     private var pendingStartReady: (() -> Unit)? = null
     private var promptDispatched = false
     private var awaitingRecreatedHost = false
+    private var recreationTimeoutJob: Job? = null
     private var watching = false
     private var serviceStartedForSession = false
     private var activeSessionToken: Any? = null
@@ -127,6 +128,11 @@ class AndroidGuidanceRuntime(
             combine(directions.directions, isAppForeground, ::Pair).collect { (d, inForeground) ->
                 if (inForeground && !wasForeground) {
                     foregroundStartBlocked = false
+                }
+                if (wasForeground && !inForeground && awaitingRecreatedHost && !promptDispatched) {
+                    // The recreated activity stopped before it bound: the user left, or a second
+                    // configuration change (fold, unfold) relaunches it again. Wait for the next one.
+                    scheduleRecreationTimeout()
                 }
                 wasForeground = inForeground
                 if (d != null && d.guiding && !d.hasArrived) {
@@ -158,16 +164,15 @@ class AndroidGuidanceRuntime(
         }
         permissionRequester = requester
         awaitingRecreatedHost = false
+        cancelRecreationTimeout()
         if (notificationsPromptPending && !promptDispatched && (!watching || askedLoad.isCompleted)) {
             val pending = pendingStartReady ?: return
             if (watching && !isAppForeground.value) {
-                notificationsPromptPending = false
-                pendingStartReady = null
+                clearPendingStart()
                 return
             }
             if (shouldProceedWithoutPrompt()) {
-                notificationsPromptPending = false
-                pendingStartReady = null
+                clearPendingStart()
                 runStartReady(pending)
             } else {
                 launchPermissionPrompt(requester)
@@ -177,12 +182,35 @@ class AndroidGuidanceRuntime(
 
     internal fun unbindPermissionRequester(preservePending: Boolean = false) {
         permissionRequester = null
+        cancelRecreationTimeout()
         awaitingRecreatedHost = preservePending && notificationsPromptPending
         if (!preservePending && notificationsPromptPending) {
-            notificationsPromptPending = false
-            promptDispatched = false
-            pendingStartReady = null
+            clearPendingStart()
+        } else if (watching && awaitingRecreatedHost && !promptDispatched) {
+            scheduleRecreationTimeout()
         }
+    }
+
+    /**
+     * Drops a Start kept for a recreated activity unless the app is visible again
+     * [RECREATION_HANDOFF_TIMEOUT_MS] after the old activity went or the recreated one stopped, so a
+     * recreated activity that is never shown cannot ask or start guidance at a much later return.
+     * A prompt already on screen is kept: its answer still starts guidance.
+     */
+    private fun scheduleRecreationTimeout() {
+        cancelRecreationTimeout()
+        recreationTimeoutJob =
+            mainScope.launch {
+                delay(RECREATION_HANDOFF_TIMEOUT_MS)
+                if (awaitingRecreatedHost && !isAppForeground.value && !promptDispatched) {
+                    clearPendingStart()
+                }
+            }
+    }
+
+    private fun cancelRecreationTimeout() {
+        recreationTimeoutJob?.cancel()
+        recreationTimeoutJob = null
     }
 
     internal fun claimSession(token: Any) {
@@ -230,12 +258,11 @@ class AndroidGuidanceRuntime(
     }
 
     internal fun completePermissionRequest() {
-        notificationsPromptPending = false
-        promptDispatched = false
-        awaitingRecreatedHost = false
-        val onReady = pendingStartReady ?: return
-        pendingStartReady = null
-        runStartReady(onReady)
+        val onReady = pendingStartReady
+        clearPendingStart()
+        if (onReady != null) {
+            runStartReady(onReady)
+        }
     }
 
     override fun prepareStart(onReady: () -> Unit) {
@@ -253,14 +280,12 @@ class AndroidGuidanceRuntime(
                 if (!notificationsPromptPending || pendingStartReady !== onReady || promptDispatched) return@launch
                 if (!isAppForeground.value) {
                     if (!awaitingRecreatedHost) {
-                        notificationsPromptPending = false
-                        pendingStartReady = null
+                        clearPendingStart()
                     }
                     return@launch
                 }
                 if (shouldProceedWithoutPrompt()) {
-                    notificationsPromptPending = false
-                    pendingStartReady = null
+                    clearPendingStart()
                     runStartReady(onReady)
                     return@launch
                 }
@@ -268,8 +293,7 @@ class AndroidGuidanceRuntime(
                 if (requester != null) {
                     launchPermissionPrompt(requester)
                 } else if (!awaitingRecreatedHost) {
-                    notificationsPromptPending = false
-                    pendingStartReady = null
+                    clearPendingStart()
                     runStartReady(onReady)
                 }
             }
@@ -291,8 +315,18 @@ class AndroidGuidanceRuntime(
             ContextCompat.checkSelfPermission(application, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun clearPendingStart() {
+        notificationsPromptPending = false
+        promptDispatched = false
+        awaitingRecreatedHost = false
+        pendingStartReady = null
+        cancelRecreationTimeout()
+    }
+
     private fun launchPermissionPrompt(requester: (onResult: () -> Unit) -> Unit) {
         promptDispatched = true
+        awaitingRecreatedHost = false
+        cancelRecreationTimeout()
         notificationsAsked = true
         ioScope.launch { runCatching { askedFile().writeText("1") } }
         requester(::completePermissionRequest)
@@ -307,6 +341,10 @@ class AndroidGuidanceRuntime(
         if (current == null || !current.guiding || current.hasArrived) {
             _speechOwned.value = false
         }
+    }
+
+    companion object {
+        internal const val RECREATION_HANDOFF_TIMEOUT_MS = 2_000L
     }
 }
 
