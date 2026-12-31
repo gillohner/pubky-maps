@@ -106,7 +106,8 @@ internal class PendingIntentQueue<T>(
 /**
  * Process-scoped ordered queue for incoming map links, GPX files, and guidance notification taps
  * so events survive recreation of [MainActivity] (configuration change, or a destroy by the system
- * with saved state), stay bounded, and clear when the last map activity finishes for good.
+ * with saved state), stay bounded, and clear when the last map activity finishes for good or a new
+ * task starts.
  */
 internal class PendingActivityIntents(
     maxSize: Int = MAX_PENDING_ACTIVITY_INTENTS,
@@ -131,14 +132,27 @@ internal class PendingActivityIntents(
         }
     }
 
-    fun activityCreated(activity: Any) {
-        synchronized(lock) {
-            activeActivities.add(activity)
-        }
+    /**
+     * A map activity created without saved state while no other one is open starts a new task (for
+     * example after the user removed the old one from recents): links that waited
+     * for the old task's screen are dropped, so a later start never opens them. A [restored] activity
+     * (rotation, a destroy by the system to free memory) keeps them; it skips its own intent.
+     */
+    fun activityCreated(
+        activity: Any,
+        restored: Boolean,
+    ) {
+        val clearQueue =
+            synchronized(lock) {
+                val noneOpen = activeActivities.isEmpty()
+                activeActivities.add(activity)
+                !restored && noneOpen
+            }
+        if (clearQueue) queue.clear()
     }
 
     /**
-     * Clears the queue only when the last map activity [isFinishing] (closed for good): a rotation and
+     * Clears the queue when the last map activity [isFinishing] (closed for good), never otherwise: a rotation and
      * a destroy by the system to free memory ("Don't keep activities") both rebuild the activity from
      * its saved state, which skips its own intent, so only this queue still holds a waiting link.
      */
@@ -302,7 +316,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val appInfo = AppInfo(versionName = BuildConfig.VERSION_NAME, versionCode = BuildConfig.VERSION_CODE.toLong())
         val pendingIntents = activeHost.pendingActivityIntents
-        pendingIntents.activityCreated(this)
+        // Before this start's own intent is queued, so that one is kept.
+        pendingIntents.activityCreated(this, restored = savedInstanceState != null)
         // A recreated activity (rotation) gets the intent it was started with again: handle it once,
         // except a guidance notification tap while restored in another screen.
         handleCreateIntent(

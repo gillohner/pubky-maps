@@ -25,7 +25,8 @@ place page.
   map, and the same link opened again moves it again. A link opened after the phone stopped the app
   in the background moves the map too, also when the app comes back on another page or Android
   closed its screen meanwhile to free memory. A link that has not opened yet is dropped when the map
-  screen closes for good.
+  screen closes for good, or when the app starts afresh (for example after you removed it from the
+  recent apps): a later start never opens an old link.
 - Short links (`maps.app.goo.gl`, `maps.apple/p/`) are followed by their redirect header only
   (except in [Offline mode](offline.md#offline-mode), which uses the link text alone and shows
   `"Short links need a connection"` without touching the network). While that sheet stays open,

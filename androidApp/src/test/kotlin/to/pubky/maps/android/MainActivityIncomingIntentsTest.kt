@@ -500,6 +500,75 @@ class MainActivityIncomingIntentsTest {
         }
     }
 
+    /** A stopped activity holding a waiting [link], then destroyed by the system without finishing. */
+    private fun systemDestroyedWithWaitingLink(link: String) {
+        val first = Robolectric.buildActivity(MainActivity::class.java).setup()
+        idleMain()
+        first.pause().stop()
+        first.newIntent(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(openedLinkTexts.isEmpty())
+        first.saveInstanceState(Bundle())
+        assertFalse(first.get().isFinishing)
+        first.destroy()
+    }
+
+    @Test
+    fun launcherStartWithoutSavedStateAfterSystemDestroyDropsStaleLink() {
+        val host = TestHost()
+        MainActivity.testHost = host
+        systemDestroyedWithWaitingLink("geo:47.3769,8.5417")
+        // The user removed the task from recents: its saved state is gone and no onDestroy runs again,
+        // while the process lives on (guidance). The next launcher start begins a new task.
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val relaunch = Robolectric.buildActivity(MainActivity::class.java, launcher).setup()
+        try {
+            idleMain()
+            assertTrue("A new task must not open the old task's waiting link", openedLinkTexts.isEmpty())
+            assertEquals(0, host.pendingActivityIntents.pendingCount())
+            assertNull(host.linkedPlaces.state.value.place)
+        } finally {
+            relaunch.destroy()
+        }
+    }
+
+    @Test
+    fun linkStartWithoutSavedStateAfterSystemDestroyOpensOnlyItsOwnLink() {
+        val host = TestHost()
+        MainActivity.testHost = host
+        systemDestroyedWithWaitingLink("geo:47.3769,8.5417")
+        val relaunch =
+            Robolectric
+                .buildActivity(MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.parse("geo:52.52,13.405")))
+                .setup()
+        try {
+            idleMain()
+            assertEquals(listOf("geo:52.52,13.405"), openedLinkTexts)
+        } finally {
+            relaunch.destroy()
+        }
+    }
+
+    @Test
+    fun guidanceTapStartWithoutSavedStateAfterSystemDestroyKeepsOnlyTheTap() {
+        val host = TestHost()
+        MainActivity.testHost = host
+        systemDestroyedWithWaitingLink("geo:47.3769,8.5417")
+        val tap = Intent(context, MainActivity::class.java).setAction(GuidanceService.ACTION_OPEN_GUIDANCE)
+        // Created only: nothing is collected before the activity starts, so the queue shows what it kept.
+        val relaunch = Robolectric.buildActivity(MainActivity::class.java, tap).create()
+        try {
+            assertEquals("Only the new start's own notification tap waits", 1, host.pendingActivityIntents.pendingCount())
+            relaunch.start().resume().visible()
+            idleMain()
+            assertTrue(openedLinkTexts.isEmpty())
+            assertEquals(0, host.pendingActivityIntents.pendingCount())
+            compose.onNodeWithText("Test map").assertIsDisplayed()
+        } finally {
+            relaunch.destroy()
+        }
+    }
+
     @Test
     fun finishingWhileSecondActivityRunsKeepsPendingIntents() {
         val host = TestHost()
