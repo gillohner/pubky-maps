@@ -22,12 +22,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.maplibre.compose.location.LocationAccuracyAuthorization
 import org.maplibre.compose.location.LocationPermission
 import org.maplibre.compose.location.LocationState
 import org.maplibre.compose.location.LocationTrackingStatus
 import org.maplibre.compose.util.DpPadding
 import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Position
+import org.maplibre.spatialk.units.extensions.inMeters
 import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerLists
@@ -46,6 +48,7 @@ import to.pubky.maps.place.placeActionPoint
 import to.pubky.maps.place.title
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.GuidanceBackground
 import to.pubky.maps.routing.MAX_ROUTE_STOPS
 import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.RouteStart
@@ -55,10 +58,26 @@ import to.pubky.maps.routing.RouteThroughPoint
 import to.pubky.maps.routing.TransitRunState
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.geoPointOrNull
+import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.ui.Space
+import kotlin.time.Duration
 
 /** Converts a MapLibre [Position] to a [GeoPoint], or null if non-finite or outside WGS84 bounds. */
 internal fun Position.toGeoPointOrNull(): GeoPoint? = geoPointOrNull(latitude, longitude)
+
+private data class FixSample(
+    val point: GeoPoint,
+    val accuracyMeters: Double?,
+    val age: Duration,
+)
+
+private fun LocationState.currentFixSample(): FixSample? {
+    val loc = lastLocation ?: return null
+    val pt = loc.position.toGeoPointOrNull() ?: return null
+    val acc = guidanceAccuracyMeters(loc.horizontalAccuracy?.inMeters)
+    val age = lastLocationMeasurementMark?.elapsedNow()?.coerceAtLeast(Duration.ZERO) ?: Duration.ZERO
+    return FixSample(pt, acc, age)
+}
 
 /**
  * What Directions on a place page does: directions to the place from the user's position (from the
@@ -67,7 +86,7 @@ internal fun Position.toGeoPointOrNull(): GeoPoint? = geoPointOrNull(latitude, l
  * Directions from a chosen start ([DirectionsController.startFor]) need no position: nothing is asked.
  */
 @Composable
-internal fun rememberStartDirections(
+fun rememberStartDirections(
     directions: DirectionsController,
     locationState: LocationState,
 ): StartDirections {
@@ -75,26 +94,65 @@ internal fun rememberStartDirections(
 
     fun waiting() = directions.directions.value?.status == RouteStatus.Locating
     LaunchedEffect(directions, locationState) {
-        snapshotFlow { locationState.lastLocation?.position }
-            .mapNotNull { it?.toGeoPointOrNull() }
-            .collect { directions.located(it) }
+        snapshotFlow { locationState.currentFixSample() }
+            .mapNotNull { it }
+            .collect { (pt, acc, age) -> directions.located(pt, acc, age) }
     }
     // Only changes count: the permission is not granted yet while its dialog shows (also when the
     // activity is recreated under the dialog). A dialog dismissed without an answer changes nothing:
     // the controller's timeout ends the wait then, saying access was not allowed ([missingPositionReason]).
     LaunchedEffect(directions, locationState) {
+        val savedWhyMissing = {
+            missingPositionReason(
+                locationState.permission,
+                locationState.status is LocationTrackingStatus.Unavailable,
+                requirePrecise = true,
+            )
+        }
         snapshotFlow { locationState.permission }
             .drop(1)
             .collect { permission ->
-                if (permission is LocationPermission.NotGranted && waiting()) {
-                    directions.locationMissing(missingPositionReason(permission, trackingUnavailable = false))
+                val current = directions.directions.value ?: return@collect
+                if (current.status == RouteStatus.Locating) {
+                    when {
+                        permission is LocationPermission.NotGranted -> {
+                            directions.locationMissing(missingPositionReason(permission, trackingUnavailable = false))
+                        }
+
+                        current.isSavedRoute && isApproximateLocation(permission) -> {
+                            directions.locationMissing(savedWhyMissing())
+                        }
+                    }
+                } else if (current.isSavedRoute && current.status is RouteStatus.NoLocation) {
+                    directions.restartSavedRouteLocation(savedWhyMissing)
+                    when {
+                        permission is LocationPermission.NotGranted || isApproximateLocation(permission) -> {
+                            directions.locationMissing(savedWhyMissing())
+                        }
+
+                        locationState.status is LocationTrackingStatus.Unavailable -> {
+                            directions.locationMissing(NoLocationReason.LocationOff)
+                        }
+
+                        else -> {
+                            val sample = locationState.currentFixSample()
+                            if (sample != null) directions.located(sample.point, sample.accuracyMeters, sample.age)
+                        }
+                    }
                 }
             }
     }
     LaunchedEffect(directions, locationState) {
         snapshotFlow { locationState.status is LocationTrackingStatus.Unavailable }
             .drop(1)
-            .collect { unavailable -> if (unavailable && waiting()) directions.locationMissing(NoLocationReason.LocationOff) }
+            .collect { unavailable ->
+                if (!waiting()) return@collect
+                if (unavailable) {
+                    directions.locationMissing(NoLocationReason.LocationOff)
+                } else if (directions.directions.value?.isSavedRoute == true && isApproximateLocation(locationState.permission)) {
+                    directions.locationMissing(NoLocationReason.Approximate)
+                }
+            }
     }
     // Read when the controller's wait for a position ends, not now: the dialog's answer comes meanwhile.
     val whyMissing = {
@@ -155,6 +213,129 @@ internal fun rememberStartDirections(
     }
 }
 
+/** Handles starting saved-route guidance and resuming its location wait on return from Settings. */
+class TrackGuidanceStarter(
+    val start: (OpenTrack, TravelMode) -> Unit,
+    val retryLocation: () -> Unit,
+)
+
+/**
+ * Starts turn-by-turn (or line-only fallback) guidance along an opened [OpenTrack] in the chosen
+ * [TravelMode], reusing the location permission/retry flow and foreground guidance service hook.
+ */
+@Composable
+fun rememberStartTrackGuidance(
+    directions: DirectionsController,
+    locationState: LocationState,
+    guidanceBackground: GuidanceBackground? = null,
+): TrackGuidanceStarter {
+    val scope = rememberCoroutineScope()
+    val currentBackground by rememberUpdatedState(guidanceBackground)
+    val whyMissing = {
+        missingPositionReason(
+            locationState.permission,
+            locationState.status is LocationTrackingStatus.Unavailable,
+            requirePrecise = true,
+        )
+    }
+    return remember(directions, locationState) {
+        TrackGuidanceStarter(
+            start = { track, mode ->
+                val begin = {
+                    val sample = locationState.currentFixSample()
+                    val step =
+                        directionsLocationStep(
+                            fromChosenStart = false,
+                            permission = locationState.permission,
+                            trackingUnavailable = locationState.status is LocationTrackingStatus.Unavailable,
+                            hasFix = sample != null,
+                            mayAsk = true,
+                        )
+                    when (step) {
+                        null, MyLocationStep.MoveToLastFix -> {
+                            directions.startSavedRoute(
+                                track,
+                                mode,
+                                sample?.point,
+                                sample?.accuracyMeters,
+                                sample?.age ?: Duration.ZERO,
+                                whyMissing,
+                            )
+                        }
+
+                        MyLocationStep.CenterOnNextFix -> {
+                            directions.startSavedRoute(track, mode, null, whyMissing = whyMissing)
+                        }
+
+                        MyLocationStep.RetryThenCenter -> {
+                            directions.startSavedRoute(track, mode, null, whyMissing = whyMissing)
+                            scope.retryLocationFor(
+                                directions = directions,
+                                retry = locationState::retry,
+                                unavailable = snapshotFlow { locationState.status is LocationTrackingStatus.Unavailable },
+                            )
+                        }
+
+                        MyLocationStep.ExplainPermissionOff -> {
+                            directions.startSavedRoute(track, mode, null, whyMissing = whyMissing)
+                            directions.locationMissing(missingPositionReason(locationState.permission, trackingUnavailable = false))
+                        }
+
+                        MyLocationStep.RequestPermission -> {
+                            directions.startSavedRoute(track, mode, null, whyMissing = whyMissing)
+                            locationState.requestPermission()
+                        }
+                    }
+                }
+                val bg = currentBackground
+                if (bg != null) bg.prepareStart(begin) else begin()
+            },
+            retryLocation = {
+                val waiting = directions.directions.value
+                if (waiting != null && waiting.isSavedRoute && waiting.status is RouteStatus.NoLocation) {
+                    val sample = locationState.currentFixSample()
+                    val step =
+                        directionsLocationStep(
+                            fromChosenStart = false,
+                            permission = locationState.permission,
+                            trackingUnavailable = locationState.status is LocationTrackingStatus.Unavailable,
+                            hasFix = sample != null,
+                            mayAsk = true,
+                        )
+                    when (step) {
+                        null, MyLocationStep.MoveToLastFix -> {
+                            directions.restartSavedRouteLocation(whyMissing)
+                            if (sample != null) directions.located(sample.point, sample.accuracyMeters, sample.age)
+                        }
+
+                        MyLocationStep.CenterOnNextFix -> {
+                            directions.restartSavedRouteLocation(whyMissing)
+                        }
+
+                        MyLocationStep.RetryThenCenter -> {
+                            directions.restartSavedRouteLocation(whyMissing)
+                            scope.retryLocationFor(
+                                directions = directions,
+                                retry = locationState::retry,
+                                unavailable = snapshotFlow { locationState.status is LocationTrackingStatus.Unavailable },
+                            )
+                        }
+
+                        MyLocationStep.ExplainPermissionOff -> {
+                            directions.locationMissing(missingPositionReason(locationState.permission, trackingUnavailable = false))
+                        }
+
+                        MyLocationStep.RequestPermission -> {
+                            directions.restartSavedRouteLocation(whyMissing)
+                            locationState.requestPermission()
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
+
 /**
  * Whether directions with [status] ask for the user's position again when the app comes back to the
  * foreground: only while they say the phone's location is off ([NoLocationReason.LocationOff]),
@@ -164,14 +345,19 @@ internal fun rememberStartDirections(
 internal fun asksAgainOnReturn(status: RouteStatus): Boolean =
     status is RouteStatus.NoLocation && status.reason == NoLocationReason.LocationOff
 
+internal fun isApproximateLocation(permission: LocationPermission): Boolean =
+    (permission as? LocationPermission.Granted)?.accuracy == LocationAccuracyAuthorization.Approximate
+
 /**
  * Why the user's position is missing with [permission] and the phone's location [trackingUnavailable]
  * as they are now: also asked when no position came in time, as a refused or dismissed permission
- * dialog need not change the permission the app sees.
+ * dialog need not change the permission the app sees. Saved routes set [requirePrecise] to reject
+ * approximate-only permission instead of waiting forever.
  */
 internal fun missingPositionReason(
     permission: LocationPermission,
     trackingUnavailable: Boolean,
+    requirePrecise: Boolean = false,
 ): NoLocationReason =
     when {
         permission is LocationPermission.NotGranted && permission.canRequest == false -> NoLocationReason.AccessOff
@@ -180,6 +366,8 @@ internal fun missingPositionReason(
         permission !is LocationPermission.Granted -> NoLocationReason.AccessNotAllowed
 
         trackingUnavailable -> NoLocationReason.LocationOff
+
+        requirePrecise && isApproximateLocation(permission) -> NoLocationReason.Approximate
 
         else -> NoLocationReason.NoFix
     }

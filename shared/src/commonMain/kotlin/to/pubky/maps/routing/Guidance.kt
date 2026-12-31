@@ -122,28 +122,40 @@ internal fun routeProgressAtAlong(
     route: Route,
     alongMeters: Double,
 ): RouteProgress {
+    val along = cumulativeMeters(route.points)
+    val clampedAlong = alongMeters.coerceIn(0.0, along.last())
+    return progressOnLine(route, along, segmentAtAlong(along, clampedAlong), clampedAlong, offBy = 0.0, offRoute = false, arrived = false)
+}
+
+/**
+ * The [RouteProgress] at [at] metres along [route], on its [segment], [offBy] metres from the user;
+ * [along] is the line's distances, kept by the caller so a long line is not measured again.
+ */
+internal fun progressOnLine(
+    route: Route,
+    along: DoubleArray,
+    segment: Int,
+    at: Double,
+    offBy: Double,
+    offRoute: Boolean,
+    arrived: Boolean,
+): RouteProgress {
     val points = route.points
-    val along = cumulativeMeters(points)
     val total = along.last()
-    val clampedAlong = alongMeters.coerceIn(0.0, total)
-    val segment = segmentAtAlong(along, clampedAlong)
-    val left = (total - clampedAlong).coerceAtLeast(0.0)
+    val left = (total - at).coerceAtLeast(0.0)
     val next = route.steps.indexOfFirst { it.shapeIndex > segment }.takeIf { it >= 0 }
-    val toNext =
-        next?.let { (along[route.steps[it].shapeIndex.coerceAtMost(points.size - 1)] - clampedAlong).coerceAtLeast(0.0) }
-            ?: left
+    val toNext = next?.let { (along[route.steps[it].shapeIndex.coerceAtMost(points.size - 1)] - at).coerceAtLeast(0.0) } ?: left
     return RouteProgress(
         segment = segment,
-        along = clampedAlong,
-        onRouteAlong = clampedAlong,
-        offBy = 0.0,
-        offRoute = false,
-        arrived = false,
+        along = at,
+        offBy = offBy,
+        offRoute = offRoute,
+        arrived = arrived,
         nextStep = next,
         toNextStep = toNext,
         metersLeft = left,
         secondsLeft = if (total > 0) route.seconds * left / total else 0.0,
-        ahead = bearingAhead(points, along, segment, clampedAlong),
+        ahead = bearingAhead(points, along, segment, at),
     )
 }
 
@@ -239,7 +251,7 @@ private fun offSegment(
 }
 
 /** [p] in metres east and north of [origin], wrapping across the antimeridian. */
-private fun planar(
+internal fun planar(
     p: GeoPoint,
     origin: GeoPoint,
 ): Pair<Double, Double> {

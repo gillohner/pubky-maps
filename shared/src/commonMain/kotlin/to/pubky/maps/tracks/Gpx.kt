@@ -104,6 +104,16 @@ data class Track(
 
     /** Every point of every line, and every waypoint's. */
     val points: List<GeoPoint> get() = lines.flatten() + waypoints.map { it.point }
+
+    /** Returns a copy of this track running in the opposite direction (lines, climb and elevation profile reversed). */
+    fun reversed(): Track {
+        if (lines.isEmpty()) return this
+        return copy(
+            lines = lines.asReversed().map { it.asReversed() },
+            climb = climb?.let { Climb(up = it.down, down = it.up) },
+            profile = profile?.let { it.copy(heights = it.heights.asReversed()) },
+        )
+    }
 }
 
 /**

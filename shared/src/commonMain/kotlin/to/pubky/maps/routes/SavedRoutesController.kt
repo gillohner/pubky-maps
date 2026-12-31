@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import to.pubky.maps.account.AccountState
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.tracks.GPX_MIME_TYPE
 import to.pubky.maps.tracks.GpxWriter
 import to.pubky.maps.tracks.OpenTrack
@@ -518,6 +519,15 @@ class SavedRoutesController(
     fun open(
         id: String,
         openTrack: (name: String, gpxText: String) -> Unit,
+    ) = openRoute(id) { name, gpxText, _ -> openTrack(name, gpxText) }
+
+    /**
+     * Reads the saved route [id] off the main thread (reconstructing from the homeserver `route`
+     * when private) and hands its title, GPX text and saved [TravelMode] to [openTrack].
+     */
+    fun openRoute(
+        id: String,
+        openTrack: (name: String, gpxText: String, mode: TravelMode?) -> Unit,
     ) {
         scope.launch {
             loadJob?.join()
@@ -533,7 +543,8 @@ class SavedRoutesController(
                 if (text == null) {
                     _screenMessages.trySend(SavedRouteMessage(READ_FAILED))
                 } else {
-                    openTrack(remote?.record?.draft?.name ?: loaded.route.name, text)
+                    val mode = loaded.route.mode?.takeIf { it != TravelMode.Transit }
+                    openTrack(remote?.record?.draft?.name ?: loaded.route.name, text, mode)
                 }
             }
         }

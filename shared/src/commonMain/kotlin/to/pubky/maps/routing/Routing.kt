@@ -13,6 +13,7 @@ import io.ktor.http.appendPathSegments
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -110,6 +111,16 @@ interface AlternativeRouting {
         mode: TravelMode,
         vehicle: VehicleProfile,
         maxAlternatives: Int = DEFAULT_ROUTE_ALTERNATIVES,
+    ): RouteAnswer
+}
+
+/** Matches a saved or recorded polyline onto the road/path network via `/trace_route`. */
+interface TraceRouteRouting {
+    suspend fun traceRoute(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile = VehicleProfile.Default,
+        stopIndices: Set<Int> = emptySet(),
     ): RouteAnswer
 }
 
@@ -226,6 +237,7 @@ class HttpRouting(
     private val spacing: Duration = 1.seconds,
     private val units: () -> DistanceUnit = { DistanceUnit.Kilometres },
     private val vehicle: () -> VehicleProfile = { VehicleProfile.Default },
+    private val work: CoroutineDispatcher = Dispatchers.Default,
 ) : Routing,
     VehicleRouting,
     WaypointRouting,
@@ -233,7 +245,8 @@ class HttpRouting(
     MatrixRouting,
     OptimizedRouting,
     TollTraceRouting,
-    AvoidBaselineRouting {
+    AvoidBaselineRouting,
+    TraceRouteRouting {
     private val fallback = ServerFallback(clock)
     private val mutex = Mutex()
     private val lastRequest = HashMap<String, TimeMark>()
@@ -537,6 +550,99 @@ class HttpRouting(
         }
     }
 
+    override suspend fun traceRoute(
+        points: List<GeoPoint>,
+        mode: TravelMode,
+        vehicle: VehicleProfile,
+        stopIndices: Set<Int>,
+    ): RouteAnswer {
+        if (points.size < 2 || mode == TravelMode.Transit) return RouteAnswer.NoRoute(NoRouteReason.NotConnected)
+        val routeUnits = units()
+        val snapBody =
+            withContext(work) {
+                valhallaTraceRouteBody(points, mode, routeUnits, vehicle, shapeMatch = "map_snap", stopIndices = stopIndices)
+            }
+        var walkBody: String? = null
+        var refusal: NoRouteReason? = null
+        val answer =
+            fallback.first(servers()) { server ->
+                val url = valhallaTraceRouteUrl(server)
+                val firstOutcome =
+                    postTraceRoute(server, url, snapBody, routeUnits) { reason ->
+                        if (refusal == null) refusal = reason
+                    }
+                when (firstOutcome) {
+                    is TraceRoutePostOutcome.Found -> {
+                        firstOutcome.answer
+                    }
+
+                    TraceRoutePostOutcome.RetryWalkOrSnap -> {
+                        val retryBody =
+                            walkBody
+                                ?: withContext(work) {
+                                    valhallaTraceRouteBody(
+                                        points,
+                                        mode,
+                                        routeUnits,
+                                        vehicle,
+                                        shapeMatch = "walk_or_snap",
+                                        stopIndices = stopIndices,
+                                    )
+                                }.also { walkBody = it }
+                        when (
+                            val second =
+                                postTraceRoute(server, url, retryBody, routeUnits) { reason ->
+                                    if (refusal == null) refusal = reason
+                                }
+                        ) {
+                            is TraceRoutePostOutcome.Found -> second.answer
+                            TraceRoutePostOutcome.RetryWalkOrSnap -> throw SearchHttpException(HttpStatusCode.BadRequest.value, null)
+                        }
+                    }
+                }
+            }
+        return when (answer) {
+            is SourceAnswer.Answered -> answer.value
+            SourceAnswer.Unreachable -> refusal?.let { RouteAnswer.NoRoute(it) } ?: RouteAnswer.Unreachable
+        }
+    }
+
+    private suspend fun postTraceRoute(
+        server: String,
+        url: String,
+        body: String,
+        routeUnits: DistanceUnit,
+        onRefusal: (NoRouteReason) -> Unit,
+    ): TraceRoutePostOutcome {
+        waitTurn(server)
+        return client.postLimited(url, ResponseLimits.ROUTE_BYTES, block = {
+            contentType(ContentType.Application.Json)
+            header(HttpHeaders.Accept, "application/json")
+            setBody(body)
+        }) { response ->
+            when {
+                response.status.isSuccess() -> {
+                    val text = response.readLimitedText(ResponseLimits.ROUTE_BYTES)
+                    val route = withContext(work) { parseValhallaTraceRoute(text, routeUnits) }
+                    val answer = route?.let { RouteAnswer.Found(it, server) } ?: RouteAnswer.NoRoute(NoRouteReason.NotConnected)
+                    TraceRoutePostOutcome.Found(answer)
+                }
+
+                response.status == HttpStatusCode.BadRequest -> {
+                    val text = response.readLimitedText(ResponseLimits.SMALL_JSON_BYTES)
+                    val reason = valhallaErrorCode(text)?.let(::noRouteReason)
+                    if (reason != null) onRefusal(reason)
+                    TraceRoutePostOutcome.RetryWalkOrSnap
+                }
+
+                else -> {
+                    response.throwIfNotSuccess()
+                    error("Unreachable non-success status ${response.status}")
+                }
+            }
+        }
+    }
+
     override suspend fun traceAttributes(
         server: String,
         encodedPolyline: String,
@@ -589,6 +695,14 @@ private sealed interface RoutePostOutcome<out T> {
     data object RetryWithoutAlternates : RoutePostOutcome<Nothing>
 }
 
+private sealed interface TraceRoutePostOutcome {
+    data class Found(
+        val answer: RouteAnswer,
+    ) : TraceRoutePostOutcome
+
+    data object RetryWalkOrSnap : TraceRoutePostOutcome
+}
+
 private class MatrixUnsupportedException : Exception()
 
 private val MATRIX_UNSUPPORTED_STATUSES =
@@ -623,6 +737,9 @@ fun valhallaMatrixUrl(server: String): String = URLBuilder(server).apply { appen
 
 /** Valhalla's `/trace_attributes` endpoint on [server]. */
 fun valhallaTraceAttributesUrl(server: String): String = URLBuilder(server).apply { appendPathSegments("trace_attributes") }.buildString()
+
+/** Valhalla's `/trace_route` endpoint on [server]. */
+fun valhallaTraceRouteUrl(server: String): String = URLBuilder(server).apply { appendPathSegments("trace_route") }.buildString()
 
 /** Timeouts of one route: a long route takes Valhalla a few seconds, longer means the server is stuck. */
 private const val CONNECT_TIMEOUT_MS = 5_000L

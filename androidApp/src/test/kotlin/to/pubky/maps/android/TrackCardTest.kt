@@ -38,6 +38,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.tracks.Climb
 import to.pubky.maps.tracks.ElevationProfile
 import to.pubky.maps.tracks.OpenTrack
@@ -370,5 +371,66 @@ class TrackCardTest {
         stop = SheetStop.Full
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Share track as GPX file").assertIsDisplayed()
+    }
+
+    @Test
+    fun startButtonUsesSavedModeOrAsksOnceAndMoreOpensReverseDirection() {
+        val started = mutableListOf<TravelMode>()
+        val selected = mutableListOf<TravelMode>()
+        var reversed = 0
+        var shown by mutableStateOf(hike)
+        compose.setContent {
+            PubkyMapsTheme {
+                TrackPanel(
+                    shown,
+                    onClose = {},
+                    onStart = { started += it },
+                    onSelectMode = {
+                        selected += it
+                        shown = shown.copy(mode = it)
+                    },
+                    onReverse = { reversed++ },
+                )
+            }
+        }
+        // Unknown mode asks once (Walk, Bike, Car) and remembers the pick.
+        compose.onNodeWithText("Start").performClick()
+        compose.onNodeWithText("Choose travel mode").assertIsDisplayed()
+        compose.onNodeWithText("Walk").assertIsDisplayed()
+        compose.onNodeWithText("Bike").assertIsDisplayed()
+        compose.onNodeWithText("Car").assertIsDisplayed()
+        compose.onNodeWithText("Bike").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(TravelMode.Bike), selected)
+        assertEquals(listOf(TravelMode.Bike), started)
+
+        // Second tap uses the remembered mode without asking again.
+        compose.onNodeWithText("Start").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(TravelMode.Bike, TravelMode.Bike), started)
+
+        // More -> Reverse direction flips the track direction.
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Reverse direction").performClick()
+        compose.waitForIdle()
+        assertEquals(1, reversed)
+    }
+
+    @Test
+    fun waypointsOnlyTrackHidesStartDirectionsAndMore() {
+        val waypoints =
+            OpenTrack(
+                track = Track(null, emptyList(), listOf(Waypoint("Waid", GeoPoint(47.39, 8.52)))),
+                title = "Waypoints",
+                openedAt = 1,
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                TrackPanel(waypoints, onClose = {}, onStart = {}, onReverse = {}, onDirectionsToStart = {})
+            }
+        }
+        compose.onAllNodesWithText("Start").assertCountEquals(0)
+        compose.onAllNodesWithText("Directions to start").assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("More").assertCountEquals(0)
     }
 }

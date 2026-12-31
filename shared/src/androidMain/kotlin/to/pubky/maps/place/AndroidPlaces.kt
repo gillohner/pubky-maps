@@ -28,6 +28,7 @@ import to.pubky.maps.osm.settingsNoteController
 import to.pubky.maps.osm.settingsOsmEditController
 import to.pubky.maps.place.db.OverpassCacheDatabase
 import to.pubky.maps.place.db.PlaceCacheDatabase
+import to.pubky.maps.routing.BootTime
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.HttpRouting
 import to.pubky.maps.routing.HttpTransitRouting
@@ -314,6 +315,7 @@ fun androidPlaceServices(
                 transit = transitRouting,
                 vehicle = { (settings.settings.value ?: AppSettings()).vehicle },
                 cameraRulesByCountry = { (settings.settings.value ?: AppSettings()).cameraRulesByCountry },
+                bootTime = BootTime,
             ),
         notes =
             settingsNoteController(

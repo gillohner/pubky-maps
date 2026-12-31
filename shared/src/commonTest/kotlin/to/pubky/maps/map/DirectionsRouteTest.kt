@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.maplibre.compose.location.LocationAccuracyAuthorization
 import org.maplibre.compose.location.LocationPermission
 import org.maplibre.compose.util.DpPadding
 import org.maplibre.spatialk.geojson.Position
@@ -468,6 +469,10 @@ class DirectionsRouteTest {
         val granted = LocationPermission.Granted(accuracy = null)
         assertEquals(NoLocationReason.LocationOff, missingPositionReason(granted, trackingUnavailable = true))
         assertEquals(NoLocationReason.NoFix, missingPositionReason(granted, trackingUnavailable = false))
+        val approximate = LocationPermission.Granted(LocationAccuracyAuthorization.Approximate)
+        assertEquals(NoLocationReason.NoFix, missingPositionReason(approximate, trackingUnavailable = false))
+        assertEquals(NoLocationReason.Approximate, missingPositionReason(approximate, trackingUnavailable = false, requirePrecise = true))
+        assertEquals(NoLocationReason.LocationOff, missingPositionReason(approximate, trackingUnavailable = true, requirePrecise = true))
     }
 
     /** A controller whose directions wait for a position, as after a tap on Directions with location unavailable. */

@@ -188,6 +188,10 @@ fun routeNotice(
                     RouteNotice("Location is off", if (canTurnOnLocation) RouteAction.TurnOnLocation else RouteAction.TryAgain)
                 }
 
+                NoLocationReason.Approximate -> {
+                    RouteNotice("Only approximate location is allowed", RouteAction.OpenLocationAccess.takeIf { canOpenSettings })
+                }
+
                 NoLocationReason.NoFix -> {
                     RouteNotice("No location yet", RouteAction.TryAgain)
                 }

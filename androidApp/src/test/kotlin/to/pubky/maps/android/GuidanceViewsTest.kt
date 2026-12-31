@@ -80,6 +80,8 @@ import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.routing.CONTINUE_FROM_HERE
+import to.pubky.maps.routing.CONTINUE_FROM_HERE_SPOKEN
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceSearchUi
@@ -93,6 +95,7 @@ import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStop
 import to.pubky.maps.routing.Routing
+import to.pubky.maps.routing.SavedRouteTarget
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.AlongRouteController
 import to.pubky.maps.search.AlongRoutePlace
@@ -300,6 +303,18 @@ class GuidanceViewsTest {
         assertEquals(48f, (recentre.right - recentre.left).value, 0.5f)
         compose.onNodeWithContentDescription("Re-centre").performClick()
         assertEquals(listOf("new route", "re-centre"), tapped)
+    }
+
+    @Test
+    fun offASavedRouteContinueFromHereIsOfferedWithItsSpokenText() {
+        val ui = GuidanceFixtures.ui(GuidanceFixtures.onTheWay.copy(offRoute = true, offBy = 120.0), tapped = tapped)
+        val saved = SavedRouteTarget("Rigi loop", emptyList(), reachedLine = true)
+        guiding(ui.copy(directions = ui.directions.copy(savedRoute = saved)))
+        compose.onNodeWithText("You're off the route").assertIsDisplayed()
+        compose.onNodeWithText("Find a new route").assertDoesNotExist()
+        compose.onNodeWithContentDescription(CONTINUE_FROM_HERE_SPOKEN).assertIsDisplayed()
+        compose.onNodeWithText(CONTINUE_FROM_HERE).performClick()
+        assertEquals(listOf("new route"), tapped)
     }
 
     @Test

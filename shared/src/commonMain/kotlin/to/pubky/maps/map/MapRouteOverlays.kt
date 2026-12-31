@@ -1181,11 +1181,12 @@ internal fun MapRouteOverlaysAndScreen(
             ?.takeIf { it.place.uri == directionsState?.placeUri }
             ?.title
     val guidancePlaceName =
-        if (directionsState?.reversed == true) {
-            directionsState.from?.name ?: "your location"
-        } else {
-            pageTitle ?: shown?.place?.title ?: "the place"
-        }
+        directionsState?.placeName?.takeIf { directionsState.isSavedRoute }
+            ?: if (directionsState?.reversed == true) {
+                directionsState.from?.name ?: "your location"
+            } else {
+                pageTitle ?: shown?.place?.title ?: "the place"
+            }
     val alongController =
         directions?.let { rememberAlongRouteController(search?.alongRoute, it) }
     val guidance =
@@ -1419,6 +1420,9 @@ internal fun MapRouteOverlaysAndScreen(
             onShareTrack = context.tracks.onShare,
             trackSaved = context.tracks.saved,
             onSaveTrack = context.tracks.onSave,
+            onStartTrack = session.mapDirections.startTrackGuidance,
+            onSelectTrackMode = context.tracks.onSelectMode,
+            onReverseTrack = context.tracks.onReverse,
             placeOpen = hasPlacePage,
             searchOpen = session.searchOpen,
             mapTaken = mapTaken,

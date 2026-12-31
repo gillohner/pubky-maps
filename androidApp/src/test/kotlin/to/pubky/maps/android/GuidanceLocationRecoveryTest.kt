@@ -33,17 +33,27 @@ import org.maplibre.compose.location.LocationTrackingStatus
 import org.maplibre.compose.location.LocationUnavailableReason
 import org.maplibre.compose.location.rememberLocationState
 import org.maplibre.spatialk.geojson.Position
+import org.maplibre.spatialk.units.extensions.meters
 import org.robolectric.RobolectricTestRunner
+import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.GuidanceLocationCollectionEffect
+import to.pubky.maps.map.TrackGuidanceStarter
+import to.pubky.maps.map.rememberStartDirections
+import to.pubky.maps.map.rememberStartTrackGuidance
 import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.routing.NoLocationReason
 import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteAnswer
+import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStep
 import to.pubky.maps.routing.Routing
 import to.pubky.maps.routing.TollTraceRouting
+import to.pubky.maps.routing.TraceRouteRouting
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
+import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.Track
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -85,14 +95,24 @@ class GuidanceLocationRecoveryTest {
                 events.collect { emit(it) }
             }
 
+        fun setPermission(permission: LocationPermission) {
+            permFlow.value = permission
+        }
+
         fun emitFix(
             point: GeoPoint,
             measuredAt: Instant,
             mark: kotlin.time.TimeMark,
+            accuracyMeters: Double? = null,
         ) {
             events.tryEmit(
                 LocationEvent.Update(
-                    measurement = LocationMeasurement(position = Position(point.lon, point.lat), measuredAt = measuredAt),
+                    measurement =
+                        LocationMeasurement(
+                            position = Position(point.lon, point.lat),
+                            horizontalAccuracy = accuracyMeters?.meters,
+                            measuredAt = measuredAt,
+                        ),
                     measurementMark = mark,
                 ),
             )
@@ -434,6 +454,191 @@ class GuidanceLocationRecoveryTest {
             provider.emitFix(route.points[0], t0 + 3.seconds, scheduler.timeSource.markNow() - 60.seconds)
             compose.mainClock.advanceTimeBy(100)
             assertEquals(route.points[2], directions.directions.value?.realPosition)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun rememberStartTrackGuidanceIgnoresCoarseFirstFixUntilGoodFixArrivesAndRequestsOnce() {
+        val line = listOf(GeoPoint(47.000, 8.500), GeoPoint(47.005, 8.500), GeoPoint(47.010, 8.500))
+        val matched =
+            Route(
+                seconds = 120.0,
+                meters = 1_110.0,
+                points = line,
+                steps =
+                    listOf(
+                        RouteStep("Head north.", Turn.Depart, 1_110.0, line.first(), shapeIndex = 0, seconds = 120.0),
+                        RouteStep("Arrive.", Turn.Arrive, 0.0, line.last(), shapeIndex = line.lastIndex, seconds = 0.0),
+                    ),
+            )
+        val tracePositions = ArrayList<GeoPoint>()
+        val routing =
+            object : Routing, TraceRouteRouting {
+                override suspend fun route(
+                    points: List<GeoPoint>,
+                    mode: TravelMode,
+                ): RouteAnswer = RouteAnswer.Unreachable
+
+                override suspend fun traceRoute(
+                    points: List<GeoPoint>,
+                    mode: TravelMode,
+                    vehicle: VehicleProfile,
+                    stopIndices: Set<Int>,
+                ): RouteAnswer {
+                    tracePositions += points.first()
+                    return RouteAnswer.Found(matched, "https://v.test")
+                }
+            }
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val directions =
+                DirectionsController(
+                    routing = routing,
+                    scope = scope,
+                    work = dispatcher,
+                    timeSource = scheduler.timeSource,
+                    camerasOnRoute = { _, _ -> null },
+                )
+            val provider = FakeLocationProvider()
+            val t0 = Instant.parse("2026-12-30T10:00:00Z")
+            lateinit var starter: TrackGuidanceStarter
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                val locationState = rememberLocationState(provider = provider)
+                rememberStartDirections(directions, locationState)
+                starter = rememberStartTrackGuidance(directions, locationState)
+            }
+            compose.mainClock.advanceTimeBy(100)
+
+            // Cached 1 km fix present before Start tap: must stay Locating with 0 trace requests.
+            val coarsePoint = GeoPoint(47.020, 8.520)
+            provider.emitFix(coarsePoint, t0, scheduler.timeSource.markNow(), accuracyMeters = 1_000.0)
+            compose.mainClock.advanceTimeBy(100)
+
+            val track = OpenTrack(Track("Hike", listOf(line)), "Hike", 1L)
+            starter.start(track, TravelMode.Walk)
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.Locating, directions.directions.value?.status)
+            assertEquals(0, tracePositions.size)
+
+            // A fresh fine fix arrives -> one trace request, starting from the fine position.
+            provider.emitFix(line.first(), t0 + 1.seconds, scheduler.timeSource.markNow(), accuracyMeters = 5.0)
+            compose.mainClock.advanceTimeBy(100)
+            scheduler.advanceUntilIdle()
+            assertEquals(1, tracePositions.size)
+            assertTrue(directions.directions.value?.status is RouteStatus.Found)
+            assertEquals(line.first(), directions.directions.value?.position)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun rememberStartTrackGuidanceWithApproximatePermissionShowsApproximateNoticeAndRecoversOnPrecise() {
+        val line = listOf(GeoPoint(47.000, 8.500), GeoPoint(47.005, 8.500), GeoPoint(47.010, 8.500))
+        val matched =
+            Route(
+                seconds = 120.0,
+                meters = 1_110.0,
+                points = line,
+                steps =
+                    listOf(
+                        RouteStep("Head north.", Turn.Depart, 1_110.0, line.first(), shapeIndex = 0, seconds = 120.0),
+                        RouteStep("Arrive.", Turn.Arrive, 0.0, line.last(), shapeIndex = line.lastIndex, seconds = 0.0),
+                    ),
+            )
+        var traceCalls = 0
+        val routing =
+            object : Routing, TraceRouteRouting {
+                override suspend fun route(
+                    points: List<GeoPoint>,
+                    mode: TravelMode,
+                ): RouteAnswer = RouteAnswer.Unreachable
+
+                override suspend fun traceRoute(
+                    points: List<GeoPoint>,
+                    mode: TravelMode,
+                    vehicle: VehicleProfile,
+                    stopIndices: Set<Int>,
+                ): RouteAnswer {
+                    traceCalls += 1
+                    return RouteAnswer.Found(matched, "https://v.test")
+                }
+            }
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            val directions =
+                DirectionsController(
+                    routing = routing,
+                    scope = scope,
+                    work = dispatcher,
+                    timeSource = scheduler.timeSource,
+                    camerasOnRoute = { _, _ -> null },
+                )
+            val provider = FakeLocationProvider()
+            provider.setPermission(LocationPermission.Granted(LocationAccuracyAuthorization.Approximate))
+            val t0 = Instant.parse("2026-12-30T10:00:00Z")
+            lateinit var starter: TrackGuidanceStarter
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                val locationState = rememberLocationState(provider = provider)
+                rememberStartDirections(directions, locationState)
+                starter = rememberStartTrackGuidance(directions, locationState)
+            }
+            compose.mainClock.advanceTimeBy(100)
+            provider.emitFix(GeoPoint(47.020, 8.520), t0, scheduler.timeSource.markNow(), accuracyMeters = 2_000.0)
+            compose.mainClock.advanceTimeBy(100)
+
+            starter.start(OpenTrack(Track("Approx", listOf(line)), "Approx", 2L), TravelMode.Walk)
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.Approximate), directions.directions.value?.status)
+            assertEquals(0, traceCalls)
+
+            // Revoking location permission updates NoLocation from Approximate to AccessOff, and restoring Approximate updates back.
+            provider.setPermission(LocationPermission.NotGranted(canRequest = false))
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.AccessOff), directions.directions.value?.status)
+
+            provider.setPermission(LocationPermission.Granted(LocationAccuracyAuthorization.Approximate))
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.Approximate), directions.directions.value?.status)
+
+            // Transitioning from NoFix -> Approximate -> Precise updates the notice and resumes locating.
+            provider.setPermission(LocationPermission.Granted(LocationAccuracyAuthorization.Precise))
+            compose.mainClock.advanceTimeBy(100)
+            starter.start(OpenTrack(Track("NoFix", listOf(line)), "NoFix", 3L), TravelMode.Walk)
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.Locating, directions.directions.value?.status)
+            directions.locationMissing(NoLocationReason.NoFix)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.NoFix), directions.directions.value?.status)
+
+            provider.setPermission(LocationPermission.Granted(LocationAccuracyAuthorization.Approximate))
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.Approximate), directions.directions.value?.status)
+
+            provider.setPermission(LocationPermission.Granted(LocationAccuracyAuthorization.Precise))
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.Locating, directions.directions.value?.status)
+            provider.emitFix(line.first(), t0 + 1.seconds, scheduler.timeSource.markNow(), accuracyMeters = 5.0)
+            compose.mainClock.advanceTimeBy(100)
+            scheduler.advanceUntilIdle()
+            assertEquals(1, traceCalls)
+            assertTrue(directions.directions.value?.status is RouteStatus.Found)
+
+            // Transitioning from Approximate to Precise while device location is Unavailable immediately reports LocationOff.
+            provider.setPermission(LocationPermission.Granted(LocationAccuracyAuthorization.Approximate))
+            compose.mainClock.advanceTimeBy(100)
+            starter.start(OpenTrack(Track("LocationOff", listOf(line)), "LocationOff", 4L), TravelMode.Walk)
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.Approximate), directions.directions.value?.status)
+
+            provider.emitUnavailable()
+            compose.mainClock.advanceTimeBy(100)
+            provider.setPermission(LocationPermission.Granted(LocationAccuracyAuthorization.Precise))
+            compose.mainClock.advanceTimeBy(100)
+            assertEquals(RouteStatus.NoLocation(NoLocationReason.LocationOff), directions.directions.value?.status)
         } finally {
             scope.cancel()
         }

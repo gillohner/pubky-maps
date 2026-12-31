@@ -240,8 +240,10 @@ import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.SharedFile
+import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackPanel
 import to.pubky.maps.tracks.TrackSheet
+import to.pubky.maps.tracks.shownProfile
 import to.pubky.maps.typed.TypedPlaceUi
 import to.pubky.maps.typed.TypedServices
 import to.pubky.maps.typed.mergeTypedPosts
@@ -489,6 +491,8 @@ data class MapTrackConfig(
     val onShare: ((trimEnds: Boolean) -> Unit)? = null,
     val saved: Boolean = false,
     val onSave: (() -> Unit)? = null,
+    val onSelectMode: ((TravelMode) -> Unit)? = null,
+    val onReverse: (() -> Unit)? = null,
     val isRouteSaved: (Directions, String) -> Boolean = { _, _ -> false },
     val onSaveRoute: ((Directions, String) -> Unit)? = null,
     val savedMessages: Flow<SavedRouteMessage> = emptyFlow(),
@@ -895,7 +899,7 @@ fun MapRoute(
             openTapped = ::openTapped,
             routes =
                 MapStyleRouteState(
-                    shownTrack = shownTrack,
+                    shownTrack = shownTrack.takeUnless { guiding && directionsState?.isSavedRoute == true },
                     openTrack = openTrack,
                     trackMark = trackMark,
                     routePoints = routePoints,
@@ -1352,6 +1356,8 @@ private fun MapRouteSessionAndOverlays(
         if (guiding) {
             pickingMapEnd = null
             if (shownUri != null && shownUri != open.placeUri) directions.close()
+        } else if (open.isSavedRoute) {
+            directions.close()
         } else if (shownUri == null && !linkOpening && pickingMapEnd == null) {
             directions.close()
         }
@@ -1677,7 +1683,7 @@ private fun KeepLastRouteEffect(
     val routeHostPlace = routeHostPlaceState.value
     LaunchedEffect(restoredLastRoute, directionsState, routeHostPlace) {
         if (!restoredLastRoute || lastRoute == null) return@LaunchedEffect
-        val open = directionsState
+        val open = directionsState?.takeUnless { it.isSavedRoute }
         if (open == null) {
             lastRoute.save(null)
         } else {
@@ -4096,6 +4102,7 @@ private fun DetailLayersIdleEffects(
 internal class MapDirectionsState(
     val startDirections: StartDirections?,
     val directionsUi: DirectionsUi?,
+    val startTrackGuidance: ((OpenTrack, TravelMode) -> Unit)? = null,
 )
 
 @Composable
@@ -4220,14 +4227,19 @@ private fun rememberMapDirections(
         mapState.moveToStep(moves, step.at, pageRoomsOf(open.placeUri))
     }
     val startDirections = directions?.let { rememberStartDirections(it, locationState) }
+    val startTrackGuidance = directions?.let { rememberStartTrackGuidance(it, locationState, guidanceBackground) }
     val settingsLauncher = rememberSystemSettingsLauncher()
     // Back from the phone's location setting (Turn on location, or the user's own way there): the
     // position is asked for again, as Try again would, instead of the card still saying location is off.
     val directionsNow by rememberUpdatedState(directionsState)
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val waiting = directionsNow
-        if (startDirections != null && waiting != null && asksAgainOnReturn(waiting.status)) {
-            startDirections.again(waiting)
+        if (waiting != null && asksAgainOnReturn(waiting.status)) {
+            if (waiting.isSavedRoute) {
+                startTrackGuidance?.retryLocation()
+            } else {
+                startDirections?.again(waiting)
+            }
         }
     }
     val openLink = rememberSafeLinkOpener()
@@ -4396,7 +4408,7 @@ private fun rememberMapDirections(
         } else {
             null
         }
-    return MapDirectionsState(startDirections, directionsUi)
+    return MapDirectionsState(startDirections, directionsUi, startTrackGuidance?.start)
 }
 
 @Composable
@@ -4406,6 +4418,9 @@ internal fun rememberOpenTrackUi(
     onShareTrack: ((trimEnds: Boolean) -> Unit)?,
     trackSaved: Boolean,
     onSaveTrack: (() -> Unit)?,
+    onStartTrack: ((OpenTrack, TravelMode) -> Unit)? = null,
+    onSelectTrackMode: ((TravelMode) -> Unit)? = null,
+    onReverseTrack: (() -> Unit)? = null,
     placeOpen: Boolean,
     searchOpen: Boolean,
     mapTaken: Boolean,
@@ -4431,6 +4446,9 @@ internal fun rememberOpenTrackUi(
         onShareTrack = onShareTrack,
         trackSaved = trackSaved,
         onSaveTrack = onSaveTrack,
+        onStartTrack = onStartTrack,
+        onSelectTrackMode = onSelectTrackMode,
+        onReverseTrack = onReverseTrack,
         placeOpen = placeOpen,
         searchOpen = searchOpen,
         mapTaken = mapTaken,
@@ -4463,6 +4481,9 @@ fun rememberOpenTrackSlot(
     onCardPlacedFor: (Long) -> Unit,
     startDirections: StartDirections?,
     openTapped: (PlaceRef) -> Unit,
+    onStartTrack: ((OpenTrack, TravelMode) -> Unit)? = null,
+    onSelectTrackMode: ((TravelMode) -> Unit)? = null,
+    onReverseTrack: (() -> Unit)? = null,
 ): PlacePageSlot? {
     // The track's card shows on a map with no place, search, guidance or area picker open on it.
     val trackCard =
@@ -4475,7 +4496,9 @@ fun rememberOpenTrackSlot(
         }
     // The track's sheet, at the stop it rests at (per opening), and whether it is on the screen: Back
     // slides it out first, and the track closes once it is off.
-    var trackStop by rememberSaveable(trackCard?.openedAt) { mutableStateOf(SheetStop.Lowest) }
+    var trackStop by rememberSaveable(trackCard?.openedAt) {
+        mutableStateOf(trackCard?.let { initialTrackSheetStop(it.track) } ?: SheetStop.Lowest)
+    }
     var trackSheetShown by remember { mutableStateOf(false) }
     SystemBack(enabled = trackCard != null) { if (trackSheetShown) trackStop = SheetStop.Hidden else onCloseTrack() }
     // A place, a search or directions over the track take its mark away with its card.
@@ -4483,6 +4506,7 @@ fun rememberOpenTrackSlot(
     LaunchedEffect(trackCardShown) { onTrackMarkChange(keptTrackMark(trackMark, trackCardShown)) }
     return trackCard?.takeIf { !hasPlacePage }?.let { open ->
         val toStart = trackStartDirections(open, startDirections, openTapped)
+        val onStart = onStartTrack?.let { start -> { mode: TravelMode -> start(open, mode) } }
         val mark = trackMark?.takeIf { it.openedAt == open.openedAt }?.fraction
         val onMark = { at: Double -> onTrackMarkChange(TrackMarkAt(open.openedAt, at)) }
         PlacePageSlot(
@@ -4506,6 +4530,9 @@ fun rememberOpenTrackSlot(
                         onShare = onShareTrack,
                         saved = trackSaved,
                         onSave = onSaveTrack,
+                        onStart = onStart,
+                        onSelectMode = onSelectTrackMode,
+                        onReverse = onReverseTrack,
                         onDirectionsToStart = toStart,
                         profileMark = mark,
                         onProfileMark = onMark,
@@ -4520,6 +4547,9 @@ fun rememberOpenTrackSlot(
                     onShare = onShareTrack,
                     saved = trackSaved,
                     onSave = onSaveTrack,
+                    onStart = onStart,
+                    onSelectMode = onSelectTrackMode,
+                    onReverse = onReverseTrack,
                     onDirectionsToStart = toStart,
                     profileMark = mark,
                     onProfileMark = onMark,
@@ -4528,6 +4558,9 @@ fun rememberOpenTrackSlot(
         )
     }
 }
+
+/** Opens tracks without an elevation profile at [SheetStop.Half] so **Start** shows right away. */
+internal fun initialTrackSheetStop(track: Track): SheetStop = if (shownProfile(track) == null) SheetStop.Half else SheetStop.Lowest
 
 internal fun mapControlsUi(
     connected: Boolean,

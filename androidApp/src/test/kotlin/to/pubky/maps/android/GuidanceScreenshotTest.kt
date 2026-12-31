@@ -36,6 +36,7 @@ import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.RouteStep
+import to.pubky.maps.routing.SavedRouteTarget
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.Turn
 import to.pubky.maps.search.AlongRoutePlace
@@ -152,6 +153,8 @@ class GuidanceScreenshotTest {
     private fun offRoute(changed: (Directions) -> Directions) =
         guidance(onTheWay.copy(offRoute = true, offBy = 120.0)).let { it.copy(directions = changed(it.directions)) }
 
+    private fun offSavedRoute() = offRoute { it.copy(savedRoute = SavedRouteTarget("Rigi loop", emptyList(), reachedLine = true)) }
+
     @Composable
     private fun Guiding(
         ui: GuidanceUi,
@@ -223,6 +226,24 @@ class GuidanceScreenshotTest {
         capture("guidance-off-route", Device.Tablet, dark = false) {
             Guiding(guidance(onTheWay.copy(offRoute = true, offBy = 120.0), following = false))
         }
+
+    /** Off a saved route: nothing asked by itself, Continue from here takes the route up from the user's place. */
+    @Test
+    fun savedRouteOffRoutePhoneLight() = capture("guidance-saved-route-off", Device.Phone, dark = false) { Guiding(offSavedRoute()) }
+
+    @Test
+    fun savedRouteOffRoutePhoneDark() = capture("guidance-saved-route-off", Device.Phone, dark = true) { Guiding(offSavedRoute()) }
+
+    @Test
+    fun savedRouteOffRouteTabletLight() = capture("guidance-saved-route-off", Device.Tablet, dark = false) { Guiding(offSavedRoute()) }
+
+    @Test
+    fun savedRouteOffRouteLargeFontPhoneLight() =
+        capture("guidance-saved-route-off", Device.Phone, dark = false, largeFont = true) { Guiding(offSavedRoute()) }
+
+    @Test
+    fun savedRouteOffRouteLargeFontPhoneDark() =
+        capture("guidance-saved-route-off", Device.Phone, dark = true, largeFont = true) { Guiding(offSavedRoute()) }
 
     /** Only approximate location is allowed: why the map stands still, under the turn, with Allow. */
     @Test

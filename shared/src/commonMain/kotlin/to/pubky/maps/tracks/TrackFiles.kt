@@ -22,14 +22,20 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.encodeUtf8
 import to.pubky.maps.routes.SavedRoutesController
+import to.pubky.maps.routing.TravelMode
 import kotlin.time.Clock
 
 /** What reading a file another app handed over gave. */
 sealed interface TrackFile {
-    /** The file's [text], and its [name] as the other app gave it ("Uetliberg.gpx"), when it gave one. */
+    /**
+     * The file's [text], and its [name] as the other app gave it ("Uetliberg.gpx"), when it gave one,
+     * plus optional [savedMode] and [reversed] state restored for kept tracks and saved routes.
+     */
     data class Read(
         val name: String?,
         val text: String,
+        val savedMode: TravelMode? = null,
+        val reversed: Boolean = false,
     ) : TrackFile
 
     /** Larger than [TrackFiles.MAX_BYTES]: not read. */
@@ -60,6 +66,10 @@ data class OpenTrack(
     val gpxHash: String? = null,
     /** Whether the map should fit to this track and close any open place when shown. */
     val fitOnOpen: Boolean = true,
+    /** Travel mode saved with this route (or chosen once by the user for an external GPX track). */
+    val mode: TravelMode? = null,
+    /** True when the user flipped the track's direction via More -> Reverse direction. */
+    val reversed: Boolean = false,
 ) {
     companion object {
         /** The [openedAt] of a track kept from an earlier run: shown where the user left the map. */
@@ -121,6 +131,9 @@ class TrackFiles(
 
     /** The [OpenTrack.openedAt] of the track whose file the phone keeps; null when it keeps none written in this run or read back. */
     private var keptFor: Long? = null
+
+    /** The kept file last read or written for [keptFor], so mode/reversal updates re-write metadata cleanly. */
+    private var keptRead: TrackFile.Read? = null
 
     /** The file being read to share; a second tap while it is read opens no second share sheet. */
     private var sharing: Job? = null
@@ -190,11 +203,13 @@ class TrackFiles(
                                     keptTrack = null
                                     _state.value =
                                         OpenTrack(
-                                            track,
-                                            titleOf(track, file.name),
-                                            opened,
+                                            track = if (file.reversed) track.reversed() else track,
+                                            title = titleOf(track, file.name),
+                                            openedAt = opened,
                                             gpxHash = hash,
                                             fitOnOpen = fitPendingToken == token,
+                                            mode = file.savedMode,
+                                            reversed = file.reversed,
                                         )
                                     keep(file, opened)
                                     null
@@ -228,6 +243,7 @@ class TrackFiles(
         name: String?,
         text: String,
         preferName: Boolean = false,
+        mode: TravelMode? = null,
     ) {
         job?.cancel()
         asked++
@@ -262,13 +278,47 @@ class TrackFiles(
                             opened,
                             gpxHash = hash,
                             fitOnOpen = fitPendingToken == token,
+                            mode = mode,
                         )
-                    keep(TrackFile.Read(name = title, text = text), opened)
+                    keep(TrackFile.Read(name = title, text = text, savedMode = mode), opened)
                 } finally {
                     if (activeOpenToken == token) activeOpenToken = 0L
                     updateOpening()
                 }
             }
+    }
+
+    /** Records the user's chosen travel [mode] on the currently open track and persists it. */
+    fun setMode(mode: TravelMode) {
+        val current = _state.value ?: return
+        if (current.mode == mode) return
+        _state.value = current.copy(mode = mode)
+        updateKeptMetadata(current.openedAt, savedMode = mode, reversed = current.reversed)
+    }
+
+    /** Reverses the direction of the currently open track (keeping [OpenTrack.openedAt] and [OpenTrack.gpxHash]) and persists it. */
+    fun reverse() {
+        val current = _state.value ?: return
+        if (current.track.lines.isEmpty()) return
+        val nextReversed = !current.reversed
+        _state.value = current.copy(track = current.track.reversed(), reversed = nextReversed)
+        updateKeptMetadata(current.openedAt, savedMode = current.mode, reversed = nextReversed)
+    }
+
+    private fun updateKeptMetadata(
+        openedAt: Long,
+        savedMode: TravelMode?,
+        reversed: Boolean,
+    ) {
+        val store = kept ?: return
+        scope.launch {
+            keeping.withLock {
+                if (keptFor != openedAt) return@withLock
+                val existing = keptRead ?: ignoringFailure { store.read() } ?: return@withLock
+                val updated = existing.copy(savedMode = savedMode, reversed = reversed)
+                if (ignoringFailure { store.keep(updated) } != null) keptRead = updated
+            }
+        }
     }
 
     /** Returns the kept GPX file text for [openedAt], or null if unavailable or superseded. */
@@ -299,6 +349,7 @@ class TrackFiles(
         scope.launch {
             keeping.withLock {
                 keptFor = null
+                keptRead = null
                 ignoringFailure { store.forget() }
             }
         }
@@ -365,7 +416,11 @@ class TrackFiles(
             keeping.withLock {
                 // Whatever the phone held before is gone or half replaced once a write is tried.
                 keptFor = null
-                if (ignoringFailure { store.keep(file) } != null) keptFor = openedAt
+                keptRead = null
+                if (ignoringFailure { store.keep(file) } != null) {
+                    keptFor = openedAt
+                    keptRead = file
+                }
             }
         }
     }
@@ -373,7 +428,12 @@ class TrackFiles(
     private suspend fun readKept(store: KeptTrackStore): OpenTrack? {
         val file =
             keeping.withLock {
-                ignoringFailure { store.read() }?.also { if (keptFor == null) keptFor = OpenTrack.KEPT }
+                ignoringFailure { store.read() }?.also {
+                    if (keptFor == null) {
+                        keptFor = OpenTrack.KEPT
+                        keptRead = it
+                    }
+                }
             } ?: return null
         val parsed =
             withContext(parsing) {
@@ -386,7 +446,15 @@ class TrackFiles(
                 }
             } ?: return null
         val (track, hash) = parsed
-        return OpenTrack(track, titleOf(track, file.name), OpenTrack.KEPT, gpxHash = hash)
+        val shownTrack = if (file.reversed) track.reversed() else track
+        return OpenTrack(
+            track = shownTrack,
+            title = titleOf(shownTrack, file.name),
+            openedAt = OpenTrack.KEPT,
+            gpxHash = hash,
+            mode = file.savedMode,
+            reversed = file.reversed,
+        )
     }
 
     /** [block]'s answer, or null when it failed: the phone's storage must never crash the app. */

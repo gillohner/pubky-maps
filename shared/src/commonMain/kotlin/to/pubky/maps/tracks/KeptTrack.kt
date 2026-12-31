@@ -8,6 +8,7 @@ import okio.FileSystem
 import okio.Path
 import okio.buffer
 import okio.use
+import to.pubky.maps.routing.TravelMode
 
 /** Keeps the file of the track shown on the phone, so the track shows again after the app was closed. */
 interface KeptTrackStore {
@@ -40,8 +41,9 @@ class KeptTrackFile(
             // grows at most threefold as UTF-8 (a byte that is not UTF-8 is read as U+FFFD).
             if (size > 3 * TrackFiles.MAX_BYTES + MAX_NAME_BYTES) return@withContext null
             fileSystem.source(file).buffer().use { source ->
-                val name = source.readUtf8Line() ?: return@use null
-                TrackFile.Read(name = name.takeIf { it.isNotEmpty() }, text = source.readUtf8())
+                val header = source.readUtf8Line() ?: return@use null
+                val (name, savedMode, reversed) = parseHeader(header)
+                TrackFile.Read(name = name, text = source.readUtf8(), savedMode = savedMode, reversed = reversed)
             }
         }
 
@@ -50,7 +52,7 @@ class KeptTrackFile(
             val target = path()
             val side = target.parent!! / "${target.name}.new"
             fileSystem.sink(side).buffer().use { sink ->
-                sink.writeUtf8(oneLine(file.name)).writeUtf8("\n").writeUtf8(file.text)
+                sink.writeUtf8(encodeHeader(file)).writeUtf8("\n").writeUtf8(file.text)
             }
             fileSystem.atomicMove(side, target)
         }
@@ -69,13 +71,35 @@ class KeptTrackFile(
         const val MAX_NAME_BYTES = 4L * 1024
 
         const val MAX_NAME_CHARS = 255
+        const val META_SEPARATOR = '\u0000'
 
         /** The file's name on one line: line breaks (a name could hold one) become spaces. */
         fun oneLine(name: String?): String =
             name
                 .orEmpty()
-                .map { if (it == '\n' || it == '\r') ' ' else it }
+                .map { if (it == '\n' || it == '\r' || it == META_SEPARATOR) ' ' else it }
                 .joinToString("")
                 .take(MAX_NAME_CHARS)
+
+        fun encodeHeader(file: TrackFile.Read): String {
+            val base = oneLine(file.name)
+            if (file.savedMode == null && !file.reversed) return base
+            val modePart = file.savedMode?.name.orEmpty()
+            val revPart = if (file.reversed) "1" else "0"
+            return "$base$META_SEPARATOR$modePart,$revPart"
+        }
+
+        fun parseHeader(header: String): Triple<String?, TravelMode?, Boolean> {
+            val sep = header.indexOf(META_SEPARATOR)
+            if (sep < 0) return Triple(header.takeIf { it.isNotEmpty() }, null, false)
+            val name = header.substring(0, sep).takeIf { it.isNotEmpty() }
+            val meta = header.substring(sep + 1)
+            val comma = meta.indexOf(',')
+            val modeStr = if (comma >= 0) meta.substring(0, comma) else meta
+            val revStr = if (comma >= 0) meta.substring(comma + 1) else ""
+            val mode = TravelMode.entries.firstOrNull { it.name == modeStr }
+            val reversed = revStr == "1"
+            return Triple(name, mode, reversed)
+        }
     }
 }

@@ -65,7 +65,7 @@ in [Privacy](features/privacy.md#what-servers-learn). Paths are under
   servers can be changed, and Offline mode asks none of them.
 - **Pinakes learns the links of your Bookmarks, Tags and Collections** kept on your homeserver, private
   ones too, when it names them. `geo:` points and what you keep on the phone only stay out.
-- **The routing server learns both ends of a route,** also when one is a point of your own.
+- **The routing server learns both ends of a route,** also when one is a point of your own, and **on Start of a saved route or GPX track online it receives the whole line** (off in Offline mode).
 - **The session opens without a screen lock,** so it can be restored when the app starts.
 - **One key signs the update feed and the region list.** The list names its kind and the feed names
   none, and the app refuses one in place of the other.
