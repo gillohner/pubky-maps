@@ -881,6 +881,77 @@ class ChargerAndFuelUiTest {
     }
 
     @Test
+    fun westernAustraliaFuelPageDisplaysAudPricesPetrol91AndFuelWatchSourceLink() {
+        val openedUrls = mutableListOf<String>()
+        val auMeta =
+            FuelCountryMeta(
+                country = "au",
+                sourceName = "FuelWatch",
+                sourceUrl = "https://www.fuelwatch.wa.gov.au/",
+                currency = "AUD",
+                rhythmHours = 36,
+                priceRhythmHours = 48,
+                fetchedAt = 1_798_664_435L,
+                sourceUpdatedAt = 1_798_664_435L,
+                file = "au.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "wa-111111111111",
+                country = "au",
+                lat = -31.955,
+                lon = 115.860,
+                brand = "Reddy Express",
+                name = "Shell Reddy Express Perth",
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Petrol91, 1.677, updatedAtEpochSec = 1_798_664_435L, currency = "AUD"),
+                        FuelPriceEntry(FuelGrade.Diesel, 2.027, updatedAtEpochSec = 1_798_664_435L, currency = "AUD"),
+                    ),
+            )
+        val page =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/7010",
+                        name = "Shell Express",
+                        point = GeoPoint(-31.955, 115.860),
+                        osm = OsmId(OsmType.Node, 7010),
+                        source = PlaceSource.Map,
+                        address = "100 Sample Hwy, Perth",
+                        category = "Petrol station",
+                    ),
+                loading = emptySet(),
+                fuelPrices = FuelStationPrices(station, auMeta),
+            )
+        val actions = signedOutActions.copy(onOpenLink = { openedUrls += it })
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    placePage = placeSlot(page, fixedPlaceContext(), actions = actions, stop = SheetStop.Full),
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Fuel prices").assertIsDisplayed()
+        compose.onNodeWithText("Petrol 91").assertIsDisplayed()
+        compose.onNodeWithText("A$1.677/L").assertIsDisplayed()
+        compose.onNodeWithText("A$2.027/L").assertIsDisplayed()
+        compose.onNodeWithText("Source: FuelWatch").performClick()
+        assertEquals(listOf("https://www.fuelwatch.wa.gov.au/"), openedUrls)
+    }
+
+    @Test
     fun luxembourgMaxFuelPricesShowAtMostInSearchAndPlacePage() {
         val openedUrls = mutableListOf<String>()
         val luMeta =

@@ -155,7 +155,7 @@ internal val Service.description: String
 
             Service.FuelPrices -> {
                 "Per-country fuel price feeds for Denmark, France, Spain, Italy, Austria, Portugal, Slovenia, Croatia, " +
-                    "Luxembourg, Belgium and Iceland. The phone downloads whole-country files and never sends your position. Off in Offline mode."
+                    "Luxembourg, Belgium, Iceland and Western Australia. The phone downloads whole-country files and never sends your position. Off in Offline mode."
             }
 
             Service.Departures -> {

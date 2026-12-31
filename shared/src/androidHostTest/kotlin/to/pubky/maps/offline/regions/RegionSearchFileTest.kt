@@ -352,6 +352,23 @@ class RegionSearchFileTest {
     }
 
     @Test
+    fun aBoxWithAnEdgeThatIsNotANumberHoldsNoPlaces() {
+        val view = seldwyla.view!!
+        val boxes =
+            listOf(
+                view.copy(west = Double.NaN),
+                view.copy(east = Double.NaN),
+                view.copy(south = Double.NaN),
+                view.copy(north = Double.NaN),
+            )
+        for (box in boxes) {
+            assertEquals(0L, file.countIn(box), "countIn $box")
+            assertEquals(emptyList(), file.wheelchairIn(box), "wheelchairIn $box")
+            assertEquals(emptyList(), file.bitcoinIn(box), "bitcoinIn $box")
+        }
+    }
+
+    @Test
     fun wheelchairInBoxFiltersNonPlaceKindsAndKeepsSouthWestEdgesOnly() {
         val dbPath = File(dir, "edges-kinds.search.db")
         DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->

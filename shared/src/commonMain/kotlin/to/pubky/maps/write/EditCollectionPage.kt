@@ -69,6 +69,7 @@ import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.floatingLabelClearance
 import to.pubky.maps.ui.reorderAccessibilityActions
 
 /** Test tag of a collection place row's drag handle in [EditCollectionPage]. */
@@ -618,7 +619,7 @@ private fun EditPlaceNotePage(
                         } else {
                             null
                         },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().floatingLabelClearance("Note (optional)"),
                 )
             }
         }

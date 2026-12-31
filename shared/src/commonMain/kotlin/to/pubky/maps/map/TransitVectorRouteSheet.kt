@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.routing.TrackSegment
+import to.pubky.maps.routing.TransitBadgeTitleRow
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitLineColorBadge
 import to.pubky.maps.routing.TransitTimelineTrack
@@ -195,23 +196,23 @@ fun TransitVectorRouteHeader(
         } else {
             Spacer(Modifier.width(Space.md))
         }
-        Row(
-            Modifier.weight(1f).padding(vertical = Space.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        ) {
-            TransitLineColorBadge(
-                mode = route.mode,
-                label = badgeLabelOf(route),
-                color = color,
-            )
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        TransitBadgeTitleRow(
+            badge = {
+                TransitLineColorBadge(
+                    mode = route.mode,
+                    label = badgeLabelOf(route),
+                    color = color,
+                )
+            },
+            title = {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            modifier = Modifier.weight(1f).padding(vertical = Space.xs),
+        )
         if (onClose != null) {
             IconButton(onClick = onClose) {
                 Icon(AppIcons.Close, contentDescription = "Close")

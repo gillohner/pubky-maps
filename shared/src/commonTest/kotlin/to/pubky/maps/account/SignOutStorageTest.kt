@@ -2,15 +2,19 @@ package to.pubky.maps.account
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.status.ServiceHealth
+import to.pubky.maps.status.ServicePart
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -23,14 +27,15 @@ import kotlin.test.assertTrue
 class SignOutStorageTest {
     private val secrets = MemorySecretStore()
     private val cache = MemoryAccountCache()
+    private val health = ServiceHealth()
     private var core = FakePubkyCore()
 
-    private fun TestScope.controller(): AccountController =
+    private fun TestScope.controller(secretStore: SecretStore = secrets): AccountController =
         AccountController(
             createCore = { core },
-            secrets = secrets,
+            secrets = secretStore,
             cache = cache,
-            health = ServiceHealth(),
+            health = health,
             scope = backgroundScope,
             io = StandardTestDispatcher(testScheduler),
             now = { 1_000L },
@@ -326,4 +331,173 @@ class SignOutStorageTest {
             assertIs<AccountState.SignedOut>(account.state.value)
             assertNull(secrets.values[SecretStore.SESSION])
         }
+
+    @Test
+    fun offlineStartWithNothingCachedStillSignsInWhenNetworkReturns() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            val account = controller()
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(AccountState.Loading, account.state.value)
+            assertEquals(listOf("grant-secret"), core.restored)
+
+            core.restore = { AccountSession(USER, "homeserver") }
+            account.onNetworkAvailable()
+            runCurrent()
+
+            val signedIn = assertIs<AccountState.SignedIn>(account.state.value)
+            assertEquals(USER, signedIn.user.publicKey)
+            assertEquals(Connection.Online, signedIn.connection)
+            assertEquals(listOf("grant-secret", "grant-secret"), core.restored)
+        }
+
+    @Test
+    fun unavailableStaysUnavailableAcrossForegroundAndNetworkReturn() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            var creates = 0
+            val account =
+                AccountController(
+                    createCore = {
+                        creates++
+                        throw Error("libpubky_maps_core.so not found")
+                    },
+                    secrets = secrets,
+                    cache = cache,
+                    health = ServiceHealth(),
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { 1_000L },
+                    webPages = FakeWebPagePlaces(),
+                )
+            account.start()
+            runCurrent()
+            assertIs<AccountState.Unavailable>(account.state.value)
+
+            account.onForeground()
+            account.onNetworkAvailable()
+            account.refresh()
+            account.refreshAfterChange()
+            account.prepareSignIn()
+            runCurrent()
+
+            assertIs<AccountState.Unavailable>(account.state.value)
+            assertNull(signIn(account))
+            assertEquals(1, creates)
+        }
+
+    @Test
+    fun loadingFailureToSignedOutNeverRestoresOnNetworkReturn() =
+        runTest {
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            val account = controller()
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(AccountState.Loading, account.state.value)
+            assertEquals(1, core.restored.size)
+
+            account.start(prepare = { throw IllegalStateException("storage error") })
+            runCurrent()
+            assertIs<AccountState.SignedOut>(account.state.value)
+
+            // Even if Homeserver remained marked missing, SignedOut must not reconnect or restore.
+            health.failed(ServicePart.Homeserver)
+            core.restore = { AccountSession(USER, "homeserver") }
+            account.onNetworkAvailable()
+            runCurrent()
+
+            assertEquals(1, core.restored.size, "signed-out state does not reconnect or restore")
+            assertIs<AccountState.SignedOut>(account.state.value)
+        }
+
+    @Test
+    fun restoreNeverReadsOrRestoresUnderASignedOutMark() =
+        runTest {
+            val reads = mutableListOf<String>()
+            val trackedSecrets =
+                object : SecretStore by secrets {
+                    override suspend fun read(name: String): String? {
+                        reads += name
+                        return secrets.read(name)
+                    }
+                }
+            secrets.values[SecretStore.SESSION] = "grant-secret"
+            cache.stored = CachedAccount(USER, "Ada", 500, emptyList(), emptyList())
+            val account = controller(secretStore = trackedSecrets)
+            account.start()
+            account.onForeground()
+            runCurrent()
+            assertEquals(1, core.restored.size)
+            reads.clear()
+
+            // Mark appears on disk before a reconnect runs; SESSION is neither read nor restored.
+            secrets.values[SecretStore.SIGNED_OUT] = ""
+            core.restore = { AccountSession(USER, "homeserver") }
+            account.onNetworkAvailable()
+            runCurrent()
+
+            assertFalse(SecretStore.SESSION in reads, "SESSION must not be read when SIGNED_OUT exists")
+            assertEquals(1, core.restored.size, "restore skips reading/restoring when SIGNED_OUT mark exists")
+            assertEquals(Connection.Offline, assertIs<AccountState.SignedIn>(account.state.value).connection)
+        }
+
+    @Test
+    fun anInFlightRestoreWhenASignInStartsNeverInstallsItsSession() =
+        runTest {
+            inFlightRestoreAcrossSignIn(nonCancellable = false)
+        }
+
+    @Test
+    fun aNonCancellableInFlightRestoreWhenASignInStartsNeverInstallsItsSession() =
+        runTest {
+            inFlightRestoreAcrossSignIn(nonCancellable = true)
+        }
+
+    private suspend fun TestScope.inFlightRestoreAcrossSignIn(nonCancellable: Boolean) {
+        secrets.values.clear()
+        secrets.values[SecretStore.SESSION] = "grant-secret"
+        cache.stored = null
+        core = FakePubkyCore()
+        val restoreStarted = CompletableDeferred<Unit>()
+        val restoreGate = CompletableDeferred<Unit>()
+        core.restore = { secret ->
+            restoreStarted.complete(Unit)
+            if (nonCancellable) {
+                withContext(NonCancellable) {
+                    restoreGate.await()
+                    val session = AccountSession(USER, "homeserver")
+                    core.installed = SignInStep.SignedIn(session, secret)
+                    session
+                }
+            } else {
+                restoreGate.await()
+                val session = AccountSession(USER, "homeserver")
+                core.installed = SignInStep.SignedIn(session, secret)
+                session
+            }
+        }
+        val account = controller()
+        account.start()
+        runCurrent()
+        assertEquals(AccountState.Loading, account.state.value)
+        assertTrue(restoreStarted.isCompleted)
+
+        // Loading transitions to SignedOut while restoreJob is suspended inside core.restoreSession.
+        account.start(prepare = { throw IllegalStateException("storage error") })
+        val signInDeferred = async { account.signIn() }
+        runCurrent()
+        restoreGate.complete(Unit)
+        runCurrent()
+
+        val link = requireNotNull(signInDeferred.await())
+        assertEquals(core.link(1).url, link)
+        account.onForeground()
+        runCurrent()
+
+        assertNull(core.installed, "in-flight restore did not leave the old session installed")
+        assertEquals(AccountState.SigningIn(link = link), account.state.value)
+    }
 }

@@ -35,6 +35,7 @@ import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.floatingLabelClearance
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.KeptBadge
 import to.pubky.maps.write.WritePage
@@ -169,7 +170,7 @@ fun NotePage(
                 isError = left < 0,
                 minLines = 6,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp),
+                modifier = Modifier.fillMaxWidth().floatingLabelClearance("What is wrong or missing?").heightIn(min = 160.dp),
             )
             (send as? NoteSend.NotSent)?.let {
                 Text(

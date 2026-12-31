@@ -78,7 +78,7 @@ width on a wide screen). It slides down from the top and fades in while the bar 
 | The start and the destination ("Your location → Kunsthaus") | A tap on an end opens the search for that end ([Another start or destination](#another-start-or-destination)) |
 | **Add stop** | Opens route search to add an intermediate stop between the start and the destination (up to 8 stops; not offered in **Transit**; offers **Overnight near 20:00** when a found road route reaches 20:00 more than 15 km ahead) |
 | Swap | Routes the other way, reversing start, destination, and all stops ([Swap](#swap)) |
-| **Car**, **Bike**, **Walk**, **Transit** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked (at large font sizes, icons stack above labels so all four fit) |
+| **Car**, **Bike**, **Walk**, **Transit** | Tabs: the mode picked is in the app's colour over a line as wide as its icon and word, which slides to the next mode picked (at large font sizes, icons stack above labels; on narrow screens, extra space goes to wider labels or the tabs wrap onto two rows so none is cut) |
 | **Route options** | For **Car**, opens **Avoid motorways**, **Avoid tolls** and **Avoid ferries** switches and **My vehicle**; once avoids are on, the button names them instead |
 
 - Without stops, the two ends share one line. When their names do not fit on it (a long name, a
@@ -550,8 +550,8 @@ planning fades out under them; when it ends they slide out again and route plann
   nearby stops first. The top 8 candidates get exact extra detour minutes from the routing server,
   measured from your position to the point of the route 15 km past the farthest of them (or to the
   next stop or the destination when that is nearer), so trips of any length get minutes; they sort
-  by fewest detour minutes then distance ahead. For **Fuel** in supported European
-  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`; Luxembourg and Belgium
+  by fewest detour minutes then distance ahead. For **Fuel** in supported
+  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, and Western Australia in `au`; Luxembourg and Belgium
   show `"At most: …"` legal maximums when a station has no own price, respecting `addr:country` first
   and withholding untagged legal maximums within 3 km of another country's border), official prices
   attach inline with a **Cheapest** chip and fuel grade menu (defaulting to **Settings → My vehicle**'s

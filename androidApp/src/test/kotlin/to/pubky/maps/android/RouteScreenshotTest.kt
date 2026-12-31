@@ -56,6 +56,8 @@ class RouteScreenshotTest {
         val widthDp: Int,
         val heightDp: Int,
     ) {
+        SplitPhone(280, 640),
+        SmallPhone(360, 780),
         Phone(412, 915),
         LandscapePhone(800, 360),
         Tablet(1280, 800),
@@ -121,6 +123,19 @@ class RouteScreenshotTest {
 
     @Test
     fun foundLargeFontPhoneDark() = capture("route-plan", Device.Phone, dark = true, largeFont = true) { RouteScreen(found) }
+
+    private val transitSelected = RouteFixtures.ui(RouteFixtures.directions(RouteStatus.Finding, TravelMode.Transit))
+
+    @Test
+    fun transitModeSplitPhoneLight() = capture("route-plan-transit", Device.SplitPhone, dark = false) { RouteScreen(transitSelected) }
+
+    @Test
+    fun transitModeLargeFontSplitPhoneLight() =
+        capture("route-plan-transit", Device.SplitPhone, dark = false, largeFont = true) { RouteScreen(transitSelected) }
+
+    @Test
+    fun transitModeLargeFontSmallPhoneLight() =
+        capture("route-plan-transit", Device.SmallPhone, dark = false, largeFont = true) { RouteScreen(transitSelected) }
 
     @Test
     fun longNamePhoneLight() = capture("route-plan-long-name", Device.Phone, dark = false) { RouteScreen(found, page = longName) }

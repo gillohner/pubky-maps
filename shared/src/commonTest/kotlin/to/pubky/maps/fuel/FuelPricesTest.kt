@@ -39,6 +39,7 @@ import to.pubky.maps.routing.Route
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.search.AlongRouteController
+import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteSearch
 import to.pubky.maps.search.AlongRouteTile
 import to.pubky.maps.search.InMemoryRecentSearchStore
@@ -57,6 +58,7 @@ import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchTypeFilter
 import to.pubky.maps.search.SourceAnswer
+import to.pubky.maps.search.alongRouteFuelEntry
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.registerTestSearchAssets
 import kotlin.math.PI
@@ -4332,5 +4334,241 @@ class FuelPricesTest {
             )
         assertEquals(listOf("50.0 ISK", "1000.0 ISK"), pins.map { it.label })
         assertEquals(listOf(true, false), pins.map { it.isCheapest })
+    }
+
+    @Test
+    fun formatsAudPricesEnforcesBoundsAndMatchesWaQueriesAndBrands() {
+        assertTrue("au" in SUPPORTED_FUEL_COUNTRIES)
+        assertEquals("AUD", defaultCurrencyForCountry("au"))
+        assertEquals("A$1.677", formatFuelPrice(1.677, "L", includeLiterUnit = false, currency = "AUD"))
+        assertEquals("A$1.677/L", formatFuelPrice(1.677, "L", includeLiterUnit = true, currency = "AUD"))
+        assertEquals("A$1.680", formatFuelPrice(1.68, "L", includeLiterUnit = false, currency = "AUD"))
+        assertEquals("au" to "wa-111111111111", parseFuelStationUri("fuel:au:wa-111111111111"))
+
+        val raw =
+            """
+            {
+              "country": "au",
+              "currency": "AUD",
+              "fetchedAt": 1798664435,
+              "sourceUpdatedAt": 1798664435,
+              "stations": [
+                {
+                  "id": "wa-111111111111",
+                  "lat": -31.955,
+                  "lon": 115.860,
+                  "brand": "Reddy Express",
+                  "name": "Shell Reddy Express Example",
+                  "address": "100 Example Hwy, Perth",
+                  "prices": [
+                    {"grade": "petrol95", "price": 0.499, "at": 1798664435},
+                    {"grade": "petrol91", "price": 1.677, "at": 1798664435},
+                    {"grade": "diesel", "price": 2.027, "at": 1798664435}
+                  ]
+                },
+                {
+                  "id": "wa-222222222222",
+                  "lat": -31.925,
+                  "lon": 115.952,
+                  "brand": "EG Ampol",
+                  "name": "Ampol Foodary Sample",
+                  "address": "472 Sample Hwy, Ascot",
+                  "prices": [
+                    {"grade": "petrol91", "price": 1.799, "at": 1798664435},
+                    {"grade": "diesel", "price": 2.135, "at": 1798664435},
+                    {"grade": "petrol98", "price": 10.000, "at": 1798664435},
+                    {"grade": "lpg", "price": 10.001, "at": 1798664435}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        val parsed = parseFuelCountryBundle(raw, expectedCountry = "au")
+        assertEquals(2, parsed.stations.size)
+        assertEquals(listOf(FuelGrade.Petrol91, FuelGrade.Diesel), parsed.stations[0].prices.map { it.grade })
+        assertEquals(listOf(FuelGrade.Petrol91, FuelGrade.Diesel, FuelGrade.Petrol98), parsed.stations[1].prices.map { it.grade })
+        val audEntry = parsed.stations[0].prices.last()
+        assertEquals("AUD", audEntry.currency)
+        assertEquals(2.027 / 1.67, audEntry.euroPriceForSort(), 1e-9)
+
+        val available = listOf(FuelGrade.Diesel, FuelGrade.Petrol91, FuelGrade.Petrol98)
+        assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("ulp", available))
+        assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("petrol 91", available))
+        assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("petrol", available))
+        assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("Petrol station", available, preferredFuel = "fuel:octane_91"))
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("Petrol station", available, preferredFuel = "diesel"))
+
+        val auMeta =
+            FuelCountryMeta(
+                country = "au",
+                sourceName = "FuelWatch",
+                sourceUrl = "https://www.fuelwatch.wa.gov.au/",
+                currency = "AUD",
+                rhythmHours = 24,
+                priceRhythmHours = 24,
+                fetchedAt = 1_798_664_435L,
+                sourceUpdatedAt = 1_798_664_435L,
+                file = "au.json.gz",
+            )
+        assertEquals(
+            "Diesel A$2.027 · Petrol 91 A$1.677",
+            fuelSummaryText(FuelStationPrices(parsed.stations[0], auMeta), null, 1_798_664_500L),
+        )
+        val pins =
+            searchFuelPins(
+                results =
+                    listOf(
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    uri = "osm:node/1",
+                                    name = "Shell",
+                                    point = GeoPoint(-31.955, 115.860),
+                                    osm = OsmId(OsmType.Node, 1),
+                                    source = PlaceSource.Map,
+                                ),
+                            kind = PlaceKind.Fuel,
+                            inView = true,
+                            fuelPrices = FuelStationPrices(parsed.stations[0], auMeta),
+                        ),
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    uri = "osm:node/2",
+                                    name = "Ampol",
+                                    point = GeoPoint(-31.925, 115.952),
+                                    osm = OsmId(OsmType.Node, 2),
+                                    source = PlaceSource.Map,
+                                ),
+                            kind = PlaceKind.Fuel,
+                            inView = true,
+                            fuelPrices = FuelStationPrices(parsed.stations[1], auMeta),
+                        ),
+                    ),
+                preferredGrade = FuelGrade.Petrol91,
+                nowEpochSec = 1_798_664_500L,
+            )
+        assertEquals(listOf("A$1.677", "A$1.799"), pins.map { it.label })
+        assertEquals(listOf(true, false), pins.map { it.isCheapest })
+
+        val shellMatched =
+            matchSingleFuelStation(
+                point = GeoPoint(-31.9551, 115.8601),
+                name = "Shell Express",
+                brand = "Shell",
+                operator = "Viva Energy",
+                loaded = LoadedFuelCountry(auMeta, parsed.stations),
+            )
+        assertEquals("wa-111111111111", shellMatched?.station?.id)
+        // Common European/personal words stay out of free-text name scanning unless explicitly tagged.
+        assertEquals(emptySet(), knownFuelBrandsFromName("Distributore Solo Self Ugo"))
+        assertEquals("solo", normalizeFuelBrand("Solo"))
+        assertEquals("ugo", normalizeFuelBrand("UGO"))
+    }
+
+    @Test
+    fun aFuelWatchDayIsOldAtSixTheNextMorningInPerth() {
+        // FuelWatch day 2026-12-30 holds from 06:00 that day to 06:00 on 2026-12-31 Perth (UTC+8).
+        val dayStart = 1_798_581_600L // 2026-12-30T06:00+08:00
+        val nextDayStart = dayStart + 24 * 3600L
+        val meta =
+            FuelCountryMeta(
+                country = "au",
+                sourceName = "FuelWatch",
+                sourceUrl = "https://www.fuelwatch.wa.gov.au/",
+                currency = "AUD",
+                rhythmHours = 24,
+                priceRhythmHours = 24,
+                fetchedAt = dayStart + 17 * 60,
+                sourceUpdatedAt = dayStart,
+                file = "au.json.gz",
+            )
+        val price = FuelPriceEntry(FuelGrade.Petrol91, 1.677, updatedAtEpochSec = dayStart, currency = "AUD")
+        assertFalse(price.isOld(meta, nextDayStart - 60), "05:59 the next morning")
+        assertTrue(price.isOld(meta, nextDayStart + 60), "06:01 the next morning")
+        val station = FuelStation(id = "wa-1", country = "au", lat = -31.95, lon = 115.86, prices = listOf(price))
+        assertFalse(FuelStationPrices(station, meta).isFeedOld(nextDayStart - 60))
+        assertTrue(FuelStationPrices(station, meta).isFeedOld(nextDayStart + 60))
+    }
+
+    @Test
+    fun ninetyOneInAnAddressOrRoadNumberIsNoPetrolGrade() {
+        val france = listOf(FuelGrade.Diesel, FuelGrade.E10, FuelGrade.Petrol95, FuelGrade.Petrol98)
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("station essence 91000 Évry", france))
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("Total N91", france))
+        assertEquals(FuelGrade.E10, preferredFuelGradeForQuery("carburant 91 Essonne", france, preferredFuel = "e10"))
+        // A typed Petrol 91 where nobody sells it goes on to petrol.
+        assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("petrol 91", france))
+        val switzerland = listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.Petrol98)
+        assertEquals(
+            FuelGrade.Petrol95,
+            preferredFuelGradeForQuery("Tankstelle Bahnhofstrasse 91", switzerland, preferredFuel = "octane_95"),
+        )
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("Tankstelle 8091 Zürich", switzerland))
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("ulp", switzerland))
+        val wa = listOf(FuelGrade.Diesel, FuelGrade.Petrol91, FuelGrade.Petrol95)
+        for (query in listOf("ULP", "unleaded 91", "Octane 91", "RON91", "petrol 91 Perth")) {
+            assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery(query, wa), query)
+        }
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("station 91 Albany Hwy", wa))
+    }
+
+    @Test
+    fun alongRouteShowsPetrol91BeforeLpgWhenThePreferredGradeIsMissing() {
+        val meta =
+            FuelCountryMeta(
+                country = "au",
+                sourceName = "FuelWatch",
+                sourceUrl = "https://www.fuelwatch.wa.gov.au/",
+                currency = "AUD",
+                rhythmHours = 24,
+                priceRhythmHours = 24,
+                fetchedAt = 1_798_668_000L,
+                sourceUpdatedAt = 1_798_668_000L,
+                file = "au.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "wa-1",
+                country = "au",
+                lat = -31.95,
+                lon = 115.86,
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Lpg, 1.099, currency = "AUD"),
+                        FuelPriceEntry(FuelGrade.Petrol91, 1.677, currency = "AUD"),
+                    ),
+            )
+        val place =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                uri = "osm:node/1",
+                                name = "Ampol",
+                                point = GeoPoint(-31.95, 115.86),
+                                osm = OsmId(OsmType.Node, 1),
+                                source = PlaceSource.Map,
+                            ),
+                        kind = PlaceKind.Fuel,
+                    ),
+                detourMeters = 100.0,
+                alongMeters = 1_000.0,
+                fuelPrices = FuelStationPrices(station, meta),
+            )
+        assertEquals(FuelGrade.Petrol91, alongRouteFuelEntry(place, FuelGrade.Diesel)?.grade)
+        assertEquals(FuelGrade.Petrol91, alongRouteFuelEntry(place, null)?.grade)
+    }
+
+    @Test
+    fun wordsThatAreBrandsOnlyInAustraliaNeedTheWholeTag() {
+        for (name in listOf("Mobil Tankstelle Graz", "Gull Ísafjörður", "Atlas Tankstelle", "Liberty Garage", "Vibe Station")) {
+            assertEquals(emptySet(), knownFuelBrandsFromName(name), name)
+        }
+        assertEquals(setOf("liberty"), knownFuelBrandsFromName("Liberty Oil Kalgoorlie"))
+        for (brand in listOf("Mobil", "Gull", "Atlas", "Liberty", "Vibe")) {
+            assertEquals(brand.lowercase(), normalizeFuelBrand(brand), brand)
+        }
     }
 }

@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.fuel.FUEL_FALLBACK_GRADES
 import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.fuel.FuelPriceEntry
 import to.pubky.maps.fuel.FuelPriceLookup
@@ -1321,9 +1322,6 @@ private fun orderCorridorResults(
     return hits.sortedWith(comparator)
 }
 
-private val FALLBACK_FUEL_GRADES =
-    listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.E10, FuelGrade.Petrol98, FuelGrade.Lpg, FuelGrade.Cng)
-
 /** Best single fuel price entry to display for [item] given the user's [preferredGrade]. */
 internal fun alongRouteFuelEntry(
     item: AlongRoutePlace,
@@ -1331,7 +1329,7 @@ internal fun alongRouteFuelEntry(
 ): FuelPriceEntry? {
     val prices = item.fuelPrices ?: item.result.fuelPrices ?: return null
     return preferredGrade?.let { prices.bestPriceFor(it) }
-        ?: FALLBACK_FUEL_GRADES.firstNotNullOfOrNull { prices.bestPriceFor(it) }
+        ?: FUEL_FALLBACK_GRADES.firstNotNullOfOrNull { prices.bestPriceFor(it) }
         ?: prices.orderedPrices().firstOrNull()
 }
 

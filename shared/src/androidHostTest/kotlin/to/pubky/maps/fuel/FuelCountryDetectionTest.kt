@@ -978,4 +978,249 @@ class FuelCountryDetectionTest {
                 )
             assertNull(repo.lookupForPlace(obNearOlisPlace))
         }
+
+    @Test
+    fun westernAustraliaFuelWatchMatchesRealCountryPolygonsAndStationBrands() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerBundledSearchAssets()
+            val payload =
+                """
+                {
+                  "country": "au",
+                  "currency": "AUD",
+                  "fetchedAt": 1798664435,
+                  "sourceUpdatedAt": 1798664435,
+                  "stations": [
+                    {
+                      "id": "wa-shell",
+                      "lat": -31.9550,
+                      "lon": 115.8600,
+                      "brand": "Reddy Express",
+                      "name": "Shell Reddy Express Perth",
+                      "address": "100 Sample Hwy, Perth",
+                      "prices": [
+                        {"grade": "petrol91", "price": 1.677, "at": 1798664435},
+                        {"grade": "diesel", "price": 2.027, "at": 1798664435}
+                      ]
+                    },
+                    {
+                      "id": "wa-ampol",
+                      "lat": -31.9250,
+                      "lon": 115.9520,
+                      "brand": "EG Ampol",
+                      "name": "Ampol Foodary Ascot",
+                      "address": "472 Sample Hwy, Ascot",
+                      "prices": [
+                        {"grade": "petrol91", "price": 1.719, "at": 1798664435},
+                        {"grade": "diesel_plus", "price": 2.135, "at": 1798664435}
+                      ]
+                    },
+                    {
+                      "id": "wa-atlas",
+                      "lat": -31.8800,
+                      "lon": 115.8900,
+                      "brand": "Atlas",
+                      "name": "Atlas Fuel Example",
+                      "prices": [
+                        {"grade": "petrol91", "price": 1.659, "at": 1798664435}
+                      ]
+                    },
+                    {
+                      "id": "wa-ugo",
+                      "lat": -31.9800,
+                      "lon": 115.8200,
+                      "brand": "UGO",
+                      "name": "UGO Sample",
+                      "prices": [
+                        {"grade": "petrol91", "price": 1.649, "at": 1798664435}
+                      ]
+                    },
+                    {
+                      "id": "wa-burk",
+                      "lat": -31.8550,
+                      "lon": 115.9050,
+                      "brand": "Burk",
+                      "name": "Burk Sample",
+                      "prices": [
+                        {"grade": "petrol91", "price": 1.689, "at": 1798664435}
+                      ]
+                    },
+                    {
+                      "id": "wa-ff",
+                      "lat": -35.0100,
+                      "lon": 117.8700,
+                      "brand": "FastFuel 24/7",
+                      "name": "FastFuel 24/7 Albany",
+                      "prices": [
+                        {"grade": "petrol91", "price": 1.699, "at": 1798664435}
+                      ]
+                    }
+                  ]
+                }
+                """.trimIndent()
+            val gz = gzip(payload)
+            val sha = gz.toByteString().sha256().hex()
+            val meta =
+                FuelCountryMeta(
+                    country = "au",
+                    sourceName = "FuelWatch",
+                    sourceUrl = "https://www.fuelwatch.wa.gov.au/",
+                    currency = "AUD",
+                    rhythmHours = 24,
+                    priceRhythmHours = 24,
+                    fetchedAt = 1_798_664_435L,
+                    sourceUpdatedAt = 1_798_664_435L,
+                    stationCount = 6,
+                    file = "au-${sha.take(8)}.json.gz",
+                    sha256 = sha,
+                    sizeBytes = gz.size.toLong(),
+                )
+            val manifest = FuelManifest(version = 1, builtAt = 1_798_664_435L, countries = listOf(meta))
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Answered(manifest, "https://fuel.example")
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Answered(gz, "https://fuel.example")
+                        },
+                    cache = null,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = ::inflateZlibOrGzip,
+                    nowMillis = { 1_798_664_500_000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+
+            assertEquals(
+                listOf("au"),
+                repo.countriesForArea(SearchArea(centre = GeoPoint(-31.9505, 115.8605), zoom = 12.0, halfDiagonalMeters = 5_000.0)),
+            )
+            assertEquals(
+                listOf("au"),
+                repo.countriesForArea(SearchArea(centre = GeoPoint(-35.0100, 117.8700), zoom = 12.0, halfDiagonalMeters = 5_000.0)),
+            )
+            // Sydney (NSW) is outside Western Australia's bounds, so it asks no au bundle.
+            assertEquals(
+                emptyList(),
+                repo.countriesForArea(SearchArea(centre = GeoPoint(-33.8688, 151.2093), zoom = 12.0, halfDiagonalMeters = 5_000.0)),
+            )
+            assertNull(
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/7099",
+                        name = "Shell Sydney",
+                        point = GeoPoint(-33.8688, 151.2093),
+                        osm = OsmId(OsmType.Node, 7099),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Shell", "addr:country" to "AU"),
+                    ),
+                ),
+            )
+
+            val shellMatch =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/7001",
+                        name = "Shell Express",
+                        point = GeoPoint(-31.9551, 115.8601),
+                        osm = OsmId(OsmType.Node, 7001),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Shell", "operator" to "Viva Energy"),
+                    ),
+                )
+            assertEquals("wa-shell", shellMatch?.station?.id)
+            assertEquals("A$1.677/L", shellMatch?.bestPriceFor(FuelGrade.Petrol91)?.formattedPrice(includeLiterUnit = true))
+
+            val ampolMatch =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/7002",
+                        name = "Ampol",
+                        point = GeoPoint(-31.9251, 115.9521),
+                        osm = OsmId(OsmType.Node, 7002),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Ampol"),
+                    ),
+                )
+            assertEquals("wa-ampol", ampolMatch?.station?.id)
+
+            val atlasMatch =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/7003",
+                        name = "Atlas Fuel",
+                        point = GeoPoint(-31.8801, 115.8901),
+                        osm = OsmId(OsmType.Node, 7003),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Atlas Fuel"),
+                    ),
+                )
+            assertEquals("wa-atlas", atlasMatch?.station?.id)
+
+            val ugoMatch =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/7004",
+                        name = "U-Go",
+                        point = GeoPoint(-31.9801, 115.8201),
+                        osm = OsmId(OsmType.Node, 7004),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "U-Go"),
+                    ),
+                )
+            assertEquals("wa-ugo", ugoMatch?.station?.id)
+
+            val burkMatch =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/7005",
+                        name = "Burk Fuel",
+                        point = GeoPoint(-31.8551, 115.9051),
+                        osm = OsmId(OsmType.Node, 7005),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Burk Pty Ltd"),
+                    ),
+                )
+            assertEquals("wa-burk", burkMatch?.station?.id)
+
+            val ffMatch =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/7006",
+                        name = "Fast Fuel 24/7",
+                        point = GeoPoint(-35.0101, 117.8701),
+                        osm = OsmId(OsmType.Node, 7006),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Fast Fuel 24/7"),
+                    ),
+                )
+            assertEquals("wa-ff", ffMatch?.station?.id)
+
+            // Caltex and Ampol are distinct chains in WA and must never match across brand conflicts.
+            val caltexNearAmpol =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/7007",
+                        name = "Caltex",
+                        point = GeoPoint(-31.9252, 115.9522),
+                        osm = OsmId(OsmType.Node, 7007),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Caltex"),
+                    ),
+                )
+            assertNull(caltexNearAmpol)
+        }
 }

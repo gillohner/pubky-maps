@@ -539,6 +539,8 @@ internal class RegionSearchFile private constructor(
                 box: GeoBox,
                 file: RegionSearchFile,
             ): Cells? {
+                // A NaN edge holds no cell, and e7 would throw on it.
+                if (box.south.isNaN() || box.north.isNaN() || box.west.isNaN() || box.east.isNaN()) return null
                 val south = maxOf(e7(box.south), file.south)
                 val north = minOf(e7(box.north), file.north)
                 val west = maxOf(e7(box.west), file.west)

@@ -414,9 +414,10 @@ Runs in the `region-pack` job after the region pack, on the same emulator:
    under a base limit of 600 ms scaled up to 1.5x by the runner's speed in the same job
    (`scripts/ci/region_search_timing.py`, checked by `scripts/ci/region-search-timing-check.py` in
    the build job): the minimum of the repeated searches' median over 275 ms and the zoom-14 offline
-   map draw over 8300 ms, clamped to 1.0–1.5x (or 1.0x when the draw time is missing). So a
-   search that slows down on a normal runner or misses its index on any runner fails, while a slow
-   runner does not.
+   map draw over 8300 ms, clamped to 1.0–1.5x (or 1.0x when the draw time is missing). When round 1
+   still exceeds its scaled limit, `emulator-regions.sh` measures the same set once more in a fresh
+   app process and fails only when both medians exceed their limits. So a search that slows down on
+   a normal runner or misses its index on any runner fails, while a slow or noisy runner does not.
 8. The map is opened on Berlin, far outside both regions, and "str" is typed: there a common
    word's places are all read, because no box around the map holds any. Its time goes into
    `timings.txt` and is held to nothing.

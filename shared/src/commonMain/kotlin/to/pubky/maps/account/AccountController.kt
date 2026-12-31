@@ -19,6 +19,7 @@ import to.pubky.maps.cache.AccountCache
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
+import kotlin.concurrent.Volatile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -253,6 +254,12 @@ class AccountController(
         val what = e::class.simpleName ?: "error"
         when (state.value) {
             AccountState.Loading -> {
+                stopSessionJobs()
+                session++
+                retryAsked = false
+                core?.forgetSession()
+                sessionInstalled = false
+                health.recovered(ServicePart.Homeserver)
                 mutableState.value =
                     AccountState.SignedOut(
                         notice = "The sign-in stored on this phone could not be read ($what). Restart the app to try again.",
@@ -646,6 +653,10 @@ class AccountController(
             return null
         }
         val core = builtCore() ?: return null
+        // An in-flight restore (impossible on normal sign-out, guarded anyway) must not install its
+        // session after we forget here.
+        restoreJob?.cancelAndJoin()
+        restoreJob = null
         // No session is valid while signed out: a late approval the core installed is not taken over.
         core.forgetSession()
         val started =
@@ -816,6 +827,8 @@ class AccountController(
             scope.launch(guard) {
                 val ended = coroutineContext.job
                 try {
+                    // Nothing when a sign-out left its mark: never read or restore that session.
+                    if (call { secrets.has(SecretStore.SIGNED_OUT) }) return@launch
                     // A secret store that fails now (Keystore busy, disk error) is retried like a
                     // homeserver that does not answer.
                     val secret = call { secrets.read(SecretStore.SESSION) } ?: return@launch
@@ -893,23 +906,30 @@ class AccountController(
         retryLater()
     }
 
+    /** Test hook: runs on [retryJob] right after its delay finishes, before [enqueue]. */
+    @Volatile
+    internal var onRetryWoke: () -> Unit = {}
+
     /** In the foreground, [reconnect]s after the next of [retryDelays]; each call waits one step longer. */
     private fun retryLater() {
         if (!foreground) return
         val wait = retryDelays[minOf(retries, retryDelays.lastIndex)]
         retries++
         retryJob?.cancel()
+        val current = session
         retryJob =
             scope.launch(guard) {
                 delay(wait)
-                enqueue { reconnect() }
+                onRetryWoke()
+                enqueue { if (session == current) reconnect() }
             }
     }
 
-    /** Restores the session, or (when it is restored) reads the data again; nothing while signing out. */
+    /** Restores the session, or (when it is restored) reads the data again; only while loading or signed in. */
     private fun reconnect() {
-        // The network coming back as a sign-out starts must not restore the session it is ending.
-        if ((state.value as? AccountState.SignedIn)?.signingOut == true) return
+        val current = state.value
+        val active = current == AccountState.Loading || (current is AccountState.SignedIn && !current.signingOut)
+        if (!active) return
         if (sessionInstalled) refreshData() else restore()
     }
 

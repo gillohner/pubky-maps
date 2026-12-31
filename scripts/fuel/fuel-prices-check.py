@@ -1658,6 +1658,310 @@ class BuildFuelPricesTest(unittest.TestCase):
         finally:
             MOD.http_get = orig_get
 
+    @staticmethod
+    def _au_rss(build: str, items: list[tuple[str, str, str, float, float]]) -> bytes:
+        """One FuelWatch RSS answer: items are (trading name, date, price in cents, lat, lon)."""
+        rows = "".join(
+            f"<item><brand>Ampol</brand><date>{day}</date><price>{cents}</price>"
+            f"<trading-name>{name}</trading-name><location>PERTH</location><address>1 Sample St</address>"
+            f"<latitude>{lat}</latitude><longitude>{lon}</longitude></item>"
+            for name, day, cents, lat, lon in items
+        )
+        return (
+            f'\ufeff<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>'
+            f"<lastBuildDate>{build}</lastBuildDate>{rows}</channel></rss>"
+        ).encode("utf-8")
+
+    @staticmethod
+    def _perth(text: str) -> int:
+        return int(datetime.fromisoformat(text).replace(tzinfo=MOD._PERTH_TZ).timestamp())
+
+    def test_au_parses_fuelwatch_rss_converts_cents_and_rejects_doctype_and_bad_bounds(self):
+        fetched_at = self._perth("2026-12-31T07:00:35")
+        day_start = self._perth("2026-12-31T06:00:00")
+        rss_p1 = b"""\xef\xbb\xbf<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel>
+  <lastBuildDate>Thu, 31 Dec 2026 07:00:35 +0800</lastBuildDate>
+  <item>
+    <brand>Reddy Express</brand>
+    <date>2026-12-31</date>
+    <price>167.7</price>
+    <trading-name>Shell Reddy Express Example</trading-name>
+    <location>CENTENNIAL PARK</location>
+    <address>250 Example Hwy</address>
+    <latitude>-35.009895</latitude>
+    <longitude>117.870443</longitude>
+  </item>
+  <item>
+    <brand>Ampol</brand>
+    <date>2026-12-31</date>
+    <price>49.9</price>
+    <trading-name>Too Cheap</trading-name>
+    <location>PERTH</location>
+    <address>1 Sample St</address>
+    <latitude>-31.9505</latitude>
+    <longitude>115.8605</longitude>
+  </item>
+  <item>
+    <brand>BP</brand>
+    <date>2026-12-31</date>
+    <price>189.9</price>
+    <trading-name>Sydney Station</trading-name>
+    <location>SYDNEY</location>
+    <address>10 George St</address>
+    <latitude>-33.8688</latitude>
+    <longitude>151.2093</longitude>
+  </item>
+</channel></rss>"""
+        rss_p4 = b"""<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel>
+  <lastBuildDate>Thu, 31 Dec 2026 07:00:39 +0800</lastBuildDate>
+  <item>
+    <brand>Reddy Express</brand>
+    <date>2026-12-31</date>
+    <price>202.7</price>
+    <trading-name>Shell Reddy Express Example</trading-name>
+    <location>CENTENNIAL PARK</location>
+    <address>250 Example Hwy</address>
+    <latitude>-35.009895</latitude>
+    <longitude>117.870443</longitude>
+  </item>
+  <item>
+    <brand>Reddy Express</brand>
+    <date>2026-12-31</date>
+    <price>205.5</price>
+    <trading-name>Shell Reddy Express Example</trading-name>
+    <location>CENTENNIAL PARK</location>
+    <address>250 Example Hwy</address>
+    <latitude>-35.009895</latitude>
+    <longitude>117.870443</longitude>
+  </item>
+  <item>
+    <brand>Ampol</brand>
+    <date>2026-12-30</date>
+    <price>150.0</price>
+    <trading-name>Yesterday Only</trading-name>
+    <location>PERTH</location>
+    <address>2 Sample St</address>
+    <latitude>-31.95</latitude>
+    <longitude>115.86</longitude>
+  </item>
+</channel></rss>"""
+        rss_p11 = b"""<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel>
+  <lastBuildDate>Thu, 31 Dec 2026 07:00:47 +0800</lastBuildDate>
+  <item>
+    <brand>EG Ampol</brand>
+    <date>2026-12-31</date>
+    <price>213.5</price>
+    <trading-name>Ampol Foodary Sample</trading-name>
+    <location>ASCOT</location>
+    <address>472 Example Hwy</address>
+    <latitude>-31.925213</latitude>
+    <longitude>115.951987</longitude>
+  </item>
+</channel></rss>"""
+        out = MOD.parse_au_feeds(
+            [("petrol91", rss_p1), ("diesel", rss_p4), ("diesel_plus", rss_p11)],
+            fetched_at=fetched_at,
+        )
+        self.assertEqual("au", out["country"])
+        self.assertEqual("AUD", out["currency"])
+        # Prices hold from 06:00 Perth: that is their stamp, and the feed's.
+        self.assertEqual(day_start, out["sourceUpdatedAt"])
+        stations = out["stations"]
+        # Too cheap, outside WA and another day's price are left out.
+        self.assertEqual(2, len(stations))
+        by_name = {s["name"]: s for s in stations}
+        sh = by_name["Shell Reddy Express Example"]
+        self.assertEqual("Reddy Express", sh["brand"])
+        self.assertEqual("250 Example Hwy, Centennial Park", sh["address"])
+        self.assertEqual(
+            [
+                {"grade": "petrol91", "price": 1.677, "at": day_start},
+                {"grade": "diesel", "price": 2.027, "at": day_start},
+            ],
+            sh["prices"],
+        )
+        amp = by_name["Ampol Foodary Sample"]
+        self.assertEqual([{"grade": "diesel_plus", "price": 2.135, "at": day_start}], amp["prices"])
+
+        # Large future lastBuildDate (> 900 s skew) is rejected rather than stamped.
+        far_future = b"""<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel>
+  <lastBuildDate>Thu, 31 Dec 2026 08:00:00 +0800</lastBuildDate>
+</channel></rss>"""
+        with self.assertRaises(ValueError):
+            MOD.parse_au_feeds([("petrol91", far_future), ("diesel", rss_p4)], fetched_at=fetched_at)
+
+        with self.assertRaisesRegex(ValueError, "DOCTYPE"):
+            MOD.parse_au_feeds(
+                [("petrol91", b'<!DOCTYPE foo><rss><channel><lastBuildDate>Thu, 31 Dec 2026 07:00:35 +0800</lastBuildDate></channel></rss>')],
+                fetched_at=fetched_at,
+            )
+        with self.assertRaisesRegex(ValueError, "DOCTYPE"):
+            MOD.parse_au_feeds(
+                [
+                    (
+                        "petrol91",
+                        b"<!-- " + (b"x" * 5000) + b" --><!DOCTYPE foo><rss><channel></channel></rss>",
+                    )
+                ],
+                fetched_at=fetched_at,
+            )
+
+    def test_au_refuses_non_utf8_xml_before_parsing(self):
+        fetched_at = self._perth("2026-12-31T07:00:35")
+        doctype = (
+            '<?xml version="1.0" encoding="utf-16"?><!DOCTYPE rss [<!ENTITY a "aaaa">]>'
+            "<rss><channel><lastBuildDate>Thu, 31 Dec 2026 07:00:35 +0800</lastBuildDate></channel></rss>"
+        )
+        latin1 = self._au_rss("Thu, 31 Dec 2026 07:00:35 +0800", [("Caf\u00e9", "2026-12-31", "170.0", -31.95, 115.86)])
+        for raw in (
+            doctype.encode("utf-16"),  # with a BOM
+            doctype.encode("utf-16-le"),  # without one: valid UTF-8 bytes with NULs
+            doctype.encode("utf-16-be"),
+            latin1.decode("utf-8").encode("latin-1", errors="ignore"),
+        ):
+            with self.assertRaisesRegex(ValueError, "not UTF-8|NUL"):
+                MOD._au_channel(raw)
+        # The same answer in UTF-8 is refused for its DTD, and a clean one parses (the real feed has a BOM).
+        with self.assertRaisesRegex(ValueError, "DOCTYPE"):
+            MOD._au_channel(doctype.encode("utf-8"))
+        self.assertIsNotNone(MOD._au_channel(latin1).find("item"))
+
+    def test_au_keeps_previous_file_without_or_with_too_few_core_grade_prices(self):
+        fetched_at = self._perth("2026-12-31T07:00:35")
+        build = "Thu, 31 Dec 2026 07:00:35 +0800"
+        ten = [(f"Station {i}", "2026-12-31", "170.0", -31.9 - i * 0.01, 115.8) for i in range(10)]
+        empty = self._au_rss(build, [])
+        full = self._au_rss(build, ten)
+        out = MOD.parse_au_feeds([("petrol91", full), ("diesel", full)], fetched_at, {"petrol91": 10, "diesel": 10})
+        self.assertEqual(10, len(out["stations"]))
+        # Seven of ten is still enough.
+        out = MOD.parse_au_feeds([("petrol91", self._au_rss(build, ten[:7])), ("diesel", full)], fetched_at, {"petrol91": 10})
+        self.assertEqual(10, len(out["stations"]))
+        for feeds, prev in (
+            ([("petrol91", empty), ("diesel", full)], None),
+            ([("petrol91", full), ("diesel", empty)], None),
+            ([("petrol91", full)], None),
+            ([("petrol91", full), ("diesel", self._au_rss(build, ten[:6]))], {"diesel": 10}),
+        ):
+            with self.assertRaises(ValueError):
+                MOD.parse_au_feeds(feeds, fetched_at, prev)
+
+        orig_get = MOD.http_get
+        diesel_items = ten
+
+        def fake_get(url, **kwargs):
+            if "Product=4&" in url:
+                return {}, self._au_rss(build, diesel_items)
+            return {}, full
+
+        MOD.http_get = fake_get
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                good_dir = root / "good"
+                MOD.build(["au"], good_dir, None, now_epoch=fetched_at)
+                # The total stays at ten stations, yet Diesel fell to half: the previous file stays.
+                diesel_items = ten[:5]
+                half_dir = root / "half"
+                manifest = MOD.build(["au"], half_dir, good_dir, now_epoch=fetched_at + 3600)
+                self.assertEqual(fetched_at, manifest["countries"][0]["fetchedAt"])
+                diesel_items = []
+                none_dir = root / "none"
+                manifest = MOD.build(["au"], none_dir, good_dir, now_epoch=fetched_at + 3600)
+                self.assertEqual(fetched_at, manifest["countries"][0]["fetchedAt"])
+        finally:
+            MOD.http_get = orig_get
+
+    def test_au_publishes_only_the_day_that_holds_at_the_fetch(self):
+        # Day=today follows the Perth calendar; Day=yesterday is the day before. Day D holds from
+        # D 06:00 to D+1 06:00 Perth.
+        orig_get = MOD.http_get
+        seen: list[str] = []
+        feed_days = {"today": "2026-12-31", "yesterday": "2026-12-30"}
+        build = ""
+
+        def fake_get(url, **kwargs):
+            seen.append(url)
+            day = feed_days[url.rsplit("Day=", 1)[1]]
+            return {}, self._au_rss(
+                build,
+                [("Ampol Sample", day, "175.9" if day == "2026-12-31" else "180.9", -31.955, 115.86)],
+            )
+
+        MOD.http_get = fake_get
+        try:
+            cases = (
+                # Before 06:00 today's feed already shows prices that hold only from 06:00.
+                ("2026-12-31T01:00:00", "2026-12-30T06:00:00", 1.809, True),
+                ("2026-12-31T05:59:00", "2026-12-30T06:00:00", 1.809, True),
+                ("2026-12-31T06:01:00", "2026-12-31T06:00:00", 1.759, False),
+            )
+            for now, stamp, price, asked_yesterday in cases:
+                seen.clear()
+                build = datetime.fromisoformat(now).replace(tzinfo=MOD._PERTH_TZ).strftime("%a, %d %b %Y %H:%M:%S %z")
+                out = MOD.fetch_au(self._perth(now))
+                self.assertEqual(self._perth(stamp), out["sourceUpdatedAt"], now)
+                prices = out["stations"][0]["prices"]
+                self.assertEqual({self._perth(stamp)}, {p["at"] for p in prices}, now)
+                self.assertEqual({price}, {p["price"] for p in prices}, now)
+                self.assertEqual(asked_yesterday, any("Day=yesterday" in u for u in seen), now)
+                self.assertEqual(7 * (2 if asked_yesterday else 1), len(seen), now)
+
+            # Neither feed has the day that holds now: refused, never stamped back to fit.
+            feed_days = {"today": "2027-01-01", "yesterday": "2026-12-31"}
+            with self.assertRaises(ValueError):
+                MOD.fetch_au(self._perth("2026-12-31T05:59:00"))
+        finally:
+            MOD.http_get = orig_get
+
+    def test_au_fetch_requires_all_products_and_handles_build_fallback(self):
+        fetched_at = self._perth("2026-12-31T07:00:35")
+        sample_xml = self._au_rss(
+            "Thu, 31 Dec 2026 07:00:35 +0800",
+            [("Ampol Sample", "2026-12-31", "175.9", -31.955, 115.860)],
+        )
+        orig_get = MOD.http_get
+        fail_p11 = False
+        seen_urls: list[str] = []
+
+        def fake_get(url, **kwargs):
+            seen_urls.append(url)
+            if "Product=11" in url and fail_p11:
+                raise OSError("p11 down")
+            return {}, sample_xml
+
+        MOD.http_get = fake_get
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                good_dir = root / "good"
+                manifest = MOD.build(["au"], good_dir, None, now_epoch=fetched_at)
+                entry = manifest["countries"][0]
+                self.assertEqual("au", entry["country"])
+                self.assertEqual("AUD", entry["currency"])
+                # One FuelWatch day, then the prices are old.
+                self.assertEqual(24, entry["rhythmHours"])
+                self.assertEqual(24, entry["priceRhythmHours"])
+                self.assertEqual(1, entry["stationCount"])
+                self.assertEqual(7, len(seen_urls))
+
+                # Any failing product feed triggers build fallback instead of publishing partial grades.
+                fail_p11 = True
+                with self.assertRaises(OSError):
+                    MOD.fetch_au(fetched_at + 3600)
+                fb_dir = root / "fb"
+                fb_manifest = MOD.build(["au"], fb_dir, good_dir, now_epoch=fetched_at + 3600)
+                self.assertEqual(fetched_at, fb_manifest["countries"][0]["fetchedAt"])
+                stale_dir = root / "stale"
+                with self.assertRaises(RuntimeError):
+                    MOD.build(["au"], stale_dir, good_dir, now_epoch=fetched_at + 4 * 86400)
+        finally:
+            MOD.http_get = orig_get
+
 
 if __name__ == "__main__":
     unittest.main()

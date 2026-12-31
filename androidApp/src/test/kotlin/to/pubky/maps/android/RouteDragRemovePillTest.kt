@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -22,12 +23,16 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -475,4 +480,69 @@ class RouteDragRemovePillTest {
         compose.onNodeWithContentDescription("Remove route point").performClick()
         assertEquals(1, removed)
     }
+
+    private fun assertFractionalDensityBoundary(fontScale: Float) {
+        val fractionalDensity = 2.625f
+        lateinit var exactFitBounds: DpRect
+        lateinit var onePxTighterBounds: DpRect
+        compose.setContent {
+            val testDensity = Density(fractionalDensity, fontScale = fontScale)
+            CompositionLocalProvider(LocalDensity provides testDensity) {
+                PubkyMapsTheme {
+                    val measurer = rememberTextMeasurer()
+                    val style = MaterialTheme.typography.labelLarge
+                    val minTextW =
+                        (1..400).first { w ->
+                            !measurer
+                                .measure(
+                                    text = "Remove",
+                                    style = style,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    constraints = Constraints(maxWidth = w),
+                                ).hasVisualOverflow
+                        }
+                    val padPx = with(testDensity) { Space.md.roundToPx() }
+                    val actualOverheadPx =
+                        with(testDensity) {
+                            Space.md.roundToPx() * 2 + Space.xs.roundToPx() + 18.sp.toDp().roundToPx()
+                        }
+                    val exactSafeRight = with(testDensity) { (padPx * 2 + actualOverheadPx + minTextW).toDp() }
+                    val tighterSafeRight = with(testDensity) { (padPx * 2 + actualOverheadPx + minTextW - 1).toDp() }
+                    exactFitBounds = DpRect(left = 0.dp, top = 40.dp, right = exactSafeRight, bottom = 220.dp)
+                    onePxTighterBounds = DpRect(left = 0.dp, top = 40.dp, right = tighterSafeRight, bottom = 220.dp)
+                    Column(Modifier.size(412.dp, 915.dp)) {
+                        Box(Modifier.size(412.dp, 250.dp)) {
+                            RouteThroughRemovePill(
+                                anchorDp = DpOffset(40.dp, 160.dp),
+                                safeBounds = onePxTighterBounds,
+                                onRemove = {},
+                            )
+                        }
+                        Box(Modifier.size(412.dp, 250.dp)) {
+                            RouteThroughRemovePill(
+                                anchorDp = DpOffset(40.dp, 160.dp),
+                                safeBounds = exactFitBounds,
+                                onRemove = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        assertRemoveLabelNotClipped(0)
+        assertRemoveLabelNotClipped(1)
+        val pills = compose.pillBoundsList()
+        assertEquals(2, pills.size)
+        assertTrue(
+            "Expected exact-fit pill at fontScale=$fontScale inside safeBounds.right (${exactFitBounds.right}), was ${pills[1].right}",
+            pills[1].right <= exactFitBounds.right - Space.md + 0.5.dp,
+        )
+    }
+
+    @Test
+    fun fractionalDensityRowOverheadMatchesRowRoundingAtNormalFont() = assertFractionalDensityBoundary(fontScale = 1f)
+
+    @Test
+    fun fractionalDensityRowOverheadMatchesRowRoundingAtLargeFont() = assertFractionalDensityBoundary(fontScale = 2f)
 }

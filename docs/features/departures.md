@@ -79,7 +79,8 @@ with its next departures, as Google Maps lists them on a stop's page.
 - Tapping a departure on a MOTIS board asks `/api/v5/trip` once for that row (never for rows only
   shown, reusing the 2-minute cache in [Transit routing](transit.md#servers-and-caching)) and opens
   the vehicle's run in the same sheet (resting halfway up on a phone so map and stop list show
-  together); when `/api/v5/trip` omits `legGeometry`, only the stops are drawn with `"Stops only"`.
+  together, wrapping long destination headsigns and stacking the title below the line badge when a
+  narrow screen or large font would squeeze it); when `/api/v5/trip` omits `legGeometry`, only the stops are drawn with `"Stops only"`.
 - On the map, the view fits the part of the route from this stop to the end (walking sequentially
   along the shape so loop lines that pass the same stop twice split at the tapped departure), draws
   the line in its feed colour or mode fallback, dims stops already passed before this stop, and

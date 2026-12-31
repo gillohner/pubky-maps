@@ -220,8 +220,9 @@ fun satelliteViewBoxes(bounds: SatelliteViewBounds): List<GeoBox> = splitViewBox
 
 /**
  * Computes the next [SatelliteLayerWindow] from the previous [current] window, camera motion
- * [moving], [zoom], optional viewport [bounds], and [center]. When [current] is null (initial
- * frame or switch to Satellite), seeds immediately even if the camera is still moving; when
+ * [moving], [zoom], optional viewport [bounds] (bounds with a `NaN` edge count as none), and
+ * [center]. When [current] is null (initial frame or switch to Satellite), seeds immediately
+ * even if the camera is still moving; when
  * zooming past [SATELLITE_REGIONAL_DECLARE_MIN_ZOOM] turns regional layers on, rebuilds boxes
  * from the current view immediately as well. Thereafter updates boxes only at rest when the
  * view escapes [current] or [current] is more than [SATELLITE_WINDOW_SHRINK_FACTOR] times as
@@ -242,15 +243,16 @@ fun nextSatelliteLayerWindow(
             current.includeRegional
         }
     val regionalTurnedOn = nextRegional && current?.includeRegional == false
+    // Bounds that are no place on the globe (a NaN edge) count as not known yet.
+    val viewParts = bounds?.let(::satelliteViewBoxes)?.ifEmpty { null }
     val nextBoxes =
-        if (bounds == null) {
+        if (viewParts == null) {
             if (current == null || regionalTurnedOn) {
                 listOf(fallbackSatelliteViewBox(center))
             } else {
                 current.boxes
             }
         } else {
-            val viewParts = satelliteViewBoxes(bounds)
             val allContained = current != null && viewParts.all { part -> current.boxes.any { it.contains(part) } }
             if (current == null || regionalTurnedOn) {
                 viewParts.map(::bufferedSatelliteBox)

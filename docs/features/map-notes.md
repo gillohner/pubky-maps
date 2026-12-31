@@ -26,6 +26,8 @@ centre has no button.
   left on, and past the limit says how many are too long.
 - The page names the note's point once: in its text under a place's name, or in its top bar for a
   point of its own (a dropped pin, typed coordinates).
+- At large fonts or narrow widths, the note field reserves extra top clearance so its wrapped
+  floating label stays clear of the explanation and (when signed in) the anonymous switch above it.
 
 ## Sending
 

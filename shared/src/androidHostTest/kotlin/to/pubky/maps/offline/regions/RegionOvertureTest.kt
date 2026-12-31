@@ -786,7 +786,7 @@ class RegionOvertureTest {
         val file = RegionOvertureFile.open(JdbcSqliteReader(dbFile.toOkioPath()))
         try {
             // Inverted (north below south, as two boxes that do not meet give), wholly beyond a pole, and NaN latitudes:
-            // none of them is a row at the clamped latitude.
+            // none of them is a row at the clamped latitude. NaN longitudes hold no column either.
             val empty =
                 listOf(
                     GeoBox(west = 178.0, south = -16.8, east = 180.0, north = -17.0),
@@ -794,6 +794,8 @@ class RegionOvertureTest {
                     GeoBox(west = 9.0, south = 95.0, east = 11.0, north = 100.0),
                     GeoBox(west = 9.0, south = -100.0, east = 11.0, north = -95.0),
                     GeoBox(west = 9.0, south = Double.NaN, east = 11.0, north = 95.0),
+                    GeoBox(west = Double.NaN, south = -17.0, east = 180.0, north = -16.0),
+                    GeoBox(west = 178.0, south = -17.0, east = Double.NaN, north = -16.0),
                 )
             for (box in empty) {
                 val at = GeoPoint(-16.8, 179.0)

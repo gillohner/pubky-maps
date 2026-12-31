@@ -238,14 +238,16 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   dropdown/filter chips that filter results
   and the visible list locally without re-asking Overpass. Petrol station searches (`fuel`) and
   named fuel station results in supported countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`,
-  `lu`, `be`, `is`)
+  `lu`, `be`, `is`, and Western Australia in `au`)
   also attach official fuel prices off the main thread from a per-country spatial grid, matching
   OpenStreetMap stations 1-to-1 by distance and brand (without repeating OpenStreetMap fuel grade
   names underneath the price line while keeping operator/payment facts) and adding
   unmatched feed stations in view as their own pins. They offer a **Cheapest** chip and a **Fuel** grade
-  dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `LPG`, `CNG`, etc.) when at least one
+  dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `Petrol 91`, `LPG`, `CNG`, etc.) when at least one
   station in the results has a real station-level pump price (remembering the last picked grade on
-  the phone for ambient [map fuel price pills](map.md#fuel-prices-on-the-map)), re-sorting before
+  the phone for ambient [map fuel price pills](map.md#fuel-prices-on-the-map); a search names Petrol 91 only
+  as its own fuel word, `ULP`, `unleaded 91`, `petrol 91`, `octane 91` or `RON 91`, and only where a station sells
+  it, so a postcode or road number such as `91000` or `N91` picks no grade), re-sorting before
   truncating to the 15-result list without re-matching or extra network requests; Luxembourg (`lu`) and
   Belgium (`be`) show their official legal maximum prices as `"At most: …"` when a station has no own
   station-level price (filtered by known `fuel:*` tags when present, respecting `addr:country` first
@@ -253,7 +255,7 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   sorting legal-maximum-only stations after real pump prices under **Cheapest** and never enabling
   **Cheapest** alone); from zoom 13 on
   the map, stations with a fresh station-level price for the active grade draw one-line price pills (`€1.679`,
-  `13.49 kr` or `232.1 ISK` with a pump icon, scaled up to `1.3x` font scale and capped in size; no price pill when
+  `13.49 kr`, `232.1 ISK` or `A$1.677` with a pump icon, scaled up to `1.3x` font scale and capped in size; no price pill when
   the searched or vehicle fuel has no prices in the feed) with the cheapest station in view (compared
   across currencies) highlighted in the app's primary colour and cheapest pins plus the picked pill
   taking part in symbol placement over pricier and unpriced stations (below zoom 13 all pins keep
@@ -651,7 +653,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `search/SearchCategories.kt`, `search/CategoryPresets.kt`, `search/CountryLanguages.kt`,
   `search/OverpassCategory.kt`, `map/CategoryPins.kt`: kinds of place, multilingual presets, Overpass
   category search, the grid's eight, and their badges.
-- `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`: official European fuel prices per country, distance/brand matching, and cached offline lookup.
+- `fuel/FuelModels.kt`, `fuel/FuelStationMatching.kt`, `fuel/FuelPriceRepository.kt`: official fuel prices per country, distance/brand matching, and cached offline lookup.
 - `search/SearchEvents.kt`: a search for events, its Pinakes ask and the row's time.
 - `search/SearchTags.kt`: `#tag` query parsing and Pinakes `tags=` / `type=` filters.
 - `search/PlaceKind.kt`, `search/KindIcons.kt`: a place's kind and its icon, pin and badge.

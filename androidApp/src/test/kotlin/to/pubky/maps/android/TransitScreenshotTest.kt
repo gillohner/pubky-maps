@@ -49,6 +49,7 @@ class TransitScreenshotTest {
         val heightDp: Int,
     ) {
         Phone(412, 915),
+        SplitPhone(280, 640),
         Tablet(1280, 800),
     }
 
@@ -639,6 +640,88 @@ class TransitScreenshotTest {
     @Test
     fun tripRunPhoneDark() =
         capture("transit-run", Device.Phone, dark = true) { RouteScreen(transitUi(tripPageOpen = true, fullRun = true), SheetStop.Full) }
+
+    @Test
+    fun tripRunLargeFontPhoneLight() =
+        capture("transit-run", Device.Phone, dark = false, largeFont = true) {
+            val base = transitUi(tripPageOpen = true, fullRun = true)
+            val found = base.directions.status as RouteStatus.TransitFound
+            val runFound = found.tripRun as TransitRunState.Found
+            val longHeadsign = "Zürich Flughafen, Bahnhof"
+            val longLeg = runFound.leg.copy(headsign = longHeadsign, routeLongName = "Train 2640")
+            base
+                .copy(
+                    directions =
+                        base.directions.copy(
+                            status =
+                                found.copy(
+                                    tripRun =
+                                        runFound.copy(
+                                            leg = longLeg,
+                                            run = runFound.run.copy(itinerary = runFound.run.itinerary.copy(legs = listOf(longLeg))),
+                                        ),
+                                ),
+                        ),
+                ).let { RouteScreen(it, SheetStop.Full) }
+        }
+
+    @Test
+    fun tripRunLargeFontSplitPhoneLight() =
+        capture("transit-run", Device.SplitPhone, dark = false, largeFont = true) {
+            val base = transitUi(tripPageOpen = true, fullRun = true)
+            val found = base.directions.status as RouteStatus.TransitFound
+            val runFound = found.tripRun as TransitRunState.Found
+            val longHeadsign = "Zürich Flughafen, Bahnhof"
+            val longLeg = runFound.leg.copy(routeShortName = "IR 70", routeLongName = "InterRegio 70", headsign = longHeadsign)
+            base
+                .copy(
+                    directions =
+                        base.directions.copy(
+                            status =
+                                found.copy(
+                                    tripRun =
+                                        runFound.copy(
+                                            leg = longLeg,
+                                            run = runFound.run.copy(itinerary = runFound.run.itinerary.copy(legs = listOf(longLeg))),
+                                        ),
+                                ),
+                        ),
+                ).let { RouteScreen(it, SheetStop.Full) }
+        }
+
+    @Test
+    fun tripPlanNarrowSplitPhoneLight() =
+        capture("transit-plan", Device.SplitPhone, dark = false) {
+            val base = transitUi()
+            val found = base.directions.status as RouteStatus.TransitFound
+            val baseLeg =
+                found.plan.itineraries
+                    .first()
+                    .transitLegs
+                    .first()
+            val arrInstant = Instant.parse("2026-12-25T21:34:00Z")
+            val delayedLeg =
+                baseLeg.copy(
+                    from = baseLeg.from.copy(delayMinutes = 12),
+                    to = baseLeg.to.copy(time = arrInstant, scheduledTime = arrInstant, delayMinutes = 15),
+                )
+            val longTrip =
+                TransitItinerary(
+                    id = "trip-long",
+                    startTime = Instant.parse("2026-12-25T20:09:00Z"),
+                    endTime = arrInstant,
+                    durationSeconds = 5100,
+                    transfers = 2,
+                    legs = listOf(delayedLeg),
+                )
+            base
+                .copy(
+                    directions =
+                        base.directions.copy(
+                            status = found.copy(plan = found.plan.copy(itineraries = listOf(longTrip))),
+                        ),
+                ).let { RouteScreen(it, SheetStop.Full) }
+        }
 
     @Test
     fun followRidePhoneLight() = capture("transit-follow", Device.Phone, dark = false) { Following(followUi()) }

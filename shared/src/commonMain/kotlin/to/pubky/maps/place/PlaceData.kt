@@ -168,7 +168,9 @@ fun wrapLongitude(lon: Double): Double = ((lon + 180.0) % 360.0 + 360.0) % 360.0
 /**
  * Splits a map view (`west`, `south`, `east`, `north`) into one or two [GeoBox]es in `[-180, 180]`
  * by `[-90, 90]`: a view `360°` or wider becomes the whole width, otherwise both longitudes wrap
- * onto `[-180, 180]` and an antimeridian crossing (`west > east`) splits into two boxes.
+ * onto `[-180, 180]` and an antimeridian crossing (`west > east`) splits into two boxes. A view with
+ * a coordinate that is not a number (or both longitudes infinite) is no place on the globe and gives
+ * none: its edges would stay `NaN`, and reading a search file's cells for them throws.
  */
 fun splitViewBoxes(
     west: Double,
@@ -176,11 +178,13 @@ fun splitViewBoxes(
     east: Double,
     north: Double,
 ): List<GeoBox> {
+    if (south.isNaN() || north.isNaN() || west.isNaN() || east.isNaN()) return emptyList()
     val clampedSouth = south.coerceIn(-90.0, 90.0)
     val clampedNorth = north.coerceIn(clampedSouth, 90.0)
     if (east - west >= 360.0) return listOf(GeoBox(-180.0, clampedSouth, 180.0, clampedNorth))
     val w = wrapLongitude(west)
     val e = wrapLongitude(east).let { if (it == -180.0 && east > west) 180.0 else it }
+    if (w.isNaN() || e.isNaN()) return emptyList()
     return if (w <= e) {
         listOf(GeoBox(w, clampedSouth, e, clampedNorth))
     } else {

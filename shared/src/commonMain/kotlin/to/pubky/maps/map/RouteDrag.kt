@@ -441,7 +441,10 @@ fun RouteThroughRemovePill(
     val padPx = with(density) { Space.md.roundToPx() }
     val belowGapPx = with(density) { Space.lg.roundToPx() }
     val touchTargetPx = with(density) { TouchTarget.roundToPx() }
-    val rowOverheadPx = with(density) { (Space.md * 2 + Space.xs + LABEL_ICON_SIZE.toDp()).roundToPx() }
+    val rowOverheadPx =
+        with(density) {
+            Space.md.roundToPx() * 2 + Space.xs.roundToPx() + LABEL_ICON_SIZE.toDp().roundToPx()
+        }
     val anchorXPx = with(density) { anchorDp.x.roundToPx() }
     val anchorYPx = with(density) { anchorDp.y.roundToPx() }
     val safeLeftPx = safeBounds?.let { with(density) { it.left.roundToPx() } }

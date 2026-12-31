@@ -32,6 +32,7 @@ import to.pubky.maps.net.ResponseLimits
 import to.pubky.maps.net.getLimited
 import to.pubky.maps.net.readLimitedBytes
 import to.pubky.maps.net.readLimitedText
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.CountryLanguages
@@ -42,6 +43,31 @@ import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.search.throwIfNotSuccess
 import kotlin.concurrent.Volatile
+
+/** Geographic bounds for sub-national feeds until the rest of a country has a source. */
+private val WESTERN_AUSTRALIA_BOUNDS = GeoBox(west = 112.0, south = -36.0, east = 129.5, north = -13.0)
+
+private fun isFuelCountryCoveredAt(
+    country: String,
+    point: GeoPoint,
+): Boolean =
+    when (country.lowercase()) {
+        "au" -> WESTERN_AUSTRALIA_BOUNDS.contains(point)
+        else -> true
+    }
+
+private fun fuelCountriesAtPoints(points: List<GeoPoint>): List<String> {
+    val out = LinkedHashSet<String>()
+    for (pt in points) {
+        for (rawCode in CountryLanguages.nearbyCountryCodesIfLoaded(pt, COUNTRY_MAX_BORDER_MARGIN_METERS)) {
+            val cc = rawCode.lowercase()
+            if (cc in SUPPORTED_FUEL_COUNTRIES && isFuelCountryCoveredAt(cc, pt)) {
+                out += cc
+            }
+        }
+    }
+    return out.toList()
+}
 
 private const val MANIFEST_FILE = "fuel-manifest.json"
 private const val LAST_GRADE_FILE = "last-fuel-grade.txt"
@@ -86,7 +112,7 @@ interface FuelPriceLookup {
         rememberLastFuelGrade(grade)
     }
 
-    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`) touching [area]. */
+    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `au`) touching [area]. */
     suspend fun countriesForArea(area: SearchArea): List<String>
 
     /** Supported country codes touching [points]. */
@@ -350,8 +376,8 @@ class FileFuelPriceDiskCache(
 }
 
 /**
- * Fetches, caches, and serves official European fuel-price datasets per country without ever sending
- * the user's coordinates to a server.
+ * Fetches, caches, and serves official fuel-price datasets per country without ever sending the
+ * user's coordinates to a server.
  */
 class FuelPriceRepository(
     private val source: FuelPriceSource,
@@ -420,11 +446,7 @@ class FuelPriceRepository(
                     geoPointOrNull((box.north + box.south) / 2.0, box.east)?.let(::add)
                 }
             }
-        return samplePoints
-            .flatMap { CountryLanguages.nearbyCountryCodesIfLoaded(it, COUNTRY_MAX_BORDER_MARGIN_METERS) }
-            .map { it.lowercase() }
-            .filter { it in SUPPORTED_FUEL_COUNTRIES }
-            .distinct()
+        return fuelCountriesAtPoints(samplePoints)
     }
 
     override suspend fun countriesForPoints(points: List<GeoPoint>): List<String> {
@@ -437,11 +459,7 @@ class FuelPriceRepository(
                 val step = (points.size - 1) / 15
                 points.filterIndexed { idx, _ -> idx == 0 || idx == points.lastIndex || idx % step == 0 }
             }
-        return sampled
-            .flatMap { CountryLanguages.nearbyCountryCodesIfLoaded(it, COUNTRY_MAX_BORDER_MARGIN_METERS) }
-            .map { it.lowercase() }
-            .filter { it in SUPPORTED_FUEL_COUNTRIES }
-            .distinct()
+        return fuelCountriesAtPoints(sampled)
     }
 
     override suspend fun loadCountries(countries: List<String>): FuelCountriesAnswer {
@@ -508,7 +526,7 @@ class FuelPriceRepository(
         withContext(io) { CountryLanguages.ensureLoaded(io) }
         val explicitCc = explicitFuelCountryCode(place.facts)
         if (explicitCc != null) {
-            if (explicitCc !in SUPPORTED_FUEL_COUNTRIES) return null
+            if (explicitCc !in SUPPORTED_FUEL_COUNTRIES || !isFuelCountryCoveredAt(explicitCc, point)) return null
             val loaded = loadCountries(listOf(explicitCc)).countries[explicitCc] ?: return null
             matchStationInCountry(place, point, loaded)?.let { return it }
             if (loaded.maxPrices.isNotEmpty()) {
@@ -525,7 +543,7 @@ class FuelPriceRepository(
         }
         val polyCc = CountryLanguages.countryCodeOf(point)?.lowercase()
         val polyLoaded =
-            polyCc?.takeIf { it in SUPPORTED_FUEL_COUNTRIES }?.let { cc ->
+            polyCc?.takeIf { it in SUPPORTED_FUEL_COUNTRIES && isFuelCountryCoveredAt(it, point) }?.let { cc ->
                 loadCountries(listOf(cc)).countries[cc]
             }
         if (polyLoaded != null) {
@@ -535,7 +553,7 @@ class FuelPriceRepository(
             CountryLanguages
                 .nearbyCountryCodesIfLoaded(point, COUNTRY_MAX_BORDER_MARGIN_METERS)
                 .map { it.lowercase() }
-                .filter { it in SUPPORTED_FUEL_COUNTRIES && it != polyCc }
+                .filter { it in SUPPORTED_FUEL_COUNTRIES && it != polyCc && isFuelCountryCoveredAt(it, point) }
         if (nearbySupported.isNotEmpty()) {
             val nearbyLoaded = loadCountries(nearbySupported).countries
             for (cc in nearbySupported) {

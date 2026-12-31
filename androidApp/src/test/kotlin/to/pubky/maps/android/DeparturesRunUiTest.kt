@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -25,6 +27,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -32,6 +35,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,6 +46,7 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -49,6 +55,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.DeparturesApi
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.DepartureRunDirectionsSyncEffect
@@ -116,6 +123,7 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w412dp-h915dp-notnight-mdpi")
 class DeparturesRunUiTest {
     @get:Rule
@@ -957,5 +965,126 @@ class DeparturesRunUiTest {
         val openRun = servicesRef?.departures?.runState?.value!!
         assertTrue(!openRun.hasShape && openRun.leg.points.isEmpty())
         compose.onNodeWithText("Stops only", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun largeFontDepartureRunHeaderWrapsLongHeadsignAndKeepsBadgeBesideTitleOnPhone() {
+        val baseRun = sampleRun()
+        val longHeadsign = "Zürich Flughafen, Bahnhof"
+        val longRun = baseRun.copy(leg = baseRun.leg.copy(headsign = longHeadsign))
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                departureRun =
+                    DepartureRunUi(
+                        run = longRun,
+                        onBack = {},
+                        onFocusStop = {},
+                        onOpenStopPlace = { _, _ -> },
+                        onOpenLink = {},
+                    ),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        PlaceSheet(
+                            damPage,
+                            context,
+                            actions,
+                            SheetStop.Full,
+                            {},
+                            frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp, opensAtOnce = true),
+                            modifier = Modifier.align(Alignment.BottomCenter).height(800.dp),
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val badgeBounds = compose.onNodeWithText("17", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val titleBounds = compose.onNodeWithText("Tram 17", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        assertNoTextEllipsis("Tram 17")
+        assertNoTextEllipsis("→ $longHeadsign")
+        assertTrue(
+            "On 412 dp phone, title (${titleBounds.left}) stays beside badge (${badgeBounds.right})",
+            titleBounds.left >= badgeBounds.right,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h640dp-notnight-mdpi")
+    fun narrowLargeFontDepartureRunHeaderStacksBadgeAboveTitleAndHeadsign() {
+        val baseRun = sampleRun()
+        val longHeadsign = "Amsterdam Centraal"
+        val longRun = baseRun.copy(leg = baseRun.leg.copy(headsign = longHeadsign))
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                departureRun =
+                    DepartureRunUi(
+                        run = longRun,
+                        onBack = {},
+                        onFocusStop = {},
+                        onOpenStopPlace = { _, _ -> },
+                        onOpenLink = {},
+                    ),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        PlaceSheet(
+                            damPage,
+                            context,
+                            actions,
+                            SheetStop.Full,
+                            {},
+                            frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp, opensAtOnce = true),
+                            modifier = Modifier.align(Alignment.BottomCenter).height(640.dp),
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val badgeBounds = compose.onNodeWithText("17", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val titleBounds = compose.onNodeWithText("Tram 17", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        val subBounds = compose.onNodeWithText("→ $longHeadsign", useUnmergedTree = true).assertIsDisplayed().getBoundsInRoot()
+        assertNoTextEllipsis("Tram 17")
+        assertNoTextEllipsis("→ $longHeadsign")
+        assertTrue(
+            "Narrow 280 dp header should stack title (${titleBounds.top}) below badge (${badgeBounds.bottom})",
+            titleBounds.top >= badgeBounds.bottom,
+        )
+        assertTrue(
+            "Headsign (${subBounds.right}) must fit within 280 dp screen",
+            subBounds.right <= 280.dp,
+        )
+    }
+
+    private fun assertNoTextEllipsis(text: String) {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        assertTrue("Expected text layout for '$text'", layouts.isNotEmpty())
+        val layout = layouts.first()
+        val info = "lines=${layout.lineCount} w=${layout.size.width} h=${layout.size.height} overflowH=${layout.didOverflowHeight}"
+        assertFalse("Text '$text' overflowed height ($info)", layout.didOverflowHeight)
+        assertFalse("Text '$text' was ellipsized ($info)", (0 until layout.lineCount).any(layout::isLineEllipsized))
     }
 }
