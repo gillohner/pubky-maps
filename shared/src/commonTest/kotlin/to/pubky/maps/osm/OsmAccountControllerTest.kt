@@ -745,6 +745,66 @@ class OsmAccountControllerTest {
         }
 
     @Test
+    fun aLinkThatComesWhileTheStartWaitsToReadAgainIsAnsweredAfterTheStart() =
+        runTest {
+            fun waiting(
+                auth: FakeOsmAuthClient,
+                stored: String,
+                clock: Long,
+            ): Pair<OsmAccountController, FlakyReads> {
+                val store = MemorySecretStore()
+                store.values[SecretStore.OSM_PENDING_SIGN_IN] = stored
+                val secrets = FlakyReads(store, failures = 1)
+                val controller =
+                    OsmAccountController(
+                        authClient = auth,
+                        secrets = secrets,
+                        scope = backgroundScope,
+                        io = StandardTestDispatcher(testScheduler),
+                        now = { clock },
+                    ).apply { start() }
+                runCurrent()
+                assertEquals(1, secrets.reads[SecretStore.OSM_SESSION], "the start waits to read the session again")
+                return controller to secrets
+            }
+
+            // The running sign-in is read only after both waits; its link, sent during the first, still finishes it
+            // (the queue and the wait for the restore both hold it until the start is done).
+            val auth = FakeOsmAuthClient()
+            val (controller, secrets) = waiting(auth, storedPending(), startTime)
+            var matched = 0
+            controller.onCallback("pubkymaps://osm?code=code-123&state=old-state") { matched++ }
+            runCurrent()
+            advanceTimeBy(OSM_SECRET_READ_RETRY)
+            runCurrent()
+            assertEquals(1, secrets.reads[SecretStore.OSM_PENDING_SIGN_IN], "the running sign-in's read waits too")
+            assertEquals(0, matched)
+            assertEquals(0, auth.exchanges)
+            assertEquals(OsmAccountState.Loading, controller.state.value)
+            advanceTimeBy(OSM_SECRET_READ_RETRY)
+            runCurrent()
+            assertEquals(1, matched)
+            assertEquals(1, auth.exchanges)
+            assertEquals("TestMapper", assertIs<OsmAccountState.SignedIn>(controller.state.value).user.displayName)
+
+            // The link of a running sign-in the start drops for age: says it expired, once the start dropped it.
+            val lateAuth = FakeOsmAuthClient()
+            val (late, _) = waiting(lateAuth, storedPending(), startTime + 2 * 60 * 60_000L)
+            var lateMatched = 0
+            late.onCallback("pubkymaps://osm?code=code-123&state=old-state") { lateMatched++ }
+            runCurrent()
+            advanceTimeBy(OSM_SECRET_READ_RETRY)
+            runCurrent()
+            assertEquals(0, lateMatched)
+            assertEquals(OsmAccountState.Loading, late.state.value)
+            advanceTimeBy(OSM_SECRET_READ_RETRY)
+            runCurrent()
+            assertEquals(1, lateMatched)
+            assertEquals(0, lateAuth.exchanges)
+            assertEquals(OsmAccountState.SignedOut(expiredNotice), late.state.value)
+        }
+
+    @Test
     fun aSessionWhoseFirstReadFailsIsStillRestored() =
         runTest {
             val store = MemorySecretStore()
@@ -912,10 +972,26 @@ class OsmAccountControllerTest {
             // Refused in the browser: says so, as for a running sign-in.
             val refused = dropped(FakeOsmAuthClient())
             runCurrent()
+            matched = false
             refused.onCallback("pubkymaps://osm?error=access_denied&state=old-state") { matched = true }
             runCurrent()
             assertTrue(matched)
             assertEquals(OsmAccountState.SignedOut("Sign-in was cancelled."), refused.state.value)
+
+            // Any other error from OpenStreetMap: says it did not complete, as for a running sign-in; once only.
+            val failed = dropped(FakeOsmAuthClient())
+            runCurrent()
+            var failedMatched = 0
+            val errorLink = "pubkymaps://osm?error=server_error&state=old-state"
+            failed.onCallback(errorLink) { failedMatched++ }
+            runCurrent()
+            assertEquals(1, failedMatched)
+            val didNotComplete = OsmAccountState.SignedOut("OpenStreetMap did not complete the sign-in.")
+            assertEquals(didNotComplete, failed.state.value)
+            failed.onCallback(errorLink) { failedMatched++ }
+            runCurrent()
+            assertEquals(1, failedMatched, "the same error link a second time is a stray one")
+            assertEquals(didNotComplete, failed.state.value)
 
             // A new sign-in that could not be stored did not start: the old link still says why.
             val brokenStore = MemorySecretStore()
