@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.account.MemorySecretStore
@@ -17,6 +18,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OsmAccountControllerTest {
@@ -723,6 +725,12 @@ class OsmAccountControllerTest {
                     createSignInId = { "signin-new" },
                     now = { startTime },
                 ).apply { start() }
+            // The session's read and the running sign-in's read each fail once and wait.
+            advanceTimeBy(OSM_SECRET_READ_RETRY)
+            runCurrent()
+            assertEquals(1, secrets.reads[SecretStore.OSM_PENDING_SIGN_IN], "the running sign-in's read waits too")
+            assertEquals(OsmAccountState.Loading, controller.state.value)
+            advanceTimeBy(OSM_SECRET_READ_RETRY)
             runCurrent()
             assertIs<OsmAccountState.SigningIn>(controller.state.value)
             assertEquals(2, secrets.reads[SecretStore.OSM_PENDING_SIGN_IN])
@@ -747,10 +755,38 @@ class OsmAccountControllerTest {
                     scope = backgroundScope,
                     io = StandardTestDispatcher(testScheduler),
                 ).apply { start() }
+            advanceTimeBy(OSM_SECRET_READ_RETRY)
             runCurrent()
 
             assertEquals("MapperB", assertIs<OsmAccountState.SignedIn>(controller.state.value).user.displayName)
             assertEquals("tok-b", controller.currentAuth()?.accessToken)
+        }
+
+    @Test
+    fun aReadThatFailsIsTriedAgainOnlyAfterAShortWait() =
+        runTest {
+            val store = MemorySecretStore()
+            store.values[SecretStore.OSM_SESSION] = storedSession()
+            val secrets = FlakyReads(store, failures = 1)
+            val controller =
+                OsmAccountController(
+                    authClient = FakeOsmAuthClient(),
+                    secrets = secrets,
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                ).apply { start() }
+            runCurrent()
+            assertEquals(1, secrets.reads[SecretStore.OSM_SESSION], "a Keystore that did not answer is not asked again at once")
+            assertEquals(OsmAccountState.Loading, controller.state.value)
+
+            advanceTimeBy(OSM_SECRET_READ_RETRY - 1.milliseconds)
+            runCurrent()
+            assertEquals(1, secrets.reads[SecretStore.OSM_SESSION])
+
+            advanceTimeBy(1.milliseconds)
+            runCurrent()
+            assertEquals(2, secrets.reads[SecretStore.OSM_SESSION])
+            assertEquals("MapperB", assertIs<OsmAccountState.SignedIn>(controller.state.value).user.displayName)
         }
 
     @Test
@@ -766,6 +802,7 @@ class OsmAccountControllerTest {
                     scope = backgroundScope,
                     io = StandardTestDispatcher(testScheduler),
                 ).apply { start() }
+            advanceTimeBy(OSM_SECRET_READ_RETRY)
             runCurrent()
 
             val notice = assertIs<OsmAccountState.SignedOut>(controller.state.value).notice.orEmpty()

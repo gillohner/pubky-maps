@@ -15,8 +15,8 @@ works without an OpenStreetMap account.
 - A sign-in waiting in the browser survives the app being closed: the next start within an hour of
   starting the sign-in restores it, and the link back from OpenStreetMap still finishes it. Later the
   page starts signed out and you tap **Sign in** again. When the phone's key store does not answer,
-  the app reads the stored sign-in once more; if that fails too, the page says the saved sign-in
-  could not be read. It stays on the phone: restart the app to try again.
+  the app reads the stored sign-in once more a moment later; if that fails too, the page says the
+  saved sign-in could not be read. It stays on the phone: restart the app to try again.
 - On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
   website, wheelchair access, vegan and vegetarian diet options, payment methods (with **Yes** /
   **No** chips stacking below full-width labels when narrow or at large fonts), or to mark a place

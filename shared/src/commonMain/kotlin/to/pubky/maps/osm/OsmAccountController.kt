@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +19,7 @@ import kotlin.math.absoluteValue
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 
 /** What the UI shows for the user's OpenStreetMap account. Never holds the OAuth access token. */
 sealed interface OsmAccountState {
@@ -86,6 +88,12 @@ private const val OSM_FALLBACK_NAME = "OpenStreetMap user"
  * leaves room to create an OpenStreetMap account and confirm its email in the same tab.
  */
 private val OSM_PENDING_SIGN_IN_MAX_AGE: Duration = 1.hours
+
+/**
+ * The wait before a stored secret whose read threw is read again at start, so a Keystore busy for a
+ * moment can answer; short, because the queue holds the user's taps on the page until the start is done.
+ */
+internal val OSM_SECRET_READ_RETRY: Duration = 250.milliseconds
 
 /**
  * Manages the optional OpenStreetMap OAuth 2 sign-in: PKCE S256 in a browser tab, token exchange,
@@ -397,9 +405,10 @@ class OsmAccountController(
     }
 
     /**
-     * Reads the secret [name], once more when the first read throws: a Keystore that does not answer once
-     * would otherwise sign the user out until a restart, and lose a running sign-in for good, because
-     * [onCallback] only finishes the sign-in that [start] restored. A second failure is thrown.
+     * Reads the secret [name], once more after [OSM_SECRET_READ_RETRY] when the first read throws: a Keystore
+     * that does not answer once would otherwise sign the user out until a restart, and lose a running sign-in
+     * for good, because [onCallback] only finishes the sign-in that [start] restored. Read again at once, a
+     * Keystore still busy would fail the same way. A second failure is thrown.
      */
     private suspend fun readSecret(name: String): String? =
         try {
@@ -407,6 +416,7 @@ class OsmAccountController(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            delay(OSM_SECRET_READ_RETRY)
             io { secrets.read(name) }
         }
 
