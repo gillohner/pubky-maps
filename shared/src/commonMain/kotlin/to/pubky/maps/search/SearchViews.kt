@@ -981,8 +981,10 @@ private fun emptyOvernightFilterMessage(state: SearchState): String {
     val summary = state.filters.overnight.summaryLabel()
     val inArea = state.listedScope == SearchScope.ThisArea && state.resultsViewKnown
     return when {
-        // Quiet is what stays on Pubky say, and no offline map holds them.
-        state.offline && state.filters.overnight.quiet -> {
+        // Quiet is what stays on Pubky say, and no offline map holds them: the stays were not read,
+        // also when a cached Overpass answer makes the search itself not offline.
+        state.filters.overnight.quiet &&
+            (state.staySpots == SourceState.Unreachable || (state.offline && state.staySpots != SourceState.Answered)) -> {
             "Quiet comes from stays on Pubky, which need a connection"
         }
 

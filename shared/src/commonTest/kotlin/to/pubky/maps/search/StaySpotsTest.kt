@@ -141,7 +141,7 @@ class StaySpotsTest {
                     embeds = mapOf(staySpot to listOf(stay("pubky://a/1"), stay("pubky://f/6"))),
                 )
 
-            val spots = PubkyStaySpots { data }.spotsIn(box)
+            val spots = assertNotNull(PubkyStaySpots { data }.spotsIn(box))
 
             assertEquals(listOf(staySpot), spots.map { it.uri })
             val spot = spots.single()
@@ -164,13 +164,15 @@ class StaySpotsTest {
             val replies = uris.associateWith { listOf(stay("pubky://x/$it")) }
 
             val data = SpotData(places, replies)
-            val spots = PubkyStaySpots { data }.spotsIn(box)
+            val spots = assertNotNull(PubkyStaySpots { data }.spotsIn(box))
             assertEquals(STAY_SPOTS_CHECKED, spots.size)
             assertEquals(uris.take(STAY_SPOTS_CHECKED), spots.map { it.uri })
             assertEquals(spots.map { it.rank }.sorted(), spots.map { it.rank })
 
-            assertEquals(emptyList(), PubkyStaySpots { SpotData(places, replies, pinakesDown = true) }.spotsIn(box))
-            assertEquals(emptyList(), PubkyStaySpots { SpotData(places, replies, nexusDown = true) }.spotsIn(box))
+            // Not read is not "none there": a filter only stays can pass says so.
+            assertNull(PubkyStaySpots { SpotData(places, replies, pinakesDown = true) }.spotsIn(box))
+            assertNull(PubkyStaySpots { SpotData(places, replies, nexusDown = true) }.spotsIn(box))
+            assertEquals(emptyList(), PubkyStaySpots { SpotData(emptyList(), replies) }.spotsIn(box))
             val failing =
                 object : PlaceData by FakePlaceData() {
                     override suspend fun placesIn(
@@ -178,7 +180,7 @@ class StaySpotsTest {
                         cursor: String?,
                     ): SourceAnswer<MapPlacesPage> = throw IllegalStateException("broken answer")
                 }
-            assertEquals(emptyList(), PubkyStaySpots { failing }.spotsIn(box))
+            assertNull(PubkyStaySpots { failing }.spotsIn(box))
         }
 
     /** Pinakes with one campsite card in São Paulo's view, Photon with none. */
@@ -333,6 +335,152 @@ class StaySpotsTest {
                     .map { it.place.uri }
             assertEquals(setOf(listedSpot, newSpot), uris.toSet())
             assertEquals(uris.distinct(), uris)
+        }
+
+    @Test
+    fun aSpotPinakesListsItselfIsOneRowWithItsStaysAndQuietKeepsIt() =
+        runTest {
+            // Around Nairobi: Pinakes lists one of the two spots itself, in view or only near the centre.
+            val view = GeoBox(west = 36.7, south = -1.4, east = 36.9, north = -1.2)
+            val area = SearchArea(centre = GeoPoint(-1.29, 36.82), zoom = 13.0, halfDiagonalMeters = 7_000.0, view = view)
+            val listedSpot = "geo:-1.3,36.8"
+            val noisySpot = "geo:-1.31,36.79"
+
+            fun spot(
+                uri: String,
+                quiet: SleptQuiet,
+            ) = staySpot(
+                requireNotNull(
+                    to.pubky.maps.write
+                        .geoLinkPoint(uri),
+                ),
+            ).copy(uri = uri, stay = StaySummary(count = 2, lastNight = kotlinx.datetime.LocalDate(2026, 12, 30), quiet = quiet))
+            // A card Pinakes gave no name keeps the stays' one.
+            for ((nearOnly, name) in listOf(false to "Lay-by Ngong", true to "Lay-by Ngong", true to null)) {
+                val search =
+                    object : PlaceSearch by OvernightSearch() {
+                        override suspend fun pinakes(
+                            query: String,
+                            area: SearchArea,
+                            viewer: String?,
+                            within: GeoBox?,
+                            filters: SearchFilters,
+                        ): SourceAnswer<PinakesAnswer> {
+                            val card = spot(listedSpot, SleptQuiet.Quiet).copy(name = name, stay = null, rank = 0)
+                            val listed = if (nearOnly && within != null) emptyList() else listOf(card)
+                            return SourceAnswer.Answered(PinakesAnswer(listed), "k")
+                        }
+                    }
+                val c =
+                    SearchController(
+                        search,
+                        InMemoryRecentSearchStore(),
+                        this,
+                        io = UnconfinedTestDispatcher(testScheduler),
+                        staySpots = { listOf(spot(listedSpot, SleptQuiet.Quiet), spot(noisySpot, SleptQuiet.Noisy)) },
+                    )
+                c.startEditing()
+                c.onQueryChange("overnight", area)
+                c.submit(area)
+                advanceUntilIdle()
+                val uris =
+                    c.state.value.listed
+                        .map { it.place.uri }
+                assertEquals(setOf(listedSpot, noisySpot), uris.toSet(), "near only: $nearOnly")
+                assertEquals(uris.distinct(), uris)
+                val listed =
+                    c.state.value.listed
+                        .single { it.place.uri == listedSpot }
+                // Pinakes' own card, with what its stays say: its name, the stays' kind, count and quiet.
+                assertEquals(name ?: STAY_SPOT_NAME, listed.place.name, "near only: $nearOnly")
+                assertEquals(PlaceKind.StaySpot, listed.kind)
+                assertEquals("2 stays", listed.place.category)
+                assertEquals(SleptQuiet.Quiet, listed.stay?.quiet)
+
+                c.toggleOvernightFilter(OvernightFilter.Quiet)
+                assertEquals(
+                    listOf(listedSpot),
+                    c.state.value.listed
+                        .map { it.place.uri },
+                    "near only: $nearOnly",
+                )
+                c.toggleOvernightFilter(OvernightFilter.Quiet)
+                assertEquals(
+                    setOf(listedSpot, noisySpot),
+                    c.state.value.listed
+                        .map { it.place.uri }
+                        .toSet(),
+                )
+            }
+        }
+
+    @Test
+    fun quietWithStaysNotReadSaysItNeedsAConnectionAlsoOverCachedOverpassRows() =
+        runTest {
+            // Around Bangkok, no connection: Photon and Pinakes fail, Overpass answers from its cache.
+            val view = GeoBox(west = 100.4, south = 13.6, east = 100.7, north = 13.9)
+            val area = SearchArea(centre = GeoPoint(13.75, 100.5), zoom = 13.0, halfDiagonalMeters = 7_000.0, view = view)
+            val site =
+                OfflinePlace(
+                    name = "ลานกางเต็นท์ริมน้ำ",
+                    osm =
+                        to.pubky.maps.links
+                            .OsmId(to.pubky.maps.links.OsmType.Node, 41),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(13.76, 100.51),
+                    facts = mapOf("tourism" to "camp_site"),
+                )
+            val cached =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Unreachable
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> = SourceAnswer.Unreachable
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(listOf(site), "o")
+                }
+
+            fun quietLine(spots: StaySpotSource): String? {
+                val c =
+                    SearchController(
+                        cached,
+                        InMemoryRecentSearchStore(),
+                        this,
+                        io = UnconfinedTestDispatcher(testScheduler),
+                        staySpots = spots,
+                    )
+                c.startEditing()
+                c.onQueryChange("overnight", area)
+                c.submit(area)
+                testScheduler.advanceUntilIdle()
+                assertFalse(c.state.value.offline)
+                assertEquals(
+                    listOf(site.name),
+                    c.state.value.listed
+                        .map { it.place.name },
+                )
+                c.toggleOvernightFilter(OvernightFilter.Quiet)
+                testScheduler.advanceUntilIdle()
+                assertEquals(emptyList(), c.state.value.listed)
+                return statusLine(c.state.value)
+            }
+            assertEquals("Quiet comes from stays on Pubky, which need a connection", quietLine { null })
+            // Stays read, none of them quiet: then nothing here matches.
+            assertEquals("No overnight places match Quiet", quietLine { emptyList() })
         }
 
     @Test
@@ -663,7 +811,7 @@ class StaySpotsTest {
                         ),
                 )
 
-            val summary = assertNotNull(PubkyStaySpots { data }.spotsIn(box).single().stay)
+            val summary = assertNotNull(PubkyStaySpots { data }.spotsIn(box)?.single()?.stay)
 
             assertEquals(3, summary.count)
             // The mean of 5 and 3.5 stars; the unrated stay gives none.

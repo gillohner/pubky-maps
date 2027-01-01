@@ -114,11 +114,12 @@ private fun <T : Any> mostSaid(answers: List<T?>): T? {
 
 /**
  * Where an Overnight search finds the spots people slept at that no map has: the bare `geo:`
- * points on Pubky inside a map area whose Posts hold a **Slept here** stay. Never throws: a server
- * that does not answer leaves the spots out, the search's own sources say what failed.
+ * points on Pubky inside a map area whose Posts hold a **Slept here** stay; null when they could not
+ * be read (a server that does not answer), so a filter only stays can pass can say so. Never throws:
+ * the search's own sources say what failed.
  */
 fun interface StaySpotSource {
-    suspend fun spotsIn(box: GeoBox): List<PinakesPlace>
+    suspend fun spotsIn(box: GeoBox): List<PinakesPlace>?
 }
 
 /**
@@ -133,18 +134,18 @@ fun interface StaySpotSource {
 class PubkyStaySpots(
     private val data: () -> PlaceData,
 ) : StaySpotSource {
-    override suspend fun spotsIn(box: GeoBox): List<PinakesPlace> =
+    override suspend fun spotsIn(box: GeoBox): List<PinakesPlace>? =
         try {
             find(box)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            emptyList()
+            null
         }
 
-    private suspend fun find(box: GeoBox): List<PinakesPlace> {
+    private suspend fun find(box: GeoBox): List<PinakesPlace>? {
         val source = data()
-        val page = (source.placesIn(box, cursor = null) as? SourceAnswer.Answered)?.value ?: return emptyList()
+        val page = (source.placesIn(box, cursor = null) as? SourceAnswer.Answered)?.value ?: return null
         val spots =
             page.places
                 .filter { isBareGeoPoint(it.uri) && box.contains(it.lat, it.lon) }
@@ -155,7 +156,7 @@ class PubkyStaySpots(
             (source.views(spots.map { it.uri }, viewer = null) as? SourceAnswer.Answered)
                 ?.value
                 ?.associateBy { it.uri.lowercase() }
-                ?: return emptyList()
+                ?: return null
         val gate = Semaphore(STAY_SPOTS_AT_ONCE)
         val stays =
             coroutineScope {

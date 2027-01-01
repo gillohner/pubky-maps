@@ -365,7 +365,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   above the tile that stands in for the photo.
 - An Overnight, motorhome or campsite search of the map in view also lists the spots people logged
   a **Slept here** stay on that no map has, such as a quiet lay-by: a row, pin and card named
-  **Stay spot** with a bed icon and how many stays it holds ("2 stays"). Its Overnight card also
+  **Stay spot** with a bed icon and how many stays it holds ("2 stays"); a spot Pubky places list
+  themselves is one row under the name they give it (if any), with the same stays. Its Overnight card also
   has the mean of the stays' stars with how many gave any when more than one ("4.3 (2)"), the
   newest night slept there ("Last stay 30 Dec 2026"), how quiet and how level it is as most stays
   that said so said ("Quiet", "Some noise" or "Noisy"; "Level ground" or "Sloped"; a tie goes to
@@ -373,8 +374,10 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   with no request of their own. **Quiet**, offered where the search lists stay spots (an Overnight,
   motorhome or campsite search of the map in view and the Overnight view; not along a route, nor
   for a name whose results are all overnight sites), keeps the stay spots most of whose
-  stays said "Quiet": maps say nothing of noise, so it lists no OpenStreetMap site, and offline it
-  says `"Quiet comes from stays on Pubky, which need a connection"`. They come before the photo and stars
+  stays said "Quiet": maps say nothing of noise, so it lists no OpenStreetMap site, and when the
+  stays could not be read (offline, also over map places kept from an earlier search, or a Pubky
+  server that did not answer in time) it says
+  `"Quiet comes from stays on Pubky, which need a connection"`. They come before the photo and stars
   the card has from elsewhere (the place's cached page, Mangrove), and with stars from its stays
   the card asks Mangrove for none.
   Its page has those stays
