@@ -481,6 +481,45 @@ fun osmSiteServicesFor(category: OsmPlaceCategory?): List<OsmSiteService> =
         else -> emptyList()
     }
 
+/** The place types a spot to sleep is on OpenStreetMap, first in Add a missing place opened from the Overnight view. */
+private val OVERNIGHT_PLACE_TAGS = listOf(CAMP_SITE, CARAVAN_SITE, PARKING)
+
+/** [categories] with the campsite, caravan site and car park first, for Add a missing place from the Overnight view. */
+fun overnightCategoriesFirst(categories: List<OsmPlaceCategory>): List<OsmPlaceCategory> {
+    val first = OVERNIGHT_PLACE_TAGS.mapNotNull { tag -> categories.firstOrNull { it.tag == tag } }
+    return first + categories.filterNot { it.tag in OVERNIGHT_PLACE_TAGS }
+}
+
+/** An Add a missing place form opened from the Overnight view, and whether its Motorhomes allowed Yes is the form's own. */
+data class OvernightAddPlaceForm(
+    val form: OsmAddPlaceFormState,
+    val motorhomesPreset: Boolean = false,
+)
+
+/**
+ * [next] after a change of an overnight form ([OvernightAddPlaceForm]): choosing a car park answers Motorhomes
+ * allowed Yes while it is unanswered, as a car park lists in an Overnight search only with `motorhome=yes`; leaving
+ * the car park takes that answer back, unless the user has answered it since.
+ */
+fun OvernightAddPlaceForm.changedTo(next: OsmAddPlaceFormState): OvernightAddPlaceForm {
+    val motorhomes = OsmSiteService.Motorhomes
+    val preset = motorhomesPreset && form.services[motorhomes] == next.services[motorhomes]
+    val toParking = next.category?.tag == PARKING && form.category?.tag != PARKING
+    return when {
+        toParking && motorhomes !in next.services -> {
+            OvernightAddPlaceForm(next.copy(services = next.services + (motorhomes to true)), motorhomesPreset = true)
+        }
+
+        preset && next.category?.tag != PARKING -> {
+            OvernightAddPlaceForm(next.copy(services = next.services - motorhomes))
+        }
+
+        else -> {
+            OvernightAddPlaceForm(next, preset)
+        }
+    }
+}
+
 /** Editable fields of the "Add a missing place" form at a pin. */
 data class OsmAddPlaceFormState(
     val category: OsmPlaceCategory? = null,

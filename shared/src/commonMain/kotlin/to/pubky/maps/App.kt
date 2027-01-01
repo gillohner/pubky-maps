@@ -313,13 +313,15 @@ internal data class OsmEditDestination(
 }
 
 /**
- * The OpenStreetMap missing-place page at [lat], [lon], or opened from a waiting creation [waitingEditId].
+ * The OpenStreetMap missing-place page at [lat], [lon], or opened from a waiting creation [waitingEditId];
+ * [overnight] when it is for a place to sleep, picked in the Overnight view.
  */
 @Serializable
 internal data class OsmAddPlaceDestination(
     val lat: String,
     val lon: String,
     val waitingEditId: String? = null,
+    val overnight: Boolean = false,
 ) {
     fun point(): GeoPoint? = parseDestinationPoint(lat, lon)
 }
@@ -907,7 +909,11 @@ fun AppNavigation(
                             },
                         onAddOsmPlace =
                             places?.osmEdits?.let {
-                                { point -> navController.open(OsmAddPlaceDestination(point.lat.toString(), point.lon.toString())) }
+                                { point, overnight ->
+                                    navController.open(
+                                        OsmAddPlaceDestination(point.lat.toString(), point.lon.toString(), overnight = overnight),
+                                    )
+                                }
                             },
                     )
                 }
@@ -1573,6 +1579,7 @@ fun AppNavigation(
                         activeServerName = activeOsm?.name ?: "OpenStreetMap",
                         activeServerUrl = activeOsm?.url.orEmpty(),
                         waitingEditId = route.waitingEditId,
+                        overnight = route.overnight,
                     )
                 }
             }

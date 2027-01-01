@@ -2,6 +2,7 @@ package to.pubky.maps.android
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
@@ -13,9 +14,11 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -25,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.routing.STOP_DRAG_HANDLE
 import to.pubky.maps.ui.PubkyMapsTheme
 import kotlin.math.abs
 
@@ -146,6 +150,43 @@ class RouteStopListFadeTest {
         val nearTop = image.ink(bounds.left, bounds.right, bounds.top + 8, bounds.top + 20)
         assertTrue("the list's top fades out (ink $nearTop of $lowerHalf)", nearTop < 0.75f * lowerHalf)
         assertTrue("the row at the list's top is drawn (ink $nearTop)", nearTop > 0.1f)
+    }
+
+    /**
+     * While a stop is held the fade steps aside, so a row dragged past the cut-off edge (or the list
+     * scrolling under it) is drawn whole, not see-through; it comes back on drop. Read at the edge on
+     * the destination's row: the fade acts on the list's whole layer, the held row's part of it too.
+     */
+    @Test
+    fun whileAStopIsHeldTheListIsNotFadedAndTheFadeComesBackOnDrop() {
+        show(fontScale = 2f)
+        val bounds = listBounds()
+        val destination = text(RouteFixtures.PLACE_NAME)
+        val start = text("Your location")
+
+        fun nearBottom(image: PixelMap) = image.ink(destination.left, destination.right, bounds.bottom - 20, bounds.bottom - 11)
+        val before = pixels()
+        val full = before.ink(start.left, start.right, start.top, start.bottom)
+        assertTrue("before the drag the bottom edge fades", nearBottom(before) < 0.75f * full)
+
+        // Stop 1 held by its handle and moved up a little, towards the start, where nothing scrolls.
+        val handle = compose.onAllNodesWithTag(STOP_DRAG_HANDLE, useUnmergedTree = true)[0]
+        handle.performTouchInput {
+            down(center)
+            moveBy(
+                androidx.compose.ui.geometry
+                    .Offset(0f, -24f),
+            )
+        }
+        compose.waitForIdle()
+        assertEquals("the held row does not scroll the list", 0f, scrollRange().value(), 0f)
+        val held = nearBottom(pixels())
+        assertTrue("while a stop is held the destination's letters at the edge are drawn in full (ink $held of $full)", held > 0.9f * full)
+
+        handle.performTouchInput { up() }
+        compose.waitForIdle()
+        val dropped = nearBottom(pixels())
+        assertTrue("after the drop the bottom edge fades again (ink $dropped of $full)", dropped < 0.75f * full)
     }
 
     @Test

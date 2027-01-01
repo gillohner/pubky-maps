@@ -143,12 +143,15 @@ data class SearchResult(
     internal val isOvernightPlace: Boolean
         get() = isMotorhomePlace || kind == PlaceKind.CaravanSite || kind == PlaceKind.CampSite
 
-    /** True when this result represents a motorhome/caravan site or campsite (for offering overnight filter chips). */
+    /**
+     * True when this result represents a motorhome/caravan site or campsite (for offering overnight filter chips),
+     * also one whose `tourism` is a `;` list such as `caravan_site;camp_site`.
+     */
     internal val isOvernightSiteKind: Boolean
         get() =
             kind == PlaceKind.CaravanSite ||
                 kind == PlaceKind.CampSite ||
-                place.facts["tourism"]?.trim()?.lowercase() in OVERNIGHT_TOURISM_VALUES ||
+                place.facts.tagValues("tourism").any { it in OVERNIGHT_TOURISM_VALUES } ||
                 place.category?.trim()?.lowercase() in OVERNIGHT_CATEGORY_LABELS
 
     /** True when this result is a campsite (`tourism=camp_site`) excluded by [OvernightFilter.NoCampsites]. */
@@ -190,7 +193,6 @@ data class SearchResult(
             return isOvernightSiteKind ||
                 kind == PlaceKind.Parking ||
                 facts.tagValues("amenity").any { it in VEHICLE_SIZED_AMENITIES } ||
-                facts.tagValues("tourism").any { it in OVERNIGHT_TOURISM_VALUES } ||
                 to.pubky.maps.place
                     .isMotorhomePlace(category = place.category) ||
                 (

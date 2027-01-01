@@ -326,7 +326,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   rest areas, motorway services and farms with `motorhome=yes|designated|permissive`): a road,
   building, shop or petrol station the search finds by its name stays in whatever its `maxheight` or
   `maxlength` says, also with `motorhome=yes`. Overnight, motorhome and campsite
-  category searches (and free-text searches whose listed results are all overnight sites) also offer
+  category searches (and free-text searches, also along a route, whose listed results are all
+  overnight sites, a site tagged `caravan_site;camp_site` among them) also offer
   **Free**, **Power**, **Water**, **Dump**, **Toilets** (`toilets=yes`, also for customers),
   **Showers** (`shower=yes|hot|cold`, also for customers), **Dogs allowed** (`dog=yes|leashed|unleashed|designated|permissive`;
   a café's `dog=outside` is no pitch for a dog), **Laundry** (a washing machine, `washing_machine=yes`, also
@@ -372,9 +373,12 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   is for a place to sleep that the map does not have. It puts a red pin in the middle of
   the map, and the bar says "Move the map to put the pin on the spot" with **Back**; the filters and
   the card make room for **Pick this spot**. Move the map under the pin (or tap **My location** to
-  bring the pin to where you are), then tap **Pick this spot**: the point's page opens as a
-  long-press drops it, with **Slept here** and **Add a missing place**
-  ([Places](places.md#dropped-pins)), and the Overnight search closes as it does for a long-press.
+  bring the pin to where you are), then tap **Pick this spot**: the point's page opens, the same
+  page a long-press opens, with **Slept here** and **Add a missing place**
+  ([Places](places.md#dropped-pins); from here the latter lists the overnight place types first,
+  [OpenStreetMap account](osm-account.md#adding-a-missing-place)). The page opens over the Overnight
+  view as a result's page does, at the zoom you chose, with the pin moved into the map the page leaves, and closing it brings
+  the view back with its filters and card.
   While the pin is placed, a tap or long-press on the map or on a foraging pin opens nothing, no
   result's pin is drawn as the chosen one and **Search this area** is not offered. Back or the bar's
   **Back** goes back to the Overnight view; a panel open over the pin (such as Layers, Offline,

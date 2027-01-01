@@ -784,6 +784,17 @@ internal fun addSpotOffered(
     guiding: Boolean,
 ): Boolean = search != null && search.overnightView && search.mode == SearchMode.Results && placesAvailable && !guiding
 
+/**
+ * Whether **Add a missing place** on the page of [shownUri] is for a place to sleep: the page is the Overnight
+ * view's Add a spot pick ([SearchController.selectSpot]), so the form lists the overnight place types first.
+ */
+internal fun addsOvernightPlace(
+    search: SearchState?,
+    shownUri: String?,
+): Boolean =
+    search != null && search.overnightView && search.mode == SearchMode.Selected && shownUri != null &&
+        search.selected?.place?.uri == shownUri
+
 /** Which owner key tags an uncovered map room reported by [MapScreen]: an open place/route, a collection, or open search results. */
 internal fun uncoveredMapTargetKey(
     placeUri: String?,
@@ -1182,7 +1193,10 @@ internal fun MapRouteOverlaysAndScreen(
                         },
                 context.onReportProblem,
                 onEditOsmPlace = writes.onEditOsmPlace,
-                onAddOsmPlace = writes.onAddOsmPlace,
+                onAddOsmPlace =
+                    writes.onAddOsmPlace?.let { open ->
+                        { point: GeoPoint -> open(point, addsOvernightPlace(session.searchState, shown?.place?.uri)) }
+                    },
                 onNotHere =
                     shown?.place?.takeIf { it.source == PlaceSource.Overture }?.overtureId?.let { ovId ->
                         {
@@ -1744,7 +1758,12 @@ private fun MapRouteScreen(
                             // blocked, and a page that opens during the pick ends it as Back would.
                             ui.pickingSpotState.value = false
                             // The point's own page, as a long-press drops it: Slept here and Add a missing place are there.
-                            session.openTapped(droppedPin(point.latitude, point.longitude))
+                            // It opens over the Overnight view, as a result's page, so closing it brings the view back;
+                            // at the zoom the user chose, with the pin moved into the map the page leaves.
+                            val spot = droppedPin(point.latitude, point.longitude).copy(zoom = mapState.cameraPosition.zoom)
+                            // selectSpot refuses only when the view left between this composition and the tap:
+                            // the point's page then opens on its own, as a long-press opens it.
+                            if (context.search?.controller?.selectSpot(spot) != true) session.openTapped(spot)
                         }
                     },
                 )

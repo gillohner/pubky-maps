@@ -354,6 +354,9 @@ private fun StopsRoutePanelContent(
             }
         }
     val canDrag = shown.size > 1 && ui.onMoveStop != null
+    // The list's edge fade steps aside while a stop is held: the held row, or the list scrolling under
+    // it, passes an edge and was drawn see-through there.
+    val fadeStrength by animateFloatAsState(if (reorder.isAnyItemDragging) 0f else 1f, Motion.effects(), label = "waypointsEdgeFade")
     val density = LocalDensity.current
     val windowHeightPx = LocalWindowInfo.current.containerSize.height
     // Short/landscape screens (e.g. 360 dp tall) shrink the scrollable waypoints list so the route
@@ -394,7 +397,11 @@ private fun StopsRoutePanelContent(
                 KeepFocusClearOfEdgeFade {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = waypointsMaxHeight).verticalScrollEdgeFade(listState),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = waypointsMaxHeight)
+                                .verticalScrollEdgeFade(listState, strength = { fadeStrength }),
                     ) {
                         item(key = "waypoint-start") {
                             WaypointEndRow(
