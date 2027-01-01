@@ -351,7 +351,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   muted status line above the card when Pubky places, map places, or offline search sources leave
   results incomplete. Tapping the card opens its place page, and tapping a pin focuses its card.
   A name with a word too wide for the room beside the photo (such as "Wohnmobilstellplatz" at a
-  large font) goes above the photo on the card's whole width, so the word stays whole.
+  large font), or a name that would need more than the card's two lines there (three at a large
+  font), goes above the photo on the card's whole width, where it has more room.
 - An Overnight, motorhome or campsite search of the map in view also lists the spots people logged
   a **Slept here** stay on that no map has, such as a quiet lay-by: a row, pin and card named
   **Stay spot** with a bed icon and how many stays it holds ("2 stays"). Its page has those stays

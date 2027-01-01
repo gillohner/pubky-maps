@@ -65,14 +65,13 @@ class OvernightViewScreenshotTest {
         dark: Boolean,
         largeFont: Boolean = false,
         staySpot: Boolean = false,
+        firstName: String? = null,
     ) {
         val theme = if (dark) "dark" else "light"
         val variant =
-            when {
-                staySpot -> "-stay-spot"
-                largeFont -> "-large-font"
-                else -> ""
-            }
+            (if (staySpot) "-stay-spot" else "") +
+                (if (largeFont) "-large-font" else "") +
+                (if (firstName != null) "-long-name" else "")
         captureRoboImage(
             filePath = "screenshots/overnight-view$variant-${device.name.lowercase()}-$theme.png",
             roborazziComposeOptions =
@@ -87,7 +86,7 @@ class OvernightViewScreenshotTest {
                     if (staySpot) {
                         OvernightViewSampleScreen(staySpotState, katoomba)
                     } else {
-                        OvernightViewSampleScreen(sampleState, ulm)
+                        OvernightViewSampleScreen(if (firstName == null) sampleState else renamedFirst(firstName), ulm)
                     }
                 }
             }
@@ -233,6 +232,11 @@ class OvernightViewScreenshotTest {
             pinakes = SourceState.Answered,
         )
 
+    private fun renamedFirst(name: String) =
+        sampleState.copy(
+            results = sampleState.results.mapIndexed { i, r -> if (i == 0) r.copy(place = r.place.copy(name = name)) else r },
+        )
+
     @Composable
     private fun OvernightViewSampleScreen(
         state: SearchState,
@@ -275,6 +279,11 @@ class OvernightViewScreenshotTest {
 
     @Test
     fun overnightViewPhoneLargeFontLight() = capture(Device.Phone, dark = false, largeFont = true)
+
+    /** Every word fits beside the photo, the whole name does not: it goes above the photo, whole. */
+    @Test
+    fun overnightViewPhoneLargeFontLongNameDark() =
+        capture(Device.Phone, dark = true, largeFont = true, firstName = "Aire de camping-car du Lac de Madine Nonsard Heudicourt")
 
     @Test
     fun overnightViewTabletLight() = capture(Device.Tablet, dark = false)
