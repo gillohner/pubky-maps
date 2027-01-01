@@ -112,7 +112,8 @@ Sections appear in this order:
    the next start, once the phone is online (with Experimental on, the scan decides instead). A
    failed scan or 1-item check repeats automatically only after a network error (when coming back
    online or returning to the app); after a homeserver refusal it is asked again when you open Routes
-   or You, delete another route, switch Experimental on and off again or start the app again, not on
+   or You while online (opened offline, nothing is asked, and coming back online does not ask
+   either), delete another route, switch Experimental on and off again or start the app again, not on
    every account update, and a refused 1-item check stays due, so the notice still goes once the
    homeserver answers.
 6. **Tags (`N`):** your tags as a wrapping cloud, ordered by how many places carry each tag (with
