@@ -27,8 +27,8 @@ private val OVERNIGHT_FIT_TOP = 196.dp
 private val OVERNIGHT_FIT_BOTTOM = 280.dp
 
 /**
- * Supplies preview photos and star ratings for listed Overnight spots: immediately from cached
- * place snapshots and the user's own saved ratings, batched once per search from Pinakes cards
+ * Supplies preview photos and star ratings for listed Overnight spots: immediately from a stay
+ * spot's stays, cached place snapshots and the user's own saved ratings, batched once per search from Pinakes cards
  * when online, and fetched from Mangrove only for a spot the user swiped or tapped to after it
  * rests for one second, once per spot.
  */

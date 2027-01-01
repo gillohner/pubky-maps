@@ -72,6 +72,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Instant
 
+/** Asks for POST_NOTIFICATIONS on a screen and calls `onResult` with the answer, whatever it is. */
+internal typealias PermissionRequester = (onResult: () -> Unit) -> Unit
+
 /**
  * Process-scoped coordinator bridging Compose UI, [DirectionsController], notification permission
  * on first Start, and [GuidanceService].
@@ -107,9 +110,22 @@ class AndroidGuidanceRuntime(
     private val _speakerAvailable = MutableStateFlow<Boolean?>(null)
     override val speakerAvailable: StateFlow<Boolean?> = _speakerAvailable.asStateFlow()
 
-    private var permissionRequester: ((onResult: () -> Unit) -> Unit)? = null
+    private var permissionRequester: PermissionRequester? = null
     private var pendingStartReady: (() -> Unit)? = null
     private var promptDispatched = false
+
+    /**
+     * The requester whose launcher gets the answer to the open notification question: the screen
+     * that showed it, or the restored screen that bound last while it was open (a recreation).
+     */
+    private var promptOwner: PermissionRequester? = null
+
+    /**
+     * The requester that showed the open notification question. Android sends the answer to that
+     * screen's activity or to its recreation, never to another one, so when it finishes no answer
+     * comes, even after a restored screen took the question over.
+     */
+    private var promptAsker: PermissionRequester? = null
     private var awaitingRecreatedHost = false
     private var recreationTimeoutJob: Job? = null
     private var handoffStartElapsedMs = 0L
@@ -175,16 +191,17 @@ class AndroidGuidanceRuntime(
      * dropped so it cannot block every later Start.
      */
     internal fun bindPermissionRequester(
-        restored: Boolean = true,
-        requester: ((onResult: () -> Unit) -> Unit)?,
+        restored: Boolean,
+        requester: PermissionRequester,
     ) {
-        if (requester == null) {
-            unbindPermissionRequester(preservePending = false)
-            return
-        }
         dropHandoffMissedInSleep()
         if (!restored && permissionRequester == null && notificationsPromptPending && promptDispatched) {
             clearPendingStart()
+        }
+        if (restored && promptDispatched) {
+            // Also when the asking screen is still bound: the restored screen is the one that can
+            // still get the answer, and only a finish drops the question's Start.
+            promptOwner = requester
         }
         permissionRequester = requester
         awaitingRecreatedHost = false
@@ -209,12 +226,24 @@ class AndroidGuidanceRuntime(
      * asked about waits for it. [answerCanReturn]: the activity is not finishing (also when Android
      * destroys it for memory behind the dialog), so the recreated one gets the answer to a question
      * already on screen and that Start is kept for it; a finishing one never gets an answer.
+     *
+     * Only the [requester] still bound is unbound: when a newer screen bound before this one was
+     * disposed, the requester and any Start it holds are that screen's, and stay. The open question's
+     * Start goes with this screen only when no answer can come: it finishes and it showed the
+     * question or was the restored screen that held it last.
      */
     internal fun unbindPermissionRequester(
+        requester: PermissionRequester,
         preservePending: Boolean = false,
         answerCanReturn: Boolean = preservePending,
     ) {
+        if (permissionRequester !== requester) {
+            if (!answerCanReturn && (promptOwner === requester || promptAsker === requester)) clearPendingStart()
+            forgetGoneRequester(requester)
+            return
+        }
         permissionRequester = null
+        forgetGoneRequester(requester)
         cancelRecreationTimeout()
         awaitingRecreatedHost = preservePending && notificationsPromptPending
         if (!preservePending && notificationsPromptPending && !(answerCanReturn && promptDispatched)) {
@@ -222,6 +251,15 @@ class AndroidGuidanceRuntime(
         } else if (watching && awaitingRecreatedHost && !promptDispatched) {
             scheduleRecreationTimeout()
         }
+    }
+
+    /**
+     * A requester unbinds once, so a gone one is never needed again; holding it would keep its
+     * destroyed activity (through the launcher) until the question ends.
+     */
+    private fun forgetGoneRequester(requester: PermissionRequester) {
+        if (promptOwner === requester) promptOwner = null
+        if (promptAsker === requester) promptAsker = null
     }
 
     /**
@@ -370,13 +408,17 @@ class AndroidGuidanceRuntime(
     private fun clearPendingStart() {
         notificationsPromptPending = false
         promptDispatched = false
+        promptOwner = null
+        promptAsker = null
         awaitingRecreatedHost = false
         pendingStartReady = null
         cancelRecreationTimeout()
     }
 
-    private fun launchPermissionPrompt(requester: (onResult: () -> Unit) -> Unit) {
+    private fun launchPermissionPrompt(requester: PermissionRequester) {
         promptDispatched = true
+        promptOwner = requester
+        promptAsker = requester
         awaitingRecreatedHost = false
         cancelRecreationTimeout()
         notificationsAsked = true
@@ -417,15 +459,17 @@ internal fun BindGuidanceNotificationPermission(runtime: AndroidGuidanceRuntime)
     val restored = remember { Snapshot.withoutReadObservation { savedMarker.value } }
     DisposableEffect(runtime, launcher) {
         savedMarker.value = true
-        runtime.bindPermissionRequester(restored = restored) { complete ->
+        val requester: PermissionRequester = { complete ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 runCatching { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }.onFailure { complete() }
             } else {
                 complete()
             }
         }
+        runtime.bindPermissionRequester(restored = restored, requester = requester)
         onDispose {
             runtime.unbindPermissionRequester(
+                requester = requester,
                 preservePending = activity?.isChangingConfigurations == true,
                 answerCanReturn = activity?.isFinishing == false,
             )

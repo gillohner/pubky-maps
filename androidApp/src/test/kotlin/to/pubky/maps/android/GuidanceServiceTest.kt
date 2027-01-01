@@ -226,7 +226,7 @@ class GuidanceServiceTest {
         val runtime =
             AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
         var askCalls = 0
-        runtime.bindPermissionRequester { onResult ->
+        runtime.bindPermissionRequester(restored = true) { onResult ->
             askCalls += 1
             // Simulate user refusing POST_NOTIFICATIONS: callback still invokes onResult.
             onResult()
@@ -253,7 +253,7 @@ class GuidanceServiceTest {
             AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
         var pendingComplete: (() -> Unit)? = null
         var askCalls = 0
-        runtime.bindPermissionRequester { complete ->
+        runtime.bindPermissionRequester(restored = true) { complete ->
             askCalls += 1
             pendingComplete = complete
         }
@@ -356,7 +356,7 @@ class GuidanceServiceTest {
         val runtime =
             AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
         var askCalls = 0
-        runtime.bindPermissionRequester { onResult ->
+        runtime.bindPermissionRequester(restored = true) { onResult ->
             askCalls += 1
             onResult()
         }
@@ -709,23 +709,167 @@ class GuidanceServiceTest {
         val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
         val runtime =
             AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
-        runtime.bindPermissionRequester { /* destroyed before result arrives */ }
+        val destroyedScreen: PermissionRequester = { /* destroyed before result arrives */ }
+        runtime.bindPermissionRequester(restored = true, requester = destroyedScreen)
 
         var firstReady = false
         runtime.prepareStart { firstReady = true }
         assertFalse(firstReady)
 
         // Activity destroyed/disposed while permission dialog was open.
-        runtime.bindPermissionRequester(requester = null)
+        runtime.unbindPermissionRequester(destroyedScreen)
 
         var secondAskCalls = 0
         var secondReady = false
-        runtime.bindPermissionRequester { onResult ->
+        runtime.bindPermissionRequester(restored = true) { onResult ->
             secondAskCalls += 1
             onResult()
         }
         runtime.prepareStart { secondReady = true }
         assertTrue("Later Start after Activity destruction must proceed instead of hanging", secondReady)
+    }
+
+    @Test
+    fun oldScreenDisposedAfterANewerOneBoundLeavesTheNewerRequesterAndItsStart() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
+        var oldAskCalls = 0
+        val oldScreen: PermissionRequester = { oldAskCalls += 1 }
+        runtime.bindPermissionRequester(restored = true, requester = oldScreen)
+        var newAnswer: (() -> Unit)? = null
+        var newAskCalls = 0
+        runtime.bindPermissionRequester(restored = true) { onResult ->
+            newAskCalls += 1
+            newAnswer = onResult
+        }
+
+        // The old composition goes last, finishing: it must not unbind the newer screen.
+        runtime.unbindPermissionRequester(oldScreen, preservePending = false, answerCanReturn = false)
+
+        var started = false
+        runtime.prepareStart { started = true }
+        assertEquals("The first Start asks on the newer screen", 1, newAskCalls)
+        assertEquals(0, oldAskCalls)
+        assertFalse("Guidance waits for the answer", started)
+
+        newAnswer?.invoke()
+        assertTrue("The newer screen's answer starts guidance", started)
+    }
+
+    @Test
+    fun oldScreenFinishingAfterANewerOneBoundDropsTheStartItsOwnQuestionHeld() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
+        val oldScreen: PermissionRequester = { /* its question is open; it finishes before answering */ }
+        runtime.bindPermissionRequester(restored = true, requester = oldScreen)
+        var firstStarted = false
+        runtime.prepareStart { firstStarted = true }
+        var newAskCalls = 0
+        runtime.bindPermissionRequester(restored = false) { newAskCalls += 1 }
+
+        // The old screen finishes last: its question never gets an answer, so its Start goes.
+        runtime.unbindPermissionRequester(oldScreen, preservePending = false, answerCanReturn = false)
+
+        var secondStarted = false
+        runtime.prepareStart { secondStarted = true }
+        assertFalse(firstStarted)
+        assertEquals("Asked once per install: the later Start is not asked again", 0, newAskCalls)
+        assertTrue("A later Start is not blocked by the old screen's open question", secondStarted)
+    }
+
+    @Test
+    fun recreatedScreenFinishingAfterANewerOneBoundDropsTheStartOfTheQuestionItTookOver() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
+        val askingScreen: PermissionRequester = { /* shows the question */ }
+        runtime.bindPermissionRequester(restored = true, requester = askingScreen)
+        var firstStarted = false
+        runtime.prepareStart { firstStarted = true }
+        // A theme change recreates the screen while the question is open; the restored one gets its answer.
+        runtime.unbindPermissionRequester(askingScreen, preservePending = true)
+        val recreatedScreen: PermissionRequester = { /* restored, holds the launcher */ }
+        runtime.bindPermissionRequester(restored = true, requester = recreatedScreen)
+        // The task is swiped away and the app opened again: a fresh screen binds before the recreated one goes.
+        runtime.bindPermissionRequester(restored = false) { }
+        runtime.unbindPermissionRequester(recreatedScreen, preservePending = false, answerCanReturn = false)
+
+        var secondStarted = false
+        runtime.prepareStart { secondStarted = true }
+        assertFalse(firstStarted)
+        assertTrue("A later Start is not blocked by the question no screen can answer", secondStarted)
+    }
+
+    @Test
+    fun restoredScreenBindingBeforeTheAskingOneWentTakesTheQuestionOverSoItsLateFinishFreesLaterStarts() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
+        val askingScreen: PermissionRequester = { /* shows the question */ }
+        runtime.bindPermissionRequester(restored = true, requester = askingScreen)
+        var firstStarted = false
+        runtime.prepareStart { firstStarted = true }
+        // The restored screen binds before the asking one is disposed; the asking one then goes, not finishing.
+        val restoredScreen: PermissionRequester = { /* restored, holds the launcher */ }
+        runtime.bindPermissionRequester(restored = true, requester = restoredScreen)
+        runtime.unbindPermissionRequester(askingScreen, preservePending = false, answerCanReturn = true)
+        // The task is swiped away and the app opened again: a fresh screen binds before the restored one goes.
+        var freshAskCalls = 0
+        runtime.bindPermissionRequester(restored = false) { freshAskCalls += 1 }
+        runtime.unbindPermissionRequester(restoredScreen, preservePending = false, answerCanReturn = false)
+
+        var secondStarted = false
+        runtime.prepareStart { secondStarted = true }
+        assertFalse(firstStarted)
+        assertEquals("Asked once per install: the later Start is not asked again", 0, freshAskCalls)
+        assertTrue("A Start on the fresh screen is not blocked by the question no screen can answer", secondStarted)
+    }
+
+    @Test
+    fun answerReachingTheRestoredScreenThatBoundBeforeTheAskingOneWentStartsGuidanceOnce() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
+        var askCalls = 0
+        val askingScreen: PermissionRequester = { askCalls += 1 }
+        runtime.bindPermissionRequester(restored = true, requester = askingScreen)
+        var starts = 0
+        runtime.prepareStart { starts += 1 }
+        var restoredAskCalls = 0
+        runtime.bindPermissionRequester(restored = true) { restoredAskCalls += 1 }
+        runtime.unbindPermissionRequester(askingScreen, preservePending = false, answerCanReturn = true)
+        assertEquals("Guidance waits for the answer", 0, starts)
+
+        // The restored screen's launcher gets the answer. A guard: a takeover must not drop the
+        // Start when the asking screen goes without finishing.
+        runtime.completePermissionRequest()
+        runtime.completePermissionRequest()
+        assertEquals("The answer starts guidance once", 1, starts)
+        assertEquals("The question is shown once", 1, askCalls)
+        assertEquals(0, restoredAskCalls)
+    }
+
+    @Test
+    fun askingScreenFinishingAfterARestoredOneTookTheQuestionOverDropsItsStart() {
+        val directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, testScope)
+        val runtime =
+            AndroidGuidanceRuntime(context, directions, FakeSettingsRepository(), testScope, testScope, isAppForeground = background)
+        val askingScreen: PermissionRequester = { /* shows the question */ }
+        runtime.bindPermissionRequester(restored = true, requester = askingScreen)
+        var firstStarted = false
+        runtime.prepareStart { firstStarted = true }
+        var restoredAskCalls = 0
+        runtime.bindPermissionRequester(restored = true) { restoredAskCalls += 1 }
+        // Android sends the answer to the asking activity or its recreation only: finishing, it gets none.
+        runtime.unbindPermissionRequester(askingScreen, preservePending = false, answerCanReturn = false)
+
+        var secondStarted = false
+        runtime.prepareStart { secondStarted = true }
+        assertFalse(firstStarted)
+        assertEquals("Asked once per install: the later Start is not asked again", 0, restoredAskCalls)
+        assertTrue("A later Start on the restored screen is not blocked by a question no screen can answer", secondStarted)
     }
 
     @Test
@@ -778,7 +922,7 @@ class GuidanceServiceTest {
                         isAppForeground = MutableStateFlow(true),
                     )
                 var askCalls = 0
-                runtime.bindPermissionRequester { onResult ->
+                runtime.bindPermissionRequester(restored = true) { onResult ->
                     askCalls += 1
                     onResult()
                 }
@@ -820,7 +964,7 @@ class GuidanceServiceTest {
                         isAppForeground = foreground,
                     )
                 var askCalls = 0
-                runtime.bindPermissionRequester { onResult ->
+                runtime.bindPermissionRequester(restored = true) { onResult ->
                     askCalls += 1
                     onResult()
                 }
@@ -880,13 +1024,14 @@ class GuidanceServiceTest {
                     )
                 var bgRecreatedAskCalls = 0
                 var bgRecreatedStarted = false
-                thirdRuntime.bindPermissionRequester { _ -> bgRecreatedAskCalls += 1 }
+                val oldScreen: PermissionRequester = { _ -> bgRecreatedAskCalls += 1 }
+                thirdRuntime.bindPermissionRequester(restored = true, requester = oldScreen)
                 thirdRuntime.start()
                 thirdRuntime.prepareStart { bgRecreatedStarted = true }
                 foreground.value = false
-                thirdRuntime.unbindPermissionRequester(preservePending = true)
+                thirdRuntime.unbindPermissionRequester(oldScreen, preservePending = true)
                 runCurrent()
-                thirdRuntime.bindPermissionRequester { onResult ->
+                thirdRuntime.bindPermissionRequester(restored = true) { onResult ->
                     bgRecreatedAskCalls += 1
                     onResult()
                 }
@@ -1090,7 +1235,8 @@ class GuidanceServiceTest {
                         isAppForeground = foreground,
                     )
                 var firstAskCalls = 0
-                runtime.bindPermissionRequester { _ -> firstAskCalls += 1 }
+                val oldScreen: PermissionRequester = { _ -> firstAskCalls += 1 }
+                runtime.bindPermissionRequester(restored = true, requester = oldScreen)
                 runtime.start()
 
                 var started = false
@@ -1099,13 +1245,13 @@ class GuidanceServiceTest {
 
                 // Activity stops and recreates for config change while askedLoad finishes mid-transition.
                 foreground.value = false
-                runtime.unbindPermissionRequester(preservePending = true)
+                runtime.unbindPermissionRequester(oldScreen, preservePending = true)
                 runCurrent()
 
                 var secondAskCalls = 0
                 var completeSecond: (() -> Unit)? = null
                 foreground.value = true
-                runtime.bindPermissionRequester { complete ->
+                runtime.bindPermissionRequester(restored = true) { complete ->
                     secondAskCalls += 1
                     completeSecond = complete
                 }
@@ -1146,13 +1292,14 @@ class GuidanceServiceTest {
                         isAppForeground = foreground,
                     )
                 var firstAskCalls = 0
-                runtime.bindPermissionRequester { _ -> firstAskCalls += 1 }
+                val oldScreen: PermissionRequester = { _ -> firstAskCalls += 1 }
+                runtime.bindPermissionRequester(restored = true, requester = oldScreen)
                 runtime.start()
 
                 var staleStarted = false
                 runtime.prepareStart { staleStarted = true }
                 foreground.value = false
-                runtime.unbindPermissionRequester(preservePending = true)
+                runtime.unbindPermissionRequester(oldScreen, preservePending = true)
                 runCurrent()
 
                 // Recreated Activity never becomes visible while app stays backgrounded past the handoff window.
@@ -1163,7 +1310,7 @@ class GuidanceServiceTest {
 
                 var returnAskCalls = 0
                 foreground.value = true
-                runtime.bindPermissionRequester { onResult ->
+                runtime.bindPermissionRequester(restored = true) { onResult ->
                     returnAskCalls += 1
                     onResult()
                 }
@@ -1192,19 +1339,20 @@ class GuidanceServiceTest {
                         ioScope = ioScope,
                         isAppForeground = foreground,
                     )
-                secondRuntime.bindPermissionRequester { /* already asked */ }
+                val secondOldScreen: PermissionRequester = { /* already asked */ }
+                secondRuntime.bindPermissionRequester(restored = true, requester = secondOldScreen)
                 secondRuntime.start()
 
                 var secondStaleStarted = false
                 secondRuntime.prepareStart { secondStaleStarted = true }
                 foreground.value = false
-                secondRuntime.unbindPermissionRequester(preservePending = true)
+                secondRuntime.unbindPermissionRequester(secondOldScreen, preservePending = true)
                 runCurrent()
                 advanceTimeBy(AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS)
                 runCurrent()
 
                 foreground.value = true
-                secondRuntime.bindPermissionRequester { /* no-op */ }
+                secondRuntime.bindPermissionRequester(restored = true) { /* no-op */ }
                 runCurrent()
                 assertFalse("Must not silently fire stale Start on return when askedFile existed", secondStaleStarted)
 
@@ -1227,7 +1375,8 @@ class GuidanceServiceTest {
                         isAppForeground = foreground,
                     )
                 try {
-                    thirdRuntime.bindPermissionRequester { /* disposed on recreate */ }
+                    val thirdOldScreen: PermissionRequester = { /* disposed on recreate */ }
+                    thirdRuntime.bindPermissionRequester(restored = true, requester = thirdOldScreen)
                     thirdRuntime.start()
                     // Flush start()'s combine collector while askedLoad is still paused on thirdIoScope.
                     runCurrent()
@@ -1235,7 +1384,7 @@ class GuidanceServiceTest {
                     var thirdStarted = false
                     thirdRuntime.prepareStart { thirdStarted = true }
                     foreground.value = false
-                    thirdRuntime.unbindPermissionRequester(preservePending = true)
+                    thirdRuntime.unbindPermissionRequester(thirdOldScreen, preservePending = true)
                     runCurrent()
                     thirdIoDispatcher.scheduler.advanceUntilIdle()
                     runCurrent()
@@ -1244,7 +1393,7 @@ class GuidanceServiceTest {
 
                     var thirdAskCalls = 0
                     foreground.value = true
-                    thirdRuntime.bindPermissionRequester { onResult ->
+                    thirdRuntime.bindPermissionRequester(restored = true) { onResult ->
                         thirdAskCalls += 1
                         onResult()
                     }
@@ -1287,14 +1436,15 @@ class GuidanceServiceTest {
                             nowElapsedMs = { elapsed },
                             nowUptimeMs = { uptime },
                         )
-                    runtime.bindPermissionRequester { /* disposed on recreate */ }
+                    val oldScreen: PermissionRequester = { /* disposed on recreate */ }
+                    runtime.bindPermissionRequester(restored = true, requester = oldScreen)
                     runtime.start()
                     runCurrent()
 
                     var staleStarted = false
                     runtime.prepareStart { staleStarted = true }
                     foreground.value = false
-                    runtime.unbindPermissionRequester(preservePending = true)
+                    runtime.unbindPermissionRequester(oldScreen, preservePending = true)
                     runCurrent()
                     ioDispatcher.scheduler.advanceUntilIdle()
                     runCurrent()
@@ -1316,7 +1466,7 @@ class GuidanceServiceTest {
                         uptime += AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS
                         elapsed += AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS
                     }
-                    runtime.bindPermissionRequester { onResult ->
+                    runtime.bindPermissionRequester(restored = true) { onResult ->
                         askCalls += 1
                         onResult()
                     }
@@ -1363,14 +1513,15 @@ class GuidanceServiceTest {
                         nowElapsedMs = { elapsed },
                         nowUptimeMs = { uptime },
                     )
-                runtime.bindPermissionRequester { /* disposed on recreate */ }
+                val oldScreen: PermissionRequester = { /* disposed on recreate */ }
+                runtime.bindPermissionRequester(restored = true, requester = oldScreen)
                 runtime.start()
                 runCurrent()
 
                 var started = false
                 runtime.prepareStart { started = true }
                 foreground.value = false
-                runtime.unbindPermissionRequester(preservePending = true)
+                runtime.unbindPermissionRequester(oldScreen, preservePending = true)
                 runCurrent()
                 ioDispatcher.scheduler.advanceUntilIdle()
                 runCurrent()
@@ -1379,7 +1530,7 @@ class GuidanceServiceTest {
                 uptime += AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS + 1_000L
                 var askCalls = 0
                 foreground.value = true
-                runtime.bindPermissionRequester { onResult ->
+                runtime.bindPermissionRequester(restored = true) { onResult ->
                     askCalls += 1
                     onResult()
                 }
@@ -1414,7 +1565,8 @@ class GuidanceServiceTest {
                         isAppForeground = foreground,
                     )
                 var firstAskCalls = 0
-                runtime.bindPermissionRequester { _ -> firstAskCalls += 1 }
+                val oldScreen: PermissionRequester = { _ -> firstAskCalls += 1 }
+                runtime.bindPermissionRequester(restored = true, requester = oldScreen)
                 runtime.start()
                 // Flush start()'s combine collector so wasForeground == true before recreation.
                 runCurrent()
@@ -1423,7 +1575,7 @@ class GuidanceServiceTest {
                 runtime.prepareStart { staleStarted = true }
                 // Old Activity stops and destroys with config change before askedLoad finishes.
                 foreground.value = false
-                runtime.unbindPermissionRequester(preservePending = true)
+                runtime.unbindPermissionRequester(oldScreen, preservePending = true)
                 runCurrent()
                 ioDispatcher.scheduler.advanceUntilIdle()
                 runCurrent()
@@ -1445,7 +1597,7 @@ class GuidanceServiceTest {
                 // Returning later must not fire the dropped Start or prompt.
                 var returnAskCalls = 0
                 foreground.value = true
-                runtime.bindPermissionRequester { onResult ->
+                runtime.bindPermissionRequester(restored = true) { onResult ->
                     returnAskCalls += 1
                     onResult()
                 }
@@ -1489,14 +1641,15 @@ class GuidanceServiceTest {
                         ioScope = ioScope,
                         isAppForeground = foreground,
                     )
-                runtime.bindPermissionRequester { /* disposed on recreate */ }
+                val oldScreen: PermissionRequester = { /* disposed on recreate */ }
+                runtime.bindPermissionRequester(restored = true, requester = oldScreen)
                 runtime.start()
                 runCurrent()
 
                 var started = false
                 runtime.prepareStart { started = true }
                 foreground.value = false
-                runtime.unbindPermissionRequester(preservePending = true)
+                runtime.unbindPermissionRequester(oldScreen, preservePending = true)
                 runCurrent()
                 ioDispatcher.scheduler.advanceUntilIdle()
                 runCurrent()
@@ -1510,7 +1663,7 @@ class GuidanceServiceTest {
                 foreground.value = true
                 runCurrent()
                 var askCalls = 0
-                runtime.bindPermissionRequester { onResult ->
+                runtime.bindPermissionRequester(restored = true) { onResult ->
                     askCalls += 1
                     onResult()
                 }

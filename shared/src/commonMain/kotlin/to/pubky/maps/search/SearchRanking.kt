@@ -112,6 +112,8 @@ data class SearchResult(
      * given an offline map's kept details ([withFacts]): the results credit the map for it.
      */
     val fromMapData: Boolean = false,
+    /** What people's stays say of a stay spot an Overnight search found ([PlaceKind.StaySpot]). */
+    val stay: StaySummary? = null,
 ) {
     /** True when people referenced the place on Pubky (Pinakes knows it). */
     val onPubky: Boolean get() = pinakesRank != null
@@ -1125,14 +1127,15 @@ object SearchRanking {
                     osm = card.osm,
                     source = PlaceSource.Pinakes,
                     zoom = PLACE_ZOOM,
-                    category = card.stays?.let(::staySpotCountLabel) ?: card.type?.let(::schemaTypeLabel),
+                    category = card.stay?.count?.let(::staySpotCountLabel) ?: card.type?.let(::schemaTypeLabel),
                     event = card.event?.toCardEvent(),
                 ),
             pinakesRank = card.rank,
             collections = card.collections,
             prominence = prominenceOf(card.type),
-            kind = if (card.stays != null) PlaceKind.StaySpot else placeKindOf(card.typePath),
+            kind = if (card.stay != null) PlaceKind.StaySpot else placeKindOf(card.typePath),
             event = card.event,
+            stay = card.stay,
         )
 
     private fun fromOffline(place: OfflinePlace): SearchResult {

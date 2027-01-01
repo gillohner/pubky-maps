@@ -17,6 +17,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
 import com.github.takahirom.roborazzi.uiMode
+import kotlinx.datetime.LocalDate
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -42,6 +43,8 @@ import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
+import to.pubky.maps.search.StaySummary
+import to.pubky.maps.search.overnightExtras
 import to.pubky.maps.search.staySpotCountLabel
 
 /**
@@ -190,6 +193,16 @@ class OvernightViewScreenshotTest {
     private val staySpotUri = "geo:-33.711,150.312"
     private val caravanParkOsm = OsmId(OsmType.Way, 702L)
 
+    /** Two stays, rated 4 and 4.5 stars, the newest with a photo. */
+    private val staySummary =
+        StaySummary(
+            count = 2,
+            stars = 4.25,
+            rated = 2,
+            lastNight = LocalDate(2026, 12, 30),
+            photoUrl = "https://nexus.example/static/files/author1/0034/feed",
+        )
+
     /** A spot in the Blue Mountains people logged stays on (from Pubky), focused, beside a caravan park. */
     private val staySpotState =
         SearchState(
@@ -212,6 +225,7 @@ class OvernightViewScreenshotTest {
                             ),
                         kind = PlaceKind.StaySpot,
                         pinakesRank = 10_000,
+                        stay = staySummary,
                     ),
                     SearchResult(
                         place =
@@ -259,7 +273,7 @@ class OvernightViewScreenshotTest {
                     recents = emptyList(),
                     userLocation = userLocation,
                     actions = SearchActions(),
-                    overnightExtras = sampleExtras,
+                    overnightExtras = sampleExtras + (staySpotUri to checkNotNull(staySummary.overnightExtras())),
                 ),
         ) {
             Box(
@@ -296,6 +310,9 @@ class OvernightViewScreenshotTest {
 
     @Test
     fun overnightStaySpotPhoneDark() = capture(Device.Phone, dark = true, staySpot = true)
+
+    @Test
+    fun overnightStaySpotPhoneLargeFontLight() = capture(Device.Phone, dark = false, largeFont = true, staySpot = true)
 
     @Test
     fun overnightStaySpotTabletLight() = capture(Device.Tablet, dark = false, staySpot = true)

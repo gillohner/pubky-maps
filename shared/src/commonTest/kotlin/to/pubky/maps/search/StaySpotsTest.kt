@@ -11,6 +11,7 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.MapPlacesPage
 import to.pubky.maps.place.PlaceData
+import to.pubky.maps.place.PlacePhoto
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.ResourceView
@@ -33,13 +34,16 @@ class StaySpotsTest {
     private fun stay(
         uri: String,
         night: String = "2026-12-30",
+        rating: Int = 8,
+        indexedAt: Long = 1_798_000_000_000,
+        photo: String? = null,
     ) = PlacePost(
         uri = uri,
         author = "author1",
         kind = "short",
-        content = formatSleptHerePost(kotlinx.datetime.LocalDate.parse(night), rating = 8, quiet = SleptQuiet.Quiet),
-        indexedAt = 1_798_000_000_000,
-        images = emptyList(),
+        content = formatSleptHerePost(kotlinx.datetime.LocalDate.parse(night), rating = rating, quiet = SleptQuiet.Quiet),
+        indexedAt = indexedAt,
+        images = listOfNotNull(photo?.let { PlacePhoto("author1", url = "$it/main", thumbnailUrl = "$it/feed") }),
     )
 
     private fun note(
@@ -140,7 +144,7 @@ class StaySpotsTest {
             val spot = spots.single()
             assertEquals(STAY_SPOT_NAME, spot.name)
             // Three stays: one reply, one more reply and a photo post; the reply that is also an embed once.
-            assertEquals(3, spot.stays)
+            assertEquals(3, spot.stay?.count)
             assertEquals(GeoPoint(-33.711, 150.312), spot.point)
             // Only the bare `geo:` points inside the box are asked of Nexus; a silent spot's streams are not read.
             assertEquals(listOf(listOf(staySpot, noteSpot, silentSpot)), data.askedViews)
@@ -217,7 +221,7 @@ class StaySpotsTest {
                     osm = null,
                     collections = 0,
                     rank = 10_000,
-                    stays = 2,
+                    stay = StaySummary(count = 2, lastNight = kotlinx.datetime.LocalDate(2026, 12, 30)),
                 )
             val asked = ArrayList<GeoBox>()
             val c =
@@ -280,7 +284,7 @@ class StaySpotsTest {
                     osm = null,
                     collections = 0,
                     rank = 10_000,
-                    stays = 1,
+                    stay = StaySummary(count = 1, lastNight = kotlinx.datetime.LocalDate(2026, 12, 30)),
                 )
             val search =
                 object : PlaceSearch by OvernightSearch() {
@@ -292,7 +296,7 @@ class StaySpotsTest {
                         filters: SearchFilters,
                     ): SourceAnswer<PinakesAnswer> {
                         // Pinakes already lists one spot, under the name its card has.
-                        val card = spot(listedSpot).copy(name = "-1.3, 36.8", stays = null, rank = 0)
+                        val card = spot(listedSpot).copy(name = "-1.3, 36.8", stay = null, rank = 0)
                         return SourceAnswer.Answered(PinakesAnswer(listOf(card)), "k")
                     }
                 }
@@ -365,7 +369,7 @@ class StaySpotsTest {
             osm = null,
             collections = 0,
             rank = 10_000,
-            stays = 1,
+            stay = StaySummary(count = 1, lastNight = kotlinx.datetime.LocalDate(2026, 12, 30)),
         )
 
     // Around Berlin and, for a second view, Dubai.
@@ -623,4 +627,89 @@ class StaySpotsTest {
             )
             assertFalse(c.state.value.searching)
         }
+
+    @Test
+    fun aStaySpotCarriesItsStaysStarsNewestNightAndNewestPhoto() =
+        runTest {
+            // A lay-by near Nikko, north of Tokyo: three stays, one unrated, the newest night with no photo.
+            val box = GeoBox(west = 139.5, south = 36.7, east = 139.7, north = 36.8)
+            val spot = "geo:36.75,139.6"
+            val data =
+                SpotData(
+                    places = listOf(geoPlace(spot, 36.75, 139.6)),
+                    replies =
+                        mapOf(
+                            spot to
+                                listOf(
+                                    stay(
+                                        "pubky://a/1",
+                                        night = "2026-12-29",
+                                        rating = 10,
+                                        photo = "https://nexus.example/static/files/a/1",
+                                    ),
+                                    stay("pubky://b/2", night = "2026-12-31", rating = 0),
+                                    note("pubky://c/3", "Nice view"),
+                                ),
+                        ),
+                    embeds =
+                        mapOf(
+                            spot to
+                                listOf(
+                                    stay("pubky://d/4", night = "2026-11-02", rating = 7, photo = "https://nexus.example/static/files/d/4"),
+                                ),
+                        ),
+                )
+
+            val summary = assertNotNull(PubkyStaySpots { data }.spotsIn(box).single().stay)
+
+            assertEquals(3, summary.count)
+            // The mean of 5 and 3.5 stars; the unrated stay gives none.
+            assertEquals(4.25, summary.stars)
+            assertEquals(2, summary.rated)
+            assertEquals(kotlinx.datetime.LocalDate(2026, 12, 31), summary.lastNight)
+            // The newest stay with a photo, as the small file Nexus serves.
+            assertEquals("https://nexus.example/static/files/a/1/feed", summary.photoUrl)
+            assertEquals("Last stay 31\u00A0Dec\u00A02026", summary.lastStayText())
+            val extras = assertNotNull(summary.overnightExtras())
+            assertEquals(
+                OvernightSpotExtras(photoUrl = "https://nexus.example/static/files/a/1/feed", stars = 4.25, reviewCount = 2),
+                extras,
+            )
+        }
+
+    @Test
+    fun unratedStaysWithoutPhotosGiveTheCardOnlyTheirLastNight() {
+        val summary =
+            assertNotNull(
+                staySummaryOf(
+                    listOf(
+                        stay("pubky://a/1", night = "2026-12-20", rating = 0, indexedAt = 2),
+                        // The same Post read twice (a reply and a photo post) counts once.
+                        stay("pubky://a/1", night = "2026-12-20", rating = 0, indexedAt = 2),
+                        stay("pubky://b/2", night = "2026-12-20", rating = 0, indexedAt = 1),
+                    ),
+                ),
+            )
+        assertEquals(2, summary.count)
+        assertNull(summary.stars)
+        assertEquals(0, summary.rated)
+        assertNull(summary.photoUrl)
+        assertNull(summary.overnightExtras())
+        assertEquals("Last stay 20\u00A0Dec\u00A02026", summary.lastStayText())
+        assertNull(staySummaryOf(listOf(note("pubky://c/3", "Slept here, quiet night"))))
+    }
+
+    @Test
+    fun ofTwoStaysOfOneNightTheNewerPostGivesThePhoto() {
+        val summary =
+            assertNotNull(
+                staySummaryOf(
+                    listOf(
+                        stay("pubky://a/1", night = "2026-12-20", indexedAt = 1, photo = "https://n.example/old"),
+                        stay("pubky://b/2", night = "2026-12-20", indexedAt = 5, photo = "https://n.example/new"),
+                    ),
+                ),
+            )
+        assertEquals("https://n.example/new/feed", summary.photoUrl)
+    }
 }

@@ -238,4 +238,104 @@ class OvernightExtrasTest {
         )
         assertNull(overnightStatusLine(base.copy(overpass = SourceState.Unreachable, offlineMaps = SourceState.Loading)))
     }
+
+    /** A stay spot in the hills above São Paulo, as an Overnight search lists it with its stays. */
+    private val staySpot =
+        SearchResult(
+            place =
+                PlaceRef(
+                    uri = "geo:-23.4,-46.6",
+                    name = STAY_SPOT_NAME,
+                    point = GeoPoint(-23.4, -46.6),
+                    osm = null,
+                    source = PlaceSource.Pinakes,
+                    category = staySpotCountLabel(3),
+                ),
+            kind = PlaceKind.StaySpot,
+            pinakesRank = 10_000,
+            stay =
+                StaySummary(
+                    count = 3,
+                    stars = 4.25,
+                    rated = 2,
+                    lastNight = kotlinx.datetime.LocalDate(2026, 12, 30),
+                    photoUrl = "https://nexus.example/static/files/a/1/feed",
+                ),
+        )
+
+    @Test
+    fun aStaySpotsCardShowsItsStaysPhotoAndStarsBeforeTheCachedPage() =
+        runTest {
+            val session = OvernightSpotExtrasSession()
+            // The spot's page was opened before: its cached page has another photo and Mangrove's stars.
+            session.loadCachedPreviews(listOf(staySpot.place.uri), listOf(staySpot)) {
+                OvernightSpotExtras(photoUrl = "https://nexus.example/static/files/b/2/main", stars = 2.0, reviewCount = 5)
+            }
+
+            val extras = session.extrasFor(listOf(staySpot), localExtras = emptyMap())[staySpot.place.uri]
+
+            assertEquals(
+                OvernightSpotExtras(photoUrl = "https://nexus.example/static/files/a/1/feed", stars = 4.25, reviewCount = 2),
+                extras,
+            )
+        }
+
+    @Test
+    fun staysWithoutStarsOrPhotoLeaveTheCardToItsOtherSources() {
+        val stay = StaySummary(count = 1, lastNight = kotlinx.datetime.LocalDate(2026, 12, 30)).overnightExtras()
+        assertNull(stay)
+        val photoOnly = OvernightSpotExtras(photoUrl = "https://nexus.example/p/feed")
+        // Photo from the stays, stars from Mangrove.
+        assertEquals(
+            OvernightSpotExtras(photoUrl = "https://nexus.example/p/feed", stars = 3.0, reviewCount = 4),
+            mergeOvernightExtras(
+                local = null,
+                cached = null,
+                cardImage = "https://c.example/i.jpg",
+                mangroveRating = 4 to 3.0,
+                stay = photoOnly,
+            ),
+        )
+        // No stays: as before, the card's image and Mangrove.
+        assertEquals(
+            OvernightSpotExtras(photoUrl = "https://c.example/i.jpg", stars = 3.0, reviewCount = 4),
+            mergeOvernightExtras(
+                local = null,
+                cached = null,
+                cardImage = "https://c.example/i.jpg",
+                mangroveRating = 4 to 3.0,
+                stay = null,
+            ),
+        )
+    }
+
+    @Test
+    fun aStaySpotWithRatedStaysNeverAsksMangrove() =
+        runTest {
+            val session = OvernightSpotExtrasSession()
+            var asked = 0
+            session.loadMangroveAfterRest(staySpot, localHasStars = false) { _, _ ->
+                asked++
+                SourceAnswer.Answered(1 to 2.0, "https://api.mangrove.reviews")
+            }
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(0, asked)
+            assertEquals(4.25, session.extrasFor(listOf(staySpot), emptyMap())[staySpot.place.uri]?.stars)
+
+            // Unrated stays: Mangrove is asked after the rest, as for any spot.
+            val unrated = staySpot.copy(stay = staySpot.stay?.copy(stars = null, rated = 0))
+            session.loadMangroveAfterRest(unrated, localHasStars = false) { _, _ ->
+                asked++
+                SourceAnswer.Answered(1 to 2.0, "https://api.mangrove.reviews")
+            }
+            assertEquals(1, asked)
+        }
+
+    @Test
+    fun halfAStarReadsAsHalfAStar() {
+        assertEquals("0.5", formatOvernightRating(0.5))
+        assertEquals("4.3", formatOvernightRating(4.25))
+        assertEquals("5.0", formatOvernightRating(7.0))
+    }
 }

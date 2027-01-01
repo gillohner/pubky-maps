@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -92,6 +93,7 @@ import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.rememberLineCount
 import to.pubky.maps.ui.rememberLongestWordWidthPx
+import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.ui.successColor
 import kotlin.math.roundToInt
 
@@ -110,16 +112,18 @@ private const val LARGE_FONT_CARD_THRESHOLD = 1.3f
 /** The test tag of [OvernightSpotCard]'s name row. */
 const val OVERNIGHT_CARD_TITLE = "overnight-card-title"
 
-/** Formats a 1.0–5.0 star rating to one decimal place (e.g. `"4.6"`). */
+/** Formats a 0.5–5.0 star rating (stays and own ratings go down to half a star) to one decimal place (e.g. `"4.6"`). */
 internal fun formatOvernightRating(stars: Double): String {
-    val tenths = (stars.coerceIn(1.0, 5.0) * 10.0).roundToInt()
+    val tenths = (stars.coerceIn(0.5, 5.0) * 10.0).roundToInt()
     return "${tenths / 10}.${tenths % 10}"
 }
 
 /**
  * Single horizontal row of icon filter buttons (`Free`, then the icons of the other [OvernightFilter]s)
- * shown in the Overnight view; it scrolls sideways where the screen is narrower. As wide as its
- * filters unless [modifier] says otherwise: beside the bar an empty end would keep touches from the map.
+ * shown in the Overnight view; it scrolls sideways where the screen is narrower, fading out towards a
+ * side while more filters follow there (a filter in view can end just inside the screen's edge). As
+ * wide as its filters unless [modifier] says otherwise: beside the bar an empty end would keep touches
+ * from the map.
  */
 @Composable
 fun OvernightFilterIconRow(
@@ -133,8 +137,10 @@ fun OvernightFilterIconRow(
         remember(includeNoCampsites) {
             OvernightFilter.entries.filter { it != OvernightFilter.NoCampsites || includeNoCampsites }
         }
+    val listState = rememberLazyListState()
     LazyRow(
-        modifier = modifier,
+        modifier = modifier.scrollEdgeFade(listState),
+        state = listState,
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
@@ -558,6 +564,7 @@ internal fun OvernightSpotCard(
             schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
         }
     val maxLengthText = remember(result.osmDetails) { result.osmDetails?.maxLength }
+    val lastStayText = remember(result.stay) { result.stay?.lastStayText() }
     val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_CARD_THRESHOLD
     val a11yActions =
         buildList {
@@ -687,7 +694,9 @@ internal fun OvernightSpotCard(
                                         Modifier.semantics(mergeDescendants = true) {
                                             contentDescription =
                                                 if (extras.reviewCount > 1) {
-                                                    "Rated $ratingText out of 5 from ${extras.reviewCount} reviews"
+                                                    // A stay spot's stars are always its rated stays' (mergeOvernightExtras).
+                                                    val rated = if (result.stay?.stars != null) "rated stays" else "reviews"
+                                                    "Rated $ratingText out of 5 from ${extras.reviewCount} $rated"
                                                 } else {
                                                     "Rated $ratingText out of 5"
                                                 }
@@ -738,7 +747,8 @@ internal fun OvernightSpotCard(
                                 summary?.hasWater == true ||
                                 summary?.hasDump == true ||
                                 opening != null ||
-                                maxLengthText != null
+                                maxLengthText != null ||
+                                lastStayText != null
                         if (hasServices) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(Space.sm),
@@ -758,6 +768,13 @@ internal fun OvernightSpotCard(
                                 if (maxLengthText != null) {
                                     Text(
                                         text = maxLengthText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (lastStayText != null) {
+                                    Text(
+                                        text = lastStayText,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
