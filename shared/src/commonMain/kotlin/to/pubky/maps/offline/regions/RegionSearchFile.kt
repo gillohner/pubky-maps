@@ -27,6 +27,7 @@ import to.pubky.maps.place.isPoiDetailsKind
 import to.pubky.maps.place.isWheelchairPlaceKind
 import to.pubky.maps.place.motorhomePlaceFromFacts
 import to.pubky.maps.place.osmBitcoinPlace
+import to.pubky.maps.place.osmTagValues
 import to.pubky.maps.place.splitBoxesAround
 import to.pubky.maps.place.splitViewBoxes
 import to.pubky.maps.place.squaredDegreeDistance
@@ -1106,7 +1107,7 @@ internal class RegionSearchFile private constructor(
     /**
      * Motorhome sites (`tourism=caravan_site`), campsites (`tourism=camp_site`), sanitary dump
      * stations (`amenity=sanitary_dump_station`) and water points (`amenity=water_point`) in
-     * [box], with any kept details attached.
+     * [box] (including `;`-delimited tag values), with any kept details attached.
      */
     fun motorhomeIn(box: GeoBox): List<MotorhomePlace> = timedMotorhomeIn(box, 0L).mapNotNull { it.place }
 
@@ -1119,7 +1120,11 @@ internal class RegionSearchFile private constructor(
         fetchedAt: Long,
     ): List<TimedMotorhome> {
         val motorhomeKinds =
-            kinds.filterValues { (it.key to it.value) in MOTORHOME_TAG_PAIRS && !it.line }.keys.sorted()
+            kinds
+                .filterValues { kind ->
+                    !kind.line && kind.value.osmTagValues().any { (kind.key to it) in MOTORHOME_TAG_PAIRS }
+                }.keys
+                .sorted()
         if (motorhomeKinds.isEmpty()) return emptyList()
         val expanded = box.expandedForSiteProximity()
         val cells = Cells.of(expanded, this) ?: return emptyList()

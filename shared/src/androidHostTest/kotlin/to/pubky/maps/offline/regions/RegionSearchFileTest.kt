@@ -716,6 +716,76 @@ class RegionSearchFileTest {
     }
 
     @Test
+    fun timedMotorhomeInAdmitsSemicolonTagValuesAndSkipsSubstrings() {
+        val dbPath = File(dir, "motorhome-semicolon.search.db")
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE details (osm_id INTEGER NOT NULL, osm_type INTEGER NOT NULL, facts TEXT NOT NULL, " +
+                        "PRIMARY KEY (osm_id, osm_type)) WITHOUT ROWID",
+                    "INSERT INTO meta VALUES ('west','80000000'),('south','470000000'),('east','80200000'),('north','470200000')",
+                    "INSERT INTO kind VALUES " +
+                        "(1,'tourism','camp_site;caravan_site',0,1)," +
+                        "(2,'tourism','camp_site; picnic_site',0,1)," +
+                        "(3,'amenity','parking;sanitary_dump_station',0,1)," +
+                        "(4,'amenity','drinking_water;water_point',0,2)," +
+                        "(5,'amenity','water_point;toilets',0,1)," +
+                        "(6,'tourism','my_caravan_site',0,1)," +
+                        "(7,'amenity','water_point_extra',0,1)," +
+                        "(8,'tourism','caravan_site;camp_site',1,1)," +
+                        "(9,'tourism','Caravan_Site ; camp_site',0,1)",
+                    "INSERT INTO cell VALUES (897862000, 1, 11)",
+                    "INSERT INTO place VALUES " +
+                        "(1,'東京RVパーク',NULL,0,101,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(2,'Nairobi Camp',NULL,0,102,2,470015000,80015000,NULL,NULL,NULL,NULL)," +
+                        "(3,'Parque Camper',NULL,0,103,3,470020000,80020000,NULL,NULL,NULL,NULL)," +
+                        "(4,'Site Water',NULL,0,104,4,470012000,80012000,NULL,NULL,NULL,NULL)," +
+                        "(5,'Public Water',NULL,0,105,4,470040000,80040000,NULL,NULL,NULL,NULL)," +
+                        "(6,'Tagged Water',NULL,0,106,5,470042000,80042000,NULL,NULL,NULL,NULL)," +
+                        "(7,'Substring Camp',NULL,0,107,6,470011000,80011000,NULL,NULL,NULL,NULL)," +
+                        "(8,'Substring Water',NULL,0,108,7,470043000,80043000,NULL,NULL,NULL,NULL)," +
+                        "(9,'Line Camp',NULL,0,109,8,470013000,80013000,NULL,NULL,NULL,NULL)," +
+                        "(10,'Mixed Case Site',NULL,0,110,9,470014000,80014000,NULL,NULL,NULL,NULL)," +
+                        "(11,'Dump Water',NULL,0,111,4,470022000,80022000,NULL,NULL,NULL,NULL)",
+                    "INSERT INTO details VALUES " +
+                        "(101,0,'{\"power_supply\":\"cee_blue\",\"fee\":\"no\"}')," +
+                        "(106,0,'{\"motorhome\":\"yes\"}')," +
+                        "(108,0,'{\"motorhome\":\"yes\"}')",
+                ).forEach(st::execute)
+            }
+        }
+        val custom = RegionSearchFile.open(JdbcSqliteReader(dbPath.toOkioPath()))
+        try {
+            val box = GeoBox(west = 8.0, south = 47.0, east = 8.005, north = 47.005)
+            val motorhomes = custom.timedMotorhomeIn(box, 1_000L).associateBy { it.osm }
+            assertEquals(MotorhomeKind.CaravanSite, motorhomes[node(101)]?.place?.kind)
+            assertEquals("camp_site;caravan_site", motorhomes[node(101)]?.place?.facts?.get("tourism"))
+            assertEquals("cee_blue", motorhomes[node(101)]?.place?.facts?.get("power_supply"))
+            assertEquals(MotorhomeKind.CampSite, motorhomes[node(102)]?.place?.kind)
+            assertEquals(MotorhomeKind.DumpStation, motorhomes[node(103)]?.place?.kind)
+            assertEquals(MotorhomeKind.WaterPoint, motorhomes[node(104)]?.place?.kind, "water point within 100 m of semicolon site kept")
+            assertNull(motorhomes[node(105)]?.place, "untagged semicolon water point far from any site must be excluded")
+            assertEquals(MotorhomeKind.WaterPoint, motorhomes[node(106)]?.place?.kind, "vehicle-tagged semicolon water point kept")
+            assertNull(motorhomes[node(107)], "substring-only tag value must not match")
+            assertNull(motorhomes[node(108)], "substring-only water point must not match even with motorhome=yes")
+            assertNull(motorhomes[node(109)], "line=1 kind must not appear in motorhome pins")
+            assertEquals(MotorhomeKind.CaravanSite, motorhomes[node(110)]?.place?.kind)
+            assertEquals(MotorhomeKind.WaterPoint, motorhomes[node(111)]?.place?.kind, "water point within 100 m of semicolon dump kept")
+        } finally {
+            custom.close()
+        }
+    }
+
+    @Test
     fun corruptCoordinatesAndNonPositiveOsmIdsAreSkippedAcrossRegionQueries() {
         val dbPath = File(dir, "corrupt-region.search.db")
         DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
