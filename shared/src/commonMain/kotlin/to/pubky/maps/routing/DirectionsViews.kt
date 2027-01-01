@@ -369,108 +369,133 @@ private fun StopsRoutePanelContent(
             maxListHeight
         }
     val leadingSize = stopBadgeSize()
-    Row(Modifier.fillMaxWidth().padding(top = Space.xs), verticalAlignment = Alignment.Top) {
-        IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
-        Column(Modifier.weight(1f)) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxWidth().heightIn(max = waypointsMaxHeight),
-            ) {
-                item(key = "waypoint-start") {
-                    WaypointEndRow(
-                        name = ends.from,
-                        spoken = "Start: ${ends.from}",
-                        tapLabel = chooseEndText(start = true),
-                        onClick = if (ends.placeIsTo) ui.onChooseOther else ui.onChoosePlace,
-                        leadingSize = leadingSize,
-                        leading = { WaypointStartIcon(directions.from == null && !directions.reversed) },
-                    )
+    val bodyLarge = MaterialTheme.typography.bodyLarge
+    // The widest word of any row's name: the least room a row needs after its icon.
+    val longestWordPx =
+        rememberLongestWordWidthPx(
+            remember(ends.from, ends.to, directions.stops, bodyLarge) {
+                (listOf(ends.from, ends.to) + directions.stops.map { it.name }).map { it to bodyLarge }
+            },
+        )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Swap goes under the list, at the end, when a word of a row would not fit between Back and Swap
+        // (200 % font on a split screen, where "Kunsthaus" was cut to "Kunsth"), as it does without stops.
+        // Each part rounded as the row's layout rounds it.
+        val rowLeadPx = with(density) { Space.xs.roundToPx() * 2 + leadingSize.roundToPx() + Space.sm.roundToPx() }
+        val besideListPx = constraints.maxWidth - with(density) { TouchTarget.roundToPx() * 2 }
+        val swapBeside = rowLeadPx + longestWordPx <= besideListPx
+        Row(Modifier.fillMaxWidth().padding(top = Space.xs), verticalAlignment = Alignment.Top) {
+            IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
+            Column(Modifier.weight(1f)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = waypointsMaxHeight),
+                ) {
+                    item(key = "waypoint-start") {
+                        WaypointEndRow(
+                            name = ends.from,
+                            spoken = "Start: ${ends.from}",
+                            tapLabel = chooseEndText(start = true),
+                            onClick = if (ends.placeIsTo) ui.onChooseOther else ui.onChoosePlace,
+                            leadingSize = leadingSize,
+                            leading = { WaypointStartIcon(directions.from == null && !directions.reversed) },
+                        )
+                    }
+                    shown.forEachIndexed { index, indexed ->
+                        item(key = indexed.key) {
+                            ReorderableItem(reorder, key = indexed.key, enabled = canDrag) { dragging ->
+                                val itemKey = indexed.key
+                                val drop: () -> Unit = {
+                                    val order = dragged?.takeIf { it.from == stored }?.order
+                                    val fromIdx = stored.indexOfFirst { it.key == itemKey }
+                                    val toIdx = order?.indexOfFirst { it.key == itemKey } ?: -1
+                                    if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                                        moveStop?.invoke(fromIdx, toIdx)
+                                    } else {
+                                        dragged = null
+                                    }
+                                }
+                                val lift = { _: Offset -> haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
+                                StopWaypointRow(
+                                    position = index + 1,
+                                    stop = indexed.stop,
+                                    dragging = dragging,
+                                    canMoveUp = index > 0 && ui.onMoveStop != null,
+                                    canMoveDown = index < shown.lastIndex && ui.onMoveStop != null,
+                                    onMoveUp = { ui.onMoveStop?.invoke(index, index - 1) ?: Unit },
+                                    onMoveDown = { ui.onMoveStop?.invoke(index, index + 1) ?: Unit },
+                                    onClick = ui.onReplaceStop?.let { replace -> { replace(index) } },
+                                    onRemove = ui.onRemoveStop?.let { remove -> { remove(index) } },
+                                    rowDrag = Modifier.longPressDraggableHandle(canDrag, onDragStarted = lift, onDragStopped = drop),
+                                    handle =
+                                        if (canDrag) {
+                                            Modifier.draggableHandle(onDragStarted = lift, onDragStopped = drop)
+                                        } else {
+                                            null
+                                        },
+                                )
+                            }
+                        }
+                    }
+                    item(key = "waypoint-end") {
+                        WaypointEndRow(
+                            name = ends.to,
+                            spoken = "Destination: ${ends.to}",
+                            tapLabel = chooseEndText(start = false),
+                            onClick = if (ends.placeIsTo) ui.onChoosePlace else ui.onChooseOther,
+                            leadingSize = leadingSize,
+                            leading = { WaypointEndIcon(directions.from == null && directions.reversed) },
+                        )
+                    }
                 }
-                shown.forEachIndexed { index, indexed ->
-                    item(key = indexed.key) {
-                        ReorderableItem(reorder, key = indexed.key, enabled = canDrag) { dragging ->
-                            val itemKey = indexed.key
-                            val drop: () -> Unit = {
-                                val order = dragged?.takeIf { it.from == stored }?.order
-                                val fromIdx = stored.indexOfFirst { it.key == itemKey }
-                                val toIdx = order?.indexOfFirst { it.key == itemKey } ?: -1
-                                if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
-                                    moveStop?.invoke(fromIdx, toIdx)
-                                } else {
-                                    dragged = null
+                val addStop = ui.onAddStop?.takeIf { directions.canAddStop }
+                val optimizeStops = ui.onOptimizeStops?.takeIf { directions.canOptimizeStops }
+                if (addStop != null || optimizeStops != null || !swapBeside) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                            verticalArrangement = Arrangement.spacedBy(Space.xs),
+                        ) {
+                            if (addStop != null) {
+                                WaypointActionButton(label = "Add stop", leadingSize = leadingSize, onClick = addStop) {
+                                    TextIcon(
+                                        AppIcons.Add,
+                                        contentDescription = null,
+                                        size = STEP_ICON_SIZE,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
                                 }
                             }
-                            val lift = { _: Offset -> haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
-                            StopWaypointRow(
-                                position = index + 1,
-                                stop = indexed.stop,
-                                dragging = dragging,
-                                canMoveUp = index > 0 && ui.onMoveStop != null,
-                                canMoveDown = index < shown.lastIndex && ui.onMoveStop != null,
-                                onMoveUp = { ui.onMoveStop?.invoke(index, index - 1) ?: Unit },
-                                onMoveDown = { ui.onMoveStop?.invoke(index, index + 1) ?: Unit },
-                                onClick = ui.onReplaceStop?.let { replace -> { replace(index) } },
-                                onRemove = ui.onRemoveStop?.let { remove -> { remove(index) } },
-                                rowDrag = Modifier.longPressDraggableHandle(canDrag, onDragStarted = lift, onDragStopped = drop),
-                                handle =
-                                    if (canDrag) {
-                                        Modifier.draggableHandle(onDragStarted = lift, onDragStopped = drop)
-                                    } else {
-                                        null
-                                    },
-                            )
+                            if (optimizeStops != null) {
+                                WaypointActionButton(
+                                    label = "Best order",
+                                    leadingSize = leadingSize,
+                                    enabled = directions.status != RouteStatus.Finding,
+                                    onClick = optimizeStops,
+                                ) {
+                                    LabelIcon(AppIcons.Route, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
                         }
-                    }
-                }
-                item(key = "waypoint-end") {
-                    WaypointEndRow(
-                        name = ends.to,
-                        spoken = "Destination: ${ends.to}",
-                        tapLabel = chooseEndText(start = false),
-                        onClick = if (ends.placeIsTo) ui.onChoosePlace else ui.onChooseOther,
-                        leadingSize = leadingSize,
-                        leading = { WaypointEndIcon(directions.from == null && directions.reversed) },
-                    )
-                }
-            }
-            val addStop = ui.onAddStop?.takeIf { directions.canAddStop }
-            val optimizeStops = ui.onOptimizeStops?.takeIf { directions.canOptimizeStops }
-            if (addStop != null || optimizeStops != null) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                    verticalArrangement = Arrangement.spacedBy(Space.xs),
-                ) {
-                    if (addStop != null) {
-                        WaypointActionButton(label = "Add stop", leadingSize = leadingSize, onClick = addStop) {
-                            TextIcon(
-                                AppIcons.Add,
-                                contentDescription = null,
-                                size = STEP_ICON_SIZE,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                    if (optimizeStops != null) {
-                        WaypointActionButton(
-                            label = "Best order",
-                            leadingSize = leadingSize,
-                            enabled = directions.status != RouteStatus.Finding,
-                            onClick = optimizeStops,
-                        ) {
-                            LabelIcon(AppIcons.Route, tint = MaterialTheme.colorScheme.primary)
-                        }
+                        if (!swapBeside) StopsSwapButton(ui.onSwap)
                     }
                 }
             }
+            if (swapBeside) StopsSwapButton(ui.onSwap)
         }
-        IconButton(onClick = ui.onSwap) {
-            Icon(
-                AppIcons.SwapHoriz,
-                contentDescription = "Swap start and destination",
-                modifier = Modifier.graphicsLayer { rotationZ = 90f },
-            )
-        }
+    }
+}
+
+/** Swap with stops: an up-down arrow, beside the list or under it at the end. */
+@Composable
+private fun StopsSwapButton(onSwap: () -> Unit) {
+    IconButton(onClick = onSwap) {
+        Icon(
+            AppIcons.SwapHoriz,
+            contentDescription = "Swap start and destination",
+            modifier = Modifier.graphicsLayer { rotationZ = 90f },
+        )
     }
 }
 
@@ -616,26 +641,80 @@ private fun StopWaypointRow(
                     customActions = actions
                 },
     ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = TouchTarget).padding(start = Space.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StopNumberBadge(position)
-            Spacer(Modifier.width(Space.sm))
-            Text(
-                stop.name,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(vertical = Space.xs),
-            )
-            if (onRemove != null) {
-                IconButton(onClick = onRemove) {
-                    Icon(AppIcons.Close, contentDescription = "Remove ${stop.name}")
+        StopRowLayout(
+            longestWordPx =
+                rememberLongestWordWidthPx(
+                    MaterialTheme.typography.bodyLarge.let { style -> remember(stop.name, style) { listOf(stop.name to style) } },
+                ),
+            badge = { StopNumberBadge(position) },
+            name = {
+                Text(
+                    stop.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = Space.xs),
+                )
+            },
+            buttons = {
+                Row {
+                    if (onRemove != null) {
+                        IconButton(onClick = onRemove) {
+                            Icon(AppIcons.Close, contentDescription = "Remove ${stop.name}")
+                        }
+                    }
+                    if (handle != null) {
+                        DragHandleBox(handle, STOP_DRAG_HANDLE)
+                    }
                 }
+            },
+        )
+    }
+}
+
+/**
+ * A stop row: its [badge], its [name] and its [buttons] (Remove, the drag handle) beside the name
+ * where the name's widest word ([longestWordPx]) fits there; else the buttons go under the name, at the end, so the name
+ * keeps the row's width and never breaks inside a word ("Centra / l" at 200 % font on a 360 dp phone),
+ * as the ends' row without stops puts Swap and Add stop under the names.
+ */
+@Composable
+private fun StopRowLayout(
+    longestWordPx: Int,
+    badge: @Composable () -> Unit,
+    name: @Composable () -> Unit,
+    buttons: @Composable () -> Unit,
+) {
+    Layout(
+        listOf(badge, name, buttons),
+        Modifier.fillMaxWidth().heightIn(min = TouchTarget).padding(start = Space.xs),
+    ) { (badgeM, nameM, buttonsM), constraints ->
+        require(constraints.hasBoundedWidth) { "StopRowLayout needs a bounded width" }
+        val width = constraints.maxWidth
+        val badgePlaced = badgeM.single().measure(Constraints())
+        val buttonsPlaced = buttonsM.single().measure(Constraints())
+        val nameText = nameM.single()
+        val nameX = badgePlaced.width + Space.sm.roundToPx()
+        val besideWidth = (width - nameX - buttonsPlaced.width).coerceAtLeast(0)
+        val beside = longestWordPx <= besideWidth
+        val namePlaced = nameText.measure(Constraints(maxWidth = if (beside) besideWidth else (width - nameX).coerceAtLeast(0)))
+        if (beside) {
+            val height = maxOf(constraints.minHeight, badgePlaced.height, namePlaced.height, buttonsPlaced.height)
+
+            fun centred(childHeight: Int) = Alignment.CenterVertically.align(childHeight, height)
+            layout(width, height) {
+                badgePlaced.placeRelative(0, centred(badgePlaced.height))
+                namePlaced.placeRelative(nameX, centred(namePlaced.height))
+                buttonsPlaced.placeRelative(width - buttonsPlaced.width, centred(buttonsPlaced.height))
             }
-            if (handle != null) {
-                DragHandleBox(handle, STOP_DRAG_HANDLE)
+        } else {
+            // The badge and the name on a line as tall as a tap target, the buttons under it.
+            val top = maxOf(TouchTarget.roundToPx(), badgePlaced.height, namePlaced.height)
+            val height = maxOf(constraints.minHeight, top + buttonsPlaced.height)
+            layout(width, height) {
+                badgePlaced.placeRelative(0, Alignment.CenterVertically.align(badgePlaced.height, top))
+                namePlaced.placeRelative(nameX, Alignment.CenterVertically.align(namePlaced.height, top))
+                buttonsPlaced.placeRelative(width - buttonsPlaced.width, top)
             }
         }
     }
