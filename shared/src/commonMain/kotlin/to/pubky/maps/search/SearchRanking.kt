@@ -1,5 +1,6 @@
 package to.pubky.maps.search
 
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.fuel.LoadedFuelCountry
@@ -1858,6 +1859,7 @@ internal fun SearchResult.rowDetailsSummary(
     includeMissingPlug: Boolean,
     includeFuels: Boolean = true,
     includeOvernightAmenities: Boolean = true,
+    unit: DistanceUnit,
 ): String? {
     val status = chargerStatus
     val baseOsm = osmDetails
@@ -1883,6 +1885,7 @@ internal fun SearchResult.rowDetailsSummary(
         includeMissingPlug && status == null,
         includeFuels = includeFuels,
         includeOvernightAmenities = includeOvernightAmenities,
+        unit = unit,
     )
 }
 

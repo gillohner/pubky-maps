@@ -11,6 +11,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
@@ -24,7 +25,6 @@ import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.SeasonState
 import to.pubky.maps.place.isOvernightOpenOrInSeason
-import to.pubky.maps.place.maxLengthText
 import to.pubky.maps.place.overnightRowSummary
 import to.pubky.maps.place.parseMaxLengthMeters
 import to.pubky.maps.place.placeDetailsSummaryText
@@ -70,7 +70,7 @@ class MotorhomeDetailsAndSearchTest {
         assertEquals("Power hookup (CEE blue, 16A)", details.powerSupply)
         assertEquals("Fresh water (not drinking)", details.waterPoint)
         assertEquals("Dump station (grey water, chemical toilet)", details.dumpStation)
-        assertEquals("Max length 8.5 m", details.maxLength)
+        assertEquals("Max length 8.5 m", details.maxLengthText(DistanceUnit.Kilometres))
         assertEquals("Season: Apr-Oct", details.season)
 
         val summary =
@@ -81,6 +81,7 @@ class MotorhomeDetailsAndSearchTest {
                     isFuelStation = false,
                     isMotorhomePlace = true,
                     osm = details,
+                    unit = DistanceUnit.Kilometres,
                 ),
             )
         assertTrue("Motorhomes allowed" in summary)
@@ -114,7 +115,7 @@ class MotorhomeDetailsAndSearchTest {
         assertEquals("No power", camp.powerSupply)
         assertEquals("No dump station", camp.dumpStation)
         assertEquals("Drinking water", camp.waterPoint)
-        assertNull(camp.maxLength)
+        assertNull(camp.maxLengthText(DistanceUnit.Kilometres))
         assertEquals("Open all year", camp.season)
         assertEquals("Free", camp.fee)
         // Plural `caravans` takes priority over singular `caravan`, and supports all taginfo values cleanly.
@@ -153,7 +154,7 @@ class MotorhomeDetailsAndSearchTest {
                         parsed?.powerSupply,
                         parsed?.waterPoint,
                         parsed?.dumpStation,
-                        parsed?.maxLength,
+                        parsed?.maxLengthText(DistanceUnit.Kilometres),
                         parsed?.season,
                         parsed?.fee,
                     )
@@ -167,7 +168,7 @@ class MotorhomeDetailsAndSearchTest {
         val slashSeason = OsmDetails.from(mapOf("tourism" to "caravan_site", "seasonal" to "summer/autumn"))
         assertEquals("Season: summer, autumn", slashSeason?.season)
         val zeroMaxLength = OsmDetails.from(mapOf("tourism" to "caravan_site", "maxlength" to "0"))
-        assertNull(zeroMaxLength?.maxLength)
+        assertNull(zeroMaxLength?.maxLengthText(DistanceUnit.Kilometres))
     }
 
     @Test
@@ -411,9 +412,9 @@ class MotorhomeDetailsAndSearchTest {
         assertNull(parseMaxLengthMeters(mapOf("maxlength" to "6;unlimited")))
         assertNull(parseMaxLengthMeters(mapOf("maxlength" to "6;default")))
         assertNull(parseMaxLengthMeters(mapOf("maxlength" to "6;10 m (caravans)")))
-        assertEquals("Max length 8.5 m", maxLengthText(mapOf("maxlength" to "8,5m")))
-        assertNull(maxLengthText(mapOf("maxlength" to "0 ft")))
-        assertNull(maxLengthText(mapOf("maxlength" to "-5 ft")))
+        assertEquals("Max length 8.5 m", OsmDetails.from(mapOf("maxlength" to "8,5m"))?.maxLengthText(DistanceUnit.Kilometres))
+        assertNull(OsmDetails.from(mapOf("maxlength" to "0 ft"))?.maxLengthText(DistanceUnit.Kilometres))
+        assertNull(OsmDetails.from(mapOf("maxlength" to "-5 ft"))?.maxLengthText(DistanceUnit.Kilometres))
 
         for (noPower in listOf("0", "no;none", "false;unknown", "0;none")) {
             val details = assertNotNull(OsmDetails.from(mapOf("tourism" to "caravan_site", "power_supply" to noPower)), noPower)
@@ -470,6 +471,7 @@ class MotorhomeDetailsAndSearchTest {
                 isMotorhomePlace = true,
                 osm = paidSite,
                 includeOvernightAmenities = false,
+                unit = DistanceUnit.Kilometres,
             )
         assertEquals("Motorhomes allowed · Max length 8.5 m · Season: Apr-Oct", compactSummary)
 
@@ -496,6 +498,7 @@ class MotorhomeDetailsAndSearchTest {
                 isMotorhomePlace = true,
                 osm = freeNoDump,
                 includeOvernightAmenities = false,
+                unit = DistanceUnit.Kilometres,
             )
         assertTrue("No power" in negativeKept.orEmpty(), negativeKept)
         assertTrue("Fresh water (not drinking)" in negativeKept.orEmpty(), negativeKept)

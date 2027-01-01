@@ -191,13 +191,17 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    Belgium, or opens from its own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
    actions), motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
-   station and grey water / chemical toilet support, max length, max height (`maxheight`, such as a
-   car park's barrier: "Max height 2.1 m") and seasonal opening, toilets
+   station and grey water / chemical toilet support, max length and max height (`maxheight`, such as a
+   car park's barrier: "Max height 2.1 m", "Max height 6.8 ft", "Max height 2.5–3.5 m" when the tag lists
+   several; both in the unit of **Settings → Distance** as My vehicle shows its sizes, rounded down so a
+   limit never reads higher than it is; read in metres (a bare number too), centimetres (`200cm`) or feet and
+   inches (`7'6"`, `7’6”`, `6′2″`, `7 ft 5 in`), and left out when the value does not read as a size, such as
+   `low` or one under 10 cm) and seasonal opening, toilets
    (`toilets`), showers (`shower`: hot, cold) and dogs (`dog`: allowed, on a lead, outside only, none;
    a plain yes is left out where it repeats the kind: public toilets, showers, dog parks) and a laundry
    (`washing_machine`, `laundry`: "Washing machine", "Laundry", "No laundry"; left out on a launderette or dry cleaner),
    on any place that has them; overnight
-   and camping searches compare single or all-numeric `maxlength` in metric (`m`) or imperial (`ft`/`'`/`"`) against **Settings → My vehicle** length, and `maxheight` the same way against its height, leaving mixed `none`/`unlimited`/`default` or unparseable parts in), and trail difficulty (`sac_scale`), trail visibility and surface when the
+   and camping searches compare single or all-numeric `maxlength` in metric (`m`, `cm`) or imperial (`ft`/`'`/`"`, `in`) against **Settings → My vehicle** length, and `maxheight` the same way against its height, leaving mixed `none`/`unlimited`/`default` or unparseable parts in), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
    `contact:website` or from Overture, unless the page's own card is already that website), Pinakes
    reads it on demand (`GET /v1/resources/by-uri`, else `POST /v1/resolve` on servers listing

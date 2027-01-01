@@ -147,6 +147,8 @@ class OverpassDetailsTest {
                 "contact:tripadvisor" to "https://www.tripadvisor.com/123",
                 "tripadvisor" to "https://www.tripadvisor.com/123",
                 "maxlength" to "8.5",
+                // A size limit is kept only when it reads as a size, so it needs a real one here.
+                "maxheight" to "2.1",
             )
         for (key in OsmDetails.KEYS) {
             assertNotNull(OsmDetails.from(mapOf(key to (values[key] ?: "yes"))), key)

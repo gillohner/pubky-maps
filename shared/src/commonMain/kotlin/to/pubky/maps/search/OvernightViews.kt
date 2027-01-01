@@ -105,6 +105,9 @@ data class OvernightSpotExtras(
 )
 
 private val OvernightPhotoSize = 84.dp
+
+/** The kind's icon in the tile that holds the photo's place, large enough to read as the spot's kind. */
+private val OvernightTileIconSize = 36.dp
 private val OvernightUtilityIconSize = 16.sp
 private val OvernightStarIconSize = 16.sp
 private const val LARGE_FONT_CARD_THRESHOLD = 1.3f
@@ -567,8 +570,9 @@ internal fun OvernightSpotCard(
         remember(schedule, now, place.point) {
             schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
         }
-    val maxLengthText = remember(result.osmDetails) { result.osmDetails?.maxLength }
-    val maxHeightText = remember(result.osmDetails) { result.osmDetails?.maxHeight }
+    val unit = currentDistanceUnit
+    val maxLengthText = remember(result.osmDetails, unit) { result.osmDetails?.maxLengthText(unit) }
+    val maxHeightText = remember(result.osmDetails, unit) { result.osmDetails?.maxHeightText(unit) }
     val lastStayText = remember(result.stay) { result.stay?.lastStayText() }
     val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_CARD_THRESHOLD
     val a11yActions =
@@ -610,14 +614,13 @@ internal fun OvernightSpotCard(
         BoxWithConstraints(Modifier.fillMaxWidth().padding(Space.md)) {
             val titleStyle = MaterialTheme.typography.titleMedium
             val longestTitleWordPx = rememberLongestWordWidthPx(listOf(place.title to titleStyle))
-            val leadingWidth = if (showPhoto) OvernightPhotoSize else TouchTarget
             val titleMaxLines = if (largeFont) 3 else 2
             // Each part rounded as the layout rounds it (84 dp is 220.5 px at 2.625x), so the
             // measure is never a pixel wider than the room the name really gets.
             val besideRoomPx =
                 with(LocalDensity.current) {
                     val mark = if (result.onPubky) PubkyMarkSize.roundToPx() + Space.sm.roundToPx() else 0
-                    maxWidth.roundToPx() - leadingWidth.roundToPx() - Space.md.roundToPx() - mark
+                    maxWidth.roundToPx() - OvernightPhotoSize.roundToPx() - Space.md.roundToPx() - mark
                 }
             val titleLinesBeside = rememberLineCount(place.title, titleStyle, besideRoomPx)
             // A name with a word wider than the room beside the photo ("Wohnmobilstellplatz" at
@@ -651,32 +654,35 @@ internal fun OvernightSpotCard(
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(Space.md),
                 ) {
-                    if (showPhoto) {
-                        val photoUrl = checkNotNull(extras.photoUrl)
-                        CompositionLocalProvider(LocalPublicPhotoRedirects provides true) {
-                            LocalRemoteImage.current(
-                                photoUrl,
-                                null,
-                                Modifier.size(OvernightPhotoSize).clip(MaterialTheme.shapes.medium),
-                                true,
-                                ContentScale.Crop,
-                            ) {
-                                photoFailed = true
+                    // The photo's place always holds the kind's icon, with the photo over it: a photo
+                    // that comes late or fails leaves the card's size as it was.
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(OvernightPhotoSize)
+                                .clip(MaterialTheme.shapes.medium)
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            result.kind.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(OvernightTileIconSize),
+                        )
+                        if (showPhoto) {
+                            val photoUrl = checkNotNull(extras.photoUrl)
+                            CompositionLocalProvider(LocalPublicPhotoRedirects provides true) {
+                                LocalRemoteImage.current(
+                                    photoUrl,
+                                    null,
+                                    Modifier.matchParentSize(),
+                                    true,
+                                    ContentScale.Crop,
+                                ) {
+                                    photoFailed = true
+                                }
                             }
-                        }
-                    } else {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(TouchTarget)
-                                    .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                result.kind.icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
                         }
                     }
                     Column(

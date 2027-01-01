@@ -351,8 +351,9 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   phone and beside it on a wide screen (all in view on a landscape tablet); where they do not all
   fit it scrolls sideways out to the screen's edge, fading out towards a side while more filters
   follow there (the fade shrinks to nothing as you reach the row's end), and a
-  swipeable bottom card shows each spot's photo (from cached place data or Pinakes, falling back to
-  its kind icon), name, star rating (from cached reviews or saved ratings, or from Mangrove once
+  swipeable bottom card shows each spot's photo (from cached place data or Pinakes; until it is
+  known, or when there is none or it fails to load, a tile with its kind icon in the photo's place,
+  so the card keeps its size when a photo comes late or fails), name, star rating (from cached reviews or saved ratings, or from Mangrove once
   after resting for one second on a card you swiped or tapped to — never on the unchosen first
   card), price or kind, distance, service icons, opening status, max length and max height, and a **Directions**
   button into route planning when the spot has coordinates (three taps from the idle map), with a
@@ -360,7 +361,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   results incomplete. Tapping the card opens its place page, and tapping a pin focuses its card.
   A name with a word too wide for the room beside the photo (such as "Wohnmobilstellplatz" at a
   large font), or a name that would need more than the card's two lines there (three at a large
-  font), goes above the photo on the card's whole width, where it has more room.
+  font), goes above the photo on the card's whole width, where it has more room; the same name goes
+  above the tile that stands in for the photo.
 - An Overnight, motorhome or campsite search of the map in view also lists the spots people logged
   a **Slept here** stay on that no map has, such as a quiet lay-by: a row, pin and card named
   **Stay spot** with a bed icon and how many stays it holds ("2 stays"). Its Overnight card also
