@@ -1038,6 +1038,7 @@ fun MapScreen(
                                                 onDirections = search.actions.onDirections ?: search.actions.onSelect,
                                                 onClearFilters = search.actions.onClearOvernightFilters,
                                                 onSearchThisArea = search.actions.onSearchThisArea,
+                                                onShowNearest = search.actions.onShowNearestOvernight,
                                                 modifier = cardModifier,
                                                 horizontalPadding = 0.dp,
                                             )

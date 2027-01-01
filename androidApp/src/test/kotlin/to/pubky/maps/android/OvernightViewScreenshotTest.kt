@@ -74,10 +74,12 @@ class OvernightViewScreenshotTest {
         firstName: String? = null,
         photo: Boolean = true,
         pickingSpot: Boolean = false,
+        emptyArea: Boolean = false,
     ) {
         val theme = if (dark) "dark" else "light"
         val variant =
             (if (pickingSpot) "-add-spot" else "") +
+                (if (emptyArea) "-empty-area" else "") +
                 (if (staySpot) "-stay-spot" else "") +
                 (if (largeFont) "-large-font" else "") +
                 (if (firstName != null) "-long-name" else "") +
@@ -95,6 +97,8 @@ class OvernightViewScreenshotTest {
                 CompositionLocalProvider(LocalRemoteImage provides StandInImage) {
                     if (pickingSpot) {
                         OvernightViewSampleScreen(sampleState, ulm, pickingSpot = true)
+                    } else if (emptyArea) {
+                        OvernightViewSampleScreen(emptyAreaState, ulm)
                     } else if (staySpot) {
                         OvernightViewSampleScreen(staySpotState, katoomba)
                     } else {
@@ -199,6 +203,21 @@ class OvernightViewScreenshotTest {
             pinakes = SourceState.Answered,
         )
 
+    private val emptyAreaState =
+        SearchState(
+            mode = SearchMode.Results,
+            query = OVERNIGHT_QUERY,
+            resultsQuery = OVERNIGHT_QUERY,
+            overnightView = true,
+            resultsViewKnown = true,
+            searchedThisArea = true,
+            results = emptyList(),
+            nearestOvernightElsewhere = sampleSpots.last(),
+            photon = SourceState.Answered,
+            pinakes = SourceState.Answered,
+            overpass = SourceState.Answered,
+        )
+
     private val sampleExtras =
         mapOf(
             donaubadOsm.url to OvernightSpotExtras(photoUrl = "https://example.org/donaubad.jpg", stars = 4.6, reviewCount = 12),
@@ -293,7 +312,7 @@ class OvernightViewScreenshotTest {
                     state = state,
                     recents = emptyList(),
                     userLocation = userLocation,
-                    actions = SearchActions(),
+                    actions = SearchActions(onShowNearestOvernight = {}),
                     overnightExtras = extras + (staySpotUri to checkNotNull(staySummary.overnightExtras())),
                 ),
             addSpot = AddSpotUi(picking = pickingSpot, onStart = {}, onBack = {}, onPick = {}),
@@ -367,4 +386,19 @@ class OvernightViewScreenshotTest {
 
     @Test
     fun overnightAddSpotTabletDark() = capture(Device.Tablet, dark = true, pickingSpot = true)
+
+    @Test
+    fun overnightEmptyAreaPhoneLight() = capture(Device.Phone, dark = false, emptyArea = true)
+
+    @Test
+    fun overnightEmptyAreaPhoneDark() = capture(Device.Phone, dark = true, emptyArea = true)
+
+    @Test
+    fun overnightEmptyAreaPhoneLargeFontLight() = capture(Device.Phone, dark = false, largeFont = true, emptyArea = true)
+
+    @Test
+    fun overnightEmptyAreaTabletLight() = capture(Device.Tablet, dark = false, emptyArea = true)
+
+    @Test
+    fun overnightEmptyAreaTabletDark() = capture(Device.Tablet, dark = true, emptyArea = true)
 }

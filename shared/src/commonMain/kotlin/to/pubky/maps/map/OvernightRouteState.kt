@@ -124,8 +124,8 @@ internal fun rememberOvernightSpotExtras(
 }
 
 /**
- * Keeps the focused Overnight spot visible in the map room above the bottom card once the initial
- * search fit has finished.
+ * Keeps an explicitly focused Overnight spot (card swipe, pin tap, or Show nearest) visible in the
+ * map room above the bottom card once the initial search fit has finished.
  */
 @Composable
 internal fun OvernightFocusCameraEffect(
@@ -134,33 +134,41 @@ internal fun OvernightFocusCameraEffect(
     moves: CameraMoves,
     resultsRoom: () -> DpRect?,
     fittingResults: () -> Boolean,
+    onMoved: (Int) -> Unit = {},
 ) {
     val currentResultsRoom by rememberUpdatedState(resultsRoom)
     val currentFitting by rememberUpdatedState(fittingResults)
-    val focusedOvernightPoint =
+    val currentOnMoved by rememberUpdatedState(onMoved)
+    val movePick = state.overnightFocusToMove
+    val point =
         state.focusedOvernightResult
-            ?.takeIf { state.overnightView && state.mode == SearchMode.Results && state.resultsToFit == null }
-            ?.let { it.place.uri to it.place.point }
-    LaunchedEffect(focusedOvernightPoint, mapState) {
-        val (_, point) = focusedOvernightPoint ?: return@LaunchedEffect
+            ?.place
+            ?.point
+            ?.takeIf { movePick != null }
+    LaunchedEffect(movePick, point, mapState) {
+        val pick = movePick ?: return@LaunchedEffect
         val geo = point ?: return@LaunchedEffect
-        // Let SearchResultsFitEffect await the measured card room, launch moves.toFit, and let the
-        // fit animation settle before projecting into the room.
-        kotlinx.coroutines.yield()
-        delay(60)
-        snapshotFlow { !currentFitting() && !mapState.isCameraMoving }.first { it }
-        val viewportSize = mapState.viewport?.size ?: return@LaunchedEffect
-        val room =
-            currentResultsRoom()
-                ?: DpRect(
-                    left = 48.dp,
-                    top = OVERNIGHT_FIT_TOP,
-                    right = (viewportSize.width - 48.dp).coerceAtLeast(48.dp),
-                    bottom = (viewportSize.height - OVERNIGHT_FIT_BOTTOM).coerceAtLeast(OVERNIGHT_FIT_TOP),
-                )
-        val screenPoint = mapState.screenLocationFromPosition(Position(longitude = geo.lon, latitude = geo.lat))
-        val targetCentre = keepInViewCentre(screenPoint, room, viewportSize) ?: return@LaunchedEffect
-        val target = mapState.positionFromScreenLocation(targetCentre) ?: return@LaunchedEffect
-        moves.step(CameraUpdate(center = target))
+        try {
+            // Let SearchResultsFitEffect await the measured card room, launch moves.toFit, and let the
+            // fit animation settle before projecting into the room.
+            kotlinx.coroutines.yield()
+            delay(60)
+            snapshotFlow { !currentFitting() && !mapState.isCameraMoving }.first { it }
+            val viewportSize = mapState.viewport?.size ?: return@LaunchedEffect
+            val room =
+                currentResultsRoom()
+                    ?: DpRect(
+                        left = 48.dp,
+                        top = OVERNIGHT_FIT_TOP,
+                        right = (viewportSize.width - 48.dp).coerceAtLeast(48.dp),
+                        bottom = (viewportSize.height - OVERNIGHT_FIT_BOTTOM).coerceAtLeast(OVERNIGHT_FIT_TOP),
+                    )
+            val screenPoint = mapState.screenLocationFromPosition(Position(longitude = geo.lon, latitude = geo.lat))
+            val targetCentre = keepInViewCentre(screenPoint, room, viewportSize) ?: return@LaunchedEffect
+            val target = mapState.positionFromScreenLocation(targetCentre) ?: return@LaunchedEffect
+            moves.step(CameraUpdate(center = target))
+        } finally {
+            currentOnMoved(pick)
+        }
     }
 }

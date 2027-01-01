@@ -175,6 +175,8 @@ data class SearchActions(
     val onFocusOvernight: (SearchResult) -> Unit = {},
     /** Clears all active overnight filter icons in the Overnight view. */
     val onClearOvernightFilters: () -> Unit = {},
+    /** Shows the nearest overnight place outside the searched area after an empty area search. */
+    val onShowNearestOvernight: (() -> Unit)? = null,
     /** Starts directions straight to a spot from its card (e.g. the Overnight view's card). */
     val onDirections: ((SearchResult) -> Unit)? = null,
     /** The search page's Events row: upcoming events around the map are searched at once. */

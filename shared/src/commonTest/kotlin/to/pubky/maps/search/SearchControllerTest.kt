@@ -2791,13 +2791,25 @@ class SearchControllerTest {
             c.resultsFitted("cafe")
             c.mapMarked("cafe", listOf(nearMark, farMark))
             assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
-            // Moved to Bern, where none of the answers' cafés is: the old town's rows are no café of it.
+            // Moved to Bern, where none of the answers' cafés is: Search this area stays in This area
+            // with nothing listed (no old-town mark leaks in) and offers Everywhere for places elsewhere.
             c.mapMovedByUser()
             c.searchThisArea(bern)
             advanceUntilIdle()
             val s = c.state.value
-            assertEquals(SearchScope.AreaFirst, s.listedScope)
-            assertTrue(s.results.isNotEmpty() && s.results.all { it.inView == false })
+            assertEquals(SearchScope.ThisArea, s.listedScope)
+            assertTrue(s.listed.isEmpty())
+            assertTrue(s.marked.isEmpty())
+            assertTrue(s.elsewhereLeftOut)
+            assertTrue(s.offersScope)
+            c.setScope(SearchScope.AreaFirst)
+            assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.listed
+                    .isNotEmpty() &&
+                    c.state.value.listed
+                        .all { it.inView == false },
+            )
         }
 
     @Test
@@ -6334,10 +6346,19 @@ class SearchControllerTest {
             )
             assertEquals(SearchScope.AreaFirst, c.state.value.listedScope)
 
-            // Searching the moved area also returns the elsewhere place even if a fact-less mark arrived first.
+            // Searching the moved area stays in This area with nothing listed (no stale mark, no outside fallback).
             overpassGate = null
             c.searchThisArea(bernMoved)
             advanceUntilIdle()
+            assertEquals(
+                emptyList<String>(),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertEquals(1, c.state.value.hiddenTooShortCount)
+            // Unpicking This area shows the elsewhere place without any stale fact-less mark.
+            c.setScope(SearchScope.AreaFirst)
             assertEquals(
                 listOf("Elsewhere 10m Stellplatz"),
                 c.state.value.listed
@@ -8016,5 +8037,532 @@ class SearchControllerTest {
                     .map { it.place.uri },
             )
             assertNull(c.state.value.selected)
+        }
+
+    @Test
+    fun overnightSearchThisAreaEmptyAreaStaysInAreaAndShowNearestMovesToIt() =
+        runTest {
+            val lucerne =
+                SearchArea(
+                    GeoPoint(47.050, 8.310),
+                    zoom = 14.0,
+                    halfDiagonalMeters = 1_500.0,
+                    view = GeoBox(8.295, 47.040, 8.345, 47.060),
+                )
+            val emptyEast =
+                SearchArea(
+                    GeoPoint(47.050, 8.380),
+                    zoom = 14.0,
+                    halfDiagonalMeters = 1_500.0,
+                    view = GeoBox(8.365, 47.040, 8.395, 47.060),
+                )
+            val lidoOsm = OsmId(OsmType.Way, 90101)
+            val lido =
+                OfflinePlace(
+                    name = "Camping International Lido Luzern",
+                    osm = lidoOsm,
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(47.051, 8.338),
+                    facts = mapOf("tourism" to "camp_site", "fee" to "yes"),
+                )
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Answered(listOf(lido), "overpass")
+                }
+            val c = SearchController(search, InMemoryRecentSearchStore(), this, io = UnconfinedTestDispatcher(testScheduler))
+
+            c.searchOvernight(lucerne)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Camping International Lido Luzern"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            c.resultsFitted(OVERNIGHT_QUERY)
+
+            // Prior ThisArea/Everywhere scope from another search must not stick in Overnight view.
+            c.setScope(SearchScope.ThisArea)
+            c.startEditing()
+            c.searchOvernight(lucerne)
+            advanceUntilIdle()
+            assertEquals(SearchScope.AreaFirst, c.state.value.scope)
+            c.resultsFitted(OVERNIGHT_QUERY)
+
+            c.mapMovedByUser()
+            c.searchThisArea(emptyEast)
+            // Before any source answers, the out-of-area card and pins are already gone.
+            assertTrue(c.state.value.searching)
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.listed
+                    .isEmpty(),
+            )
+            assertNull(c.state.value.focusedOvernightResult)
+            assertNull(c.state.value.resultsToFit)
+            assertNull(c.state.value.overnightFocusToMove)
+
+            advanceUntilIdle()
+            val after = c.state.value
+            assertFalse(after.searching)
+            assertEquals(SearchScope.ThisArea, after.listedScope)
+            assertTrue(after.listed.isEmpty())
+            assertTrue(after.results.isEmpty())
+            assertNull(after.focusedOvernightResult)
+            assertNull(after.resultsToFit)
+            assertNull(after.overnightFocusToMove)
+            assertEquals("Camping International Lido Luzern", after.nearestOvernightElsewhere?.place?.title)
+
+            // Only tapping Show nearest switches back to the nearest spot and moves the map.
+            c.showNearestOvernight()
+            val nearest = c.state.value
+            assertEquals(SearchScope.AreaFirst, nearest.listedScope)
+            assertEquals(listOf("Camping International Lido Luzern"), nearest.listed.map { it.place.title })
+            assertEquals("Camping International Lido Luzern", nearest.focusedOvernightResult?.place?.title)
+            assertNotNull(nearest.resultsToFit)
+            c.resultsFitted(OVERNIGHT_QUERY)
+            val focusMove = assertNotNull(c.state.value.overnightFocusToMove)
+            c.overnightFocusMoved(focusMove)
+            assertNull(c.state.value.overnightFocusToMove)
+        }
+
+    @Test
+    fun overnightSearchThisAreaKeepsOnlyInAreaPlacesWhileSlowerSourceAnswers() =
+        runTest {
+            val startArea =
+                SearchArea(
+                    GeoPoint(35.68, 139.76),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 2_500.0,
+                    view = GeoBox(139.74, 35.66, 139.78, 35.70),
+                )
+            val pannedArea =
+                SearchArea(
+                    GeoPoint(35.74, 139.82),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 2_500.0,
+                    view = GeoBox(139.80, 35.72, 139.84, 35.76),
+                )
+            val farSpot =
+                PinakesPlace(
+                    uri = "https://www.openstreetmap.org/node/90201",
+                    name = "Far Shinjuku Spot",
+                    point = GeoPoint(35.685, 139.70),
+                    type = "Campground",
+                    osm = OsmId(OsmType.Node, 90201),
+                    collections = 1,
+                    rank = 0,
+                )
+            val inAreaSpot =
+                OfflinePlace(
+                    name = "Arakawa Camper Stop",
+                    osm = OsmId(OsmType.Node, 90202),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(35.741, 139.821),
+                    facts = mapOf("tourism" to "caravan_site"),
+                )
+            val overpassGate = CompletableDeferred<Unit>()
+            var searchCount = 0
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> =
+                        if (within == null) {
+                            SourceAnswer.Answered(PinakesAnswer(items = listOf(farSpot)), "pinakes")
+                        } else {
+                            SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+                        }
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        searchCount++
+                        if (searchCount > 1) overpassGate.await()
+                        return SourceAnswer.Answered(
+                            if (area.centre.lat < 35.70) emptyList() else listOf(inAreaSpot),
+                            "overpass",
+                        )
+                    }
+                }
+            val c = SearchController(search, InMemoryRecentSearchStore(), this, io = UnconfinedTestDispatcher(testScheduler))
+            c.searchOvernight(startArea)
+            advanceUntilIdle()
+            c.resultsFitted(OVERNIGHT_QUERY)
+
+            c.mapMovedByUser()
+            c.searchThisArea(pannedArea)
+            runCurrent()
+            // Pinakes answered first with a far spot while Overpass is still loading: nothing outside shows.
+            assertTrue(c.state.value.searching)
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.listed
+                    .isEmpty(),
+            )
+            assertTrue(
+                c.state.value.results
+                    .isEmpty(),
+            )
+            assertNull(c.state.value.resultsToFit)
+            assertNull(c.state.value.overnightFocusToMove)
+
+            overpassGate.complete(Unit)
+            advanceUntilIdle()
+            assertFalse(c.state.value.searching)
+            assertEquals(
+                listOf("Arakawa Camper Stop"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertNull(c.state.value.resultsToFit)
+            assertNull(c.state.value.overnightFocusToMove)
+        }
+
+    @Test
+    fun overnightSearchThisAreaDropsOldFocusWhenOutsideAndKeepsWhenInside() =
+        runTest {
+            val view1 = GeoBox(8.30, 47.04, 8.36, 47.07)
+            val area1 = SearchArea(GeoPoint(47.055, 8.33), zoom = 13.0, halfDiagonalMeters = 2_500.0, view = view1)
+            val view2 = GeoBox(8.33, 47.04, 8.39, 47.07) // spotB inside, spotA outside
+            val area2 = SearchArea(GeoPoint(47.055, 8.36), zoom = 13.0, halfDiagonalMeters = 2_500.0, view = view2)
+            val view3 = GeoBox(8.40, 47.04, 8.46, 47.07) // spotB outside, spotC inside
+            val area3 = SearchArea(GeoPoint(47.055, 8.43), zoom = 13.0, halfDiagonalMeters = 2_500.0, view = view3)
+
+            val spotA =
+                OfflinePlace(
+                    name = "Spot A",
+                    osm = OsmId(OsmType.Node, 90301),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.055, 8.31),
+                    facts = mapOf("tourism" to "caravan_site"),
+                )
+            val spotB =
+                OfflinePlace(
+                    name = "Spot B",
+                    osm = OsmId(OsmType.Node, 90302),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.055, 8.35),
+                    facts = mapOf("tourism" to "caravan_site"),
+                )
+            val spotC =
+                OfflinePlace(
+                    name = "Spot C",
+                    osm = OsmId(OsmType.Node, 90303),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.055, 8.43),
+                    facts = mapOf("tourism" to "caravan_site"),
+                )
+            var gate: CompletableDeferred<Unit>? = null
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        gate?.await()
+                        return SourceAnswer.Answered(listOf(spotA, spotB, spotC), "overpass")
+                    }
+                }
+            val c = SearchController(search, InMemoryRecentSearchStore(), this, io = UnconfinedTestDispatcher(testScheduler))
+            c.searchOvernight(area1)
+            advanceUntilIdle()
+            c.resultsFitted(OVERNIGHT_QUERY)
+
+            val bResult =
+                c.state.value.listed
+                    .first { it.place.title == "Spot B" }
+            c.focusOvernightResult(bResult)
+            val move1 = assertNotNull(c.state.value.overnightFocusToMove)
+            c.overnightFocusMoved(move1)
+
+            // Pan slightly: Spot B is still inside area2.view. Even while slower Overpass waits, focus on B stays.
+            val pauseGate = CompletableDeferred<Unit>()
+            gate = pauseGate
+            c.mapMovedByUser()
+            c.searchThisArea(area2)
+            runCurrent()
+            assertEquals(bResult.place.uri, c.state.value.focusedOvernightUri)
+            assertNull(c.state.value.overnightFocusToMove)
+            pauseGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Spot B"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertEquals(bResult.place.uri, c.state.value.focusedOvernightUri)
+            assertEquals(
+                bResult.place.uri,
+                c.state.value.focusedOvernightResult
+                    ?.place
+                    ?.uri,
+            )
+            assertNull(c.state.value.overnightFocusToMove)
+
+            // Pan further: Spot B is outside area3.view, Spot C is inside. Old focus is dropped at once.
+            gate = null
+            c.mapMovedByUser()
+            c.searchThisArea(area3)
+            assertNull(c.state.value.focusedOvernightUri)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Spot C"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertNull(c.state.value.focusedOvernightUri)
+            assertNull(c.state.value.chosenOvernightResult)
+            assertEquals(
+                "Spot C",
+                c.state.value.focusedOvernightResult
+                    ?.place
+                    ?.title,
+            )
+            assertNull(c.state.value.overnightFocusToMove)
+        }
+
+    @Test
+    fun overnightFilterLeavingNoneAndAddASpotReturnAfterSearchThisAreaStayInAreaWithoutMoving() =
+        runTest {
+            val startArea =
+                SearchArea(
+                    GeoPoint(47.05, 8.31),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 2_000.0,
+                    view = GeoBox(8.29, 47.04, 8.33, 47.06),
+                )
+            val pannedArea =
+                SearchArea(
+                    GeoPoint(47.05, 8.38),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 2_000.0,
+                    view = GeoBox(8.36, 47.04, 8.40, 47.06),
+                )
+            val freeOutside =
+                OfflinePlace(
+                    name = "Free Outside",
+                    osm = OsmId(OsmType.Node, 90401),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.05, 8.31),
+                    facts = mapOf("tourism" to "caravan_site", "fee" to "no"),
+                )
+            val paidInside =
+                OfflinePlace(
+                    name = "Paid Inside",
+                    osm = OsmId(OsmType.Node, 90402),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(47.05, 8.38),
+                    facts = mapOf("tourism" to "camp_site", "fee" to "yes"),
+                )
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Answered(listOf(freeOutside, paidInside), "overpass")
+                }
+            val c = SearchController(search, InMemoryRecentSearchStore(), this, io = UnconfinedTestDispatcher(testScheduler))
+            c.searchOvernight(startArea)
+            advanceUntilIdle()
+            c.resultsFitted(OVERNIGHT_QUERY)
+
+            c.mapMovedByUser()
+            c.searchThisArea(pannedArea)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Paid Inside"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            // Toggling Free leaves none in pannedArea: must NOT fall back to Free Outside or move the map.
+            c.toggleOvernightFilter(OvernightFilter.Free)
+            assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+            assertTrue(
+                c.state.value.listed
+                    .isEmpty(),
+            )
+            assertNull(c.state.value.resultsToFit)
+            assertNull(c.state.value.overnightFocusToMove)
+            assertEquals("Nothing in this area matches Free", overnightStatusLine(c.state.value))
+
+            c.clearOvernightFilters()
+            assertEquals(
+                listOf("Paid Inside"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            assertNull(c.state.value.resultsToFit)
+            assertNull(c.state.value.overnightFocusToMove)
+
+            // Add a spot: pan elsewhere, pick a spot, close its page -> map must NOT move back.
+            c.mapMovedByUser()
+            val addedSpot =
+                PlaceRef(
+                    uri = "geo:47.06,8.42",
+                    name = null,
+                    point = GeoPoint(47.06, 8.42),
+                    osm = null,
+                    source = PlaceSource.Coordinates,
+                    zoom = 14.0,
+                )
+            assertTrue(c.selectSpot(addedSpot))
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertTrue(c.state.value.overnightView)
+            assertTrue(c.state.value.searchedThisArea)
+            assertNull(c.state.value.resultsToFit)
+            assertNull(c.state.value.overnightFocusToMove)
+        }
+
+    @Test
+    fun cafeAndFuelAfterSearchThisAreaStayInAreaEvenWhileSlowerSourceAnswersFirst() =
+        runTest {
+            val startArea =
+                SearchArea(
+                    GeoPoint(-23.55, -46.63),
+                    zoom = 14.0,
+                    halfDiagonalMeters = 1_500.0,
+                    view = GeoBox(-46.65, -23.56, -46.61, -23.54),
+                )
+            val emptyArea =
+                SearchArea(
+                    GeoPoint(-23.62, -46.70),
+                    zoom = 14.0,
+                    halfDiagonalMeters = 1_500.0,
+                    view = GeoBox(-46.72, -23.63, -46.68, -23.61),
+                )
+            for ((query, tagKey, tagValue, label) in listOf(
+                listOf("cafe", "amenity", "cafe", "Café"),
+                listOf("fuel", "amenity", "fuel", "Fuel station"),
+            )) {
+                val farPlace =
+                    PhotonPlace(
+                        osm = OsmId(OsmType.Node, 90501),
+                        name = "Far $label",
+                        point = startArea.centre,
+                        osmKey = tagKey,
+                        osmValue = tagValue,
+                        type = tagValue,
+                        street = null,
+                        houseNumber = null,
+                        postcode = null,
+                        city = null,
+                        state = null,
+                        country = null,
+                        rank = 0,
+                    )
+                val overpassGate = CompletableDeferred<Unit>()
+                var isSecondSearch = false
+                val search =
+                    object : PlaceSearch {
+                        override suspend fun photon(
+                            query: String,
+                            area: SearchArea,
+                            within: GeoBox?,
+                        ): SourceAnswer<List<PhotonPlace>> =
+                            if (within ==
+                                null
+                            ) {
+                                SourceAnswer.Answered(listOf(farPlace), "photon")
+                            } else {
+                                SourceAnswer.Answered(emptyList(), "photon")
+                            }
+
+                        override suspend fun pinakes(
+                            query: String,
+                            area: SearchArea,
+                            viewer: String?,
+                            within: GeoBox?,
+                            filters: SearchFilters,
+                        ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                        override suspend fun overpassCategory(
+                            category: SearchCategory,
+                            area: SearchArea,
+                        ): SourceAnswer<List<OfflinePlace>> {
+                            if (isSecondSearch) overpassGate.await()
+                            return SourceAnswer.Answered(emptyList(), "overpass")
+                        }
+                    }
+                val c = SearchController(search, InMemoryRecentSearchStore(), this, io = UnconfinedTestDispatcher(testScheduler))
+                c.startEditing()
+                c.onQueryChange(query, startArea)
+                c.submit(startArea)
+                advanceUntilIdle()
+                c.resultsFitted(query)
+
+                isSecondSearch = true
+                c.mapMovedByUser()
+                c.searchThisArea(emptyArea)
+                runCurrent()
+                assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+                assertTrue(
+                    c.state.value.listed
+                        .isEmpty(),
+                )
+                assertNull(c.state.value.resultsToFit)
+
+                overpassGate.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(SearchScope.ThisArea, c.state.value.listedScope)
+                assertTrue(
+                    c.state.value.listed
+                        .isEmpty(),
+                )
+                assertTrue(c.state.value.offersScope)
+                assertNull(c.state.value.resultsToFit)
+
+                // Unpicking This area lets the user view places elsewhere without moving the map.
+                c.setScope(SearchScope.AreaFirst)
+                assertEquals(
+                    listOf("Far $label"),
+                    c.state.value.listed
+                        .map { it.place.title },
+                )
+                assertNull(c.state.value.resultsToFit)
+            }
         }
 }
