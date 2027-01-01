@@ -85,6 +85,10 @@ class AndroidGuidanceRuntime(
     private val startService: (Context) -> Boolean = { GuidanceService.start(it) },
     /** Whether an activity is visible: [AppForeground.inForeground], registered before any activity starts. */
     private val isAppForeground: StateFlow<Boolean>,
+    /** Real time, which runs on in deep sleep. */
+    private val nowElapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
+    /** Awake time, which stands still in deep sleep, as `delay()` on the main thread does. */
+    private val nowUptimeMs: () -> Long = { SystemClock.uptimeMillis() },
 ) : GuidanceBackground {
     @Volatile
     private var notificationsAsked: Boolean = false
@@ -108,6 +112,8 @@ class AndroidGuidanceRuntime(
     private var promptDispatched = false
     private var awaitingRecreatedHost = false
     private var recreationTimeoutJob: Job? = null
+    private var handoffStartElapsedMs = 0L
+    private var handoffStartUptimeMs = 0L
     private var watching = false
     private var serviceStartedForSession = false
     private var activeSessionToken: Any? = null
@@ -132,6 +138,7 @@ class AndroidGuidanceRuntime(
             combine(directions.directions, isAppForeground, ::Pair).collect { (d, inForeground) ->
                 if (inForeground && !wasForeground) {
                     foregroundStartBlocked = false
+                    dropHandoffMissedInSleep()
                 }
                 if (wasForeground && !inForeground && awaitingRecreatedHost && !promptDispatched) {
                     // The recreated activity stopped before it bound: the user left, or a second
@@ -175,6 +182,7 @@ class AndroidGuidanceRuntime(
             unbindPermissionRequester(preservePending = false)
             return
         }
+        dropHandoffMissedInSleep()
         if (!restored && permissionRequester == null && notificationsPromptPending && promptDispatched) {
             clearPendingStart()
         }
@@ -224,6 +232,8 @@ class AndroidGuidanceRuntime(
      */
     private fun scheduleRecreationTimeout() {
         cancelRecreationTimeout()
+        handoffStartElapsedMs = nowElapsedMs()
+        handoffStartUptimeMs = nowUptimeMs()
         recreationTimeoutJob =
             mainScope.launch {
                 delay(RECREATION_HANDOFF_TIMEOUT_MS)
@@ -231,6 +241,23 @@ class AndroidGuidanceRuntime(
                     clearPendingStart()
                 }
             }
+    }
+
+    /**
+     * `delay()` counts uptime, which stands still in deep sleep, so a phone that sleeps inside the
+     * handoff window has not run [scheduleRecreationTimeout]'s check when the app is seen again.
+     * Called when the app becomes visible and when an activity binds: the window is over in real
+     * time while the awake time has not reached it, so the phone slept through its end, hidden,
+     * and the kept Start is dropped as the timer would have. A main thread busy past the window
+     * (no sleep: both clocks moved on) keeps it; the timer decides.
+     */
+    private fun dropHandoffMissedInSleep() {
+        if (recreationTimeoutJob?.isActive != true || !awaitingRecreatedHost || promptDispatched) return
+        val elapsed = nowElapsedMs() - handoffStartElapsedMs
+        val awake = nowUptimeMs() - handoffStartUptimeMs
+        if (elapsed >= RECREATION_HANDOFF_TIMEOUT_MS && awake < RECREATION_HANDOFF_TIMEOUT_MS) {
+            clearPendingStart()
+        }
     }
 
     private fun cancelRecreationTimeout() {

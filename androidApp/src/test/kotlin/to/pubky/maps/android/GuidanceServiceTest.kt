@@ -1261,6 +1261,139 @@ class GuidanceServiceTest {
         }
 
     @Test
+    fun recreatedPendingStartIsDroppedWhenThePhoneSleptThroughTheHandoffWindow() =
+        runTest {
+            // delay() counts uptime, which stands still in deep sleep: a phone that sleeps inside the
+            // handoff window must not ask or start guidance when the user comes back an hour later.
+            // Once with the app's return seen before the recreated activity binds, once after.
+            for (returnSeenFirst in listOf(true, false)) {
+                askedFile.delete()
+                val mainScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+                // The asked-file read waits until the old activity went, so the question is not shown to it.
+                val ioDispatcher = StandardTestDispatcher()
+                val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+                try {
+                    var elapsed = 10_000L
+                    var uptime = 5_000L
+                    val foreground = MutableStateFlow(true)
+                    val runtime =
+                        AndroidGuidanceRuntime(
+                            application = context,
+                            directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope),
+                            settings = FakeSettingsRepository(),
+                            mainScope = mainScope,
+                            ioScope = ioScope,
+                            isAppForeground = foreground,
+                            nowElapsedMs = { elapsed },
+                            nowUptimeMs = { uptime },
+                        )
+                    runtime.bindPermissionRequester { /* disposed on recreate */ }
+                    runtime.start()
+                    runCurrent()
+
+                    var staleStarted = false
+                    runtime.prepareStart { staleStarted = true }
+                    foreground.value = false
+                    runtime.unbindPermissionRequester(preservePending = true)
+                    runCurrent()
+                    ioDispatcher.scheduler.advanceUntilIdle()
+                    runCurrent()
+
+                    // Awake for 0.5 s, then an hour of deep sleep: uptime and delay() stand still.
+                    advanceTimeBy(500L)
+                    runCurrent()
+                    uptime += 500L
+                    elapsed += 500L + 3_600_000L
+
+                    var askCalls = 0
+                    foreground.value = true
+                    if (returnSeenFirst) {
+                        // The return alone drops it: the activity that binds after a full awake
+                        // window (the timer then ran while the app was visible) finds nothing kept.
+                        runCurrent()
+                        advanceTimeBy(AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS)
+                        runCurrent()
+                        uptime += AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS
+                        elapsed += AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS
+                    }
+                    runtime.bindPermissionRequester { onResult ->
+                        askCalls += 1
+                        onResult()
+                    }
+                    runCurrent()
+
+                    assertEquals("Must not ask after the phone slept through the handoff (returnSeenFirst=$returnSeenFirst)", 0, askCalls)
+                    assertFalse("Must not start guidance after the phone slept through the handoff", staleStarted)
+                    ioDispatcher.scheduler.advanceUntilIdle()
+                    assertFalse("The question was never shown, so it is not marked as asked", askedFile.exists())
+
+                    var freshStarted = false
+                    runtime.prepareStart { freshStarted = true }
+                    runCurrent()
+                    assertEquals("A new Start still asks once", 1, askCalls)
+                    assertTrue(freshStarted)
+                } finally {
+                    mainScope.cancel()
+                    ioScope.cancel()
+                }
+            }
+        }
+
+    @Test
+    fun recreatedPendingStartIsKeptWhenTheMainThreadWasBusyPastTheHandoffWindow() =
+        runTest {
+            // A slow recreation holds the main thread, so delay() has not run yet when the recreated
+            // activity binds; both clocks moved on (no sleep): the Start is kept and asks once.
+            val mainScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            // The asked-file read waits until the old activity went, so the question is not shown to it.
+            val ioDispatcher = StandardTestDispatcher()
+            val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+            try {
+                var elapsed = 10_000L
+                var uptime = 5_000L
+                val foreground = MutableStateFlow(true)
+                val runtime =
+                    AndroidGuidanceRuntime(
+                        application = context,
+                        directions = DirectionsController(Routing { _, _ -> RouteAnswer.Unreachable }, backgroundScope),
+                        settings = FakeSettingsRepository(),
+                        mainScope = mainScope,
+                        ioScope = ioScope,
+                        isAppForeground = foreground,
+                        nowElapsedMs = { elapsed },
+                        nowUptimeMs = { uptime },
+                    )
+                runtime.bindPermissionRequester { /* disposed on recreate */ }
+                runtime.start()
+                runCurrent()
+
+                var started = false
+                runtime.prepareStart { started = true }
+                foreground.value = false
+                runtime.unbindPermissionRequester(preservePending = true)
+                runCurrent()
+                ioDispatcher.scheduler.advanceUntilIdle()
+                runCurrent()
+
+                elapsed += AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS + 1_000L
+                uptime += AndroidGuidanceRuntime.RECREATION_HANDOFF_TIMEOUT_MS + 1_000L
+                var askCalls = 0
+                foreground.value = true
+                runtime.bindPermissionRequester { onResult ->
+                    askCalls += 1
+                    onResult()
+                }
+                runCurrent()
+
+                assertEquals("A Start kept across a slow recreation still asks once", 1, askCalls)
+                assertTrue("A Start kept across a slow recreation still starts guidance", started)
+            } finally {
+                mainScope.cancel()
+                ioScope.cancel()
+            }
+        }
+
+    @Test
     fun coldStartPrepareStartDropsRecreatedPendingStartWhenRecreatedActivityStopsWithoutComposing() =
         runTest {
             assertFalse(askedFile.exists())
