@@ -350,6 +350,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   button into route planning when the spot has coordinates (three taps from the idle map), with a
   muted status line above the card when Pubky places, map places, or offline search sources leave
   results incomplete. Tapping the card opens its place page, and tapping a pin focuses its card.
+  A name with a word too wide for the room beside the photo (such as "Wohnmobilstellplatz" at a
+  large font) goes above the photo on the card's whole width, so the word stays whole.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `caravan_site`,
   `sanitary_dump_station`, `water_point`, `shelter`,

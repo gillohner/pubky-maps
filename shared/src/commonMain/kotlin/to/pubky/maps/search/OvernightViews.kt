@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -88,6 +90,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.rememberLongestWordWidthPx
 import to.pubky.maps.ui.successColor
 import kotlin.math.roundToInt
 
@@ -102,6 +105,9 @@ private val OvernightPhotoSize = 84.dp
 private val OvernightUtilityIconSize = 16.sp
 private val OvernightStarIconSize = 16.sp
 private const val LARGE_FONT_CARD_THRESHOLD = 1.3f
+
+/** The test tag of [OvernightSpotCard]'s name row. */
+const val OVERNIGHT_CARD_TITLE = "overnight-card-title"
 
 /** Formats a 1.0–5.0 star rating to one decimal place (e.g. `"4.6"`). */
 internal fun formatOvernightRating(stars: Double): String {
@@ -588,180 +594,197 @@ internal fun OvernightSpotCard(
         border = MapSurfaces.edge,
         shadowElevation = Elevation.raised,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(Space.md),
-            verticalArrangement = Arrangement.spacedBy(Space.sm),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(Space.md),
-            ) {
-                if (showPhoto) {
-                    val photoUrl = checkNotNull(extras.photoUrl)
-                    CompositionLocalProvider(LocalPublicPhotoRedirects provides true) {
-                        LocalRemoteImage.current(
-                            photoUrl,
-                            null,
-                            Modifier.size(OvernightPhotoSize).clip(MaterialTheme.shapes.medium),
-                            true,
-                            ContentScale.Crop,
-                        ) {
-                            photoFailed = true
-                        }
-                    }
-                } else {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(TouchTarget)
-                                .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            result.kind.icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(Space.md)) {
+            val titleStyle = MaterialTheme.typography.titleMedium
+            val longestTitleWordPx = rememberLongestWordWidthPx(listOf(place.title to titleStyle))
+            val leadingWidth = if (showPhoto) OvernightPhotoSize else TouchTarget
+            val markRoom = if (result.onPubky) PubkyMarkSize + Space.sm else 0.dp
+            // A name with a word wider than the room beside the photo ("Wohnmobilstellplatz" at
+            // 200 % font) goes above the photo on the card's whole width, as Google Maps' place
+            // card puts a long name, so the word stays whole instead of breaking inside itself.
+            val titleAbove =
+                with(LocalDensity.current) {
+                    longestTitleWordPx > (maxWidth - leadingWidth - Space.md - markRoom).roundToPx()
                 }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(Space.xs),
+            val titleRow: @Composable () -> Unit = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().testTag(OVERNIGHT_CARD_TITLE),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                    ) {
-                        Text(
-                            text = place.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = if (largeFont) 3 else 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (result.onPubky) PubkyMark()
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        extras?.stars?.let { stars ->
-                            val ratingText = formatOvernightRating(stars)
-                            val label =
-                                if (extras.reviewCount > 1) "$ratingText (${extras.reviewCount})" else ratingText
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier =
-                                    Modifier.semantics(mergeDescendants = true) {
-                                        contentDescription =
-                                            if (extras.reviewCount > 1) {
-                                                "Rated $ratingText out of 5 from ${extras.reviewCount} reviews"
-                                            } else {
-                                                "Rated $ratingText out of 5"
-                                            }
-                                    },
+                    Text(
+                        text = place.title,
+                        style = titleStyle,
+                        maxLines = if (largeFont) 3 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (result.onPubky) PubkyMark()
+                }
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                if (titleAbove) titleRow()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(Space.md),
+                ) {
+                    if (showPhoto) {
+                        val photoUrl = checkNotNull(extras.photoUrl)
+                        CompositionLocalProvider(LocalPublicPhotoRedirects provides true) {
+                            LocalRemoteImage.current(
+                                photoUrl,
+                                null,
+                                Modifier.size(OvernightPhotoSize).clip(MaterialTheme.shapes.medium),
+                                true,
+                                ContentScale.Crop,
                             ) {
-                                TextIcon(
-                                    AppIcons.Star,
-                                    contentDescription = null,
-                                    size = OvernightStarIconSize,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Spacer(Modifier.width(Space.xs))
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
+                                photoFailed = true
                             }
                         }
-                        val priceOrKind = summary?.priceText ?: place.category
-                        if (priceOrKind != null) {
-                            Text(
-                                text = priceOrKind,
-                                style =
-                                    MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = if (summary?.priceText != null) FontWeight.SemiBold else FontWeight.Normal,
-                                    ),
-                                color =
-                                    if (summary?.priceText != null) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (distance != null) {
-                            Text(
-                                text = distance,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    } else {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(TouchTarget)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                result.kind.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
                         }
                     }
-                    val hasServices =
-                        summary?.hasPower == true ||
-                            summary?.hasWater == true ||
-                            summary?.hasDump == true ||
-                            opening != null ||
-                            maxLengthText != null
-                    if (hasServices) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(Space.xs),
+                    ) {
+                        if (!titleAbove) titleRow()
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(Space.sm),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (summary != null) {
-                                OvernightUtilityIcons(summary = summary, iconSize = OvernightUtilityIconSize)
+                            extras?.stars?.let { stars ->
+                                val ratingText = formatOvernightRating(stars)
+                                val label =
+                                    if (extras.reviewCount > 1) "$ratingText (${extras.reviewCount})" else ratingText
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier =
+                                        Modifier.semantics(mergeDescendants = true) {
+                                            contentDescription =
+                                                if (extras.reviewCount > 1) {
+                                                    "Rated $ratingText out of 5 from ${extras.reviewCount} reviews"
+                                                } else {
+                                                    "Rated $ratingText out of 5"
+                                                }
+                                        },
+                                ) {
+                                    TextIcon(
+                                        AppIcons.Star,
+                                        contentDescription = null,
+                                        size = OvernightStarIconSize,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(Modifier.width(Space.xs))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
                             }
-                            if (opening != null) {
+                            val priceOrKind = summary?.priceText ?: place.category
+                            if (priceOrKind != null) {
                                 Text(
-                                    text = opening.text,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (opening.open) successColor else MaterialTheme.colorScheme.error,
+                                    text = priceOrKind,
+                                    style =
+                                        MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (summary?.priceText != null) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                    color =
+                                        if (summary?.priceText != null) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (maxLengthText != null) {
+                            if (distance != null) {
                                 Text(
-                                    text = maxLengthText,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = distance,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-                    }
-                }
-            }
-            NoteWithAction(
-                note = {
-                    Text(
-                        text = "${index + 1} of $total",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                action =
-                    if (place.point != null) {
-                        {
-                            Button(
-                                onClick = onDirections,
-                                modifier = Modifier.heightIn(min = TouchTarget),
+                        val hasServices =
+                            summary?.hasPower == true ||
+                                summary?.hasWater == true ||
+                                summary?.hasDump == true ||
+                                opening != null ||
+                                maxLengthText != null
+                        if (hasServices) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
-                                LabelIcon(AppIcons.Directions)
-                                Spacer(Modifier.width(Space.sm))
-                                Text("Directions")
+                                if (summary != null) {
+                                    OvernightUtilityIcons(summary = summary, iconSize = OvernightUtilityIconSize)
+                                }
+                                if (opening != null) {
+                                    Text(
+                                        text = opening.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (opening.open) successColor else MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                if (maxLengthText != null) {
+                                    Text(
+                                        text = maxLengthText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
-                    } else {
-                        null
+                    }
+                }
+                NoteWithAction(
+                    note = {
+                        Text(
+                            text = "${index + 1} of $total",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     },
-                modifier = Modifier.fillMaxWidth(),
-            )
+                    action =
+                        if (place.point != null) {
+                            {
+                                Button(
+                                    onClick = onDirections,
+                                    modifier = Modifier.heightIn(min = TouchTarget),
+                                ) {
+                                    LabelIcon(AppIcons.Directions)
+                                    Spacer(Modifier.width(Space.sm))
+                                    Text("Directions")
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
