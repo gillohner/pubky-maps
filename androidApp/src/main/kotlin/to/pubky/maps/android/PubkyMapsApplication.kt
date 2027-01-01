@@ -87,6 +87,7 @@ import to.pubky.maps.routing.EmissionZoneStore
 import to.pubky.maps.routing.LastRouteStore
 import to.pubky.maps.routing.androidLastRouteStore
 import to.pubky.maps.search.PinakesCardShapes
+import to.pubky.maps.search.PubkyStaySpots
 import to.pubky.maps.search.SearchServices
 import to.pubky.maps.search.ServerFallback
 import to.pubky.maps.search.androidSearchServices
@@ -222,6 +223,8 @@ class PubkyMapsApplication : Application() {
             overpassFallback = overpassFallback,
             fuelPrices = fuelPrices,
             chargerStatus = chargerStatusRepository,
+            // Read at the first Overnight search, when the place services are made anyway.
+            staySpots = PubkyStaySpots { places.data },
         )
     }
 

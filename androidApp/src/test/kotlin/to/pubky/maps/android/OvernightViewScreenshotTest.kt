@@ -35,12 +35,14 @@ import to.pubky.maps.search.OVERNIGHT_QUERY
 import to.pubky.maps.search.OvernightFilters
 import to.pubky.maps.search.OvernightSpotExtras
 import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.STAY_SPOT_NAME
 import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchFilters
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
+import to.pubky.maps.search.staySpotCountLabel
 
 /**
  * Screenshots of the dedicated Overnight map view (phone 412x915 dp, tablet 1280x800 dp, light
@@ -62,9 +64,14 @@ class OvernightViewScreenshotTest {
         device: Device,
         dark: Boolean,
         largeFont: Boolean = false,
+        staySpot: Boolean = false,
+        firstName: String? = null,
     ) {
         val theme = if (dark) "dark" else "light"
-        val variant = if (largeFont) "-large-font" else ""
+        val variant =
+            (if (staySpot) "-stay-spot" else "") +
+                (if (largeFont) "-large-font" else "") +
+                (if (firstName != null) "-long-name" else "")
         captureRoboImage(
             filePath = "screenshots/overnight-view$variant-${device.name.lowercase()}-$theme.png",
             roborazziComposeOptions =
@@ -76,7 +83,11 @@ class OvernightViewScreenshotTest {
         ) {
             ScreenshotTheme {
                 CompositionLocalProvider(LocalRemoteImage provides StandInImage) {
-                    OvernightViewSampleScreen()
+                    if (staySpot) {
+                        OvernightViewSampleScreen(staySpotState, katoomba)
+                    } else {
+                        OvernightViewSampleScreen(if (firstName == null) sampleState else renamedFirst(firstName), ulm)
+                    }
                 }
             }
         }
@@ -174,8 +185,63 @@ class OvernightViewScreenshotTest {
             donaubadOsm.url to OvernightSpotExtras(photoUrl = "https://example.org/donaubad.jpg", stars = 4.6, reviewCount = 12),
         )
 
+    private val blueMountains = GeoPoint(-33.711, 150.312)
+    private val katoomba = GeoPoint(-33.715, 150.311)
+    private val staySpotUri = "geo:-33.711,150.312"
+    private val caravanParkOsm = OsmId(OsmType.Way, 702L)
+
+    /** A spot in the Blue Mountains people logged stays on (from Pubky), focused, beside a caravan park. */
+    private val staySpotState =
+        SearchState(
+            mode = SearchMode.Results,
+            query = OVERNIGHT_QUERY,
+            resultsQuery = OVERNIGHT_QUERY,
+            overnightView = true,
+            focusedOvernightUri = staySpotUri,
+            results =
+                listOf(
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                uri = staySpotUri,
+                                name = STAY_SPOT_NAME,
+                                point = blueMountains,
+                                osm = null,
+                                source = PlaceSource.Pinakes,
+                                category = staySpotCountLabel(2),
+                            ),
+                        kind = PlaceKind.StaySpot,
+                        pinakesRank = 10_000,
+                    ),
+                    SearchResult(
+                        place =
+                            PlaceRef(
+                                uri = caravanParkOsm.url,
+                                name = "Blackheath Caravan Park",
+                                point = GeoPoint(-33.633, 150.285),
+                                osm = caravanParkOsm,
+                                source = PlaceSource.Map,
+                                category = "Caravan site",
+                                facts = mapOf("tourism" to "caravan_site", "power_supply" to "yes"),
+                            ),
+                        osmDetails = OsmDetails.from(mapOf("tourism" to "caravan_site", "power_supply" to "yes")),
+                        kind = PlaceKind.CaravanSite,
+                    ),
+                ),
+            photon = SourceState.Answered,
+            pinakes = SourceState.Answered,
+        )
+
+    private fun renamedFirst(name: String) =
+        sampleState.copy(
+            results = sampleState.results.mapIndexed { i, r -> if (i == 0) r.copy(place = r.place.copy(name = name)) else r },
+        )
+
     @Composable
-    private fun OvernightViewSampleScreen() {
+    private fun OvernightViewSampleScreen(
+        state: SearchState,
+        userLocation: GeoPoint,
+    ) {
         val dark = isSystemInDarkTheme()
         MapScreen(
             attribution =
@@ -189,9 +255,9 @@ class OvernightViewScreenshotTest {
             onOpenYou = {},
             search =
                 MapSearch(
-                    state = sampleState,
+                    state = state,
                     recents = emptyList(),
-                    userLocation = ulm,
+                    userLocation = userLocation,
                     actions = SearchActions(),
                     overnightExtras = sampleExtras,
                 ),
@@ -214,9 +280,26 @@ class OvernightViewScreenshotTest {
     @Test
     fun overnightViewPhoneLargeFontLight() = capture(Device.Phone, dark = false, largeFont = true)
 
+    /** Every word fits beside the photo, the whole name does not: it goes above the photo, whole. */
+    @Test
+    fun overnightViewPhoneLargeFontLongNameDark() =
+        capture(Device.Phone, dark = true, largeFont = true, firstName = "Aire de camping-car du Lac de Madine Nonsard Heudicourt")
+
     @Test
     fun overnightViewTabletLight() = capture(Device.Tablet, dark = false)
 
     @Test
     fun overnightViewTabletDark() = capture(Device.Tablet, dark = true)
+
+    @Test
+    fun overnightStaySpotPhoneLight() = capture(Device.Phone, dark = false, staySpot = true)
+
+    @Test
+    fun overnightStaySpotPhoneDark() = capture(Device.Phone, dark = true, staySpot = true)
+
+    @Test
+    fun overnightStaySpotTabletLight() = capture(Device.Tablet, dark = false, staySpot = true)
+
+    @Test
+    fun overnightStaySpotTabletDark() = capture(Device.Tablet, dark = true, staySpot = true)
 }

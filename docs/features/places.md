@@ -350,7 +350,8 @@ no server, so it shows only your own stays, not other people's; the Post is publ
 app to read. Posts on a point of its own show their relative time
 ("2 h ago") unless a stay is among them.
 
-Other people's spots show on the map as [Pubky places](map.md#pubky-places-on-the-map). The page of
+Other people's spots show on the map as [Pubky places](map.md#pubky-places-on-the-map), and an
+Overnight search lists the ones in view as **Stay spot** ([Search](search.md)). The page of
 a bare `geo:` point that Pinakes knows (one that names a point and nothing else, such as
 "geo:-33.711,150.312") has **Slept here** too, with their stays under **Posts** (dated by night).
 Your stay there goes on the same link, so the stays of one spot gather on one page: the sheet has

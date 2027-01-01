@@ -49,7 +49,8 @@ import to.pubky.maps.ui.PubkyMapsTheme
 /**
  * The Overnight card's name keeps every word whole: a word wider than the room beside the photo
  * ("Wohnmobilstellplatz" at 200 % font) puts the name above the photo on the card's whole width;
- * a name whose words fit stays beside it. Native graphics, so text is measured with real fonts.
+ * so does a name that would take more than the card's lines beside it. A name that fits stays
+ * beside it. Native graphics, so text is measured with real fonts.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -164,6 +165,40 @@ class OvernightCardLargeFontTest {
             val photo = photoBounds()
             assertTrue("the name ($title) is above the photo ($photo) at $w dp", title.bottom <= photo.top)
         }
+    }
+
+    @Test
+    fun aManyWordNameThatWouldBeCutBesideThePhotoGoesAboveItWhole() {
+        // Every word fits beside the photo, but the whole name takes more than three lines there.
+        val name = "Aire de camping-car du Lac de Madine Nonsard Heudicourt"
+        show(name)
+        for (w in 360..412 step 4) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            assertWhole(name, w)
+            val title = titleBounds()
+            val photo = photoBounds()
+            assertTrue("the name ($title) is above the photo ($photo) at $w dp", title.bottom <= photo.top)
+        }
+    }
+
+    @Test
+    fun aLongJapaneseNameWithShortPartsGoesAboveThePhotoUncut() {
+        // Each part fits beside the photo, the whole name does not in three lines there. Japanese
+        // may break between any two characters, so only the cut and the place are checked.
+        val name = "RVパーク 道の駅 富士川楽座 第二駐車場 車中泊エリア 東側"
+        show(name)
+        val node = compose.onNodeWithText(name, useUnmergedTree = true).fetchSemanticsNode()
+        val results = mutableListOf<TextLayoutResult>()
+        node.config
+            .getOrNull(SemanticsActions.GetTextLayoutResult)
+            ?.action
+            ?.invoke(results)
+        val layout = results.single()
+        for (line in 0 until layout.lineCount) assertFalse("\"$name\" is cut on line $line", layout.isLineEllipsized(line))
+        val title = titleBounds()
+        val photo = photoBounds()
+        assertTrue("the name ($title) is above the photo ($photo)", title.bottom <= photo.top)
     }
 
     @Test

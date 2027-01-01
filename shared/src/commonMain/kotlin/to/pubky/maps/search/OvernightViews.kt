@@ -90,6 +90,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.rememberLineCount
 import to.pubky.maps.ui.rememberLongestWordWidthPx
 import to.pubky.maps.ui.successColor
 import kotlin.math.roundToInt
@@ -598,14 +599,20 @@ internal fun OvernightSpotCard(
             val titleStyle = MaterialTheme.typography.titleMedium
             val longestTitleWordPx = rememberLongestWordWidthPx(listOf(place.title to titleStyle))
             val leadingWidth = if (showPhoto) OvernightPhotoSize else TouchTarget
-            val markRoom = if (result.onPubky) PubkyMarkSize + Space.sm else 0.dp
-            // A name with a word wider than the room beside the photo ("Wohnmobilstellplatz" at
-            // 200 % font) goes above the photo on the card's whole width, as Google Maps' place
-            // card puts a long name, so the word stays whole instead of breaking inside itself.
-            val titleAbove =
+            val titleMaxLines = if (largeFont) 3 else 2
+            // Each part rounded as the layout rounds it (84 dp is 220.5 px at 2.625x), so the
+            // measure is never a pixel wider than the room the name really gets.
+            val besideRoomPx =
                 with(LocalDensity.current) {
-                    longestTitleWordPx > (maxWidth - leadingWidth - Space.md - markRoom).roundToPx()
+                    val mark = if (result.onPubky) PubkyMarkSize.roundToPx() + Space.sm.roundToPx() else 0
+                    maxWidth.roundToPx() - leadingWidth.roundToPx() - Space.md.roundToPx() - mark
                 }
+            val titleLinesBeside = rememberLineCount(place.title, titleStyle, besideRoomPx)
+            // A name with a word wider than the room beside the photo ("Wohnmobilstellplatz" at
+            // 200 % font), or one that would take more lines there than the card gives it, goes
+            // above the photo on the card's whole width, as Google Maps' place card puts a long
+            // name, so it reads whole instead of breaking inside a word or ending in "…".
+            val titleAbove = longestTitleWordPx > besideRoomPx || titleLinesBeside > titleMaxLines
             val titleRow: @Composable () -> Unit = {
                 Row(
                     modifier = Modifier.fillMaxWidth().testTag(OVERNIGHT_CARD_TITLE),
@@ -615,7 +622,7 @@ internal fun OvernightSpotCard(
                     Text(
                         text = place.title,
                         style = titleStyle,
-                        maxLines = if (largeFont) 3 else 2,
+                        maxLines = titleMaxLines,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )

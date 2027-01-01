@@ -169,7 +169,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Sign-in | Pkarr relays, sign-in relay | From the next start after a change |
 | Sign-in with Pubky Passport | Pubky Passport | Only the first address opens, read at each tap; it is a page in the browser, so the app cannot see it fail, and each address keeps its own identities |
 | Opening a map link | Pinakes | In order |
-| Search | Photon, Pinakes, Place details and map layers (Overpass) | The next server takes over on an error, a timeout or "too many requests"; kind-of-place searches ask Overpass for the kind of place and the part of the map around it |
+| Search | Photon, Pinakes, Place details and map layers (Overpass), Nexus | The next server takes over on an error, a timeout or "too many requests"; kind-of-place searches ask Overpass for the kind of place and the part of the map around it; an Overnight search in view asks Nexus for the Posts of the stay spots there |
 | Place pages, the map's Pubky places | Pinakes, Nexus, Wikipedia, Wikivoyage, Mangrove reviews | Pinakes and Nexus in order; Wikipedia fetches place introductions, Wikivoyage travel guides for towns, districts, sights and airports, and Mangrove read-only open reviews on page open, all off in Offline mode |
 | Foraging local rules | Photon | When a foraging cell is tapped online, `/reverse` is asked once per session for that 0.1° cell centre's country and state/canton |
 | Offline areas' place details | Place details and map layers (Overpass) | The same way |

@@ -89,6 +89,13 @@ data class OvernightFilters(
     val active: Boolean
         get() = free || power || water || dump || toilets || showers || dogs || openNow || allYear || noCampsites
 
+    /**
+     * Whether a stay spot ([StaySpotSource]) can pass: it says nothing of fees, services or hours, so any
+     * filter but No campsites leaves every spot out, and then none is asked.
+     */
+    val canListStaySpot: Boolean
+        get() = !(free || power || water || dump || toilets || showers || dogs || openNow || allYear)
+
     fun isSelected(filter: OvernightFilter): Boolean =
         when (filter) {
             OvernightFilter.Free -> free

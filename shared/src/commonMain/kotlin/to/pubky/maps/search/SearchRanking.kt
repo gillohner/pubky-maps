@@ -1125,13 +1125,13 @@ object SearchRanking {
                     osm = card.osm,
                     source = PlaceSource.Pinakes,
                     zoom = PLACE_ZOOM,
-                    category = card.type?.let(::schemaTypeLabel),
+                    category = card.stays?.let(::staySpotCountLabel) ?: card.type?.let(::schemaTypeLabel),
                     event = card.event?.toCardEvent(),
                 ),
             pinakesRank = card.rank,
             collections = card.collections,
             prominence = prominenceOf(card.type),
-            kind = placeKindOf(card.typePath),
+            kind = if (card.stays != null) PlaceKind.StaySpot else placeKindOf(card.typePath),
             event = card.event,
         )
 
