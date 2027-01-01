@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -92,6 +93,7 @@ import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.rememberLineCount
 import to.pubky.maps.ui.rememberLongestWordWidthPx
+import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.ui.successColor
 import kotlin.math.roundToInt
 
@@ -118,8 +120,10 @@ internal fun formatOvernightRating(stars: Double): String {
 
 /**
  * Single horizontal row of icon filter buttons (`Free`, then the icons of the other [OvernightFilter]s)
- * shown in the Overnight view; it scrolls sideways where the screen is narrower. As wide as its
- * filters unless [modifier] says otherwise: beside the bar an empty end would keep touches from the map.
+ * shown in the Overnight view; it scrolls sideways where the screen is narrower, fading out towards a
+ * side while more filters follow there (a filter in view can end just inside the screen's edge). As
+ * wide as its filters unless [modifier] says otherwise: beside the bar an empty end would keep touches
+ * from the map.
  */
 @Composable
 fun OvernightFilterIconRow(
@@ -133,8 +137,10 @@ fun OvernightFilterIconRow(
         remember(includeNoCampsites) {
             OvernightFilter.entries.filter { it != OvernightFilter.NoCampsites || includeNoCampsites }
         }
+    val listState = rememberLazyListState()
     LazyRow(
-        modifier = modifier,
+        modifier = modifier.scrollEdgeFade(listState),
+        state = listState,
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
