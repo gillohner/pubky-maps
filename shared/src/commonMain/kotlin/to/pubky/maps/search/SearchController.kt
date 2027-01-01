@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.fuel.FuelPriceLookup
 import to.pubky.maps.fuel.LoadedFuelCountry
@@ -39,6 +41,7 @@ import to.pubky.maps.write.LabelResult
 import to.pubky.maps.write.tagLabel
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /** What the search page's Overnight entry calls itself and opens the Overnight view for. */
 const val OVERNIGHT_QUERY = "Overnight"
@@ -73,6 +76,12 @@ data class SearchState(
     val overpass: SourceState = SourceState.Idle,
     /** The offline maps' places: asked on failure or category search; Idle when unused. */
     val offlineMaps: SourceState = SourceState.Idle,
+    /**
+     * The stay spots people logged on Pubky in view ([StaySpotSource]), for an Overnight search whose
+     * filters can list one; Idle when not asked. Loading counts as [searching], but holds back no framing or
+     * map marks ([sourcesSettled]): the rows already in stay, and a spot found later is added to them.
+     */
+    val staySpots: SourceState = SourceState.Idle,
     /** Offline maps were searched for a category with required facts (such as `"fuel:lpg"`) that their details lack. */
     val offlineMissingFactKeys: Boolean = false,
     /** The overnight filters whose tags the offline maps searched for an overnight category lack (see [overnightFiltersWithoutFacts]). */
@@ -326,14 +335,18 @@ data class SearchState(
         }
 
     val searching: Boolean
-        get() =
-            photon == SourceState.Loading ||
-                pinakes == SourceState.Loading ||
-                overpass == SourceState.Loading ||
-                offlineMaps == SourceState.Loading
+        get() = !sourcesSettled || staySpots == SourceState.Loading
 
-    /** True once every active search source (online and offline) has finished for this query. */
-    internal val sourcesSettled: Boolean get() = !searching
+    /**
+     * True once every active search source (online and offline) has finished for this query; the stay
+     * spots, read after them and only added to their rows, are not waited for.
+     */
+    internal val sourcesSettled: Boolean
+        get() =
+            photon != SourceState.Loading &&
+                pinakes != SourceState.Loading &&
+                overpass != SourceState.Loading &&
+                offlineMaps != SourceState.Loading
 
     /**
      * "Search this area" ([SearchController.searchThisArea]) is offered: the results of a text search
@@ -504,6 +517,7 @@ class SearchController(
     private val onFuelMatch: (stationsExamined: Int) -> Unit = {},
     private val onChargerMatch: (stationsExamined: Int) -> Unit = {},
     private val vehicleLengthMeters: () -> Double? = { null },
+    private val staySpots: StaySpotSource? = null,
     private val clock: () -> PlaceClock = ::defaultPlaceClock,
     private val zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
     private val ensureTimeZonesLoaded: suspend () -> Unit = { PlaceTimeZones.ensureLoaded(io) },
@@ -544,9 +558,47 @@ class SearchController(
     private var plugFilterTouched: Boolean = false
     private var excludedGeoFilter: ((GeoPoint) -> Boolean)? = null
 
+    /**
+     * The stay spots of the shown Overnight search, asked once a filter that leaves every spot out comes
+     * off ([OvernightFilters.canListStaySpot]); null when they were asked or cannot be.
+     */
+    private var laterStaySpots: (() -> Unit)? = null
+    private var staySpotsJob: Job? = null
+
+    /** No results are shown any more: nothing asked for them may still add to them. */
+    private fun forgetShown() {
+        shown = null
+        dropStaySpotAsk()
+    }
+
+    private fun dropStaySpotAsk() {
+        staySpotsJob?.cancel()
+        staySpotsJob = null
+        laterStaySpots = null
+    }
+
+    private fun askLaterStaySpots() {
+        val ask = laterStaySpots ?: return
+        laterStaySpots = null
+        ask()
+    }
+
+    /** The stay spots in [box], within [STAY_SPOTS_BUDGET]; none when the source fails or is too slow. */
+    private suspend fun readStaySpots(box: GeoBox): List<PinakesPlace> {
+        val source = staySpots ?: return emptyList()
+        return try {
+            withTimeoutOrNull(STAY_SPOTS_BUDGET) { source.spotsIn(box) }.orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun cancelSearch() {
         submitJob?.cancel()
         searchJob?.cancel()
+        dropStaySpotAsk()
         timeZoneLoadJob?.cancel()
         timeZoneLoadJob = null
         searchText = null
@@ -739,7 +791,11 @@ class SearchController(
                     val overpassDone =
                         current.overpass == SourceState.Answered || current.overpass == SourceState.Idle
                     val offlineDone = current.offlineMaps != SourceState.Loading
-                    photonDone && current.pinakes == SourceState.Answered && overpassDone && offlineDone
+                    // Stay spots still being read, or not asked under a filter that is now off, are asked again.
+                    val staySpotsDone =
+                        current.staySpots != SourceState.Loading &&
+                            !(laterStaySpots != null && current.filters.overnight.canListStaySpot)
+                    photonDone && current.pinakes == SourceState.Answered && overpassDone && offlineDone && staySpotsDone
                 }
         // A search for this very text that is already on its way is awaited, not asked again; but not
         // a plus code's town looked up as typed, which takes only a town of that very name.
@@ -1092,6 +1148,7 @@ class SearchController(
         if (!current.filters.hasOvernightFilter) return
         val next = current.filters.copy(overnight = OvernightFilters())
         updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = current.showUnknownChargers)
+        askLaterStaySpots()
     }
 
     /** Toggles an overnight/motorhome/camping filter chip without re-asking servers. */
@@ -1100,6 +1157,7 @@ class SearchController(
         val next = current.filters.copy(overnight = current.filters.overnight.toggle(filter))
         val versionBefore = zonesVersion.value
         updateLocalView(nextScope = current.scope, nextFilters = next, pickedScope = false, nextShowUnknown = current.showUnknownChargers)
+        if (next.overnight.canListStaySpot) askLaterStaySpots()
         if (next.overnight.openNow) {
             refreshOpenNowWhenTimeZonesLoad(versionBefore)
         }
@@ -1350,7 +1408,7 @@ class SearchController(
             return
         }
         cancelSearch()
-        shown = null
+        forgetShown()
         val result = SearchResult(place = place)
         _state.update {
             SearchState(
@@ -1398,7 +1456,7 @@ class SearchController(
         cancelSearch()
         plugFilterTouched = false
         excludedGeoFilter = null
-        shown = null
+        forgetShown()
         _state.update {
             SearchState(
                 mode = SearchMode.Editing,
@@ -1417,7 +1475,7 @@ class SearchController(
         cancelSearch()
         plugFilterTouched = false
         excludedGeoFilter = null
-        shown = null
+        forgetShown()
         health?.recovered(ServicePart.Search)
         _state.update {
             SearchState(
@@ -1604,7 +1662,7 @@ class SearchController(
     private fun SearchState.stillFor(query: String) = this.query.trim() == query.trim()
 
     private fun clearResults() {
-        shown = null
+        forgetShown()
         _state.update { it.cleared() }
     }
 
@@ -1633,6 +1691,7 @@ class SearchController(
             pinakes = SourceState.Idle,
             overpass = SourceState.Idle,
             offlineMaps = SourceState.Idle,
+            staySpots = SourceState.Idle,
             offlineMissingFactKeys = false,
             offlineOvernightWithoutFacts = emptySet(),
             resultsCategory = null,
@@ -1660,7 +1719,7 @@ class SearchController(
         result: SearchResult,
         query: String,
     ) {
-        shown = null
+        forgetShown()
         _state.update { it.only(result, query) }
     }
 
@@ -1676,6 +1735,7 @@ class SearchController(
         pinakes = SourceState.Idle,
         overpass = SourceState.Idle,
         offlineMaps = SourceState.Idle,
+        staySpots = SourceState.Idle,
         offlineMissingFactKeys = false,
         offlineOvernightWithoutFacts = emptySet(),
         resultsCategory = null,
@@ -1777,6 +1837,7 @@ class SearchController(
                 pinakes = answers.pinakes.state,
                 overpass = answers.overpassState,
                 offlineMaps = answers.offlineState,
+                staySpots = answers.staySpotsState,
                 offlineMissingFactKeys = answers.offlineMissingFactKeys,
                 offlineOvernightWithoutFacts = answers.offlineOvernightWithoutFacts,
                 resultsViewKnown = area.view != null,
@@ -1891,6 +1952,7 @@ class SearchController(
                             near = a.pinakes.near.filter { p -> !exclude(p.point) },
                             inView = a.pinakes.inView.filter { p -> !exclude(p.point) },
                         ),
+                    staySpots = a.staySpots.filter { p -> !exclude(p.point) },
                     overpass = a.overpass.filter { !exclude(it.point) },
                     offline = a.offline.filter { !exclude(it.point) },
                 )
@@ -1906,7 +1968,7 @@ class SearchController(
                 text,
                 area,
                 mergePhotonAnswers(filtered.photon.inView, filtered.photon.near),
-                mergePinakesAnswers(filtered.pinakes.inView, filtered.pinakes.near),
+                mergePinakesAnswers(filtered.pinakesInView, filtered.pinakes.near),
                 filtered.offline,
                 scope,
                 filters,
@@ -2251,6 +2313,8 @@ class SearchController(
         typing: Boolean,
         keepUserMoved: Boolean = false,
     ) {
+        // What the search shown before asked no longer adds to the results.
+        dropStaySpotAsk()
         plusCodeNearTown(text)?.let { return placeNearTown(it, area, typing) }
         CategoryPresets.ensureLoaded(io)
         CountryLanguages.ensureLoaded(io)
@@ -2293,6 +2357,11 @@ class SearchController(
             )
         val overpassState = if (askCategorySources) SourceState.Loading else SourceState.Idle
         val offlineState = if (askCategorySources && offline != null) SourceState.Loading else SourceState.Idle
+        // Overnight: the spots in view people logged stays on, unless a filter is on that leaves them all out;
+        // then they are asked once it comes off.
+        val staySpotView = area.viewToAsk?.takeIf { staySpots != null && askCategorySources && category.isOvernightCategory() }
+        val asksStaySpots = staySpotView != null && nextFilters.overnight.canListStaySpot
+        val staySpotsState = if (asksStaySpots) SourceState.Loading else SourceState.Idle
         val answers =
             MutableStateFlow(
                 Answers(
@@ -2300,6 +2369,7 @@ class SearchController(
                     SourceAnswers<PinakesPlace>(inViewState = viewState),
                     overpassState = overpassState,
                     offlineState = offlineState,
+                    staySpotsState = staySpotsState,
                 ),
             )
         // Only if the text is still the same: a search cancelled in between must not leave a spinner.
@@ -2311,6 +2381,7 @@ class SearchController(
                     pinakes = SourceState.Loading,
                     overpass = overpassState,
                     offlineMaps = offlineState,
+                    staySpots = staySpotsState,
                     filters = nextFilters,
                     offlineMissingFactKeys = false,
                     offlineOvernightWithoutFacts = emptySet(),
@@ -2562,6 +2633,20 @@ class SearchController(
                 }
             }
         }
+        if (staySpotView != null && !asksStaySpots) {
+            laterStaySpots = {
+                // Searching from the tap on: the chip's empty list must not say "nothing found" first.
+                answers.update { it.copy(staySpotsState = SourceState.Loading) }
+                _state.update { if (it.stillFor(query)) it.copy(staySpots = SourceState.Loading) else it }
+                staySpotsJob =
+                    scope.launch {
+                        val spots = readStaySpots(staySpotView)
+                        publish(answers.updateAndGet { it.copy(staySpots = spots, staySpotsState = SourceState.Answered) })
+                    }
+            }
+            // A filter taken off while this search started.
+            if (state.value.filters.overnight.canListStaySpot) askLaterStaySpots()
+        }
         searchBoth(
             text,
             area,
@@ -2571,6 +2656,7 @@ class SearchController(
             ::publish,
             askPhoton = !pinakesOnly,
             askCategorySources = askCategorySources,
+            staySpotView = staySpotView.takeIf { asksStaySpots },
         )
     }
 
@@ -2594,6 +2680,7 @@ class SearchController(
                     photon = SourceState.Loading,
                     pinakes = SourceState.Idle,
                     offlineMaps = SourceState.Idle,
+                    staySpots = SourceState.Idle,
                     mapMovedSinceAsked = false,
                 )
             } else {
@@ -2656,6 +2743,7 @@ class SearchController(
         publish: suspend (Answers) -> Unit,
         askPhoton: Boolean,
         askCategorySources: Boolean,
+        staySpotView: GeoBox?,
     ) {
         val view = area.viewToAsk
         val isFuelSearch = category?.tags?.any { it.key == "amenity" && it.value == "fuel" } == true
@@ -2855,6 +2943,9 @@ class SearchController(
                 }
             }
             launch {
+                // Overnight: the spots in view people logged stays on, asked beside Pinakes' cards and
+                // added once those are shown, so a slow Nexus holds back none of them.
+                val stays = staySpotView?.let { box -> async { readStaySpots(box) } }
                 val answer = search.pinakes(text, area, viewer(), within = view, filters = filters)
                 val items = answer.pinakesItems()
                 val facets = answer.pinakesFacets()
@@ -2869,6 +2960,10 @@ class SearchController(
                         )
                     },
                 )
+                if (stays != null) {
+                    val spots = stays.await()
+                    publish(answers.updateAndGet { it.copy(staySpots = spots, staySpotsState = SourceState.Answered) })
+                }
             }
         }
         val settled = state.value
@@ -2957,6 +3052,9 @@ class SearchController(
         val offlineState: SourceState = SourceState.Idle,
         val offlineMissingFactKeys: Boolean = false,
         val offlineOvernightWithoutFacts: Set<OvernightFilter> = emptySet(),
+        /** The stay spots in view ([StaySpotSource]), kept apart so a later Pinakes answer does not drop them. */
+        val staySpots: List<PinakesPlace> = emptyList(),
+        val staySpotsState: SourceState = SourceState.Idle,
         /** The opening hours kept for the answers' elements. */
         val hours: Map<OsmId, String> = emptyMap(),
         /** The full OSM tags kept for the answers' elements. */
@@ -2969,7 +3067,16 @@ class SearchController(
         val chargerIndex: ChargerStatusIndex? = null,
         /** True when live EV charger status could not be loaded for a covered area. */
         val chargerStatusFailed: Boolean = false,
-    )
+    ) {
+        /** Pinakes' cards in view and after them the stay spots it did not list itself. */
+        val pinakesInView: List<PinakesPlace>
+            get() =
+                if (staySpots.isEmpty()) {
+                    pinakes.inView
+                } else {
+                    pinakes.inView + staySpots.filter { spot -> pinakes.inView.none { it.uri == spot.uri } }
+                }
+    }
 
     private fun activeFacets(
         a: Answers,
@@ -2986,9 +3093,9 @@ class SearchController(
         scope: SearchScope,
     ): Int =
         if (scope == SearchScope.ThisArea && a.pinakes.inViewState == SourceState.Answered) {
-            a.pinakes.inView.size
+            a.pinakesInView.size
         } else {
-            mergePinakesAnswers(a.pinakes.inView, a.pinakes.near).size
+            mergePinakesAnswers(a.pinakesInView, a.pinakes.near).size
         }
 
     /**
@@ -3040,6 +3147,12 @@ class SearchController(
 
         /** Bounded off-main re-rank attempts before `publish` falls back to `_state.update`. */
         internal const val MAX_PUBLISH_ATTEMPTS = 8
+
+        /**
+         * The longest the stay spots are waited for: one Pinakes page, one Nexus views request and a few rounds of
+         * Posts. A search never spins on past it, and a spot that comes later is not added under the finger.
+         */
+        val STAY_SPOTS_BUDGET: Duration = 8.seconds
     }
 }
 

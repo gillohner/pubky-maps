@@ -56,6 +56,8 @@ private val KIND_GLYPHS: Map<PlaceKind, String> =
             "q-17 0-28.5-11.5T40-840q0-17 11.5-28.5T80-880h65q11 0 21 6t15 17l27 57Zm134 280h280-280Z",
         // hotel
         PlaceKind.Hotel to HOTEL_GLYPH,
+        // hotel: the bed of the place page's Slept here row
+        PlaceKind.StaySpot to HOTEL_GLYPH,
         // local_pharmacy
         PlaceKind.Pharmacy to
             "M204-120q-42 0-65.5-33T128-225l72-215-72-215q-13-39 10.5-72t65.5-33h424l41-113q7-20 25.5-28.5" +
@@ -179,11 +181,8 @@ private val KIND_GLYPHS_FILLED: Map<PlaceKind, String> =
             "q0 17-11.5 28.5T720-280H280q-45 0-68-39.5t-2-78.5l54-98-144-304H80q-17 0-28.5-11.5T40-840q0-17 11.5-28.5" +
             "T80-880h65q11 0 21 6t15 17l27 57Z",
         // hotel
-        PlaceKind.Hotel to
-            "M80-200q-17 0-28.5-11.5T40-240v-520q0-17 11.5-28.5T80-800q17 0 28.5 11.5T120-760v360h320v-240" +
-            "q0-33 23.5-56.5T520-720h240q66 0 113 47t47 113v320q0 17-11.5 28.5T880-200q-17 0-28.5-11.5T840-240v-80" +
-            "H120v80q0 17-11.5 28.5T80-200Zm200-240q-50 0-85-35t-35-85q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85" +
-            "t-85 35Z",
+        PlaceKind.Hotel to HOTEL_GLYPH_FILLED,
+        PlaceKind.StaySpot to HOTEL_GLYPH_FILLED,
         // local_pharmacy
         PlaceKind.Pharmacy to
             "M204-120q-42 0-65.5-33T128-225l72-215-72-215q-13-39 10.5-72t65.5-33h424l41-113q7-20 25.5-28.5" +
@@ -267,6 +266,13 @@ private val KIND_GLYPHS_FILLED: Map<PlaceKind, String> =
 
 /** Material Symbols are drawn on a 960 grid whose y runs from -960 to 0. */
 private const val GRID = 960f
+
+/** The filled `hotel` bed, a hotel's and a stay spot's glyph on their pins. */
+private const val HOTEL_GLYPH_FILLED =
+    "M80-200q-17 0-28.5-11.5T40-240v-520q0-17 11.5-28.5T80-800q17 0 28.5 11.5T120-760v360h320v-240" +
+        "q0-33 23.5-56.5T520-720h240q66 0 113 47t47 113v320q0 17-11.5 28.5T880-200q-17 0-28.5-11.5T840-240v-80" +
+        "H120v80q0 17-11.5 28.5T80-200Zm200-240q-50 0-85-35t-35-85q0-50 35-85t85-35q50 0 85 35t35 85q0 50-35 85" +
+        "t-85 35Z"
 
 /** A white dot: the glyph of a place of no particular kind on its pin. */
 private const val DOT = "M480-640a160 160 0 1 0 0 320a160 160 0 1 0 0-320z"

@@ -352,6 +352,22 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   results incomplete. Tapping the card opens its place page, and tapping a pin focuses its card.
   A name with a word too wide for the room beside the photo (such as "Wohnmobilstellplatz" at a
   large font) goes above the photo on the card's whole width, so the word stays whole.
+- An Overnight, motorhome or campsite search of the map in view also lists the spots people logged
+  a **Slept here** stay on that no map has, such as a quiet lay-by: a row, pin and card named
+  **Stay spot** with a bed icon and how many stays it holds ("2 stays"). Its page has those stays
+  and **Slept here** for yours ([Places](places.md#dropped-pins)). Such a spot is a bare `geo:`
+  point among the most active Pubky places of the view (Pinakes, up to 500), read only when it is one of
+  the first 10 there: Nexus is asked for their Posts (one request for all, then the newest 20
+  replies and photo posts of each spot that has any, 4 spots at a time), and only a Post exactly as
+  the app writes a stay counts. The spots are added once Pinakes' own places in view are shown,
+  so a slow Nexus holds none of them back: the rows, tag chips, map framing and offline answer come
+  as they do without spots. While the spots are read the list still counts as searching, so a view
+  with no campsite says "nothing found" only once they are in; the search waits for them at most
+  8 seconds, and spots that cannot be read add no line of their own. A card you chose in the
+  Overnight view stays when a spot comes in. A stay spot says nothing of
+  fees, services or hours, so **Free**, **Power** and the other filters except **No campsites**
+  leave it out: with one of them on no spot is asked, and taking the last such filter off asks
+  for them then.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `caravan_site`,
   `sanitary_dump_station`, `water_point`, `shelter`,

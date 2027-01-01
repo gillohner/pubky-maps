@@ -29,7 +29,8 @@ import java.util.Locale
  * from the offline maps' places when Photon cannot be reached; [hours] gives results the opening
  * hours the offline areas keep. The route panel's search for an end asks the same sources. Each Pinakes
  * of the list is asked for its `/v1/info` once in the run ([pinakesShapes]), and one that sends
- * cards in another shape is left out. Create it once per process.
+ * cards in another shape is left out. An Overnight search in view also lists the spots people logged
+ * stays on ([staySpots]). Create it once per process.
  */
 fun androidSearchServices(
     context: Context,
@@ -44,6 +45,7 @@ fun androidSearchServices(
     overpassFallback: ServerFallback = ServerFallback(backOffOnFailure = true),
     fuelPrices: FuelPriceLookup? = null,
     chargerStatus: ChargerStatusLookup? = null,
+    staySpots: StaySpotSource? = null,
 ): SearchServices {
     val recents =
         DataStoreRecentSearchStore(
@@ -97,6 +99,7 @@ fun androidSearchServices(
             fuelPrices = fuelPrices,
             chargerStatus = chargerStatus,
             vehicleLengthMeters = { (settings.value ?: AppSettings()).vehicle.lengthMeters },
+            staySpots = staySpots,
         )
     // The start search's page covers the map and says itself when search is offline; closing it would
     // also mark search recovered in [health] while the map's own search still fails.

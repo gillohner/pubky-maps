@@ -56,6 +56,9 @@ enum class PlaceKind {
     /** Typed coordinates. */
     Point,
 
+    /** A spot no map has that people logged stays on: a bare `geo:` point on Pubky ([StaySpotSource]). */
+    StaySpot,
+
     /** An event: a concert, a meetup, a talk. */
     Event,
     Other,
@@ -303,6 +306,7 @@ internal fun PlaceKind.alongRouteFallbackLabel(): String =
         PlaceKind.Area -> "Area"
         PlaceKind.Street -> "Street"
         PlaceKind.Point -> "Location"
+        PlaceKind.StaySpot -> STAY_SPOT_NAME
         PlaceKind.Event -> "Event"
         PlaceKind.Other -> "Place"
     }

@@ -36,6 +36,8 @@ data class PinakesPlace(
     val typePath: List<String> = emptyList(),
     /** When it takes place, for a card of an event (its type an `Event`) whose start Pinakes knows. */
     val event: EventTime? = null,
+    /** How many stays a bare `geo:` spot's Posts hold, for a spot an Overnight search found ([StaySpotSource]). */
+    val stays: Int? = null,
 )
 
 /** One tag facet Pinakes returned for a search (`facets.tags`), with how many matching cards carry it. */
