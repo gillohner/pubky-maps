@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsToggleable
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -640,6 +641,112 @@ class OvernightViewTest {
             "Expected taller card at 200% font to leave smaller uncovered bottom (${largeFontRoom.bottom} vs ${normalRoom.bottom})",
             largeFontRoom.bottom < normalRoom.bottom,
         )
+    }
+
+    private val filteredState =
+        SearchState(
+            mode = SearchMode.Results,
+            query = OVERNIGHT_QUERY,
+            resultsQuery = OVERNIGHT_QUERY,
+            results = listOf(spot1, spot2),
+            overnightView = true,
+            focusedOvernightUri = spot1.place.uri,
+            filters = SearchFilters(overnight = OvernightFilters(power = true)),
+            photon = SourceState.Answered,
+            pinakes = SourceState.Answered,
+        )
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun onATabletEveryFilterSitsWholeBesideTheBarWithoutScrolling() {
+        compose.setContent { Harness(search = filteredState, actions = SearchActions()) }
+        compose.waitForIdle()
+
+        val bar = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        for (filter in OvernightFilter.entries) {
+            // Clipped bounds: a filter cut off at the row's end, or scrolled out of it, is narrower than its 48 dp.
+            val bounds = compose.onNodeWithContentDescription(filter.label).getBoundsInRoot()
+            assertTrue("${filter.label} whole in view: $bounds", bounds.right - bounds.left >= 47.dp && bounds.right <= 1280.dp)
+            assertTrue("${filter.label} beside the bar ($bar): $bounds", bounds.left > bar.right && bounds.top < bar.bottom)
+        }
+        // As wide as its filters and their 16 dp end padding: the rest of the top edge is the map's to pan and tap.
+        val row = compose.onNode(hasScrollToNodeAction() and filterRow).getBoundsInRoot()
+        val last = compose.onNodeWithContentDescription(OvernightFilter.entries.last().label).getBoundsInRoot()
+        assertTrue("row ends at its last filter ($last): $row", row.right <= last.right + 17.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp")
+    fun onANarrowTabletTheFilterRowBesideTheBarScrollsOutToTheEndEdge() {
+        compose.setContent { Harness(search = filteredState, actions = SearchActions()) }
+        compose.waitForIdle()
+
+        val bar = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        val row = compose.onNode(hasScrollToNodeAction() and filterRow).getBoundsInRoot()
+        assertTrue("row beside the bar ($bar): $row", row.left > bar.right && row.top < bar.bottom)
+        assertEquals("row to the screen's end edge", 800f, row.right.value, 0.5f)
+        for (filter in OvernightFilter.entries) {
+            scrollFilterRowTo(filter)
+            val bounds = compose.onNodeWithContentDescription(filter.label).getBoundsInRoot()
+            assertTrue("${filter.label} whole once scrolled to: $bounds", bounds.right - bounds.left >= 47.dp)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun onATabletTheMapLeftInViewStartsUnderTheBarAsTheFiltersSitBesideIt() {
+        var reportedRoom: androidx.compose.ui.unit.DpRect? = null
+        compose.setContent {
+            val dark = isSystemInDarkTheme()
+            PubkyMapsTheme {
+                CompositionLocalProvider(LocalRemoteImage provides StandInImage) {
+                    MapScreen(
+                        attribution =
+                            ServerDefaults.lists
+                                .mapStyles(darkTheme = dark)
+                                .first()
+                                .attribution,
+                        mapUnavailable = false,
+                        onRetryMap = {},
+                        onMyLocation = {},
+                        onOpenYou = {},
+                        onUncoveredMap = { reportedRoom = it },
+                        search =
+                            MapSearch(
+                                state = filteredState,
+                                recents = emptyList(),
+                                userLocation = ulm,
+                                actions = SearchActions(),
+                                overnightExtras = extras,
+                            ),
+                    ) {
+                        Box(Modifier.fillMaxSize().background(placeholderMapColor(dark)))
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val room = requireNotNull(reportedRoom)
+        val filters = compose.onNode(hasScrollToNodeAction() and filterRow).getBoundsInRoot()
+        // Under the 16 dp margin, the 56 dp bar and its 8 dp gap; not a filter row's height lower.
+        assertEquals("room under the bar: $room", 80f, room.top.value, 0.5f)
+        assertTrue("filters ($filters) above the room ($room)", filters.bottom <= room.top)
+    }
+
+    @Test
+    fun onAPhoneTheFilterRowScrollsOutToTheScreenEdges() {
+        compose.setContent { Harness(search = filteredState, actions = SearchActions()) }
+        compose.waitForIdle()
+
+        val bar = compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        val row = compose.onNode(hasScrollToNodeAction() and filterRow).getBoundsInRoot()
+        assertEquals("row from the screen's start edge", 0f, row.left.value, 0.5f)
+        assertEquals("row to the screen's end edge", 412f, row.right.value, 0.5f)
+        assertTrue("row under the bar ($bar): $row", row.top >= bar.bottom)
+        val free = compose.onNodeWithContentDescription(OvernightFilter.Free.label).getBoundsInRoot()
+        // The bar's field sits inside the bar; the bar itself starts at the map controls' 16 dp margin.
+        assertEquals("first filter in line with the bar's start edge", 16f, free.left.value, 0.5f)
     }
 
     /** The filter row: the one list with a column for each filter (its first item may have scrolled away). */

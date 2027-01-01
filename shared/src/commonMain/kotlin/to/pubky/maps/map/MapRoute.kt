@@ -2630,6 +2630,7 @@ fun rememberPlacePage(
                         onSpotChange =
                             if (page.place.source == PlaceSource.Coordinates && page.place.point != null) composer::updateSpot else null,
                         roundedPoint = page.place.point?.let(::roundedSpot),
+                        geoPoint = page.place.uri.startsWith("geo:", ignoreCase = true),
                     )
                 }
             },

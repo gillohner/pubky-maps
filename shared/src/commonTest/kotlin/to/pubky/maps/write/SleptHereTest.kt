@@ -99,8 +99,34 @@ class SleptHereTest {
         assertTrue(pin.isOvernightStayPlace())
         // Its posts keep relative times: only a site, or a page with a stay, dates every post.
         assertFalse(pin.isOvernightSite())
-        // A geo: link from another app is read as its link is, not as the user's own point.
-        assertFalse(pin.copy(place = pin.place.copy(source = PlaceSource.LinkText)).isOvernightStayPlace())
+        // A geo: link from another app is a point someone put on Pubky ([aBarePointSomeonePutOnPubkyIsAStayPlaceSoStaysGatherOnIt]).
+        assertFalse(pin.copy(place = pin.place.copy(source = PlaceSource.LinkText)).isOvernightSite())
+    }
+
+    @Test
+    fun aBarePointSomeonePutOnPubkyIsAStayPlaceSoStaysGatherOnIt() {
+        // Someone's stay spot from the map's Pubky places, a Post or a link: a second stay goes on the same link.
+        fun spot(
+            uri: String,
+            source: PlaceSource = PlaceSource.Pinakes,
+        ) = pageWith().let { it.copy(place = it.place.copy(uri = uri, osm = null, source = source)) }
+        assertTrue(spot("geo:47.066,8.407").isOvernightStayPlace())
+        assertTrue(spot("geo:-1.292,36.822").isOvernightStayPlace())
+        assertTrue(spot("geo:35.681,139.767").isOvernightStayPlace())
+        assertTrue(spot("GEO:-33.868,151.207").isOvernightStayPlace())
+        // A position another app shared, which Pinakes does not know, is not on Pubky: it could be
+        // where the user stands, and a stay on it would go out to the metre with no Spot choice.
+        assertFalse(spot("geo:47.0661234,8.4074567", PlaceSource.LinkText).isOvernightStayPlace())
+        assertFalse(spot("geo:35.681,139.767", PlaceSource.Map).isOvernightStayPlace())
+        // Its posts keep relative times until a stay is among them.
+        assertFalse(spot("geo:47.066,8.407").isOvernightSite())
+        // Another app's link to a café names it: no stay row for all there.
+        assertFalse(spot("geo:51.5074,-0.1278?q=Caf%C3%A9%20Nero").isOvernightStayPlace())
+        assertFalse(spot("geo:0,0?q=Tokyo%20Tower").isOvernightStayPlace())
+        // A geo: search without a point, or no point at all.
+        assertFalse(spot("geo:,").isOvernightStayPlace())
+        assertFalse(spot("geo:95.0,8.4").isOvernightStayPlace())
+        assertFalse(spot("https://www.openstreetmap.org/node/1").isOvernightStayPlace())
     }
 
     @Test

@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -834,36 +835,62 @@ fun MapScreen(
                                     )
                                 }
                                 val panelShown = searchPanel || pagePanel
+                                // The Overnight view's filters: on a wide screen beside the bar (as Google Maps'
+                                // chips sit beside its box), scrolling out to the screen's end edge where they do not
+                                // all fit; on a phone under the bar, scrolling out to both edges.
+                                if (overnightShown && wide) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .align(Alignment.TopStart)
+                                                .fillMaxWidth()
+                                                .height(barHeight)
+                                                .padding(start = panelWidth + MapControlMargin),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        OvernightFilterIconRow(
+                                            filters = search.state.filters.overnight,
+                                            includeNoCampsites = search.state.offersNoCampsitesFilter,
+                                            onToggle = search.actions.onToggleOvernightFilter,
+                                            // As wide as the filters: the rest of the top edge stays the map's to touch.
+                                            modifier = Modifier.toScreenEdges(start = 0.dp, end = MapControlMargin),
+                                            contentPadding = PaddingValues(end = MapControlMargin, top = Space.xs, bottom = Space.xs),
+                                        )
+                                    }
+                                }
                                 // The notices at the top centre of the map: under the bar, beside a wide screen's panel.
-                                Box(
+                                Column(
                                     modifier =
                                         Modifier
                                             .align(Alignment.TopStart)
                                             .fillMaxWidth()
                                             .padding(top = underBar)
-                                            .padding(start = if (panelShown) panelWidth + MapControlMargin else 0.dp),
-                                    contentAlignment = Alignment.TopCenter,
+                                            .padding(start = if (panelShown) panelWidth + MapControlMargin else 0.dp)
+                                            .onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
                                 ) {
+                                    if (overnightShown && !wide) {
+                                        OvernightFilterIconRow(
+                                            filters = search.state.filters.overnight,
+                                            includeNoCampsites = search.state.offersNoCampsitesFilter,
+                                            onToggle = search.actions.onToggleOvernightFilter,
+                                            modifier =
+                                                Modifier
+                                                    .toScreenEdges(
+                                                        start = MapControlMargin,
+                                                        end = MapControlMargin,
+                                                    ).fillMaxWidth(),
+                                            contentPadding = PaddingValues(horizontal = MapControlMargin, vertical = Space.xs),
+                                        )
+                                        if (notices.chip != null || notices.searchThisAreaUnder) {
+                                            Spacer(Modifier.height(Space.sm))
+                                        }
+                                    }
                                     Column(
-                                        modifier =
-                                            Modifier
-                                                .widthIn(max = 480.dp)
-                                                .onSizeChanged { bannersHeight = with(density) { it.height.toDp() } },
+                                        modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 480.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
                                         // The one chip: the notice of the highest priority, with "Search this area" under a
                                         // priority 1 one. A sheet raised over a chip covers it: TalkBack does not reach it there either.
-                                        if (overnightShown) {
-                                            OvernightFilterIconRow(
-                                                filters = search.state.filters.overnight,
-                                                includeNoCampsites = search.state.offersNoCampsitesFilter,
-                                                onToggle = search.actions.onToggleOvernightFilter,
-                                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = Space.xs),
-                                            )
-                                            if (notices.chip != null || notices.searchThisAreaUnder) {
-                                                Spacer(Modifier.height(Space.sm))
-                                            }
-                                        }
                                         NoticePlace(
                                             notices.chip,
                                             noticeActions,
@@ -1359,6 +1386,26 @@ private fun Modifier.underSheet(
     covered: Boolean,
     onTop: (Float) -> Unit,
 ): Modifier = onGloballyPositioned { onTop(it.positionInRoot().y) }.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)
+
+/**
+ * Lays this out [start] and [end] wider than its parent allows on those sides: a row that scrolls
+ * sideways reaches the screen's edges past the map controls' margin, while its content padding keeps
+ * its first and last items inside that margin when it does not scroll.
+ */
+private fun Modifier.toScreenEdges(
+    start: Dp,
+    end: Dp,
+): Modifier =
+    layout { measurable, constraints ->
+        // Without a bounded width there is no edge to reach.
+        val before = if (constraints.hasBoundedWidth) start.roundToPx() else 0
+        val after = if (constraints.hasBoundedWidth) end.roundToPx() else 0
+        val placeable =
+            measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + before + after))
+        val width = (placeable.width - before - after).coerceAtLeast(constraints.minWidth)
+        // Relative: in a right-to-left layout the start side is the right one.
+        layout(width, placeable.height) { placeable.placeRelative(-before, 0) }
+    }
 
 /**
  * Where the map left in view starts, under a safe area of [safeTop]: under the search bar (the route

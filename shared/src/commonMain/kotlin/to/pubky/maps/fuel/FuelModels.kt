@@ -828,6 +828,7 @@ private val PETROL_91_QUERY_REGEX =
 /**
  * Words for unleaded petrol without a grade ("unleaded", "ULP", "sans plomb", "bleifrei", "essence" but not "station
  * essence", "station d'essence" or "pompe à essence", the station): they ask for petrol ([REGULAR_PETROL_GRADES]), never Diesel.
+ * ULP reaches this only where no Petrol 91 is sold; where it is, [PETROL_91_QUERY_REGEX] picks 91 whatever the car.
  */
 private val UNLEADED_QUERY_REGEX =
     Regex(
@@ -919,7 +920,7 @@ internal val FUEL_FALLBACK_GRADES =
 /**
  * Picks the best default [FuelGrade] for a fuel query (`"lpg"`, `"petrol 95"`, etc.), consulting
  * [preferredFuel] (from My vehicle) when neither [requiredFactKeys] nor [query] names a fuel, and first among the
- * petrol grades when [query] names petrol without a grade.
+ * petrol grades when [query] names petrol without a grade (a bare ULP is Petrol 91 where it is sold, whatever the car).
  * Returns null when the named or vehicle fuel has no prices in [available] instead of falling back
  * to Diesel.
  */

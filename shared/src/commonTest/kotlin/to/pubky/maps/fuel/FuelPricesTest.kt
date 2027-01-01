@@ -4534,6 +4534,14 @@ class FuelPricesTest {
         assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("unleaded", wa, preferredFuel = "octane_95"))
         assertEquals(FuelGrade.Petrol98, preferredFuelGradeForQuery("petrol", wa, preferredFuel = "octane_98"))
         assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("unleaded", wa, preferredFuel = "e10"))
+        // ULP is the name of Petrol 91 where it is sold: it wins over the car's own grade there, and elsewhere reads as
+        // unleaded.
+        for (car in listOf("octane_95", "octane_98", "e10")) {
+            assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("ULP", wa + FuelGrade.E10, preferredFuel = car), car)
+            assertEquals(FuelGrade.Petrol91, preferredFuelGradeForQuery("ulp Perth", wa + FuelGrade.E10, preferredFuel = car), car)
+        }
+        val switzerland = listOf(FuelGrade.Diesel, FuelGrade.Petrol95, FuelGrade.Petrol98)
+        assertEquals(FuelGrade.Petrol98, preferredFuelGradeForQuery("ULP", switzerland, preferredFuel = "octane_98"))
 
         val mx = listOf(FuelGrade.Diesel, FuelGrade.Petrol87, FuelGrade.Petrol91)
         for (query in listOf("unleaded", "gasolina sin plomo", "sin plomo")) {
