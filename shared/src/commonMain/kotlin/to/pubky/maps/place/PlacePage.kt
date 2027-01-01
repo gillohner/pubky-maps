@@ -169,6 +169,7 @@ import to.pubky.maps.write.formatSleptStarValue
 import to.pubky.maps.write.inlineTagDone
 import to.pubky.maps.write.inlineTagFeedback
 import to.pubky.maps.write.inlineTagInput
+import to.pubky.maps.write.isOvernightSite
 import to.pubky.maps.write.isOvernightStayPlace
 import to.pubky.maps.write.mergeOwnTags
 import to.pubky.maps.write.ownPostRows
@@ -852,13 +853,13 @@ fun PlaceSections(
             }
         }
         // Dates stay calendar dates where a night was logged, also on a place that is no site or car park.
-        val stayPlace = page.isOvernightStayPlace() || (ownRows + visibleNexusPosts).any { parseSleptHerePost(it.content) != null }
+        val stayDates = page.isOvernightSite() || (ownRows + visibleNexusPosts).any { parseSleptHerePost(it.content) != null }
         val posts = sortPlacePosts(ownRows + visibleNexusPosts, page.people, viewer, actions.typed?.follows.orEmpty())
         val postsLoading = PlacePart.Posts in page.loading && posts.isEmpty()
         val postsSay = postsLoading && !loadingSaid
         if (writes != null) {
             SectionTitle("Posts")
-            if (stayPlace) {
+            if (stayDates || page.isOvernightStayPlace()) {
                 writes.onSleptHere?.let { SleptHereRow(onClick = it) }
             }
             ShareYourExperienceRow(viewerPerson = viewer?.let { page.people[it] }, onClick = writes.onPost)
@@ -880,7 +881,7 @@ fun PlaceSections(
                                 writes = writes,
                                 actions = actions,
                                 viewer = viewer,
-                                alwaysShowDate = stayPlace,
+                                alwaysShowDate = stayDates,
                             )
                         }
                         if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)
@@ -899,7 +900,7 @@ fun PlaceSections(
                             writes = writes,
                             actions = actions,
                             viewer = viewer,
-                            alwaysShowDate = stayPlace,
+                            alwaysShowDate = stayDates,
                         )
                     }
                     if (page.morePosts) MorePostsRow(page.loadingMorePosts, actions.onLoadMorePosts)

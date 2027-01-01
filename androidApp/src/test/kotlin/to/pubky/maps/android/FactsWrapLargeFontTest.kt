@@ -44,6 +44,10 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.TappedTransitRoute
+import to.pubky.maps.map.TransitVectorRouteBody
+import to.pubky.maps.map.TransitVectorRouteDetails
+import to.pubky.maps.map.TransitVectorStop
 import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.offline.OfflineMapsScreen
 import to.pubky.maps.offline.OfflineMapsState
@@ -57,6 +61,9 @@ import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.routes.SavedRoute
+import to.pubky.maps.routes.SavedRouteKind
+import to.pubky.maps.routes.SavedRoutesScreen
 import to.pubky.maps.routing.CameraKind
 import to.pubky.maps.routing.CameraWarning
 import to.pubky.maps.routing.CameraWarningStrip
@@ -74,6 +81,10 @@ import to.pubky.maps.routing.TransitRunState
 import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.routing.TransitTripRun
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.tracks.OpenTrack
+import to.pubky.maps.tracks.Track
+import to.pubky.maps.tracks.TrackPanel
+import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
 import kotlin.time.Duration.Companion.seconds
@@ -214,12 +225,12 @@ class FactsWrapLargeFontTest {
 
     /**
      * From a 200 dp split screen to a 412 dp phone in 2 dp steps: no shown text ends a line with a
-     * number whose unit starts the next one ("1.4" over "km", "5" over "min", "1" over "change"). Returns how many texts
+     * number whose unit starts the next one ("1.4" over "km", "5" over "min", "1" over "change", "2" over "stops"). Returns how many texts
      * with a number and a unit wrapped at any width, so a test can check it measured a wrap at all.
      */
     private fun assertNoNumberLeavesItsUnitAtAnyWidth(): Int {
-        val unitAfterNumber = Regex("""^[\u00A0 ]*(km|m|mi|ft|min|h|changes?)\b""")
-        val numberWithUnit = Regex("""\d[\u00A0 ](km|m|mi|ft|min|h|changes?)\b""")
+        val unitAfterNumber = Regex("""^[\u00A0 ]*($COUNTED_WORDS)\b""")
+        val numberWithUnit = Regex("""\d[\u00A0 ]($COUNTED_WORDS)\b""")
         var wrapped = 0
         for (w in 200..412 step 2) {
             compose.runOnUiThread { width = w }
@@ -659,6 +670,88 @@ class FactsWrapLargeFontTest {
     }
 
     @Test
+    fun aTransitLinesStopCountKeepsItsNumber() {
+        // A tapped line's "SBB CFF FFS · 2 stops in view": never "· 2" over "stops in view".
+        val stops =
+            listOf("Zürich HB" to GeoPoint(47.378, 8.540), "Thalwil" to GeoPoint(47.291, 8.565)).mapIndexed { i, (name, at) ->
+                TransitVectorStop(OsmId(OsmType.Node, 10L + i), name, "train", TransitLegMode.Rail, at, 1, null, setOf(101L))
+            }
+        val route =
+            TappedTransitRoute(
+                relId = 101L,
+                modeRaw = "train",
+                mode = TransitLegMode.Rail,
+                ref = "S2",
+                refs = listOf("S2"),
+                colourHex = "#0066CC",
+                name = "S-Bahn S2",
+                from = "Zürich HB",
+                to = "Ziegelbrücke",
+                operatorName = "SBB CFF FFS",
+                corridorRoutes = emptyList(),
+            )
+        val details = TransitVectorRouteDetails(segments = listOf(stops.map { it.point }), stops = stops)
+        show {
+            TransitVectorRouteBody(route, details, null, onSelectCorridorRoute = {}, onFocusStop = {}, onOpenOsmRelation = {})
+        }
+        compose.onNodeWithText("stops in view", substring = true, useUnmergedTree = true).assertExists()
+        val wrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("the line's stop count wraps at 200 % ($wrapped wrapped)", wrapped >= 10)
+    }
+
+    @Test
+    fun theRoutesPagesFactsKeepTheirNumbersAndUnits() {
+        // You -> Routes: "On foot · 1.4 km · 1 h 5 min · 3 stops" and "Track · 12.3 km · … · 2 waypoints".
+        val line = listOf(GeoPoint(47.37, 8.54), GeoPoint(47.35, 8.49))
+        val routes =
+            listOf(
+                SavedRoute(
+                    "1",
+                    "To Kunsthaus",
+                    SavedRouteKind.Planned,
+                    TravelMode.Walk,
+                    meters = 1400.0,
+                    seconds = 3900.0,
+                    waypointsCount = 3,
+                ),
+                SavedRoute(
+                    "2",
+                    "Uetliberg",
+                    SavedRouteKind.Track,
+                    meters = 12_300.0,
+                    seconds = 5700.0,
+                    climbUpMeters = 468.0,
+                    climbDownMeters = 7.0,
+                    waypointsCount = 2,
+                    previewLines = listOf(line),
+                ),
+            )
+        show { SavedRoutesScreen(routes, onBack = {}, onOpen = {}, onRename = { _, _ -> }, onDelete = {}) }
+        compose.onNodeWithText("waypoints", substring = true, useUnmergedTree = true).assertExists()
+        val wrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("the routes' facts wrap at 200 % ($wrapped wrapped)", wrapped >= 10)
+    }
+
+    @Test
+    fun anOpenTracksFactsKeepTheirNumbersAndUnits() {
+        // The track card's "Track · 12.3 km in 2 parts · 1 h 35 min · … · 2 waypoints".
+        val track =
+            Track(
+                "Uetliberg",
+                listOf(
+                    listOf(GeoPoint(47.3779, 8.5403), GeoPoint(47.3497, 8.4914)),
+                    listOf(GeoPoint(47.3497, 8.4914), GeoPoint(47.3000, 8.4500)),
+                ),
+                waypoints = listOf(Waypoint("Uto Kulm", GeoPoint(47.3497, 8.4914)), Waypoint("Felsenegg", GeoPoint(47.31, 8.46))),
+                duration = 5700.seconds,
+            )
+        show { TrackPanel(OpenTrack(track, title = "Uetliberg", openedAt = 1), onClose = {}) }
+        compose.onNodeWithText("waypoints", substring = true, useUnmergedTree = true).assertExists()
+        val wrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("the track's facts wrap at 200 % ($wrapped wrapped)", wrapped >= 10)
+    }
+
+    @Test
     fun aNarrowVehicleRunAtLargeFontBreaksNoWordInTheMiddle() {
         show { RouteScreen(missedConnectionTrip(s5RunOpen = true), stop = SheetStop.Full) }
         compose.onNodeWithText("Thalwil", useUnmergedTree = true).assertExists()
@@ -757,3 +850,6 @@ class FactsWrapLargeFontTest {
 
     private fun bounds(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 }
+
+/** The units and counted words a number is held to in a line of facts. */
+private const val COUNTED_WORDS = "km|m|mi|ft|min|h|changes?|stops?|waypoints?|parts"

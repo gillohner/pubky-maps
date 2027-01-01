@@ -9,6 +9,7 @@ import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.durationText
 import to.pubky.maps.routing.hasGpxLine
+import to.pubky.maps.routing.lengthFact
 import to.pubky.maps.routing.routeGpxName
 import to.pubky.maps.routing.routeGpxWaypoints
 import to.pubky.maps.search.formatDistance
@@ -23,6 +24,8 @@ import to.pubky.maps.tracks.gpxFileName
 import to.pubky.maps.tracks.showsClimb
 import to.pubky.maps.tracks.spokenDuration
 import to.pubky.maps.ui.FACT_SEPARATOR
+import to.pubky.maps.ui.numberedFact
+import to.pubky.maps.ui.unbrokenFact
 import to.pubky.maps.write.Kept
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
@@ -289,24 +292,24 @@ fun savedRouteFactsText(
     when (route.kind) {
         SavedRouteKind.Planned -> {
             parts += modeLabel(route.mode)
-            parts += formatDistance(route.meters, unit)
+            parts += distanceFact(route.meters, unit, spoken)
             route.seconds?.takeIf { it > 0.0 }?.let { parts += formatDuration(it, spoken) }
             appendClimb(parts, route.climbUpMeters, route.climbDownMeters, unit, spoken)
             if (route.waypointsCount > 0) {
-                parts += if (route.waypointsCount == 1) "1 stop" else "${route.waypointsCount} stops"
+                parts += countFact(if (route.waypointsCount == 1) "1 stop" else "${route.waypointsCount} stops", spoken)
             }
         }
 
         SavedRouteKind.Track -> {
             if (route.previewLines.isEmpty() && route.meters <= 0.0 && route.waypointsCount > 0) {
-                parts += if (route.waypointsCount == 1) "1 waypoint" else "${route.waypointsCount} waypoints"
+                parts += countFact(if (route.waypointsCount == 1) "1 waypoint" else "${route.waypointsCount} waypoints", spoken)
             } else {
                 parts += "Track"
-                parts += formatDistance(route.meters, unit)
+                parts += distanceFact(route.meters, unit, spoken)
                 route.seconds?.takeIf { it > 0.0 }?.let { parts += formatDuration(it, spoken) }
                 appendClimb(parts, route.climbUpMeters, route.climbDownMeters, unit, spoken)
                 if (route.waypointsCount > 0) {
-                    parts += if (route.waypointsCount == 1) "1 waypoint" else "${route.waypointsCount} waypoints"
+                    parts += countFact(if (route.waypointsCount == 1) "1 waypoint" else "${route.waypointsCount} waypoints", spoken)
                 }
             }
         }
@@ -340,7 +343,20 @@ private fun appendClimb(
 private fun formatDuration(
     seconds: Double,
     spoken: Boolean,
-): String = if (spoken) spokenDuration(seconds.seconds) else durationText(seconds).replace(' ', '\u00A0')
+): String = if (spoken) spokenDuration(seconds.seconds) else unbrokenFact(durationText(seconds))
+
+// Shown facts hold each number to its unit or word ("1.4 km", "3 stops") and a time stays whole
+// ("1 h 35 min", which reads worse split over two lines); TalkBack reads them plain.
+private fun distanceFact(
+    meters: Double,
+    unit: DistanceUnit,
+    spoken: Boolean,
+): String = if (spoken) formatDistance(meters, unit) else lengthFact(meters, unit)
+
+private fun countFact(
+    count: String,
+    spoken: Boolean,
+): String = if (spoken) count else numberedFact(count)
 
 private fun modeLabel(mode: TravelMode?): String =
     when (mode) {

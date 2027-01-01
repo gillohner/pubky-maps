@@ -1,5 +1,7 @@
 package to.pubky.maps.write
 
+import kotlinx.datetime.LocalDate
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.settings.TypedPostsGrant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -149,6 +151,54 @@ class PlaceComposerDraftTest {
         assertEquals("", state.text)
         assertEquals(0, state.rating)
         assertTrue(state.draft.photos.isEmpty())
+    }
+
+    @Test
+    fun aRoundedStayOnAPointOfItsOwnIsWrittenOnTheRoundedPoint() {
+        val pin = WriteTarget("geo:-33.86785,151.20732", null, GeoPoint(-33.86785, 151.20732), pointPage = true)
+        val site = WriteTarget("https://www.openstreetmap.org/node/1", "Site", GeoPoint(47.05123, 8.30789))
+        val today = LocalDate(2026, 12, 31)
+
+        fun sent(
+            target: WriteTarget,
+            setUp: PlaceComposerState.() -> Unit,
+        ): WriteTarget? {
+            val state = PlaceComposerState(placeUri = target.uri)
+            state.setUp()
+            var sentTo: WriteTarget? = null
+            state.submit(target = target, targetUri = target.uri, typedPosts = false, today = today) { t, _, _, _, _ -> sentTo = t }
+            return sentTo
+        }
+
+        // Rounded is the default.
+        assertEquals(
+            WriteTarget("geo:-33.868,151.207", null, GeoPoint(-33.868, 151.207), pointPage = true),
+            sent(pin) { openSleptHere() },
+        )
+        assertEquals(
+            pin,
+            sent(pin) {
+                openSleptHere()
+                updateSpot(SleptSpot.Exact)
+            },
+        )
+        // A place keeps its own link, and an ordinary post on a pin is never moved.
+        assertEquals(
+            site,
+            sent(site) {
+                openSleptHere()
+                updateSpot(SleptSpot.Rounded)
+            },
+        )
+        assertEquals(
+            pin,
+            sent(pin) {
+                openSleptHere()
+                updateSpot(SleptSpot.Rounded)
+                open()
+                updateText("Nice view")
+            },
+        )
     }
 
     @Test

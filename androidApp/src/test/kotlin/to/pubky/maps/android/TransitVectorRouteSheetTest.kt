@@ -127,7 +127,7 @@ class TransitVectorRouteSheetTest {
         }
 
         compose.onNodeWithText("Zürich HB → Ziegelbrücke").assertIsDisplayed()
-        compose.onNodeWithText("SBB CFF FFS\u00A0· 2 stops in view").assertIsDisplayed()
+        compose.onNodeWithText("SBB CFF FFS\u00A0· 2\u00A0stops in view").assertIsDisplayed()
 
         compose.onNode(hasText("IR 36") and hasClickAction()).performClick()
         assertEquals(listOf(202L), selectedCorridor)
@@ -245,7 +245,7 @@ class TransitVectorRouteSheetTest {
             }
         }
         compose.onNodeWithText("Loading stops…").assertIsDisplayed()
-        compose.onNodeWithText("SBB CFF FFS\u00A0· 1 stop in view").assertIsDisplayed()
+        compose.onNodeWithText("SBB CFF FFS\u00A0· 1\u00A0stop in view").assertIsDisplayed()
     }
 
     @Test
@@ -330,7 +330,7 @@ class TransitVectorRouteSheetTest {
                 }
             }
         }
-        compose.onNodeWithText("SBB CFF FFS\u00A0· 2 stops").assertIsDisplayed()
+        compose.onNodeWithText("SBB CFF FFS\u00A0· 2\u00A0stops").assertIsDisplayed()
         compose.onNodeWithText("Stops could not be loaded.").assertIsDisplayed()
         compose.onNodeWithText("Try again").performClick()
         assertEquals(1, retried)

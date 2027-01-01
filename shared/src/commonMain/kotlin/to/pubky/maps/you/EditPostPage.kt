@@ -82,6 +82,7 @@ import to.pubky.maps.write.ThumbnailRemoveBadge
 import to.pubky.maps.write.altLength
 import to.pubky.maps.write.countText
 import to.pubky.maps.write.frozenTrim
+import to.pubky.maps.write.isStayOnPoint
 import to.pubky.maps.write.photoAlt
 import to.pubky.maps.write.postLength
 
@@ -152,6 +153,8 @@ fun EditPostPage(
     photoLocationsPublic: Boolean = false,
 ) {
     val postKey = item.uri ?: "${item.place}:${item.at}"
+    // A stay on a point of its own may be rounded to about 100 m; its photo must not say the spot to the metre.
+    val keepPhotoLocations = photoLocationsPublic && !isStayOnPoint(item.place, item.rawPost?.text ?: item.text)
     val originalText = rememberSaveable(postKey) { frozenTrim(item.editableText) }
     val originalItems =
         rememberSaveable(postKey, stateSaver = KeptAttachmentsSaver) {
@@ -536,9 +539,9 @@ fun EditPostPage(
                                 enabled = !busy && !atLimit,
                                 onChoose = {
                                     val remaining = maxPhotoAttachments?.let { (it - totalPhotos).coerceAtLeast(0) }
-                                    launchers.choose(photoLocationsPublic, remaining)
+                                    launchers.choose(keepPhotoLocations, remaining)
                                 },
-                                onTake = launchers.take?.let { take -> { take(photoLocationsPublic) } },
+                                onTake = launchers.take?.let { take -> { take(keepPhotoLocations) } },
                             )
                             if (atLimit) {
                                 Text(

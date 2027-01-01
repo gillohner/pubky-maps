@@ -138,6 +138,13 @@ class WriteSaversTest {
         assertEquals(state.pickingPlaceUri, restored.pickingPlaceUri)
         assertEquals(state.maxPhotos, restored.maxPhotos)
 
+        // A stay's spot survives the activity being recreated.
+        state.openSleptHere()
+        state.updateSpot(SleptSpot.Exact)
+        val stay = assertNotNull(PlaceComposerState.Saver.restore(assertNotNull(with(PlaceComposerState.Saver) { scope.save(state) })))
+        assertEquals(SleptSpot.Exact, stay.draft.spot)
+        assertEquals(ComposerMode.SleptHere, stay.draft.mode)
+
         // Wrong size
         assertNull(PlaceComposerState.Saver.restore(listOf("uri", true, "hi")))
         assertNull(PlaceComposerState.Saver.restore(listOf("uri", true, "hi", 0, null, null, "extra")))

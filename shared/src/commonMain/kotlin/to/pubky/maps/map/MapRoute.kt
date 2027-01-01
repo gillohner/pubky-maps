@@ -272,6 +272,7 @@ import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.WriteIntent
 import to.pubky.maps.write.WriteTarget
 import to.pubky.maps.write.rememberPlaceComposerState
+import to.pubky.maps.write.roundedSpot
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -2626,6 +2627,9 @@ fun rememberPlacePage(
                         onQuietToggle = composer::toggleQuiet,
                         onLevelToggle = composer::toggleLevel,
                         onLegalSignsToggle = composer::toggleLegalSigns,
+                        onSpotChange =
+                            if (page.place.source == PlaceSource.Coordinates && page.place.point != null) composer::updateSpot else null,
+                        roundedPoint = page.place.point?.let(::roundedSpot),
                     )
                 }
             },

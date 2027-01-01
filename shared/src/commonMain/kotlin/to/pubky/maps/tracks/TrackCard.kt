@@ -48,6 +48,7 @@ import to.pubky.maps.place.clock
 import to.pubky.maps.place.dateText
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.routing.durationText
+import to.pubky.maps.routing.lengthFact
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.ActionTooltip
 import to.pubky.maps.ui.AppDropdownMenu
@@ -62,6 +63,8 @@ import to.pubky.maps.ui.SidePanel
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.numberedFact
+import to.pubky.maps.ui.unbrokenFact
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 
@@ -463,14 +466,15 @@ internal fun trackFacts(
             else -> {
                 "$shown waypoints"
             }
-        }
+        }?.let { if (spoken) it else numberedFact(it) }
     if (parts == 0) return waypoints.orEmpty()
-    val length = "Track$separator${formatDistance(track.length, unit)}"
-    val line = if (parts > 1) "$length in $parts parts" else length
-    // No-break spaces: a line that wraps keeps "1 h 35 min" together.
+    // Shown, each number holds on to its unit or word: a line that wraps never leaves "12" over
+    // "km" or "2" over "parts", and the time stays whole ("1 h 35 min").
+    val length = "Track$separator${if (spoken) formatDistance(track.length, unit) else lengthFact(track.length, unit)}"
+    val line = if (parts > 1) "$length in ${if (spoken) "$parts parts" else numberedFact("$parts parts")}" else length
     val took =
         track.duration?.let {
-            if (spoken) spokenDuration(it) else durationText(it.inWholeSeconds.toDouble()).replace(' ', '\u00A0')
+            if (spoken) spokenDuration(it) else unbrokenFact(durationText(it.inWholeSeconds.toDouble()))
         }
     val climb =
         track.climb?.takeIf { showsClimb(track) }?.let {

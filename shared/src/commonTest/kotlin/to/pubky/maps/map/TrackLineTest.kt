@@ -159,19 +159,22 @@ class TrackLineTest {
     @Test
     fun theCardSaysHowLongAndInHowManyParts() {
         val one = Track(null, listOf(listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))))
-        assertEquals("Track\u00A0· 11 km", trackFacts(one))
+        assertEquals("Track\u00A0· 11\u00A0km", trackFacts(one))
         val two = Track(null, listOf(listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.01)), listOf(GeoPoint(1.0, 0.0), GeoPoint(1.0, 0.01))))
-        assertEquals("Track\u00A0· 2.2 km in 2 parts", trackFacts(two))
+        assertEquals("Track\u00A0· 2.2\u00A0km in 2\u00A0parts", trackFacts(two))
     }
 
     @Test
     fun theCardCountsTheWaypoints() {
         val line = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))
         val point = Waypoint(null, GeoPoint(0.0, 0.05))
-        assertEquals("Track\u00A0· 11 km\u00A0· 1 waypoint", trackFacts(Track(null, listOf(line), listOf(point))))
-        assertEquals("Track\u00A0· 22 km in 2 parts\u00A0· 2 waypoints", trackFacts(Track(null, listOf(line, line), listOf(point, point))))
-        assertEquals("3 waypoints", trackFacts(Track(null, emptyList(), listOf(point, point, point))))
-        assertEquals("1 waypoint", trackFacts(Track(null, emptyList(), listOf(point))))
+        assertEquals("Track\u00A0· 11\u00A0km\u00A0· 1\u00A0waypoint", trackFacts(Track(null, listOf(line), listOf(point))))
+        assertEquals(
+            "Track\u00A0· 22\u00A0km in 2\u00A0parts\u00A0· 2\u00A0waypoints",
+            trackFacts(Track(null, listOf(line, line), listOf(point, point))),
+        )
+        assertEquals("3\u00A0waypoints", trackFacts(Track(null, emptyList(), listOf(point, point, point))))
+        assertEquals("1\u00A0waypoint", trackFacts(Track(null, emptyList(), listOf(point))))
     }
 
     @Test
@@ -179,11 +182,11 @@ class TrackLineTest {
         val line = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))
         val shown = List(Gpx.MAX_WAYPOINTS) { Waypoint(null, GeoPoint(0.0, 0.05)) }
         val large = Track(null, listOf(line), shown, waypointsInFile = 1234)
-        assertEquals("Track\u00A0· 11 km\u00A0· 1000\u00A0of\u00A01234 waypoints shown", trackFacts(large))
+        assertEquals("Track\u00A0· 11\u00A0km\u00A0· 1000\u00A0of\u00A01234\u00A0waypoints shown", trackFacts(large))
         assertEquals("Track, 11 km, 1000 of 1234 waypoints shown", trackFacts(large, spoken = true))
-        assertEquals("1000\u00A0of\u00A01001 waypoints shown", trackFacts(Track(null, emptyList(), shown, waypointsInFile = 1001)))
+        assertEquals("1000\u00A0of\u00A01001\u00A0waypoints shown", trackFacts(Track(null, emptyList(), shown, waypointsInFile = 1001)))
         // All of them shown: just how many.
-        assertEquals("1000 waypoints", trackFacts(Track(null, emptyList(), shown)))
+        assertEquals("1000\u00A0waypoints", trackFacts(Track(null, emptyList(), shown)))
     }
 
     @Test
@@ -192,15 +195,15 @@ class TrackLineTest {
         val point = Waypoint(null, GeoPoint(0.0, 0.05))
         val hike = Track(null, listOf(line), listOf(point), Climb(up = 452.0, down = 452.0), duration = 3.hours + 20.minutes + 20.seconds)
         assertEquals(
-            "Track\u00A0· 11 km\u00A0· 3\u00A0h\u00A020\u00A0min\u00A0· ↑\u00A0452\u00A0m ↓\u00A0452\u00A0m\u00A0· 1 waypoint",
+            "Track\u00A0· 11\u00A0km\u00A0· 3\u00A0h\u00A020\u00A0min\u00A0· ↑\u00A0452\u00A0m ↓\u00A0452\u00A0m\u00A0· 1\u00A0waypoint",
             trackFacts(hike),
         )
         assertEquals("Track, 11 km, 3 hours 20 minutes, 452 m up, 452 m down, 1 waypoint", trackFacts(hike, spoken = true))
         val parts = Track(null, listOf(line, line), duration = 1.hours + 29.seconds)
-        assertEquals("Track\u00A0· 22 km in 2 parts\u00A0· 1\u00A0h", trackFacts(parts))
+        assertEquals("Track\u00A0· 22\u00A0km in 2\u00A0parts\u00A0· 1\u00A0h", trackFacts(parts))
         assertEquals("Track, 22 km in 2 parts, 1 hour", trackFacts(parts, spoken = true))
         // Under a minute says a minute, as a route's time.
-        assertEquals("Track\u00A0· 11 km\u00A0· 1\u00A0min", trackFacts(Track(null, listOf(line), duration = 20.seconds)))
+        assertEquals("Track\u00A0· 11\u00A0km\u00A0· 1\u00A0min", trackFacts(Track(null, listOf(line), duration = 20.seconds)))
         assertEquals("Track, 11 km, 1 minute", trackFacts(Track(null, listOf(line), duration = 20.seconds), spoken = true))
         assertEquals("Track, 11 km, 2 hours 1 minute", trackFacts(Track(null, listOf(line), duration = 121.minutes), spoken = true))
         assertEquals("Track, 11 km, 45 minutes", trackFacts(Track(null, listOf(line), duration = 45.minutes), spoken = true))
@@ -233,12 +236,12 @@ class TrackLineTest {
         val line = listOf(GeoPoint(0.0, 0.0), GeoPoint(0.0, 0.1))
         val point = Waypoint(null, GeoPoint(0.0, 0.05))
         val hike = Track(null, listOf(line), listOf(point), Climb(up = 452.4, down = 1229.6))
-        assertEquals("Track\u00A0· 11 km\u00A0· ↑\u00A0452\u00A0m ↓\u00A01230\u00A0m\u00A0· 1 waypoint", trackFacts(hike))
+        assertEquals("Track\u00A0· 11\u00A0km\u00A0· ↑\u00A0452\u00A0m ↓\u00A01230\u00A0m\u00A0· 1\u00A0waypoint", trackFacts(hike))
         assertEquals("Track, 11 km, 452 m up, 1230 m down, 1 waypoint", trackFacts(hike, spoken = true))
         val parts = Track(null, listOf(line, line), climb = Climb(up = 0.0, down = 7.0))
-        assertEquals("Track\u00A0· 22 km in 2 parts\u00A0· ↑\u00A00\u00A0m ↓\u00A07\u00A0m", trackFacts(parts))
+        assertEquals("Track\u00A0· 22\u00A0km in 2\u00A0parts\u00A0· ↑\u00A00\u00A0m ↓\u00A07\u00A0m", trackFacts(parts))
         // Flat, or no heights in the file: nothing said of the climb.
-        assertEquals("Track\u00A0· 11 km", trackFacts(Track(null, listOf(line), climb = Climb(up = 0.4, down = 0.2))))
+        assertEquals("Track\u00A0· 11\u00A0km", trackFacts(Track(null, listOf(line), climb = Climb(up = 0.4, down = 0.2))))
         assertEquals("Track, 11 km", trackFacts(Track(null, listOf(line)), spoken = true))
     }
 

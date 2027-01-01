@@ -82,7 +82,9 @@ import coil3.compose.AsyncImage
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.todayIn
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.dateText
+import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
@@ -183,7 +185,37 @@ data class PlaceComposerDraft(
     val quiet: SleptQuiet? = null,
     val level: SleptLevel? = null,
     val legalSigns: SleptLegalSigns? = null,
+    /** Where a stay on a point of its own is written ([WriteTarget.pointPage]); places keep their own link. */
+    val spot: SleptSpot = SleptSpot.Rounded,
 ) {
+    /**
+     * Where this draft is written for [target]: a stay on a point of its own set to
+     * [SleptSpot.Rounded] goes to the point rounded to about 100 m ([roundedSpotUri]); anything else to [target].
+     */
+    fun sendTarget(target: WriteTarget): WriteTarget {
+        val point = target.point
+        if (!roundsSpot(target.pointPage) || point == null) return target
+        return target.copy(uri = roundedSpotUri(point), point = roundedSpot(point))
+    }
+
+    /**
+     * True when this draft is a stay "Within about 100 m" on a point of its own ([pointPage]): its
+     * photos then go without their GPS spot, whatever Photo locations says, or the photo would say
+     * to the metre where the person slept.
+     */
+    fun roundsSpot(pointPage: Boolean): Boolean = mode == ComposerMode.SleptHere && spot == SleptSpot.Rounded && pointPage
+
+    /**
+     * The photos as they are sent to [target]: without their GPS spot when [roundsSpot], decided when
+     * the post is sent, so the order of picking a photo, switching to Slept here or to Within about
+     * 100 m, or restoring the draft does not matter. Null when a photo's spot could not be removed.
+     */
+    fun sendPhotos(target: WriteTarget): List<ComposerPhoto>? {
+        // As sendTarget and the sheet's Spot choice: only a point of its own with its point known.
+        if (!roundsSpot(target.pointPage && target.point != null)) return photos
+        return photos.map { item -> item.copy(photo = item.photo.withoutLocation() ?: return null) }
+    }
+
     /** Resolves the selected night date for [ComposerMode.SleptHere] against [today], or null if invalid. */
     fun resolvedNightDate(today: LocalDate): LocalDate? =
         when (nightChoice) {
@@ -378,6 +410,11 @@ class PlaceComposerState(
         draft = draft.copy(legalSigns = if (draft.legalSigns == value) null else value)
     }
 
+    fun updateSpot(value: SleptSpot) {
+        if (posting) return
+        draft = draft.copy(spot = value, error = null)
+    }
+
     fun removePhoto(id: Int) {
         if (posting) return
         draft = draft.withoutPhoto(id)
@@ -423,12 +460,17 @@ class PlaceComposerState(
         val currentDraft = draft.copy(text = text, rating = rating, posting = false)
         if (!currentDraft.canPost(typedPosts, grant, maxPhotos, today)) return
         val submitText = currentDraft.formattedText(today) ?: return
+        val photos = currentDraft.sendPhotos(target)
+        if (photos == null) {
+            draft = draft.copy(error = "A photo's location could not be removed. Remove the photo or choose Exact point.")
+            return
+        }
         postingPlaces.value = postingPlaces.value + targetUri
         open = false
         compose(
-            target,
+            currentDraft.sendTarget(target),
             submitText,
-            currentDraft.photos,
+            photos,
             // A stay's stars are in its own text: a second rating object could outlive an edit or delete of it.
             if (typedPosts && currentDraft.mode == ComposerMode.Post) currentDraft.rating else 0,
         ) { queued ->
@@ -463,10 +505,11 @@ class PlaceComposerState(
                         state.draft.quiet?.name,
                         state.draft.level?.name,
                         state.draft.legalSigns?.name,
+                        state.draft.spot.name,
                     )
                 },
                 restore = { saved ->
-                    if (saved.size != 6 && saved.size != 12) return@listSaver null
+                    if (saved.size != 6 && saved.size != 12 && saved.size != 13) return@listSaver null
                     val placeUri =
                         when (val raw = saved[0]) {
                             null -> null
@@ -492,7 +535,7 @@ class PlaceComposerState(
                             else -> return@listSaver null
                         }
                     val restoredDraft =
-                        if (saved.size == 12) {
+                        if (saved.size >= 12) {
                             val mode =
                                 (saved[6] as? String)?.let { name -> ComposerMode.entries.firstOrNull { it.name == name } }
                                     ?: ComposerMode.Post
@@ -503,6 +546,9 @@ class PlaceComposerState(
                             val quiet = (saved[9] as? String)?.let { name -> SleptQuiet.entries.firstOrNull { it.name == name } }
                             val level = (saved[10] as? String)?.let { name -> SleptLevel.entries.firstOrNull { it.name == name } }
                             val signs = (saved[11] as? String)?.let { name -> SleptLegalSigns.entries.firstOrNull { it.name == name } }
+                            val spot =
+                                (saved.getOrNull(12) as? String)?.let { name -> SleptSpot.entries.firstOrNull { it.name == name } }
+                                    ?: SleptSpot.Rounded
                             PlaceComposerDraft(
                                 mode = mode,
                                 nightChoice = night,
@@ -510,6 +556,7 @@ class PlaceComposerState(
                                 quiet = quiet,
                                 level = level,
                                 legalSigns = signs,
+                                spot = spot,
                             )
                         } else {
                             PlaceComposerDraft()
@@ -574,6 +621,10 @@ fun PlaceComposerSheet(
     onQuietToggle: (SleptQuiet) -> Unit = {},
     onLevelToggle: (SleptLevel) -> Unit = {},
     onLegalSignsToggle: (SleptLegalSigns) -> Unit = {},
+    /** Set on a point of its own (a dropped pin, typed coordinates): a stay offers to round its spot. */
+    onSpotChange: ((SleptSpot) -> Unit)? = null,
+    /** The point a [SleptSpot.Rounded] stay is written on, said under the choice ([roundedSpot]). */
+    roundedPoint: GeoPoint? = null,
 ) {
     // Composed while open, and while it slides out after.
     var composed by remember { mutableStateOf(false) }
@@ -654,6 +705,8 @@ fun PlaceComposerSheet(
                 onQuietToggle = onQuietToggle,
                 onLevelToggle = onLevelToggle,
                 onLegalSignsToggle = onLegalSignsToggle,
+                onSpotChange = onSpotChange,
+                roundedPoint = roundedPoint,
                 onChoosePhotos = onChoosePhotos,
                 onTakePhoto = onTakePhoto,
                 onRemovePhoto = onRemovePhoto,
@@ -773,6 +826,8 @@ private fun PlaceComposerBody(
     onQuietToggle: (SleptQuiet) -> Unit,
     onLevelToggle: (SleptLevel) -> Unit,
     onLegalSignsToggle: (SleptLegalSigns) -> Unit,
+    onSpotChange: ((SleptSpot) -> Unit)?,
+    roundedPoint: GeoPoint?,
     onChoosePhotos: (() -> Unit)?,
     onTakePhoto: (() -> Unit)?,
     onRemovePhoto: (Int) -> Unit,
@@ -810,6 +865,8 @@ private fun PlaceComposerBody(
                 onQuietToggle = onQuietToggle,
                 onLevelToggle = onLevelToggle,
                 onLegalSignsToggle = onLegalSignsToggle,
+                onSpotChange = onSpotChange,
+                roundedPoint = roundedPoint,
             )
         }
         if (sleptHereMode || typedPosts) {
@@ -868,7 +925,8 @@ private fun PlaceComposerBody(
         draft.error?.let { error ->
             Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
-        if (draft.photos.any { it.photo.keptLocation }) {
+        // A stay within about 100 m sends its photos without their spot (PlaceComposerDraft.sendPhotos).
+        if (draft.photos.any { it.photo.keptLocation } && !draft.roundsSpot(pointPage = onSpotChange != null)) {
             Text(
                 "Camera photo keeps its location (Photo locations: Public).",
                 style = MaterialTheme.typography.bodySmall,
@@ -1154,6 +1212,8 @@ private fun SleptHereFields(
     onQuietToggle: (SleptQuiet) -> Unit,
     onLevelToggle: (SleptLevel) -> Unit,
     onLegalSignsToggle: (SleptLegalSigns) -> Unit,
+    onSpotChange: ((SleptSpot) -> Unit)?,
+    roundedPoint: GeoPoint?,
 ) {
     val resolvedNight = draft.resolvedNightDate(today)
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -1198,6 +1258,30 @@ private fun SleptHereFields(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.semantics { hideFromAccessibility() },
         )
+    }
+    // A spot no map has is a point of the user's own: it may be where they sleep tonight, so it can be blurred.
+    onSpotChange?.let { onSpot ->
+        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Text("Spot", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                for (spot in SleptSpot.entries) {
+                    FilterChip(
+                        selected = draft.spot == spot,
+                        onClick = { if (editable) onSpot(spot) },
+                        enabled = editable,
+                        label = { Text(spot.label) },
+                    )
+                }
+            }
+            // The title names the pin's own point; this says where a rounded stay really goes.
+            if (draft.spot == SleptSpot.Rounded && roundedPoint != null) {
+                Text(
+                    text = "Posted at ${formatCoordinate(roundedPoint.lat)}, ${formatCoordinate(roundedPoint.lon)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
     SleptChipGroup(
         title = "Noise",
