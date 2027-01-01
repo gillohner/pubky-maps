@@ -355,7 +355,13 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   font), goes above the photo on the card's whole width, where it has more room.
 - An Overnight, motorhome or campsite search of the map in view also lists the spots people logged
   a **Slept here** stay on that no map has, such as a quiet lay-by: a row, pin and card named
-  **Stay spot** with a bed icon and how many stays it holds ("2 stays"). Its page has those stays
+  **Stay spot** with a bed icon and how many stays it holds ("2 stays"). Its Overnight card also
+  has the mean of the stays' stars with how many gave any when more than one ("4.3 (2)"), the
+  newest night slept there ("Last stay 30 Dec 2026") and the photo of the newest stay that has one,
+  all read from the same Posts with no request of their own. They come before the photo and stars
+  the card has from elsewhere (the place's cached page, Mangrove), and with stars from its stays
+  the card asks Mangrove for none.
+  Its page has those stays
   and **Slept here** for yours ([Places](places.md#dropped-pins)). Such a spot is a bare `geo:`
   point among the most active Pubky places of the view (Pinakes, up to 500), read only when it is one of
   the first 10 there: Nexus is asked for their Posts (one request for all, then the newest 20

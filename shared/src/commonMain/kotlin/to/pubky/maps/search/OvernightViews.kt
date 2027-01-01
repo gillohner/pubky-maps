@@ -110,9 +110,9 @@ private const val LARGE_FONT_CARD_THRESHOLD = 1.3f
 /** The test tag of [OvernightSpotCard]'s name row. */
 const val OVERNIGHT_CARD_TITLE = "overnight-card-title"
 
-/** Formats a 1.0–5.0 star rating to one decimal place (e.g. `"4.6"`). */
+/** Formats a 0.5–5.0 star rating (stays and own ratings go down to half a star) to one decimal place (e.g. `"4.6"`). */
 internal fun formatOvernightRating(stars: Double): String {
-    val tenths = (stars.coerceIn(1.0, 5.0) * 10.0).roundToInt()
+    val tenths = (stars.coerceIn(0.5, 5.0) * 10.0).roundToInt()
     return "${tenths / 10}.${tenths % 10}"
 }
 
@@ -558,6 +558,7 @@ internal fun OvernightSpotCard(
             schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
         }
     val maxLengthText = remember(result.osmDetails) { result.osmDetails?.maxLength }
+    val lastStayText = remember(result.stay) { result.stay?.lastStayText() }
     val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_CARD_THRESHOLD
     val a11yActions =
         buildList {
@@ -687,7 +688,9 @@ internal fun OvernightSpotCard(
                                         Modifier.semantics(mergeDescendants = true) {
                                             contentDescription =
                                                 if (extras.reviewCount > 1) {
-                                                    "Rated $ratingText out of 5 from ${extras.reviewCount} reviews"
+                                                    // A stay spot's stars are always its rated stays' (mergeOvernightExtras).
+                                                    val rated = if (result.stay?.stars != null) "rated stays" else "reviews"
+                                                    "Rated $ratingText out of 5 from ${extras.reviewCount} $rated"
                                                 } else {
                                                     "Rated $ratingText out of 5"
                                                 }
@@ -738,7 +741,8 @@ internal fun OvernightSpotCard(
                                 summary?.hasWater == true ||
                                 summary?.hasDump == true ||
                                 opening != null ||
-                                maxLengthText != null
+                                maxLengthText != null ||
+                                lastStayText != null
                         if (hasServices) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(Space.sm),
@@ -758,6 +762,13 @@ internal fun OvernightSpotCard(
                                 if (maxLengthText != null) {
                                     Text(
                                         text = maxLengthText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (lastStayText != null) {
+                                    Text(
+                                        text = lastStayText,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

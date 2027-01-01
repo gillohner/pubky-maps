@@ -86,6 +86,8 @@ internal class OvernightSpotExtrasSession {
         fetchRating: suspend (PlaceRef, PlaceCardInfo?) -> SourceAnswer<Pair<Int, Double>?>,
     ) {
         val uri = spot.place.uri
+        // A stay spot's stars are its stays' ([StaySummary]), and they win over Mangrove's.
+        if (spot.stay?.stars != null) return
         if (cachedExtras[uri]?.stars != null || localHasStars || uri in mangroveRatings || uri in openedPlaceUris) {
             return
         }
@@ -115,22 +117,29 @@ internal class OvernightSpotExtrasSession {
                         cached = cachedExtras[uri],
                         cardImage = fetchedCards[uri]?.image,
                         mangroveRating = mangroveRatings[uri],
+                        stay = spot.stay?.overnightExtras(),
                     )
                 if (merged != null) put(uri, merged)
             }
         }
 }
 
+/**
+ * One card's photo and stars: a stay spot's own stays first ([stay], what its page shows under
+ * Posts), then the cached page, the Pinakes card's image or Mangrove, then the user's own ratings.
+ */
 internal fun mergeOvernightExtras(
     local: OvernightSpotExtras?,
     cached: OvernightSpotExtras?,
     cardImage: String?,
     mangroveRating: Pair<Int, Double>?,
+    stay: OvernightSpotExtras? = null,
 ): OvernightSpotExtras? {
-    val photoUrl = cached?.photoUrl ?: cardImage ?: local?.photoUrl
-    val stars = cached?.stars ?: mangroveRating?.second ?: local?.stars
+    val photoUrl = stay?.photoUrl ?: cached?.photoUrl ?: cardImage ?: local?.photoUrl
+    val stars = stay?.stars ?: cached?.stars ?: mangroveRating?.second ?: local?.stars
     val reviewCount =
         when {
+            stay?.stars != null -> stay.reviewCount
             cached?.stars != null -> cached.reviewCount
             mangroveRating != null -> mangroveRating.first
             local?.stars != null -> local.reviewCount
