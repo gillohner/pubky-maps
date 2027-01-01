@@ -82,6 +82,12 @@ data class SearchState(
      * map marks ([sourcesSettled]): the rows already in stay, and a spot found later is added to them.
      */
     val staySpots: SourceState = SourceState.Idle,
+    /**
+     * The results are an Overnight search of the map in view, which asks for the stay spots in it
+     * (under a filter that leaves them all out, once it comes off): **Quiet**, which keeps only stay
+     * spots, is offered ([offersQuietFilter]).
+     */
+    val listsStaySpots: Boolean = false,
     /** Offline maps were searched for a category with required facts (such as `"fuel:lpg"`) that their details lack. */
     val offlineMissingFactKeys: Boolean = false,
     /** The overnight filters whose tags the offline maps searched for an overnight category lack (see [overnightFiltersWithoutFacts]). */
@@ -452,6 +458,14 @@ data class SearchState(
     /** True when the **No campsites** chip should be shown alongside the other overnight chips. */
     val offersNoCampsitesFilter: Boolean
         get() = filters.overnight.noCampsites || (offersOvernightFilter && resolvedCategory()?.isCampsiteOnlyCategory() != true)
+
+    /**
+     * True when the **Quiet** chip should be shown alongside the other overnight chips: only where the
+     * search lists stay spots ([listsStaySpots]), as maps say nothing of noise; not for a text whose
+     * results are all overnight sites, nor a view too large to ask.
+     */
+    val offersQuietFilter: Boolean
+        get() = filters.overnight.quiet || (offersOvernightFilter && listsStaySpots)
 
     /** True when any chip row (scope, type, EV charger, fuel, overnight or tag filter) is shown over the results. */
     val offersChips: Boolean
@@ -1693,6 +1707,7 @@ class SearchController(
             overpass = SourceState.Idle,
             offlineMaps = SourceState.Idle,
             staySpots = SourceState.Idle,
+            listsStaySpots = false,
             offlineMissingFactKeys = false,
             offlineOvernightWithoutFacts = emptySet(),
             resultsCategory = null,
@@ -1737,6 +1752,7 @@ class SearchController(
         overpass = SourceState.Idle,
         offlineMaps = SourceState.Idle,
         staySpots = SourceState.Idle,
+        listsStaySpots = false,
         offlineMissingFactKeys = false,
         offlineOvernightWithoutFacts = emptySet(),
         resultsCategory = null,
@@ -2384,6 +2400,7 @@ class SearchController(
                     overpass = overpassState,
                     offlineMaps = offlineState,
                     staySpots = staySpotsState,
+                    listsStaySpots = staySpotView != null,
                     filters = nextFilters,
                     offlineMissingFactKeys = false,
                     offlineOvernightWithoutFacts = emptySet(),
@@ -2683,6 +2700,7 @@ class SearchController(
                     pinakes = SourceState.Idle,
                     offlineMaps = SourceState.Idle,
                     staySpots = SourceState.Idle,
+                    listsStaySpots = false,
                     mapMovedSinceAsked = false,
                 )
             } else {

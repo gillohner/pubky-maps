@@ -706,6 +706,7 @@ private fun FilterChips(
             overnightFilterChips(
                 filters = state.filters.overnight,
                 includeNoCampsites = state.offersNoCampsitesFilter,
+                includeQuiet = state.offersQuietFilter,
                 onToggle = actions.onToggleOvernightFilter,
             )
         }
@@ -980,6 +981,11 @@ private fun emptyOvernightFilterMessage(state: SearchState): String {
     val summary = state.filters.overnight.summaryLabel()
     val inArea = state.listedScope == SearchScope.ThisArea && state.resultsViewKnown
     return when {
+        // Quiet is what stays on Pubky say, and no offline map holds them.
+        state.offline && state.filters.overnight.quiet -> {
+            "Quiet comes from stays on Pubky, which need a connection"
+        }
+
         state.offline && state.offlineMaps == SourceState.Answered -> {
             state.filters.overnight.offlineMissingLine(state.offlineOvernightWithoutFacts) ?: if (inArea) {
                 "Nothing in this area of your offline maps matches $summary"
@@ -998,16 +1004,22 @@ private fun emptyOvernightFilterMessage(state: SearchState): String {
     }
 }
 
-/** Adds overnight/motorhome/camping filter chips (every [OvernightFilter]; `No campsites` only when [includeNoCampsites]). */
+/**
+ * Adds overnight/motorhome/camping filter chips (every [OvernightFilter]; `No campsites` only when
+ * [includeNoCampsites], `Quiet` only when [includeQuiet]: where the search lists stay spots, the only
+ * places it can keep).
+ */
 internal fun androidx.compose.foundation.lazy.LazyListScope.overnightFilterChips(
     filters: OvernightFilters,
     includeNoCampsites: Boolean,
+    includeQuiet: Boolean,
     onToggle: (OvernightFilter) -> Unit,
     keyPrefix: String = "overnight",
     enabled: Boolean = true,
 ) {
     for (filter in OvernightFilter.entries) {
         if (filter == OvernightFilter.NoCampsites && !includeNoCampsites) continue
+        if (filter == OvernightFilter.Quiet && !includeQuiet) continue
         item(key = "$keyPrefix:${filter.name}") {
             val picked = filters.isSelected(filter)
             FilterChip(

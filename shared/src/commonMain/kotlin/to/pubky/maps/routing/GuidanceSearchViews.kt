@@ -333,6 +333,8 @@ internal fun AlongRouteResultsSheet(
                                 overnightFilterChips(
                                     filters = state.overnightFilters,
                                     includeNoCampsites = state.offersNoCampsitesFilter,
+                                    // Along a route no stay spot is listed, and Quiet keeps only those.
+                                    includeQuiet = false,
                                     onToggle = ui.onToggleOvernightFilter,
                                     keyPrefix = "along-overnight",
                                     enabled = active,

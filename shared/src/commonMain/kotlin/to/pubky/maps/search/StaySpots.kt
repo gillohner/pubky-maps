@@ -15,6 +15,8 @@ import to.pubky.maps.place.ResourceView
 import to.pubky.maps.place.dateText
 import to.pubky.maps.ui.unbrokenFact
 import to.pubky.maps.write.SleptHerePost
+import to.pubky.maps.write.SleptLevel
+import to.pubky.maps.write.SleptQuiet
 import to.pubky.maps.write.isBareGeoPoint
 import to.pubky.maps.write.parseSleptHerePost
 
@@ -36,7 +38,9 @@ fun staySpotCountLabel(stays: Int): String = if (stays == 1) "1 stay" else "$sta
 /**
  * What the stays read on a stay spot say, for its row and Overnight card: how many there are, the
  * mean of their stars ([stars], 0.5 to 5, null when no stay gave any) over [rated] stays, the
- * newest night slept there, and the small photo of the newest stay with one.
+ * newest night slept there, the small photo of the newest stay with one, and how quiet and how
+ * level the spot is as most stays that said so said ([quiet], [level]; a tie goes to the newest of
+ * the answers tied, null when no stay said).
  */
 data class StaySummary(
     val count: Int,
@@ -44,7 +48,28 @@ data class StaySummary(
     val rated: Int = 0,
     val lastNight: LocalDate,
     val photoUrl: String? = null,
+    val quiet: SleptQuiet? = null,
+    val level: SleptLevel? = null,
 )
+
+/**
+ * The card's words for how quiet and how level a stay spot is ([StaySummary.quiet],
+ * [StaySummary.level]), each kept on one line; empty when no stay said.
+ */
+fun StaySummary.groundTexts(): List<String> =
+    listOfNotNull(
+        when (quiet) {
+            SleptQuiet.Quiet -> "Quiet"
+            SleptQuiet.Moderate -> "Some noise"
+            SleptQuiet.Noisy -> "Noisy"
+            null -> null
+        },
+        when (level) {
+            SleptLevel.Level -> "Level ground"
+            SleptLevel.Sloped -> "Sloped"
+            null -> null
+        },
+    ).map(::unbrokenFact)
 
 /** The photo and stars an Overnight card shows for a stay spot, null when its stays give neither. */
 fun StaySummary.overnightExtras(): OvernightSpotExtras? =
@@ -74,7 +99,17 @@ internal fun staySummaryOf(posts: List<PlacePost>): StaySummary? {
         rated = ratings.size,
         lastNight = stays.first().second.nightDate,
         photoUrl = stays.firstNotNullOfOrNull { (post, _) -> post.images.firstOrNull()?.thumbnailUrl },
+        quiet = mostSaid(stays.map { it.second.quiet }),
+        level = mostSaid(stays.map { it.second.level }),
     )
+}
+
+/** The answer most of [answers] (newest first, null where a stay did not say) give; a tie goes to the newest. */
+private fun <T : Any> mostSaid(answers: List<T?>): T? {
+    val said = answers.filterNotNull()
+    val counts = said.groupingBy { it }.eachCount()
+    val most = counts.values.maxOrNull() ?: return null
+    return said.first { counts.getValue(it) == most }
 }
 
 /**

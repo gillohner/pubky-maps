@@ -35,6 +35,7 @@ import to.pubky.maps.place.parseMaxHeightMeters
 import to.pubky.maps.place.parseMaxLengthMeters
 import to.pubky.maps.place.resolveAddressPlaceName
 import to.pubky.maps.place.stopCategoryLabel
+import to.pubky.maps.write.SleptQuiet
 import kotlin.math.min
 
 /**
@@ -1956,6 +1957,7 @@ internal fun SearchResult.matchesOvernightFilter(
     if (filters.showers && details?.hasShower != true) return false
     if (filters.dogs && details?.allowsDogs != true) return false
     if (filters.laundry && details?.hasLaundry != true) return false
+    if (filters.quiet && stay?.quiet != SleptQuiet.Quiet) return false
     if (filters.noCampsites && isCampsitePlace()) return false
     if (filters.openNow || filters.allYear) {
         val hours = openingHours ?: details?.openingHours ?: place.facts["opening_hours"]

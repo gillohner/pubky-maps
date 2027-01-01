@@ -15,6 +15,7 @@ import to.pubky.maps.place.PlacePhoto
 import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.ResourceView
+import to.pubky.maps.write.SleptLevel
 import to.pubky.maps.write.SleptQuiet
 import to.pubky.maps.write.formatSleptHerePost
 import kotlin.test.BeforeTest
@@ -37,11 +38,13 @@ class StaySpotsTest {
         rating: Int = 8,
         indexedAt: Long = 1_798_000_000_000,
         photo: String? = null,
+        quiet: SleptQuiet? = SleptQuiet.Quiet,
+        level: SleptLevel? = null,
     ) = PlacePost(
         uri = uri,
         author = "author1",
         kind = "short",
-        content = formatSleptHerePost(kotlinx.datetime.LocalDate.parse(night), rating = rating, quiet = SleptQuiet.Quiet),
+        content = formatSleptHerePost(kotlinx.datetime.LocalDate.parse(night), rating = rating, quiet = quiet, level = level),
         indexedAt = indexedAt,
         images = listOfNotNull(photo?.let { PlacePhoto("author1", url = "$it/main", thumbnailUrl = "$it/feed") }),
     )
@@ -712,4 +715,107 @@ class StaySpotsTest {
             )
         assertEquals("https://n.example/new/feed", summary.photoUrl)
     }
+
+    @Test
+    fun aSpotIsAsQuietAndAsLevelAsMostOfItsStaysSay() {
+        val summary =
+            assertNotNull(
+                staySummaryOf(
+                    listOf(
+                        stay("pubky://a/1", night = "2026-12-31", quiet = SleptQuiet.Quiet, level = SleptLevel.Sloped),
+                        stay("pubky://b/2", night = "2026-12-30", quiet = SleptQuiet.Noisy, level = null),
+                        stay("pubky://c/3", night = "2026-12-29", quiet = SleptQuiet.Noisy, level = SleptLevel.Level),
+                        // A stay that does not say counts for neither.
+                        stay("pubky://d/4", night = "2026-12-28", quiet = null, level = null),
+                    ),
+                ),
+            )
+        assertEquals(SleptQuiet.Noisy, summary.quiet)
+        // One Sloped, one Level: the newest of the two answers.
+        assertEquals(SleptLevel.Sloped, summary.level)
+        assertEquals(listOf("Noisy", "Sloped"), summary.groundTexts())
+
+        val tie =
+            assertNotNull(
+                staySummaryOf(
+                    listOf(
+                        // Older Post, newer night: the night decides what is newest.
+                        stay("pubky://e/5", night = "2026-12-31", quiet = SleptQuiet.Moderate, level = SleptLevel.Level, indexedAt = 1),
+                        stay("pubky://f/6", night = "2026-12-20", quiet = SleptQuiet.Quiet, level = SleptLevel.Level, indexedAt = 2),
+                    ),
+                ),
+            )
+        assertEquals(SleptQuiet.Moderate, tie.quiet)
+        assertEquals(listOf("Some\u00A0noise", "Level\u00A0ground"), tie.groundTexts())
+
+        val silent = assertNotNull(staySummaryOf(listOf(stay("pubky://g/7", quiet = null))))
+        assertNull(silent.quiet)
+        assertNull(silent.level)
+        assertEquals(emptyList(), silent.groundTexts())
+    }
+
+    @Test
+    fun quietKeepsTheSpotsMostStaysCallQuietAndNoSiteTheMapsSayNothingOf() =
+        runTest {
+            // Around São Paulo: a quiet lay-by, a noisy one, and a campsite that says nothing of noise.
+            val view = GeoBox(west = -46.7, south = -23.6, east = -46.6, north = -23.5)
+            val area = SearchArea(centre = GeoPoint(-23.55, -46.65), zoom = 13.0, halfDiagonalMeters = 7_000.0, view = view)
+
+            fun spot(
+                point: GeoPoint,
+                quiet: SleptQuiet,
+            ) = staySpot(point).copy(stay = StaySummary(count = 1, lastNight = kotlinx.datetime.LocalDate(2026, 12, 30), quiet = quiet))
+            val quietSpot = spot(GeoPoint(-23.561, -46.655), SleptQuiet.Quiet)
+            val noisySpot = spot(GeoPoint(-23.571, -46.665), SleptQuiet.Noisy)
+            val asked = ArrayList<GeoBox>()
+            val c =
+                SearchController(
+                    OvernightSearch(),
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    staySpots = { box -> listOf(quietSpot, noisySpot).also { asked += box } },
+                )
+            c.startEditing()
+            c.onQueryChange("overnight", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(3, c.state.value.listed.size)
+            assertTrue(
+                c.state.value.listed
+                    .any { it.place.title == "Camping Represa" },
+            )
+
+            c.toggleOvernightFilter(OvernightFilter.Quiet)
+            assertEquals(
+                listOf(quietSpot.uri),
+                c.state.value.listed
+                    .map { it.place.uri },
+            )
+            assertEquals(1, asked.size)
+
+            // Quiet and a service no stay spot tells of: nothing can pass, and a new search asks no spots.
+            c.toggleOvernightFilter(OvernightFilter.Laundry)
+            assertFalse(c.state.value.filters.overnight.canListStaySpot)
+            assertEquals(emptyList(), c.state.value.listed)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(1, asked.size)
+
+            // Quiet alone again: the spots are asked, as Quiet can keep them.
+            c.toggleOvernightFilter(OvernightFilter.Laundry)
+            advanceUntilIdle()
+            assertTrue(OvernightFilters(quiet = true).canListStaySpot)
+            assertEquals(2, asked.size)
+            assertEquals(
+                listOf(quietSpot.uri),
+                c.state.value.listed
+                    .map { it.place.uri },
+            )
+            assertEquals(
+                "Quiet",
+                c.state.value.filters.overnight
+                    .summaryLabel(),
+            )
+        }
 }

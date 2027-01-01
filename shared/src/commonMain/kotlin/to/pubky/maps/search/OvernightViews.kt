@@ -122,8 +122,8 @@ internal fun formatOvernightRating(stars: Double): String {
 }
 
 /**
- * Single horizontal row of icon filter buttons (`Free`, then the icons of the other [OvernightFilter]s)
- * shown in the Overnight view; it scrolls sideways where the screen is narrower, fading out towards a
+ * Single horizontal row of icon filter buttons (`Free`, then the icons of the other [OvernightFilter]s;
+ * `No campsites` only when [includeNoCampsites], `Quiet` only when [includeQuiet]) shown in the Overnight view; it scrolls sideways where the screen is narrower, fading out towards a
  * side while more filters follow there (a filter in view can end just inside the screen's edge). As
  * wide as its filters unless [modifier] says otherwise: beside the bar an empty end would keep touches
  * from the map.
@@ -132,13 +132,16 @@ internal fun formatOvernightRating(stars: Double): String {
 fun OvernightFilterIconRow(
     filters: OvernightFilters,
     includeNoCampsites: Boolean,
+    includeQuiet: Boolean,
     onToggle: (OvernightFilter) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = Space.lg, vertical = Space.xs),
 ) {
     val visibleFilters =
-        remember(includeNoCampsites) {
-            OvernightFilter.entries.filter { it != OvernightFilter.NoCampsites || includeNoCampsites }
+        remember(includeNoCampsites, includeQuiet) {
+            OvernightFilter.entries.filter {
+                (it != OvernightFilter.NoCampsites || includeNoCampsites) && (it != OvernightFilter.Quiet || includeQuiet)
+            }
         }
     val listState = rememberLazyListState()
     LazyRow(
@@ -241,6 +244,10 @@ private fun OvernightFilterIcon(
 
         OvernightFilter.Laundry -> {
             Icon(AppIcons.LocalLaundryService, contentDescription = null, tint = tint)
+        }
+
+        OvernightFilter.Quiet -> {
+            Icon(AppIcons.Bedtime, contentDescription = null, tint = tint)
         }
 
         OvernightFilter.OpenNow -> {
@@ -574,6 +581,7 @@ internal fun OvernightSpotCard(
     val maxLengthText = remember(result.osmDetails, unit) { result.osmDetails?.maxLengthText(unit) }
     val maxHeightText = remember(result.osmDetails, unit) { result.osmDetails?.maxHeightText(unit) }
     val lastStayText = remember(result.stay) { result.stay?.lastStayText() }
+    val groundTexts = remember(result.stay) { result.stay?.groundTexts().orEmpty() }
     val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_CARD_THRESHOLD
     val a11yActions =
         buildList {
@@ -760,6 +768,7 @@ internal fun OvernightSpotCard(
                                 opening != null ||
                                 maxLengthText != null ||
                                 maxHeightText != null ||
+                                groundTexts.isNotEmpty() ||
                                 lastStayText != null
                         if (hasServices) {
                             FlowRow(
@@ -777,7 +786,7 @@ internal fun OvernightSpotCard(
                                         color = if (opening.open) successColor else MaterialTheme.colorScheme.error,
                                     )
                                 }
-                                for (limit in listOfNotNull(maxLengthText, maxHeightText)) {
+                                for (limit in listOfNotNull(maxLengthText, maxHeightText) + groundTexts) {
                                     Text(
                                         text = limit,
                                         style = MaterialTheme.typography.bodySmall,

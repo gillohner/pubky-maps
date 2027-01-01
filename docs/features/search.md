@@ -14,7 +14,7 @@ referenced on Pubky). Without a connection, and in Offline mode, it answers from
   first ([Events](#events)).
 - Search by Pubky tag (`#coffee`, `#coffee #cake`, `schober #coffee`, `events #meetup`).
 - Narrow the list to **This area**, **Places**, **Events**, overnight options (**Free**, **Power**,
-  **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Open now**,
+  **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Quiet**, **Open now**,
   **Open all year**, **No campsites**) or a `#tag`, or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
 - Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
@@ -346,7 +346,7 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   **Overnight** on the search page opens the dedicated Overnight map view directly from the map:
   instead of a draggable results list, pins show price (`"Free"`, short fee, or `"Paid"`) or kind,
   a single horizontal row of 48 dp filters (**Free** as a round-ended pill, plus icons for
-  **Power**, **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Open now**,
+  **Power**, **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Quiet** (a moon), **Open now**,
   **Open all year**, **No campsites**, each named for TalkBack and on a long press) sits under the bar on a
   phone and beside it on a wide screen (all in view on a landscape tablet); where they do not all
   fit it scrolls sideways out to the screen's edge, fading out towards a side while more filters
@@ -367,8 +367,14 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   a **Slept here** stay on that no map has, such as a quiet lay-by: a row, pin and card named
   **Stay spot** with a bed icon and how many stays it holds ("2 stays"). Its Overnight card also
   has the mean of the stays' stars with how many gave any when more than one ("4.3 (2)"), the
-  newest night slept there ("Last stay 30 Dec 2026") and the photo of the newest stay that has one,
-  all read from the same Posts with no request of their own. They come before the photo and stars
+  newest night slept there ("Last stay 30 Dec 2026"), how quiet and how level it is as most stays
+  that said so said ("Quiet", "Some noise" or "Noisy"; "Level ground" or "Sloped"; a tie goes to
+  the newest answer) and the photo of the newest stay that has one, all read from the same Posts
+  with no request of their own. **Quiet**, offered where the search lists stay spots (an Overnight,
+  motorhome or campsite search of the map in view and the Overnight view; not along a route, nor
+  for a name whose results are all overnight sites), keeps the stay spots most of whose
+  stays said "Quiet": maps say nothing of noise, so it lists no OpenStreetMap site, and offline it
+  says `"Quiet comes from stays on Pubky, which need a connection"`. They come before the photo and stars
   the card has from elsewhere (the place's cached page, Mangrove), and with stars from its stays
   the card asks Mangrove for none.
   Its page has those stays

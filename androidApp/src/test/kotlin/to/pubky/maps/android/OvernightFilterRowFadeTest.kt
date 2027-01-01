@@ -70,6 +70,7 @@ class OvernightFilterRowFadeTest {
                         OvernightFilterIconRow(
                             filters = OvernightFilters(),
                             includeNoCampsites = true,
+                            includeQuiet = true,
                             onToggle = {},
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
