@@ -26,6 +26,7 @@ import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.map.AddSpotUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.place.LocalRemoteImage
@@ -72,10 +73,12 @@ class OvernightViewScreenshotTest {
         staySpot: Boolean = false,
         firstName: String? = null,
         photo: Boolean = true,
+        pickingSpot: Boolean = false,
     ) {
         val theme = if (dark) "dark" else "light"
         val variant =
-            (if (staySpot) "-stay-spot" else "") +
+            (if (pickingSpot) "-add-spot" else "") +
+                (if (staySpot) "-stay-spot" else "") +
                 (if (largeFont) "-large-font" else "") +
                 (if (firstName != null) "-long-name" else "") +
                 (if (photo) "" else "-no-photo")
@@ -90,7 +93,9 @@ class OvernightViewScreenshotTest {
         ) {
             ScreenshotTheme {
                 CompositionLocalProvider(LocalRemoteImage provides StandInImage) {
-                    if (staySpot) {
+                    if (pickingSpot) {
+                        OvernightViewSampleScreen(sampleState, ulm, pickingSpot = true)
+                    } else if (staySpot) {
                         OvernightViewSampleScreen(staySpotState, katoomba)
                     } else {
                         OvernightViewSampleScreen(
@@ -270,6 +275,7 @@ class OvernightViewScreenshotTest {
         state: SearchState,
         userLocation: GeoPoint,
         extras: Map<String, OvernightSpotExtras> = sampleExtras,
+        pickingSpot: Boolean = false,
     ) {
         val dark = isSystemInDarkTheme()
         MapScreen(
@@ -290,6 +296,7 @@ class OvernightViewScreenshotTest {
                     actions = SearchActions(),
                     overnightExtras = extras + (staySpotUri to checkNotNull(staySummary.overnightExtras())),
                 ),
+            addSpot = AddSpotUi(picking = pickingSpot, onStart = {}, onBack = {}, onPick = {}),
         ) {
             Box(
                 modifier = Modifier.fillMaxSize().background(placeholderMapColor(dark)),
@@ -344,4 +351,20 @@ class OvernightViewScreenshotTest {
 
     @Test
     fun overnightStaySpotTabletDark() = capture(Device.Tablet, dark = true, staySpot = true)
+
+    /** Add a spot: the pin in the middle of the map, its bar in the search bar's place, Pick this spot in the card's. */
+    @Test
+    fun overnightAddSpotPhoneLight() = capture(Device.Phone, dark = false, pickingSpot = true)
+
+    @Test
+    fun overnightAddSpotPhoneDark() = capture(Device.Phone, dark = true, pickingSpot = true)
+
+    @Test
+    fun overnightAddSpotPhoneLargeFontLight() = capture(Device.Phone, dark = false, largeFont = true, pickingSpot = true)
+
+    @Test
+    fun overnightAddSpotTabletLight() = capture(Device.Tablet, dark = false, pickingSpot = true)
+
+    @Test
+    fun overnightAddSpotTabletDark() = capture(Device.Tablet, dark = true, pickingSpot = true)
 }

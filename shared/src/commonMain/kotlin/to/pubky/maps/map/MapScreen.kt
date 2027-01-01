@@ -18,6 +18,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -48,6 +50,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +79,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -88,7 +92,9 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.account.AccountUser
@@ -104,6 +110,7 @@ import to.pubky.maps.routing.RouteEmissionZoneWarning
 import to.pubky.maps.search.OvernightBottomCardPager
 import to.pubky.maps.search.OvernightFilterIconRow
 import to.pubky.maps.search.OvernightSpotExtras
+import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.RecentSearch
 import to.pubky.maps.search.SEARCH_HINT
 import to.pubky.maps.search.SEARCH_OFFLINE_HINT
@@ -117,6 +124,7 @@ import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.categoryOnMap
+import to.pubky.maps.search.pinIcon
 import to.pubky.maps.search.recentsFor
 import to.pubky.maps.search.showsSkeleton
 import to.pubky.maps.search.statusLine
@@ -124,6 +132,7 @@ import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
 import to.pubky.maps.ui.LocalTransitionScopes
+import to.pubky.maps.ui.MapColors
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.RideFade
@@ -229,6 +238,25 @@ data class RoutePickPrompt(
 )
 
 /**
+ * **Add a spot** in the Overnight view, for a place to sleep that the map does not have yet: [onStart]
+ * puts a pin in the middle of the map, which the user moves the map under. While [picking], the bar
+ * says so with [onBack], and **Pick this spot** gives [onPick] the point under the pin's tip, in the
+ * map's dp.
+ */
+data class AddSpotUi(
+    val picking: Boolean,
+    val onStart: () -> Unit,
+    val onBack: () -> Unit,
+    val onPick: (DpOffset) -> Unit,
+)
+
+/** What the bar says while the pin of [AddSpotUi] is placed. */
+const val ADD_SPOT_PROMPT = "Move the map to put the pin on the spot"
+
+/** The button that takes the point under the pin of [AddSpotUi]. */
+const val PICK_THIS_SPOT = "Pick this spot"
+
+/**
  * The map screen: [map] fills the screen, the controls sit on top of it inside the safe area. The
  * search bar top start with Settings beside it (with a dot while [updateReady]), my location bottom
  * end with the data credits under it in the bottom start corner, and the sheet of [placePage], else
@@ -281,6 +309,8 @@ fun MapScreen(
     startSearch: StartSearch? = null,
     /** When non-null, hides the route panel/sheet and prompts the user to tap a place or drop a pin. */
     routePickPrompt: RoutePickPrompt? = null,
+    /** The Overnight view's Add a spot; null where it is not offered. */
+    addSpot: AddSpotUi? = null,
     /** The credits of what the map shows, for the Map data panel; null: the map style's [attribution] alone. */
     mapData: MapDataUi? = null,
     controls: MapControlsUi = MapControlsUi(),
@@ -352,6 +382,12 @@ fun MapScreen(
         )
     val pickingMode = areaPicker != null || foragingPicker != null
     val plannedAlongShown = plannedAlongSearch != null && guidance == null && !pickingMode
+    // The pin of Add a spot takes the Overnight view's place: its bar the search bar's, its button the card's.
+    // A page that opens meanwhile (a link) ends the pick and shows: it is never left hidden under the pin.
+    val pageOpen = placePage != null || transitRoute != null || collection != null || track != null
+    val spotPicking = addSpot?.picking == true && !pageOpen && !pickingMode && guidance == null && !plannedAlongShown
+    val endPick by rememberUpdatedState(addSpot?.onBack)
+    LaunchedEffect(pageOpen, addSpot?.picking) { if (pageOpen && addSpot?.picking == true) endPick?.invoke() }
     val mapTaken = guidance != null || pickingMode || plannedAlongShown
     LaunchedEffect(mapTaken) {
         if (mapTaken) {
@@ -385,10 +421,12 @@ fun MapScreen(
         val panelWidth = sidePanelWidth(maxWidth)
         val mode = search?.state?.mode ?: SearchMode.Idle
         // A place's page, else a tapped transit line's, else a collection's, else an open track's: one sheet or panel at a time.
-        val page = if (routePickPrompt != null || plannedAlongShown) null else (placePage ?: transitRoute ?: collection ?: track)
+        val page =
+            if (routePickPrompt != null || plannedAlongShown || spotPicking) null else (placePage ?: transitRoute ?: collection ?: track)
         val overnightShown =
             routePickPrompt == null &&
                 !plannedAlongShown &&
+                !spotPicking &&
                 search != null &&
                 mode == SearchMode.Results &&
                 search.state.overnightView &&
@@ -423,25 +461,11 @@ fun MapScreen(
                 }
 
                 routePickPrompt != null -> {
-                    { mod ->
-                        Surface(
-                            modifier = mod.fillMaxWidth().heightIn(min = SearchBarHeight),
-                            shape = pillShape(SearchBarHeight),
-                            color = MapSurfaces.control,
-                            border = MapSurfaces.edge,
-                            shadowElevation = Elevation.raised,
-                        ) {
-                            Row(
-                                Modifier.heightIn(min = SearchBarHeight).padding(end = Space.lg),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                IconButton(onClick = routePickPrompt.onBack) {
-                                    Icon(AppIcons.ArrowBack, contentDescription = "Back")
-                                }
-                                Text(routePickPrompt.title, style = MaterialTheme.typography.bodyLarge)
-                            }
-                        }
-                    }
+                    { mod -> PickPromptBar(routePickPrompt.title, routePickPrompt.onBack, mod) }
+                }
+
+                spotPicking -> {
+                    { mod -> PickPromptBar(ADD_SPOT_PROMPT, addSpot.onBack, mod) }
                 }
 
                 else -> {
@@ -468,7 +492,8 @@ fun MapScreen(
                 connected = controls.connected,
                 regions = regions != null,
                 region = regions?.notice,
-                searchThisArea = search != null && search.state.canSearchThisArea && page == null,
+                // Not over the pin of Add a spot: moving the map there places the pin, it asks for no search.
+                searchThisArea = search != null && search.state.canSearchThisArea && page == null && !spotPicking,
                 missing = chipParts,
                 dismissedParts = dismissedParts,
                 update = update != null,
@@ -547,6 +572,15 @@ fun MapScreen(
                 guidance == null
         if (!trackSheet) SideEffect { reportCover(null) }
         map()
+        // The pin of Add a spot stands in the middle of the map, its tip on the point it picks; the map moves under it.
+        // A plain dropped pin (a dot, not a bed), so it is told apart from the Overnight results' pins under it.
+        if (spotPicking) {
+            Image(
+                painter = rememberVectorPainter(remember { pinIcon(PlaceKind.Other, MapColors.Pin) }),
+                contentDescription = null,
+                modifier = Modifier.align(Alignment.Center).offset(y = -SpotPinSize.height / 2).size(SpotPinSize),
+            )
+        }
         val buttons =
             MapButtons(
                 turned = chrome.turned,
@@ -555,6 +589,7 @@ fun MapScreen(
                 onMyLocation = onMyLocation,
                 layers = layers,
                 onOpenLayers = { layersOpen = true },
+                onAddSpot = addSpot?.onStart?.takeIf { overnightShown },
             )
         val closePanels = searchPage || startSearch != null
         val composerShown = placePage?.composer != null && placePage.composerOpen && !pickingMode && guidance == null && !closePanels
@@ -1007,6 +1042,14 @@ fun MapScreen(
                                                 horizontalPadding = 0.dp,
                                             )
                                         }
+                                        if (spotPicking) {
+                                            Spacer(Modifier.height(MapButtonGap))
+                                            // The middle of the screen, where the map is: the pin's tip.
+                                            PickSpotBar(
+                                                onPick = { addSpot.onPick(DpOffset(screenWidth / 2, screenHeight / 2)) },
+                                                modifier = if (wide) Modifier.widthIn(max = 480.dp) else Modifier.fillMaxWidth(),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1218,6 +1261,9 @@ fun MapScreen(
             }
         }
         if (missingOpen) SystemBack { missingOpen = false }
+        // A panel open over the pin takes Back first, whichever opened last; the pick ends with the next Back.
+        val panelOverPick = layersShown || offlineShown || missingOpen || mapDataOpen || foragingOpen || emissionZone != null
+        if (spotPicking && !panelOverPick) SystemBack { addSpot.onBack() }
         MissingServicesPanel(
             visible = missingOpen,
             parts = chipParts,
@@ -1456,6 +1502,8 @@ private data class MapButtons(
     val onMyLocation: () -> Unit,
     val layers: MapLayersUi?,
     val onOpenLayers: () -> Unit,
+    /** The Overnight view's Add a spot; null where it is not offered. */
+    val onAddSpot: (() -> Unit)? = null,
 )
 
 /**
@@ -1524,6 +1572,14 @@ private fun MapButtonStack(
         if (buttons.zoomShown) {
             ZoomButtons(buttons.controls.onZoomIn, buttons.controls.onZoomOut, enabled = riding)
         }
+        buttons.onAddSpot?.let { onAddSpot ->
+            MapButton(
+                icon = AppIcons.AddLocation,
+                contentDescription = "Add a spot",
+                onClick = onAddSpot,
+                enabled = riding,
+            )
+        }
         buttons.layers?.let { layers ->
             // Tinted while the map is not as it starts (another map type, a layer that is off by
             // default switched on), as the voice switch is while it speaks; TalkBack names them.
@@ -1546,6 +1602,57 @@ private fun MapButtonStack(
             stateDescription = if (following) "Following" else null,
             enabled = riding,
         )
+    }
+}
+
+/** The pin of Add a spot, as big as a picked result's pin. */
+private val SpotPinSize = DpSize(30.dp, 37.dp)
+
+/** The bar in the search bar's place while something is picked on the map: Back and what to do. */
+@Composable
+private fun PickPromptBar(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth().heightIn(min = SearchBarHeight),
+        shape = pillShape(SearchBarHeight),
+        color = MapSurfaces.control,
+        border = MapSurfaces.edge,
+        shadowElevation = Elevation.raised,
+    ) {
+        Row(
+            Modifier.heightIn(min = SearchBarHeight).padding(end = Space.lg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(AppIcons.ArrowBack, contentDescription = "Back")
+            }
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+/** Under the pin of Add a spot, in the Overnight card's place: the one button that takes the point. */
+@Composable
+private fun PickSpotBar(
+    onPick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MapSurfaces.control,
+        border = MapSurfaces.edge,
+        shadowElevation = Elevation.raised,
+    ) {
+        Button(
+            onClick = onPick,
+            modifier = Modifier.fillMaxWidth().padding(Space.md).heightIn(min = TouchTarget),
+        ) {
+            Text(PICK_THIS_SPOT)
+        }
     }
 }
 

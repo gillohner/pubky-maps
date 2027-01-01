@@ -344,7 +344,8 @@ to the account that saw them.
 ## Dropped pins
 
 A long-press anywhere on the map drops a pin there, also on a point of interest. It does nothing
-while an area is picked for download. The pin's page is named by its coordinates and says
+while an area is picked for download or the pin of the Overnight view's **Add a spot** is placed;
+**Pick this spot** there opens the same page for the point under that pin ([Search](search.md)). The pin's page is named by its coordinates and says
 "Dropped pin".
 
 A spot to sleep that no map has, such as a quiet lay-by, is logged from its pin: **Slept here**

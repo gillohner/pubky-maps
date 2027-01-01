@@ -294,7 +294,10 @@ internal class MapStyleLayersInput(
     val poiTiles: PoiTiles,
     val guiding: Boolean,
     val transitGuiding: Boolean,
-    val pickingArea: Boolean,
+    /** An area or the spot of Add a spot is picked: taps on pins open nothing. */
+    val mapTapsBlocked: Boolean,
+    /** The pin of Add a spot is placed: no result is drawn as the focused one, whose pin would look like it. */
+    val pickingSpot: Boolean = false,
     val alongRouteOpen: Boolean = false,
     val locationState: LocationState,
     val foraging: ForagingMapState,
@@ -308,6 +311,15 @@ internal class MapStyleLayersInput(
     val routes: MapStyleRouteState,
     val pins: MapStylePinState,
 )
+
+/**
+ * Whether a tap on a foraging cell, forest or find opens its panel: not while the along-route search is open,
+ * nor while an area or the spot of Add a spot is picked (the panel would cover the pin and its button).
+ */
+internal fun foragingPinOpens(
+    alongRouteOpen: Boolean,
+    mapTapsBlocked: Boolean,
+): Boolean = !alongRouteOpen && !mapTapsBlocked
 
 /**
  * Draws the map type, overlay layers, tracks, routes, POIs, bookmarks and search pins into
@@ -348,7 +360,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
     val routes = input.routes
     val transitStopHandler: (TransitVectorStop) -> Boolean = { stop ->
         val handler = routes.onSelectTransitStop
-        if (mapTapBlocked(input.transitGuiding, input.pickingArea) || handler == null) {
+        if (mapTapBlocked(input.transitGuiding, input.mapTapsBlocked) || handler == null) {
             false
         } else {
             handler(stop)
@@ -410,9 +422,13 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             null
         }
     val selectedSearchResult =
-        if (overnightPinsActive) searchPins.focusedOvernightResult else searchPins?.selected
+        when {
+            input.pickingSpot -> null
+            overnightPinsActive -> searchPins.focusedOvernightResult
+            else -> searchPins?.selected
+        }
     val pickSearchResult: (SearchResult) -> Unit = { result ->
-        if (search != null && !mapTapBlocked(input.guiding, input.pickingArea)) {
+        if (search != null && !mapTapBlocked(input.guiding, input.mapTapsBlocked)) {
             if (overnightPinsActive) {
                 search.controller.focusOvernightResult(result)
             } else {
@@ -438,7 +454,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
         locationIndicator = { UserLocationIndicator(input.locationState, routes.estimatedLocation) },
         savedPins = if (pins.collectionData == null) pins.savedPins else emptyList(),
         onSelectSavedPin = select@{ entry ->
-            if (mapTapBlocked(input.transitGuiding, input.pickingArea)) return@select
+            if (mapTapBlocked(input.transitGuiding, input.mapTapsBlocked)) return@select
             input.savedPinJob.value?.cancel()
             val findOverture = input.places?.findOverturePlace
             if (entry.pointPage || osmIdFromUrl(entry.place) != null || findOverture == null) {
@@ -514,17 +530,17 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             val foraging = input.foraging
             foraging.cellsState.value?.let { shown ->
                 ForagingPins(shown, under = poiBase?.streetNames) { cell ->
-                    if (!input.alongRouteOpen) foraging.openCell(cell)
+                    if (foragingPinOpens(input.alongRouteOpen, input.mapTapsBlocked)) foraging.openCell(cell)
                 }
             }
             foraging.forestsState.value?.let { shown ->
                 ForagingForestPins(shown, under = poiBase?.streetNames) { forest ->
-                    if (!input.alongRouteOpen) foraging.openForest(forest)
+                    if (foragingPinOpens(input.alongRouteOpen, input.mapTapsBlocked)) foraging.openForest(forest)
                 }
             }
             foraging.findsState.value?.let { shown ->
                 ForagingFindPins(shown, under = poiBase?.streetNames) { find ->
-                    if (!input.alongRouteOpen) foraging.openFind(find)
+                    if (foragingPinOpens(input.alongRouteOpen, input.mapTapsBlocked)) foraging.openFind(find)
                 }
             }
             foraging.pickedCellState.value?.let { picked ->
@@ -535,7 +551,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
                 dark = input.dark,
                 satellite = detailLayers.satelliteActive,
                 onSelect = { place ->
-                    if (!mapTapBlocked(input.transitGuiding, input.pickingArea)) openTapped(place)
+                    if (!mapTapBlocked(input.transitGuiding, input.mapTapsBlocked)) openTapped(place)
                 },
             )
             if (poiBase != null && pubkyPois.highlights.isNotEmpty()) {
@@ -550,7 +566,7 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
                 )
             }
             val onClusterTap =
-                if (mapTapBlocked(input.guiding || input.transitGuiding, input.pickingArea)) null else pins.onClusterTarget
+                if (mapTapBlocked(input.guiding || input.transitGuiding, input.mapTapsBlocked)) null else pins.onClusterTarget
             if (pubkyPois.dots.isNotEmpty()) {
                 MapPlacesPins(
                     pubkyPois,
@@ -758,6 +774,16 @@ fun MapPinAndRouteOverlays(
 /** Sentinel key in [MapRouteUiState.uncoveredMapState] for the phone results sheet's uncovered map room. */
 internal const val RESULTS_UNCOVERED_KEY = "search:results"
 
+/**
+ * Whether the Overnight view offers Add a spot ([AddSpotUi]): its results are shown, places can be
+ * opened and no route is guiding. Where it is not, a pin being placed is taken away.
+ */
+internal fun addSpotOffered(
+    search: SearchState?,
+    placesAvailable: Boolean,
+    guiding: Boolean,
+): Boolean = search != null && search.overnightView && search.mode == SearchMode.Results && placesAvailable && !guiding
+
 /** Which owner key tags an uncovered map room reported by [MapScreen]: an open place/route, a collection, or open search results. */
 internal fun uncoveredMapTargetKey(
     placeUri: String?,
@@ -812,8 +838,13 @@ class MapRouteUiState(
     val routeDragActiveState: MutableState<RouteDragActive?> = mutableStateOf(null),
     val routeThroughRemoveIndexState: MutableState<Int?> = mutableStateOf(null),
     val onOvernightDirectionsState: MutableState<(to.pubky.maps.search.SearchResult) -> Unit> = mutableStateOf({}),
+    /** Whether the pin of the Overnight view's Add a spot is being placed ([AddSpotUi]). */
+    val pickingSpotState: MutableState<Boolean> = mutableStateOf(false),
 ) {
     val pickingArea: Boolean get() = pickingAreaState.value
+
+    /** While an area or the spot of Add a spot is picked, a tap or long-press on the map opens nothing. */
+    val mapTapsBlocked: Boolean get() = pickingAreaState.value || pickingSpotState.value
 
     fun roomsOf(uri: String): Flow<DpRect?> = snapshotFlow { uncoveredMapState.value?.takeIf { it.first == uri }?.second }
 
@@ -833,6 +864,7 @@ fun rememberMapRouteUiState(): MapRouteUiState {
     val choosingEndState = rememberSaveable(stateSaver = RouteEndChoiceSaver) { mutableStateOf<RouteEndChoice?>(null) }
     val pickingMapEndState = rememberSaveable(stateSaver = RouteEndChoiceSaver) { mutableStateOf<RouteEndChoice?>(null) }
     val pickingAreaState = remember { mutableStateOf(false) }
+    val pickingSpotState = rememberSaveable { mutableStateOf(false) }
     val trackMarkState = rememberSaveable(stateSaver = TrackMarkAtSaver) { mutableStateOf<TrackMarkAt?>(null) }
     val savedPinJobState = remember { mutableStateOf<Job?>(null) }
     val onMapRoutePickState = remember { mutableStateOf<((PlaceRef) -> Unit)?>(null) }
@@ -873,6 +905,7 @@ fun rememberMapRouteUiState(): MapRouteUiState {
         choosingEndState,
         pickingMapEndState,
         pickingAreaState,
+        pickingSpotState,
         trackMarkState,
         savedPinJobState,
         onMapRoutePickState,
@@ -913,6 +946,7 @@ fun rememberMapRouteUiState(): MapRouteUiState {
             choosingEndState = choosingEndState,
             pickingMapEndState = pickingMapEndState,
             pickingAreaState = pickingAreaState,
+            pickingSpotState = pickingSpotState,
             trackMarkState = trackMarkState,
             savedPinJobState = savedPinJobState,
             onMapRoutePickState = onMapRoutePickState,
@@ -1692,7 +1726,31 @@ private fun MapRouteScreen(
     val mapState = map.mapState
     val places = context.places
     val layerStatusPresentation = rememberLayerStatusPresentation(ui = ui, map = map)
+    // Add a spot belongs to the Overnight view: its pin goes when the button does (a new search, Back, a route,
+    // guidance), so the map's taps are never left blocked under no pin.
+    val spotOffered = addSpotOffered(session.searchState, places != null, session.guiding)
+    LaunchedEffect(spotOffered) { if (!spotOffered) ui.pickingSpotState.value = false }
     MapScreen(
+        addSpot =
+            if (spotOffered) {
+                AddSpotUi(
+                    picking = ui.pickingSpotState.value,
+                    onStart = { ui.pickingSpotState.value = true },
+                    onBack = { ui.pickingSpotState.value = false },
+                    onPick = { at ->
+                        // Null only while the map cannot yet convert screen points: the pin stays for another tap.
+                        mapState.positionFromScreenLocation(at)?.let { point ->
+                            // First, before the page opens: openTapped opens nothing while the map's taps are
+                            // blocked, and a page that opens during the pick ends it as Back would.
+                            ui.pickingSpotState.value = false
+                            // The point's own page, as a long-press drops it: Slept here and Add a missing place are there.
+                            session.openTapped(droppedPin(point.latitude, point.longitude))
+                        }
+                    },
+                )
+            } else {
+                null
+            },
         regions = slots.regionsUi,
         attribution = slots.mapCredits,
         mapUnavailable = map.styleRetry.unavailable,
@@ -1818,7 +1876,7 @@ private fun MapRouteScreen(
                                 onUnhandled { event ->
                                     val liveMap = currentMap
                                     val liveSession = currentSession
-                                    if (places != null && !mapTapBlocked(liveSession.transitGuiding, ui.pickingArea) &&
+                                    if (places != null && !mapTapBlocked(liveSession.transitGuiding, ui.mapTapsBlocked) &&
                                         !ui.alongRouteOpenState.value
                                     ) {
                                         // Only highlights whose base style source is drawn count on a tap.
@@ -1927,7 +1985,7 @@ private fun MapRouteScreen(
                                                 liveRoute.points,
                                                 liveDir.throughPoints,
                                             ) != null
-                                    if (places == null || mapTapBlocked(liveSession.transitGuiding, ui.pickingArea) ||
+                                    if (places == null || mapTapBlocked(liveSession.transitGuiding, ui.mapTapsBlocked) ||
                                         ui.alongRouteOpenState.value ||
                                         ui.routeDragActiveState.value != null ||
                                         routeHit ||

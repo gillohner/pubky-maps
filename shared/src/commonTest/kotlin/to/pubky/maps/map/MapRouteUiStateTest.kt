@@ -8,6 +8,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.search.OVERNIGHT_QUERY
+import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -55,6 +58,61 @@ class MapRouteUiStateTest {
             assertNull(ui.collectionLinkedGenState.value)
             assertEquals(PageRoom(rect, sheetAtTop = true), ui.pageRoomsOf("place-a").first())
         }
+
+    @Test
+    fun placingThePinOfAddASpotBlocksMapTapsAsPickingAnAreaDoes() {
+        val ui =
+            MapRouteUiState(
+                tappedState = mutableStateOf<PlaceRef?>(null),
+                routeHostPlaceState = mutableStateOf<PlaceRef?>(null),
+                choosingEndState = mutableStateOf<RouteEndChoice?>(null),
+                pickingMapEndState = mutableStateOf<RouteEndChoice?>(null),
+                pickingAreaState = mutableStateOf(false),
+                trackMarkState = mutableStateOf<TrackMarkAt?>(null),
+                savedPinJobState = mutableStateOf(null),
+                onMapRoutePickState = mutableStateOf(null),
+                guidedTappedPlaceState = mutableStateOf<PlaceRef?>(null),
+                mapDataShown = mutableStateOf(false),
+                uncoveredMapState = mutableStateOf<Pair<String, DpRect>?>(null),
+                sheetAtTopState = mutableStateOf(false),
+                cardCoverState = mutableStateOf<Dp?>(null),
+                trackCardPlacedForState = mutableLongStateOf(-1L),
+                sheetMovedState = mutableStateOf(false),
+            )
+        assertFalse(ui.mapTapsBlocked)
+
+        ui.pickingSpotState.value = true
+        assertTrue(ui.mapTapsBlocked)
+        // Placing the pin is no area pick: the map keeps its layers.
+        assertFalse(ui.pickingArea)
+
+        ui.pickingSpotState.value = false
+        ui.pickingAreaState.value = true
+        assertTrue(ui.mapTapsBlocked)
+    }
+
+    @Test
+    fun foragingPinsOpenNoPanelWhileThePinOfAddASpotOrAnAreaIsPicked() {
+        assertTrue(foragingPinOpens(alongRouteOpen = false, mapTapsBlocked = false))
+        // The panel would cover the pin and Pick this spot.
+        assertFalse(foragingPinOpens(alongRouteOpen = false, mapTapsBlocked = true))
+        assertFalse(foragingPinOpens(alongRouteOpen = true, mapTapsBlocked = false))
+    }
+
+    @Test
+    fun addASpotIsOfferedOnlyOverTheOvernightViewsResultsWithPlacesAndNoGuidance() {
+        val overnight =
+            SearchState(mode = SearchMode.Results, query = OVERNIGHT_QUERY, resultsQuery = OVERNIGHT_QUERY, overnightView = true)
+        assertTrue(addSpotOffered(overnight, placesAvailable = true, guiding = false))
+
+        // Each of these takes the button and so the pin away, else the map's taps would stay blocked under no pin.
+        assertFalse(addSpotOffered(null, placesAvailable = true, guiding = false))
+        assertFalse(addSpotOffered(overnight.copy(overnightView = false), placesAvailable = true, guiding = false))
+        assertFalse(addSpotOffered(overnight.copy(mode = SearchMode.Editing), placesAvailable = true, guiding = false))
+        assertFalse(addSpotOffered(overnight.copy(mode = SearchMode.Idle), placesAvailable = true, guiding = false))
+        assertFalse(addSpotOffered(overnight, placesAvailable = false, guiding = false))
+        assertFalse(addSpotOffered(overnight, placesAvailable = true, guiding = true))
+    }
 
     @Test
     fun uncoveredMapTargetKeyPrefersPlaceThenCollectionThenOpenSearchResults() {
