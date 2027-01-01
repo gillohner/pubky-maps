@@ -92,6 +92,14 @@ class MapRouteUiStateTest {
     }
 
     @Test
+    fun foragingPinsOpenNoPanelWhileThePinOfAddASpotOrAnAreaIsPicked() {
+        assertTrue(foragingPinOpens(alongRouteOpen = false, mapTapsBlocked = false))
+        // The panel would cover the pin and Pick this spot.
+        assertFalse(foragingPinOpens(alongRouteOpen = false, mapTapsBlocked = true))
+        assertFalse(foragingPinOpens(alongRouteOpen = true, mapTapsBlocked = false))
+    }
+
+    @Test
     fun addASpotIsOfferedOnlyOverTheOvernightViewsResultsWithPlacesAndNoGuidance() {
         val overnight =
             SearchState(mode = SearchMode.Results, query = OVERNIGHT_QUERY, resultsQuery = OVERNIGHT_QUERY, overnightView = true)

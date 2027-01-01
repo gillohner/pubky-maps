@@ -383,7 +383,11 @@ fun MapScreen(
     val pickingMode = areaPicker != null || foragingPicker != null
     val plannedAlongShown = plannedAlongSearch != null && guidance == null && !pickingMode
     // The pin of Add a spot takes the Overnight view's place: its bar the search bar's, its button the card's.
-    val spotPicking = addSpot?.picking == true && !pickingMode && guidance == null && !plannedAlongShown
+    // A page that opens meanwhile (a link) ends the pick and shows: it is never left hidden under the pin.
+    val pageOpen = placePage != null || transitRoute != null || collection != null || track != null
+    val spotPicking = addSpot?.picking == true && !pageOpen && !pickingMode && guidance == null && !plannedAlongShown
+    val endPick by rememberUpdatedState(addSpot?.onBack)
+    LaunchedEffect(pageOpen, addSpot?.picking) { if (pageOpen && addSpot?.picking == true) endPick?.invoke() }
     val mapTaken = guidance != null || pickingMode || plannedAlongShown
     LaunchedEffect(mapTaken) {
         if (mapTaken) {
@@ -1257,7 +1261,9 @@ fun MapScreen(
             }
         }
         if (missingOpen) SystemBack { missingOpen = false }
-        if (spotPicking) SystemBack { addSpot.onBack() }
+        // A panel open over the pin takes Back first, whichever opened last; the pick ends with the next Back.
+        val panelOverPick = layersShown || offlineShown || missingOpen || mapDataOpen || foragingOpen || emissionZone != null
+        if (spotPicking && !panelOverPick) SystemBack { addSpot.onBack() }
         MissingServicesPanel(
             visible = missingOpen,
             parts = chipParts,

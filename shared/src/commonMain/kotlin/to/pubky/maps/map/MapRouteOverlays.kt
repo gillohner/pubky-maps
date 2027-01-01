@@ -313,6 +313,15 @@ internal class MapStyleLayersInput(
 )
 
 /**
+ * Whether a tap on a foraging cell, forest or find opens its panel: not while the along-route search is open,
+ * nor while an area or the spot of Add a spot is picked (the panel would cover the pin and its button).
+ */
+internal fun foragingPinOpens(
+    alongRouteOpen: Boolean,
+    mapTapsBlocked: Boolean,
+): Boolean = !alongRouteOpen && !mapTapsBlocked
+
+/**
  * Draws the map type, overlay layers, tracks, routes, POIs, bookmarks and search pins into
  * `rememberMapState`.
  */
@@ -521,17 +530,17 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
             val foraging = input.foraging
             foraging.cellsState.value?.let { shown ->
                 ForagingPins(shown, under = poiBase?.streetNames) { cell ->
-                    if (!input.alongRouteOpen) foraging.openCell(cell)
+                    if (foragingPinOpens(input.alongRouteOpen, input.mapTapsBlocked)) foraging.openCell(cell)
                 }
             }
             foraging.forestsState.value?.let { shown ->
                 ForagingForestPins(shown, under = poiBase?.streetNames) { forest ->
-                    if (!input.alongRouteOpen) foraging.openForest(forest)
+                    if (foragingPinOpens(input.alongRouteOpen, input.mapTapsBlocked)) foraging.openForest(forest)
                 }
             }
             foraging.findsState.value?.let { shown ->
                 ForagingFindPins(shown, under = poiBase?.streetNames) { find ->
-                    if (!input.alongRouteOpen) foraging.openFind(find)
+                    if (foragingPinOpens(input.alongRouteOpen, input.mapTapsBlocked)) foraging.openFind(find)
                 }
             }
             foraging.pickedCellState.value?.let { picked ->
@@ -1731,6 +1740,8 @@ private fun MapRouteScreen(
                     onPick = { at ->
                         // Null only while the map cannot yet convert screen points: the pin stays for another tap.
                         mapState.positionFromScreenLocation(at)?.let { point ->
+                            // First, before the page opens: openTapped opens nothing while the map's taps are
+                            // blocked, and a page that opens during the pick ends it as Back would.
                             ui.pickingSpotState.value = false
                             // The point's own page, as a long-press drops it: Slept here and Add a missing place are there.
                             session.openTapped(droppedPin(point.latitude, point.longitude))

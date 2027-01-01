@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ import to.pubky.maps.map.AddSpotUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
 import to.pubky.maps.map.PICK_THIS_SPOT
+import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceRef
@@ -46,6 +48,7 @@ import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
+import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.PubkyMapsTheme
 
 /**
@@ -98,6 +101,8 @@ class OvernightAddSpotTest {
         search: SearchState,
         actions: SearchActions,
         addSpot: AddSpotUi?,
+        placePage: PlacePageSlot? = null,
+        missing: Set<ServicePart> = emptySet(),
     ) {
         PubkyMapsTheme {
             CompositionLocalProvider(LocalRemoteImage provides StandInImage) {
@@ -113,6 +118,8 @@ class OvernightAddSpotTest {
                     onOpenYou = {},
                     search = MapSearch(state = search, recents = emptyList(), userLocation = nairobi, actions = actions),
                     addSpot = addSpot,
+                    placePage = placePage,
+                    missing = missing,
                 ) {
                     Box(Modifier.fillMaxSize().background(placeholderMapColor(false)))
                 }
@@ -190,6 +197,59 @@ class OvernightAddSpotTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText(ADD_SPOT_PROMPT).assertDoesNotExist()
         assertEquals(0, searchBack)
+    }
+
+    @Test
+    fun aPageThatOpensWhileThePinIsPlacedEndsThePickAndShows() {
+        var picking by mutableStateOf(true)
+        var page by mutableStateOf<PlacePageSlot?>(null)
+        compose.setContent {
+            Harness(
+                search = overnight,
+                actions = SearchActions(),
+                addSpot = AddSpotUi(picking = picking, onStart = { picking = true }, onBack = { picking = false }, onPick = {}),
+                placePage = page,
+            )
+        }
+        compose.onNodeWithText(ADD_SPOT_PROMPT).assertIsDisplayed()
+
+        // A link to a place in Dar es Salaam opens while the pin is placed.
+        page = PlacePageSlot(full = false, sheet = { Text("Kipepeo Beach") }, panel = { Text("Kipepeo Beach") })
+        compose.waitForIdle()
+
+        assertEquals(false, picking)
+        compose.onNodeWithText("Kipepeo Beach").assertIsDisplayed()
+        compose.onNodeWithText(ADD_SPOT_PROMPT).assertDoesNotExist()
+        compose.onNodeWithText(PICK_THIS_SPOT).assertDoesNotExist()
+    }
+
+    @Test
+    fun backClosesAPanelOverThePinBeforeItEndsThePick() {
+        var picking by mutableStateOf(false)
+        compose.setContent {
+            Harness(
+                search = overnight,
+                actions = SearchActions(),
+                addSpot = AddSpotUi(picking = picking, onStart = { picking = true }, onBack = { picking = false }, onPick = {}),
+                missing = setOf(ServicePart.Homeserver),
+            )
+        }
+        // The list of missing parts is open, then the pin is placed (the side panel leaves the button free on a tablet).
+        compose.onNodeWithText("Can't reach your homeserver").performClick()
+        compose.onNodeWithText("Some services can't be reached").assertIsDisplayed()
+        picking = true
+        compose.waitForIdle()
+        compose.onNodeWithText(PICK_THIS_SPOT, useUnmergedTree = true).assertExists()
+
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Some services can't be reached").assertDoesNotExist()
+        compose.onNodeWithText(ADD_SPOT_PROMPT).assertIsDisplayed()
+
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText(ADD_SPOT_PROMPT).assertDoesNotExist()
+        compose.onNodeWithText("Jungle Junction").assertIsDisplayed()
     }
 
     @Test
