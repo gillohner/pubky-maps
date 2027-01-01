@@ -505,6 +505,87 @@ class AlongRouteSearchTest {
         }
 
     @Test
+    fun overnightAlongRouteChecksARestAreaThatTakesMotorhomesAndASemicolonCarParkButNotARoad() =
+        runTest {
+            // Before, the rest area and the car park with a dump station were listed although the vehicle
+            // does not fit under their 2 m roof; the road's `motorhome=yes` is an access tag, no stop.
+            fun place(
+                id: Long,
+                name: String,
+                lat: Double,
+                key: String,
+                value: String,
+                facts: Map<String, String>,
+            ) = OfflinePlace(
+                name = name,
+                osm = OsmId(OsmType.Way, id),
+                key = key,
+                value = value,
+                category = categoryOf(key, value, null),
+                point = GeoPoint(lat, 8.5405),
+                facts = facts,
+            )
+            val places =
+                listOf(
+                    place(21, "Raststätte Forch", 47.3731, "highway", "services", mapOf("motorhome" to "yes", "maxheight" to "2.0")),
+                    place(
+                        22,
+                        "Parkplatz Sihl",
+                        47.3736,
+                        "amenity",
+                        "parking;sanitary_dump_station",
+                        mapOf("amenity" to "parking;sanitary_dump_station", "maxheight" to "2.0"),
+                    ),
+                    place(23, "Seestrasse", 47.3741, "highway", "secondary", mapOf("motorhome" to "yes", "maxheight" to "2.0")),
+                    place(24, "Stellplatz Limmat", 47.3746, "tourism", "caravan_site", mapOf("tourism" to "caravan_site")),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(places, "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            vehicleHeightMeters = { 3.0 },
+                        ),
+                    detourSeconds = { points -> points.map { 120.0 } },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, directions)
+            advanceUntilIdle()
+            assertEquals(
+                setOf("Seestrasse", "Stellplatz Limmat"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(2, controller.state.value.hiddenTooShortCount)
+        }
+
+    @Test
     fun routePointsAheadSkipsAlreadyPassedSegmentAndSamplesPolyline() {
         val ahead = routePointsAhead(route, directions.progress, mid)
         assertEquals(listOf(mid, end), ahead)

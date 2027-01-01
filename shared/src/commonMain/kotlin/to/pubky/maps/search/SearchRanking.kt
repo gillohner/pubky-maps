@@ -176,13 +176,39 @@ data class SearchResult(
     internal fun maxHeightMeters(): Double? = osmDetails?.maxHeightMeters ?: parseMaxHeightMeters(place.facts)
 
     /**
-     * True when this place states a `maxlength` shorter than the user's [vehicleLengthMeters] or a
-     * `maxheight` lower than their [vehicleHeightMeters] (a car park's barrier).
+     * True when a `maxlength` or `maxheight` of this place says whether the vehicle fits it: a caravan site,
+     * campsite, car park, dump station or water point (also in a `;` list such as `parking;sanitary_dump_station`),
+     * or a rest area, motorway services or farm that says motorhomes may stop there
+     * (`motorhome=yes|designated|permissive`). A road, building, shop or petrol station that an overnight search
+     * found by its name is no place to stay, also with `motorhome=yes` (there an access tag): its limit is a
+     * bridge's, a door's or a canopy's. The stop is told by the row's own tag as its category label says it
+     * ([categoryOf]), since the facts kept for a row hold no `highway`, `building` or `shop`.
+     */
+    internal val isSizedForVehicle: Boolean
+        get() {
+            val facts = place.facts
+            return isOvernightSiteKind ||
+                kind == PlaceKind.Parking ||
+                facts.tagValues("amenity").any { it in VEHICLE_SIZED_AMENITIES } ||
+                facts.tagValues("tourism").any { it in OVERNIGHT_TOURISM_VALUES } ||
+                to.pubky.maps.place
+                    .isMotorhomePlace(category = place.category) ||
+                (
+                    place.category?.trim()?.lowercase() in VEHICLE_STOP_CATEGORY_LABELS &&
+                        facts.tagValues("motorhome").any { it in MOTORHOME_STOP_VALUES }
+                )
+        }
+
+    /**
+     * True when this place to stay ([isSizedForVehicle]) states a `maxlength` shorter than the user's
+     * [vehicleLengthMeters] or a `maxheight` lower than their [vehicleHeightMeters] (a car park's barrier).
      */
     internal fun tooSmallForVehicle(
         vehicleLengthMeters: Double?,
         vehicleHeightMeters: Double? = null,
-    ): Boolean = maxLengthMeters().isBelow(vehicleLengthMeters) || maxHeightMeters().isBelow(vehicleHeightMeters)
+    ): Boolean =
+        isSizedForVehicle &&
+            (maxLengthMeters().isBelow(vehicleLengthMeters) || maxHeightMeters().isBelow(vehicleHeightMeters))
 
     /** [tooSmallForVehicle] for the size set in My vehicle. */
     internal fun tooSmallForVehicle(vehicle: VehicleSize): Boolean = tooSmallForVehicle(vehicle.lengthMeters, vehicle.heightMeters)
@@ -1924,6 +1950,20 @@ private fun List<SearchResult>.applyChargerFilter(filters: SearchFilters): List<
     }
 
 private val OVERNIGHT_TOURISM_VALUES = setOf("caravan_site", "camp_site")
+private val VEHICLE_SIZED_AMENITIES = setOf("parking", "sanitary_dump_station", "water_point")
+
+/** [categoryOf]'s labels for `highway=rest_area`, `highway=services`, `place=farm` and `landuse=farmyard`. */
+private val VEHICLE_STOP_CATEGORY_LABELS = setOf("rest area", "services", "farm", "farmyard")
+private val MOTORHOME_STOP_VALUES = setOf("yes", "designated", "permissive")
+
+/** The values of OSM [key], split at `;`, trimmed, lower case and without empty parts. */
+private fun Map<String, String>.tagValues(key: String): List<String> =
+    this[key]
+        ?.split(';')
+        ?.map { it.trim().lowercase() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
+
 private val CAMPSITE_CATEGORY_LABELS = setOf("campsite", "camp site", "tourism/camp_site")
 private val OVERNIGHT_CATEGORY_LABELS =
     setOf("caravan site", "motorhome site", "tourism/caravan_site") + CAMPSITE_CATEGORY_LABELS

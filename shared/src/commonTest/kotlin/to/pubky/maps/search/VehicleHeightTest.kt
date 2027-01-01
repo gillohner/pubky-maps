@@ -228,6 +228,231 @@ class VehicleHeightTest {
     }
 
     @Test
+    fun anOvernightSearchChecksTheVehicleOnlyAgainstPlacesToStayNotRoadsOrShopsFoundByName() {
+        // A road under a low bridge, a petrol station's canopy or a building's entrance that a motorhome
+        // search finds by its name is no site that is too small: its limit is for the road or the canopy.
+        // Before, each row was hidden and counted as "too small for your vehicle".
+        // Berlin: a street under a railway bridge, a petrol station and a low motorhome site, all named "Camping".
+        val berlin = GeoPoint(52.52, 13.405)
+        val berlinRanked =
+            rankOvernight(
+                "camping",
+                berlin,
+                listOf(
+                    place(
+                        21,
+                        "Campingweg",
+                        GeoPoint(52.521, 13.405),
+                        "Residential road",
+                        mapOf("highway" to "residential", "maxheight" to "2.8"),
+                    ),
+                    place(
+                        22,
+                        "Camping Tankstelle",
+                        GeoPoint(52.522, 13.405),
+                        "Fuel",
+                        mapOf("amenity" to "fuel", "maxheight" to "3.0"),
+                    ),
+                    place(
+                        23,
+                        "Wohnmobilstellplatz Camping",
+                        GeoPoint(52.523, 13.405),
+                        "Caravan site",
+                        mapOf("tourism" to "caravan_site", "maxheight" to "2.9"),
+                    ),
+                ),
+            )
+        assertEquals(setOf("Campingweg", "Camping Tankstelle"), berlinRanked.results.map { it.place.title }.toSet())
+        assertEquals(1, berlinRanked.hiddenTooShortCount)
+        assertEquals(setOf(OsmId(OsmType.Way, 23)), berlinRanked.hiddenTooShortOsmIds)
+
+        // Bangkok: a building and a short road found by name, a car park that takes motorhomes but only 6 m long.
+        val bangkok = GeoPoint(13.756, 100.502)
+        val bangkokRanked =
+            rankOvernight(
+                "แคมป์",
+                bangkok,
+                listOf(
+                    place(
+                        31,
+                        "อาคารแคมป์",
+                        GeoPoint(13.757, 100.502),
+                        "Building",
+                        mapOf("building" to "commercial", "maxheight" to "2.2"),
+                    ),
+                    place(
+                        32,
+                        "ซอยแคมป์",
+                        GeoPoint(13.758, 100.502),
+                        "Service road",
+                        mapOf("highway" to "service", "maxlength" to "6"),
+                    ),
+                    place(
+                        33,
+                        "ลานจอดรถแคมป์",
+                        GeoPoint(13.759, 100.502),
+                        "Parking",
+                        mapOf("amenity" to "parking", "motorhome" to "yes", "maxlength" to "6"),
+                    ),
+                ),
+            )
+        assertEquals(setOf("อาคารแคมป์", "ซอยแคมป์"), bangkokRanked.results.map { it.place.title }.toSet())
+        assertEquals(1, bangkokRanked.hiddenTooShortCount)
+
+        // New York: a dump station's 3 m roof still counts, it is a stop for the motorhome itself.
+        val newYork = GeoPoint(40.713, -74.006)
+        val newYorkRanked =
+            rankOvernight(
+                "rv",
+                newYork,
+                listOf(
+                    place(
+                        41,
+                        "RV Dump Station",
+                        GeoPoint(40.714, -74.006),
+                        "Dump station",
+                        mapOf("amenity" to "sanitary_dump_station", "maxheight" to "9'10\""),
+                    ),
+                    place(
+                        42,
+                        "RV Tunnel Road",
+                        GeoPoint(40.715, -74.006),
+                        "Road",
+                        mapOf("highway" to "tertiary", "maxheight" to "10'"),
+                    ),
+                ),
+            )
+        assertEquals(listOf("RV Tunnel Road"), newYorkRanked.results.map { it.place.title })
+        assertEquals(1, newYorkRanked.hiddenTooShortCount)
+    }
+
+    @Test
+    fun aRestAreaOrFarmThatTakesMotorhomesAndASiteInASemicolonListAreCheckedButARoadOrBuildingWithMotorhomeYesIsNot() {
+        // Before, a stop that says motorhomes may stop there (`motorhome=yes|designated|permissive`) was only
+        // checked on a car park, and `parking;sanitary_dump_station` or `caravan_site;camp_site` matched no kind,
+        // so such a stop that the vehicle does not fit was listed as if it did. Rows are built as the app builds
+        // them: the row's own tag as key and value with its category label, and only the kept facts, which hold
+        // no `highway`, `building` or `shop`.
+        // Lyon: a motorway rest area and a farm that take motorhomes, one 2.9 m roof, one 6 m pitch; a street
+        // and a building with `motorhome=yes` (an access tag there) under a low bridge or door stay listed.
+        val lyon = GeoPoint(45.764, 4.836)
+        val lyonRanked =
+            rankOvernight(
+                "aire camping-car",
+                lyon,
+                listOf(
+                    taggedPlace(
+                        51,
+                        "Aire camping-car de Lyon",
+                        GeoPoint(45.765, 4.836),
+                        "highway",
+                        "rest_area",
+                        mapOf(
+                            "motorhome" to "yes",
+                            "maxheight" to "2.9",
+                        ),
+                    ),
+                    taggedPlace(
+                        52,
+                        "Ferme camping-car",
+                        GeoPoint(45.766, 4.836),
+                        "place",
+                        "farm",
+                        mapOf(
+                            "motorhome" to "permissive",
+                            "maxlength" to "6",
+                        ),
+                    ),
+                    taggedPlace(
+                        53,
+                        "Rue de l'Aire camping-car",
+                        GeoPoint(45.767, 4.836),
+                        "highway",
+                        "residential",
+                        mapOf("motorhome" to "yes", "maxheight" to "2.8"),
+                    ),
+                    taggedPlace(
+                        54,
+                        "Garage camping-car",
+                        GeoPoint(45.768, 4.836),
+                        "building",
+                        "yes",
+                        mapOf(
+                            "motorhome" to "yes",
+                            "maxheight" to "2.4",
+                        ),
+                    ),
+                ),
+            )
+        assertEquals(
+            setOf("Rue de l'Aire camping-car", "Garage camping-car"),
+            lyonRanked.results.map { it.place.title }.toSet(),
+        )
+        assertEquals(2, lyonRanked.hiddenTooShortCount)
+        assertEquals(setOf(OsmId(OsmType.Way, 51), OsmId(OsmType.Way, 52)), lyonRanked.hiddenTooShortOsmIds)
+
+        // Tokyo: a car park with a dump station and a caravan site that is also a campsite, in `;` lists; a road
+        // and a petrol station with `motorhome=designated` stay listed.
+        val tokyo = GeoPoint(35.681, 139.767)
+        val tokyoRanked =
+            rankOvernight(
+                "キャンプ",
+                tokyo,
+                listOf(
+                    taggedPlace(
+                        61,
+                        "キャンプ駐車場",
+                        GeoPoint(35.682, 139.767),
+                        "amenity",
+                        "parking;sanitary_dump_station",
+                        mapOf("amenity" to "parking;sanitary_dump_station", "maxheight" to "2.1"),
+                    ),
+                    taggedPlace(
+                        62,
+                        "キャンプ場",
+                        GeoPoint(35.683, 139.767),
+                        "tourism",
+                        " Caravan_Site ; camp_site",
+                        mapOf("tourism" to " Caravan_Site ; camp_site", "maxlength" to "5"),
+                    ),
+                    taggedPlace(
+                        63,
+                        "キャンプ通り",
+                        GeoPoint(35.684, 139.767),
+                        "highway",
+                        "tertiary",
+                        mapOf(
+                            "motorhome" to "designated",
+                            "maxheight" to "2.5",
+                        ),
+                    ),
+                    taggedPlace(
+                        64,
+                        "キャンプ給油所",
+                        GeoPoint(35.685, 139.767),
+                        "amenity",
+                        "fuel",
+                        mapOf(
+                            "amenity" to "fuel",
+                            "motorhome" to "designated",
+                            "maxheight" to "2.5",
+                        ),
+                    ),
+                ),
+            )
+        assertEquals(setOf("キャンプ通り", "キャンプ給油所"), tokyoRanked.results.map { it.place.title }.toSet())
+        assertEquals(2, tokyoRanked.hiddenTooShortCount)
+    }
+
+    @Test
+    fun theStopLabelsAreTheOnesCategoryOfGivesARestAreaServicesAndAFarm() {
+        assertEquals("Rest area", categoryOf("highway", "rest_area", null))
+        assertEquals("Services", categoryOf("highway", "services", null))
+        assertEquals("Farm", categoryOf("place", "farm", null))
+        assertEquals("Farmyard", categoryOf("landuse", "farmyard", null))
+    }
+
+    @Test
     fun aSizeIsSetOnlyWithALengthOrHeightAboveZero() {
         assertNull(VehicleSize.of(null, null))
         assertNull(VehicleSize.of(0.0, Double.POSITIVE_INFINITY))
@@ -268,6 +493,61 @@ class VehicleHeightTest {
         assertEquals(listOf("Wilson Parking Kent Street"), ranked.results.map { it.place.title })
         assertEquals(0, ranked.hiddenTooShortCount)
     }
+
+    private fun place(
+        id: Long,
+        name: String,
+        point: GeoPoint,
+        category: String,
+        facts: Map<String, String>,
+    ) = OfflinePlace(
+        name = name,
+        osm = OsmId(OsmType.Way, id),
+        key = facts.keys.first(),
+        value = facts.values.first(),
+        category = category,
+        point = point,
+        facts = facts,
+    )
+
+    /** A row as the app builds one: its own tag as [key] and [value], labelled by [categoryOf], and the kept [facts]. */
+    private fun taggedPlace(
+        id: Long,
+        name: String,
+        point: GeoPoint,
+        key: String,
+        value: String,
+        facts: Map<String, String>,
+    ) = OfflinePlace(
+        name = name,
+        osm = OsmId(OsmType.Way, id),
+        key = key,
+        value = value,
+        category = categoryOf(key, value, null),
+        point = point,
+        facts = facts,
+    )
+
+    private fun rankOvernight(
+        query: String,
+        centre: GeoPoint,
+        places: List<OfflinePlace>,
+    ) = SearchRanking.rankWithMeta(
+        query = query,
+        area =
+            SearchArea(
+                centre,
+                zoom = 13.0,
+                halfDiagonalMeters = 3_000.0,
+                view = GeoBox(centre.lon - 0.03, centre.lat - 0.02, centre.lon + 0.03, centre.lat + 0.02),
+            ),
+        photon = emptyList(),
+        pinakes = emptyList(),
+        category = OVERNIGHT_CATEGORY,
+        overpass = places,
+        vehicleLengthMeters = 7.5,
+        vehicleHeightMeters = 3.2,
+    )
 
     private fun heightText(
         maxheight: String,
