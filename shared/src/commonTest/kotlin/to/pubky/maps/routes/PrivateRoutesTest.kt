@@ -4768,7 +4768,7 @@ class PrivateRoutesTest {
     @Test
     fun failedOneItemCheckRetriesOnlyForNetworkErrorsAndNotOnOnlineAccountUpdates() =
         runTest {
-            // 1. Non-network error on the 1-item check clears the due flag and never hammers /priv.
+            // 1. Non-network error on the 1-item check keeps it due but never hammers /priv: only the next start asks again.
             val firstRun = Job(backgroundScope.coroutineContext[Job])
             val setup =
                 FailedScanSetup(
@@ -4790,7 +4790,8 @@ class PrivateRoutesTest {
             runCurrent()
             assertEquals(3, setup.fakeWrites.listCalls, "the 1-item check ran once after Experimental turned off")
             assertTrue(setup.writeStore.hasPrivateRoutes(), "flag stays safe when check fails")
-            assertFalse(setup.writeStore.privateRoutesCheckDue(), "non-network error clears due check")
+            assertTrue(setup.writeStore.privateRoutesCheckDue(), "a refused check stays due, so the note can still go")
+            assertTrue(setup.writes.privateRoutesHidden.value)
 
             setup.failScans = 0
             setup.account.value = baseSignedIn.copy(refreshing = true)
@@ -4803,12 +4804,23 @@ class PrivateRoutesTest {
             runCurrent()
             setup.account.value = baseSignedIn.copy(connection = Connection.Online)
             runCurrent()
-            assertEquals(3, setup.fakeWrites.listCalls, "non-network error does not repeat on refresh, flush, or reconnect")
+            // Settings reports a switch twice (the Experimental screen, then the settings watcher).
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(
+                3,
+                setup.fakeWrites.listCalls,
+                "non-network error does not repeat on account refresh, flush, reconnect or a second off",
+            )
+            assertTrue(setup.writeStore.privateRoutesCheckDue())
             firstRun.cancel()
 
-            setup.start(backgroundScope)
+            val restarted = setup.start(backgroundScope)
             runCurrent()
-            assertEquals(3, setup.fakeWrites.listCalls, "non-network error does not repeat on next start either")
+            assertEquals(4, setup.fakeWrites.listCalls, "the next start asks once more")
+            assertFalse(setup.writeStore.hasPrivateRoutes(), "no route is left: the flag goes")
+            assertFalse(setup.writeStore.privateRoutesCheckDue())
+            assertFalse(restarted.privateRoutesHidden.value, "the hidden-routes note goes")
 
             // 2. Network error on the 1-item check stays quiet on online account updates and retries on reconnect.
             val setupNet =
@@ -4855,6 +4867,54 @@ class PrivateRoutesTest {
             assertEquals(4, setupNetFlush.fakeWrites.listCalls, "flush retries network-failed 1-item check")
             assertFalse(setupNetFlush.writeStore.hasPrivateRoutes())
             assertFalse(setupNetFlush.writeStore.privateRoutesCheckDue())
+        }
+
+    @Test
+    fun refusedOneItemCheckIsAskedAgainWhenRoutesOpenWithExperimentalOff() =
+        runTest {
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 2
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            setup.scanFailure = CoreFailure.Other("alpha homeserver refuses /priv")
+            setup.failScans = 2
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "the 1-item check was refused")
+            assertTrue(setup.writes.privateRoutesHidden.value)
+
+            // Opening Routes or You asks again; refused again, returning to the app still does not.
+            setup.writes.refreshPrivateRoutes()
+            runCurrent()
+            assertEquals(4, setup.fakeWrites.listCalls, "opening Routes asks again with Experimental off")
+            assertTrue(setup.writeStore.privateRoutesCheckDue(), "refused again: still due")
+            setup.writes.flush()
+            runCurrent()
+            assertEquals(4, setup.fakeWrites.listCalls, "returning to the app does not ask after a refusal")
+
+            setup.writes.refreshPrivateRoutes()
+            runCurrent()
+            assertEquals(5, setup.fakeWrites.listCalls)
+            assertFalse(setup.writeStore.hasPrivateRoutes(), "the homeserver answered with no route left")
+            assertFalse(setup.writeStore.privateRoutesCheckDue())
+            assertFalse(setup.writes.privateRoutesHidden.value, "the hidden-routes note goes")
+
+            // Routes stored and nothing deleted: with Experimental off, opening Routes asks nothing.
+            val quiet =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            quiet.failScans = 0
+            quiet.typedPostsOn = false
+            quiet.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertTrue(quiet.writes.privateRoutesHidden.value)
+            val calls = quiet.fakeWrites.listCalls
+            quiet.writes.refreshPrivateRoutes()
+            runCurrent()
+            assertEquals(calls, quiet.fakeWrites.listCalls, "nothing due: opening Routes asks nothing with Experimental off")
+            assertTrue(quiet.writes.privateRoutesHidden.value)
         }
 
     private open class FakePrivateRouteWrites(

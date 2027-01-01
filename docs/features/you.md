@@ -111,8 +111,10 @@ Sections appear in this order:
    that check due across a restart while it still waits on the connection, so it also runs after
    the next start, once the phone is online (with Experimental on, the scan decides instead). A
    failed scan or 1-item check repeats automatically only after a network error (when coming back
-   online or returning to the app); a homeserver refusal is not asked again on every account update
-   until you refresh Routes or delete another route.
+   online or returning to the app); after a homeserver refusal it is asked again when you open Routes
+   or You, delete another route, switch Experimental on and off again or start the app again, not on
+   every account update, and a refused 1-item check stays due, so the notice still goes once the
+   homeserver answers.
 6. **Tags (`N`):** your tags as a wrapping cloud, ordered by how many places carry each tag (with
    pending tags highlighted with a clock and higher-count tags emphasised); up to 12 tags show
    before **Show all `N` tags** expands inline. Tapping a tag opens a page of every place carrying

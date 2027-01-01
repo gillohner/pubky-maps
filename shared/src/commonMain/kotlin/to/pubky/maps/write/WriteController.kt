@@ -303,6 +303,13 @@ class WriteController(
     private var privateRoutesReconcileGen = 0L
     private var privateRoutesFlagNeedsReconcile = false
     private var privateRoutesReconcileTried = false
+
+    /**
+     * The last 1-item check got a refusal, not a network error: it stays due (on disk too, so the next
+     * start asks once more and the hidden-routes note can still go), but returning to the app, coming
+     * back online and account updates do not ask again; opening Routes or You does.
+     */
+    private var privateRoutesReconcileRefused = false
     private var phoneData = PhoneData()
     private var labels: Map<String, String> = emptyMap()
     private var points: Map<String, GeoPoint> = emptyMap()
@@ -795,8 +802,19 @@ class WriteController(
         }
     }
 
-    /** Reads the user's private `route` posts from `/priv/maps/v1/posts/` when Experimental is on. */
-    fun refreshPrivateRoutes() = enqueue { loadPrivateRoutes() }
+    /**
+     * Reads the user's private `route` posts from `/priv/maps/v1/posts/` when Experimental is on; when
+     * it is off, runs a 1-item check still due after a delete, also one the homeserver refused before.
+     */
+    fun refreshPrivateRoutes() =
+        enqueue {
+            if (privateRoutesEnabled()) {
+                loadPrivateRoutes()
+            } else if (privateRoutesFlagNeedsReconcile) {
+                privateRoutesReconcileRefused = false
+                reconcilePrivateRoutesFlag()
+            }
+        }
 
     /** Updates private-route cache visibility when Settings → Experimental changes. */
     fun setTypedPostsEnabled(enabled: Boolean) =
@@ -809,7 +827,7 @@ class WriteController(
                 ioOrNull { privateRouteCache?.clear() }
                 publish()
                 // A delete left the flag for a scan that failed or was just cancelled: the 1-item check decides.
-                if (privateRoutesFlagNeedsReconcile) reconcilePrivateRoutesFlag()
+                if (privateRoutesFlagNeedsReconcile && !privateRoutesReconcileRefused) reconcilePrivateRoutesFlag()
             } else if (viewer != null) {
                 cancelPrivateRoutesReconcile(clearPending = false)
                 // Already on (App and the Application both report it at start): the cache and the last
@@ -1881,7 +1899,9 @@ class WriteController(
             }
             send()
             if (privateRoutesEnabled() && privateRoutesRetryOnOnline && canSend()) loadPrivateRoutes()
-            if (!privateRoutesEnabled() && privateRoutesFlagNeedsReconcile && canSend()) reconcilePrivateRoutesFlag()
+            if (!privateRoutesEnabled() && privateRoutesFlagNeedsReconcile && !privateRoutesReconcileRefused && canSend()) {
+                reconcilePrivateRoutesFlag()
+            }
         }
 
     /**
@@ -2023,7 +2043,11 @@ class WriteController(
             if (privateRoutesEnabled() && (!privateRoutesTried || (cameOnline && privateRoutesRetryOnOnline))) {
                 loadPrivateRoutes()
             }
-            if (!privateRoutesEnabled() && privateRoutesFlagNeedsReconcile && (!privateRoutesReconcileTried || cameOnline)) {
+            if (
+                !privateRoutesEnabled() &&
+                privateRoutesFlagNeedsReconcile &&
+                (!privateRoutesReconcileTried || (cameOnline && !privateRoutesReconcileRefused))
+            ) {
                 reconcilePrivateRoutesFlag()
             }
             nameMissing()
@@ -2152,6 +2176,7 @@ class WriteController(
             val checkDue = ioOrNull { store.privateRoutesCheckDue() } == true
             privateRoutesFlagNeedsReconcile = hasStoredPrivateRoutes && checkDue
             privateRoutesReconcileTried = false
+            privateRoutesReconcileRefused = false
             // Due with no routes stored (a write between the two flags failed): nothing to check, and a
             // route saved later must not find it still due.
             if (checkDue && !hasStoredPrivateRoutes) ioOrNull { store.setPrivateRoutesCheckDue(false) }
@@ -3002,11 +3027,12 @@ class WriteController(
                     if (privateRoutesEnabled()) return@enqueue
                     val scan = scanned.getOrNull()
                     if (scan == null) {
-                        if (scanned.exceptionOrNull() !is CoreFailure.Network) {
-                            setPrivateRoutesCheckDue(false)
-                        }
+                        // Stays due either way: clearing it on a refusal kept the hidden-routes note for good,
+                        // as nothing with Experimental off would ask again.
+                        privateRoutesReconcileRefused = scanned.exceptionOrNull() !is CoreFailure.Network
                         return@enqueue
                     }
+                    privateRoutesReconcileRefused = false
                     setPrivateRoutesCheckDue(false)
                     if (
                         hasStoredPrivateRoutes &&
@@ -3367,7 +3393,10 @@ class WriteController(
      * [hasStoredPrivateRoutes], so a restart with Experimental off still runs it and its note can go.
      */
     private suspend fun setPrivateRoutesCheckDue(due: Boolean) {
-        if (due) privateRoutesReconcileTried = false
+        if (due) {
+            privateRoutesReconcileTried = false
+            privateRoutesReconcileRefused = false
+        }
         if (privateRoutesFlagNeedsReconcile == due) return
         privateRoutesFlagNeedsReconcile = due
         ioOrNull { store.setPrivateRoutesCheckDue(due) }
@@ -3378,6 +3407,7 @@ class WriteController(
         privateRoutesReconcileJob?.cancel()
         privateRoutesReconcileJob = null
         privateRoutesReconcileTried = false
+        privateRoutesReconcileRefused = false
         if (clearPending) setPrivateRoutesCheckDue(false)
     }
 
