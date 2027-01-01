@@ -94,6 +94,7 @@ import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.ui.makeRoom
+import to.pubky.maps.ui.scrollEdgeFade
 
 /** A bookmark or a collection entry on the Bookmarks page: the place as stored, its name when known. */
 data class SavedRow(
@@ -915,13 +916,15 @@ private fun BookmarkedPlacesPage(
                             .fillMaxWidth()
                             .padding(horizontal = Space.lg),
                 )
+                val chipScroll = rememberScrollState()
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(Space.sm),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
+                            .scrollEdgeFade(chipScroll)
+                            .horizontalScroll(chipScroll)
                             .padding(horizontal = Space.lg),
                 ) {
                     Box {

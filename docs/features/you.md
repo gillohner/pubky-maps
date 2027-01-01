@@ -77,7 +77,8 @@ Sections appear in this order:
    scan is not yet complete), which shows each post in a borderless list with its photo grid,
    opens its place or remote photos on tap, offers **Retry** when waiting offline or busy, and shows
    kind filter chips (**All**, **Posts**, **Ratings**, **Payments**, **Conditions**, **Facts**,
-   **Finds**) whenever two or more kinds are present; pending posts wrap their `Not sent yet` status
+   **Finds**) whenever two or more kinds are present, fading out over the last 32 dp at a side
+   while more chips lie past that side; pending posts wrap their `Not sent yet` status
    full-width above **Retry** when narrow (`NoteWithAction`). A note states that only things about places
    show here (other Pubky posts stay out).
 5. **Routes (`N`):** planned routes and opened GPX tracks kept on this phone or privately on your

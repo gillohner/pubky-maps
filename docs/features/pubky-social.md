@@ -287,7 +287,8 @@ The **Bookmarks** screen opens from the search page (or from **You**).
     map centre, showing each row's distance in your chosen unit; disabled while no location is
     known), or **Name**.
   - When bookmarks hold two or more kinds (such as **Café** and **Park**), kind chips filter the
-    list by category; **Clear filters** resets both filters when nothing matches.
+    list by category; **Clear filters** resets both filters when nothing matches. While more chips lie
+    past a side of the Sort and kind row, the chips fade out over the last 32 dp towards that side.
   - When at least one shown bookmark has a known point on this phone (and outside multi-select),
     **Show on map** frames the filtered and sorted bookmarks on the map with purple bookmark badges
     and opens a sheet (side panel on a wide screen) listing them in the same order; tapping a pin

@@ -1,5 +1,6 @@
 package to.pubky.maps.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.Modifier
@@ -41,6 +42,12 @@ internal fun LazyListLayoutInfo.hiddenBeyondEdges(capPx: Int): Pair<Int, Int> {
 }
 
 /**
+ * How many px of a scrolling row's content lie past its start and past its end (padding inside the
+ * scroll included), each capped at [capPx]. A scroll of 0 is the row's start in either layout direction.
+ */
+internal fun ScrollState.hiddenBeyondEdges(capPx: Int): Pair<Int, Int> = value.coerceIn(0, capPx) to (maxValue - value).coerceIn(0, capPx)
+
+/**
  * Fades a sideways list's content out towards a side while more of it lies past that side, so a row
  * whose last item in view happens to end just inside the screen still shows that it goes on. The fade
  * is as long as what is left to scroll there, up to [length]: it opens and closes with the scroll
@@ -53,9 +60,26 @@ internal fun Modifier.scrollEdgeFade(
     state: LazyListState,
     length: Dp = ScrollEdgeFadeLength,
     shadowRoom: Dp = Space.sm,
+): Modifier = edgeFade(length, shadowRoom) { cap -> state.layoutInfo.hiddenBeyondEdges(cap) }
+
+/**
+ * [scrollEdgeFade] for a row that scrolls through `horizontalScroll(state)`: put it before the
+ * `horizontalScroll`, so it fades the row's frame and not its scrolled content.
+ */
+internal fun Modifier.scrollEdgeFade(
+    state: ScrollState,
+    length: Dp = ScrollEdgeFadeLength,
+    shadowRoom: Dp = Space.sm,
+): Modifier = edgeFade(length, shadowRoom) { cap -> state.hiddenBeyondEdges(cap) }
+
+/** Draws the fade; [hidden] gives the px hidden past the start and past the end, capped at its argument. */
+private fun Modifier.edgeFade(
+    length: Dp,
+    shadowRoom: Dp,
+    hidden: (capPx: Int) -> Pair<Int, Int>,
 ): Modifier =
     drawWithContent {
-        val (before, after) = state.layoutInfo.hiddenBeyondEdges(length.roundToPx())
+        val (before, after) = hidden(length.roundToPx())
         if (before == 0 && after == 0) {
             drawContent()
             return@drawWithContent
