@@ -314,7 +314,8 @@ The **Bookmarks** screen opens from the search page (or from **You**).
   Posts). A row's facts and a place's line under its name ("Café · Napfgasse 4") keep the dot
   with the fact before it, so a wrapped line never starts with "·" ("0 places ·" / "not sent yet",
   `factsLine` and `keepFactSeparators` in `ui/FactsLine.kt`), also on a collection's map, a tag's
-  places, a post's kind line on You and Posts ("Condition · Toilet: ok") and Add to collection, whose
+  places, a post's kind line and rating text on You and Posts ("Condition · Toilet: ok",
+  "Rating · ★ 4.5 · Quiet") and Add to collection, whose
   collection not sent yet has the same clock and facts as on Bookmarks. Where no place holds most rows (one public collection and
   one on the phone), each row keeps its badge. A collection's own page shows its badge, its count
   and the plain sentence explaining where it is kept (`Public`, `Private` or `On this phone`) under

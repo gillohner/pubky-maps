@@ -84,6 +84,7 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.write.COLLECTION_THUMBNAIL_SIZE
 import to.pubky.maps.write.CollectionCoverThumbnail
 import to.pubky.maps.write.Kept
@@ -1069,7 +1070,7 @@ private fun PostPreviewRow(
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
 ) {
-    val line = item.typedKindTitle?.takeUnless { it == item.text }?.let { factsLine(it, item.text) } ?: item.text
+    val line = item.displayLine()
     val dateLine = postAgeText(item.at, nowMillis, timeZone)
     val firstAttachment = item.photoAttachments.firstOrNull()
     val localThumb = (firstAttachment?.let { item.localFiles[it] } ?: item.photoFiles.firstOrNull())?.let { "file://$it" }

@@ -158,7 +158,7 @@ class OvernightUiTest {
         compose.onNodeWithContentDescription("Fresh water").assertIsDisplayed()
         compose.onNodeWithContentDescription("Dump station").assertIsDisplayed()
         // Max length stays below while redundant amenity words are omitted from the detail line.
-        compose.onNodeWithText("Max length 8.5 m").assertIsDisplayed()
+        compose.onNodeWithText("Max length 8.5\u00A0m").assertIsDisplayed()
         compose.onNodeWithText("Power hookup", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Paid (15 EUR)", substring = true).assertDoesNotExist()
     }
@@ -424,7 +424,7 @@ class OvernightUiTest {
             scrollChipRowTo(label)
             compose.onNodeWithText(label).assertIsDisplayed()
         }
-        compose.onNodeWithText("No overnight places match Free · Dump").assertIsDisplayed()
+        compose.onNodeWithText("No overnight places match Free\u00A0· Dump").assertIsDisplayed()
         scrollChipRowTo("Free")
         compose.onNodeWithText("Free").performClick()
         scrollChipRowTo("No campsites")
@@ -530,7 +530,7 @@ class OvernightUiTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Nothing along your route matches Free · Dump").assertIsDisplayed()
+        compose.onNodeWithText("Nothing along your route matches Free\u00A0· Dump").assertIsDisplayed()
         compose.onNodeWithText("Dump").assertIsDisplayed().performClick()
         // No stay spot is listed along a route, and Quiet keeps only those: it is not offered, where it would sit
         // between Laundry and Open now.

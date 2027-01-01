@@ -255,7 +255,7 @@ class OsmAddPlacePageTest {
 
         compose.onNodeWithText("Already on OpenStreetMap nearby").assertExists()
         compose.onAllNodesWithText("Café Luna").assertCountEquals(2)
-        compose.onNodeWithText("Café · 12 m away").assertExists()
+        compose.onNodeWithText("Café\u00A0· 12\u00A0m away").assertExists()
         compose.onNodeWithText("Review").assertIsNotEnabled()
 
         // Tapping Update instead switches to editing Node/555.

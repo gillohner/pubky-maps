@@ -125,7 +125,7 @@ class OsmFormLargeFontTest {
         compose.waitForIdle()
 
         val titleNode = compose.onNodeWithText("Bäckerei Konditorei Zum Goldenen Stern").performScrollTo()
-        val subtitleNode = compose.onNodeWithText("Bakery · 18 m away").performScrollTo()
+        val subtitleNode = compose.onNodeWithText("Bakery\u00A0· 18\u00A0m away").performScrollTo()
         val buttonNode = compose.onNodeWithText("Update instead").performScrollTo()
         assertSingleUnclippedLine(compose.onNodeWithText("Update instead", useUnmergedTree = true), "Update instead")
 
@@ -188,7 +188,7 @@ class OsmFormLargeFontTest {
         compose.waitForIdle()
 
         val titleBounds = compose.onNodeWithText("Café Luna").performScrollTo().getUnclippedBoundsInRoot()
-        val subtitleBounds = compose.onNodeWithText("Café · 12 m away").performScrollTo().getUnclippedBoundsInRoot()
+        val subtitleBounds = compose.onNodeWithText("Café\u00A0· 12\u00A0m away").performScrollTo().getUnclippedBoundsInRoot()
         val buttonBounds = compose.onNodeWithText("Update instead").performScrollTo().getUnclippedBoundsInRoot()
 
         assertTrue(
@@ -500,7 +500,7 @@ class OsmFormLargeFontTest {
 
         val buttonNode = compose.onNodeWithText("Update instead").performScrollTo()
         compose.waitForIdle()
-        val subtitleBounds = compose.onNodeWithText("Bakery · 18 m away").getUnclippedBoundsInRoot()
+        val subtitleBounds = compose.onNodeWithText("Bakery\u00A0· 18\u00A0m away").getUnclippedBoundsInRoot()
         val buttonBounds = buttonNode.getUnclippedBoundsInRoot()
         assertTrue(
             "In RTL, stacked Update instead ($buttonBounds) should sit below and flush with the RTL end/left (${subtitleBounds.left})",

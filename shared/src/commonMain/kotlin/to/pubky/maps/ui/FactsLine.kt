@@ -30,4 +30,12 @@ fun unbrokenFact(fact: String): String = fact.replace(' ', '\u00A0')
  */
 fun numberedFact(fact: String): String = fact.replace(numberBeforeWord, "$1\u00A0")
 
+/**
+ * [text] with a no-break space between a number and its unit (`"8.5 m"`, `"180 kW"`), so
+ * facts joined elsewhere do not leave a number alone at a line's end while model names such as
+ * `"Type 2"` keep their normal space.
+ */
+fun keepUnitSpaces(text: String): String = text.replace(numberBeforeUnit, "$1\u00A0$2")
+
 private val numberBeforeWord = Regex("""(\d) """)
+private val numberBeforeUnit = Regex("""(\d) (km|m|mi|ft|yd|min|h|kW)\b""")

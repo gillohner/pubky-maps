@@ -81,6 +81,7 @@ import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.write.FactsText
 import to.pubky.maps.write.OwnData
@@ -458,7 +459,7 @@ private fun MyPostRow(
     timeZone: TimeZone,
 ) {
     val dateLine = postAgeText(item.at, nowMillis, timeZone)
-    val bodyLine = item.typedKindTitle?.takeUnless { it == item.text }?.let { factsLine(it, item.text) } ?: item.text
+    val bodyLine = item.displayLine()
     val hasPhotoSources = item.photo && (item.photoFiles.isNotEmpty() || item.photoAttachments.isNotEmpty())
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = Space.md)) {
         Row(
@@ -655,6 +656,12 @@ internal fun PostPhotoTile(
             }
         }
     }
+}
+
+/** Keeps rating/kind dots together with any leading typed-post prefix when wrapped. */
+internal fun YouPostItem.displayLine(): String {
+    val postText = keepFactSeparators(text)
+    return typedKindTitle?.takeUnless { it == text }?.let { factsLine(it, postText) } ?: postText
 }
 
 /** Formats [atMillis] relative to [nowMillis] in [timeZone], or null when [atMillis] is unknown. */
