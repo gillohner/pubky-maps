@@ -63,6 +63,7 @@ class OsmFormSaverTest {
                         wheelchair = Wheelchair.Limited,
                         surveyed = true,
                     ),
+                services = mapOf(OsmSiteService.Power to true),
             )
         val saved = with(OsmAddPlaceFormSaver) { scope.save(form) }
         assertEquals(form, OsmAddPlaceFormSaver.restore(assertNotNull(saved)))
@@ -70,15 +71,17 @@ class OsmFormSaverTest {
         // Truncated or oversized lists
         assertNull(OsmAddPlaceFormSaver.restore(emptyList<Any?>()))
         assertNull(OsmAddPlaceFormSaver.restore(List(12) { null }))
-        assertNull(OsmAddPlaceFormSaver.restore(List(14) { null }))
+        assertNull(OsmAddPlaceFormSaver.restore(List(15) { null }))
         // Half-null or unknown category
-        assertNull(OsmAddPlaceFormSaver.restore(listOf(category.tag.key, null, "", false, "", "", "", "", null, null, null, false, "")))
-        assertNull(OsmAddPlaceFormSaver.restore(listOf("unknown", "tag", "", false, "", "", "", "", null, null, null, false, "")))
-        assertNull(OsmAddPlaceFormSaver.restore(listOf(1, "cafe", "", false, "", "", "", "", null, null, null, false, "")))
+        assertNull(OsmAddPlaceFormSaver.restore(listOf(category.tag.key, null, "", false, "", "", "", "", null, null, null, false, "", "")))
+        assertNull(OsmAddPlaceFormSaver.restore(listOf("unknown", "tag", "", false, "", "", "", "", null, null, null, false, "", "")))
+        assertNull(OsmAddPlaceFormSaver.restore(listOf(1, "cafe", "", false, "", "", "", "", null, null, null, false, "", "")))
         // Wrong field types or corrupt nested details
-        assertNull(OsmAddPlaceFormSaver.restore(listOf(null, null, 123, false, "", "", "", "", null, null, null, false, "")))
-        assertNull(OsmAddPlaceFormSaver.restore(listOf(null, null, "", "false", "", "", "", "", null, null, null, false, "")))
-        assertNull(OsmAddPlaceFormSaver.restore(listOf(null, null, "", false, 99, "", "", "", null, null, null, false, "")))
-        assertNull(OsmAddPlaceFormSaver.restore(listOf(null, null, "", false, "", 123, "", "", null, null, null, false, "")))
+        assertNull(OsmAddPlaceFormSaver.restore(listOf(null, null, 123, false, "", "", "", "", null, null, null, false, "", "")))
+        assertNull(OsmAddPlaceFormSaver.restore(listOf(null, null, "", "false", "", "", "", "", null, null, null, false, "", "")))
+        assertNull(OsmAddPlaceFormSaver.restore(listOf(null, null, "", false, 99, "", "", "", null, null, null, false, "", "")))
+        assertNull(OsmAddPlaceFormSaver.restore(listOf(null, null, "", false, "", 123, "", "", null, null, null, false, "", "")))
+        assertNull(OsmAddPlaceFormSaver.restore(listOf(null, null, "", false, "", "", "", "", null, null, null, false, "", 7)))
+        assertNull(OsmAddPlaceFormSaver.restore(listOf(null, null, "", false, "", "", "", "", null, null, null, false, "", "Power=maybe")))
     }
 }
