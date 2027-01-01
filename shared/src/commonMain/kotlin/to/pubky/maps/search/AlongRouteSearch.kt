@@ -224,6 +224,7 @@ class AlongRouteSearch(
     val chargerStatus: ChargerStatusLookup? = null,
     val io: CoroutineDispatcher = Dispatchers.IO,
     val vehicleLengthMeters: () -> Double? = { null },
+    val vehicleHeightMeters: () -> Double? = { null },
     val preferredFuel: () -> String? = { null },
     val clock: () -> PlaceClock = ::defaultPlaceClock,
     val zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
@@ -329,7 +330,7 @@ class AlongRouteController(
         }
     }
 
-    /** Re-evaluates active corridor results against the updated My vehicle length and fuel settings. */
+    /** Re-evaluates active corridor results against the updated My vehicle length, height and fuel settings. */
     fun onVehicleChanged() {
         val current = _state.value
         if (!current.open || current.loading || allUnfilteredHits.isEmpty()) return
@@ -344,10 +345,10 @@ class AlongRouteController(
 
         val (tooShortCount, fitting) =
             if (canFilterLength) {
-                val vehicleLength = sources.vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
+                val vehicle = VehicleSize.of(sources.vehicleLengthMeters(), sources.vehicleHeightMeters())
                 val (tooShort, keep) =
-                    if (vehicleLength != null) {
-                        allUnfilteredHits.partition { it.result.tooShortForVehicle(vehicleLength) }
+                    if (vehicle != null) {
+                        allUnfilteredHits.partition { it.result.tooSmallForVehicle(vehicle) }
                     } else {
                         emptyList<AlongRoutePlace>() to allUnfilteredHits
                     }
@@ -867,10 +868,10 @@ class AlongRouteController(
                 activeCategory = category
                 userPickedFuelGrade = keepUserGrade && preservedGrade != null && preservedGrade == activeGrade
                 allUnfilteredHits = unfilteredHits
-                val vehicleLength = sources.vehicleLengthMeters()?.takeIf { it.isFinite() && it > 0.0 }
+                val vehicle = VehicleSize.of(sources.vehicleLengthMeters(), sources.vehicleHeightMeters())
                 val (tooShortHits, fittingHits) =
-                    if (vehicleLength != null && category?.hidesTooShortForVehicle() == true) {
-                        unfilteredHits.partition { it.result.tooShortForVehicle(vehicleLength) }
+                    if (vehicle != null && category?.hidesTooShortForVehicle() == true) {
+                        unfilteredHits.partition { it.result.tooSmallForVehicle(vehicle) }
                     } else {
                         emptyList<AlongRoutePlace>() to unfilteredHits
                     }

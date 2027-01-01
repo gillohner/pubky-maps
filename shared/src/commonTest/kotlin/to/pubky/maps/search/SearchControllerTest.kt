@@ -5414,13 +5414,85 @@ class SearchControllerTest {
             assertEquals(emptyList(), c.state.value.listed)
             assertEquals(2, c.state.value.hiddenTooShortCount)
             assertNull(c.state.value.fittedQuery, "onVehicleChanged must not falsely mark results as fitted")
-            assertEquals("2 places here are shorter than your vehicle", statusLine(c.state.value.copy(pinakes = SourceState.Unreachable)))
+            assertEquals("2 places here are too small for your vehicle", statusLine(c.state.value.copy(pinakes = SourceState.Unreachable)))
 
             // Lowering vehicle length to 5 m reveals both immediately without re-querying Overpass.
             vehicleLength = 5.0
             c.onVehicleChanged()
             assertEquals(
                 setOf("Compact Stellplatz", "Big Rig Stellplatz"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+            assertEquals(0, c.state.value.hiddenTooShortCount)
+        }
+
+    @Test
+    fun overnightHidesCarParksLowerThanTheVehicleAndShowsThemWhenTheHeightGoes() =
+        runTest {
+            var vehicleHeight: Double? = 3.2
+            // São Paulo: a shopping car park with a 2.1 m barrier, a motorhome site that says 3.5 m.
+            val saoPaulo =
+                SearchArea(
+                    GeoPoint(-23.561, -46.656),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(-46.70, -23.60, -46.62, -23.52),
+                )
+            val lowOsm = OsmId(OsmType.Way, 9201)
+            val lowCarPark =
+                OfflinePlace(
+                    name = "Estacionamento Paulista",
+                    osm = lowOsm,
+                    key = "amenity",
+                    value = "parking",
+                    category = "Parking",
+                    point = GeoPoint(-23.561, -46.656),
+                    facts = mapOf("amenity" to "parking", "motorhome" to "yes", "maxheight" to "2.1"),
+                )
+            val highSite =
+                OfflinePlace(
+                    name = "Camping Ibirapuera",
+                    osm = OsmId(OsmType.Node, 9202),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(-23.588, -46.658),
+                    facts = mapOf("tourism" to "caravan_site", "maxheight" to "3.5 m"),
+                )
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Answered(listOf(lowCarPark, highSite), "overpass")
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleHeightMeters = { vehicleHeight },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", saoPaulo)
+            c.submit(saoPaulo)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Camping Ibirapuera"),
+                c.state.value.results
+                    .map { it.place.title },
+            )
+            assertEquals(1, c.state.value.hiddenTooShortCount)
+            assertTrue(lowOsm in c.state.value.hiddenTooShortOsmIds)
+
+            vehicleHeight = null
+            c.onVehicleChanged()
+            assertEquals(
+                setOf("Estacionamento Paulista", "Camping Ibirapuera"),
                 c.state.value.listed
                     .map { it.place.title }
                     .toSet(),
@@ -5511,7 +5583,7 @@ class SearchControllerTest {
             advanceUntilIdle()
             assertEquals(emptyList(), c.state.value.listed)
             assertEquals(1, c.state.value.hiddenTooShortCount)
-            assertEquals("1 place here is shorter than your vehicle", statusLine(c.state.value))
+            assertEquals("1 place here is too small for your vehicle", statusLine(c.state.value))
         }
 
     @Test
@@ -5922,7 +5994,7 @@ class SearchControllerTest {
             assertEquals(emptyList(), c.state.value.listed)
             assertEquals(setOf(shortMarkOsm, fitMarkOsm), c.state.value.hiddenTooShortOsmIds)
             assertEquals(2, c.state.value.hiddenTooShortCount)
-            assertEquals("2 places here are shorter than your vehicle", statusLine(c.state.value))
+            assertEquals("2 places here are too small for your vehicle", statusLine(c.state.value))
 
             // Lowering vehicle length to 5 m brings both back to list and map.
             vehicleLength = 5.0

@@ -586,8 +586,8 @@ planning fades out under them; when it ends they slide out again and route plann
   one-tap tiles (**Fuel**, **Charging**, **Food**, **Coffee**, **Toilets**, **Parking**,
   **Groceries**, **Overnight**: motorhome sites, campsites and car parks that allow motorhomes to
   park, as [Search](search.md) lists and filters them, with each place's icon, a first line of
-  short price or `"Free"` / `"Paid"` plus power, water and dump icons where known, hiding sites shorter than
-  your length in **Settings → My vehicle**, and offering **Free**, **Power**, **Water**, **Dump**,
+  short price or `"Free"` / `"Paid"` plus power, water and dump icons where known, hiding sites shorter or
+  lower than your vehicle in **Settings → My vehicle**, and offering **Free**, **Power**, **Water**, **Dump**,
   **Toilets**, **Showers**, **Dogs allowed**, **Open now**, **Open all year** and **No campsites**
   filter chips over overnight results (or text searches whose
   shown results are all overnight sites), kept visible when empty (with every search server down,
@@ -615,8 +615,9 @@ planning fades out under them; when it ends they slide out again and route plann
   closing back to the route panel on **Close** or system Back; during guidance, a re-plan keeps **Near 20:00**; a new
   tile or search starts on the road ahead again. Nothing found there reads
   `"Nothing found near where you are at 20:00"`, `"Nothing near 20:00 matches Free"` with filters, or
-  `"1 place near 20:00 is shorter than your vehicle"` / `"N places near 20:00 are shorter than your vehicle"`
-  when your vehicle's length hides all matches.
+  `"1 place near 20:00 is too small for your vehicle"` / `"N places near 20:00 are too small for your vehicle"`
+  when your vehicle's length or height hides all matches (a site's `maxlength` or `maxheight`, as in
+  [Search](search.md)).
 - Picking a tile or submitting a search switches the results to a low bottom sheet in the guidance
   bar's place (about three rows tall and at least 156 dp on compact screens, with **Back** to return to the tiles, or back to the list
   when a stop is picked, and **Close** to exit) while keeping the top turn banner visible. Up to 8 matching stops ahead draw as pins along the

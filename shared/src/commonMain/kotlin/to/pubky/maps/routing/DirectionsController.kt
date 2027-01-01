@@ -25,6 +25,7 @@ import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.search.CORRIDOR_LOOKAHEAD_METERS
 import to.pubky.maps.search.MAX_CORRIDOR_RADIUS_METERS
+import to.pubky.maps.search.VehicleSize
 import to.pubky.maps.search.distanceToPolylineMeters
 import to.pubky.maps.search.pointAtDistance
 import to.pubky.maps.status.ServiceHealth
@@ -598,8 +599,10 @@ class DirectionsController(
     private val state = MutableStateFlow<Directions?>(null)
     val directions: StateFlow<Directions?> = state.asStateFlow()
 
-    private val vehicleLengthFlow = MutableStateFlow<Double?>(null)
-    internal val vehicleLengthMeters: StateFlow<Double?> = vehicleLengthFlow.asStateFlow()
+    private val vehicleSizeFlow = MutableStateFlow<VehicleSize?>(null)
+
+    /** The length and height set in My vehicle, which along-route overnight results are hidden by. */
+    internal val vehicleSize: StateFlow<VehicleSize?> = vehicleSizeFlow.asStateFlow()
 
     private val vehicleFuelFlow = MutableStateFlow(vehicle().fuelKey())
     internal val vehicleFuelKey: StateFlow<String?> = vehicleFuelFlow.asStateFlow()
@@ -3315,7 +3318,7 @@ class DirectionsController(
 
     /** Re-asks an open Car route when routing options change, or re-evaluates LEZs locally when only emissions/stickers/fuel change. */
     fun onVehicleChanged(next: VehicleProfile) {
-        vehicleLengthFlow.value = next.lengthMeters
+        vehicleSizeFlow.value = VehicleSize.of(next.lengthMeters, next.heightMeters)
         vehicleFuelFlow.value = next.fuelKey()
         val current = state.value ?: return
         if (current.mode != TravelMode.Car || current.origin == null) return

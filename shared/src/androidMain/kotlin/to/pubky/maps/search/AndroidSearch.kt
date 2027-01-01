@@ -99,6 +99,7 @@ fun androidSearchServices(
             fuelPrices = fuelPrices,
             chargerStatus = chargerStatus,
             vehicleLengthMeters = { (settings.value ?: AppSettings()).vehicle.lengthMeters },
+            vehicleHeightMeters = { (settings.value ?: AppSettings()).vehicle.heightMeters },
             staySpots = staySpots,
         )
     // The start search's page covers the map and says itself when search is offline; closing it would
@@ -119,6 +120,7 @@ fun androidSearchServices(
                 fuelPrices = fuelPrices,
                 chargerStatus = chargerStatus,
                 vehicleLengthMeters = { (settings.value ?: AppSettings()).vehicle.lengthMeters },
+                vehicleHeightMeters = { (settings.value ?: AppSettings()).vehicle.heightMeters },
                 preferredFuel = { (settings.value ?: AppSettings()).vehicle.fuelKey() },
             ),
         geocodeStop = { query, area ->

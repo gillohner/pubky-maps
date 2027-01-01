@@ -960,7 +960,7 @@ internal fun offersZoomInForMarks(
 ): Boolean = state.mode == SearchMode.Results && statusLine(state, reach) == categoryZoomInLine(state.query.trim())
 
 private fun tooShortMessage(count: Int): String =
-    if (count == 1) "1 place here is shorter than your vehicle" else "$count places here are shorter than your vehicle"
+    if (count == 1) "1 place here is too small for your vehicle" else "$count places here are too small for your vehicle"
 
 private fun emptyChargerFilterMessage(state: SearchState): String {
     val inArea = state.listedScope == SearchScope.ThisArea && state.resultsViewKnown

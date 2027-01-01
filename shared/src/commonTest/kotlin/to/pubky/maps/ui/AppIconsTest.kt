@@ -40,6 +40,7 @@ class AppIconsTest {
             AppIcons.Place,
             AppIcons.Search,
             AppIcons.Straighten,
+            AppIcons.Height,
             AppIcons.Close,
             AppIcons.Edit,
             AppIcons.Share,

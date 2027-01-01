@@ -362,6 +362,7 @@ private val MOTORHOME_DETAIL_KEYS: List<String> =
         "sanitary_dump_station:grey_water",
         "sanitary_dump_station:chemical_toilet",
         "maxlength",
+        "maxheight",
         "seasonal",
         "toilets",
         "shower",

@@ -167,6 +167,10 @@ data class OsmDetails(
     val season: String? = null,
     /** Maximum vehicle length parsed in metres from `maxlength`, or null when unknown/unparseable. */
     val maxLengthMeters: Double? = null,
+    /** Maximum vehicle height (`maxheight`, such as a car park's barrier), e.g. `"Max height 2.1 m"`. */
+    val maxHeight: String? = null,
+    /** Maximum vehicle height parsed in metres from `maxheight`, or null when unknown/unparseable. */
+    val maxHeightMeters: Double? = null,
     /** Toilets on site (`toilets`), e.g. `"Toilets"` or `"No toilets"`. */
     val toilets: String? = null,
     /** Showers on site (`shower`), e.g. `"Hot showers"` or `"No showers"`. */
@@ -191,9 +195,12 @@ data class OsmDetails(
                 bitcoin.isNotEmpty() || vegan != null || vegetarian != null || sacScale != null ||
                 trailVisibility != null || surface != null || sockets.isNotEmpty() ||
                 fuels.isNotEmpty() || fee != null || payments.isNotEmpty() || hasMotorhomeFacts ||
-                toilets != null || shower != null || dogs != null
+                toilets != null || shower != null || dogs != null || maxHeight != null
 
-    /** Whether any motorhome/camping fact is present. */
+    /**
+     * Whether any motorhome/camping fact is present. [maxHeight] is none: a car park or petrol station
+     * roof has one far more often than a site, and its row is no motorhome row for that.
+     */
     val hasMotorhomeFacts: Boolean
         get() =
             motorhome != null || powerSupply != null || waterPoint != null ||
@@ -337,6 +344,7 @@ data class OsmDetails(
                 "sanitary_dump_station:grey_water",
                 "sanitary_dump_station:chemical_toilet",
                 "maxlength",
+                "maxheight",
                 "seasonal",
                 "toilets",
                 "shower",
@@ -400,6 +408,8 @@ data class OsmDetails(
                     maxLength = maxLengthText(facts),
                     season = seasonText(facts),
                     maxLengthMeters = parseMaxLengthMeters(facts),
+                    maxHeight = maxHeightText(facts),
+                    maxHeightMeters = parseMaxHeightMeters(facts),
                     toilets = toiletsText(facts),
                     shower = showerText(facts),
                     dogs = dogsText(facts),
@@ -955,7 +965,7 @@ internal fun overnightRowSummary(
 
 /**
  * Concise search-row summary for a charging station, fuel station or motorhome/camping place
- * (motorhome access, power, water, dump, max length, season and fee).
+ * (motorhome access, power, water, dump, max length, max height, season and fee).
  */
 internal fun placeDetailsSummaryText(
     title: String,
@@ -985,6 +995,7 @@ internal fun placeDetailsSummaryText(
             waterPart,
             dumpPart,
             osm?.maxLength,
+            osm?.maxHeight,
             osm?.season,
             feePart,
         )
@@ -1276,13 +1287,25 @@ private val IMPERIAL_FEET_WORD_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*(?:ft|
 private val METRIC_LENGTH_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*(?:m|metres|meters)?$""")
 
 /** Parses OSM `maxlength` into metres (`"8.5m"`, `"65'"`, `"26'6\""`), or null when any part is unknown/unparseable. */
-internal fun parseMaxLengthMeters(facts: Map<String, String>): Double? {
-    val raw = facts["maxlength"]?.trim()?.ifEmpty { null } ?: return null
+internal fun parseMaxLengthMeters(facts: Map<String, String>): Double? = parseMaxDimensionMeters(facts["maxlength"], MAXLENGTH_IGNORED)
+
+/**
+ * Parses OSM `maxheight` into metres as [parseMaxLengthMeters] reads `maxlength`, or null when any part
+ * is unknown or only says there is a limit (`below_default`, `no_sign`).
+ */
+internal fun parseMaxHeightMeters(facts: Map<String, String>): Double? = parseMaxDimensionMeters(facts["maxheight"], MAXHEIGHT_IGNORED)
+
+/** The largest of [value]'s `;` parts in metres, or null when any part is in [ignored], unknown or not above 0. */
+private fun parseMaxDimensionMeters(
+    value: String?,
+    ignored: Set<String>,
+): Double? {
+    val raw = value?.trim()?.ifEmpty { null } ?: return null
     var best: Double? = null
     for (part in raw.split(';')) {
         val token = part.trim().lowercase()
         if (token.isEmpty()) continue
-        if (token in MAXLENGTH_IGNORED) return null
+        if (token in ignored) return null
         val meters =
             IMPERIAL_FEET_INCHES_REGEX.matchEntire(token)?.let { match ->
                 val feet = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return@let null
@@ -1309,10 +1332,19 @@ internal fun parseMaxLengthMeters(facts: Map<String, String>): Double? {
     return best
 }
 
-internal fun maxLengthText(facts: Map<String, String>): String? {
-    val raw = facts["maxlength"]?.trim()?.ifEmpty { null } ?: return null
+internal fun maxLengthText(facts: Map<String, String>): String? = maxDimensionText(facts["maxlength"], "Max length", MAXLENGTH_IGNORED)
+
+/** `maxheight` as the place page and Overnight card read it, e.g. `"Max height 2.1 m"` or `"Max height 7'6\""`. */
+internal fun maxHeightText(facts: Map<String, String>): String? = maxDimensionText(facts["maxheight"], "Max height", MAXHEIGHT_IGNORED)
+
+private fun maxDimensionText(
+    value: String?,
+    label: String,
+    ignored: Set<String>,
+): String? {
+    val raw = value?.trim()?.ifEmpty { null } ?: return null
     val lower = raw.lowercase()
-    if (lower in MAXLENGTH_IGNORED) return null
+    if (lower in ignored) return null
     val parsedSingleMeters =
         if (';' !in raw &&
             (
@@ -1321,7 +1353,7 @@ internal fun maxLengthText(facts: Map<String, String>): String? {
                     IMPERIAL_FEET_WORD_REGEX.matches(lower)
             )
         ) {
-            parseMaxLengthMeters(facts) ?: return null
+            parseMaxDimensionMeters(raw, ignored) ?: return null
         } else {
             null
         }
@@ -1335,16 +1367,16 @@ internal fun maxLengthText(facts: Map<String, String>): String? {
         metric != null -> {
             if (!metric.isFinite() || metric <= 0.0) return null
             val text = if (metric % 1.0 == 0.0) metric.toInt().toString() else metric.toString()
-            "Max length $text m"
+            "$label $text m"
         }
 
         parsedSingleMeters != null && METRIC_LENGTH_REGEX.matches(lower) -> {
             val text = if (parsedSingleMeters % 1.0 == 0.0) parsedSingleMeters.toInt().toString() else parsedSingleMeters.toString()
-            "Max length $text m"
+            "$label $text m"
         }
 
         else -> {
-            "Max length $raw"
+            "$label $raw"
         }
     }
 }
@@ -1352,6 +1384,9 @@ internal fun maxLengthText(facts: Map<String, String>): String? {
 private val POSITIVE_DUMP_VALUES = setOf("yes", "designated", "permissive", "only")
 internal val IGNORED_DETAIL_VALUES = setOf("none", "default", "unlimited", "unknown", "unknow", "unset", "n/a", "na", "?", "-", "*")
 private val MAXLENGTH_IGNORED = IGNORED_DETAIL_VALUES
+
+// `below_default`, `no_sign` and `no_indications` say a height limit is there but not how high.
+private val MAXHEIGHT_IGNORED = IGNORED_DETAIL_VALUES + setOf("below_default", "no_sign", "no_indications")
 
 internal fun seasonText(facts: Map<String, String>): String? {
     val raw = facts["seasonal"]?.trim()?.ifEmpty { null } ?: return null

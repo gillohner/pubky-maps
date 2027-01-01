@@ -247,7 +247,7 @@ class OvernightUiTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("2 places here are shorter than your vehicle").assertIsDisplayed()
+        compose.onNodeWithText("2 places here are too small for your vehicle").assertIsDisplayed()
     }
 
     @Test
@@ -376,7 +376,7 @@ class OvernightUiTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("2 places along your route are shorter than your vehicle").assertIsDisplayed()
+        compose.onNodeWithText("2 places along your route are too small for your vehicle").assertIsDisplayed()
     }
 
     @Test
@@ -598,7 +598,7 @@ class OvernightUiTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("2 places near 20:00 are shorter than your vehicle").assertIsDisplayed()
+        compose.onNodeWithText("2 places near 20:00 are too small for your vehicle").assertIsDisplayed()
     }
 
     private fun alongRouteUi(alongState: AlongRouteState): to.pubky.maps.routing.GuidanceSearchUi {

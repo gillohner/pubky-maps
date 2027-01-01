@@ -526,7 +526,7 @@ Turn on **Motorhomes** to see, as small coloured dots from zoom 11 and badges fr
 
 - Online with Offline mode off, the layer asks Overpass per 1/8° grid cell in view from zoom 11 (up to 12 cells nearest the centre), caching up to 128 cells in memory and 256 across Overpass layers on disk for 7 days, and falls back to the regions' search files and custom offline areas while cells load or fail (newest fetch winning per element, including sites without extra detail tags; current region files hold named places until region packs add unnamed service points and full motorhome tags). In Offline mode and without a connection it draws only those kept places without asking Overpass or reporting an outage.
 - Where badges meet at zoom 14+, caravan sites win over campsites, dump stations and water points; street names and Pubky highlights stay above them. **Map data** credits OpenStreetMap while drawn.
-- Tapping a dot or badge opens the place's page with motorhome/caravan access, fee, power supply, fresh/drinking water, dump station features, max length and season under Details.
+- Tapping a dot or badge opens the place's page with motorhome/caravan access, fee, power supply, fresh/drinking water, dump station features, max length, max height and season under Details.
 - After two failed cell fetches in a row while a failed cell remains in view online, the map's notice
   says "Can't reach the motorhomes layer" and the panel says the same with **Try again**.
 

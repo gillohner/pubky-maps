@@ -18,6 +18,7 @@ import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
+import to.pubky.maps.search.VehicleSize
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import kotlin.coroutines.ContinuationInterceptor
@@ -371,6 +372,17 @@ class DirectionsControllerTest {
             c.start("osm:node/2", kunsthaus, here)
             advanceUntilIdle()
             assertEquals(walk, c.toFit())
+        }
+
+    @Test
+    fun aHeightOnlyChangeInMyVehicleIsAVehicleSizeChangeForTheResultsAlongTheRoute() =
+        runTest {
+            val c = DirectionsController(FakeRouting { RouteAnswer.Found(route, "s") }, TestScope(StandardTestDispatcher(testScheduler)))
+            assertNull(c.vehicleSize.value)
+            c.onVehicleChanged(VehicleProfile(lengthMeters = 7.0))
+            assertEquals(VehicleSize(7.0, null), c.vehicleSize.value)
+            c.onVehicleChanged(VehicleProfile(lengthMeters = 7.0, heightMeters = 3.2))
+            assertEquals(VehicleSize(7.0, 3.2), c.vehicleSize.value)
         }
 
     @Test

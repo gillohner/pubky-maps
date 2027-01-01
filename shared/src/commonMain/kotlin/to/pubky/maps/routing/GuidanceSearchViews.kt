@@ -361,14 +361,14 @@ internal fun AlongRouteResultsSheet(
                                     if (state.nearEvening) {
                                         val clock = state.eveningWindow?.clock.orEmpty()
                                         if (state.hiddenTooShortCount == 1) {
-                                            "1 place near $clock is shorter than your vehicle"
+                                            "1 place near $clock is too small for your vehicle"
                                         } else {
-                                            "${state.hiddenTooShortCount} places near $clock are shorter than your vehicle"
+                                            "${state.hiddenTooShortCount} places near $clock are too small for your vehicle"
                                         }
                                     } else if (state.hiddenTooShortCount == 1) {
-                                        "1 place along your route is shorter than your vehicle"
+                                        "1 place along your route is too small for your vehicle"
                                     } else {
-                                        "${state.hiddenTooShortCount} places along your route are shorter than your vehicle"
+                                        "${state.hiddenTooShortCount} places along your route are too small for your vehicle"
                                     }
                                 }
 

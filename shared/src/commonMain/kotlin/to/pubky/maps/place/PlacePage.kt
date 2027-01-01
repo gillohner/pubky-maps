@@ -1812,6 +1812,7 @@ private fun OsmDetailRows(
         osm.waterPoint?.let { DetailRow(AppIcons.WaterDrop, it) }
         osm.dumpStation?.let { DetailRow(AppIcons.Info, it) }
         osm.maxLength?.let { DetailRow(AppIcons.Straighten, it) }
+        osm.maxHeight?.let { DetailRow(AppIcons.Height, it) }
         osm.season?.let { DetailRow(AppIcons.Event, it) }
         osm.toilets?.let { DetailRow(AppIcons.Wc, it) }
         osm.shower?.let { DetailRow(AppIcons.Shower, it) }
