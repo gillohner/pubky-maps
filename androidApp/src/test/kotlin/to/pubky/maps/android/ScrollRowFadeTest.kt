@@ -9,17 +9,22 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -132,12 +137,14 @@ class ScrollRowFadeTest {
         widthDp: Int,
         fontScale: Float = 2f,
         direction: LayoutDirection = LayoutDirection.Ltr,
+        inputModes: InputModeManager? = null,
     ) {
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
                 CompositionLocalProvider(
                     LocalDensity provides Density(LocalDensity.current.density, fontScale),
                     LocalLayoutDirection provides direction,
+                    LocalInputModeManager provides (inputModes ?: LocalInputModeManager.current),
                 ) {
                     Column(Modifier.width(widthDp.dp).background(Color.White)) {
                         PlaceSections(page, context, actions)
@@ -243,4 +250,31 @@ class ScrollRowFadeTest {
         val atBook = image.ink(button("Book").right - 2f, bounds)
         assertTrue("Book at the right, the row's start, is not faded ($atBook)", atBook > 0.1f)
     }
+
+    @Test
+    fun aButtonFocusedAtTheEdgeScrollsInClearOfTheFade() {
+        showRow(412, inputModes = KeyboardMode)
+        val (bounds, goesOn) = rowBounds()
+        assertTrue("fixture: more links follow past the edge", goesOn)
+        val label = labelAt(bounds.right - 1f)
+        assertTrue("fixture: a button lies under the row's last px", label != null)
+        compose.onNode(hasText(label!!)).requestFocus().assertIsFocused()
+        compose.waitForIdle()
+        val focused = button(label)
+        val clear = bounds.right - FADE_PX
+        assertTrue("$label ends clear of the fade ($focused, fade from $clear)", focused.right <= clear + 1f)
+        val image = compose.onRoot().captureToImage().toPixelMap()
+        val atItsEnd = image.ink(focused.right - 2f, bounds)
+        assertTrue("$label's end is drawn whole ($atItsEnd)", atItsEnd > 0.1f)
+    }
+}
+
+/** The sideways rows' fade length, 32 dp, in px at this test's 1 px per dp. */
+private const val FADE_PX = 32f
+
+/** Keyboard input: buttons and chips take focus only then, and Robolectric starts in touch mode. */
+internal object KeyboardMode : InputModeManager {
+    override val inputMode = InputMode.Keyboard
+
+    override fun requestInputMode(inputMode: InputMode): Boolean = inputMode == InputMode.Keyboard
 }

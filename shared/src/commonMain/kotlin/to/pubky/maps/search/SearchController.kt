@@ -82,6 +82,12 @@ data class SearchState(
      * map marks ([sourcesSettled]): the rows already in stay, and a spot found later is added to them.
      */
     val staySpots: SourceState = SourceState.Idle,
+    /**
+     * The results are an Overnight search of the map in view, which asks for the stay spots in it
+     * (under a filter that leaves them all out, once it comes off): **Quiet**, which keeps only stay
+     * spots, is offered ([offersQuietFilter]).
+     */
+    val listsStaySpots: Boolean = false,
     /** Offline maps were searched for a category with required facts (such as `"fuel:lpg"`) that their details lack. */
     val offlineMissingFactKeys: Boolean = false,
     /** The overnight filters whose tags the offline maps searched for an overnight category lack (see [overnightFiltersWithoutFacts]). */
@@ -453,6 +459,14 @@ data class SearchState(
     val offersNoCampsitesFilter: Boolean
         get() = filters.overnight.noCampsites || (offersOvernightFilter && resolvedCategory()?.isCampsiteOnlyCategory() != true)
 
+    /**
+     * True when the **Quiet** chip should be shown alongside the other overnight chips: only where the
+     * search lists stay spots ([listsStaySpots]), as maps say nothing of noise; not for a text whose
+     * results are all overnight sites, nor a view too large to ask.
+     */
+    val offersQuietFilter: Boolean
+        get() = filters.overnight.quiet || (offersOvernightFilter && listsStaySpots)
+
     /** True when any chip row (scope, type, EV charger, fuel, overnight or tag filter) is shown over the results. */
     val offersChips: Boolean
         get() =
@@ -584,16 +598,21 @@ class SearchController(
         ask()
     }
 
-    /** The stay spots in [box], within [STAY_SPOTS_BUDGET]; none when the source fails or is too slow. */
-    private suspend fun readStaySpots(box: GeoBox): List<PinakesPlace> {
-        val source = staySpots ?: return emptyList()
-        return try {
-            withTimeoutOrNull(STAY_SPOTS_BUDGET) { source.spotsIn(box) }.orEmpty()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
-        }
+    /**
+     * The stay spots in [box], within [STAY_SPOTS_BUDGET], as [Answers] keep them: none and
+     * [SourceState.Unreachable] when the source fails or is too slow.
+     */
+    private suspend fun readStaySpots(box: GeoBox): Pair<List<PinakesPlace>, SourceState> {
+        val source = staySpots ?: return emptyList<PinakesPlace>() to SourceState.Idle
+        val spots =
+            try {
+                withTimeoutOrNull(STAY_SPOTS_BUDGET) { source.spotsIn(box) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        return if (spots == null) emptyList<PinakesPlace>() to SourceState.Unreachable else spots to SourceState.Answered
     }
 
     private fun cancelSearch() {
@@ -1693,6 +1712,7 @@ class SearchController(
             overpass = SourceState.Idle,
             offlineMaps = SourceState.Idle,
             staySpots = SourceState.Idle,
+            listsStaySpots = false,
             offlineMissingFactKeys = false,
             offlineOvernightWithoutFacts = emptySet(),
             resultsCategory = null,
@@ -1737,6 +1757,7 @@ class SearchController(
         overpass = SourceState.Idle,
         offlineMaps = SourceState.Idle,
         staySpots = SourceState.Idle,
+        listsStaySpots = false,
         offlineMissingFactKeys = false,
         offlineOvernightWithoutFacts = emptySet(),
         resultsCategory = null,
@@ -2384,6 +2405,7 @@ class SearchController(
                     overpass = overpassState,
                     offlineMaps = offlineState,
                     staySpots = staySpotsState,
+                    listsStaySpots = staySpotView != null,
                     filters = nextFilters,
                     offlineMissingFactKeys = false,
                     offlineOvernightWithoutFacts = emptySet(),
@@ -2642,8 +2664,8 @@ class SearchController(
                 _state.update { if (it.stillFor(query)) it.copy(staySpots = SourceState.Loading) else it }
                 staySpotsJob =
                     scope.launch {
-                        val spots = readStaySpots(staySpotView)
-                        publish(answers.updateAndGet { it.copy(staySpots = spots, staySpotsState = SourceState.Answered) })
+                        val (spots, read) = readStaySpots(staySpotView)
+                        publish(answers.updateAndGet { it.copy(staySpots = spots, staySpotsState = read) })
                     }
             }
             // A filter taken off while this search started.
@@ -2683,6 +2705,7 @@ class SearchController(
                     pinakes = SourceState.Idle,
                     offlineMaps = SourceState.Idle,
                     staySpots = SourceState.Idle,
+                    listsStaySpots = false,
                     mapMovedSinceAsked = false,
                 )
             } else {
@@ -2963,8 +2986,8 @@ class SearchController(
                     },
                 )
                 if (stays != null) {
-                    val spots = stays.await()
-                    publish(answers.updateAndGet { it.copy(staySpots = spots, staySpotsState = SourceState.Answered) })
+                    val (spots, read) = stays.await()
+                    publish(answers.updateAndGet { it.copy(staySpots = spots, staySpotsState = read) })
                 }
             }
         }
@@ -3070,14 +3093,26 @@ class SearchController(
         /** True when live EV charger status could not be loaded for a covered area. */
         val chargerStatusFailed: Boolean = false,
     ) {
-        /** Pinakes' cards in view and after them the stay spots it did not list itself. */
+        /**
+         * Pinakes' cards in view, a stay spot's with what its stays say, and after them the other
+         * stay spots: Pinakes' card near the centre with the stays, where it listed one there, so a
+         * spot is one row with its own name and rank whichever answer came, and Quiet keeps it.
+         */
         val pinakesInView: List<PinakesPlace>
-            get() =
-                if (staySpots.isEmpty()) {
-                    pinakes.inView
-                } else {
-                    pinakes.inView + staySpots.filter { spot -> pinakes.inView.none { it.uri == spot.uri } }
-                }
+            get() {
+                if (staySpots.isEmpty()) return pinakes.inView
+                val stays = staySpots.associateBy { it.uri }
+                val listed = pinakes.inView.map { card -> stays[card.uri]?.let { card.withStays(it) } ?: card }
+                val listedUris = pinakes.inView.mapTo(HashSet()) { it.uri }
+                val near = pinakes.near.associateBy { it.uri }
+                return listed +
+                    staySpots
+                        .filter { it.uri !in listedUris }
+                        .map { spot -> near[spot.uri]?.withStays(spot) ?: spot }
+            }
+
+        /** Pinakes' card with [spot]'s stays, and "Stay spot" where Pinakes gave it no name. */
+        private fun PinakesPlace.withStays(spot: PinakesPlace) = copy(stay = spot.stay, name = name ?: spot.name)
     }
 
     private fun activeFacets(

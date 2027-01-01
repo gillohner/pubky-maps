@@ -15,6 +15,8 @@ import to.pubky.maps.place.ResourceView
 import to.pubky.maps.place.dateText
 import to.pubky.maps.ui.unbrokenFact
 import to.pubky.maps.write.SleptHerePost
+import to.pubky.maps.write.SleptLevel
+import to.pubky.maps.write.SleptQuiet
 import to.pubky.maps.write.isBareGeoPoint
 import to.pubky.maps.write.parseSleptHerePost
 
@@ -36,7 +38,9 @@ fun staySpotCountLabel(stays: Int): String = if (stays == 1) "1 stay" else "$sta
 /**
  * What the stays read on a stay spot say, for its row and Overnight card: how many there are, the
  * mean of their stars ([stars], 0.5 to 5, null when no stay gave any) over [rated] stays, the
- * newest night slept there, and the small photo of the newest stay with one.
+ * newest night slept there, the small photo of the newest stay with one, and how quiet and how
+ * level the spot is as most stays that said so said ([quiet], [level]; a tie goes to the newest of
+ * the answers tied, null when no stay said).
  */
 data class StaySummary(
     val count: Int,
@@ -44,7 +48,28 @@ data class StaySummary(
     val rated: Int = 0,
     val lastNight: LocalDate,
     val photoUrl: String? = null,
+    val quiet: SleptQuiet? = null,
+    val level: SleptLevel? = null,
 )
+
+/**
+ * The card's words for how quiet and how level a stay spot is ([StaySummary.quiet],
+ * [StaySummary.level]), each kept on one line; empty when no stay said.
+ */
+fun StaySummary.groundTexts(): List<String> =
+    listOfNotNull(
+        when (quiet) {
+            SleptQuiet.Quiet -> "Quiet"
+            SleptQuiet.Moderate -> "Some noise"
+            SleptQuiet.Noisy -> "Noisy"
+            null -> null
+        },
+        when (level) {
+            SleptLevel.Level -> "Level ground"
+            SleptLevel.Sloped -> "Sloped"
+            null -> null
+        },
+    ).map(::unbrokenFact)
 
 /** The photo and stars an Overnight card shows for a stay spot, null when its stays give neither. */
 fun StaySummary.overnightExtras(): OvernightSpotExtras? =
@@ -74,16 +99,27 @@ internal fun staySummaryOf(posts: List<PlacePost>): StaySummary? {
         rated = ratings.size,
         lastNight = stays.first().second.nightDate,
         photoUrl = stays.firstNotNullOfOrNull { (post, _) -> post.images.firstOrNull()?.thumbnailUrl },
+        quiet = mostSaid(stays.map { it.second.quiet }),
+        level = mostSaid(stays.map { it.second.level }),
     )
+}
+
+/** The answer most of [answers] (newest first, null where a stay did not say) give; a tie goes to the newest. */
+private fun <T : Any> mostSaid(answers: List<T?>): T? {
+    val said = answers.filterNotNull()
+    val counts = said.groupingBy { it }.eachCount()
+    val most = counts.values.maxOrNull() ?: return null
+    return said.first { counts.getValue(it) == most }
 }
 
 /**
  * Where an Overnight search finds the spots people slept at that no map has: the bare `geo:`
- * points on Pubky inside a map area whose Posts hold a **Slept here** stay. Never throws: a server
- * that does not answer leaves the spots out, the search's own sources say what failed.
+ * points on Pubky inside a map area whose Posts hold a **Slept here** stay; null when they could not
+ * be read (a server that does not answer), so a filter only stays can pass can say so. Never throws:
+ * the search's own sources say what failed.
  */
 fun interface StaySpotSource {
-    suspend fun spotsIn(box: GeoBox): List<PinakesPlace>
+    suspend fun spotsIn(box: GeoBox): List<PinakesPlace>?
 }
 
 /**
@@ -98,18 +134,18 @@ fun interface StaySpotSource {
 class PubkyStaySpots(
     private val data: () -> PlaceData,
 ) : StaySpotSource {
-    override suspend fun spotsIn(box: GeoBox): List<PinakesPlace> =
+    override suspend fun spotsIn(box: GeoBox): List<PinakesPlace>? =
         try {
             find(box)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            emptyList()
+            null
         }
 
-    private suspend fun find(box: GeoBox): List<PinakesPlace> {
+    private suspend fun find(box: GeoBox): List<PinakesPlace>? {
         val source = data()
-        val page = (source.placesIn(box, cursor = null) as? SourceAnswer.Answered)?.value ?: return emptyList()
+        val page = (source.placesIn(box, cursor = null) as? SourceAnswer.Answered)?.value ?: return null
         val spots =
             page.places
                 .filter { isBareGeoPoint(it.uri) && box.contains(it.lat, it.lon) }
@@ -120,7 +156,7 @@ class PubkyStaySpots(
             (source.views(spots.map { it.uri }, viewer = null) as? SourceAnswer.Answered)
                 ?.value
                 ?.associateBy { it.uri.lowercase() }
-                ?: return emptyList()
+                ?: return null
         val gate = Semaphore(STAY_SPOTS_AT_ONCE)
         val stays =
             coroutineScope {

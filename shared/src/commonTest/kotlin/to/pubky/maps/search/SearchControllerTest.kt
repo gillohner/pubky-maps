@@ -4841,7 +4841,10 @@ class SearchControllerTest {
         facts = mapOf("tourism" to "caravan_site") + facts,
     )
 
-    private suspend fun kotlinx.coroutines.test.TestScope.offlineOvernightShowersLine(offline: OfflinePlaceSearch): String? {
+    private suspend fun kotlinx.coroutines.test.TestScope.offlineOvernightShowersLine(
+        offline: OfflinePlaceSearch,
+        filter: OvernightFilter = OvernightFilter.Showers,
+    ): String? {
         val search =
             FakeSearch().apply {
                 photonDown = true
@@ -4860,7 +4863,7 @@ class SearchControllerTest {
                 .isNotEmpty(),
             "the sites are listed before a filter",
         )
-        controller.toggleOvernightFilter(OvernightFilter.Showers)
+        controller.toggleOvernightFilter(filter)
         assertEquals(emptyList(), controller.state.value.listed)
         return statusLine(controller.state.value)
     }
@@ -4873,6 +4876,17 @@ class SearchControllerTest {
             assertEquals(
                 "Your offline maps don't say which sites have showers",
                 offlineOvernightShowersLine(offlineOvernight(sites, keptKeys = setOf("power_supply"))),
+            )
+        }
+
+    @Test
+    fun offlineQuietSaysItNeedsAConnectionRatherThanNothingMatches() =
+        runTest {
+            // Quiet is what stays on Pubky say; no offline map holds them, whatever tags it keeps.
+            val sites = listOf(offlineCaravanSite(1, "Stellplatz Donau", mapOf("shower" to "yes")))
+            assertEquals(
+                "Quiet comes from stays on Pubky, which need a connection",
+                offlineOvernightShowersLine(offlineOvernight(sites, keptKeys = setOf("shower")), OvernightFilter.Quiet),
             )
         }
 

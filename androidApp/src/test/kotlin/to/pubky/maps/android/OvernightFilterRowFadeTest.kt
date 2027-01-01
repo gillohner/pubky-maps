@@ -14,15 +14,18 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -61,15 +64,20 @@ class OvernightFilterRowFadeTest {
     private fun showRow(
         widthDp: Int,
         direction: LayoutDirection = LayoutDirection.Ltr,
+        keyboard: Boolean = false,
     ) {
         rowWidth = widthDp.dp
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
-                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides direction,
+                    LocalInputModeManager provides if (keyboard) KeyboardMode else LocalInputModeManager.current,
+                ) {
                     Box(Modifier.width(rowWidth).background(under)) {
                         OvernightFilterIconRow(
                             filters = OvernightFilters(),
                             includeNoCampsites = true,
+                            includeQuiet = true,
                             onToggle = {},
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
@@ -81,18 +89,20 @@ class OvernightFilterRowFadeTest {
         compose.waitForIdle()
     }
 
+    private fun filterNode(filter: OvernightFilter) =
+        SemanticsMatcher("filter ${filter.label}") {
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(filter.label) == true &&
+                it.config.getOrNull(SemanticsProperties.ToggleableState) != null
+        }
+
     /** Each filter in view with its drawn bounds, in px from the row's left edge. */
     private fun filterBounds(): Map<OvernightFilter, Rect> =
         OvernightFilter.entries
             .mapNotNull { filter ->
                 val nodes =
                     compose
-                        .onAllNodes(
-                            SemanticsMatcher("filter ${filter.label}") {
-                                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(filter.label) == true &&
-                                    it.config.getOrNull(SemanticsProperties.ToggleableState) != null
-                            },
-                        ).fetchSemanticsNodes()
+                        .onAllNodes(filterNode(filter))
+                        .fetchSemanticsNodes()
                 // Unclipped: a filter cut by the row's edge keeps its whole size.
                 nodes.firstOrNull()?.let { filter to Rect(it.positionInRoot, it.size.toSize()) }
             }.toMap()
@@ -172,5 +182,19 @@ class OvernightFilterRowFadeTest {
         assertTrue("${last.key} near the left edge lets the map through ($fadedEnd)", fadedEnd > 0.3f)
         val first = bounds.getValue(OvernightFilter.Free)
         assertTrue("Free on the right is not faded", image.redThrough(first.right - 6f, first.center.y) < 0.1f)
+    }
+
+    @Test
+    fun aFilterFocusedInsideTheFadeScrollsClearOfIt() {
+        showRow(412, keyboard = true)
+        val whole = filterBounds().filterValues { it.left >= 0f && it.right <= width }
+        val last = whole.maxBy { it.value.right }
+        assertTrue("fixture: ${last.key} ends inside the fade", width - last.value.right < 32f - 4f)
+        compose.onNode(filterNode(last.key)).requestFocus().assertIsFocused()
+        compose.waitForIdle()
+        val focused = filterBounds().getValue(last.key)
+        assertTrue("${last.key} ends clear of the fade ($focused)", focused.right <= width - 32f + 1f)
+        val image = pixels()
+        assertTrue("${last.key} is not faded", image.redThrough(focused.right - 4f, focused.center.y) < 0.1f)
     }
 }

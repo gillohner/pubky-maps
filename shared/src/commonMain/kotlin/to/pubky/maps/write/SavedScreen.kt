@@ -78,6 +78,7 @@ import to.pubky.maps.tracks.SharedFile
 import to.pubky.maps.tracks.rememberShareCooldown
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.KeepFocusClearOfEdgeFade
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.ListRow
 import to.pubky.maps.ui.OutlinedSingleLineField
@@ -917,60 +918,62 @@ private fun BookmarkedPlacesPage(
                             .padding(horizontal = Space.lg),
                 )
                 val chipScroll = rememberScrollState()
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .scrollEdgeFade(chipScroll)
-                            .horizontalScroll(chipScroll)
-                            .padding(horizontal = Space.lg),
-                ) {
-                    Box {
-                        FilterChip(
-                            selected = sort != BookmarkSort.Newest,
-                            onClick = { sortMenuOpen = true },
-                            label = { Text("Sort: ${sort.label}") },
-                            trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
-                        )
-                        AppDropdownMenu(
-                            expanded = sortMenuOpen,
-                            onDismissRequest = { sortMenuOpen = false },
-                        ) {
-                            BookmarkSort.entries.forEach { option ->
-                                val enabled = option != BookmarkSort.Nearest || state.referencePoint != null
-                                DropdownMenuItem(
-                                    text = {
-                                        if (option == BookmarkSort.Nearest && state.referencePoint == null) {
-                                            Text("${option.label} (no location yet)")
-                                        } else {
-                                            Text(option.label)
-                                        }
-                                    },
-                                    enabled = enabled,
-                                    leadingIcon =
-                                        if (sort == option) {
-                                            { Icon(AppIcons.Check, contentDescription = null) }
-                                        } else {
-                                            null
+                KeepFocusClearOfEdgeFade {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .scrollEdgeFade(chipScroll)
+                                .horizontalScroll(chipScroll)
+                                .padding(horizontal = Space.lg),
+                    ) {
+                        Box {
+                            FilterChip(
+                                selected = sort != BookmarkSort.Newest,
+                                onClick = { sortMenuOpen = true },
+                                label = { Text("Sort: ${sort.label}") },
+                                trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
+                            )
+                            AppDropdownMenu(
+                                expanded = sortMenuOpen,
+                                onDismissRequest = { sortMenuOpen = false },
+                            ) {
+                                BookmarkSort.entries.forEach { option ->
+                                    val enabled = option != BookmarkSort.Nearest || state.referencePoint != null
+                                    DropdownMenuItem(
+                                        text = {
+                                            if (option == BookmarkSort.Nearest && state.referencePoint == null) {
+                                                Text("${option.label} (no location yet)")
+                                            } else {
+                                                Text(option.label)
+                                            }
                                         },
-                                    onClick = {
-                                        sortMenuOpen = false
-                                        onSortChange(option)
-                                    },
-                                )
+                                        enabled = enabled,
+                                        leadingIcon =
+                                            if (sort == option) {
+                                                { Icon(AppIcons.Check, contentDescription = null) }
+                                            } else {
+                                                null
+                                            },
+                                        onClick = {
+                                            sortMenuOpen = false
+                                            onSortChange(option)
+                                        },
+                                    )
+                                }
                             }
                         }
-                    }
-                    if (kinds.size >= 2) {
-                        kinds.forEach { kind ->
-                            val picked = kindFilter == kind
-                            FilterChip(
-                                selected = picked,
-                                onClick = { onKindFilterChange(if (picked) null else kind) },
-                                label = { Text(kind) },
-                            )
+                        if (kinds.size >= 2) {
+                            kinds.forEach { kind ->
+                                val picked = kindFilter == kind
+                                FilterChip(
+                                    selected = picked,
+                                    onClick = { onKindFilterChange(if (picked) null else kind) },
+                                    label = { Text(kind) },
+                                )
+                            }
                         }
                     }
                 }

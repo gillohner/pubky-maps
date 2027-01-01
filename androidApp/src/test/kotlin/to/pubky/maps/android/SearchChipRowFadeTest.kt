@@ -4,17 +4,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import org.junit.Assert.assertTrue
@@ -56,17 +60,22 @@ class SearchChipRowFadeTest {
             filters = SearchFilters(overnight = OvernightFilters(free = true)),
         )
 
-    private fun showRow(widthDp: Int) {
+    private fun showRow(
+        widthDp: Int,
+        keyboard: Boolean = false,
+    ) {
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
-                Box(Modifier.width(widthDp.dp).background(Color.White)) {
-                    SearchList(
-                        state = motorhomes,
-                        recents = emptyList(),
-                        userLocation = null,
-                        actions = SearchActions(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                CompositionLocalProvider(LocalInputModeManager provides if (keyboard) KeyboardMode else LocalInputModeManager.current) {
+                    Box(Modifier.width(widthDp.dp).background(Color.White)) {
+                        SearchList(
+                            state = motorhomes,
+                            recents = emptyList(),
+                            userLocation = null,
+                            actions = SearchActions(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }
@@ -124,4 +133,25 @@ class SearchChipRowFadeTest {
         val atStart = image.ink(free.left + 6f, row)
         assertTrue("Free at the start is not faded ($atStart)", atStart > 0.1f)
     }
+
+    @Test
+    fun aChipFocusedAtTheEdgeScrollsInClearOfTheFade() {
+        showRow(412, keyboard = true)
+        val (row, goesOn) = chipRow()
+        assertTrue("fixture: more chips follow past the edge", goesOn)
+        val edge = row.right - 3f
+        val atTheEdge = chipBounds().entries.firstOrNull { it.value.left < edge && it.value.right > edge }?.key
+        assertTrue("fixture: a chip lies under the row's last px", atTheEdge != null)
+        compose.onNode(hasText(atTheEdge!!.label)).requestFocus().assertIsFocused()
+        compose.waitForIdle()
+        val focused = chipBounds().getValue(atTheEdge)
+        val clear = row.right - FADE_PX
+        assertTrue("$atTheEdge ends clear of the fade ($focused, fade from $clear)", focused.right <= clear + 1f)
+        val image = compose.onRoot().captureToImage().toPixelMap()
+        val atItsEnd = image.ink(focused.right - 3f, row)
+        assertTrue("$atTheEdge's end is drawn whole ($atItsEnd)", atItsEnd > 0.1f)
+    }
 }
+
+/** The sideways rows' fade length, 32 dp, in px at this test's 1 px per dp. */
+private const val FADE_PX = 32f

@@ -74,6 +74,7 @@ import to.pubky.maps.search.overnightFilterChips
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.KeepFocusClearOfEdgeFade
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.NoteWithAction
@@ -271,72 +272,76 @@ internal fun AlongRouteResultsSheet(
                     if (state.availableFuelGrades.isNotEmpty() || state.offersOvernightFilter) {
                         var gradeMenuOpen by remember { mutableStateOf(false) }
                         val chipRowState = rememberLazyListState()
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = Space.xs).scrollEdgeFade(chipRowState),
-                            state = chipRowState,
-                            contentPadding = PaddingValues(horizontal = Space.xs),
-                            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                        ) {
-                            if (state.availableFuelGrades.isNotEmpty()) {
-                                item(key = "along-fuel:cheapest") {
-                                    FilterChip(
-                                        selected = state.sortByCheapest,
-                                        onClick = ui.onToggleCheapestFuel,
-                                        enabled = active,
-                                        label = { Text("Cheapest") },
-                                        leadingIcon = if (state.sortByCheapest) ({ LabelIcon(AppIcons.Check) }) else null,
-                                    )
-                                }
-                                if (state.availableFuelGrades.size > 1) {
-                                    item(key = "along-fuel:grade") {
-                                        Box {
-                                            FilterChip(
-                                                selected = false,
-                                                onClick = { gradeMenuOpen = true },
-                                                enabled = active,
-                                                label = { Text(state.activeFuelGrade?.label ?: "Fuel") },
-                                                trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
-                                            )
-                                            AppDropdownMenu(
-                                                expanded = active && gradeMenuOpen,
-                                                onDismissRequest = { gradeMenuOpen = false },
-                                            ) {
-                                                for (grade in state.availableFuelGrades) {
-                                                    val selected = grade == state.activeFuelGrade
-                                                    DropdownMenuItem(
-                                                        text = { Text(grade.label) },
-                                                        leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
-                                                        onClick = {
-                                                            gradeMenuOpen = false
-                                                            ui.onFuelGradeChange(grade)
-                                                        },
-                                                    )
+                        KeepFocusClearOfEdgeFade {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = Space.xs).scrollEdgeFade(chipRowState),
+                                state = chipRowState,
+                                contentPadding = PaddingValues(horizontal = Space.xs),
+                                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                            ) {
+                                if (state.availableFuelGrades.isNotEmpty()) {
+                                    item(key = "along-fuel:cheapest") {
+                                        FilterChip(
+                                            selected = state.sortByCheapest,
+                                            onClick = ui.onToggleCheapestFuel,
+                                            enabled = active,
+                                            label = { Text("Cheapest") },
+                                            leadingIcon = if (state.sortByCheapest) ({ LabelIcon(AppIcons.Check) }) else null,
+                                        )
+                                    }
+                                    if (state.availableFuelGrades.size > 1) {
+                                        item(key = "along-fuel:grade") {
+                                            Box {
+                                                FilterChip(
+                                                    selected = false,
+                                                    onClick = { gradeMenuOpen = true },
+                                                    enabled = active,
+                                                    label = { Text(state.activeFuelGrade?.label ?: "Fuel") },
+                                                    trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
+                                                )
+                                                AppDropdownMenu(
+                                                    expanded = active && gradeMenuOpen,
+                                                    onDismissRequest = { gradeMenuOpen = false },
+                                                ) {
+                                                    for (grade in state.availableFuelGrades) {
+                                                        val selected = grade == state.activeFuelGrade
+                                                        DropdownMenuItem(
+                                                            text = { Text(grade.label) },
+                                                            leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
+                                                            onClick = {
+                                                                gradeMenuOpen = false
+                                                                ui.onFuelGradeChange(grade)
+                                                            },
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            }
-                            if (state.offersOvernightFilter) {
-                                val evening = state.eveningWindow
-                                if (evening != null) {
-                                    item(key = "along-overnight:evening") {
-                                        FilterChip(
-                                            selected = state.nearEvening,
-                                            onClick = ui.onToggleNearEvening,
-                                            enabled = active,
-                                            label = { Text(evening.label) },
-                                            leadingIcon = if (state.nearEvening) ({ LabelIcon(AppIcons.Check) }) else null,
-                                        )
+                                if (state.offersOvernightFilter) {
+                                    val evening = state.eveningWindow
+                                    if (evening != null) {
+                                        item(key = "along-overnight:evening") {
+                                            FilterChip(
+                                                selected = state.nearEvening,
+                                                onClick = ui.onToggleNearEvening,
+                                                enabled = active,
+                                                label = { Text(evening.label) },
+                                                leadingIcon = if (state.nearEvening) ({ LabelIcon(AppIcons.Check) }) else null,
+                                            )
+                                        }
                                     }
+                                    overnightFilterChips(
+                                        filters = state.overnightFilters,
+                                        includeNoCampsites = state.offersNoCampsitesFilter,
+                                        // Along a route no stay spot is listed, and Quiet keeps only those.
+                                        includeQuiet = false,
+                                        onToggle = ui.onToggleOvernightFilter,
+                                        keyPrefix = "along-overnight",
+                                        enabled = active,
+                                    )
                                 }
-                                overnightFilterChips(
-                                    filters = state.overnightFilters,
-                                    includeNoCampsites = state.offersNoCampsitesFilter,
-                                    onToggle = ui.onToggleOvernightFilter,
-                                    keyPrefix = "along-overnight",
-                                    enabled = active,
-                                )
                             }
                         }
                     }

@@ -52,6 +52,13 @@ enum class OvernightFilter(
     Showers("Showers", setOf("shower"), "Your offline maps don't say which sites have showers"),
     Dogs("Dogs allowed", setOf("dog"), "Your offline maps don't say which sites allow dogs"),
     Laundry("Laundry", setOf("washing_machine", "laundry"), "Your offline maps don't say which sites have a laundry"),
+
+    /**
+     * Spots most of whose stays that said how quiet the night was said "Quiet" ([StaySummary.quiet]).
+     * Maps say nothing of noise, so it keeps stay spots alone, and is offered only where a search lists
+     * them ([overnightFilterChips]'s `includeQuiet`): not along a route.
+     */
+    Quiet("Quiet"),
     OpenNow("Open now"),
     AllYear("Open all year"),
     NoCampsites("No campsites"),
@@ -84,16 +91,17 @@ data class OvernightFilters(
     val showers: Boolean = false,
     val dogs: Boolean = false,
     val laundry: Boolean = false,
+    val quiet: Boolean = false,
     val openNow: Boolean = false,
     val allYear: Boolean = false,
     val noCampsites: Boolean = false,
 ) {
     val active: Boolean
-        get() = free || power || water || dump || toilets || showers || dogs || laundry || openNow || allYear || noCampsites
+        get() = free || power || water || dump || toilets || showers || dogs || laundry || quiet || openNow || allYear || noCampsites
 
     /**
      * Whether a stay spot ([StaySpotSource]) can pass: it says nothing of fees, services or hours, so any
-     * filter but No campsites leaves every spot out, and then none is asked.
+     * filter but Quiet and No campsites leaves every spot out, and then none is asked.
      */
     val canListStaySpot: Boolean
         get() = !(free || power || water || dump || toilets || showers || dogs || laundry || openNow || allYear)
@@ -108,6 +116,7 @@ data class OvernightFilters(
             OvernightFilter.Showers -> showers
             OvernightFilter.Dogs -> dogs
             OvernightFilter.Laundry -> laundry
+            OvernightFilter.Quiet -> quiet
             OvernightFilter.OpenNow -> openNow
             OvernightFilter.AllYear -> allYear
             OvernightFilter.NoCampsites -> noCampsites
@@ -123,6 +132,7 @@ data class OvernightFilters(
             OvernightFilter.Showers -> copy(showers = !showers)
             OvernightFilter.Dogs -> copy(dogs = !dogs)
             OvernightFilter.Laundry -> copy(laundry = !laundry)
+            OvernightFilter.Quiet -> copy(quiet = !quiet)
             OvernightFilter.OpenNow -> copy(openNow = !openNow)
             OvernightFilter.AllYear -> copy(allYear = !allYear)
             OvernightFilter.NoCampsites -> copy(noCampsites = !noCampsites)

@@ -46,6 +46,8 @@ import to.pubky.maps.search.SourceState
 import to.pubky.maps.search.StaySummary
 import to.pubky.maps.search.overnightExtras
 import to.pubky.maps.search.staySpotCountLabel
+import to.pubky.maps.write.SleptLevel
+import to.pubky.maps.write.SleptQuiet
 
 /**
  * Screenshots of the dedicated Overnight map view (phone 412x915 dp, tablet 1280x800 dp, light
@@ -184,6 +186,7 @@ class OvernightViewScreenshotTest {
             query = OVERNIGHT_QUERY,
             resultsQuery = OVERNIGHT_QUERY,
             overnightView = true,
+            listsStaySpots = true,
             focusedOvernightUri = donaubadOsm.url,
             results = sampleSpots,
             filters = SearchFilters(overnight = OvernightFilters(power = true)),
@@ -209,6 +212,8 @@ class OvernightViewScreenshotTest {
             rated = 2,
             lastNight = LocalDate(2026, 12, 30),
             photoUrl = "https://nexus.example/static/files/author1/0034/feed",
+            quiet = SleptQuiet.Quiet,
+            level = SleptLevel.Level,
         )
 
     /** A spot in the Blue Mountains people logged stays on (from Pubky), focused, beside a caravan park. */
@@ -218,6 +223,7 @@ class OvernightViewScreenshotTest {
             query = OVERNIGHT_QUERY,
             resultsQuery = OVERNIGHT_QUERY,
             overnightView = true,
+            listsStaySpots = true,
             focusedOvernightUri = staySpotUri,
             results =
                 listOf(

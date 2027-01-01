@@ -394,6 +394,8 @@ class OvernightUiTest {
                 overpass = SourceState.Answered,
                 results = emptyList(),
                 filters = SearchFilters(overnight = OvernightFilters(free = true, dump = true)),
+                // A search of the map in view, which lists stay spots: Quiet is offered.
+                listsStaySpots = true,
             )
         compose.setContent {
             PubkyMapsTheme(darkTheme = false) {
@@ -530,6 +532,11 @@ class OvernightUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("Nothing along your route matches Free · Dump").assertIsDisplayed()
         compose.onNodeWithText("Dump").assertIsDisplayed().performClick()
+        // No stay spot is listed along a route, and Quiet keeps only those: it is not offered, where it would sit
+        // between Laundry and Open now.
+        scrollChipRowTo("Open now")
+        compose.onNodeWithText("Laundry").assertIsDisplayed()
+        compose.onNodeWithText("Quiet").assertDoesNotExist()
         scrollChipRowTo("No campsites")
         compose.onNodeWithText("No campsites").assertIsDisplayed().performClick()
         assertEquals(listOf(OvernightFilter.Dump, OvernightFilter.NoCampsites), toggled)
@@ -764,9 +771,12 @@ class OvernightUiTest {
         compose.waitForIdle()
     }
 
-    /** A row with at least a column for every overnight filter but No campsites (left out on campsite searches). */
+    /**
+     * A row with at least a column for every overnight filter but No campsites (left out on campsite searches) and
+     * Quiet (left out where no stay spot is listed).
+     */
     private val chipRow =
         SemanticsMatcher("a row of the overnight filters") {
-            (it.config.getOrNull(SemanticsProperties.CollectionInfo)?.columnCount ?: 0) >= OvernightFilter.entries.size - 1
+            (it.config.getOrNull(SemanticsProperties.CollectionInfo)?.columnCount ?: 0) >= OvernightFilter.entries.size - 2
         }
 }

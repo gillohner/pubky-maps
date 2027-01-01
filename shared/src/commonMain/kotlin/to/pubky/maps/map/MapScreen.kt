@@ -851,6 +851,7 @@ fun MapScreen(
                                         OvernightFilterIconRow(
                                             filters = search.state.filters.overnight,
                                             includeNoCampsites = search.state.offersNoCampsitesFilter,
+                                            includeQuiet = search.state.offersQuietFilter,
                                             onToggle = search.actions.onToggleOvernightFilter,
                                             // As wide as the filters: the rest of the top edge stays the map's to touch.
                                             modifier = Modifier.toScreenEdges(start = 0.dp, end = MapControlMargin),
@@ -872,6 +873,7 @@ fun MapScreen(
                                         OvernightFilterIconRow(
                                             filters = search.state.filters.overnight,
                                             includeNoCampsites = search.state.offersNoCampsitesFilter,
+                                            includeQuiet = search.state.offersQuietFilter,
                                             onToggle = search.actions.onToggleOvernightFilter,
                                             modifier =
                                                 Modifier

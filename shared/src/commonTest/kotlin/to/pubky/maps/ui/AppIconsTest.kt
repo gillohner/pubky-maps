@@ -60,6 +60,7 @@ class AppIconsTest {
             AppIcons.Shower,
             AppIcons.Pets,
             AppIcons.LocalLaundryService,
+            AppIcons.Bedtime,
             AppIcons.Group,
             AppIcons.Warning,
             AppIcons.Tune,

@@ -134,7 +134,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    from `contact:facebook` / `facebook`), showing only the links the place has (plus any missing
    links from your own typed `facts` posts while Experimental typed posts are on) and sending nothing
    before you tap. While more buttons lie past a side of the row (a narrow panel or a large font), the
-   buttons fade out over the last 32 dp towards that side.
+   buttons fade out over the last 32 dp towards that side. A button that keyboard focus moves to scrolls in clear of the fade.
 6. The photo strip: the Pinakes card's photo first (and its credit), followed by public Nexus
    photos for the place when present (when only the card's photo is present it sits in the wide
    16:9 card frame; multiple photos sit in a horizontal strip). When the place has neither a card
@@ -195,8 +195,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    car park's barrier: "Max height 2.1 m", "Max height 6.8 ft", "Max height 2.5–3.5 m" when the tag lists
    several; both in the unit of **Settings → Distance** as My vehicle shows its sizes, rounded down so a
    limit never reads higher than it is; read in metres (a bare number too), centimetres (`200cm`) or feet and
-   inches (`7'6"`, `7’6”`, `6′2″`, `7 ft 5 in`), and left out when the value does not read as a size, such as
-   `low` or one under 10 cm) and seasonal opening, toilets
+   inches (`7'6"`, `7’6”`, `6′2″`, `7 ft 5 in`; a no-break space reads as a space), and left out when the value
+   does not read as a size, such as `low`, one under 10 cm, a height over 50 m or a length over 100 m
+   (`maxheight=210`, centimetres without their unit)) and seasonal opening, toilets
    (`toilets`), showers (`shower`: hot, cold) and dogs (`dog`: allowed, on a lead, outside only, none;
    a plain yes is left out where it repeats the kind: public toilets, showers, dog parks) and a laundry
    (`washing_machine`, `laundry`: "Washing machine", "Laundry", "No laundry"; left out on a launderette or dry cleaner),

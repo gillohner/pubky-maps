@@ -105,6 +105,7 @@ class OvernightCardLargeFontTest {
                 query = OVERNIGHT_QUERY,
                 resultsQuery = OVERNIGHT_QUERY,
                 overnightView = true,
+                listsStaySpots = true,
                 results = listOf(spot(name)),
                 photon = SourceState.Answered,
                 pinakes = SourceState.Answered,
