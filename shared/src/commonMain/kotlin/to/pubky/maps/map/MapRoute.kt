@@ -1912,6 +1912,7 @@ private fun rememberMapSearch(
         moves = moves,
         resultsRoom = currentResultsRoom,
         fittingResults = { fittingOvernightResults },
+        onMoved = controller::overnightFocusMoved,
     )
 
     // A pan or zoom by the user while search is open: the results then offer "Search this area".
@@ -1966,6 +1967,7 @@ private fun rememberMapSearch(
                 onOvernight = { controller.searchOvernight(mapState.searchArea()) },
                 onFocusOvernight = controller::focusOvernightResult,
                 onClearOvernightFilters = controller::clearOvernightFilters,
+                onShowNearestOvernight = controller::showNearestOvernight,
                 onDirections = onDirections,
                 onZoomInForMarks =
                     if (hasPoiSources == false) {

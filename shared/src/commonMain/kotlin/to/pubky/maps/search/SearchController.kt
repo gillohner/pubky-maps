@@ -204,31 +204,56 @@ data class SearchState(
     val overnightView: Boolean = false,
     /** URI of the spot currently focused in the Overnight view's swipeable card. */
     val focusedOvernightUri: String? = null,
+    /**
+     * Counts explicit Overnight focus actions (swiping cards, tapping a pin, or Show nearest) so
+     * the Overnight focus camera effect moves the map only for user actions, never after Search this
+     * area, filter changes, slower source updates, or returning from Add a spot.
+     */
+    val overnightFocusPicks: Int = 0,
+    /** Last [overnightFocusPicks] the map has moved for. */
+    val overnightFocusMovedFor: Int = 0,
+    /**
+     * This search came from **Search this area** on a kind of place (including the Overnight view),
+     * so [listedScope] stays [SearchScope.ThisArea] even when nothing is in view or slower sources
+     * are still answering, until the user unpicks it, picks Everywhere, or taps Show nearest.
+     */
+    val searchedThisArea: Boolean = false,
+    /**
+     * Nearest matching overnight spot outside the searched area when **Search this area** in the
+     * Overnight view leaves nothing in view, offered on the empty card's **Show nearest** button.
+     */
+    val nearestOvernightElsewhere: SearchResult? = null,
 ) {
     /**
      * Which places the results list: the user's pick ([scope]), but a search for a kind of place
      * ("cafe": [searchCategoryOf]) that knew the map's view lists [SearchScope.ThisArea] while the
-     * user picked no scope and the area searched has a place to list (a result in view, or a place
-     * the map [marked]). Its answer is the area, as the map marks every such place in view; with
-     * none there, the list has those elsewhere, and once the map was fitted to them
-     * ([fittedElsewhere]) it keeps them. A chip tapped for its results ([scopePickedFor]) is the
-     * user's pick for them, also unpicked, but no pick of This area for the texts searched next.
+     * user picked no scope and either **Search this area** asked for this view ([searchedThisArea])
+     * or the area searched has a place to list (a result in view, or a place the map [marked]). Its
+     * answer is the area, as the map marks every such place in view; with none there on an initial
+     * search, the list has those elsewhere, and once the map was fitted to them ([fittedElsewhere])
+     * it keeps them. A chip tapped for its results ([scopePickedFor]) is the user's pick for them,
+     * also unpicked, but no pick of This area for the texts searched next.
      */
     val listedScope: SearchScope
         get() =
             if (resultsViewKnown && !asksPinakesOnly(searchQueryText(resultsQuery)) &&
                 scope == SearchScope.AreaFirst && !fittedElsewhere &&
-                listsAreaByDefault(
-                    resultsQuery,
-                    resultsViewKnown,
-                    scopePickedFor,
-                    effectiveResultsCategory(),
-                ) &&
                 (
-                    results.any {
-                        it.inView == true &&
-                            (!filters.hasChargerFilter || it.matchesChargerFilter(filters))
-                    } || (!filters.hasChargerFilter && !filters.hasOvernightFilter && marked.any { it.liesIn(markedArea) })
+                    searchedThisArea ||
+                        (
+                            listsAreaByDefault(
+                                resultsQuery,
+                                resultsViewKnown,
+                                scopePickedFor,
+                                effectiveResultsCategory(),
+                            ) &&
+                                (
+                                    results.any {
+                                        it.inView == true &&
+                                            (!filters.hasChargerFilter || it.matchesChargerFilter(filters))
+                                    } || (!filters.hasChargerFilter && !filters.hasOvernightFilter && marked.any { it.liesIn(markedArea) })
+                                )
+                        )
                 )
             ) {
                 SearchScope.ThisArea
@@ -281,6 +306,20 @@ data class SearchState(
      * Showing the same pick's card again (Back from the bar) is no new pick.
      */
     val pickToMoveTo: Int? get() = picks.takeIf { mode == SearchMode.Selected && selected != null && it != mapMovedFor }
+
+    /**
+     * The explicit Overnight focus change (card swipe, pin tap, or Show nearest) that the map still
+     * has to move into view once the initial results fit has finished.
+     */
+    val overnightFocusToMove: Int?
+        get() =
+            overnightFocusPicks.takeIf {
+                overnightView &&
+                    mode == SearchMode.Results &&
+                    resultsToFit == null &&
+                    focusedOvernightResult?.place?.point != null &&
+                    it != overnightFocusMovedFor
+            }
 
     /**
      * True when a category search has no in-view results yet and is still waiting on Overpass,
@@ -658,6 +697,9 @@ class SearchController(
                 pinakesItemCount = 0,
                 overnightView = false,
                 focusedOvernightUri = null,
+                overnightFocusMovedFor = it.overnightFocusPicks,
+                searchedThisArea = false,
+                nearestOvernightElsewhere = null,
             )
         }
         val geoLink = trimmed.startsWith("geo:", ignoreCase = true)
@@ -737,12 +779,18 @@ class SearchController(
     fun focusOvernightResult(result: SearchResult) {
         _state.update {
             if (it.overnightView && it.mode == SearchMode.Results) {
-                it.copy(focusedOvernightUri = result.place.uri)
+                it.copy(
+                    focusedOvernightUri = result.place.uri,
+                    overnightFocusPicks = it.overnightFocusPicks + 1,
+                )
             } else {
                 it
             }
         }
     }
+
+    /** Records that the map has moved into view for Overnight focus action [pick]. */
+    fun overnightFocusMoved(pick: Int) = _state.update { it.copy(overnightFocusMovedFor = maxOf(it.overnightFocusMovedFor, pick)) }
 
     private fun searchPreset(
         query: String,
@@ -770,7 +818,12 @@ class SearchController(
                 tagFacets = emptyList(),
                 pinakesItemCount = 0,
                 overnightView = overnightView,
+                scope = if (overnightView) SearchScope.AreaFirst else it.scope,
+                scopePickedFor = if (overnightView) null else it.scopePickedFor,
                 focusedOvernightUri = null,
+                overnightFocusMovedFor = it.overnightFocusPicks,
+                searchedThisArea = false,
+                nearestOvernightElsewhere = null,
             )
         }
         submit(area, remember = false)
@@ -888,7 +941,12 @@ class SearchController(
             } else {
                 taken = true
                 // The map stays where the user put the pin, so the marks of the area searched stay too.
-                it.copy(mode = SearchMode.Selected, selected = SearchResult(place, kind = PlaceKind.Point), picks = it.picks + 1)
+                it.copy(
+                    mode = SearchMode.Selected,
+                    selected = SearchResult(place, kind = PlaceKind.Point),
+                    picks = it.picks + 1,
+                    overnightFocusMovedFor = it.overnightFocusPicks,
+                )
             }
         }
         return taken
@@ -928,10 +986,17 @@ class SearchController(
      */
     fun mapMovedByUser() =
         _state.update {
-            if (it.mode == SearchMode.Idle || it.mapMovedSinceAsked) {
+            if (it.mode == SearchMode.Idle) {
+                it
+            } else if (it.mapMovedSinceAsked && it.overnightFocusMovedFor == it.overnightFocusPicks) {
                 it
             } else {
-                it.copy(mapMovedSinceAsked = true, markedArea = null, marksRead = false)
+                it.copy(
+                    mapMovedSinceAsked = true,
+                    markedArea = null,
+                    marksRead = false,
+                    overnightFocusMovedFor = it.overnightFocusPicks,
+                )
             }
         }
 
@@ -1098,10 +1163,61 @@ class SearchController(
         val text = s.resultsQuery.trim()
         val searchText = (parseGeoInput(text, area.centre) as? GeoInput.Query)?.text ?: text
         cancelSearch()
+        val isCategory = s.overnightView || s.resolvedCategory() != null || s.effectiveResultsCategory() != null
+        val staysInArea = isCategory && area.view != null
         _state.update {
+            val view = area.view
+            val focusedPoint =
+                it.focusedOvernightUri?.let { uri ->
+                    it.results
+                        .firstOrNull { r -> r.place.uri == uri }
+                        ?.place
+                        ?.point
+                        ?: it.marked
+                            .firstOrNull { m -> m.place.uri == uri }
+                            ?.place
+                            ?.point
+                }
+            val keepFocusedUri =
+                if (it.overnightView && it.focusedOvernightUri != null) {
+                    if (view == null || (focusedPoint != null && view.contains(focusedPoint))) {
+                        it.focusedOvernightUri
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+            val updatedResults =
+                if (view != null && (staysInArea || it.scope == SearchScope.ThisArea)) {
+                    it.results
+                        .filter { r -> r.place.point?.let(view::contains) == true }
+                        .map { r -> r.copy(inView = true) }
+                } else {
+                    it.results
+                }
+            val updatedMarked =
+                if (view != null && (staysInArea || it.scope == SearchScope.ThisArea)) {
+                    it.marked.filter { m -> m.place.point?.let(view::contains) == true }
+                } else {
+                    it.marked
+                }
+            val loadingNow = staysInArea && updatedResults.isEmpty()
             it.copy(
                 mapMovedSinceAsked = false,
                 fittedQuery = text,
+                fittedElsewhere = false,
+                scope = if (staysInArea && it.scope == SearchScope.Everywhere) SearchScope.AreaFirst else it.scope,
+                scopePickedFor = if (staysInArea) null else it.scopePickedFor,
+                searchedThisArea = staysInArea,
+                nearestOvernightElsewhere = null,
+                focusedOvernightUri = keepFocusedUri,
+                overnightFocusMovedFor = it.overnightFocusPicks,
+                results = updatedResults,
+                marked = updatedMarked,
+                photon = if (loadingNow && it.photon != SourceState.Idle) SourceState.Loading else it.photon,
+                pinakes = if (loadingNow && it.pinakes != SourceState.Idle) SourceState.Loading else it.pinakes,
+                overpass = if (loadingNow && it.overpass != SourceState.Idle) SourceState.Loading else it.overpass,
                 showUnknownChargers = false,
                 unknownChargerCount = 0,
                 hiddenTooShortCount = 0,
@@ -1112,6 +1228,86 @@ class SearchController(
             )
         }
         startSearch(searchText, area, wait = false)
+    }
+
+    /**
+     * After **Search this area** found nothing in the Overnight view, switches to the nearest
+     * place(s) outside the searched area and moves the map to them.
+     */
+    fun showNearestOvernight() {
+        val current = state.value
+        if (!current.overnightView || current.mode != SearchMode.Results) return
+        val nearest = current.nearestOvernightElsewhere ?: return
+        var listed: Shown? = null
+        _state.update { s ->
+            val from = shown?.takeIf { it.results === s.results }
+            if (from == null) {
+                listed = null
+                s
+            } else {
+                val base =
+                    s.copy(
+                        searchedThisArea = false,
+                        scope = SearchScope.AreaFirst,
+                        scopePickedFor = null,
+                        fittedElsewhere = false,
+                        fittedQuery = null,
+                        mapMovedSinceAsked = false,
+                        markedArea = null,
+                        marksRead = false,
+                        nearestOvernightElsewhere = null,
+                    )
+                val hidesTooShort = from.category?.hidesTooShortForVehicle() == true
+                val vehicleSize = if (hidesTooShort) currentVehicleSize() else null
+                val outcome =
+                    rankAndReconcile(
+                        state = base,
+                        prevResults = s.results,
+                        currentMarked = base.marked,
+                        currentMarkedTooShort = base.markedTooShort,
+                        markedArea = base.markedArea ?: from.area,
+                        query = s.resultsQuery,
+                        text = from.text,
+                        area = from.area,
+                        answers = from.answers,
+                        category = from.category,
+                        precomputedFuel = from.precomputedFuel,
+                        precomputedCharger = from.precomputedCharger,
+                        vehicleSize = vehicleSize,
+                    )
+                val ranked = outcome.ranked
+                val reconciled = outcome.reconciled
+                val again = from.copy(results = outcome.stableResults)
+                listed = again
+                val nextFocusUri =
+                    if (again.results.any { it.place.uri == nearest.place.uri }) {
+                        nearest.place.uri
+                    } else {
+                        again.results
+                            .firstOrNull()
+                            ?.place
+                            ?.uri
+                    }
+                base.copy(
+                    results = again.results,
+                    marked = reconciled.marked,
+                    markedTooShort = reconciled.markedTooShort,
+                    elsewhereLeftOut = ranked.elsewhereLeftOut,
+                    farLeftOut = ranked.farLeftOut,
+                    availableFuelGrades = ranked.availableFuelGrades,
+                    activeFuelGrade = ranked.activeFuelGrade,
+                    hiddenTooShortCount = reconciled.hiddenTooShortCount,
+                    hiddenTooShortOsmIds = reconciled.hiddenTooShortOsmIds,
+                    rankedHiddenTooShortCount = ranked.hiddenTooShortCount,
+                    rankedHiddenTooShortOsmIds = ranked.hiddenTooShortOsmIds,
+                    focusedOvernightUri = nextFocusUri,
+                    overnightFocusPicks = s.overnightFocusPicks + 1,
+                    tagFacets = activeFacets(from.answers, SearchScope.AreaFirst),
+                    pinakesItemCount = activePinakesCount(from.answers, SearchScope.AreaFirst),
+                )
+            }
+        }
+        listed?.let { shown = it }
     }
 
     /**
@@ -1267,7 +1463,13 @@ class SearchController(
                 listed = null
                 s.copy(scope = nextScope, filters = nextFilters, showUnknownChargers = nextShowUnknown, unknownChargerCount = 0)
             } else {
-                val candidate = s.copy(scope = nextScope, filters = nextFilters, showUnknownChargers = nextShowUnknown)
+                val candidate =
+                    s.copy(
+                        scope = nextScope,
+                        filters = nextFilters,
+                        showUnknownChargers = nextShowUnknown,
+                        searchedThisArea = if (pickedScope) false else s.searchedThisArea,
+                    )
                 val hidesTooShort = from.category?.hidesTooShortForVehicle() == true
                 val vehicleSize = if (hidesTooShort) currentVehicleSize() else null
                 val outcome =
@@ -1339,6 +1541,7 @@ class SearchController(
                 next.copy(
                     tagFacets = activeFacets(from.answers, next.listedScope),
                     pinakesItemCount = activePinakesCount(from.answers, next.listedScope),
+                    nearestOvernightElsewhere = if (pickedScope) null else ranked.nearestElsewhere,
                     focusedOvernightUri =
                         if (next.overnightView) {
                             s.focusedOvernightUri?.takeIf { uri -> next.listed.any { it.place.uri == uri } }
@@ -1429,6 +1632,9 @@ class SearchController(
                     selected = null,
                     overnightView = false,
                     focusedOvernightUri = null,
+                    overnightFocusMovedFor = it.overnightFocusPicks,
+                    searchedThisArea = false,
+                    nearestOvernightElsewhere = null,
                     textSetBySearch = it.textSetBySearch + 1,
                     filters = SearchFilters(),
                     showUnknownChargers = false,
@@ -1502,6 +1708,8 @@ class SearchController(
                 textSetBySearch = it.textSetBySearch + 1,
                 picks = it.picks,
                 mapMovedFor = it.mapMovedFor,
+                overnightFocusPicks = it.overnightFocusPicks,
+                overnightFocusMovedFor = it.overnightFocusPicks,
                 mapTooFarForMarks = it.mapTooFarForMarks,
                 fittedQuery = it.fittedQuery,
                 scope = it.scope,
@@ -1521,6 +1729,8 @@ class SearchController(
                 textSetBySearch = it.textSetBySearch + 1,
                 picks = it.picks,
                 mapMovedFor = it.mapMovedFor,
+                overnightFocusPicks = it.overnightFocusPicks,
+                overnightFocusMovedFor = it.overnightFocusPicks,
                 mapTooFarForMarks = it.mapTooFarForMarks,
             )
         }
@@ -1536,7 +1746,7 @@ class SearchController(
         val s = state.value
         // The chips stay to go back to while a scope or active filter lists a lone place of the search.
         if (
-            s.listed.size > 1 || s.offersScope || s.filters.active ||
+            s.overnightView || s.listed.size > 1 || s.offersScope || s.filters.active ||
             s.categoryOnMap != null || isEventSearch(s.resultsQuery) || s.selected?.event != null
         ) {
             _state.update { it.copy(mode = SearchMode.Results, selected = null) }
@@ -1882,8 +2092,18 @@ class SearchController(
                 offlineMissingFactKeys = answers.offlineMissingFactKeys,
                 offlineOvernightWithoutFacts = answers.offlineOvernightWithoutFacts,
                 resultsViewKnown = area.view != null,
+                nearestOvernightElsewhere = ranked.nearestElsewhere,
             )
+        val settledFocusUri =
+            if (!next.searching && next.overnightView && next.focusedOvernightUri != null &&
+                next.listed.none { it.place.uri == next.focusedOvernightUri }
+            ) {
+                null
+            } else {
+                next.focusedOvernightUri
+            }
         return next.copy(
+            focusedOvernightUri = settledFocusUri,
             tagFacets = activeFacets(answers, next.listedScope),
             pinakesItemCount = activePinakesCount(answers, next.listedScope),
         )
@@ -2127,6 +2347,7 @@ class SearchController(
         val activeFuelGrade: FuelGrade? = null,
         val hiddenTooShortCount: Int = 0,
         val hiddenTooShortOsmIds: Set<OsmId> = emptySet(),
+        val nearestElsewhere: SearchResult? = null,
     )
 
     private data class FuelCandidateKey(
@@ -2264,7 +2485,7 @@ class SearchController(
         val chargerMatch = precomputedCharger ?: precomputeChargerForAnswers(a, s.filters, area, category)
         val byDefault =
             !s.asksPinakesOnly(searchQueryText(query)) && s.scope == SearchScope.AreaFirst && !s.fittedElsewhere &&
-                listsAreaByDefault(query, area.view != null, s.scopePickedFor, category)
+                (s.searchedThisArea || listsAreaByDefault(query, area.view != null, s.scopePickedFor, category))
         if (!byDefault) {
             val res =
                 ranked(
@@ -2320,7 +2541,8 @@ class SearchController(
         // The rows "Search this area" keeps of the area before are no place in this one; ignore
         // untagged tile badges once an EV plug/power filter is active, or when Overpass already hid them.
         val survivingMarked = marked.filter { m -> m.place.osm == null || m.place.osm !in inArea.hiddenTooShortOsmIds }
-        if (inArea.matchingCount == 0 &&
+        if (!s.searchedThisArea &&
+            inArea.matchingCount == 0 &&
             (s.filters.hasChargerFilter || s.filters.hasOvernightFilter || survivingMarked.none { it.liesIn(area) })
         ) {
             return RankedFor(
@@ -2335,6 +2557,12 @@ class SearchController(
                 inArea.hiddenTooShortOsmIds + both.hiddenTooShortOsmIds,
             )
         }
+        val nearestElsewhere =
+            if (inArea.matchingCount == 0 && s.overnightView) {
+                nearestElsewhereResult(both.results, area)
+            } else {
+                null
+            }
         return RankedFor(
             inArea.results,
             both.results.any { it.inView == false },
@@ -2345,8 +2573,18 @@ class SearchController(
             inArea.activeFuelGrade,
             inArea.hiddenTooShortCount,
             inArea.hiddenTooShortOsmIds,
+            nearestElsewhere,
         )
     }
+
+    private fun nearestElsewhereResult(
+        bothResults: List<SearchResult>,
+        area: SearchArea,
+    ): SearchResult? =
+        bothResults
+            .asSequence()
+            .filter { it.inView == false && it.place.point != null }
+            .minByOrNull { distanceMeters(area.centre, checkNotNull(it.place.point)) }
 
     /** Asks both sources; the list updates as each answers. */
     private suspend fun run(
@@ -2555,6 +2793,8 @@ class SearchController(
                             base.scope == prev.state.scope &&
                             base.showUnknownChargers == prev.state.showUnknownChargers &&
                             base.fittedElsewhere == prev.state.fittedElsewhere &&
+                            base.searchedThisArea == prev.state.searchedThisArea &&
+                            base.overnightView == prev.state.overnightView &&
                             base.scopePickedFor == prev.state.scopePickedFor &&
                             baseMarked == prev.marked &&
                             baseMarkedTooShort == prev.markedTooShort &&

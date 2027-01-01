@@ -292,6 +292,41 @@ internal fun overnightStatusLine(
     state: SearchState,
     reach: SearchReach = SearchReach.Online,
 ): String? {
+    if (state.overnightView &&
+        state.listed.isEmpty() &&
+        !state.searching &&
+        !state.filters.hasOvernightFilter &&
+        state.hiddenTooShortCount == 0
+    ) {
+        if (state.offline) {
+            return if (state.offlineMaps == SourceState.Answered) {
+                "Search is offline: places from your offline maps"
+            } else {
+                statusLine(state, reach)
+            }
+        }
+        return when {
+            state.photon == SourceState.Unreachable && state.offlineMaps == SourceState.Answered -> {
+                "Search is not answering: places from your offline maps"
+            }
+
+            state.photon == SourceState.Unreachable && state.overpass != SourceState.Answered -> {
+                "Search is not answering: no addresses or streets"
+            }
+
+            state.pinakes == SourceState.Unreachable -> {
+                "Pubky places are not answering"
+            }
+
+            state.overpass == SourceState.Unreachable && state.offlineMaps != SourceState.Loading -> {
+                "Map places are not answering"
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
     statusLine(state, reach)?.let { return it }
     if (state.overpass == SourceState.Unreachable && state.offlineMaps != SourceState.Loading) {
         return "Map places are not answering"
@@ -317,6 +352,7 @@ fun OvernightBottomCardPager(
     onDirections: (SearchResult) -> Unit,
     onClearFilters: () -> Unit,
     onSearchThisArea: (() -> Unit)?,
+    onShowNearest: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = Space.lg,
 ) {
@@ -330,9 +366,11 @@ fun OvernightBottomCardPager(
         results.isEmpty() -> {
             OvernightEmptyCard(
                 state = state,
+                userLocation = userLocation,
                 status = status,
                 onClearFilters = onClearFilters,
                 onSearchThisArea = onSearchThisArea,
+                onShowNearest = onShowNearest,
                 modifier = modifier.padding(horizontal = horizontalPadding),
             )
         }
@@ -508,12 +546,22 @@ private fun OvernightSkeletonCard(modifier: Modifier = Modifier) {
 @Composable
 private fun OvernightEmptyCard(
     state: SearchState,
+    userLocation: GeoPoint?,
     status: String?,
     onClearFilters: () -> Unit,
     onSearchThisArea: (() -> Unit)?,
+    onShowNearest: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val line = status ?: "No overnight spots found"
+    val inArea = state.listedScope == SearchScope.ThisArea && state.resultsViewKnown
+    val showAreaEmpty =
+        inArea &&
+            !state.filters.hasOvernightFilter &&
+            state.hiddenTooShortCount == 0 &&
+            (!state.offline || state.offlineMaps == SourceState.Answered)
+    val line = if (showAreaEmpty) "No places to stay in this area" else (status ?: "No overnight spots found")
+    val secondaryStatus = status?.takeIf { showAreaEmpty }
+    val nearest = state.nearestOvernightElsewhere
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -531,6 +579,13 @@ private fun OvernightEmptyCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
+            if (secondaryStatus != null) {
+                Text(
+                    text = secondaryStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             when {
                 state.filters.hasOvernightFilter -> {
                     OutlinedButton(
@@ -538,6 +593,26 @@ private fun OvernightEmptyCard(
                         modifier = Modifier.heightIn(min = TouchTarget),
                     ) {
                         Text("Clear filters")
+                    }
+                }
+
+                inArea && nearest != null && onShowNearest != null -> {
+                    val distance = distanceText(userLocation, nearest.place.point, currentDistanceUnit)
+                    val label =
+                        if (distance != null) {
+                            "Show nearest: ${nearest.place.title}, $distance"
+                        } else {
+                            "Show nearest: ${nearest.place.title}"
+                        }
+                    OutlinedButton(
+                        onClick = onShowNearest,
+                        modifier = Modifier.heightIn(min = TouchTarget),
+                    ) {
+                        Text(
+                            text = label,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
 
