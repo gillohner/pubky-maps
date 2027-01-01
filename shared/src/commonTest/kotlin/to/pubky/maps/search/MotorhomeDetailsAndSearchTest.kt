@@ -1796,4 +1796,53 @@ class MotorhomeDetailsAndSearchTest {
         // On a campsite the plain line is news.
         assertEquals("Toilets", OsmDetails.from(mapOf("tourism" to "camp_site", "toilets" to "yes"))?.toilets)
     }
+
+    @Test
+    fun laundryFilterKeepsSitesWithAWashingMachineOrALaundry() {
+        val machine = overnightSite(9301, mapOf("washing_machine" to "yes"))
+        val machineForAFee = overnightSite(9302, mapOf("washing_machine" to "yes;fee"))
+        val twoMachines = overnightSite(9303, mapOf("washing_machine" to "2"))
+        val laundry = overnightSite(9304, mapOf("laundry" to "self_service"))
+        val customers = overnightSite(9305, mapOf("washing_machine" to "customers"))
+        val machineNoLaundry = overnightSite(9306, mapOf("washing_machine" to "yes", "laundry" to "no"))
+        val none = overnightSite(9307, mapOf("washing_machine" to "no"))
+        val sink = overnightSite(9308, mapOf("laundry" to "sink"))
+        val silent = overnightSite(9309, emptyMap())
+        val all = listOf(machine, machineForAFee, twoMachines, laundry, customers, machineNoLaundry, none, sink, silent)
+
+        assertEquals(
+            listOf(machine, machineForAFee, twoMachines, laundry, customers, machineNoLaundry),
+            all.applyOvernightFilter(OvernightFilters(laundry = true)),
+        )
+        assertEquals("Showers · Laundry", OvernightFilters(showers = true, laundry = true).summaryLabel())
+        // Stay spots say nothing of a laundry: none is asked under the filter.
+        assertFalse(OvernightFilters(laundry = true).canListStaySpot)
+    }
+
+    @Test
+    fun washingMachineAndLaundryReadAsOnePlacePageLine() {
+        fun line(vararg facts: Pair<String, String>) = OsmDetails.from(mapOf("tourism" to "camp_site") + facts)?.laundry
+        assertEquals("Washing machine", line("washing_machine" to "yes"))
+        assertEquals("Washing machine", line("washing_machine" to "Seasonal"))
+        assertEquals("Washing machine", line("washing_machine" to "3"))
+        assertEquals("Washing machine (customers)", line("washing_machine" to "customers"))
+        assertEquals("Laundry", line("laundry" to "yes"))
+        assertEquals("Laundry", line("laundry" to "machine"))
+        assertEquals("No laundry", line("washing_machine" to "no"))
+        assertEquals("No laundry", line("laundry" to "no"))
+        // The one that has a machine wins over the one that says no.
+        assertEquals("Washing machine", line("washing_machine" to "yes", "laundry" to "no"))
+        assertEquals("Laundry", line("washing_machine" to "no", "laundry" to "yes"))
+        // A hand-wash sink or a value the app cannot read says nothing rather than a guess.
+        assertNull(line("laundry" to "sink"))
+        assertNull(line("washing_machine" to "maybe"))
+        // On a launderette the line only repeats the kind.
+        assertNull(OsmDetails.from(mapOf("shop" to "laundry", "laundry" to "yes", "washing_machine" to "yes"))?.laundry)
+        for (key in listOf("washing_machine", "laundry")) {
+            assertTrue(key in OsmDetails.KEYS, "$key not kept for offline areas")
+            assertTrue(key in MOTORHOME_LAYER_FACT_KEYS, "$key not asked by the Motorhomes layer")
+            assertTrue("\"$key\"" in overpassCategoryQuery(assertNotNull(searchCategoryOf("Stellplatz")), view, ulm), "$key not asked")
+        }
+        assertEquals(setOf("washing_machine", "laundry"), OvernightFilter.Laundry.factKeys)
+    }
 }

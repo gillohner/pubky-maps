@@ -588,7 +588,7 @@ planning fades out under them; when it ends they slide out again and route plann
   park, as [Search](search.md) lists and filters them, with each place's icon, a first line of
   short price or `"Free"` / `"Paid"` plus power, water and dump icons where known, hiding sites shorter or
   lower than your vehicle in **Settings → My vehicle**, and offering **Free**, **Power**, **Water**, **Dump**,
-  **Toilets**, **Showers**, **Dogs allowed**, **Open now**, **Open all year** and **No campsites**
+  **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Open now**, **Open all year** and **No campsites**
   filter chips over overnight results (or text searches whose
   shown results are all overnight sites), kept visible when empty (with every search server down,
   a filter whose tags your offline maps hold nowhere says so: `"Your offline maps don't say which

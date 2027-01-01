@@ -1952,6 +1952,7 @@ internal fun SearchResult.matchesOvernightFilter(
     if (filters.toilets && details?.hasToilets != true) return false
     if (filters.showers && details?.hasShower != true) return false
     if (filters.dogs && details?.allowsDogs != true) return false
+    if (filters.laundry && details?.hasLaundry != true) return false
     if (filters.noCampsites && isCampsitePlace()) return false
     if (filters.openNow || filters.allYear) {
         val hours = openingHours ?: details?.openingHours ?: place.facts["opening_hours"]

@@ -1,8 +1,10 @@
 package to.pubky.maps.android
 
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -750,12 +752,21 @@ class OvernightUiTest {
         compose.onNodeWithText("Add stop").assertIsDisplayed()
     }
 
-    /** The chips scroll sideways where they do not all fit: bring the one of [label] into view. */
+    /**
+     * The chips scroll sideways where they do not all fit: bring the one of [label] into view. The row is the one
+     * list with a column for (nearly) every filter, as a chip it holds may scroll away on the way.
+     */
     private fun scrollChipRowTo(label: String) {
         compose
-            .onAllNodes(hasScrollToNodeAction() and hasAnyDescendant(hasText("Dump")))
+            .onAllNodes(hasScrollToNodeAction() and chipRow)
             .onLast()
             .performScrollToNode(hasText(label))
         compose.waitForIdle()
     }
+
+    /** A row with at least a column for every overnight filter but No campsites (left out on campsite searches). */
+    private val chipRow =
+        SemanticsMatcher("a row of the overnight filters") {
+            (it.config.getOrNull(SemanticsProperties.CollectionInfo)?.columnCount ?: 0) >= OvernightFilter.entries.size - 1
+        }
 }

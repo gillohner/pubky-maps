@@ -236,6 +236,10 @@ private fun OvernightFilterIcon(
             Icon(AppIcons.Pets, contentDescription = null, tint = tint)
         }
 
+        OvernightFilter.Laundry -> {
+            Icon(AppIcons.LocalLaundryService, contentDescription = null, tint = tint)
+        }
+
         OvernightFilter.OpenNow -> {
             Icon(AppIcons.Schedule, contentDescription = null, tint = tint)
         }

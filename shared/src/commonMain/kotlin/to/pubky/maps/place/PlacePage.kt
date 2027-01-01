@@ -1817,6 +1817,7 @@ private fun OsmDetailRows(
         osm.toilets?.let { DetailRow(AppIcons.Wc, it) }
         osm.shower?.let { DetailRow(AppIcons.Shower, it) }
         osm.dogs?.let { DetailRow(AppIcons.Pets, it) }
+        osm.laundry?.let { DetailRow(AppIcons.LocalLaundryService, it) }
         osm.phone?.let { phone ->
             val tel = OsmDetails.telUri(phone)
             DetailRow(AppIcons.Phone, phone, if (tel != null) "Call" else null, onClick = tel?.let { { actions.onOpenLink(it) } })
