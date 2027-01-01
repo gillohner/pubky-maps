@@ -1341,13 +1341,23 @@ internal fun dumpStationText(facts: Map<String, String>): String? {
     }
 }
 
-private val IMPERIAL_FEET_INCHES_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*'(?:\s*([+-]?\d+(?:[.,]\d+)?)\s*(?:"|'')?)?$""")
-private val IMPERIAL_FEET_WORD_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*(?:ft|feet|foot)$""")
+private val IMPERIAL_FEET_INCHES_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*'(?:\s*([+-]?\d+(?:[.,]\d+)?)\s*(?:"|''|in|inch|inches)?)?$""")
+private val IMPERIAL_FEET_WORD_REGEX =
+    Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*(?:ft|feet|foot)(?:\s*([+-]?\d+(?:[.,]\d+)?)\s*(?:in|inch|inches|"|''))?$""")
 private val METRIC_LENGTH_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*(?:m|metres|meters)?$""")
+private val CENTIMETRE_LENGTH_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*cm$""")
+
+/** Typographic feet and inch marks (`7’0”`, `6′2″`) as the plain `'` and `"` the regexes read. */
+private fun plainPrimes(token: String): String =
+    token
+        .replace('’', '\'')
+        .replace('′', '\'')
+        .replace('”', '"')
+        .replace('″', '"')
 
 /**
- * Parses OSM `maxlength` into metres (`"8.5m"`, `"65'"`, `"26'6\""`; the largest part of a `;` list), or null when any
- * part is unknown/unparseable.
+ * Parses OSM `maxlength` into metres (`"8.5m"`, `"850 cm"`, `"65'"`, `"26'6\""`, `"26’6”"`, `"26 ft 6 in"`; a bare
+ * number is metres; the largest part of a `;` list), or null when any part is unknown/unparseable.
  */
 internal fun parseMaxLengthMeters(facts: Map<String, String>): Double? =
     parseMaxDimensionRange(facts["maxlength"], MAXLENGTH_IGNORED)?.endInclusive
@@ -1371,11 +1381,11 @@ private fun parseMaxDimensionRange(
     var least: Double? = null
     var most: Double? = null
     for (part in raw.split(';')) {
-        val token = part.trim().lowercase()
+        val token = plainPrimes(part.trim().lowercase())
         if (token.isEmpty()) continue
         if (token in ignored) return null
         val meters =
-            IMPERIAL_FEET_INCHES_REGEX.matchEntire(token)?.let { match ->
+            (IMPERIAL_FEET_INCHES_REGEX.matchEntire(token) ?: IMPERIAL_FEET_WORD_REGEX.matchEntire(token))?.let { match ->
                 val feet = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return@let null
                 val inches =
                     match.groupValues[2]
@@ -1385,11 +1395,11 @@ private fun parseMaxDimensionRange(
                 if (feet < 0.0 || inches < 0.0) return@let null
                 (feet + inches / 12.0) * METERS_PER_FOOT
             }
-                ?: IMPERIAL_FEET_WORD_REGEX.matchEntire(token)?.let { match ->
+                ?: CENTIMETRE_LENGTH_REGEX.matchEntire(token)?.let { match ->
                     match.groupValues[1]
                         .replace(',', '.')
                         .toDoubleOrNull()
-                        ?.times(METERS_PER_FOOT)
+                        ?.div(100.0)
                 }
                 ?: METRIC_LENGTH_REGEX.matchEntire(token)?.let { match ->
                     match.groupValues[1].replace(',', '.').toDoubleOrNull()

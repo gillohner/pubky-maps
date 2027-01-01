@@ -8,6 +8,7 @@ import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.parseMaxHeightMeters
+import to.pubky.maps.place.parseMaxLengthMeters
 import to.pubky.maps.place.placeDetailsSummaryText
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -84,6 +85,40 @@ class VehicleHeightTest {
         val garageRow =
             placeDetailsSummaryText("Garage", false, false, isMotorhomePlace = false, osm = garage, unit = DistanceUnit.MilesFeet)
         assertTrue("Max height 12.5 ft" in garageRow!!, garageRow)
+    }
+
+    @Test
+    fun typographicPrimesFeetAndInchesWordsAndCentimetresReadAsSizes() {
+        // Each form as the page shows it and as the search compares it.
+        val heights =
+            mapOf(
+                "7’0”" to 2.1336,
+                "6′2″" to 1.8796,
+                "8ft 9in" to 2.667,
+                "7 ft 5 in" to 2.2606,
+                "8 feet 9 inches" to 2.667,
+                "7' 6in" to 2.286,
+                "8ft 9''" to 2.667,
+                "200cm" to 2.0,
+                "460 cm" to 4.6,
+                "3.5" to 3.5,
+            )
+        for ((value, meters) in heights) {
+            assertEquals(meters, parseMaxHeightMeters(mapOf("maxheight" to value))!!, 1e-3, value)
+            val details = OsmDetails.from(mapOf("amenity" to "parking", "maxheight" to value))!!
+            assertEquals(meters, details.maxHeightMeters!!, 1e-3, value)
+        }
+        assertEquals("Max height 7 ft", heightText("7’0”", DistanceUnit.MilesFeet))
+        assertEquals("Max height 1.87 m", heightText("6′2″", DistanceUnit.Kilometres))
+        assertEquals("Max height 8.7 ft", heightText("8ft 9in", DistanceUnit.MilesFeet))
+        assertEquals("Max height 2.26 m", heightText("7 ft 5 in", DistanceUnit.Kilometres))
+        assertEquals("Max height 2 m", heightText("200cm", DistanceUnit.Kilometres))
+        assertEquals("Max length 4.6 m", OsmDetails.from(mapOf("maxlength" to "460 cm"))?.maxLengthText(DistanceUnit.Kilometres))
+        assertEquals(4.6, parseMaxLengthMeters(mapOf("maxlength" to "460 cm"))!!, 1e-6)
+        assertEquals(8.077, parseMaxLengthMeters(mapOf("maxlength" to "26’6”"))!!, 1e-3)
+        // Inches need their unit after feet words; a stray number is still no size.
+        assertNull(parseMaxHeightMeters(mapOf("maxheight" to "8 ft 9")))
+        assertNull(parseMaxHeightMeters(mapOf("maxheight" to "5 cm")))
     }
 
     @Test
