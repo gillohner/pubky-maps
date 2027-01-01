@@ -80,6 +80,7 @@ import to.pubky.maps.ui.PageWidth
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.write.FactsText
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.PhotoInput
@@ -351,13 +352,15 @@ fun MyPostsScreen(
                 }
                 if (availableFilters.size >= 2) {
                     item(key = "filter") {
+                        val filterScroll = rememberScrollState()
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(Space.sm),
                             verticalAlignment = Alignment.CenterVertically,
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
+                                    .scrollEdgeFade(filterScroll)
+                                    .horizontalScroll(filterScroll)
                                     .padding(horizontal = Space.lg, vertical = Space.xs),
                         ) {
                             FilterChip(

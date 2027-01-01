@@ -23,6 +23,7 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.scrollEdgeFade
 
 /** One place-specific quick action in [PlaceQuickLinksRow] (Book/Reserve, Menu, Call, Website, Instagram, Facebook). */
 internal data class PlaceQuickLink(
@@ -106,11 +107,13 @@ internal fun PlaceQuickLinksRow(
 ) {
     val links = placeQuickLinks(osm, typedFacts)
     if (links.isEmpty()) return
+    val scroll = key(links) { rememberScrollState() }
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .horizontalScroll(key(links) { rememberScrollState() })
+                .scrollEdgeFade(scroll)
+                .horizontalScroll(scroll)
                 .padding(horizontal = Space.lg)
                 .padding(bottom = Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
