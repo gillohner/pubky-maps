@@ -18,6 +18,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -74,6 +76,7 @@ import to.pubky.maps.routing.TransitTripRun
 import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -211,12 +214,12 @@ class FactsWrapLargeFontTest {
 
     /**
      * From a 200 dp split screen to a 412 dp phone in 2 dp steps: no shown text ends a line with a
-     * number whose unit starts the next one ("1.4" over "km", "5" over "min"). Returns how many texts
+     * number whose unit starts the next one ("1.4" over "km", "5" over "min", "1" over "change"). Returns how many texts
      * with a number and a unit wrapped at any width, so a test can check it measured a wrap at all.
      */
     private fun assertNoNumberLeavesItsUnitAtAnyWidth(): Int {
-        val unitAfterNumber = Regex("""^[\u00A0 ]*(km|m|mi|ft|min|h)\b""")
-        val numberWithUnit = Regex("""\d[\u00A0 ](km|m|mi|ft|min|h)\b""")
+        val unitAfterNumber = Regex("""^[\u00A0 ]*(km|m|mi|ft|min|h|changes?)\b""")
+        val numberWithUnit = Regex("""\d[\u00A0 ](km|m|mi|ft|min|h|changes?)\b""")
         var wrapped = 0
         for (w in 200..412 step 2) {
             compose.runOnUiThread { width = w }
@@ -373,13 +376,15 @@ class FactsWrapLargeFontTest {
     /**
      * Luzern to Zürich HB with a missed connection and a walk in Zug, its trip page open; with
      * [stopWithoutATime], the S5 also calls at Kilchberg, for which the timetable gives no time; with
-     * [swissOccupancy], the occupancy came from opentransportdata.swiss, which the list then credits.
+     * [swissOccupancy], the occupancy came from opentransportdata.swiss, which the list then credits; the
+     * trip takes [tripSeconds].
      */
     private fun missedConnectionTrip(
         stopWithoutATime: Boolean = false,
         s5RunOpen: Boolean = false,
         tripPageOpen: Boolean = true,
         swissOccupancy: Boolean = false,
+        tripSeconds: Long = 2760,
     ): DirectionsUi {
         val luzern = GeoPoint(47.0502, 8.3093)
         val zug = GeoPoint(47.1744, 8.5155)
@@ -466,8 +471,8 @@ class FactsWrapLargeFontTest {
             TransitItinerary(
                 id = "missed",
                 startTime = Instant.parse("2026-12-25T20:09:00Z"),
-                endTime = Instant.parse("2026-12-25T20:55:00Z"),
-                durationSeconds = 2760,
+                endTime = Instant.parse("2026-12-25T20:09:00Z") + tripSeconds.seconds,
+                durationSeconds = tripSeconds,
                 transfers = 1,
                 legs = listOf(ir70, walk, s5),
             )
@@ -633,6 +638,24 @@ class FactsWrapLargeFontTest {
         compose.onNodeWithText("next leaves 21:30", substring = true).assertExists()
         // The missed connection's "Walk 3 min (180 m)": never "(180" over "m)".
         assertTheNumberStaysWithItsUnit("180")
+    }
+
+    @Test
+    fun aTripListsTimesKeepTheirUnits() {
+        // The trip list: each card's "1 h 5 min · 1 change" never leaves "1" over "change" or "5" over "min".
+        show { RouteScreen(missedConnectionTrip(tripPageOpen = false, tripSeconds = 3900), stop = SheetStop.Full) }
+        compose.onAllNodesWithText("change", substring = true, useUnmergedTree = true).onFirst().assertExists()
+        val inTheList = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("the trip cards' times wrap at 200 % ($inTheList wrapped)", inTheList >= 10)
+    }
+
+    @Test
+    fun aTripPagesTimesKeepTheirUnits() {
+        // Its header's "46 min · 1 change", each ride's "23 min · Non-stop", the walk and the change.
+        show { RouteScreen(missedConnectionTrip(), stop = SheetStop.Full) }
+        compose.onNodeWithText("next leaves 21:30", substring = true).assertExists()
+        val onThePage = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("the trip page's times wrap at 200 % ($onThePage wrapped)", onThePage >= 10)
     }
 
     @Test

@@ -89,6 +89,10 @@ a chosen start to any place.
 - A walk's distance never splits from its unit when its line wraps: "3 min walk (190 m)" moves
   "(190 m)" to the next line whole, never "(190" over "m)"; the same holds for "Walk 3 min (180 m)"
   and "Tight: 4 min for 330 m".
+- Times and change counts keep their numbers too: a trip card's and the trip page's "1 h 5 min ·
+  1 change", a ride's "23 min · Non-stop", a walk's "Walk 3 min" and a change's "5 min change ·
+  3 min walk" break only between facts or words, never "3" over "min" or "1" over "change"
+  ("1 h 5 min" may still break between "1 h" and "5 min").
 
 ## Following a trip
 

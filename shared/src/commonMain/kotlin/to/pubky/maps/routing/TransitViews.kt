@@ -621,7 +621,7 @@ private fun TransitTripCardContent(
     val depText = formatTransitClock(depInstant, zone, reference = null)
     val arrText = formatTransitClock(arrInstant, zone, reference = depInstant)
     val errorColor = MaterialTheme.colorScheme.error
-    val summaryText = factsLine(durationText(itinerary.durationSeconds.toDouble()), transitChangesText(itinerary.transfers))
+    val summaryText = factsLine(durationFact(itinerary.durationSeconds.toDouble()), unbrokenFact(transitChangesText(itinerary.transfers)))
     val largeFont = LocalDensity.current.fontScale >= 1.3f
 
     Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
@@ -752,8 +752,8 @@ private fun TransitTripCardContent(
                     val walkLabel =
                         walk.distanceMeters
                             ?.takeIf { it >= 10.0 }
-                            ?.let { "Walk ${durationText(walk.durationSeconds.toDouble())} (${unbrokenFact(formatDistance(it, unit))})" }
-                            ?: "Walk ${durationText(walk.durationSeconds.toDouble())}"
+                            ?.let { "Walk ${durationFact(walk.durationSeconds.toDouble())} (${unbrokenFact(formatDistance(it, unit))})" }
+                            ?: "Walk ${durationFact(walk.durationSeconds.toDouble())}"
                     Text(
                         walkLabel,
                         style = MaterialTheme.typography.bodySmall,
@@ -1078,8 +1078,8 @@ internal fun TransitTripPageHeader(
         )
     val summary =
         factsLine(
-            durationText(itinerary.durationSeconds.toDouble()),
-            transitChangesText(itinerary.transfers),
+            durationFact(itinerary.durationSeconds.toDouble()),
+            unbrokenFact(transitChangesText(itinerary.transfers)),
         )
     val start = ui.onStart?.takeIf { ui.directions.canFollowTransit }
     val hasMore = ui.onOpenMapData != null || ui.onReportMapError != null
@@ -1362,6 +1362,9 @@ internal sealed interface TrackSegment {
 
 private val RAIL_MODES = setOf(TransitLegMode.Rail, TransitLegMode.HighSpeedRail, TransitLegMode.RegionalRail)
 
+/** "4 min" with a no-break space, so a wrapped change line never leaves "4" over "min". */
+private fun minutesFact(minutes: Int): String = "$minutes\u00A0min"
+
 private fun tightChangeText(
     transfer: TransitTransferInfo,
     unit: DistanceUnit,
@@ -1373,8 +1376,8 @@ private fun tightChangeText(
             ?.takeIf { it >= 10.0 }
             ?.let { unbrokenFact(formatDistance(it, unit)) }
     return when {
-        mins != null && dist != null -> "Tight: $mins min for $dist"
-        mins != null -> "Tight: $mins min to change"
+        mins != null && dist != null -> "Tight: ${minutesFact(mins)} for $dist"
+        mins != null -> "Tight: ${minutesFact(mins)} to change"
         else -> "Tight change"
     }
 }
@@ -1758,7 +1761,7 @@ private fun TransitTimelineTransferRow(
                         ?.let { " (${unbrokenFact(formatDistance(it, unit))})" }
                         .orEmpty()
                 val walkMins = transfer.walkMinutes ?: (walk.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
-                factsLine("${mins.coerceAtLeast(0)} min change", "$walkMins min walk$dist")
+                factsLine("${minutesFact(mins.coerceAtLeast(0))} change", "${minutesFact(walkMins)} walk$dist")
             }
 
             walk != null -> {
@@ -1766,7 +1769,7 @@ private fun TransitTimelineTransferRow(
             }
 
             mins != null -> {
-                "${mins.coerceAtLeast(0)} min change"
+                "${minutesFact(mins.coerceAtLeast(0))} change"
             }
 
             else -> {
@@ -1890,7 +1893,7 @@ private fun TransitLegTimeline(
     )
 
     // Line badge + direction + ride duration + plain-text stops fold on the solid vertical line
-    val durLabel = durationText(leg.durationSeconds.toDouble())
+    val durLabel = durationFact(leg.durationSeconds.toDouble())
     val rideText = if (leg.intermediateStops.isEmpty()) factsLine(durLabel, "Non-stop") else durLabel
     val showOccupancy = leg.mode in RAIL_MODES && legOccupancy?.hasMediumOrHigh == true
     val canFocusLeg = leg.boundingBox() != null
@@ -2633,7 +2636,7 @@ private fun walkText(
     leg: TransitLeg,
     unit: DistanceUnit = DistanceUnit.Kilometres,
 ): String {
-    val dur = durationText(leg.durationSeconds.toDouble())
+    val dur = durationFact(leg.durationSeconds.toDouble())
     val dist =
         leg.distanceMeters
             ?.takeIf { it >= 10.0 }

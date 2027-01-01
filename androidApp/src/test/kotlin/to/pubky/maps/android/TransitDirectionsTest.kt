@@ -299,7 +299,7 @@ class TransitDirectionsTest {
                 .assertIsDisplayed()
                 .fetchSemanticsNode()
         assertEquals(1, cardNode.config[SemanticsProperties.ContentDescription].size)
-        compose.onNodeWithText("Walk 5 min (350\u00A0m)").assertIsDisplayed()
+        compose.onNodeWithText("Walk 5\u00A0min (350\u00A0m)").assertIsDisplayed()
 
         // Tap second trip card
         compose.onNodeWithText("IR75").performClick()
@@ -539,7 +539,7 @@ class TransitDirectionsTest {
             }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("54 min\u00A0· Direct").assertIsDisplayed()
+        compose.onNodeWithText("54\u00A0min\u00A0· Direct").assertIsDisplayed()
         compose.onNodeWithText("21:04\u00A0+6").assertIsDisplayed()
         compose.onNodeWithText("21:59").assertIsDisplayed()
     }
@@ -724,7 +724,7 @@ class TransitDirectionsTest {
         assertEquals("Luzern", focusedStopName)
 
         // Tapping ride duration focuses leg on map (no operator name on trip page).
-        compose.onNodeWithText("22 min").performClick()
+        compose.onNodeWithText("22\u00A0min").performClick()
         assertEquals("IR70", focusedLegBadge)
 
         // Intermediate stops fold open and closed
@@ -737,7 +737,7 @@ class TransitDirectionsTest {
 
         // Missed transfer row
         compose
-            .onNodeWithText("Missed connection\u00A0· arrives 21:32, next leaves 21:30\u00A0· Walk 3 min (180\u00A0m)")
+            .onNodeWithText("Missed connection\u00A0· arrives 21:32, next leaves 21:30\u00A0· Walk 3\u00A0min (180\u00A0m)")
             .performScrollTo()
             .assertIsDisplayed()
 
@@ -1341,7 +1341,7 @@ class TransitDirectionsTest {
 
         val depBounds = compose.onNodeWithText("21:04\u00A0+1", useUnmergedTree = true).getBoundsInRoot()
         val arrBounds = compose.onNodeWithText("21:51", useUnmergedTree = true).getBoundsInRoot()
-        val summaryBounds = compose.onNodeWithText("47 min\u00A0· Direct", useUnmergedTree = true).getBoundsInRoot()
+        val summaryBounds = compose.onNodeWithText("47\u00A0min\u00A0· Direct", useUnmergedTree = true).getBoundsInRoot()
 
         assertTrue(
             "Arrival (${arrBounds.left}, ${arrBounds.top}) should stay to the right of departure (${depBounds.right}, ${depBounds.top})",
@@ -1375,7 +1375,7 @@ class TransitDirectionsTest {
 
         val backBounds = compose.onNodeWithContentDescription("Back to trips").getBoundsInRoot()
         val titleBounds = compose.onNodeWithText("21:04 → 21:51").getBoundsInRoot()
-        val summaryBounds = compose.onNodeWithText("47 min\u00A0· Direct").getBoundsInRoot()
+        val summaryBounds = compose.onNodeWithText("47\u00A0min\u00A0· Direct").getBoundsInRoot()
         val startBounds = compose.onNodeWithText("Start").getBoundsInRoot()
         val moreBounds = compose.onNodeWithContentDescription("More").getBoundsInRoot()
 
@@ -1412,7 +1412,7 @@ class TransitDirectionsTest {
 
         val backBounds = compose.onNodeWithContentDescription("Back to trips").getBoundsInRoot()
         val titleBounds = compose.onNodeWithText("21:04 → 21:51").getBoundsInRoot()
-        val summaryBounds = compose.onNodeWithText("47 min\u00A0· Direct").getBoundsInRoot()
+        val summaryBounds = compose.onNodeWithText("47\u00A0min\u00A0· Direct").getBoundsInRoot()
         val startBounds = compose.onNodeWithText("Start").getBoundsInRoot()
         val moreBounds = compose.onNodeWithContentDescription("More").getBoundsInRoot()
 
@@ -1562,7 +1562,7 @@ class TransitDirectionsTest {
         compose.onNodeWithContentDescription("More").assertDoesNotExist()
         val ltrBack = compose.onNodeWithContentDescription("Back to trips").assertIsDisplayed().getBoundsInRoot()
         val ltrTitle = compose.onNodeWithText("21:04 → 21:51").assertIsDisplayed().getBoundsInRoot()
-        compose.onNodeWithText("47 min\u00A0· Direct").assertIsDisplayed()
+        compose.onNodeWithText("47\u00A0min\u00A0· Direct").assertIsDisplayed()
         assertTrue("LTR Back (${ltrBack.right}) precedes title (${ltrTitle.left})", ltrBack.right <= ltrTitle.left)
 
         rtl = true
@@ -1836,7 +1836,7 @@ class TransitDirectionsTest {
 
         // Trip list shows "Tight change", Stop C for bus, and Today label
         compose.onNodeWithText("Tight change").assertIsDisplayed()
-        compose.onNodeWithText("Tight: 4 min for 330\u00A0m").assertDoesNotExist()
+        compose.onNodeWithText("Tight: 4\u00A0min for 330\u00A0m").assertDoesNotExist()
         compose.onAllNodesWithText("From Kriens\u00A0· Stop\u00A0C")[0].assertIsDisplayed()
 
         // Open trip page: no top banner, one tight-change row with plain Next safer trip button
@@ -1846,7 +1846,7 @@ class TransitDirectionsTest {
         compose.onNodeWithText("Today 16:50 → 17:20").assertIsDisplayed()
         compose.onNodeWithText("Tight connection").assertDoesNotExist()
         compose.onNodeWithText("Less than 2 min to spare at the change.").assertDoesNotExist()
-        compose.onNodeWithText("Tight: 4 min for 330\u00A0m").assertIsDisplayed()
+        compose.onNodeWithText("Tight: 4\u00A0min for 330\u00A0m").assertIsDisplayed()
         compose.onNodeWithText("Stop\u00A0C").assertIsDisplayed()
         compose.onNodeWithText("Pl.\u00A011").assertIsDisplayed()
         compose.onNodeWithText("Verkehrsbetriebe Luzern").assertDoesNotExist()
@@ -1993,7 +1993,7 @@ class TransitDirectionsTest {
         compose.waitForIdle()
 
         compose.onNodeWithText("Stay on board").assertIsDisplayed()
-        compose.onNodeWithText("Tight: 4 min for 330\u00A0m").assertIsDisplayed()
+        compose.onNodeWithText("Tight: 4\u00A0min for 330\u00A0m").assertIsDisplayed()
         compose.onNodeWithText("Next safer trip", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Load later trips").assertDoesNotExist()
     }
@@ -2191,8 +2191,8 @@ class TransitDirectionsTest {
         }
         compose.waitForIdle()
 
-        assertAlignedToRtlRightStart("Walk 5 min (350\u00A0m) to Luzern")
-        assertAlignedToRtlRightStart("5 min change\u00A0· 3 min walk (190\u00A0m)")
+        assertAlignedToRtlRightStart("Walk 5\u00A0min (350\u00A0m) to Luzern")
+        assertAlignedToRtlRightStart("5\u00A0min change\u00A0· 3\u00A0min walk (190\u00A0m)")
     }
 
     @Test
@@ -2477,11 +2477,11 @@ class TransitDirectionsTest {
         val summaryBounds =
             compose
                 .onNodeWithText(
-                    "1 h 25 min\u00A0· 2 changes",
+                    "1\u00A0h 25\u00A0min\u00A0· 2\u00A0changes",
                     useUnmergedTree = true,
                 ).assertIsDisplayed()
                 .getBoundsInRoot()
-        assertNoTextEllipsis("1 h 25 min\u00A0· 2 changes")
+        assertNoTextEllipsis("1\u00A0h 25\u00A0min\u00A0· 2\u00A0changes")
         assertTrue("Arrival (${arrBounds.left}) stays right of departure (${depBounds.right})", arrBounds.left >= depBounds.right)
         assertTrue(
             "Summary (${summaryBounds.top}) should stack below departure (${depBounds.bottom}) when narrow",
