@@ -84,6 +84,7 @@ import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.isAppDark
+import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.ui.successColor
 
 /** Default scrollable list height in [AlongRouteResultsSheet], sized for roughly three rows. */
@@ -269,8 +270,10 @@ internal fun AlongRouteResultsSheet(
                 else -> {
                     if (state.availableFuelGrades.isNotEmpty() || state.offersOvernightFilter) {
                         var gradeMenuOpen by remember { mutableStateOf(false) }
+                        val chipRowState = rememberLazyListState()
                         LazyRow(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = Space.xs),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = Space.xs).scrollEdgeFade(chipRowState),
+                            state = chipRowState,
                             contentPadding = PaddingValues(horizontal = Space.xs),
                             horizontalArrangement = Arrangement.spacedBy(Space.sm),
                         ) {

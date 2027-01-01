@@ -367,6 +367,8 @@ private val MOTORHOME_DETAIL_KEYS: List<String> =
         "toilets",
         "shower",
         "dog",
+        "washing_machine",
+        "laundry",
     )
 
 private fun buildOverpassCsvQuery(

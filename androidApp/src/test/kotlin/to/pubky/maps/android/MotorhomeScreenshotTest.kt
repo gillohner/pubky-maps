@@ -207,6 +207,7 @@ class MotorhomeScreenshotTest {
                         "toilets" to "yes",
                         "shower" to "hot",
                         "dog" to "leashed",
+                        "washing_machine" to "yes",
                     ),
                     fetchedAt = 1_796_900_000_000,
                 ),

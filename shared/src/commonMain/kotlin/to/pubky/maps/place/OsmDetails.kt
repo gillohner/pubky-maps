@@ -177,6 +177,8 @@ data class OsmDetails(
     val shower: String? = null,
     /** Whether dogs may come (`dog`), e.g. `"Dogs allowed"`, `"Dogs on a lead"` or `"No dogs"`. */
     val dogs: String? = null,
+    /** A washing machine or laundry on site (`washing_machine`, `laundry`), e.g. `"Washing machine"` or `"No laundry"`. */
+    val laundry: String? = null,
 ) {
     val isEmpty: Boolean
         get() =
@@ -195,7 +197,7 @@ data class OsmDetails(
                 bitcoin.isNotEmpty() || vegan != null || vegetarian != null || sacScale != null ||
                 trailVisibility != null || surface != null || sockets.isNotEmpty() ||
                 fuels.isNotEmpty() || fee != null || payments.isNotEmpty() || hasMotorhomeFacts ||
-                toilets != null || shower != null || dogs != null || maxHeight != null
+                toilets != null || shower != null || dogs != null || laundry != null || maxHeight != null
 
     /**
      * Whether any motorhome/camping fact is present. [maxHeight] is none: a car park or petrol station
@@ -224,6 +226,9 @@ data class OsmDetails(
 
     /** True when [shower] says there are showers (for customers too, cold ones too). */
     internal val hasShower: Boolean get() = shower != null && !shower.startsWith("No ")
+
+    /** True when [laundry] says there is a washing machine or a laundry on site (for customers too). */
+    internal val hasLaundry: Boolean get() = laundry != null && laundry != NO_LAUNDRY
 
     /** True when [dogs] says dogs may stay on the site (on a lead too; "outside only" is a café's terrace, not a pitch). */
     internal val allowsDogs: Boolean get() = dogs == DOGS_ALLOWED || dogs == DOGS_ON_A_LEAD
@@ -349,6 +354,8 @@ data class OsmDetails(
                 "toilets",
                 "shower",
                 "dog",
+                "washing_machine",
+                "laundry",
             ) +
                 PAYMENT_TAG_LABELS.map { it.first } +
                 ChargerPlug.entries.map { "socket:${it.osmKey}" } +
@@ -413,6 +420,7 @@ data class OsmDetails(
                     toilets = toiletsText(facts),
                     shower = showerText(facts),
                     dogs = dogsText(facts),
+                    laundry = laundryText(facts),
                 )
             return details.takeUnless { it.isEmpty }
         }
@@ -1245,6 +1253,41 @@ internal fun dogsText(facts: Map<String, String>): String? =
         "no", "false" -> "No dogs"
         else -> null
     }
+
+internal const val NO_LAUNDRY = "No laundry"
+
+/**
+ * `washing_machine` or `laundry` on a site as a place page line: `"Washing machine"` (also seasonal, limited, a count
+ * or for a fee), `"Washing machine (customers)"`, `"Laundry"` (`laundry=yes|self_service|machine`) or `"No laundry"`
+ * when the one that is tagged says no; null when unknown (a hand-wash `sink` is no laundry), and left out on a
+ * launderette (`shop=laundry`), where it only repeats the kind. A washing machine wins over a laundry that says no.
+ */
+internal fun laundryText(facts: Map<String, String>): String? {
+    if (facts.isKind("shop", "laundry") || facts.isKind("shop", "dry_cleaning")) return null
+    val machine =
+        facts["washing_machine"]
+            ?.split(';')
+            ?.map { it.trim().lowercase() }
+            ?.firstOrNull { it.isNotEmpty() }
+    val laundry = facts["laundry"]?.trim()?.lowercase()
+    val machineLine =
+        when {
+            machine == null -> null
+            machine in AMENITY_YES_TOKENS || machine in setOf("seasonal", "limited", "fee") -> "Washing machine"
+            machine.toIntOrNull()?.let { it > 0 } == true -> "Washing machine"
+            machine == "customers" -> "Washing machine (customers)"
+            machine == "no" || machine == "false" || machine == "0" -> NO_LAUNDRY
+            else -> null
+        }
+    val laundryLine =
+        when (laundry) {
+            "yes", "self_service", "machine", "true" -> "Laundry"
+            "customers" -> "Laundry (customers)"
+            "no", "false" -> NO_LAUNDRY
+            else -> null
+        }
+    return listOfNotNull(machineLine, laundryLine).firstOrNull { it != NO_LAUNDRY } ?: machineLine ?: laundryLine
+}
 
 internal fun dumpStationText(facts: Map<String, String>): String? {
     val main = facts["sanitary_dump_station"]?.trim()?.lowercase()

@@ -14,8 +14,8 @@ referenced on Pubky). Without a connection, and in Offline mode, it answers from
   first ([Events](#events)).
 - Search by Pubky tag (`#coffee`, `#coffee #cake`, `schober #coffee`, `events #meetup`).
 - Narrow the list to **This area**, **Places**, **Events**, overnight options (**Free**, **Power**,
-  **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Open now**, **Open all year**,
-  **No campsites**) or a `#tag`, or widen it to **Everywhere**.
+  **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Open now**,
+  **Open all year**, **No campsites**) or a `#tag`, or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
 - Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
   with its town (`9G8F+6X Zürich` or `Zürich 9G8F+6X`) to open it near that town.
@@ -184,7 +184,9 @@ marks on the map without interrupting while you type.
 
 The chips in a horizontal row over the list narrow it to **This area** (only what is in view),
 widen it to **Everywhere** (the best matches wherever they are, as one list), or filter it by type
-(**Places**, **Events**) and Pubky tags (`#coffee`, `#brunch`).
+(**Places**, **Events**) and Pubky tags (`#coffee`, `#brunch`). Where the chips do not all fit (a
+motorhome search's filters on a phone, or a large font), the row scrolls sideways and fades out
+towards a side while more chips follow there, as the Overnight filter row does.
 
 - **This area** and **Everywhere** do not ask again and do not move the map. The pick holds until
   search closes. A search for a kind of place lists **This area** without a tap (see
@@ -262,7 +264,7 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   `sans plomb` or `bleifrei` without a grade pick the **My vehicle** petrol grade where it is sold, else the regular
   petrol: Petrol 87 in Mexico, Petrol 91 in Western Australia, else Petrol 95 or E10; `ULP` without a number or
   `premium` (`ULP`, `ulp Perth`) is Petrol 91 wherever a station sells it, whatever the car (it is that grade's name
-  in Australia), and elsewhere reads as `unleaded`; `ULP 98` and `95 ULP` are that grade, and `PULP`, `premium unleaded` or `premium ULP` pick Petrol 95, except in Mexico, where `premium` is Petrol 91), re-sorting before
+  in Australia), and elsewhere reads as `unleaded`; `ULP 98` and `95 ULP` are that grade, and `PULP`, `premium unleaded` or `premium ULP` pick Petrol 95, except in Mexico, where `premium` is Petrol 91; any space, also a no-break one, counts as a space between fuel words, and a fuel word with a number or a second word (`super 98`, `sans plomb`, `ULP`) ends only where the word ends in any script, so `sans plombé` is no `sans plomb`), re-sorting before
   truncating to the 15-result list without re-matching or extra network requests; Luxembourg (`lu`) and
   Belgium (`be`) show their official legal maximum prices as `"At most: …"` when a station has no own
   station-level price (filtered by known `fuel:*` tags when present, respecting `addr:country` first
@@ -322,19 +324,21 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   category searches (and free-text searches whose listed results are all overnight sites) also offer
   **Free**, **Power**, **Water**, **Dump**, **Toilets** (`toilets=yes`, also for customers),
   **Showers** (`shower=yes|hot|cold`, also for customers), **Dogs allowed** (`dog=yes|leashed|unleashed|designated|permissive`;
-  a café's `dog=outside` is no pitch for a dog), **Open now** (places open now by `opening_hours`
+  a café's `dog=outside` is no pitch for a dog), **Laundry** (a washing machine, `washing_machine=yes`, also
+  seasonal, limited, for a fee, a count or for customers, or `laundry=yes|self_service|machine|customers`; a hand-wash
+  `laundry=sink` is none), **Open now** (places open now by `opening_hours`
   unless out of season, or in season by `seasonal` when no `opening_hours` are given, using the
   place's own time zone and hemisphere, excluding closed, out-of-season, unreadable or untagged
   sites; tapping **Open now** finishes loading bundled time zones when needed and re-filters),
   **Open all year** (`seasonal=no`, or `opening_hours=24/7` with no `seasonal`; a site whose tags
-  say nothing about toilets, showers, dogs or the season is left out by those filters; the season
+  say nothing about toilets, showers, dogs, a laundry or the season is left out by those filters; the season
   values are those the place page reads as "Open all year", such as `year_round`) and
   **No campsites** (omitted when searching strictly for campsites) filter chips that narrow the
   results locally without extra server calls while hiding untagged base-map badges and clear when
   switching to **Events** or a `#tag` (when all in-view results are filtered out, the list falls
   back to nearby matches or reports `"Nothing in this area matches …"` / `"No overnight places
   match …"`; offline, when the offline maps hold none of the tags a chosen **Power**, **Water**,
-  **Dump**, **Toilets**, **Showers** or **Dogs allowed** filter reads, such as an area saved before
+  **Dump**, **Toilets**, **Showers**, **Dogs allowed** or **Laundry** filter reads, such as an area saved before
   showers were kept, the line says so instead: `"Your offline maps don't say which sites have
   showers"`, also along the route). The map marks only the motorhome
   sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the
@@ -342,8 +346,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   **Overnight** on the search page opens the dedicated Overnight map view directly from the map:
   instead of a draggable results list, pins show price (`"Free"`, short fee, or `"Paid"`) or kind,
   a single horizontal row of 48 dp filters (**Free** as a round-ended pill, plus icons for
-  **Power**, **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Open now**, **Open
-  all year**, **No campsites**, each named for TalkBack and on a long press) sits under the bar on a
+  **Power**, **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Open now**,
+  **Open all year**, **No campsites**, each named for TalkBack and on a long press) sits under the bar on a
   phone and beside it on a wide screen (all in view on a landscape tablet); where they do not all
   fit it scrolls sideways out to the screen's edge, fading out towards a side while more filters
   follow there (the fade shrinks to nothing as you reach the row's end), and a

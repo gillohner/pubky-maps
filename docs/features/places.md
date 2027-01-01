@@ -193,7 +193,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    station and grey water / chemical toilet support, max length, max height (`maxheight`, such as a
    car park's barrier: "Max height 2.1 m") and seasonal opening, toilets
    (`toilets`), showers (`shower`: hot, cold) and dogs (`dog`: allowed, on a lead, outside only, none;
-   a plain yes is left out where it repeats the kind: public toilets, showers, dog parks),
+   a plain yes is left out where it repeats the kind: public toilets, showers, dog parks) and a laundry
+   (`washing_machine`, `laundry`: "Washing machine", "Laundry", "No laundry"; left out on a launderette or dry cleaner),
    on any place that has them; overnight
    and camping searches compare single or all-numeric `maxlength` in metric (`m`) or imperial (`ft`/`'`/`"`) against **Settings → My vehicle** length, and `maxheight` the same way against its height, leaving mixed `none`/`unlimited`/`default` or unparseable parts in), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
