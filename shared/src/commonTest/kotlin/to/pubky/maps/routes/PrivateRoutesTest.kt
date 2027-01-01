@@ -4917,6 +4917,52 @@ class PrivateRoutesTest {
             assertTrue(quiet.writes.privateRoutesHidden.value)
         }
 
+    @Test
+    fun refusedOneItemCheckStaysRefusedWhenRoutesOpenOffline() =
+        runTest {
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 2
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            setup.scanFailure = CoreFailure.Other("alpha homeserver refuses /priv")
+            setup.failScans = 1
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "the 1-item check was refused")
+            val online = setup.account.value as AccountState.SignedIn
+
+            // Opening Routes while offline sends nothing, so the refusal still holds when the phone is back online.
+            setup.account.value = online.copy(connection = Connection.Offline)
+            runCurrent()
+            setup.writes.refreshPrivateRoutes()
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "offline: opening Routes sends nothing")
+            setup.account.value = online.copy(connection = Connection.Online)
+            runCurrent()
+            setup.writes.flush()
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "back online and back in the app: the refused check is not asked again")
+            assertTrue(setup.writeStore.privateRoutesCheckDue(), "still due")
+
+            // Opening Routes online asks it; that check forgets the refusal, so its network error retries on reconnect.
+            setup.scanFailure = CoreFailure.Network("connection dropped")
+            setup.failScans = 1
+            setup.writes.refreshPrivateRoutes()
+            runCurrent()
+            assertEquals(4, setup.fakeWrites.listCalls, "opening Routes online asks again")
+            assertTrue(setup.writeStore.privateRoutesCheckDue(), "a network error keeps it due")
+            setup.account.value = online.copy(connection = Connection.Offline)
+            runCurrent()
+            setup.account.value = online.copy(connection = Connection.Online)
+            runCurrent()
+            assertEquals(5, setup.fakeWrites.listCalls, "after a network error, coming back online asks again")
+            assertFalse(setup.writeStore.privateRoutesCheckDue())
+            assertFalse(setup.writes.privateRoutesHidden.value, "the hidden-routes note goes")
+        }
+
     private open class FakePrivateRouteWrites(
         private val author: String,
     ) : PubkyWrites {

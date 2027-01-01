@@ -307,7 +307,9 @@ class WriteController(
     /**
      * The last 1-item check got a refusal, not a network error: it stays due (on disk too, so the next
      * start asks once more and the hidden-routes note can still go), but returning to the app, coming
-     * back online and account updates do not ask again; opening Routes or You does.
+     * back online and account updates do not ask again; opening Routes or You online does. A
+     * check's own answer sets or clears it; making the check due, cancelling it or reading the account
+     * clears it; opening Routes or You when no check can go out keeps it.
      */
     private var privateRoutesReconcileRefused = false
     private var phoneData = PhoneData()
@@ -811,7 +813,6 @@ class WriteController(
             if (privateRoutesEnabled()) {
                 loadPrivateRoutes()
             } else if (privateRoutesFlagNeedsReconcile) {
-                privateRoutesReconcileRefused = false
                 reconcilePrivateRoutesFlag()
             }
         }
