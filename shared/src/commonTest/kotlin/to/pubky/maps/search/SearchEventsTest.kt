@@ -121,8 +121,8 @@ class SearchEventsTest {
     fun theRowOfAnEventSaysWhenAndWhereItIsListed() {
         val card = Fixtures.pinakes("events-zurich").first { it.name == "Annett Louisan @ Volkshaus" }
         val row = SearchRanking.rank("events", Fixtures.zurich, emptyList(), listOf(card)).single()
-        assertEquals("Mon 16 Nov, 20:00–00:00 · 1.1 km", resultFacts(row, "1.1 km", "Mon 16 Nov, 20:00–00:00"))
-        assertEquals("Music event · 1.1 km", resultFacts(row, "1.1 km"), "with no clock, its kind")
+        assertEquals("Mon 16 Nov, 20:00–00:00\u00A0· 1.1\u00A0km", resultFacts(row, "1.1 km", "Mon 16 Nov, 20:00–00:00"))
+        assertEquals("Music event\u00A0· 1.1\u00A0km", resultFacts(row, "1.1 km"), "with no clock, its kind")
         assertTrue(rowsTellTime(listOf(row)), "the routes tick the clock for an event's row")
         assertFalse(rowsTellTime(listOf(row.copy(event = null))))
         assertTrue(rowsTellTime(listOf(row.copy(event = null, openingHours = "Mo-Su 10:00-18:00"))))

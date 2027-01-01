@@ -53,6 +53,7 @@ import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.ScrollableDialogBody
 import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.factsLine
 
 private enum class EmissionsDialog {
     EmissionClass,
@@ -375,7 +376,7 @@ private fun PickOrSuggestRow(
             summary = null,
             supporting = {
                 NoteWithAction(
-                    note = { Text("$unsetLabel · Probably $suggestedLabel") },
+                    note = { Text(factsLine(unsetLabel, "Probably $suggestedLabel")) },
                     action = {
                         TextButton(
                             onClick = onAdoptSuggestion,

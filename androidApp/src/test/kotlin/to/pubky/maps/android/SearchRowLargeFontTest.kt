@@ -146,19 +146,19 @@ class SearchRowLargeFontTest {
     @Test
     fun aResultOnPubkyShowsItsWholeAddress() {
         showAtLargeFont(result("Kunsthaus", "Museum", "Heimplatz 1, 8001 Zürich", onPubky = true))
-        assertShownWhole("Kunsthaus", "Museum · 1 km", "Heimplatz 1, 8001 Zürich")
+        assertShownWhole("Kunsthaus", "Museum\u00A0· 1\u00A0km", "Heimplatz 1, 8001 Zürich")
     }
 
     @Test
     fun aResultWithALongerTownShowsItsWholeAddress() {
         showAtLargeFont(result("Kunsthaus Aarau", "Museum", "Aargauerplatz, 5000 Aarau"))
-        assertShownWhole("Kunsthaus Aarau", "Museum · 1 km", "Aargauerplatz, 5000 Aarau")
+        assertShownWhole("Kunsthaus Aarau", "Museum\u00A0· 1\u00A0km", "Aargauerplatz, 5000 Aarau")
     }
 
     @Test
     fun aLongNameWraps() {
         showAtLargeFont(result("Kunsthaus Zürich Shop", "Bookshop", "Heimplatz 1, 8001 Zürich"))
-        assertShownWhole("Kunsthaus Zürich Shop", "Bookshop · 1 km", "Heimplatz 1, 8001 Zürich")
+        assertShownWhole("Kunsthaus Zürich Shop", "Bookshop\u00A0· 1\u00A0km", "Heimplatz 1, 8001 Zürich")
     }
 
     @Test
@@ -168,21 +168,21 @@ class SearchRowLargeFontTest {
             result("Kunsthaus", "Museum", "Heimplatz 1, 8001 Zürich", onPubky = true).copy(openingHours = "Tu-Su 10:00-18:00"),
             now = zurichClock(LocalDateTime(2026, 11, 25, 19, 0)),
         )
-        assertShownWhole("Kunsthaus", "Museum · 1 km · Closed · Opens Thu 10:00", "Heimplatz 1, 8001 Zürich")
+        assertShownWhole("Kunsthaus", "Museum\u00A0· 1\u00A0km\u00A0· Closed\u00A0· Opens Thu 10:00", "Heimplatz 1, 8001 Zürich")
     }
 
     @Test
     fun aRecentPlaceShowsItsWholeAddress() {
         val place = result("Conditorei Schober", "Café", "Napfgasse 4, 8001 Zürich").place
         showAtLargeFont(recents = listOf(RecentSearch("conditorei schober", place)))
-        assertShownWhole("Conditorei Schober", "Café · 1 km", "Napfgasse 4, 8001 Zürich")
+        assertShownWhole("Conditorei Schober", "Café\u00A0· 1\u00A0km", "Napfgasse 4, 8001 Zürich")
     }
 
     @Test
     fun aLongRecentNameWraps() {
         val place = result("Kunsthaus Zürich Shop", "Bookshop", "Heimplatz 1, 8001 Zürich").place
         showAtLargeFont(recents = listOf(RecentSearch("kunsthaus shop", place)))
-        assertShownWhole("Kunsthaus Zürich Shop", "Bookshop · 1 km", "Heimplatz 1, 8001 Zürich")
+        assertShownWhole("Kunsthaus Zürich Shop", "Bookshop\u00A0· 1\u00A0km", "Heimplatz 1, 8001 Zürich")
     }
 
     @Test
@@ -223,8 +223,8 @@ class SearchRowLargeFontTest {
         showAtLargeFont(charger)
         assertShownWhole(
             "Fastned Berlin Mitte",
-            "Charging station · 0 m",
-            "4× CCS 300 kW, 1× CHAdeMO 50 kW · Paid · Contactless, App",
+            "Charging station\u00A0· 0\u00A0m",
+            "4× CCS 300\u00A0kW, 1× CHAdeMO 50\u00A0kW\u00A0· Paid\u00A0· Contactless, App",
             "Invalidenstraße 65, 10557 Berlin",
         )
     }
@@ -277,7 +277,7 @@ class SearchRowLargeFontTest {
         showAtLargeFont(station)
         assertShownWhole(
             "TotalEnergies Bruxelles",
-            "At most: Diesel €1.829 (Old) · Petrol 95 €1.789 (Old)",
+            "At most: Diesel €1.829 (Old)\u00A0· Petrol 95 €1.789 (Old)",
             "Boulevard du Souverain 100, 1170 Bruxelles",
         )
     }

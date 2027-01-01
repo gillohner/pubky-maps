@@ -94,8 +94,11 @@ With an empty field the page shows, in this order:
   Petrol 95, LPG, AdBlue"),
   and its address (repeating price, power, fresh water or dump labels is omitted when shown above). A place people referenced on Pubky has a small teal mark at the row's end, the
   badge such a place has on the map; TalkBack says "On Pubky". Fuel prices, EV/motorhome details,
-  and facts wrap in full; a name takes up to two lines, and an address takes up to two lines (four
-  from 130 % font), so at Android's largest font a row still shows its details and its town whole.
+  and facts wrap in full (`factsLine`, `keepFactSeparators`, `unbrokenFact` and `keepUnitSpaces`
+  in `ui/FactsLine.kt` keep each dot at the end of its line and each number with its unit on
+  results, recent searches and Overnight cards); a name takes up to two lines, and an address takes
+  up to two lines (four from 130 % font), so at Android's largest font a row still shows its
+  details and its town whole.
 - The facts line says whether a place is open, and when that changes, when its OpenStreetMap element
   has opening hours kept by an [offline area](offline.md#place-details-without-a-connection):
   "Open · Closes 18:00" in green, "Closed · Opens Thu 10:00" in red.

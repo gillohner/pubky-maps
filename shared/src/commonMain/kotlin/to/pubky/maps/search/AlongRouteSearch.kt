@@ -53,6 +53,9 @@ import to.pubky.maps.routing.metersBetween
 import to.pubky.maps.routing.shortestLonDelta
 import to.pubky.maps.routing.wrapLongitude
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.FACT_SEPARATOR
+import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.unbrokenFact
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -1385,20 +1388,31 @@ internal fun alongRouteDetourLabel(
     unit: DistanceUnit,
 ): String {
     if (item.alongMeters < 10.0) {
-        val minText = alongRouteDetourMinutesText(item.detourSeconds)
+        val minText = alongRouteDetourMinutesText(item.detourSeconds)?.let(::unbrokenFact)
         return when {
             item.isOnRoute -> "On route"
             minText != null -> minText
-            item.detourMeters >= ON_ROUTE_MAX_DETOUR_METERS -> "${formatDistance(item.detourMeters, unit)} off route"
+            item.detourMeters >= ON_ROUTE_MAX_DETOUR_METERS -> "${unbrokenFact(formatDistance(item.detourMeters, unit))} off route"
             else -> "Nearby"
         }
     }
-    val ahead = formatDistance(item.alongMeters, unit)
+    val ahead = unbrokenFact(formatDistance(item.alongMeters, unit))
     return when {
-        item.isOnRoute -> "On route · $ahead"
-        item.detourSeconds != null -> "${alongRouteDetourMinutesText(item.detourSeconds)} · $ahead"
-        item.detourMeters >= ON_ROUTE_MAX_DETOUR_METERS -> "$ahead · ${formatDistance(item.detourMeters, unit)} off route"
-        else -> ahead
+        item.isOnRoute -> {
+            factsLine("On route", ahead)
+        }
+
+        item.detourSeconds != null -> {
+            factsLine(alongRouteDetourMinutesText(item.detourSeconds)?.let(::unbrokenFact), ahead)
+        }
+
+        item.detourMeters >= ON_ROUTE_MAX_DETOUR_METERS -> {
+            factsLine(ahead, "${unbrokenFact(formatDistance(item.detourMeters, unit))} off route")
+        }
+
+        else -> {
+            ahead
+        }
     }
 }
 

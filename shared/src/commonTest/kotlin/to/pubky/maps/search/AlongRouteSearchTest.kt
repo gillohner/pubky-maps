@@ -1268,15 +1268,15 @@ class AlongRouteSearchTest {
         assertEquals("+2 min", alongRoutePinLabel(fuelStop, FuelGrade.Diesel, nowEpochSec = 1_700_000_000L + 37L * 3600L))
         assertEquals("+2 min", alongRoutePinLabel(fuelStop, FuelGrade.Petrol95, nowEpochSec = 1_700_003_600L))
         assertEquals("+2 min", alongRoutePinLabel(fuelStop, null, nowEpochSec = 1_700_003_600L))
-        assertEquals("+2 min · 1.3 km", alongRouteDetourLabel(fuelStop, DistanceUnit.Kilometres))
+        assertEquals("+2\u00A0min\u00A0· 1.3\u00A0km", alongRouteDetourLabel(fuelStop, DistanceUnit.Kilometres))
 
         val onRouteNonFuel = AlongRoutePlace(whollyUnnamed, detourMeters = 12.0, alongMeters = 600.0, detourSeconds = 10.0)
         assertEquals("On route", alongRoutePinLabel(onRouteNonFuel, null))
-        assertEquals("On route · 600 m", alongRouteDetourLabel(onRouteNonFuel, DistanceUnit.Kilometres))
+        assertEquals("On route\u00A0· 600\u00A0m", alongRouteDetourLabel(onRouteNonFuel, DistanceUnit.Kilometres))
 
         val unknownTime = AlongRoutePlace(whollyUnnamed, detourMeters = 180.0, alongMeters = 900.0, detourSeconds = null)
         assertNull(alongRoutePinLabel(unknownTime, null))
-        assertEquals("900 m · 180 m off route", alongRouteDetourLabel(unknownTime, DistanceUnit.Kilometres))
+        assertEquals("900\u00A0m\u00A0· 180\u00A0m off route", alongRouteDetourLabel(unknownTime, DistanceUnit.Kilometres))
 
         val clock = PlaceClock(Instant.fromEpochSeconds(1_700_040_000L), TimeZone.UTC) // ~12:00 UTC
         val point = GeoPoint(0.0, 0.0)
@@ -1379,9 +1379,9 @@ class AlongRouteSearchTest {
                 kind = PlaceKind.Cafe,
             )
         val rightHere = AlongRoutePlace(cafe, detourMeters = 80.0, alongMeters = 0.0, detourSeconds = 120.0)
-        assertEquals("+2 min", alongRouteDetourLabel(rightHere, DistanceUnit.Kilometres))
+        assertEquals("+2\u00A0min", alongRouteDetourLabel(rightHere, DistanceUnit.Kilometres))
         val rightHereNoTime = AlongRoutePlace(cafe, detourMeters = 80.0, alongMeters = 0.0, detourSeconds = null)
-        assertEquals("80 m off route", alongRouteDetourLabel(rightHereNoTime, DistanceUnit.Kilometres))
+        assertEquals("80\u00A0m off route", alongRouteDetourLabel(rightHereNoTime, DistanceUnit.Kilometres))
     }
 
     @Test

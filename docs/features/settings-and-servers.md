@@ -236,7 +236,8 @@ and **Registered for city zones** (**Brussels**, **Antwerp**, **Ghent**, **Londo
 registration** and **Country of registration** dialogs scroll on short or large-font screens (with
 a wrapped-placeholder search field in the country picker). Only values
 you pick are stored or used for route and map zone checks; when an unset field can be worked out from
-your fuel, year, particle filter or German plate, the page shows it live (`Probably …`) with one-tap
+your fuel, year, particle filter or German plate, the page shows it live (`Not known · Probably …`,
+keeping the dot with the label before it when wrapped) with one-tap
 **Use** — your vehicle papers count. Belgian and Dutch plates are shown as exempt from separate
 registration in Brussels, Antwerp and Ghent.
 

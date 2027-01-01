@@ -430,7 +430,7 @@ class AlongRouteGuidanceEffectsTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Old Route Cafe").assertIsDisplayed()
-        compose.onNodeWithText("+3 min · 560 m", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("+3\u00A0min\u00A0· 560\u00A0m", substring = true).assertIsDisplayed()
 
         compose.runOnIdle {
             returnRouteB = true

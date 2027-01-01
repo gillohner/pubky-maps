@@ -39,6 +39,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"
 # shellcheck source=scripts/ci/emulator-lib.sh
 source "$here/emulator-lib.sh"
+nbsp=$(printf '\xc2\xa0')
 
 python3 -I "$here/regions_fixture.py" "$out/fixture/serve" "$port"
 python3 -I -m http.server "$port" --bind 127.0.0.1 --directory "$out/fixture/serve" > "$out/server.log" 2>&1 &
@@ -199,7 +200,7 @@ wait_for "Kunstmuseum Liechtenstein" 30 > /dev/null || fail "search did not find
 wait_for "Städtle 32, 9490 Vaduz" 5 > /dev/null || fail "the region's result does not show its street address"
 # What it is stands on a line of its own, with whether it is open now after it.
 dump=$(dump_ui "region-row") || exit 1
-grep -qE 'text="Museum( · [^"]+)?"' "$dump" || fail "the region's result does not say what it is (region-row.xml)"
+grep -qE "text=\"Museum(( |${nbsp})· [^\"]+)?\"" "$dump" || fail "the region's result does not say what it is (region-row.xml)"
 wait_for "Search is offline: places from your offline maps" 5 > /dev/null ||
     fail "search does not say its results come from the offline maps"
 screenshot region-search

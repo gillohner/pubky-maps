@@ -189,7 +189,7 @@ class EmissionsAndStickersInteractionTest {
         assertNull(current.germanSticker)
         assertNull(current.critAirSticker)
         assertNull(current.spanishDgtLabel)
-        compose.onNodeWithText("Not known · Probably Euro 3").assertExists()
+        compose.onNodeWithText("Not known\u00A0· Probably Euro 3").assertExists()
 
         // One-tap Use on Emission class stores Euro 3 and removes the suggestion line.
         compose.onNodeWithContentDescription("Use Euro 3 for Emission class").performClick()
@@ -202,7 +202,7 @@ class EmissionsAndStickersInteractionTest {
         assertTrue(current.particleFilter)
         assertNull(current.germanSticker)
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("German sticker"))
-        compose.onNodeWithText("Not set · Probably Green (4)").assertExists()
+        compose.onNodeWithText("Not set\u00A0· Probably Green (4)").assertExists()
         compose.onNodeWithContentDescription("Use Green (4) for German sticker").performClick()
         assertEquals(GermanSticker.Green, current.germanSticker)
 
@@ -278,7 +278,7 @@ class EmissionsAndStickersInteractionTest {
         // Point 2: clearing registrationCountry while German E plate is on suggests Germany (DE) and one-tap Use adopts it.
         current = current.copy(registrationCountry = null, germanPlate = GermanPlate.Electric)
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Vehicle details"))
-        compose.onNodeWithText("Not set · Probably Germany (DE)").assertExists()
+        compose.onNodeWithText("Not set\u00A0· Probably Germany (DE)").assertExists()
         compose.onNodeWithContentDescription("Use Germany (DE) for Country of registration").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Cancel").assertDoesNotExist()

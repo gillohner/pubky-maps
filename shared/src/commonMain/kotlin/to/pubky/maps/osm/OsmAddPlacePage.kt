@@ -48,7 +48,9 @@ import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.OutlinedSingleLineField
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.floatingLabelClearance
+import to.pubky.maps.ui.unbrokenFact
 import to.pubky.maps.write.WritePage
 import to.pubky.maps.write.WriteSection
 import kotlin.math.roundToInt
@@ -449,8 +451,8 @@ private fun NearbyPlacesList(
                             verticalArrangement = Arrangement.spacedBy(Space.xs),
                         ) {
                             Text(place.displayTitle, style = MaterialTheme.typography.bodyLarge)
-                            val dist = "${place.distanceMeters.roundToInt()} m away"
-                            val subtitle = listOfNotNull(place.categoryLabel, dist).joinToString(" · ")
+                            val dist = "${unbrokenFact("${place.distanceMeters.roundToInt()} m")} away"
+                            val subtitle = factsLine(place.categoryLabel, dist)
                             Text(
                                 subtitle,
                                 style = MaterialTheme.typography.bodySmall,

@@ -10,8 +10,12 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.maplibre.compose.camera.CameraPosition
 import org.maplibre.spatialk.geojson.Position
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -151,4 +155,20 @@ class GuidanceFollowTest {
             after(1.seconds)
             assertTrue(follow.following, "but once it lifted")
         }
+
+    @Test
+    fun guidedPlaceDetailTextKeepsFactsDotAndDistanceUnit() {
+        val place =
+            PlaceRef(
+                uri = "https://osm.org/node/1",
+                name = "Conditorei Schober",
+                point = GeoPoint(47.37162, 8.54531),
+                osm = null,
+                source = PlaceSource.Map,
+                address = "Napfgasse 4, 8001 Zürich",
+                category = "Café",
+            )
+        val detail = guidedPlaceDetailText(place, GeoPoint(47.37000, 8.54531), DistanceUnit.Kilometres)
+        assertEquals("Café\u00A0· Napfgasse 4, 8001 Zürich\u00A0· 180\u00A0m", detail)
+    }
 }

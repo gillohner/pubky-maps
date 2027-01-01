@@ -92,10 +92,13 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.keepFactSeparators
+import to.pubky.maps.ui.keepUnitSpaces
 import to.pubky.maps.ui.rememberLineCount
 import to.pubky.maps.ui.rememberLongestWordWidthPx
 import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.ui.successColor
+import to.pubky.maps.ui.unbrokenFact
 import kotlin.math.roundToInt
 
 /** Photo and star rating preview attached to one spot in the Overnight view. */
@@ -574,15 +577,15 @@ internal fun OvernightSpotCard(
         remember(result.isOvernightPlace, result.isChargingStation, result.isFuelStation, result.osmDetails) {
             result.overnightSummary()
         }
-    val distance = distanceText(userLocation, place.point, currentDistanceUnit)
+    val distance = distanceText(userLocation, place.point, currentDistanceUnit)?.let(::unbrokenFact)
     val schedule = remember(result.openingHours) { result.openingHours?.let(OpeningSchedule::parse) }
     val opening =
         remember(schedule, now, place.point) {
             schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
         }
     val unit = currentDistanceUnit
-    val maxLengthText = remember(result.osmDetails, unit) { result.osmDetails?.maxLengthText(unit) }
-    val maxHeightText = remember(result.osmDetails, unit) { result.osmDetails?.maxHeightText(unit) }
+    val maxLengthText = remember(result.osmDetails, unit) { result.osmDetails?.maxLengthText(unit)?.let(::keepUnitSpaces) }
+    val maxHeightText = remember(result.osmDetails, unit) { result.osmDetails?.maxHeightText(unit)?.let(::keepUnitSpaces) }
     val lastStayText = remember(result.stay) { result.stay?.lastStayText() }
     val groundTexts = remember(result.stay) { result.stay?.groundTexts().orEmpty() }
     val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_CARD_THRESHOLD
@@ -784,7 +787,7 @@ internal fun OvernightSpotCard(
                                 }
                                 if (opening != null) {
                                     Text(
-                                        text = opening.text,
+                                        text = keepFactSeparators(opening.text),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (opening.open) successColor else MaterialTheme.colorScheme.error,
                                     )

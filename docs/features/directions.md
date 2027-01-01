@@ -455,12 +455,14 @@ planning fades out under them; when it ends they slide out again and route plann
   do not, so at a large font on a split screen the warning keeps the strip's width; the distance
   keeps its number and unit on one line.
 - When a line of facts wraps at a large font during guidance or on a public transport trip (the
-  bar's time and way left, the camera warning, the next departure while walking, where to board or
+  bar's time and way left, the camera warning, the tapped-place card, along-route search rows and
+  picked cards, the next departure while walking, where to board or
   get off, a trip's time and changes, "From … · Pl. 3", a change's walk, a missed connection, a
   stop's platform, a run's stops and operator, a line opened from the map, the "following the
   line" note, the guidance notification), the dot stays at the end of a line, so no line starts with "·".
-  The bar's time and way left keep each number with its unit ("12 min · 3.4 km", "41 min left",
-  "Arrive at 21:51 (+1 min)").
+  The bar's time and way left, along-route detour times and distances, and the tapped-place card's
+  distance keep each number with its unit ("12 min · 3.4 km", "41 min left",
+  "Arrive at 21:51 (+1 min)", "+2 min · 1.3 km").
 - A bar at the bottom with the time and the way left, when you get there ("Arrive at 14:32"), and
   **End**. The place's name is in the banner when you arrive, and the bar then says only when you
   did ("Arrived at 14:31").

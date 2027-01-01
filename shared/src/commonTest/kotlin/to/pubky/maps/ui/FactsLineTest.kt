@@ -36,4 +36,11 @@ class FactsLineTest {
         assertEquals("Timetable: Transitous sources", breakableAfterDots("Timetable: Transitous sources"))
         assertEquals("Open. Closes 18:00.", breakableAfterDots("Open. Closes 18:00."))
     }
+
+    @Test
+    fun keepUnitSpacesHoldsNumbersToTheirUnitsWithoutTouchingModelNumbers() {
+        assertEquals("Motorhomes allowed · Max length 8.5\u00A0m", keepUnitSpaces("Motorhomes allowed · Max length 8.5 m"))
+        assertEquals("2× CCS 180\u00A0kW, 4× Type 2 22.1\u00A0kW", keepUnitSpaces("2× CCS 180 kW, 4× Type 2 22.1 kW"))
+        assertEquals("Max height 12.5\u00A0ft", keepUnitSpaces("Max height 12.5 ft"))
+    }
 }

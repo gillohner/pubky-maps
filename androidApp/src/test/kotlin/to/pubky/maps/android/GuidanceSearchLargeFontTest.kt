@@ -167,7 +167,7 @@ class GuidanceSearchLargeFontTest {
         assertShownWhole(
             "Eni Station",
             "€1.679",
-            "+3 min · 850 m",
+            "+3\u00A0min\u00A0· 850\u00A0m",
         )
         compose.onNodeWithText("Petrol station", substring = true, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("Corso Buenos Aires 14", substring = true, useUnmergedTree = true).assertDoesNotExist()
@@ -383,8 +383,8 @@ class GuidanceSearchLargeFontTest {
             }
         }
         compose.waitForIdle()
-        assertShownWhole("Wohnmobilstellplatz Donaubad", "€1.679", "+12 min · 850 m")
-        compose.onNodeWithText("1.4 km · 180 m off route", useUnmergedTree = true).assertIsDisplayed()
+        assertShownWhole("Wohnmobilstellplatz Donaubad", "€1.679", "+12\u00A0min\u00A0· 850\u00A0m")
+        compose.onNodeWithText("1.4\u00A0km\u00A0· 180\u00A0m off route", useUnmergedTree = true).assertIsDisplayed()
 
         // The bottom results sheet stays below the turn banner and credits/controls stay above it at 200% font.
         val sheetSurface = checkNotNull(compose.onNodeWithText("Fuel").fetchSemanticsNode().parent)

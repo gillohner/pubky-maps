@@ -520,7 +520,7 @@ class GuidanceViewsTest {
         compose.onNodeWithText("Coffee").performClick()
         compose.onNodeWithText("Coffee").assertIsDisplayed()
         compose.onNodeWithText("Café Odeon").assertIsDisplayed()
-        compose.onNodeWithText("+4 min · 800 m").assertIsDisplayed()
+        compose.onNodeWithText("+4\u00A0min\u00A0· 800\u00A0m").assertIsDisplayed()
         compose.onNodeWithText("Café Odeon").performClick()
         compose.onNodeWithText("Add stop").assertIsDisplayed().performClick()
         assertEquals(listOf("tile:Coffee", "pick:Café Odeon"), tapped)
@@ -728,8 +728,8 @@ class GuidanceViewsTest {
             compose.waitForIdle()
             assertEquals(PlaceClock(instant, zurich, 0), latestClock)
             compose.onNodeWithText("NY Espresso").assertIsDisplayed()
-            compose.onNodeWithText("+1 min · 500 m · Closed").assertIsDisplayed()
-            compose.onNodeWithText("+2 min · 700 m").assertIsDisplayed()
+            compose.onNodeWithText("+1\u00A0min\u00A0· 500\u00A0m\u00A0· Closed").assertIsDisplayed()
+            compose.onNodeWithText("+2\u00A0min\u00A0· 700\u00A0m").assertIsDisplayed()
 
             // Switch system default zone while keeping instant unchanged: only zonesVersion triggers recomposition
             // and AlongRouteResultRow's remember key must invalidate on PlaceClock changes.
@@ -737,7 +737,7 @@ class GuidanceViewsTest {
             zonesVersion.value = 1
             compose.waitForIdle()
             assertEquals(PlaceClock(instant, newYork, 1), latestClock)
-            compose.onNodeWithText("+2 min · 700 m · Closed").assertIsDisplayed()
+            compose.onNodeWithText("+2\u00A0min\u00A0· 700\u00A0m\u00A0· Closed").assertIsDisplayed()
         } finally {
             java.util.TimeZone.setDefault(savedDefault)
         }
@@ -853,7 +853,7 @@ class GuidanceViewsTest {
         compose.onNodeWithContentDescription("Search or speak along route").assertDoesNotExist()
         // Row shows clean 2-line info without category word, address, or false 'On route'.
         compose.onNodeWithText("Café Odeon").assertIsDisplayed()
-        compose.onNodeWithText("+4 min · 800 m").assertIsDisplayed()
+        compose.onNodeWithText("+4\u00A0min\u00A0· 800\u00A0m").assertIsDisplayed()
         compose.onNodeWithText("Café · Limmatquai 2").assertDoesNotExist()
         compose.onNodeWithText("On route", substring = true).assertDoesNotExist()
     }
@@ -1029,7 +1029,7 @@ class GuidanceViewsTest {
         // Picked card shows the "At most: " prefix with unit.
         state = state.copy(selectedUri = "osm:node/4001")
         compose.waitForIdle()
-        compose.onNodeWithText("At most: Diesel · €1.745/L").assertIsDisplayed()
+        compose.onNodeWithText("At most: Diesel\u00A0· €1.745/L").assertIsDisplayed()
     }
 
     @Test
@@ -1115,7 +1115,7 @@ class GuidanceViewsTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Petrol station").assertIsDisplayed()
-        compose.onNodeWithText("On route · 450 m").assertIsDisplayed()
+        compose.onNodeWithText("On route\u00A0· 450\u00A0m").assertIsDisplayed()
         compose.onNodeWithText("47.37", substring = true).assertDoesNotExist()
 
         state = AlongRouteState(open = true, query = "Fuel", activeTile = AlongRouteTile.Fuel, results = emptyList(), unreachable = true)
