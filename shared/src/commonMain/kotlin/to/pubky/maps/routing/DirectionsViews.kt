@@ -132,6 +132,7 @@ import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.rememberLongestWordWidthPx
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.reorderAccessibilityActions
 import kotlin.time.Clock
@@ -2102,28 +2103,6 @@ private fun StepIconAndText(
         }
     }
 }
-
-/**
- * Width in px of the widest whitespace-delimited token across [texts], so hyphenated street names
- * (such as `Rudolf-Brun-Brücke.`) are measured whole instead of splitting at hyphens.
- */
-@Composable
-private fun rememberLongestWordWidthPx(texts: List<Pair<String, TextStyle>>): Int {
-    val density = LocalDensity.current
-    val layoutDirection = LocalLayoutDirection.current
-    val measurer = rememberTextMeasurer(cacheSize = 0)
-    return remember(texts, measurer, density, layoutDirection) {
-        texts.maxOfOrNull { (text, style) ->
-            text
-                .split(STEP_WHITESPACE_SPLIT)
-                .filter { it.isNotEmpty() }
-                .maxOfOrNull { token -> measurer.measure(token, style, softWrap = false, maxLines = 1).size.width }
-                ?: 0
-        } ?: 0
-    }
-}
-
-private val STEP_WHITESPACE_SPLIT = Regex("\\s+")
 
 /** The test tag of [RouteStepsLoading]'s rows. */
 const val ROUTE_STEPS_LOADING = "route-steps-loading"

@@ -1286,7 +1286,7 @@ internal fun PubkyMark() {
     }
 }
 
-private val PubkyMarkSize = 16.dp
+internal val PubkyMarkSize = 16.dp
 private val PubkyMarkCentre = 6.dp
 
 /**
