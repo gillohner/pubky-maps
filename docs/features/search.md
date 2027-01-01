@@ -258,10 +258,11 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   match as fuel words, such as `super 98`, `SP95`, `Euro 95`, `sin plomo 95`, `98 octane`, `95 unleaded`,
   `98 super`, `95 gas` or `E5`, or as the number alone beside words for petrol stations or "near me"
   (`95 near me`, `fuel 95`, `Tankstelle 98`), so `98000 Monaco`, `A95`, `I-95`, `I 95 gas`, `Shell Route 98`,
-  `Rua Augusta 95 SP` or `95 Gas Street` picks none; `unleaded`, `ULP`, `petrol`, `essence`, `gasolina`, `sin plomo`,
+  `Rua Augusta 95 SP` or `95 Gas Street` picks none; `unleaded`, `petrol`, `essence`, `gasolina`, `sin plomo`,
   `sans plomb` or `bleifrei` without a grade pick the **My vehicle** petrol grade where it is sold, else the regular
-  petrol: Petrol 87 in Mexico, Petrol 91 in Western Australia, else Petrol 95 or E10; `ULP 98` and `95 ULP` are that
-  grade, and `PULP`, `premium unleaded` or `premium ULP` pick Petrol 95, except in Mexico, where `premium` is Petrol 91), re-sorting before
+  petrol: Petrol 87 in Mexico, Petrol 91 in Western Australia, else Petrol 95 or E10; `ULP` without a number or
+  `premium` (`ULP`, `ulp Perth`) is Petrol 91 wherever a station sells it, whatever the car (it is that grade's name
+  in Australia), and elsewhere reads as `unleaded`; `ULP 98` and `95 ULP` are that grade, and `PULP`, `premium unleaded` or `premium ULP` pick Petrol 95, except in Mexico, where `premium` is Petrol 91), re-sorting before
   truncating to the 15-result list without re-matching or extra network requests; Luxembourg (`lu`) and
   Belgium (`be`) show their official legal maximum prices as `"At most: …"` when a station has no own
   station-level price (filtered by known `fuel:*` tags when present, respecting `addr:country` first
