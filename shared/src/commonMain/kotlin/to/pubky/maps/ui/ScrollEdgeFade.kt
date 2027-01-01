@@ -1,8 +1,14 @@
 package to.pubky.maps.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -13,6 +19,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -112,3 +119,44 @@ private fun Modifier.edgeFade(
             canvas.restore()
         }
     }
+
+/**
+ * Keeps an item that keyboard focus moves to [length] clear of a side of the row [content]
+ * holds, where [scrollEdgeFade] would fade it: without it a focused chip that was partly past the
+ * edge scrolled in only until it touched the edge, and its last 32 dp stayed faded. Scrolling stops
+ * at the row's end as before, where no fade is left; an item too wide for the room gets what is left.
+ * Scrolling containers inside [content] (a chip's menu) take the same room, which only keeps a
+ * focused menu item that far from the menu's edge. The spec cannot see the scroll's bounds, so a
+ * focused first or last item within [length] of the row's start or end never counts as wholly in
+ * view: focusing it asks for a scroll that stops at once, and a row that narrows does not pull it
+ * back into view.
+ */
+@OptIn(ExperimentalFoundationApi::class) // LocalBringIntoViewSpec: the only way to give a LazyRow or horizontalScroll its spec.
+@Composable
+internal fun KeepFocusClearOfEdgeFade(
+    length: Dp = ScrollEdgeFadeLength,
+    content: @Composable () -> Unit,
+) {
+    val parent = LocalBringIntoViewSpec.current
+    val clearPx = with(LocalDensity.current) { length.toPx() }
+    val spec = remember(parent, clearPx) { ClearOfEdgesBringIntoViewSpec(parent, clearPx) }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
+}
+
+/**
+ * [parent]'s scroll for an item, with the container shrunk by [clearPx] at each side (less when the
+ * item would not fit between them), so the item comes to rest that far inside the edge.
+ */
+internal class ClearOfEdgesBringIntoViewSpec(
+    private val parent: BringIntoViewSpec,
+    private val clearPx: Float,
+) : BringIntoViewSpec {
+    override fun calculateScrollDistance(
+        offset: Float,
+        size: Float,
+        containerSize: Float,
+    ): Float {
+        val room = minOf(clearPx, (containerSize - size) / 2f).coerceAtLeast(0f)
+        return parent.calculateScrollDistance(offset - room, size, containerSize - 2 * room)
+    }
+}

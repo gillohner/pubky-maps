@@ -186,7 +186,8 @@ The chips in a horizontal row over the list narrow it to **This area** (only wha
 widen it to **Everywhere** (the best matches wherever they are, as one list), or filter it by type
 (**Places**, **Events**) and Pubky tags (`#coffee`, `#brunch`). Where the chips do not all fit (a
 motorhome search's filters on a phone, or a large font), the row scrolls sideways and fades out
-towards a side while more chips follow there, as the Overnight filter row does.
+towards a side while more chips follow there, as the Overnight filter row does. A chip that
+keyboard focus moves to scrolls in clear of the fade, in both rows.
 
 - **This area** and **Everywhere** do not ask again and do not move the map. The pick holds until
   search closes. A search for a kind of place lists **This area** without a tap (see

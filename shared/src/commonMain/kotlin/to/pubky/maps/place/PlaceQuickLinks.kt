@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.KeepFocusClearOfEdgeFade
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
@@ -108,29 +109,31 @@ internal fun PlaceQuickLinksRow(
     val links = placeQuickLinks(osm, typedFacts)
     if (links.isEmpty()) return
     val scroll = key(links) { rememberScrollState() }
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .scrollEdgeFade(scroll)
-                .horizontalScroll(scroll)
-                .padding(horizontal = Space.lg)
-                .padding(bottom = Space.sm),
-        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        links.forEach { link ->
-            OutlinedButton(
-                onClick = { onOpenLink(link.url) },
-                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                modifier =
-                    Modifier
-                        .heightIn(min = TouchTarget)
-                        .semantics { onClick(label = link.clickLabel, action = null) },
-            ) {
-                LabelIcon(link.icon)
-                Spacer(Modifier.width(Space.sm))
-                Text(link.label, maxLines = 1, softWrap = false)
+    KeepFocusClearOfEdgeFade {
+        Row(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .scrollEdgeFade(scroll)
+                    .horizontalScroll(scroll)
+                    .padding(horizontal = Space.lg)
+                    .padding(bottom = Space.sm),
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            links.forEach { link ->
+                OutlinedButton(
+                    onClick = { onOpenLink(link.url) },
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    modifier =
+                        Modifier
+                            .heightIn(min = TouchTarget)
+                            .semantics { onClick(label = link.clickLabel, action = null) },
+                ) {
+                    LabelIcon(link.icon)
+                    Spacer(Modifier.width(Space.sm))
+                    Text(link.label, maxLines = 1, softWrap = false)
+                }
             }
         }
     }

@@ -71,6 +71,7 @@ import to.pubky.maps.place.nexusImage
 import to.pubky.maps.typed.TypedIndexState
 import to.pubky.maps.typed.TypedPostIndex
 import to.pubky.maps.ui.AppIcons
+import to.pubky.maps.ui.KeepFocusClearOfEdgeFade
 import to.pubky.maps.ui.NoteWithAction
 import to.pubky.maps.ui.PageBar
 import to.pubky.maps.ui.PageBarTitle
@@ -353,28 +354,30 @@ fun MyPostsScreen(
                 if (availableFilters.size >= 2) {
                     item(key = "filter") {
                         val filterScroll = rememberScrollState()
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .scrollEdgeFade(filterScroll)
-                                    .horizontalScroll(filterScroll)
-                                    .padding(horizontal = Space.lg, vertical = Space.xs),
-                        ) {
-                            FilterChip(
-                                selected = activeFilter == PostsFilter.All,
-                                onClick = { selectedFilter = PostsFilter.All },
-                                label = { Text(PostsFilter.All.label) },
-                            )
-                            availableFilters.forEach { filter ->
-                                val picked = activeFilter == filter
+                        KeepFocusClearOfEdgeFade {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .scrollEdgeFade(filterScroll)
+                                        .horizontalScroll(filterScroll)
+                                        .padding(horizontal = Space.lg, vertical = Space.xs),
+                            ) {
                                 FilterChip(
-                                    selected = picked,
-                                    onClick = { selectedFilter = if (picked) PostsFilter.All else filter },
-                                    label = { Text(filter.label) },
+                                    selected = activeFilter == PostsFilter.All,
+                                    onClick = { selectedFilter = PostsFilter.All },
+                                    label = { Text(PostsFilter.All.label) },
                                 )
+                                availableFilters.forEach { filter ->
+                                    val picked = activeFilter == filter
+                                    FilterChip(
+                                        selected = picked,
+                                        onClick = { selectedFilter = if (picked) PostsFilter.All else filter },
+                                        label = { Text(filter.label) },
+                                    )
+                                }
                             }
                         }
                     }

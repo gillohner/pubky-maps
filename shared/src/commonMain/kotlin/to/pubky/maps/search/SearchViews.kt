@@ -103,6 +103,7 @@ import to.pubky.maps.place.openingLine
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.KeepFocusClearOfEdgeFade
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapColors
@@ -551,149 +552,113 @@ private fun FilterChips(
     var powerMenuOpen by remember { mutableStateOf(false) }
     var fuelMenuOpen by remember { mutableStateOf(false) }
     val chipRowState = rememberLazyListState()
-    LazyRow(
-        modifier = modifier.fillMaxWidth().scrollEdgeFade(chipRowState),
-        state = chipRowState,
-        contentPadding = PaddingValues(horizontal = Space.lg),
-        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-    ) {
-        if (state.offersScope) {
-            for ((chip, label) in listOf(SearchScope.ThisArea to THIS_AREA, SearchScope.Everywhere to EVERYWHERE)) {
-                item(key = "scope:$chip") {
-                    val picked = scope == chip
+    KeepFocusClearOfEdgeFade {
+        LazyRow(
+            modifier = modifier.fillMaxWidth().scrollEdgeFade(chipRowState),
+            state = chipRowState,
+            contentPadding = PaddingValues(horizontal = Space.lg),
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            if (state.offersScope) {
+                for ((chip, label) in listOf(SearchScope.ThisArea to THIS_AREA, SearchScope.Everywhere to EVERYWHERE)) {
+                    item(key = "scope:$chip") {
+                        val picked = scope == chip
+                        FilterChip(
+                            selected = picked,
+                            onClick = { actions.onScopeChange(if (picked) SearchScope.AreaFirst else chip) },
+                            label = { Text(label) },
+                            leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
+                        )
+                    }
+                }
+            }
+            if (state.offersTypeFilter) {
+                for ((chip, label) in listOf(SearchTypeFilter.Places to PLACES_FILTER, SearchTypeFilter.Events to EVENTS_FILTER)) {
+                    item(key = "type:$chip") {
+                        val picked = state.filters.type == chip
+                        FilterChip(
+                            selected = picked,
+                            onClick = { actions.onTypeFilterChange(if (picked) null else chip) },
+                            label = { Text(label) },
+                            leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
+                        )
+                    }
+                }
+            }
+            if (state.offersAvailableChargerFilter) {
+                item(key = "charger:available") {
+                    val picked = state.filters.availableOnly
                     FilterChip(
                         selected = picked,
-                        onClick = { actions.onScopeChange(if (picked) SearchScope.AreaFirst else chip) },
-                        label = { Text(label) },
+                        onClick = { actions.onAvailableOnlyChange(!picked) },
+                        label = { Text(AVAILABLE_NOW_FILTER) },
                         leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
                     )
                 }
             }
-        }
-        if (state.offersTypeFilter) {
-            for ((chip, label) in listOf(SearchTypeFilter.Places to PLACES_FILTER, SearchTypeFilter.Events to EVENTS_FILTER)) {
-                item(key = "type:$chip") {
-                    val picked = state.filters.type == chip
-                    FilterChip(
-                        selected = picked,
-                        onClick = { actions.onTypeFilterChange(if (picked) null else chip) },
-                        label = { Text(label) },
-                        leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
-                    )
-                }
-            }
-        }
-        if (state.offersAvailableChargerFilter) {
-            item(key = "charger:available") {
-                val picked = state.filters.availableOnly
-                FilterChip(
-                    selected = picked,
-                    onClick = { actions.onAvailableOnlyChange(!picked) },
-                    label = { Text(AVAILABLE_NOW_FILTER) },
-                    leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
-                )
-            }
-        }
-        if (state.offersChargerFilter) {
-            item(key = "charger:plug") {
-                val pickedPlug = state.filters.chargerPlug
-                Box {
-                    FilterChip(
-                        selected = pickedPlug != null,
-                        onClick = { plugMenuOpen = true },
-                        label = { Text(pickedPlug?.let(::chargerPlugLabel) ?: PLUG_FILTER) },
-                        leadingIcon = if (pickedPlug != null) ({ LabelIcon(AppIcons.Check) }) else null,
-                        trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
-                    )
-                    AppDropdownMenu(expanded = plugMenuOpen, onDismissRequest = { plugMenuOpen = false }) {
-                        if (pickedPlug != null) {
-                            DropdownMenuItem(
-                                text = { Text(ANY_PLUG) },
-                                onClick = {
-                                    plugMenuOpen = false
-                                    actions.onChargerPlugChange(null)
-                                },
-                            )
-                        }
-                        for (plug in ChargerPlug.entries.filter { it.inFilter }) {
-                            val selected = plug.osmKey == pickedPlug
-                            DropdownMenuItem(
-                                text = { Text(plug.label) },
-                                leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
-                                onClick = {
-                                    plugMenuOpen = false
-                                    actions.onChargerPlugChange(if (selected) null else plug.osmKey)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-            item(key = "charger:power") {
-                val pickedKw = state.filters.minPowerKw
-                Box {
-                    FilterChip(
-                        selected = pickedKw != null,
-                        onClick = { powerMenuOpen = true },
-                        label = { Text(pickedKw?.let { "$it+ kW" } ?: MIN_POWER_FILTER) },
-                        leadingIcon = if (pickedKw != null) ({ LabelIcon(AppIcons.Check) }) else null,
-                        trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
-                    )
-                    AppDropdownMenu(expanded = powerMenuOpen, onDismissRequest = { powerMenuOpen = false }) {
-                        if (pickedKw != null) {
-                            DropdownMenuItem(
-                                text = { Text(ANY_POWER) },
-                                onClick = {
-                                    powerMenuOpen = false
-                                    actions.onMinPowerKwChange(null)
-                                },
-                            )
-                        }
-                        for (kw in CHARGER_POWER_OPTIONS) {
-                            val selected = kw == pickedKw
-                            DropdownMenuItem(
-                                text = { Text("$kw+ kW") },
-                                leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
-                                onClick = {
-                                    powerMenuOpen = false
-                                    actions.onMinPowerKwChange(if (selected) null else kw)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        if (state.offersFuelFilter) {
-            item(key = "fuel:cheapest") {
-                val picked = state.filters.cheapestFuel
-                FilterChip(
-                    selected = picked,
-                    onClick = actions.onToggleCheapestFuel,
-                    label = { Text(CHEAPEST_FILTER) },
-                    leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
-                )
-            }
-            if (state.availableFuelGrades.size > 1 || state.filters.fuelGrade != null) {
-                item(key = "fuel:grade") {
-                    val active = state.activeFuelGrade
+            if (state.offersChargerFilter) {
+                item(key = "charger:plug") {
+                    val pickedPlug = state.filters.chargerPlug
                     Box {
                         FilterChip(
-                            selected = state.filters.fuelGrade != null,
-                            onClick = { fuelMenuOpen = true },
-                            label = { Text(active?.label ?: FUEL_GRADE_FILTER) },
-                            leadingIcon = if (state.filters.fuelGrade != null) ({ LabelIcon(AppIcons.Check) }) else null,
+                            selected = pickedPlug != null,
+                            onClick = { plugMenuOpen = true },
+                            label = { Text(pickedPlug?.let(::chargerPlugLabel) ?: PLUG_FILTER) },
+                            leadingIcon = if (pickedPlug != null) ({ LabelIcon(AppIcons.Check) }) else null,
                             trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
                         )
-                        AppDropdownMenu(expanded = fuelMenuOpen, onDismissRequest = { fuelMenuOpen = false }) {
-                            for (grade in state.availableFuelGrades) {
-                                val selected = grade == active
+                        AppDropdownMenu(expanded = plugMenuOpen, onDismissRequest = { plugMenuOpen = false }) {
+                            if (pickedPlug != null) {
                                 DropdownMenuItem(
-                                    text = { Text(grade.label) },
+                                    text = { Text(ANY_PLUG) },
+                                    onClick = {
+                                        plugMenuOpen = false
+                                        actions.onChargerPlugChange(null)
+                                    },
+                                )
+                            }
+                            for (plug in ChargerPlug.entries.filter { it.inFilter }) {
+                                val selected = plug.osmKey == pickedPlug
+                                DropdownMenuItem(
+                                    text = { Text(plug.label) },
                                     leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
                                     onClick = {
-                                        fuelMenuOpen = false
-                                        actions.onFuelGradeChange(if (grade == state.filters.fuelGrade) null else grade)
+                                        plugMenuOpen = false
+                                        actions.onChargerPlugChange(if (selected) null else plug.osmKey)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                item(key = "charger:power") {
+                    val pickedKw = state.filters.minPowerKw
+                    Box {
+                        FilterChip(
+                            selected = pickedKw != null,
+                            onClick = { powerMenuOpen = true },
+                            label = { Text(pickedKw?.let { "$it+ kW" } ?: MIN_POWER_FILTER) },
+                            leadingIcon = if (pickedKw != null) ({ LabelIcon(AppIcons.Check) }) else null,
+                            trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
+                        )
+                        AppDropdownMenu(expanded = powerMenuOpen, onDismissRequest = { powerMenuOpen = false }) {
+                            if (pickedKw != null) {
+                                DropdownMenuItem(
+                                    text = { Text(ANY_POWER) },
+                                    onClick = {
+                                        powerMenuOpen = false
+                                        actions.onMinPowerKwChange(null)
+                                    },
+                                )
+                            }
+                            for (kw in CHARGER_POWER_OPTIONS) {
+                                val selected = kw == pickedKw
+                                DropdownMenuItem(
+                                    text = { Text("$kw+ kW") },
+                                    leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
+                                    onClick = {
+                                        powerMenuOpen = false
+                                        actions.onMinPowerKwChange(if (selected) null else kw)
                                     },
                                 )
                             }
@@ -701,23 +666,61 @@ private fun FilterChips(
                     }
                 }
             }
-        }
-        if (state.offersOvernightFilter) {
-            overnightFilterChips(
-                filters = state.filters.overnight,
-                includeNoCampsites = state.offersNoCampsitesFilter,
-                includeQuiet = state.offersQuietFilter,
-                onToggle = actions.onToggleOvernightFilter,
-            )
-        }
-        items(tags, key = { "tag:$it" }) { tag ->
-            val picked = tag in state.filters.tags
-            FilterChip(
-                selected = picked,
-                onClick = { actions.onToggleTagFilter(tag) },
-                label = { Text("#$tag") },
-                leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
-            )
+            if (state.offersFuelFilter) {
+                item(key = "fuel:cheapest") {
+                    val picked = state.filters.cheapestFuel
+                    FilterChip(
+                        selected = picked,
+                        onClick = actions.onToggleCheapestFuel,
+                        label = { Text(CHEAPEST_FILTER) },
+                        leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
+                    )
+                }
+                if (state.availableFuelGrades.size > 1 || state.filters.fuelGrade != null) {
+                    item(key = "fuel:grade") {
+                        val active = state.activeFuelGrade
+                        Box {
+                            FilterChip(
+                                selected = state.filters.fuelGrade != null,
+                                onClick = { fuelMenuOpen = true },
+                                label = { Text(active?.label ?: FUEL_GRADE_FILTER) },
+                                leadingIcon = if (state.filters.fuelGrade != null) ({ LabelIcon(AppIcons.Check) }) else null,
+                                trailingIcon = { LabelIcon(AppIcons.ExpandMore) },
+                            )
+                            AppDropdownMenu(expanded = fuelMenuOpen, onDismissRequest = { fuelMenuOpen = false }) {
+                                for (grade in state.availableFuelGrades) {
+                                    val selected = grade == active
+                                    DropdownMenuItem(
+                                        text = { Text(grade.label) },
+                                        leadingIcon = if (selected) ({ LabelIcon(AppIcons.Check) }) else null,
+                                        onClick = {
+                                            fuelMenuOpen = false
+                                            actions.onFuelGradeChange(if (grade == state.filters.fuelGrade) null else grade)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.offersOvernightFilter) {
+                overnightFilterChips(
+                    filters = state.filters.overnight,
+                    includeNoCampsites = state.offersNoCampsitesFilter,
+                    includeQuiet = state.offersQuietFilter,
+                    onToggle = actions.onToggleOvernightFilter,
+                )
+            }
+            items(tags, key = { "tag:$it" }) { tag ->
+                val picked = tag in state.filters.tags
+                FilterChip(
+                    selected = picked,
+                    onClick = { actions.onToggleTagFilter(tag) },
+                    label = { Text("#$tag") },
+                    leadingIcon = if (picked) ({ LabelIcon(AppIcons.Check) }) else null,
+                )
+            }
         }
     }
 }

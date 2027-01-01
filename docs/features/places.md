@@ -134,7 +134,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    from `contact:facebook` / `facebook`), showing only the links the place has (plus any missing
    links from your own typed `facts` posts while Experimental typed posts are on) and sending nothing
    before you tap. While more buttons lie past a side of the row (a narrow panel or a large font), the
-   buttons fade out over the last 32 dp towards that side.
+   buttons fade out over the last 32 dp towards that side. A button that keyboard focus moves to scrolls in clear of the fade.
 6. The photo strip: the Pinakes card's photo first (and its credit), followed by public Nexus
    photos for the place when present (when only the card's photo is present it sits in the wide
    16:9 card frame; multiple photos sit in a horizontal strip). When the place has neither a card

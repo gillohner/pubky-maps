@@ -82,6 +82,7 @@ import to.pubky.maps.place.openingLine
 import to.pubky.maps.ui.ActionTooltip
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.KeepFocusClearOfEdgeFade
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
@@ -144,19 +145,21 @@ fun OvernightFilterIconRow(
             }
         }
     val listState = rememberLazyListState()
-    LazyRow(
-        modifier = modifier.scrollEdgeFade(listState),
-        state = listState,
-        contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-    ) {
-        items(visibleFilters, key = { it.name }) { filter ->
-            val picked = filters.isSelected(filter)
-            OvernightFilterIconButton(
-                filter = filter,
-                selected = picked,
-                onClick = { onToggle(filter) },
-            )
+    KeepFocusClearOfEdgeFade {
+        LazyRow(
+            modifier = modifier.scrollEdgeFade(listState),
+            state = listState,
+            contentPadding = contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            items(visibleFilters, key = { it.name }) { filter ->
+                val picked = filters.isSelected(filter)
+                OvernightFilterIconButton(
+                    filter = filter,
+                    selected = picked,
+                    onClick = { onToggle(filter) },
+                )
+            }
         }
     }
 }
