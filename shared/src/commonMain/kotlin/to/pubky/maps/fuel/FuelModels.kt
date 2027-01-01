@@ -812,7 +812,21 @@ fun availableFuelGrades(pricesList: List<FuelStationPrices>): List<FuelGrade> {
     return FuelGrade.entries.filter { it in present }
 }
 
-private val ICELANDIC_PETROL_QUERY_REGEX = Regex("""\bbens[ií]n\b""")
+/**
+ * Word edges and digits beside non-ASCII text differ between the JVM and Android: the JVM's `\b` (since Java 19) and
+ * `\d` know only ASCII letters and digits, Android's (ICU) every letter and digit, so the host tests would pass on
+ * queries a phone reads otherwise (`sans plombé`, `ulp ٩٥`). Fuel-word patterns are written with `\b` and `\d` and
+ * compiled with both spelled out close to how Android reads them (not ICU's skipping of format characters such as a
+ * left-to-right mark), the same on every platform.
+ */
+private fun queryRegex(pattern: String): Regex = Regex(pattern.replace("""\b""", UNICODE_WORD_EDGE).replace("""\d""", """\p{Nd}"""))
+
+// ICU's word character: a letter, mark, decimal digit, connector (`_`) or zero-width (non-)joiner.
+private const val WORD_CHAR = "[\\p{L}\\p{M}\\p{Nd}\\p{Pc}\u200C\u200D]"
+
+private const val UNICODE_WORD_EDGE = "(?:(?<=$WORD_CHAR)(?!$WORD_CHAR)|(?<!$WORD_CHAR)(?=$WORD_CHAR))"
+
+private val ICELANDIC_PETROL_QUERY_REGEX = queryRegex("""\bbens[ií]n\b""")
 
 /**
  * Petrol 91 as its own fuel word ("ULP", "ULP91", "unleaded 91", "RON 91"), never a bare 91: a postcode, house
@@ -820,7 +834,7 @@ private val ICELANDIC_PETROL_QUERY_REGEX = Regex("""\bbens[ií]n\b""")
  * grade (`ULP 98`, `95 ULP`) or premium (`premium ULP`) is that grade.
  */
 private val PETROL_91_QUERY_REGEX =
-    Regex(
+    queryRegex(
         """(?<!premium[\s-])(?<!9[58][\s-])\bulp(?:[\s-]*9[12])?\b(?![\s-]*\d)(?![\s-]+premium)|""" +
             """\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*9[12]\b""",
     )
@@ -831,7 +845,7 @@ private val PETROL_91_QUERY_REGEX =
  * ULP reaches this only where no Petrol 91 is sold; where it is, [PETROL_91_QUERY_REGEX] picks 91 whatever the car.
  */
 private val UNLEADED_QUERY_REGEX =
-    Regex(
+    queryRegex(
         """\b(?:unleaded|ulp(?:9[12])?|sans[\s-]+plomb|sin[\s-]+plomo|sem[\s-]+chumbo|senza[\s-]+piombo|bleifrei|blyfri|""" +
             """bencin)\b|(?<!station[\s-])(?<!stations[\s-])(?<!d')(?<!d’)(?<!à\s)(?<!a\s)\bessence\b""",
     )
@@ -845,7 +859,7 @@ private val REGULAR_PETROL_GRADES = listOf(FuelGrade.Petrol87, FuelGrade.Petrol9
 private val PETROL_GRADES = REGULAR_PETROL_GRADES + listOf(FuelGrade.Petrol98, FuelGrade.Petrol100)
 
 /** Petrol 87 / Magna / regular as its own fuel word, never a bare 87. */
-private val PETROL_87_QUERY_REGEX = Regex("""\bmagna\b|\bregular\b|\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*87\b""")
+private val PETROL_87_QUERY_REGEX = queryRegex("""\bmagna\b|\bregular\b|\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*87\b""")
 
 /**
  * Petrol 98 / 95 as their own fuel words (`super 98`, `SP-95`, `Euro 95`, `sin plomo 95`, `98 oktan`, `95 E5`), or as
@@ -862,13 +876,11 @@ private const val PETROL_WORDS_EITHER_SIDE =
 private const val PETROL_WORDS_BEFORE_GRADE = "sp|euro|premium|gas|$PETROL_WORDS_EITHER_SIDE"
 
 // The number after a fuel word, or followed by one but not glued to a road's letter (`I-95 unleaded`).
-private fun petrolGradeQueryRegex(grade: Int): Regex =
-    Regex(
-        """\b(?:$PETROL_WORDS_BEFORE_GRADE)[\s-]*$grade\b|""" +
-            """(?<![\p{L}\p{N}-])$grade[\s-]*(?:$PETROL_WORDS_EITHER_SIDE)\b|^$grade[\s-]*gas$""",
-    )
+private fun petrolGradeQueryPattern(grade: Int): String =
+    """\b(?:$PETROL_WORDS_BEFORE_GRADE)[\s-]*$grade\b|""" +
+        """(?<![\p{L}\p{N}-])$grade[\s-]*(?:$PETROL_WORDS_EITHER_SIDE)\b|^$grade[\s-]*gas$"""
 
-private val PETROL_98_QUERY_REGEX = petrolGradeQueryRegex(98)
+private val PETROL_98_QUERY_REGEX = queryRegex(petrolGradeQueryPattern(98))
 
 /** Words that only ask for places near the phone, as in `95 near me`. */
 private val NEAR_ME_WORDS = setOf("near", "nearby", "nearest", "closest", "around", "here")
@@ -896,13 +908,13 @@ private fun asksLoneGrade(
  * `premium unleaded`, `ULP premium`; in Mexico `premium` is Petrol 91 first).
  */
 private val PETROL_95_QUERY_REGEX =
-    Regex(
+    queryRegex(
         """\be5\b|\bpulp\b|\bpremium[\s-]+(?:unleaded|ulp)\b|\b(?:unleaded|ulp)[\s-]+premium\b|""" +
-            petrolGradeQueryRegex(95).pattern,
+            petrolGradeQueryPattern(95),
     )
 
 /** Mexican Premium gasoline (`"premium"` / `"gasolina premium"`), matched only where Petrol 87 coexists. */
-private val MX_PREMIUM_QUERY_REGEX = Regex("""\b(?:gasolina\s+)?premium\b""")
+private val MX_PREMIUM_QUERY_REGEX = queryRegex("""\b(?:gasolina\s+)?premium\b""")
 
 /** Grades shown, in this order, when a station has no price for the grade the user looks for. */
 internal val FUEL_FALLBACK_GRADES =
@@ -931,7 +943,14 @@ fun preferredFuelGradeForQuery(
     preferredFuel: String? = null,
 ): FuelGrade? {
     if (available.isEmpty()) return null
-    val q = query.trim().lowercase()
+    // Every space, also a no-break one from a keyboard or a paste (`sans plomb`), is a plain space: the JVM's `\s`
+    // takes only ASCII ones, Android's all, and `contains("petrol station")` only the plain one.
+    val q =
+        query
+            .trim()
+            .lowercase()
+            .map { if (it.isWhitespace()) ' ' else it }
+            .joinToString("")
     val normalizedPreferred =
         preferredFuel
             ?.trim()

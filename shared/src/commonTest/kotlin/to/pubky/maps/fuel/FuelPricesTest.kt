@@ -4586,6 +4586,23 @@ class FuelPricesTest {
     }
 
     @Test
+    fun fuelWordsReadSpacesLettersAndDigitsAsAndroidDoes() {
+        // The JVM's `\s`, `\b` and `\d` know only ASCII, Android's every script: these are read as on the phone.
+        val france = listOf(FuelGrade.Diesel, FuelGrade.E10, FuelGrade.Petrol95, FuelGrade.Petrol98)
+        // A no-break space (from a keyboard or a paste) is a space.
+        assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("sans\u00A0plomb", france, preferredFuel = "diesel"))
+        assertEquals(FuelGrade.Petrol98, preferredFuelGradeForQuery("super\u00A098", france, preferredFuel = "diesel"))
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("station\u00A0essence", france, preferredFuel = "diesel"))
+        val uk = listOf(FuelGrade.Diesel, FuelGrade.E10, FuelGrade.Petrol95)
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("petrol\u00A0station", uk, preferredFuel = "diesel"))
+        // A letter beyond ASCII goes on with the word: `plombé` is no `plomb`.
+        assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("sans plombé", france, preferredFuel = "diesel"))
+        // A digit of another script is a number: `ULP ٩٨` is no Petrol 91 ULP, so the car's grade stays.
+        val wa = listOf(FuelGrade.Diesel, FuelGrade.Petrol91, FuelGrade.Petrol95, FuelGrade.Petrol98)
+        assertEquals(FuelGrade.Petrol98, preferredFuelGradeForQuery("ULP \u0669\u0668", wa, preferredFuel = "octane_98"))
+    }
+
+    @Test
     fun ninetyFiveOrNinetyEightInAPostcodeOrRoadNumberIsNoPetrolGrade() {
         val france = listOf(FuelGrade.Diesel, FuelGrade.E10, FuelGrade.Petrol95, FuelGrade.Petrol98)
         for (query in listOf("station 98000 Monaco", "Tankstelle A95", "station essence 95100 Argenteuil", "Shell Route 98")) {
