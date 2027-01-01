@@ -340,8 +340,9 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   instead of a draggable results list, pins show price (`"Free"`, short fee, or `"Paid"`) or kind,
   a single horizontal row of 48 dp filters (**Free** as a round-ended pill, plus icons for
   **Power**, **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Open now**, **Open
-  all year**, **No campsites**, each named for TalkBack and on a long press; the row scrolls sideways
-  where they do not all fit) sits under the bar, and a
+  all year**, **No campsites**, each named for TalkBack and on a long press) sits under the bar on a
+  phone and beside it on a wide screen (all in view on a landscape tablet); where they do not all
+  fit it scrolls sideways out to the screen's edge, and a
   swipeable bottom card shows each spot's photo (from cached place data or Pinakes, falling back to
   its kind icon), name, star rating (from cached reviews or saved ratings, or from Mangrove once
   after resting for one second on a card you swiped or tapped to — never on the unchosen first

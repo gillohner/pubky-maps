@@ -111,7 +111,8 @@ internal fun formatOvernightRating(stars: Double): String {
 
 /**
  * Single horizontal row of icon filter buttons (`Free`, then the icons of the other [OvernightFilter]s)
- * shown under the bar in the Overnight view; it scrolls sideways where the screen is narrower.
+ * shown in the Overnight view; it scrolls sideways where the screen is narrower. As wide as its
+ * filters unless [modifier] says otherwise: beside the bar an empty end would keep touches from the map.
  */
 @Composable
 fun OvernightFilterIconRow(
@@ -126,7 +127,7 @@ fun OvernightFilterIconRow(
             OvernightFilter.entries.filter { it != OvernightFilter.NoCampsites || includeNoCampsites }
         }
     LazyRow(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier,
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
