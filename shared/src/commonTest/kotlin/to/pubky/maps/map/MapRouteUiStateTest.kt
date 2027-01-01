@@ -8,8 +8,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import to.pubky.maps.place.PlaceRef
+import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.search.OVERNIGHT_QUERY
 import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchState
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -112,6 +114,27 @@ class MapRouteUiStateTest {
         assertFalse(addSpotOffered(overnight.copy(mode = SearchMode.Idle), placesAvailable = true, guiding = false))
         assertFalse(addSpotOffered(overnight, placesAvailable = false, guiding = false))
         assertFalse(addSpotOffered(overnight, placesAvailable = true, guiding = true))
+    }
+
+    @Test
+    fun addAMissingPlaceIsForAPlaceToSleepOnlyOnThePageOfAnOvernightViewsPick() {
+        val spot = PlaceRef(uri = "geo:13.74,100.5", name = null, point = null, osm = null, source = PlaceSource.Coordinates)
+        val picked =
+            SearchState(
+                mode = SearchMode.Selected,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                overnightView = true,
+                selected = SearchResult(spot),
+            )
+        assertTrue(addsOvernightPlace(picked, spot.uri))
+
+        // A page of its own (a long-press, a link) over the pick, another search, or no search: any place type first.
+        assertFalse(addsOvernightPlace(picked, "geo:35.68,139.76"))
+        assertFalse(addsOvernightPlace(picked, null))
+        assertFalse(addsOvernightPlace(picked.copy(overnightView = false), spot.uri))
+        assertFalse(addsOvernightPlace(picked.copy(mode = SearchMode.Results), spot.uri))
+        assertFalse(addsOvernightPlace(null, spot.uri))
     }
 
     @Test

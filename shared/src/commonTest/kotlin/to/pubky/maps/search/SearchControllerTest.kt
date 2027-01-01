@@ -7927,4 +7927,94 @@ class SearchControllerTest {
             assertFalse(c.state.value.overnightView)
             assertNull(c.state.value.focusedOvernightUri)
         }
+
+    @Test
+    fun aSpotPickedWithAddASpotOpensOverTheOvernightViewAndClosingItBringsTheViewBack() =
+        runTest {
+            // São Paulo: one campsite in view, the spot to add is a lay-by elsewhere on the map.
+            val saoPaulo =
+                SearchArea(
+                    GeoPoint(-23.55, -46.633),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(-46.68, -23.58, -46.59, -23.52),
+                )
+            val camp = OsmId(OsmType.Node, 88201)
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult =
+                        SourceAnswer.Answered(
+                            listOf(
+                                OfflinePlace(
+                                    name = "Camping Ibirapuera",
+                                    osm = camp,
+                                    key = "tourism",
+                                    value = "camp_site",
+                                    category = "Campsite",
+                                    point = GeoPoint(-23.55, -46.64),
+                                    facts = mapOf("tourism" to "camp_site"),
+                                ),
+                            ),
+                            "overpass",
+                        )
+                }
+            val recents = InMemoryRecentSearchStore()
+            val c = SearchController(search, recents, this, io = UnconfinedTestDispatcher(testScheduler))
+            val spot =
+                PlaceRef(
+                    uri = "geo:-23.56,-46.62",
+                    name = null,
+                    point = GeoPoint(-23.56, -46.62),
+                    osm = null,
+                    source = PlaceSource.Coordinates,
+                    zoom = 13.0,
+                )
+
+            // Outside the Overnight view there is no view to open over: nothing changes.
+            assertFalse(c.selectSpot(spot))
+            assertEquals(SearchMode.Idle, c.state.value.mode)
+
+            c.startEditing()
+            assertFalse(c.selectSpot(spot))
+            assertEquals(SearchMode.Editing, c.state.value.mode)
+            c.searchOvernight(saoPaulo)
+            advanceUntilIdle()
+            assertEquals(
+                listOf(camp.url),
+                c.state.value.listed
+                    .map { it.place.uri },
+            )
+            val picksBefore = c.state.value.picks
+
+            assertTrue(c.selectSpot(spot))
+            val picked = c.state.value
+            assertEquals(SearchMode.Selected, picked.mode)
+            assertTrue(picked.overnightView)
+            assertEquals(spot.uri, picked.selected?.place?.uri)
+            assertEquals(picksBefore + 1, picked.picks)
+            assertNull(picked.focusedOvernightUri)
+            assertTrue(recents.entries.value.isEmpty())
+            // Over the spot's page there is no view to open over a second time.
+            assertFalse(c.selectSpot(spot.copy(uri = "geo:-23.57,-46.61")))
+            assertEquals(
+                spot.uri,
+                c.state.value.selected
+                    ?.place
+                    ?.uri,
+            )
+
+            // A lone campsite listed: closing the spot's page still goes back to the view, not out of search.
+            c.closeCard()
+            assertEquals(SearchMode.Results, c.state.value.mode)
+            assertTrue(c.state.value.overnightView)
+            assertEquals(
+                listOf(camp.url),
+                c.state.value.listed
+                    .map { it.place.uri },
+            )
+            assertNull(c.state.value.selected)
+        }
 }

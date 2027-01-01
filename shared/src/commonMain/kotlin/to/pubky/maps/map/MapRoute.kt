@@ -466,7 +466,8 @@ data class MapWriteConfig(
     val collectionMap: CollectionMapConfig? = null,
     val onUserLocation: (GeoPoint?) -> Unit = {},
     val onEditOsmPlace: ((OsmEditTarget) -> Unit)? = null,
-    val onAddOsmPlace: ((GeoPoint) -> Unit)? = null,
+    /** Opens Add a missing place at a point; `overnight` when it is for a place to sleep ([addsOvernightPlace]). */
+    val onAddOsmPlace: ((point: GeoPoint, overnight: Boolean) -> Unit)? = null,
 )
 
 /** One MapLibre render frame measurement and the number of raster layers in the live style. */

@@ -4,6 +4,7 @@ package to.pubky.maps.android
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
@@ -382,6 +383,63 @@ class OsmAddPlacePageTest {
         assertEquals("no", tags["shower"])
         assertEquals(null, tags["fee"])
         assertEquals(null, tags["motorhome"])
+    }
+
+    @Test
+    fun fromTheOvernightViewTheSiteTypesComeFirstAndACarParkIsSentWithMotorhomesAllowed() {
+        // A lay-by car park outside Nairobi, picked with Add a spot in the Overnight view.
+        val nairobi = GeoPoint(-1.3032, 36.7073)
+        val edits =
+            FakeEdits(
+                OsmNearbyFetchResult.Loaded(emptyList()),
+                OsmEditAnswer.Sent(1L, mapOf("amenity" to "parking"), OsmId(OsmType.Node, 9003)),
+            )
+        val controller =
+            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        var overnight by mutableStateOf(false)
+        compose.setContent {
+            PubkyMapsTheme {
+                key(overnight) {
+                    OsmAddPlaceRoute(
+                        osmEdits = controller,
+                        point = nairobi,
+                        onClose = {},
+                        onSwitchToEdit = {},
+                        onOpenOsmAccount = {},
+                        osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                        activeServerName = "OpenStreetMap dev",
+                        activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                        languages = { listOf("en") },
+                        overnight = overnight,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        // From any other page the everyday types come first and no site is offered before a search.
+        compose.onNodeWithText("Restaurant").assertExists()
+        compose.onNodeWithText("Camp site").assertDoesNotExist()
+        compose.onNodeWithText("Parking").assertDoesNotExist()
+
+        overnight = true
+        compose.waitForIdle()
+        // The chips read line by line: the three site types, then the everyday ones.
+        val reading = listOf("Camp site", "Caravan site", "Parking", "Restaurant")
+        val places = reading.map { compose.onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
+        assertEquals(reading, reading.zip(places).sortedWith(compareBy({ it.second.top }, { it.second.left })).map { it.first })
+
+        compose.onNodeWithText("Parking").performScrollTo().performClick()
+        compose.onNodeWithTag(yesNoChipTag("Motorhomes allowed", true)).performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.waitForIdle()
+
+        val tags =
+            edits.submitted
+                .single()
+                .patch.setTags
+        assertEquals("parking", tags["amenity"])
+        assertEquals("yes", tags["motorhome"])
     }
 
     @Test

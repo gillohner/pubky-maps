@@ -93,6 +93,12 @@ works without an OpenStreetMap account.
   `dog`, `washing_machine`, each `yes` or `no`), so once OpenStreetMap has the new site it passes
   **Free**, **Power** and the other filters. Your answers stay when you change the place type, but
   only the rows the chosen type asks are sent. **Correct this place** does not ask them.
+- **From the Overnight view:** on the page of a point picked with **Add a spot**
+  ([Search](search.md)), **Add a missing place** lists **Camp site**, **Caravan site** and
+  **Parking** first. Choosing **Parking** there answers **Motorhomes allowed** with **Yes**, so the
+  car park shows in Overnight searches once OpenStreetMap has it; tap **No** or the chip again to
+  change it. Leaving **Parking** for another type takes that answer back unless you changed it.
+  After sending, Back goes to the point's page and from there back to the Overnight view.
 - **Live check and outbox:** right before creating (`PUT /api/0.6/node/create`), the app checks
   `/api/0.6/map?bbox=...` again. Offline creations wait in `note-outbox.db` (`local_created_osm_place`
   and `waiting_osm_edit`), group into nearby changesets (within 5 km), hold as nearby duplicates if

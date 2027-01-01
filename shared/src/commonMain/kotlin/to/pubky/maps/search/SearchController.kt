@@ -876,6 +876,25 @@ class SearchController(
     }
 
     /**
+     * The Overnight view's **Add a spot** picked [place], a point no search listed: its page opens over the
+     * view as a result's does, so closing it ([closeCard]) brings the view back with its card and marks.
+     * No recent search. False, with nothing changed, when the Overnight view's results are not shown.
+     */
+    fun selectSpot(place: PlaceRef): Boolean {
+        var taken = false
+        _state.update {
+            if (!it.overnightView || it.mode != SearchMode.Results) {
+                it
+            } else {
+                taken = true
+                // The map stays where the user put the pin, so the marks of the area searched stay too.
+                it.copy(mode = SearchMode.Selected, selected = SearchResult(place, kind = PlaceKind.Point), picks = it.picks + 1)
+            }
+        }
+        return taken
+    }
+
+    /**
      * The map has moved for [pick] (or will not: the user moved it first, or the move was given up).
      * Called by the map, so a later look at the same pick does not move it again.
      */

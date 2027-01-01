@@ -218,4 +218,44 @@ class OsmSiteServicesTest {
             dogs = a.dogs || b.dogs,
             laundry = a.laundry || b.laundry,
         )
+
+    @Test
+    fun fromTheOvernightViewTheCampsiteCaravanSiteAndCarParkComeFirst() {
+        val first = overnightCategoriesFirst(categories)
+        assertEquals(listOf(campSite, caravanSite, parking), first.take(3))
+        // Every other type is still there once, in its order.
+        assertEquals(categories.size, first.size)
+        assertEquals(categories - setOf(campSite, caravanSite, parking), first.drop(3))
+    }
+
+    @Test
+    fun choosingACarParkFromTheOvernightViewAnswersMotorhomesAllowedYesAndLeavingItTakesThatBack() {
+        val motorhomes = OsmSiteService.Motorhomes
+        val start = OvernightAddPlaceForm(OsmAddPlaceFormState())
+        val onParking = start.changedTo(start.form.copy(category = parking))
+        assertEquals(true, onParking.form.services[motorhomes])
+        assertTrue(onParking.motorhomesPreset)
+        // Sent as the tag that lists a car park in an Overnight search.
+        assertEquals("yes", buildOsmCreateTags(onParking.form)["motorhome"])
+
+        // Another answer keeps it; a campsite (which asks it too) gets it back open.
+        val withFee = onParking.changedTo(onParking.form.copy(services = onParking.form.services + (OsmSiteService.Fee to false)))
+        assertEquals(true, withFee.form.services[motorhomes])
+        val onCampsite = withFee.changedTo(withFee.form.copy(category = campSite))
+        assertNull(onCampsite.form.services[motorhomes])
+        assertEquals(false, onCampsite.form.services[OsmSiteService.Fee])
+        assertFalse(onCampsite.motorhomesPreset)
+
+        // The user's own answer stays: No on the car park, or Yes tapped again before leaving it.
+        val saidNo = onParking.changedTo(onParking.form.copy(services = onParking.form.services + (motorhomes to false)))
+        assertEquals(false, saidNo.form.services[motorhomes])
+        assertEquals(false, saidNo.changedTo(saidNo.form.copy(category = caravanSite)).form.services[motorhomes])
+        val cleared = onParking.changedTo(onParking.form.copy(services = onParking.form.services - motorhomes))
+        val saidYes = cleared.changedTo(cleared.form.copy(services = cleared.form.services + (motorhomes to true)))
+        assertEquals(true, saidYes.changedTo(saidYes.form.copy(category = campSite)).form.services[motorhomes])
+
+        // A café is asked nothing and gets nothing.
+        val onCafe = start.changedTo(start.form.copy(category = cafe))
+        assertEquals(emptyMap(), onCafe.form.services)
+    }
 }

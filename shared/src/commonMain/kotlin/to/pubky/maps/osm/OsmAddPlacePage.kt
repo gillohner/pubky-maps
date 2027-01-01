@@ -600,7 +600,9 @@ internal val OsmAddPlaceFormSaver: Saver<OsmAddPlaceFormState, Any> =
 /**
  * Live OpenStreetMap missing-place screen wired to [osmEdits], [osmAccount], and [onClose].
  * When [languages] is null, category matching uses the phone's locale and the pin country's
- * languages as loaded asynchronously by [CountryLanguages].
+ * languages as loaded asynchronously by [CountryLanguages]. [overnight] (opened from the Overnight view)
+ * lists the campsite, caravan site and car park first and answers Motorhomes allowed Yes on a car park
+ * ([overnightCategoriesFirst], [OvernightAddPlaceForm]).
  */
 @Composable
 fun OsmAddPlaceRoute(
@@ -614,6 +616,7 @@ fun OsmAddPlaceRoute(
     activeServerUrl: String = "",
     waitingEditId: String? = null,
     languages: (() -> List<String>)? = null,
+    overnight: Boolean = false,
 ) {
     val allCategories = remember { osmPlaceCategories() }
     val waitingEdit = remember(waitingEditId) { waitingEditId?.let { osmEdits.waitingEdit(it) } }
@@ -634,6 +637,16 @@ fun OsmAddPlaceRoute(
                 OsmAddPlaceFormState()
             },
         )
+    }
+    var motorhomesPreset by rememberSaveable { mutableStateOf(false) }
+    val changeForm: (OsmAddPlaceFormState) -> Unit = { next ->
+        if (overnight) {
+            val changed = OvernightAddPlaceForm(form, motorhomesPreset).changedTo(next)
+            form = changed.form
+            motorhomesPreset = changed.motorhomesPreset
+        } else {
+            form = next
+        }
     }
     var categoryQuery by rememberSaveable { mutableStateOf("") }
     var nearbyChecked by remember { mutableStateOf(waitingEdit?.status == WaitingOsmEditStatus.DuplicateNearby) }
@@ -758,8 +771,9 @@ fun OsmAddPlaceRoute(
             }
 
     val filteredCategories =
-        remember(categoryQuery, allCategories, presetsVersion, countriesVersion, activeLanguages) {
-            filterOsmPlaceCategories(categoryQuery, allCategories, activeLanguages, onlyIfLoaded = true)
+        remember(categoryQuery, allCategories, presetsVersion, countriesVersion, activeLanguages, overnight) {
+            val matching = filterOsmPlaceCategories(categoryQuery, allCategories, activeLanguages, onlyIfLoaded = true)
+            if (overnight && categoryQuery.isBlank()) overnightCategoriesFirst(matching) else matching
         }
 
     val switchToEdit: (OsmEditTarget) -> Unit = { editTarget ->
@@ -815,7 +829,7 @@ fun OsmAddPlaceRoute(
     OsmAddPlacePage(
         point = point,
         form = form,
-        onFormChange = { form = it },
+        onFormChange = changeForm,
         categoryQuery = categoryQuery,
         onCategoryQueryChange = { categoryQuery = it },
         categories = filteredCategories,
