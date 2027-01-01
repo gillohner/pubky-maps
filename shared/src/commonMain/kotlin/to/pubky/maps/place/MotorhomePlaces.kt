@@ -215,14 +215,17 @@ internal fun parseOverpassMotorhomes(
 internal fun motorhomeKindOf(
     tourism: String?,
     amenity: String?,
-): MotorhomeKind? =
-    when {
-        tourism == "caravan_site" -> MotorhomeKind.CaravanSite
-        tourism == "camp_site" -> MotorhomeKind.CampSite
-        amenity == "sanitary_dump_station" -> MotorhomeKind.DumpStation
-        amenity == "water_point" -> MotorhomeKind.WaterPoint
+): MotorhomeKind? {
+    val tourismValues = tourism.osmTagValues()
+    val amenityValues = amenity.osmTagValues()
+    return when {
+        "caravan_site" in tourismValues -> MotorhomeKind.CaravanSite
+        "camp_site" in tourismValues -> MotorhomeKind.CampSite
+        "sanitary_dump_station" in amenityValues -> MotorhomeKind.DumpStation
+        "water_point" in amenityValues -> MotorhomeKind.WaterPoint
         else -> null
     }
+}
 
 internal fun motorhomePlaceFromFacts(
     osm: OsmId,
@@ -236,11 +239,9 @@ internal fun motorhomePlaceFromFacts(
     if (osm.id <= 0L) return null
     val point = geoPointOrNull(lat, lon) ?: return null
     val kind =
-        when {
-            tagKey == "tourism" && tagValue == "caravan_site" -> MotorhomeKind.CaravanSite
-            tagKey == "tourism" && tagValue == "camp_site" -> MotorhomeKind.CampSite
-            tagKey == "amenity" && tagValue == "sanitary_dump_station" -> MotorhomeKind.DumpStation
-            tagKey == "amenity" && tagValue == "water_point" -> MotorhomeKind.WaterPoint
+        when (tagKey) {
+            "tourism" -> motorhomeKindOf(tourism = tagValue, amenity = null)
+            "amenity" -> motorhomeKindOf(tourism = null, amenity = tagValue)
             else -> null
         } ?: return null
     val decoded =
@@ -255,10 +256,16 @@ internal fun motorhomePlaceFromFacts(
                 }
             }.orEmpty()
     val facts =
-        if (decoded[kind.osmKey] == kind.osmValue) {
+        if (kind.osmValue in decoded.osmTagValues(kind.osmKey)) {
             decoded
         } else {
-            decoded + (kind.osmKey to kind.osmValue)
+            val valueToKeep =
+                if (tagKey == kind.osmKey && !tagValue.isNullOrBlank()) {
+                    tagValue.trim()
+                } else {
+                    kind.osmValue
+                }
+            decoded + (kind.osmKey to valueToKeep)
         }
     return MotorhomePlace(osm = osm, lat = point.lat, lon = point.lon, name = name, kind = kind, facts = facts)
 }

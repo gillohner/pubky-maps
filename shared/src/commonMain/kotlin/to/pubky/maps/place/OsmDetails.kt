@@ -870,8 +870,8 @@ internal fun isFuelStation(
 
 /** Whether a place with [facts] is a motorhome/camping/service place whose `drinking_water` tag is relevant. */
 internal fun isMotorhomeSite(facts: Map<String, String>): Boolean =
-    facts["tourism"]?.trim()?.lowercase() in MOTORHOME_TOURISM_VALUES ||
-        facts["amenity"]?.trim()?.lowercase() in MOTORHOME_AMENITY_VALUES ||
+    facts.osmTagValues("tourism").any { it in MOTORHOME_TOURISM_VALUES } ||
+        facts.osmTagValues("amenity").any { it in MOTORHOME_AMENITY_VALUES } ||
         "motorhome" in facts ||
         "caravans" in facts ||
         "caravan" in facts ||
@@ -905,8 +905,18 @@ internal fun isMotorhomePlace(
     facts: Map<String, String>? = null,
 ): Boolean =
     (facts != null && isMotorhomeSite(facts)) ||
-        osmCategory in MOTORHOME_CATEGORY_TAGS ||
+        isMotorhomeOsmCategory(osmCategory) ||
+        isMotorhomeOsmCategory(category) ||
         category in MOTORHOME_CATEGORIES
+
+private fun isMotorhomeOsmCategory(osmCategory: String?): Boolean {
+    if (osmCategory == null) return false
+    if (osmCategory in MOTORHOME_CATEGORY_TAGS) return true
+    val slash = osmCategory.indexOf('/')
+    if (slash <= 0) return false
+    val key = osmCategory.substring(0, slash).trim().lowercase()
+    return osmCategory.substring(slash + 1).osmTagValues().any { "$key/$it" in MOTORHOME_CATEGORY_TAGS }
+}
 
 /**
  * Concise charger/fuel summary for a search result row: plugs (or [PLUG_NOT_KNOWN] when missing on a
@@ -1028,6 +1038,17 @@ internal fun placeDetailsSummaryText(
         )
     return (listOfNotNull(chargerFuel) + mhParts).joinToString(" · ").ifEmpty { null }
 }
+
+/** The values of a semicolon-delimited OpenStreetMap tag string, trimmed, lower case and non-empty. */
+internal fun String?.osmTagValues(): List<String> =
+    this
+        ?.split(';')
+        ?.map { it.trim().lowercase() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
+
+/** The values of OpenStreetMap [key] in [this], split at `;`, trimmed, lower case and non-empty. */
+internal fun Map<String, String>.osmTagValues(key: String): List<String> = this[key].osmTagValues()
 
 private val MOTORHOME_TOURISM_VALUES = setOf("caravan_site", "camp_site")
 private val MOTORHOME_AMENITY_VALUES = setOf("sanitary_dump_station", "water_point")

@@ -80,4 +80,14 @@ class CategoryLabelsTest {
             )
         assertEquals("Bakery", page.categoryText())
     }
+
+    @Test
+    fun semicolonDelimitedTagValuesLabelTheFirstKindInsteadOfRawSemicolons() {
+        assertEquals("Caravan site", label("tourism", "caravan_site;camp_site"))
+        assertEquals("Caravan site", label("tourism", " Caravan_Site ; camp_site"))
+        assertEquals("Camp site", label("tourism", "camp_site;caravan_site"))
+        assertEquals("Parking", label("amenity", "parking;sanitary_dump_station"))
+        assertEquals("Bakery", label("shop", "bakery;pastry"))
+        assertNull(categoryOf("tourism", " ; ", photonType = null))
+    }
 }

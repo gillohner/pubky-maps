@@ -137,4 +137,17 @@ class PlaceKindTest {
         val overnightIcons = setOf(PlaceKind.CaravanSite.icon, PlaceKind.CampSite.icon, PlaceKind.Parking.icon, PlaceKind.Other.icon)
         assertEquals(4, overnightIcons.size)
     }
+
+    @Test
+    fun semicolonDelimitedOsmTagValuesResolveFirstKnownKind() {
+        assertEquals(PlaceKind.CaravanSite, placeKindOf("tourism", "caravan_site;camp_site", photonType = null))
+        assertEquals(PlaceKind.CaravanSite, placeKindOf("tourism", " Caravan_Site ; camp_site", photonType = null))
+        assertEquals(PlaceKind.CampSite, placeKindOf("tourism", "camp_site;caravan_site", photonType = null))
+        assertEquals(PlaceKind.CampSite, placeKindOf("tourism", "viewpoint_none;camp_site", photonType = null))
+        assertEquals(PlaceKind.Parking, placeKindOf("amenity", "parking;sanitary_dump_station", photonType = null))
+        assertEquals(PlaceKind.Culture, placeKindOf("tourism", "museum;attraction", photonType = null))
+        assertEquals(PlaceKind.Other, placeKindOf("tourism", " ; ", photonType = null))
+        assertEquals(PlaceKind.Area, placeKindOf(null, null, photonType = "city"))
+        assertEquals(PlaceKind.Street, placeKindOf(null, null, photonType = "street"))
+    }
 }

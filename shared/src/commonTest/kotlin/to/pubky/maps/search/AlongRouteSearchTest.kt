@@ -28,6 +28,7 @@ import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.KeptPlaceDetails
+import to.pubky.maps.place.OvernightRowSummary
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
@@ -2556,6 +2557,92 @@ class AlongRouteSearchTest {
             advanceUntilIdle()
             assertTrue(controller.state.value.offersOvernightFilter)
             assertFalse(controller.state.value.offersNoCampsitesFilter)
+        }
+
+    @Test
+    fun alongRouteTextSearchWhoseSitesUseSemicolonTourismOffersChipsSummaryAndNoCampsites() =
+        runTest {
+            val mixedSite =
+                OfflinePlace(
+                    name = "River Camping Mixte",
+                    osm = OsmId(OsmType.Way, 6751),
+                    key = "tourism",
+                    value = "caravan_site;camp_site",
+                    category = categoryOf("tourism", "caravan_site;camp_site", null),
+                    point = GeoPoint(47.3750, 8.5410),
+                    facts = mapOf("tourism" to "caravan_site;camp_site", "fee" to "no", "power_supply" to "yes"),
+                )
+            val caravanSite =
+                OfflinePlace(
+                    name = "River Stellplatz Süd",
+                    osm = OsmId(OsmType.Way, 6752),
+                    key = "tourism",
+                    value = "caravan_site;picnic_site",
+                    category = categoryOf("tourism", "caravan_site;picnic_site", null),
+                    point = GeoPoint(47.3760, 8.5415),
+                    facts = mapOf("tourism" to "caravan_site;picnic_site", "fee" to "no"),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> = SourceAnswer.Unreachable
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+                }
+            val offlineSearch =
+                OfflinePlaceSearch { _, _ ->
+                    listOf(mixedSite, caravanSite)
+                }
+            val controller =
+                AlongRouteController(
+                    sources = AlongRouteSearch(fakeSearch, offline = offlineSearch, io = StandardTestDispatcher(testScheduler)),
+                    detourSeconds = { points -> List(points.size) { 60.0 } },
+                    scope = this,
+                )
+
+            controller.searchText("River", directions)
+            advanceUntilIdle()
+
+            assertTrue(controller.state.value.offersOvernightFilter)
+            assertTrue(controller.state.value.offersNoCampsitesFilter)
+            val mixedResult =
+                assertNotNull(
+                    controller.state.value.results
+                        .firstOrNull { it.result.place.title == "River Camping Mixte" }
+                        ?.result,
+                )
+            assertEquals(PlaceKind.CaravanSite, mixedResult.kind)
+            assertEquals("Caravan site", mixedResult.place.category)
+            assertEquals(
+                OvernightRowSummary(priceText = "Free", hasPower = true, hasWater = false, hasDump = false),
+                mixedResult.overnightSummary(),
+            )
+
+            controller.toggleOvernightFilter(OvernightFilter.Free)
+            advanceUntilIdle()
+            assertEquals(
+                setOf("River Camping Mixte", "River Stellplatz Süd"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+
+            controller.toggleOvernightFilter(OvernightFilter.NoCampsites)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("River Stellplatz Süd"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
         }
 
     @Test

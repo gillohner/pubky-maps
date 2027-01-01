@@ -331,4 +331,53 @@ class MotorhomePlacesTest {
         val badSite = MotorhomePlace(OsmId(OsmType.Node, 12), Double.NaN, 8.54, null, MotorhomeKind.CaravanSite)
         assertTrue(!isVehicleWaterPoint(validWater, listOf(badSite)))
     }
+
+    @Test
+    fun semicolonDelimitedTourismAndAmenityResolveMotorhomeKindsAndPreserveFullFacts() {
+        assertEquals(MotorhomeKind.CaravanSite, motorhomeKindOf("caravan_site;camp_site", null))
+        assertEquals(MotorhomeKind.CaravanSite, motorhomeKindOf(" Camp_Site ; caravan_site ", null))
+        assertEquals(MotorhomeKind.CampSite, motorhomeKindOf("camp_site;picnic_site", null))
+        assertEquals(MotorhomeKind.DumpStation, motorhomeKindOf(null, "parking;sanitary_dump_station"))
+        assertEquals(MotorhomeKind.WaterPoint, motorhomeKindOf(null, "drinking_water;water_point"))
+
+        val fromTagOnly =
+            motorhomePlaceFromFacts(
+                osm = OsmId(OsmType.Way, 701),
+                lat = 35.68,
+                lon = 139.76,
+                name = "東京RVパーク",
+                tagKey = "tourism",
+                tagValue = "caravan_site;camp_site",
+                factsJson = """{"fee":"no"}""",
+            )
+        assertEquals(MotorhomeKind.CaravanSite, fromTagOnly?.kind)
+        assertEquals("caravan_site;camp_site", fromTagOnly?.facts?.get("tourism"))
+        assertEquals("no", fromTagOnly?.facts?.get("fee"))
+
+        val reversed =
+            motorhomePlaceFromFacts(
+                osm = OsmId(OsmType.Way, 702),
+                lat = -1.29,
+                lon = 36.82,
+                name = "Nairobi Camp",
+                tagKey = "tourism",
+                tagValue = "camp_site;caravan_site",
+                factsJson = """{"tourism":"camp_site;caravan_site","power_supply":"yes"}""",
+            )
+        assertEquals(MotorhomeKind.CaravanSite, reversed?.kind)
+        assertEquals("camp_site;caravan_site", reversed?.facts?.get("tourism"))
+
+        val dumpAtParking =
+            motorhomePlaceFromFacts(
+                osm = OsmId(OsmType.Node, 703),
+                lat = -23.55,
+                lon = -46.63,
+                name = "Parque Camper",
+                tagKey = "amenity",
+                tagValue = "parking;sanitary_dump_station",
+                factsJson = null,
+            )
+        assertEquals(MotorhomeKind.DumpStation, dumpAtParking?.kind)
+        assertEquals("parking;sanitary_dump_station", dumpAtParking?.facts?.get("amenity"))
+    }
 }
