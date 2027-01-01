@@ -9,14 +9,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -69,6 +72,7 @@ import to.pubky.maps.osm.OsmUserResult
 import to.pubky.maps.osm.StoredOsmConflict
 import to.pubky.maps.osm.WaitingOsmEdit
 import to.pubky.maps.osm.WaitingOsmEditStatus
+import to.pubky.maps.osm.yesNoChipTag
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -317,6 +321,67 @@ class OsmAddPlacePageTest {
         assertEquals("Café Luna", sentItem.patch.setTags["name"])
         assertEquals(true, sentItem.createTarget?.nearbyConfirmed)
         assertTrue("Node/555" in sentItem.createTarget?.confirmedOsmIds.orEmpty())
+    }
+
+    @Test
+    fun aCampsitesServicesAreAnsweredWithYesOrNoAndSentAsTheTagsTheOvernightFiltersRead() {
+        // A campsite near Nikko: power yes, no showers, the fee tapped and taken back.
+        val nikko = GeoPoint(36.7199, 139.6982)
+        val edits =
+            FakeEdits(
+                OsmNearbyFetchResult.Loaded(emptyList()),
+                OsmEditAnswer.Sent(1L, mapOf("tourism" to "camp_site"), OsmId(OsmType.Node, 9002)),
+            )
+        val controller =
+            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmAddPlaceRoute(
+                    osmEdits = controller,
+                    point = nikko,
+                    onClose = {},
+                    onSwitchToEdit = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    activeServerName = "OpenStreetMap dev",
+                    activeServerUrl = "https://master.apis.dev.openstreetmap.org",
+                    languages = { listOf("en") },
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Services").assertDoesNotExist()
+
+        compose.onNode(hasSetTextAction() and hasText("Search place type", substring = true)).performTextReplacement("camp")
+        compose.onNodeWithText("Camp site").performScrollTo().performClick()
+        nameField().performScrollTo().performTextReplacement("Camp Nikko")
+        compose.onNodeWithText("Services").performScrollTo().assertExists()
+
+        fun chip(
+            label: String,
+            yes: Boolean,
+        ) = compose.onNodeWithTag(yesNoChipTag(label, yes)).performScrollTo()
+        chip("Fee", yes = true)
+            .performClick()
+            .assertIsSelected()
+            .performClick()
+            .assertIsNotSelected()
+        chip("Power hookup", yes = true).performClick()
+        chip("Showers", yes = false).performClick()
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Power hookup").assertExists()
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.waitForIdle()
+
+        val tags =
+            edits.submitted
+                .single()
+                .patch.setTags
+        assertEquals("camp_site", tags["tourism"])
+        assertEquals("yes", tags["power_supply"])
+        assertEquals("no", tags["shower"])
+        assertEquals(null, tags["fee"])
+        assertEquals(null, tags["motorhome"])
     }
 
     @Test

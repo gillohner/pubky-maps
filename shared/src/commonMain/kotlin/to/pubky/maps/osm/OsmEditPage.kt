@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -414,44 +415,12 @@ internal fun OsmPlaceDetailSections(
 
     WriteSection("Payment") {
         OsmPaymentKind.entries.forEach { kind ->
-            val current = form.payments[kind]
-            val unknownPayment = unmappedChipOsmValue(baseTags, kind.osmKey)
-            NoteWithAction(
-                modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
-                note = {
-                    Column(Modifier.padding(end = Space.sm)) {
-                        Text(kind.label, style = MaterialTheme.typography.bodyLarge)
-                        if (unknownPayment != null) {
-                            Text(
-                                "On OpenStreetMap: $unknownPayment",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                action = {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                        FilterChip(
-                            selected = current == true,
-                            onClick = {
-                                val next = if (current == true) null else true
-                                onFormChange(form.copy(payments = form.payments + (kind to next)))
-                            },
-                            enabled = fieldsEnabled,
-                            label = { Text("Yes") },
-                        )
-                        FilterChip(
-                            selected = current == false,
-                            onClick = {
-                                val next = if (current == false) null else false
-                                onFormChange(form.copy(payments = form.payments + (kind to next)))
-                            },
-                            enabled = fieldsEnabled,
-                            label = { Text("No") },
-                        )
-                    }
-                },
+            YesNoRow(
+                label = kind.label,
+                answer = form.payments[kind],
+                enabled = fieldsEnabled,
+                onAnswer = { answer -> onFormChange(form.copy(payments = form.payments + (kind to answer))) },
+                note = unmappedChipOsmValue(baseTags, kind.osmKey)?.let { "On OpenStreetMap: $it" },
             )
         }
     }
@@ -484,6 +453,60 @@ internal fun OsmPlaceDetailSections(
             onCheckedChange = { onFormChange(form.copy(surveyed = it)) },
         )
     }
+}
+
+/** The test tag of [YesNoRow] [label]'s Yes ([yes]) or No chip. */
+fun yesNoChipTag(
+    label: String,
+    yes: Boolean,
+): String = "yes-no:$label:${if (yes) "Yes" else "No"}"
+
+/**
+ * One Yes/No question of an OpenStreetMap form, [label] with its [note] beside a Yes and a No chip: tapping the
+ * chosen chip again takes the answer back ([onAnswer] null).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun YesNoRow(
+    label: String,
+    answer: Boolean?,
+    enabled: Boolean,
+    onAnswer: (Boolean?) -> Unit,
+    note: String? = null,
+) {
+    NoteWithAction(
+        modifier = Modifier.fillMaxWidth().heightIn(min = TouchTarget),
+        note = {
+            Column(Modifier.padding(end = Space.sm)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge)
+                if (note != null) {
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        action = {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                FilterChip(
+                    selected = answer == true,
+                    onClick = { onAnswer(if (answer == true) null else true) },
+                    enabled = enabled,
+                    label = { Text("Yes") },
+                    modifier = Modifier.testTag(yesNoChipTag(label, true)),
+                )
+                FilterChip(
+                    selected = answer == false,
+                    onClick = { onAnswer(if (answer == false) null else false) },
+                    enabled = enabled,
+                    label = { Text("No") },
+                    modifier = Modifier.testTag(yesNoChipTag(label, false)),
+                )
+            }
+        },
+    )
 }
 
 @Composable

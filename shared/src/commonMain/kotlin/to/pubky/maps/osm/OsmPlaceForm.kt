@@ -3,6 +3,7 @@ package to.pubky.maps.osm
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.Wheelchair
 import to.pubky.maps.search.OsmPlaceCategory
+import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.osmPlaceCategories
 import to.pubky.maps.write.codePointCount
 
@@ -444,6 +445,42 @@ internal fun osmTagLabel(key: String): String =
         else -> OsmPaymentKind.entries.firstOrNull { it.osmKey == key }?.let { "Payment: ${it.label}" } ?: key
     }
 
+/**
+ * A service a new motorhome site, campsite or car park can say it has, as a Yes/No answer written to [osmKey]
+ * (`yes`/`no`), the tag the Overnight filters read: **Fee** for Free, **Water to fill a tank** (`water_point`,
+ * not a tap to drink from) for Water, **Washing machine** for Laundry. [onParking] is what a car park offers: a car park lists
+ * in an Overnight search only with `motorhome=yes` ([Motorhomes]), and showers or a laundry are no car
+ * park's. [Motorhomes] is not asked on a motorhome site, which is one.
+ */
+enum class OsmSiteService(
+    val osmKey: String,
+    val label: String,
+    val onParking: Boolean,
+) {
+    Motorhomes("motorhome", "Motorhomes allowed", onParking = true),
+    Fee("fee", "Fee", onParking = true),
+    Power("power_supply", "Power hookup", onParking = true),
+    Water("water_point", "Water to fill a tank", onParking = true),
+    Dump("sanitary_dump_station", "Dump station", onParking = true),
+    Toilets("toilets", "Toilets", onParking = true),
+    Showers("shower", "Showers", onParking = false),
+    Dogs("dog", "Dogs allowed", onParking = false),
+    Laundry("washing_machine", "Washing machine", onParking = false),
+}
+
+private val CARAVAN_SITE = OsmTag("tourism", "caravan_site")
+private val CAMP_SITE = OsmTag("tourism", "camp_site")
+private val PARKING = OsmTag("amenity", "parking")
+
+/** The [OsmSiteService]s a new place of [category] is asked about, in the form's order; empty for any other kind. */
+fun osmSiteServicesFor(category: OsmPlaceCategory?): List<OsmSiteService> =
+    when (category?.tag) {
+        CARAVAN_SITE -> OsmSiteService.entries - OsmSiteService.Motorhomes
+        CAMP_SITE -> OsmSiteService.entries
+        PARKING -> OsmSiteService.entries.filter { it.onParking }
+        else -> emptyList()
+    }
+
 /** Editable fields of the "Add a missing place" form at a pin. */
 data class OsmAddPlaceFormState(
     val category: OsmPlaceCategory? = null,
@@ -451,7 +488,16 @@ data class OsmAddPlaceFormState(
     val details: OsmPlaceFormState = OsmPlaceFormState(),
     val nearbyConfirmed: Boolean = false,
     val confirmedOsmIds: Set<String> = emptySet(),
+    /**
+     * Yes/No answers to the site's [OsmSiteService]s. Kept when the place type changes, so going back to a
+     * campsite finds them again, but only those [osmSiteServicesFor] the chosen type asks are sent.
+     */
+    val services: Map<OsmSiteService, Boolean> = emptyMap(),
 ) {
+    /** The [services] answers the chosen place type asks, in the form's order. */
+    val askedServices: List<Pair<OsmSiteService, Boolean>>
+        get() = osmSiteServicesFor(category).mapNotNull { service -> services[service]?.let { service to it } }
+
     companion object {
         fun fromTags(
             tags: Map<String, String>,
@@ -470,6 +516,15 @@ data class OsmAddPlaceFormState(
                 details = OsmPlaceFormState.fromOsmTags(tags).copy(surveyed = surveyed),
                 nearbyConfirmed = nearbyConfirmed,
                 confirmedOsmIds = confirmedOsmIds,
+                services =
+                    OsmSiteService.entries
+                        .mapNotNull { service ->
+                            when (tags[service.osmKey]?.trim()) {
+                                "yes" -> service to true
+                                "no" -> service to false
+                                else -> null
+                            }
+                        }.toMap(),
             )
     }
 }
@@ -516,6 +571,7 @@ fun buildOsmCreateTags(form: OsmAddPlaceFormState): Map<String, String> {
     if (trimmedName.isNotEmpty()) {
         tags["name"] = trimmedName
     }
+    for ((service, yes) in form.askedServices) tags[service.osmKey] = if (yes) "yes" else "no"
     val (detailsPatch, _) = buildOsmPlaceDiff(baseTags = null, form.details.copy(closedForGood = false))
     tags.putAll(detailsPatch.setTags)
     return tags
@@ -541,6 +597,9 @@ fun buildOsmCreateChanges(form: OsmAddPlaceFormState): List<OsmEditChange> {
                 oldDisplay = null,
                 newDisplay = trimmedName,
             )
+    }
+    for ((service, yes) in form.askedServices) {
+        changes += OsmEditChange(key = service.osmKey, label = service.label, oldDisplay = null, newDisplay = if (yes) "Yes" else "No")
     }
     val (_, detailChanges) = buildOsmPlaceDiff(baseTags = emptyMap(), form.details.copy(closedForGood = false))
     changes += detailChanges.map { it.copy(oldDisplay = null) }

@@ -25,6 +25,7 @@ import to.pubky.maps.osm.OsmAddPlaceFormState
 import to.pubky.maps.osm.OsmAddPlacePage
 import to.pubky.maps.osm.OsmNearbyPlace
 import to.pubky.maps.osm.OsmPlaceFormState
+import to.pubky.maps.osm.OsmSiteService
 import to.pubky.maps.osm.OsmUser
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -322,6 +323,58 @@ class OsmAddPlaceScreenshotTest {
                 osmUser = user,
             )
         }
+
+    /** A campsite being added, with the services the Overnight filters read half answered (place types searched for "camp"). */
+    @Composable
+    private fun CampsitePage() {
+        val campSite = categories.first { it.tag == OsmTag("tourism", "camp_site") }
+        OsmAddPlacePage(
+            point = GeoPoint(-33.8915, 151.2767),
+            form =
+                OsmAddPlaceFormState(
+                    category = campSite,
+                    name = "Bondi Beach Camp",
+                    services =
+                        mapOf(
+                            OsmSiteService.Motorhomes to true,
+                            OsmSiteService.Fee to true,
+                            OsmSiteService.Power to true,
+                            OsmSiteService.Water to true,
+                            OsmSiteService.Showers to false,
+                        ),
+                ),
+            onFormChange = {},
+            categoryQuery = "camp",
+            onCategoryQueryChange = {},
+            categories = categories.filter { it.tag.value in setOf("camp_site", "caravan_site") },
+            nearbyPlaces = emptyList(),
+            fetchingNearby = false,
+            nearbyError = null,
+            reviewing = false,
+            onReview = {},
+            onBackToForm = {},
+            comment = "",
+            onCommentChange = {},
+            send = null,
+            onSend = {},
+            onConfirmNearbyAndSend = {},
+            onSwitchToEdit = {},
+            onClose = {},
+            osmUser = user,
+        )
+    }
+
+    @Test
+    fun addCampsitePhoneLight() = capture("osm-add-campsite", Device.Phone, dark = false) { CampsitePage() }
+
+    @Test
+    fun addCampsitePhoneDark() = capture("osm-add-campsite", Device.Phone, dark = true) { CampsitePage() }
+
+    @Test
+    fun addCampsiteTabletLight() = capture("osm-add-campsite", Device.Tablet, dark = false) { CampsitePage() }
+
+    @Test
+    fun addCampsiteTabletDark() = capture("osm-add-campsite", Device.Tablet, dark = true) { CampsitePage() }
 
     @Test
     fun placeWithLocalCreatedOsmPlace() =
