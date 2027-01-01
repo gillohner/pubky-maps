@@ -22,3 +22,12 @@ fun keepFactSeparators(text: String): String = text.replace(" · ", FACT_SEPARAT
  * leaves its unit alone on the next line once the dot before it holds on to the word in front.
  */
 fun unbrokenFact(fact: String): String = fact.replace(' ', '\u00A0')
+
+/**
+ * [fact] with each number held to the word after it by a no-break space, so a count or a time in a
+ * line of facts breaks only between its words: "2 stops in view" never leaves "2" over "stops",
+ * and "1 h 5 min" breaks only between "1 h" and "5 min".
+ */
+fun numberedFact(fact: String): String = fact.replace(numberBeforeWord, "$1\u00A0")
+
+private val numberBeforeWord = Regex("""(\d) """)

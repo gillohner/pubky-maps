@@ -126,6 +126,8 @@ a ride a friend sent, a route planned on a website, the places of a trip.
   the file's name without `.gpx`, else "Track" ("Waypoints" for a file of waypoints only).
 - A line of facts that wraps at a large font ends with the dot after a fact, so the next line never
   starts with "·"; the saved routes on Routes and You do the same (`factsLine` in `ui/FactsLine.kt`).
+  Each number stays with its unit or word ("12 km", "in 3 parts", "4 waypoints", a route's "3 stops"),
+  and the time stays whole ("1 h 35 min"), so a line never ends with "12" over "km".
 - At half (the sheet's other stop, half the screen or as high as its content; tracks without heights open here so **Start** shows right away, and on short windows where the handle and header take more than half the sheet the header scrolls with the details once expanded—or at once when only one stop fits—so **Start** and the other buttons stay reachable), under the climb, the
   elevation profile: how high the track is from its start (left) to its end
   (right), a purple line filled below, between its lowest height (bottom line) and its highest (top

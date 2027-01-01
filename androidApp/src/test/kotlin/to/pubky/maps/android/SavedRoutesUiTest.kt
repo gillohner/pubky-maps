@@ -502,7 +502,7 @@ class SavedRoutesUiTest {
         )
 
         val factsLayouts = mutableListOf<TextLayoutResult>()
-        compose.onNode(hasText("4 waypoints", substring = true), useUnmergedTree = true).performSemanticsAction(
+        compose.onNode(hasText("4\u00A0waypoints", substring = true), useUnmergedTree = true).performSemanticsAction(
             SemanticsActions.GetTextLayoutResult,
         ) { it(factsLayouts) }
         val factsLayout = factsLayouts.single()

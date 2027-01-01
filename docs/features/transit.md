@@ -93,6 +93,9 @@ a chosen start to any place.
   1 change", a ride's "23 min · Non-stop", a walk's "Walk 3 min" and a change's "5 min change ·
   3 min walk" break only between facts or words, never "3" over "min" or "1" over "change"
   ("1 h 5 min" may still break between "1 h" and "5 min").
+- A line tapped on the map keeps its stop count whole in the same way: "SBB CFF FFS · 2 stops in
+  view" wraps as "SBB CFF FFS ·" over "2 stops in view" (or after "stops"), never "· 2" over
+  "stops in view".
 
 ## Following a trip
 

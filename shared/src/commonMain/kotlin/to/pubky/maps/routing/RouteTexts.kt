@@ -9,6 +9,7 @@ import to.pubky.maps.config.withoutAvoidsPhrase
 import to.pubky.maps.search.formatDistance
 import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.numberedFact
 import to.pubky.maps.ui.unbrokenFact
 import kotlin.math.roundToInt
 
@@ -33,9 +34,7 @@ fun durationText(seconds: Double): String {
  * [durationText] with each number held to its unit by a no-break space ("1 h 5 min" breaks only
  * between "1 h" and "5 min"), for a line of facts where a wrap would leave "5" over "min".
  */
-fun durationFact(seconds: Double): String = durationText(seconds).replace(numberBeforeUnit, "$1\u00A0")
-
-private val numberBeforeUnit = Regex("""(\d) """)
+fun durationFact(seconds: Double): String = numberedFact(durationText(seconds))
 
 /** A route's or step's length as a fact whose number never leaves its unit ("1.4 km", not "1.4" over "km"). */
 fun lengthFact(

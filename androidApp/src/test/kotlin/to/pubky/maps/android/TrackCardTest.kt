@@ -161,7 +161,7 @@ class TrackCardTest {
         val climbing = hike.copy(track = hike.track.copy(climb = Climb(up = 468.0, down = 7.0)))
         compose.setContent { PubkyMapsTheme { TrackPanel(climbing, onClose = {}) } }
         compose.onNodeWithContentDescription("Track, 4.8 km, 468 m up, 7 m down").assertExists()
-        compose.onNodeWithText("Track\u00A0· 4.8 km\u00A0· ↑\u00A0468\u00A0m ↓\u00A07\u00A0m").assertExists()
+        compose.onNodeWithText("Track\u00A0· 4.8\u00A0km\u00A0· ↑\u00A0468\u00A0m ↓\u00A07\u00A0m").assertExists()
     }
 
     @Test
@@ -197,7 +197,7 @@ class TrackCardTest {
         val flat = hike.copy(track = hike.track.copy(climb = Climb(up = 0.4, down = 0.2), profile = profile))
         compose.setContent { PubkyMapsTheme { TrackPanel(flat, onClose = {}) } }
         compose.onAllNodesWithContentDescription("Elevation profile", substring = true).assertCountEquals(0)
-        compose.onNodeWithText("Track\u00A0· 4.8 km").assertExists()
+        compose.onNodeWithText("Track\u00A0· 4.8\u00A0km").assertExists()
     }
 
     @Test

@@ -48,6 +48,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.isAppDark
+import to.pubky.maps.ui.numberedFact
 
 /**
  * Builds the [PlacePageSlot] shown when the user taps a public transport line on the map: header
@@ -246,7 +247,7 @@ fun TransitVectorRouteBody(
                 0 -> null
                 1 -> if (details.allLineStops) "1 stop" else "1 stop in view"
                 else -> if (details.allLineStops) "${stops.size} stops" else "${stops.size} stops in view"
-            }
+            }?.let(::numberedFact)
         } else {
             null
         }
