@@ -651,6 +651,8 @@ planning fades out under them; when it ends they slide out again and route plann
   pump prices under **Cheapest** and never turn **Cheapest** on alone); **Map data** names the price
   feed while results are shown, and stations without loaded prices keep their OpenStreetMap details
   with no missing-price text.
+  The chips over these results (**Cheapest**, the fuel grade, **Near 20:00**, the overnight filters) scroll sideways
+  where they do not all fit the card and fade out towards its edge while more chips follow there.
 - While the along-route search is open, any tapped-place card and the guidance bar's upcoming-stop
   row stay hidden so nothing overlaps on landscape phones or at large fonts; while results are
   shown, prior search and category pins on the map hide, the map stays on the results (including

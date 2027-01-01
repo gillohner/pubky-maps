@@ -117,6 +117,7 @@ import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.placeBoundsKey
 import to.pubky.maps.ui.rememberSafeLinkOpener
+import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.ui.sharedBoundsOf
 import to.pubky.maps.ui.staggeredEnter
 import to.pubky.maps.ui.successColor
@@ -549,8 +550,10 @@ private fun FilterChips(
     var plugMenuOpen by remember { mutableStateOf(false) }
     var powerMenuOpen by remember { mutableStateOf(false) }
     var fuelMenuOpen by remember { mutableStateOf(false) }
+    val chipRowState = rememberLazyListState()
     LazyRow(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().scrollEdgeFade(chipRowState),
+        state = chipRowState,
         contentPadding = PaddingValues(horizontal = Space.lg),
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
