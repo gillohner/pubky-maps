@@ -368,6 +368,16 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   large font), or a name that would need more than the card's two lines there (three at a large
   font), goes above the photo on the card's whole width, where it has more room; the same name goes
   above the tile that stands in for the photo.
+- **Add a spot**, a round button with a pin and a plus above **My location** in the Overnight view,
+  is for a place to sleep that the map does not have. It puts a red pin in the middle of
+  the map, and the bar says "Move the map to put the pin on the spot" with **Back**; the filters and
+  the card make room for **Pick this spot**. Move the map under the pin (or tap **My location** to
+  bring the pin to where you are), then tap **Pick this spot**: the point's page opens as a
+  long-press drops it, with **Slept here** and **Add a missing place**
+  ([Places](places.md#dropped-pins)), and the Overnight search closes as it does for a long-press.
+  While the pin is placed, a tap or long-press on the map opens nothing, no result's pin is drawn as
+  the chosen one and **Search this area** is not offered. Back or the bar's **Back** goes back to the
+  Overnight view; leaving the view takes the pin away.
 - An Overnight, motorhome or campsite search of the map in view also lists the spots people logged
   a **Slept here** stay on that no map has, such as a quiet lay-by: a row, pin and card named
   **Stay spot** with a bed icon and how many stays it holds ("2 stays"); a spot Pubky places list

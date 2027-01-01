@@ -781,7 +781,7 @@ fun MapRoute(
     }
 
     fun openTapped(place: PlaceRef) {
-        if (pickingArea || ui.alongRouteOpenState.value) return
+        if (ui.mapTapsBlocked || ui.alongRouteOpenState.value) return
         if (guiding) {
             if (!transitGuiding && place.point != null) {
                 guidedTappedPlace = place
@@ -892,7 +892,8 @@ fun MapRoute(
             poiTiles = poiTiles,
             guiding = guiding,
             transitGuiding = transitGuiding,
-            pickingArea = pickingArea,
+            mapTapsBlocked = ui.mapTapsBlocked,
+            pickingSpot = ui.pickingSpotState.value,
             alongRouteOpen = ui.alongRouteOpenState.value,
             locationState = locationState,
             foraging = foraging,
@@ -914,7 +915,7 @@ fun MapRoute(
                     routeKey = routeKey,
                     alternativeRoutes = if (guiding) emptyList() else routeAlternatives,
                     onSelectAlternative =
-                        if (guiding || pickingArea || onMapRoutePick != null || ui.alongRouteOpenState.value) {
+                        if (guiding || ui.mapTapsBlocked || onMapRoutePick != null || ui.alongRouteOpenState.value) {
                             null
                         } else {
                             { index -> directions?.selectAlternative(index) }

@@ -38,6 +38,7 @@ class AppIconsTest {
             AppIcons.Schedule,
             AppIcons.Event,
             AppIcons.Place,
+            AppIcons.AddLocation,
             AppIcons.Search,
             AppIcons.Straighten,
             AppIcons.Height,

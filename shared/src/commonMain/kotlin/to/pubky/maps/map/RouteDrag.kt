@@ -625,7 +625,7 @@ internal fun RouteMapWithDragOverlay(
             !directionsState.guiding &&
             directionsState.mode != TravelMode.Transit &&
             foundRoute != null &&
-            !ui.pickingArea &&
+            !ui.mapTapsBlocked &&
             !ui.alongRouteOpenState.value &&
             ui.onMapRoutePickState.value == null
     val throughPoints = if (dragEnabled) directionsState.throughPoints else emptyList()
