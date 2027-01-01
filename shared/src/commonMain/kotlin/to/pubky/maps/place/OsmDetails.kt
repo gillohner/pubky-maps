@@ -166,7 +166,10 @@ data class OsmDetails(
     val dumpStation: String? = null,
     /** Seasonal opening (`seasonal`), e.g. `"Open all year"` or `"Season: Apr-Oct"`. */
     val season: String? = null,
-    /** Maximum vehicle length (`maxlength`) in metres, from its smallest to its largest part, or null when unknown/unparseable. */
+    /**
+     * Maximum vehicle length (`maxlength`) in metres, from its smallest to its largest part, or null when unknown,
+     * unparseable or out of range (under 10 cm, over 100 m; a height over 50 m).
+     */
     val maxLengthRange: ClosedFloatingPointRange<Double>? = null,
     /** Maximum vehicle height (`maxheight`, such as a car park's barrier) as [maxLengthRange] holds the length. */
     val maxHeightRange: ClosedFloatingPointRange<Double>? = null,
@@ -430,8 +433,8 @@ data class OsmDetails(
                     waterPoint = waterPointText(facts, motorhomeSite),
                     dumpStation = dumpStationText(facts),
                     season = seasonText(facts),
-                    maxLengthRange = parseMaxDimensionRange(facts["maxlength"], MAXLENGTH_IGNORED),
-                    maxHeightRange = parseMaxDimensionRange(facts["maxheight"], MAXHEIGHT_IGNORED),
+                    maxLengthRange = maxLengthRangeOf(facts),
+                    maxHeightRange = maxHeightRangeOf(facts),
                     toilets = toiletsText(facts),
                     shower = showerText(facts),
                     dogs = dogsText(facts),
@@ -1341,47 +1344,67 @@ internal fun dumpStationText(facts: Map<String, String>): String? {
     }
 }
 
-private val IMPERIAL_FEET_INCHES_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*'(?:\s*([+-]?\d+(?:[.,]\d+)?)\s*(?:"|''|in|inch|inches)?)?$""")
+// The size regexes spell out ASCII digits (`[0-9]`) and a plain space (` `), and [plainSizeToken] makes every space a
+// plain one first: Android's regexes (ICU) read `\d` and `\s` as every script's digits and spaces, the JVM's as ASCII
+// only, so the host tests would pass on values the phone reads otherwise. No-break spaces read as spaces on both;
+// other scripts' digits are no size on both (`toDoubleOrNull` reads ASCII digits only).
+private val IMPERIAL_FEET_INCHES_REGEX =
+    Regex("""^([+-]?[0-9]+(?:[.,][0-9]+)?) *'(?: *([+-]?[0-9]+(?:[.,][0-9]+)?) *(?:"|''|in|inch|inches)?)?$""")
 private val IMPERIAL_FEET_WORD_REGEX =
-    Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*(?:ft|feet|foot)(?:\s*([+-]?\d+(?:[.,]\d+)?)\s*(?:in|inch|inches|"|''))?$""")
-private val METRIC_LENGTH_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*(?:m|metres|meters)?$""")
-private val CENTIMETRE_LENGTH_REGEX = Regex("""^([+-]?\d+(?:[.,]\d+)?)\s*cm$""")
+    Regex("""^([+-]?[0-9]+(?:[.,][0-9]+)?) *(?:ft|feet|foot)(?: *([+-]?[0-9]+(?:[.,][0-9]+)?) *(?:in|inch|inches|"|''))?$""")
+private val METRIC_LENGTH_REGEX = Regex("""^([+-]?[0-9]+(?:[.,][0-9]+)?) *(?:m|metres|meters)?$""")
+private val CENTIMETRE_LENGTH_REGEX = Regex("""^([+-]?[0-9]+(?:[.,][0-9]+)?) *cm$""")
 
-/** Typographic feet and inch marks (`7’0”`, `6′2″`) as the plain `'` and `"` the regexes read. */
-private fun plainPrimes(token: String): String =
-    token
-        .replace('’', '\'')
-        .replace('′', '\'')
-        .replace('”', '"')
-        .replace('″', '"')
+/**
+ * A `;` part of a size, trimmed and lower-case, with every space (also a no-break or thin one) a plain one and the
+ * typographic feet and inch marks (`7’0”`, `6′2″`) the plain `'` and `"` the regexes read.
+ */
+private fun plainSizeToken(part: String): String =
+    part
+        .trim()
+        .lowercase()
+        .map {
+            when {
+                it.isWhitespace() -> ' '
+                it == '’' || it == '′' -> '\''
+                it == '”' || it == '″' -> '"'
+                else -> it
+            }
+        }.joinToString("")
 
 /**
  * Parses OSM `maxlength` into metres (`"8.5m"`, `"850 cm"`, `"65'"`, `"26'6\""`, `"26’6”"`, `"26 ft 6 in"`; a bare
- * number is metres; the largest part of a `;` list), or null when any part is unknown/unparseable.
+ * number is metres; the largest part of a `;` list), or null when any part is unknown, unparseable or over 100 m.
  */
-internal fun parseMaxLengthMeters(facts: Map<String, String>): Double? =
-    parseMaxDimensionRange(facts["maxlength"], MAXLENGTH_IGNORED)?.endInclusive
+internal fun parseMaxLengthMeters(facts: Map<String, String>): Double? = maxLengthRangeOf(facts)?.endInclusive
 
 /**
  * Parses OSM `maxheight` into metres as [parseMaxLengthMeters] reads `maxlength`, or null when any part
- * is unknown or only says there is a limit (`below_default`, `no_sign`).
+ * is unknown, over 50 m or only says there is a limit (`below_default`, `no_sign`).
  */
-internal fun parseMaxHeightMeters(facts: Map<String, String>): Double? =
-    parseMaxDimensionRange(facts["maxheight"], MAXHEIGHT_IGNORED)?.endInclusive
+internal fun parseMaxHeightMeters(facts: Map<String, String>): Double? = maxHeightRangeOf(facts)?.endInclusive
+
+private fun maxLengthRangeOf(facts: Map<String, String>) =
+    parseMaxDimensionRange(facts["maxlength"], MAXLENGTH_IGNORED, MAX_LENGTH_LIMIT_METERS)
+
+private fun maxHeightRangeOf(facts: Map<String, String>) =
+    parseMaxDimensionRange(facts["maxheight"], MAXHEIGHT_IGNORED, MAX_HEIGHT_LIMIT_METERS)
 
 /**
- * [value]'s `;` parts in metres, from the smallest to the largest, or null when any part is in [ignored], unknown or
- * under [MIN_SIZE_LIMIT_METERS] (`0`, or a typo such as `0.004` that no unit shows).
+ * [value]'s `;` parts in metres, from the smallest to the largest, or null when any part is in [ignored], unknown,
+ * under [MIN_SIZE_LIMIT_METERS] (`0`, or a typo such as `0.004` that no unit shows) or above [most] (`maxheight=210`,
+ * centimetres without their unit).
  */
 private fun parseMaxDimensionRange(
     value: String?,
     ignored: Set<String>,
+    most: Double,
 ): ClosedFloatingPointRange<Double>? {
     val raw = value?.trim()?.ifEmpty { null } ?: return null
     var least: Double? = null
-    var most: Double? = null
+    var largest: Double? = null
     for (part in raw.split(';')) {
-        val token = plainPrimes(part.trim().lowercase())
+        val token = plainSizeToken(part)
         if (token.isEmpty()) continue
         if (token in ignored) return null
         val meters =
@@ -1404,15 +1427,20 @@ private fun parseMaxDimensionRange(
                 ?: METRIC_LENGTH_REGEX.matchEntire(token)?.let { match ->
                     match.groupValues[1].replace(',', '.').toDoubleOrNull()
                 }
-        if (meters == null || !meters.isFinite() || meters < MIN_SIZE_LIMIT_METERS) return null
+        if (meters == null || !meters.isFinite() || meters < MIN_SIZE_LIMIT_METERS || meters > most) return null
         if (least == null || meters < least) least = meters
-        if (most == null || meters > most) most = meters
+        if (largest == null || meters > largest) largest = meters
     }
-    return if (least != null && most != null) least..most else null
+    return if (least != null && largest != null) least..largest else null
 }
 
 /** No car park barrier or pitch is under 10 cm: a smaller size is a typo, shown in no unit (0.3 ft is the least). */
 private const val MIN_SIZE_LIMIT_METERS = 0.1
+
+// No barrier, bridge or tunnel over a road is 50 m high and no vehicle limit or pitch 100 m long: a larger size is
+// centimetres without their unit (`maxheight=210`) or a typo, and a guessed unit would show a size the tag never says.
+private const val MAX_HEIGHT_LIMIT_METERS = 50.0
+private const val MAX_LENGTH_LIMIT_METERS = 100.0
 
 private val POSITIVE_DUMP_VALUES = setOf("yes", "designated", "permissive", "only")
 internal val IGNORED_DETAIL_VALUES = setOf("none", "default", "unlimited", "unknown", "unknow", "unset", "n/a", "na", "?", "-", "*")

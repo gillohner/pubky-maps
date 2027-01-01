@@ -122,6 +122,54 @@ class VehicleHeightTest {
     }
 
     @Test
+    fun aSizeWithANoBreakSpaceReadsAsTheSameSizeAndOtherScriptsDigitsAsNone() {
+        // A no-break or narrow no-break space (pasted from a sign's text) reads as a plain one: Android's `\s` would
+        // take it and the JVM's would not, so the page would show a size the tests never did.
+        val heights =
+            mapOf(
+                "7\u00A0ft" to 2.1336,
+                "2.1\u00A0m" to 2.1,
+                "200\u202Fcm" to 2.0,
+                "7'\u00A06\"" to 2.286,
+                "8\u2009ft\u20099\u2009in" to 2.667,
+            )
+        for ((value, meters) in heights) {
+            assertEquals(meters, parseMaxHeightMeters(mapOf("maxheight" to value))!!, 1e-3, value)
+        }
+        assertEquals("Max height 7 ft", heightText("7\u00A0ft", DistanceUnit.MilesFeet))
+        assertEquals(8.5, parseMaxLengthMeters(mapOf("maxlength" to "8.5\u00A0m"))!!, 1e-6)
+        // Digits of other scripts are no size on the phone either (Android's `\d` reads them, its number parser not).
+        for (value in listOf("\u0662\u0660\u0660cm", "\uFF12.\uFF11", "\u0968.\u0967 m")) {
+            assertNull(parseMaxHeightMeters(mapOf("maxheight" to value)), value)
+            assertNull(heightText(value, DistanceUnit.Kilometres), value)
+        }
+    }
+
+    @Test
+    fun aSizeNoRoadOrPitchHasIsNoSize() {
+        // A height tagged in centimetres without its unit (`210`) read "Max height 210 m"; no barrier, bridge or
+        // tunnel on a road is 50 m high, no vehicle limit or pitch 100 m long.
+        for (value in listOf("210", "50.5", "6000 cm", "200 ft", "30000000")) {
+            assertNull(parseMaxHeightMeters(mapOf("maxheight" to value)), value)
+            assertNull(heightText(value, DistanceUnit.Kilometres), value)
+            assertNull(heightText(value, DistanceUnit.MilesFeet), value)
+        }
+        assertNull(parseMaxHeightMeters(mapOf("maxheight" to "2.1;210")))
+        for (value in listOf("850", "100.5", "400 ft", "30000000")) {
+            assertNull(parseMaxLengthMeters(mapOf("maxlength" to value)), value)
+            assertNull(
+                OsmDetails.from(mapOf("tourism" to "caravan_site", "maxlength" to value))?.maxLengthText(DistanceUnit.MilesFeet),
+                value,
+            )
+        }
+        // The largest real ones still read.
+        assertEquals("Max height 50 m", heightText("50", DistanceUnit.Kilometres))
+        assertEquals("Max height 164 ft", heightText("50", DistanceUnit.MilesFeet))
+        assertEquals(100.0, parseMaxLengthMeters(mapOf("maxlength" to "100"))!!, 1e-6)
+        assertEquals(25.25, parseMaxLengthMeters(mapOf("maxlength" to "25.25"))!!, 1e-6)
+    }
+
+    @Test
     fun anOvernightSearchHidesSitesLowerOrShorterThanTheVehicleAndKeepsThoseThatSayNothing() {
         // Tokyo: a multi-storey car park with a 2.1 m barrier, an open car park that says nothing,
         // a motorhome site that takes 3.8 m but only 6 m long.
