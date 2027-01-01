@@ -118,6 +118,7 @@ import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.DragHandleBox
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.KeepFocusClearOfEdgeFade
 import to.pubky.maps.ui.LABEL_ICON_SIZE
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
@@ -135,6 +136,7 @@ import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.rememberLongestWordWidthPx
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.reorderAccessibilityActions
+import to.pubky.maps.ui.verticalScrollEdgeFade
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -387,65 +389,69 @@ private fun StopsRoutePanelContent(
         Row(Modifier.fillMaxWidth().padding(top = Space.xs), verticalAlignment = Alignment.Top) {
             IconButton(onClick = ui.onClose) { Icon(AppIcons.ArrowBack, contentDescription = "Back") }
             Column(Modifier.weight(1f)) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = waypointsMaxHeight),
-                ) {
-                    item(key = "waypoint-start") {
-                        WaypointEndRow(
-                            name = ends.from,
-                            spoken = "Start: ${ends.from}",
-                            tapLabel = chooseEndText(start = true),
-                            onClick = if (ends.placeIsTo) ui.onChooseOther else ui.onChoosePlace,
-                            leadingSize = leadingSize,
-                            leading = { WaypointStartIcon(directions.from == null && !directions.reversed) },
-                        )
-                    }
-                    shown.forEachIndexed { index, indexed ->
-                        item(key = indexed.key) {
-                            ReorderableItem(reorder, key = indexed.key, enabled = canDrag) { dragging ->
-                                val itemKey = indexed.key
-                                val drop: () -> Unit = {
-                                    val order = dragged?.takeIf { it.from == stored }?.order
-                                    val fromIdx = stored.indexOfFirst { it.key == itemKey }
-                                    val toIdx = order?.indexOfFirst { it.key == itemKey } ?: -1
-                                    if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
-                                        moveStop?.invoke(fromIdx, toIdx)
-                                    } else {
-                                        dragged = null
-                                    }
-                                }
-                                val lift = { _: Offset -> haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
-                                StopWaypointRow(
-                                    position = index + 1,
-                                    stop = indexed.stop,
-                                    dragging = dragging,
-                                    canMoveUp = index > 0 && ui.onMoveStop != null,
-                                    canMoveDown = index < shown.lastIndex && ui.onMoveStop != null,
-                                    onMoveUp = { ui.onMoveStop?.invoke(index, index - 1) ?: Unit },
-                                    onMoveDown = { ui.onMoveStop?.invoke(index, index + 1) ?: Unit },
-                                    onClick = ui.onReplaceStop?.let { replace -> { replace(index) } },
-                                    onRemove = ui.onRemoveStop?.let { remove -> { remove(index) } },
-                                    rowDrag = Modifier.longPressDraggableHandle(canDrag, onDragStarted = lift, onDragStopped = drop),
-                                    handle =
-                                        if (canDrag) {
-                                            Modifier.draggableHandle(onDragStarted = lift, onDragStopped = drop)
+                // Faded at the edge the list is cut at, so stops or a destination below the height cap
+                // (a large font, a landscape phone) show that the list scrolls.
+                KeepFocusClearOfEdgeFade {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = waypointsMaxHeight).verticalScrollEdgeFade(listState),
+                    ) {
+                        item(key = "waypoint-start") {
+                            WaypointEndRow(
+                                name = ends.from,
+                                spoken = "Start: ${ends.from}",
+                                tapLabel = chooseEndText(start = true),
+                                onClick = if (ends.placeIsTo) ui.onChooseOther else ui.onChoosePlace,
+                                leadingSize = leadingSize,
+                                leading = { WaypointStartIcon(directions.from == null && !directions.reversed) },
+                            )
+                        }
+                        shown.forEachIndexed { index, indexed ->
+                            item(key = indexed.key) {
+                                ReorderableItem(reorder, key = indexed.key, enabled = canDrag) { dragging ->
+                                    val itemKey = indexed.key
+                                    val drop: () -> Unit = {
+                                        val order = dragged?.takeIf { it.from == stored }?.order
+                                        val fromIdx = stored.indexOfFirst { it.key == itemKey }
+                                        val toIdx = order?.indexOfFirst { it.key == itemKey } ?: -1
+                                        if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                                            moveStop?.invoke(fromIdx, toIdx)
                                         } else {
-                                            null
-                                        },
-                                )
+                                            dragged = null
+                                        }
+                                    }
+                                    val lift = { _: Offset -> haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
+                                    StopWaypointRow(
+                                        position = index + 1,
+                                        stop = indexed.stop,
+                                        dragging = dragging,
+                                        canMoveUp = index > 0 && ui.onMoveStop != null,
+                                        canMoveDown = index < shown.lastIndex && ui.onMoveStop != null,
+                                        onMoveUp = { ui.onMoveStop?.invoke(index, index - 1) ?: Unit },
+                                        onMoveDown = { ui.onMoveStop?.invoke(index, index + 1) ?: Unit },
+                                        onClick = ui.onReplaceStop?.let { replace -> { replace(index) } },
+                                        onRemove = ui.onRemoveStop?.let { remove -> { remove(index) } },
+                                        rowDrag = Modifier.longPressDraggableHandle(canDrag, onDragStarted = lift, onDragStopped = drop),
+                                        handle =
+                                            if (canDrag) {
+                                                Modifier.draggableHandle(onDragStarted = lift, onDragStopped = drop)
+                                            } else {
+                                                null
+                                            },
+                                    )
+                                }
                             }
                         }
-                    }
-                    item(key = "waypoint-end") {
-                        WaypointEndRow(
-                            name = ends.to,
-                            spoken = "Destination: ${ends.to}",
-                            tapLabel = chooseEndText(start = false),
-                            onClick = if (ends.placeIsTo) ui.onChoosePlace else ui.onChooseOther,
-                            leadingSize = leadingSize,
-                            leading = { WaypointEndIcon(directions.from == null && directions.reversed) },
-                        )
+                        item(key = "waypoint-end") {
+                            WaypointEndRow(
+                                name = ends.to,
+                                spoken = "Destination: ${ends.to}",
+                                tapLabel = chooseEndText(start = false),
+                                onClick = if (ends.placeIsTo) ui.onChoosePlace else ui.onChooseOther,
+                                leadingSize = leadingSize,
+                                leading = { WaypointEndIcon(directions.from == null && directions.reversed) },
+                            )
+                        }
                     }
                 }
                 val addStop = ui.onAddStop?.takeIf { directions.canAddStop }

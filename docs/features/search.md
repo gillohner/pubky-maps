@@ -321,7 +321,11 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**, or
   whose `maxheight` (such as a car park's barrier) is lower than its height (sites with no,
   unparseable or mixed `maxlength` or `maxheight`, or a `maxheight` of `below_default` or `no_sign`,
-  stay in). Overnight, motorhome and campsite
+  stay in). Only places to stay or stop with the vehicle are checked (motorhome sites, campsites, car
+  parks, dump stations, water points, also in a `;` list such as `parking;sanitary_dump_station`, and
+  rest areas, motorway services and farms with `motorhome=yes|designated|permissive`): a road,
+  building, shop or petrol station the search finds by its name stays in whatever its `maxheight` or
+  `maxlength` says, also with `motorhome=yes`. Overnight, motorhome and campsite
   category searches (and free-text searches whose listed results are all overnight sites) also offer
   **Free**, **Power**, **Water**, **Dump**, **Toilets** (`toilets=yes`, also for customers),
   **Showers** (`shower=yes|hot|cold`, also for customers), **Dogs allowed** (`dog=yes|leashed|unleashed|designated|permissive`;

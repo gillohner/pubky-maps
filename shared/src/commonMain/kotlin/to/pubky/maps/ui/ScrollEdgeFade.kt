@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-/** How far in from a side of a sideways row its content fades out while more of it follows there. */
+/** How far in from a side of a scrolling row or list its content fades out while more of it follows there. */
 internal val ScrollEdgeFadeLength = 32.dp
 
 /**
@@ -79,42 +79,86 @@ internal fun Modifier.scrollEdgeFade(
     shadowRoom: Dp = Space.sm,
 ): Modifier = edgeFade(length, shadowRoom) { cap -> state.hiddenBeyondEdges(cap) }
 
-/** Draws the fade; [hidden] gives the px hidden past the start and past the end, capped at its argument. */
+/**
+ * [scrollEdgeFade] for a list that scrolls up and down: its content fades out towards the top while
+ * more of it lies above, and towards the bottom while more lies below, so a list cut off at its
+ * height cap (the directions' waypoints at a large font, or one row tall on a landscape phone)
+ * shows that it goes on. The fade is at most a quarter of the list's height, so a list one row tall
+ * keeps that row readable. The layer reaches [shadowRoom] past the list's left and right sides, where
+ * a lifted row's shadow falls.
+ */
+internal fun Modifier.verticalScrollEdgeFade(
+    state: LazyListState,
+    length: Dp = ScrollEdgeFadeLength,
+    shadowRoom: Dp = Space.sm,
+): Modifier = edgeFade(length, shadowRoom, vertical = true) { cap -> state.layoutInfo.hiddenBeyondEdges(cap) }
+
+/**
+ * Draws the fade; [hidden] gives the px hidden past the start and past the end, capped at its argument.
+ * [vertical] fades the top and bottom instead of the sides. The fade is never longer than a quarter of
+ * the scrolling side, which only a short list reaches.
+ */
 private fun Modifier.edgeFade(
     length: Dp,
     shadowRoom: Dp,
+    vertical: Boolean = false,
     hidden: (capPx: Int) -> Pair<Int, Int>,
 ): Modifier =
     drawWithContent {
-        val (before, after) = hidden(length.roundToPx())
+        val side = if (vertical) size.height else size.width
+        val (before, after) = hidden(minOf(length.roundToPx(), (side / 4f).toInt()))
         if (before == 0 && after == 0) {
             drawContent()
             return@drawWithContent
         }
-        // A row's start is its right side in a right-to-left layout.
-        val rtl = layoutDirection == LayoutDirection.Rtl
-        val left = (if (rtl) after else before).toFloat()
-        val right = (if (rtl) before else after).toFloat()
         val room = shadowRoom.toPx()
         drawIntoCanvas { canvas ->
-            canvas.saveLayer(Rect(0f, -room, size.width, size.height + room), Paint())
-            drawContent()
-            if (left > 0f) {
-                drawRect(
-                    brush = Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black, startX = 0f, endX = left),
-                    topLeft = Offset(0f, -room),
-                    size = Size(left, size.height + 2 * room),
-                    blendMode = BlendMode.DstIn,
-                )
-            }
-            if (right > 0f) {
-                val from = size.width - right
-                drawRect(
-                    brush = Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = from, endX = size.width),
-                    topLeft = Offset(from, -room),
-                    size = Size(right, size.height + 2 * room),
-                    blendMode = BlendMode.DstIn,
-                )
+            if (vertical) {
+                canvas.saveLayer(Rect(-room, 0f, size.width + room, size.height), Paint())
+                drawContent()
+                val top = before.toFloat()
+                val bottom = after.toFloat()
+                if (top > 0f) {
+                    drawRect(
+                        brush = Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = 0f, endY = top),
+                        topLeft = Offset(-room, 0f),
+                        size = Size(size.width + 2 * room, top),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+                if (bottom > 0f) {
+                    val from = size.height - bottom
+                    drawRect(
+                        brush = Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = from, endY = size.height),
+                        topLeft = Offset(-room, from),
+                        size = Size(size.width + 2 * room, bottom),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+            } else {
+                // A row's start is its right side in a right-to-left layout.
+                val rtl = layoutDirection == LayoutDirection.Rtl
+                val left = (if (rtl) after else before).toFloat()
+                val right = (if (rtl) before else after).toFloat()
+                canvas.saveLayer(Rect(0f, -room, size.width, size.height + room), Paint())
+                drawContent()
+                if (left > 0f) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black, startX = 0f, endX = left),
+                        topLeft = Offset(0f, -room),
+                        size = Size(left, size.height + 2 * room),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+                if (right > 0f) {
+                    val from = size.width - right
+                    drawRect(
+                        brush = Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = from, endX = size.width),
+                        topLeft = Offset(from, -room),
+                        size = Size(right, size.height + 2 * room),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
             }
             canvas.restore()
         }
