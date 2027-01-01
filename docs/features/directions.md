@@ -201,11 +201,13 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     rule note), hours/validity boundaries crossed during the drive, public or school holidays (`PH`/`SH`) that
     could change the answer, or missing weight (including motorhomes and vans without a saved weight
     on weight-gated zones, where weight in **My vehicle** decides) or emission class show a neutral `Check` line instead of
-    a ban. Spanish zones that let in only the DGT 0 label (Sóller) or the ECO and 0 labels go by the
-    label set in **My vehicle**, also for a car with a plug: label `0` enters, a label the zone does
-    not let in is blocked in a 0-only zone and a `Check` in an ECO zone, and with no label set an
-    electric or hydrogen vehicle enters while any other shows a `Check` (in a 0-only zone
-    `Check <zone> — DGT 0 label required`).
+    a ban. Spanish zones go by the Spanish DGT label set in **My vehicle**, also for a car with a
+    plug: an explicit `None` label is blocked (`DGT label needed`, or `Check` when a zone allows
+    local permits or public garage parking, including `es_dgt:ECO` zones whose `C`/`B` rules fall
+    back to `Check`), in 0-only zones (Sóller) any lower set label is blocked, in ECO zones `C` or
+    `B` shows `Check`, in `C`/`B` zones a lower set label shows `Check`, and with no DGT label set an
+    electric or hydrogen vehicle enters while any other shows a `Check` in 0-only and ECO zones (in
+    a 0-only zone `Check <zone> — DGT 0 label required`).
     A Spanish weight minimum counts itself (`12 t or more`), Spanish rules of one zone with different
     hours show `Check` rather than one of the schedules, and an OpenStreetMap ZBE stays unless Atlas
     ZBE zones in force today cover it (a suspended, planned or partly matching Atlas entry, one whose

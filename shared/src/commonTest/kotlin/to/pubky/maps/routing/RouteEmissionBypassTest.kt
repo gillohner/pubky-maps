@@ -1237,6 +1237,20 @@ class RouteEmissionBypassTest {
                         "Z\ttest:es\tES\tMadrid\tlez\t\t5\t3\t\t\t\t\t24/7\t\t\tTest\t2026-12-30\thttps://example.org/es\tES\t\n" +
                             polyLine,
                     ).single()
+            val esUnknownEcoZone =
+                EmissionZoneStore
+                    .parse(
+                        "Z\tes:14021-zbe-cordoba\tES\tZBE Córdoba\tlez\tunknown\t\t\t\tes_dgt:ECO\t\t\t24/7\t\t\t" +
+                            "Atlas ZBE + DGT\t2026-12-31\thttps://acire.cordoba.es/\tDGT ECO or 0 label required\t\n" +
+                            polyLine,
+                    ).single()
+            val esZeroOnlyZone =
+                EmissionZoneStore
+                    .parse(
+                        "Z\tes:07061-zbe-soller\tES\tZBE Sóller\tlez\t\t\t\t\tes_dgt:0\t\t\t24/7\t\t\t" +
+                            "Atlas ZBE + DGT\t2026-12-31\thttps://example.org/soller\tDGT 0 label required\t\n" +
+                            polyLine,
+                    ).single()
             val zevZone =
                 EmissionZoneStore
                     .parse(
@@ -1293,6 +1307,7 @@ class RouteEmissionBypassTest {
             assertEquals(1, zonesReads)
             assertEquals(0, waypointCalls)
             assertFalse(VehicleProfile.Default.canBeBlockedByEmissionZone())
+            assertFalse(VehicleProfile(spanishDgtLabel = SpanishDgtLabel.Zero).canBeBlockedByEmissionZone())
             assertFalse(
                 VehicleProfile(germanPlate = GermanPlate.Electric, germanSticker = GermanSticker.Yellow).canBeBlockedByEmissionZone(),
             )
@@ -1329,6 +1344,36 @@ class RouteEmissionBypassTest {
             assertProfileBypasses(VehicleProfile(germanSticker = GermanSticker.None), deGreenZone, "de-none")
             assertProfileBypasses(VehicleProfile(critAirSticker = CritAirSticker.None), frCritZone, "crit-none")
             assertProfileBypasses(VehicleProfile(spanishDgtLabel = SpanishDgtLabel.None), esZbeZone, "es-none")
+            assertProfileBypasses(
+                VehicleProfile(fuelOrPlug = "fuel:octane_95", emissionClass = EmissionClass.Euro6, spanishDgtLabel = SpanishDgtLabel.None),
+                esUnknownEcoZone,
+                "es-eco-unknown-none",
+            )
+            assertProfileBypasses(
+                VehicleProfile(fuelOrPlug = "socket:type2_combo", spanishDgtLabel = SpanishDgtLabel.None),
+                esUnknownEcoZone,
+                "es-plug-eco-unknown-none",
+            )
+            assertProfileBypasses(
+                VehicleProfile(fuelOrPlug = "socket:type2_combo", spanishDgtLabel = SpanishDgtLabel.None),
+                esZbeZone,
+                "es-plug-none",
+            )
+            assertProfileBypasses(
+                VehicleProfile(fuelOrPlug = "socket:type2_combo", spanishDgtLabel = SpanishDgtLabel.Eco),
+                esZeroOnlyZone,
+                "es-plug-zero-only-eco",
+            )
+            assertProfileBypasses(
+                VehicleProfile(fuelOrPlug = "socket:type2_combo", spanishDgtLabel = SpanishDgtLabel.B),
+                esZeroOnlyZone,
+                "es-plug-zero-only-b",
+            )
+            assertProfileBypasses(
+                VehicleProfile(spanishDgtLabel = SpanishDgtLabel.C),
+                esZeroOnlyZone,
+                "es-no-fuel-zero-only-c",
+            )
             assertProfileBypasses(VehicleProfile(fuelOrPlug = "fuel:diesel"), zevZone, "diesel-zev")
             assertProfileBypasses(VehicleProfile(fuelOrPlug = "fuel:octane_95"), zevZone, "petrol-zev")
             assertProfileBypasses(VehicleProfile(fuelOrPlug = "fuel:lpg"), zevZone, "gas-zev")

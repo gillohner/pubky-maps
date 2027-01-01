@@ -1494,6 +1494,23 @@ class RouteEmissionZonesTest {
                 )
             }
         }
+        // Electric/plug-in vehicles with a DGT label on ES charge-only / permit-only zones without Euro/ZEV
+        // thresholds or an es_dgt:* sticker also keep the fallback Check instead of short-circuiting to Allowed.
+        for (zoneSet in listOf(esChargeOnly, esPermitOnly)) {
+            for (label in listOf(SpanishDgtLabel.Zero, SpanishDgtLabel.Eco, SpanishDgtLabel.B)) {
+                val labelledPlug = electricCar.copy(spanishDgtLabel = label)
+                val warnings = evaluateRouteEmissionZones(toGetafe, labelledPlug, zoneSet) { weekdayMorning }
+                assertTrue(
+                    warnings.any { it.severity == EmissionZoneSeverity.Check },
+                    "zone=${zoneSet.single().id} label=$label got=$warnings",
+                )
+                assertEquals(
+                    EmissionZoneMapCompliance.CheckOrNote,
+                    evaluateMapEmissionZone(zoneSet.single(), labelledPlug) { weekdayMorning }?.compliance,
+                    "zone=${zoneSet.single().id} label=$label",
+                )
+            }
+        }
 
         // Spanish DGT None with known Euro class in charge-only / permit-only ES zone triggers DGT-label charge/permit warning.
         val dgtNoneEuro4 = euro4Diesel.copy(spanishDgtLabel = SpanishDgtLabel.None)
@@ -1975,7 +1992,265 @@ class RouteEmissionZonesTest {
                 weekdayMorning
             }
         assertEquals(listOf(EmissionZoneSeverity.Check), cInEcoZone.map { it.severity }, "got=$cInEcoZone")
-        assertEquals(emptyList(), evaluateRouteEmissionZones(intoEcoZone, pluginHybrid, listOf(ecoZone)) { weekdayMorning })
+        assertEquals(
+            emptyList(),
+            evaluateRouteEmissionZones(intoEcoZone, pluginHybrid, listOf(ecoZone)) { weekdayMorning },
+        )
+
+        // Full-rules ECO zone: explicit Spanish DGT None blocks a car with a plug just like combustion, and
+        // outside active hours both None and C return a muted Note instead of Blocked/Check.
+        val noneInEcoZone =
+            evaluateRouteEmissionZones(intoEcoZone, pluginHybrid.copy(spanishDgtLabel = SpanishDgtLabel.None), listOf(ecoZone)) {
+                weekdayMorning
+            }
+        assertEquals(listOf("Blocked:ZBE Prueba: DGT label needed"), noneInEcoZone.map { "${it.severity}:${it.line}" })
+        val petrolNoneInEcoZone =
+            evaluateRouteEmissionZones(
+                intoEcoZone,
+                VehicleProfile(fuelOrPlug = "fuel:octane_95", emissionClass = EmissionClass.Euro6, spanishDgtLabel = SpanishDgtLabel.None),
+                listOf(ecoZone),
+            ) { weekdayMorning }
+        assertEquals(noneInEcoZone.map { "${it.severity}:${it.line}" }, petrolNoneInEcoZone.map { "${it.severity}:${it.line}" })
+
+        val timedEcoZone =
+            EmissionZone(
+                id = ecoZone.id,
+                country = ecoZone.country,
+                name = ecoZone.name,
+                isToll = ecoZone.isToll,
+                unknownRule = ecoZone.unknownRule,
+                vanOnly = ecoZone.vanOnly,
+                zeroEmissionOnly = ecoZone.zeroEmissionOnly,
+                chargeNonCompliantOnly = ecoZone.chargeNonCompliantOnly,
+                permitNonCompliantOnly = ecoZone.permitNonCompliantOnly,
+                dieselMinEuro = ecoZone.dieselMinEuro,
+                petrolMinEuro = ecoZone.petrolMinEuro,
+                otherMinEuro = ecoZone.otherMinEuro,
+                sticker = ecoZone.sticker,
+                weightMinTonnes = ecoZone.weightMinTonnes,
+                charge = ecoZone.charge,
+                hours = "Mo-Fr 07:00-20:00",
+                validFrom = ecoZone.validFrom,
+                validTo = ecoZone.validTo,
+                source = ecoZone.source,
+                checkedDate = ecoZone.checkedDate,
+                url = ecoZone.url,
+                ruleNote = ecoZone.ruleNote,
+                polygons = ecoZone.polygons,
+                exemptions = ecoZone.exemptions,
+            )
+        val ecoSatC =
+            evaluateRouteEmissionZones(intoEcoZone, pluginHybrid.copy(spanishDgtLabel = SpanishDgtLabel.C), listOf(timedEcoZone)) {
+                saturdayAfternoon
+            }
+        assertEquals(listOf("Note:ZBE Prueba: outside active hours (Mo-Fr 07:00-20:00)"), ecoSatC.map { "${it.severity}:${it.line}" })
+        val ecoSatNone =
+            evaluateRouteEmissionZones(intoEcoZone, pluginHybrid.copy(spanishDgtLabel = SpanishDgtLabel.None), listOf(timedEcoZone)) {
+                saturdayAfternoon
+            }
+        assertEquals(listOf("Note:ZBE Prueba: outside active hours (Mo-Fr 07:00-20:00)"), ecoSatNone.map { "${it.severity}:${it.line}" })
+
+        // Full-rules ECO zone with no DGT label set: a combustion car (even Euro 6) shows Check, and Note outside active hours.
+        val petrolUnsetInEco =
+            evaluateRouteEmissionZones(
+                intoEcoZone,
+                VehicleProfile(fuelOrPlug = "fuel:octane_95", emissionClass = EmissionClass.Euro6),
+                listOf(ecoZone),
+            ) { weekdayMorning }
+        assertEquals(
+            listOf("Check:Check ZBE Prueba — DGT ECO or 0 label required"),
+            petrolUnsetInEco.map { "${it.severity}:${it.line}" },
+        )
+        assertTrue(petrolUnsetInEco.single().needsEmissionClassAction)
+        val petrolUnsetSatInEco =
+            evaluateRouteEmissionZones(
+                intoEcoZone,
+                VehicleProfile(fuelOrPlug = "fuel:octane_95", emissionClass = EmissionClass.Euro6),
+                listOf(timedEcoZone),
+            ) { saturdayAfternoon }
+        assertEquals(
+            listOf("Note:ZBE Prueba: outside active hours (Mo-Fr 07:00-20:00)"),
+            petrolUnsetSatInEco.map { "${it.severity}:${it.line}" },
+        )
+    }
+
+    @Test
+    fun spanishDgtNoneBlocksUnknownEcoZonesAndSetLabelsApplyWithAPlug() {
+        val pluginHybrid = electricCar.copy(emissionClass = EmissionClass.Euro6)
+        val petrolEuro6 = VehicleProfile(fuelOrPlug = "fuel:octane_95", emissionClass = EmissionClass.Euro6)
+
+        // Córdoba (es_dgt:ECO + flags=unknown): explicit None is Blocked for both combustion and plug-in vehicles
+        // on route and map checks, while C stays Check and Eco/Zero enter.
+        val toCordoba = routeOf(GeoPoint(37.86, -4.81), GeoPoint(37.892, -4.767))
+        val cordobaZone = bundledZones.first { it.id == "es:14021-zbe-cordoba" }
+        for (vehicle in listOf(petrolEuro6, pluginHybrid, electricCar)) {
+            val noneProfile = vehicle.copy(spanishDgtLabel = SpanishDgtLabel.None)
+            val routeWarns = evaluateRouteEmissionZones(toCordoba, noneProfile, bundledZones) { weekdayMorning }
+            assertEquals(
+                listOf("Blocked:ZBE Córdoba (calles A.CI.RE. del casco histórico): DGT label needed"),
+                routeWarns.filter { "Córdoba" in it.line }.map { "${it.severity}:${it.line}" },
+                "vehicle=$noneProfile got=$routeWarns",
+            )
+            assertEquals(
+                EmissionZoneMapCompliance.Blocked,
+                evaluateMapEmissionZone(cordobaZone, noneProfile) { weekdayMorning }?.compliance,
+                "vehicle=$noneProfile",
+            )
+        }
+
+        // Timed unknown ECO zone still degrades to Note outside active hours for explicit None.
+        val timedUnknownEco =
+            EmissionZoneStore.parse(
+                "Z\tes:test-unknown-eco-timed\tES\tZBE Timed ECO\tlez\tunknown\t\t\t\tes_dgt:ECO\t\t\tMo-Fr 07:00-20:00\t\t\t" +
+                    "Test\t2026-12-31\t\tDGT ECO or 0 label required\n" +
+                    "P\t-3.8,40.3,-3.6,40.5\t-3.8,40.3;-3.6,40.3;-3.6,40.5;-3.8,40.5\n",
+            )
+        val toGetafe = routeOf(GeoPoint(40.25, -3.78), GeoPoint(40.308, -3.732))
+        val timedSatNone =
+            evaluateRouteEmissionZones(toGetafe, petrolEuro6.copy(spanishDgtLabel = SpanishDgtLabel.None), timedUnknownEco) {
+                saturdayAfternoon
+            }
+        assertEquals(
+            listOf("Note:ZBE Timed ECO: outside active hours (Mo-Fr 07:00-20:00)"),
+            timedSatNone.map { "${it.severity}:${it.line}" },
+        )
+
+        // Unknown ECO zones that allow a local permit or public garage parking (Valladolid 2030 phase) stay Check for None.
+        val toValladolid = routeOf(GeoPoint(41.640, -4.740), GeoPoint(41.653, -4.725))
+        val valladolid2030 = LocalDateTime(2030, 2, 1, 10, 0)
+        val valladolidNone =
+            evaluateRouteEmissionZones(toValladolid, petrolEuro6.copy(spanishDgtLabel = SpanishDgtLabel.None), bundledZones) {
+                valladolid2030
+            }
+        assertTrue(valladolidNone.isNotEmpty(), "Expected Valladolid warning in 2030")
+        assertTrue(valladolidNone.none { it.severity == EmissionZoneSeverity.Blocked }, "got=$valladolidNone")
+        assertTrue(valladolidNone.any { it.severity == EmissionZoneSeverity.Check && "Valladolid" in it.line }, "got=$valladolidNone")
+
+        // Bundled es_dgt:B (Madrid) and es_dgt:C (Torremolinos 2026, San Fernando permit-only) honor explicit labels
+        // even when a plug is selected in My vehicle, while an unset label still treats EV/PHEV as allowed.
+        val toMadridCentro = routeOf(GeoPoint(40.30, -3.80), GeoPoint(40.4168, -3.7038))
+        val toTorremolinos = routeOf(GeoPoint(36.615, -4.510), GeoPoint(36.626, -4.501))
+        val madridParkZone = bundledZones.first { it.id == "es:28079-madrid-zbedpe-distrito-centro-park" }
+        val madridNonePlug =
+            evaluateRouteEmissionZones(toMadridCentro, pluginHybrid.copy(spanishDgtLabel = SpanishDgtLabel.None), bundledZones) {
+                weekdayMorning
+            }
+        assertTrue(
+            madridNonePlug.any { it.severity == EmissionZoneSeverity.Blocked && "Madrid" in it.line },
+            "got=$madridNonePlug",
+        )
+        assertTrue(
+            madridNonePlug.none { it.severity == EmissionZoneSeverity.Blocked && "garage parking" in it.line },
+            "Madrid garage-parking companion zone must remain Check, got=$madridNonePlug",
+        )
+        assertTrue(
+            madridNonePlug.any { it.severity == EmissionZoneSeverity.Check && "garage parking" in it.line },
+            "got=$madridNonePlug",
+        )
+        val madridParkCompliance =
+            evaluateMapEmissionZone(madridParkZone, pluginHybrid.copy(spanishDgtLabel = SpanishDgtLabel.None)) {
+                weekdayMorning
+            }?.compliance
+        assertEquals(EmissionZoneMapCompliance.CheckOrNote, madridParkCompliance)
+        assertEquals(emptyList(), evaluateRouteEmissionZones(toMadridCentro, pluginHybrid, bundledZones) { weekdayMorning })
+        val madridCPlug =
+            evaluateRouteEmissionZones(toMadridCentro, pluginHybrid.copy(spanishDgtLabel = SpanishDgtLabel.C), bundledZones) {
+                weekdayMorning
+            }
+        assertTrue(madridCPlug.none { it.details.any { d -> d.zone.sticker == "es_dgt:B" } }, "got=$madridCPlug")
+        assertTrue(
+            madridCPlug.any {
+                it.severity == EmissionZoneSeverity.Check &&
+                    "public garages" in it.details.first().ruleText
+            },
+            "got=$madridCPlug",
+        )
+
+        val torremolinosNonePlug =
+            evaluateRouteEmissionZones(toTorremolinos, electricCar.copy(spanishDgtLabel = SpanishDgtLabel.None), bundledZones) {
+                weekdayMorning
+            }
+        assertEquals(
+            listOf("Blocked:Torremolinos: DGT label needed"),
+            torremolinosNonePlug.map { "${it.severity}:${it.line}" },
+        )
+        val torremolinosBPlug =
+            evaluateRouteEmissionZones(toTorremolinos, pluginHybrid.copy(spanishDgtLabel = SpanishDgtLabel.B), bundledZones) {
+                weekdayMorning
+            }
+        assertEquals(
+            listOf("Check:Torremolinos: check DGT B rules"),
+            torremolinosBPlug.map { "${it.severity}:${it.line}" },
+        )
+        assertEquals(emptyList(), evaluateRouteEmissionZones(toTorremolinos, pluginHybrid, bundledZones) { weekdayMorning })
+        assertEquals(
+            emptyList(),
+            evaluateRouteEmissionZones(toTorremolinos, pluginHybrid.copy(spanishDgtLabel = SpanishDgtLabel.C), bundledZones) {
+                weekdayMorning
+            },
+        )
+
+        // Torremolinos phase #2 (active 2027-01-01+, es_dgt:ECO + unknown) blocks explicit None in 2027 and yields Check on
+        // validity boundary transition across midnight 2026-12-31 -> 2027-01-01.
+        val torremolinos2027None =
+            evaluateRouteEmissionZones(
+                toTorremolinos,
+                petrolEuro6.copy(spanishDgtLabel = SpanishDgtLabel.None),
+                bundledZones,
+            ) { LocalDateTime(2027, 1, 7, 10, 0) }
+        assertEquals(
+            listOf("Blocked:Torremolinos: DGT label needed"),
+            torremolinos2027None.map { "${it.severity}:${it.line}" },
+        )
+        val torremolinosTransition =
+            evaluateRouteEmissionZones(
+                Route(listOf(GeoPoint(36.615, -4.510), GeoPoint(36.626, -4.501)), seconds = 1_200.0, meters = 1_500.0),
+                petrolEuro6.copy(spanishDgtLabel = SpanishDgtLabel.None),
+                bundledZones,
+            ) { LocalDateTime(2026, 12, 31, 23, 50) }
+        assertTrue(
+            torremolinosTransition.isNotEmpty() &&
+                torremolinosTransition.all { it.severity == EmissionZoneSeverity.Check && "check rules for this drive" in it.line },
+            "got=$torremolinosTransition",
+        )
+
+        // Manlleu (weight_min_inclusive 12.0 t, es_dgt:ECO + unknown): blocks explicit None at 12.0 t, skips at 11.9 t.
+        val toManlleu = routeOf(GeoPoint(41.99, 2.26), GeoPoint(42.005, 2.283))
+        val van12tNone =
+            VehicleProfile(
+                kind = VehicleKind.Van,
+                weightTonnes = 12.0,
+                fuelOrPlug = "fuel:diesel",
+                emissionClass = EmissionClass.Euro6,
+                spanishDgtLabel = SpanishDgtLabel.None,
+            )
+        val manlleu12t = evaluateRouteEmissionZones(toManlleu, van12tNone, bundledZones) { weekdayMorning }
+        assertEquals(
+            listOf("Blocked:ZBE Manlleu: DGT label needed"),
+            manlleu12t.map { "${it.severity}:${it.line}" },
+        )
+        assertEquals(
+            emptyList(),
+            evaluateRouteEmissionZones(toManlleu, van12tNone.copy(weightTonnes = 11.9), bundledZones) { weekdayMorning },
+        )
+
+        // Timed permit-only es_dgt:C zone (San Fernando): Check when active at night, Note outside active hours.
+        val toSanFernando = routeOf(GeoPoint(36.44, -6.24), GeoPoint(36.465, -6.198))
+        val sanFernandoActiveNight = LocalDateTime(2026, 12, 28, 22, 0)
+        val sfNoneNight =
+            evaluateRouteEmissionZones(toSanFernando, pluginHybrid.copy(spanishDgtLabel = SpanishDgtLabel.None), bundledZones) {
+                sanFernandoActiveNight
+            }
+        assertTrue(sfNoneNight.any { it.severity == EmissionZoneSeverity.Check && "San Fernando" in it.line }, "got=$sfNoneNight")
+        val sfBDay =
+            evaluateRouteEmissionZones(toSanFernando, pluginHybrid.copy(spanishDgtLabel = SpanishDgtLabel.B), bundledZones) {
+                weekdayMorning
+            }
+        assertTrue(
+            sfBDay.isNotEmpty() &&
+                sfBDay.all { it.severity == EmissionZoneSeverity.Note && "outside active hours" in it.line },
+            "got=$sfBDay",
+        )
     }
 
     @Test

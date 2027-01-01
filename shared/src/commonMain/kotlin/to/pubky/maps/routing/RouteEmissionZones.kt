@@ -649,22 +649,10 @@ private fun evaluateSingleZoneHit(
         return ZoneHitOutcome.Warnings(listOf(evaluateTollZone(zone, shortName, crossing, hoursEval, hit.dateValidityChanges)))
     }
     // A label set in My vehicle decides before the engine: a car with a plug and the C label is not
-    // waved through an ECO zone. Without a label, a battery or hydrogen car holds the 0 label.
-    if (zone.sticker == "es_dgt:ECO" &&
-        (
-            vehicle.spanishDgtLabel == SpanishDgtLabel.Zero ||
-                vehicle.spanishDgtLabel == SpanishDgtLabel.Eco ||
-                (vehicle.spanishDgtLabel == null && vehicle.isElectricOrHydrogen())
-        )
-    ) {
-        return ZoneHitOutcome.NotApplicable
-    }
-    // The rule checks further down skip the label for an engine with a plug, so judge it here.
-    val pluggedLabel = vehicle.spanishDgtLabel
-    if (zone.sticker == "es_dgt:ECO" && !zone.unknownRule && pluggedLabel != null && vehicle.isElectricOrHydrogen()) {
-        return ZoneHitOutcome.Warnings(
-            listOfNotNull(spanishLabelWarning(zone, shortName, crossing, vehicle, pluggedLabel, hoursEval, hit.dateValidityChanges)),
-        )
+    // waved through an ECO zone, and an explicit None label blocks even on unknown-flagged ECO
+    // zones without a local permit/parking path. Without a label, an electric or hydrogen car enters.
+    if (zone.sticker == "es_dgt:ECO") {
+        dgtEcoLabelOutcome(hit, vehicle, shortName, hoursEval)?.let { return it }
     }
     if (zone.country == "ES" && zone.sticker == "es_dgt:0" && !zone.unknownRule && !zone.zeroEmissionOnly) {
         return dgtZeroLabelOutcome(hit, vehicle, shortName, hoursEval)
@@ -820,6 +808,46 @@ private fun evaluateSingleZoneHit(
 }
 
 /**
+ * A Spanish zone requiring DGT ECO or 0: a label set in My vehicle decides before the engine, also
+ * for a car with a plug (and an explicit [SpanishDgtLabel.None] blocks even when `unknown` is set,
+ * unless the zone notes a local permit or public garage parking exception). Without a label, a
+ * battery or hydrogen car enters (it holds the 0 label), and any other vehicle shows a Check on
+ * full-rules zones (while `unknown` ECO zones fall back to the generic `unknownRule` Check).
+ */
+private fun dgtEcoLabelOutcome(
+    hit: ZoneHit,
+    vehicle: VehicleProfile,
+    shortName: String,
+    hoursEval: HoursEvaluation,
+): ZoneHitOutcome? {
+    val zone = hit.zone
+    val label = vehicle.spanishDgtLabel
+    if (label == SpanishDgtLabel.Zero ||
+        label == SpanishDgtLabel.Eco ||
+        (label == null && vehicle.isElectricOrHydrogen())
+    ) {
+        return ZoneHitOutcome.NotApplicable
+    }
+    if (label == SpanishDgtLabel.None && !(zone.unknownRule && zone.allowsSpanishLocalPermitOrParking())) {
+        return ZoneHitOutcome.Warnings(
+            listOf(emissionBanWarning(zone, shortName, hit.crossing, "DGT label needed", hoursEval, hit.dateValidityChanges)),
+        )
+    }
+    if (zone.unknownRule) return null
+    if (label == null) {
+        return missingDgtLabelCheckOutcome(hit, shortName, hoursEval, "DGT ECO or 0 label required")
+    }
+    return ZoneHitOutcome.Warnings(
+        listOfNotNull(spanishLabelWarning(zone, shortName, hit.crossing, vehicle, label, hoursEval, hit.dateValidityChanges)),
+    )
+}
+
+private fun EmissionZone.allowsSpanishLocalPermitOrParking(): Boolean =
+    permitNonCompliantOnly ||
+        "permit/parking" in ruleNote ||
+        "public garages" in ruleNote
+
+/**
  * A Spanish zone that only lets in the DGT 0 label: a label set in My vehicle decides, also for a car
  * with a plug (a plug-in hybrid with the ECO label is blocked, one with the 0 label enters). No label
  * set: a battery or hydrogen car enters (it holds the 0 label), any other car is a Check with the
@@ -840,7 +868,17 @@ private fun dgtZeroLabelOutcome(
         )
     }
     if (vehicle.isElectricOrHydrogen()) return ZoneHitOutcome.NotApplicable
-    val ruleText = zone.ruleNote.ifEmpty { "DGT 0 label required" }
+    return missingDgtLabelCheckOutcome(hit, shortName, hoursEval, "DGT 0 label required")
+}
+
+private fun missingDgtLabelCheckOutcome(
+    hit: ZoneHit,
+    shortName: String,
+    hoursEval: HoursEvaluation,
+    labelRequirement: String,
+): ZoneHitOutcome {
+    val zone = hit.zone
+    val ruleText = zone.ruleNote.ifEmpty { labelRequirement }
     val warning =
         if (!hit.dateValidityChanges && hoursEval == HoursEvaluation.OutOfHours && zone.hours.isNotEmpty()) {
             outsideActiveHoursWarning(
@@ -856,7 +894,7 @@ private fun dgtZeroLabelOutcome(
                 shortName = shortName,
                 crossing = hit.crossing,
                 severity = EmissionZoneSeverity.Check,
-                line = "Check $shortName — DGT 0 label required",
+                line = "Check $shortName — $labelRequirement",
                 ruleText = ruleText,
                 outOfHours = hoursEval == HoursEvaluation.OutOfHours,
                 needsEmissionClassAction = true,
@@ -1318,18 +1356,19 @@ private fun evaluateCompliantOrWarning(
 
     val hasEuroOrZevRule = zone.hasEuroOrZevThreshold() || zone.hasChargeOrPermitRule() || zone.sticker.startsWith("es_dgt:")
 
-    if (!electric && zone.country == "ES" && vehicle.spanishDgtLabel == SpanishDgtLabel.None && hasEuroOrZevRule) {
+    if (zone.country == "ES" && vehicle.spanishDgtLabel == SpanishDgtLabel.None && hasEuroOrZevRule) {
         return listOf(emissionBanWarning(zone, shortName, crossing, "DGT label needed", hoursEval, dateValidityChanges))
     }
 
-    if (!electric &&
-        zone.country == "ES" &&
+    if (zone.country == "ES" &&
         vehicle.spanishDgtLabel != null &&
         hasEuroOrZevRule &&
-        (euro == null || zone.sticker.startsWith("es_dgt:"))
+        (!zone.hasChargeOrPermitRule() || zone.sticker.startsWith("es_dgt:")) &&
+        (euro == null || zone.sticker.startsWith("es_dgt:") || electric)
     ) {
         val blockedByCombustionZev =
-            euro != null &&
+            !electric &&
+                euro != null &&
                 zone.sticker == "es_dgt:0" &&
                 zone.zeroEmissionOnly &&
                 vehicle.spanishDgtLabel != SpanishDgtLabel.Zero &&
