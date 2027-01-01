@@ -425,6 +425,86 @@ class AlongRouteSearchTest {
         }
 
     @Test
+    fun overnightAlongRouteHidesCarParksLowerThanTheVehicleAndUpdatesOnVehicleChange() =
+        runTest {
+            var vehicleHeight: Double? = 3.0
+            val lowCarPark =
+                OfflinePlace(
+                    name = "Parkhaus Sihlquai",
+                    osm = OsmId(OsmType.Way, 11),
+                    key = "amenity",
+                    value = "parking",
+                    category = "Parking",
+                    point = GeoPoint(47.3731, 8.5405),
+                    facts = mapOf("amenity" to "parking", "motorhome" to "yes", "maxheight" to "2.0"),
+                )
+            val openSite =
+                OfflinePlace(
+                    name = "Stellplatz Limmat",
+                    osm = OsmId(OsmType.Node, 12),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.3741, 8.5405),
+                    facts = mapOf("tourism" to "caravan_site"),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(lowCarPark, openSite), "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            vehicleHeightMeters = { vehicleHeight },
+                        ),
+                    detourSeconds = { points -> points.map { 120.0 } },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, directions)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Stellplatz Limmat"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+            assertEquals(1, controller.state.value.hiddenTooShortCount)
+
+            vehicleHeight = 1.9
+            controller.onVehicleChanged()
+            advanceUntilIdle()
+            assertEquals(
+                setOf("Parkhaus Sihlquai", "Stellplatz Limmat"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(0, controller.state.value.hiddenTooShortCount)
+        }
+
+    @Test
     fun routePointsAheadSkipsAlreadyPassedSegmentAndSamplesPolyline() {
         val ahead = routePointsAhead(route, directions.progress, mid)
         assertEquals(listOf(mid, end), ahead)

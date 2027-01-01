@@ -200,6 +200,7 @@ class MotorhomeScreenshotTest {
                         "sanitary_dump_station:grey_water" to "yes",
                         "sanitary_dump_station:chemical_toilet" to "yes",
                         "maxlength" to "8.5",
+                        "maxheight" to "3.8",
                         "seasonal" to "Apr-Oct",
                         "fee" to "yes",
                         "charge" to "15 EUR",

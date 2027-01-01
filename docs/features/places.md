@@ -190,11 +190,12 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    Belgium, or opens from its own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
    actions), motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
-   station and grey water / chemical toilet support, max length and seasonal opening, toilets
+   station and grey water / chemical toilet support, max length, max height (`maxheight`, such as a
+   car park's barrier: "Max height 2.1 m") and seasonal opening, toilets
    (`toilets`), showers (`shower`: hot, cold) and dogs (`dog`: allowed, on a lead, outside only, none;
    a plain yes is left out where it repeats the kind: public toilets, showers, dog parks),
    on any place that has them; overnight
-   and camping searches compare single or all-numeric `maxlength` in metric (`m`) or imperial (`ft`/`'`/`"`) against **Settings → My vehicle** length, leaving mixed `none`/`unlimited`/`default` or unparseable parts in), and trail difficulty (`sac_scale`), trail visibility and surface when the
+   and camping searches compare single or all-numeric `maxlength` in metric (`m`) or imperial (`ft`/`'`/`"`) against **Settings → My vehicle** length, and `maxheight` the same way against its height, leaving mixed `none`/`unlimited`/`default` or unparseable parts in), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
    `contact:website` or from Overture, unless the page's own card is already that website), Pinakes
    reads it on demand (`GET /v1/resources/by-uri`, else `POST /v1/resolve` on servers listing

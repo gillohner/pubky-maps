@@ -769,9 +769,9 @@ fun AlongRouteVehicleSyncEffect(
     alongController: AlongRouteController?,
     directions: DirectionsController,
 ) {
-    val vehicleLength by directions.vehicleLengthMeters.collectAsStateWithLifecycle()
+    val vehicleSize by directions.vehicleSize.collectAsStateWithLifecycle()
     val vehicleFuel by directions.vehicleFuelKey.collectAsStateWithLifecycle()
-    LaunchedEffect(alongController, vehicleLength, vehicleFuel) {
+    LaunchedEffect(alongController, vehicleSize, vehicleFuel) {
         alongController?.onVehicleChanged()
     }
 }

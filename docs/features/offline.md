@@ -402,7 +402,7 @@ A place page shows the OpenStreetMap details of its place without a connection: 
 phone, website, email, wheelchair access, cuisine, vegan options, operator, floor, fee/payment tags,
 EV charging socket counts and power outputs (`socket:*`), fuel types (including `fuel:lpg` and
 `fuel:adblue`), and motorhome/camping tags (`motorhome`, `caravans`, `caravan`, `power_supply`,
-`water_point`, `drinking_water`, `sanitary_dump_station*`, `maxlength`, `seasonal`, `toilets`,
+`water_point`, `drinking_water`, `sanitary_dump_station*`, `maxlength`, `maxheight`, `seasonal`, `toilets`,
 `shower`, `dog`) are fetched
 in custom areas and online, while region search files will add them once region packs are rebuilt
 with those keys, alongside bitcoin payments (the tags a place page shows).

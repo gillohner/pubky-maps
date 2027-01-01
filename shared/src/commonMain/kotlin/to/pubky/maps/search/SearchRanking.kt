@@ -30,6 +30,7 @@ import to.pubky.maps.place.isBareHouseNumber
 import to.pubky.maps.place.isOvernightOpenOrInSeason
 import to.pubky.maps.place.matchChargers
 import to.pubky.maps.place.overnightRowSummary
+import to.pubky.maps.place.parseMaxHeightMeters
 import to.pubky.maps.place.parseMaxLengthMeters
 import to.pubky.maps.place.resolveAddressPlaceName
 import to.pubky.maps.place.stopCategoryLabel
@@ -169,15 +170,48 @@ data class SearchResult(
     /** Parsed OSM `maxlength` in metres, or null when absent or unparseable. */
     internal fun maxLengthMeters(): Double? = osmDetails?.maxLengthMeters ?: parseMaxLengthMeters(place.facts)
 
-    /** True when this place states a `maxlength` shorter than the user's [vehicleLengthMeters]. */
-    internal fun tooShortForVehicle(vehicleLengthMeters: Double?): Boolean =
-        vehicleLengthMeters != null &&
-            vehicleLengthMeters.isFinite() &&
-            vehicleLengthMeters > 0.0 &&
-            (maxLengthMeters()?.let { it + VEHICLE_LENGTH_EPSILON_METERS < vehicleLengthMeters } == true)
+    /** Parsed OSM `maxheight` in metres, or null when absent or unparseable. */
+    internal fun maxHeightMeters(): Double? = osmDetails?.maxHeightMeters ?: parseMaxHeightMeters(place.facts)
+
+    /**
+     * True when this place states a `maxlength` shorter than the user's [vehicleLengthMeters] or a
+     * `maxheight` lower than their [vehicleHeightMeters] (a car park's barrier).
+     */
+    internal fun tooSmallForVehicle(
+        vehicleLengthMeters: Double?,
+        vehicleHeightMeters: Double? = null,
+    ): Boolean = maxLengthMeters().isBelow(vehicleLengthMeters) || maxHeightMeters().isBelow(vehicleHeightMeters)
+
+    /** [tooSmallForVehicle] for the size set in My vehicle. */
+    internal fun tooSmallForVehicle(vehicle: VehicleSize): Boolean = tooSmallForVehicle(vehicle.lengthMeters, vehicle.heightMeters)
 }
 
-private const val VEHICLE_LENGTH_EPSILON_METERS = 1e-6
+/** The length and height set in My vehicle that overnight searches hide too small sites by; a part not set is null. */
+internal data class VehicleSize(
+    val lengthMeters: Double?,
+    val heightMeters: Double?,
+) {
+    companion object {
+        /** The usable parts of [lengthMeters] and [heightMeters] (finite, above 0), or null when neither is. */
+        fun of(
+            lengthMeters: Double?,
+            heightMeters: Double?,
+        ): VehicleSize? {
+            val length = lengthMeters.usableVehicleSize()
+            val height = heightMeters.usableVehicleSize()
+            return if (length == null && height == null) null else VehicleSize(length, height)
+        }
+    }
+}
+
+/** True when this place's limit is known and the vehicle's set size is above it. */
+private fun Double?.isBelow(vehicle: Double?): Boolean =
+    this != null && vehicle != null && vehicle.isFinite() && vehicle > 0.0 && this + VEHICLE_SIZE_EPSILON_METERS < vehicle
+
+/** A vehicle's usable size in search: finite and above 0, else null. */
+private fun Double?.usableVehicleSize(): Double? = this?.takeIf { it.isFinite() && it > 0.0 }
+
+private const val VEHICLE_SIZE_EPSILON_METERS = 1e-6
 
 /**
  * Merges Photon's and Pinakes' answers (and the offline maps' places, asked when Photon cannot be
@@ -273,6 +307,7 @@ object SearchRanking {
         fuelCountries: Map<String, LoadedFuelCountry> = emptyMap(),
         chargerIndex: ChargerStatusIndex? = null,
         vehicleLengthMeters: Double? = null,
+        vehicleHeightMeters: Double? = null,
         clock: PlaceClock = defaultPlaceClock(),
     ): List<SearchResult> =
         rankWithMeta(
@@ -293,6 +328,7 @@ object SearchRanking {
             fuelCountries,
             chargerIndex = chargerIndex,
             vehicleLengthMeters = vehicleLengthMeters,
+            vehicleHeightMeters = vehicleHeightMeters,
             clock = clock,
         ).results
 
@@ -316,6 +352,7 @@ object SearchRanking {
         chargerIndex: ChargerStatusIndex? = null,
         precomputedCharger: PrecomputedChargerMatches? = null,
         vehicleLengthMeters: Double? = null,
+        vehicleHeightMeters: Double? = null,
         clock: PlaceClock = defaultPlaceClock(),
     ): RankedResults {
         val tagSearch = parseTagSearch(query)
@@ -334,9 +371,7 @@ object SearchRanking {
         val combinedOffline = if (overpass.isEmpty()) offline else overpass + offline
         val mergedFactsByOsm = mergeFactsByOsm(keptFacts, combinedOffline)
         val filterByLength =
-            vehicleLengthMeters != null &&
-                vehicleLengthMeters.isFinite() &&
-                vehicleLengthMeters > 0.0 &&
+            (vehicleLengthMeters.usableVehicleSize() != null || vehicleHeightMeters.usableVehicleSize() != null) &&
                 category?.hidesTooShortForVehicle() == true
         val ranked =
             when {
@@ -384,7 +419,13 @@ object SearchRanking {
                         val withView =
                             area.view?.let { v -> mergedTagged.map { row -> row.copy(inView = row.place.point?.let(v::contains) == true) } }
                                 ?: mergedTagged
-                        val (tooShortRows, fittingRows) = withView.partition { it.tooShortForVehicle(vehicleLengthMeters) }
+                        val (tooShortRows, fittingRows) =
+                            withView.partition {
+                                it.tooSmallForVehicle(
+                                    vehicleLengthMeters,
+                                    vehicleHeightMeters,
+                                )
+                            }
                         val hiddenCount =
                             if (scope == SearchScope.ThisArea && area.view != null) {
                                 tooShortRows.count { it.inView == true }
@@ -560,7 +601,7 @@ object SearchRanking {
                                 if (filterByLength) {
                                     withFactsFilter.filter { row ->
                                         !(matchesByUri[row.place.uri] != true && isExactSettlement(row)) &&
-                                            row.tooShortForVehicle(vehicleLengthMeters)
+                                            row.tooSmallForVehicle(vehicleLengthMeters, vehicleHeightMeters)
                                     }
                                 } else {
                                     emptyList()

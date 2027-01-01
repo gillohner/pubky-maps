@@ -117,7 +117,7 @@ With an empty field the page shows, in this order:
   | Photon does not answer | "Search is not answering: no addresses or streets", or with your offline maps "Search is not answering: places from your offline maps" |
   | Pinakes does not answer | "Pubky places are not answering" |
   | Live charger status does not answer (in Netherlands EV charging search) | "Live charger status is not answering" |
-  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", in offline maps that lack the required tag (such as `LPG`) "Your offline maps don't say who sells LPG" (or "Your offline maps don't hold those details"), when every site is shorter than **My vehicle** "1 place here is shorter than your vehicle" / "N places here are shorter than your vehicle", for a kind of place "Nothing to list for “cafe”: the map marks any in view" (with the map further out than zoom 14: "Nothing to list for “cafe”: zoom in to see any on the map", tappable on the results) |
+  | Nothing found | "No results for “…”", in **This area** "Nothing in this area matches “…”", in your offline maps "Nothing in your offline maps matches “…”", in offline maps that lack the required tag (such as `LPG`) "Your offline maps don't say who sells LPG" (or "Your offline maps don't hold those details"), when every site is shorter or lower than **My vehicle** "1 place here is too small for your vehicle" / "N places here are too small for your vehicle", for a kind of place "Nothing to list for “cafe”: the map marks any in view" (with the map further out than zoom 14: "Nothing to list for “cafe”: zoom in to see any on the map", tappable on the results) |
   | A search for events | Pinakes not answering: "Events are not answering. Check the server lists in Settings.", without a connection "Events need a connection. Check your connection.", in Offline mode "Events need a connection: Offline mode is on"; none found: "No upcoming events nearby", in **This area** "No upcoming events in this area" |
   | A `#tag` search | Pinakes not answering: "Pubky tags are not answering. Check the server lists in Settings.", without a connection "Pubky tags need a connection. Check your connection.", in Offline mode "Pubky tags need a connection: Offline mode is on"; none found: "No results for “…”" or "Nothing in this area matches “…”" |
 
@@ -297,7 +297,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   `rv park`, `rv site`, `dump station`, `camper service`, `campervan`, `motorhome`, and
   `campsite`/`camping` for campsites) while leaving
   general words such as `caravan`, `camper` or `fresh water` as plain name searches, and carry
-  motorhome access, power supply, fresh/drinking water, dump station, max length, season and fee
+  motorhome access, power supply, fresh/drinking water, dump station, max length, max height (not on
+  the row of a car park or petrol station that says nothing else for motorhomes), season and fee
   into search result rows and opened place pages. Searching for `LPG` (`autogas`, `GPL`, `GLP`)
   narrows `amenity=fuel` queries in Overpass and offline regions/areas by `fuel:lpg=yes|only`,
   skips asking Pinakes for all petrol stations by category, hides base-map tile fuel badges that
@@ -314,8 +315,10 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   each place's own kind icon (motorhome site, campsite or parking), show price or `"Free"` and
   small power, water and dump icons on the first line where known (short prices inline, long tariffs
   shown as `"Paid"` while the full text stays on the place page), and hide overnight/camping
-  sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**
-  (sites with no, unparseable or mixed `maxlength` stay in). Overnight, motorhome and campsite
+  sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**, or
+  whose `maxheight` (such as a car park's barrier) is lower than its height (sites with no,
+  unparseable or mixed `maxlength` or `maxheight`, or a `maxheight` of `below_default` or `no_sign`,
+  stay in). Overnight, motorhome and campsite
   category searches (and free-text searches whose listed results are all overnight sites) also offer
   **Free**, **Power**, **Water**, **Dump**, **Toilets** (`toilets=yes`, also for customers),
   **Showers** (`shower=yes|hot|cold`, also for customers), **Dogs allowed** (`dog=yes|leashed|unleashed|designated|permissive`;
@@ -347,7 +350,7 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   swipeable bottom card shows each spot's photo (from cached place data or Pinakes, falling back to
   its kind icon), name, star rating (from cached reviews or saved ratings, or from Mangrove once
   after resting for one second on a card you swiped or tapped to — never on the unchosen first
-  card), price or kind, distance, service icons, opening status, max length, and a **Directions**
+  card), price or kind, distance, service icons, opening status, max length and max height, and a **Directions**
   button into route planning when the spot has coordinates (three taps from the idle map), with a
   muted status line above the card when Pubky places, map places, or offline search sources leave
   results incomplete. Tapping the card opens its place page, and tapping a pin focuses its card.

@@ -564,6 +564,7 @@ internal fun OvernightSpotCard(
             schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
         }
     val maxLengthText = remember(result.osmDetails) { result.osmDetails?.maxLength }
+    val maxHeightText = remember(result.osmDetails) { result.osmDetails?.maxHeight }
     val lastStayText = remember(result.stay) { result.stay?.lastStayText() }
     val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_CARD_THRESHOLD
     val a11yActions =
@@ -748,6 +749,7 @@ internal fun OvernightSpotCard(
                                 summary?.hasDump == true ||
                                 opening != null ||
                                 maxLengthText != null ||
+                                maxHeightText != null ||
                                 lastStayText != null
                         if (hasServices) {
                             FlowRow(
@@ -765,9 +767,9 @@ internal fun OvernightSpotCard(
                                         color = if (opening.open) successColor else MaterialTheme.colorScheme.error,
                                     )
                                 }
-                                if (maxLengthText != null) {
+                                for (limit in listOfNotNull(maxLengthText, maxHeightText)) {
                                     Text(
-                                        text = maxLengthText,
+                                        text = limit,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

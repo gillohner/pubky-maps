@@ -59,8 +59,8 @@ data class SearchCategory(
     internal fun isCampsiteOnlyCategory(): Boolean = tags == listOf(CAMP_SITE_TAG)
 
     /**
-     * Whether sites in this category carry `maxlength` constraints that should hide places shorter
-     * than Settings → My vehicle length.
+     * Whether sites in this category carry `maxlength` or `maxheight` limits that should hide places
+     * shorter or lower than Settings → My vehicle.
      */
     internal fun hidesTooShortForVehicle(): Boolean = tagFacts.isNotEmpty() || tags.any { (it.key to it.value) in MOTORHOME_SEARCH_TAGS }
 }
