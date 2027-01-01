@@ -7621,6 +7621,59 @@ class SearchControllerTest {
             assertTrue(c.state.value.offersOvernightFilter)
         }
 
+    /**
+     * A text search whose results are all sites tagged with both kinds in a `;` list
+     * (`tourism=caravan_site;camp_site`) offers the overnight chips, as one tagged `caravan_site` or `camp_site`
+     * alone does; before, only the whole value was compared, so such sites did not count as overnight sites.
+     */
+    @Test
+    fun aTextSearchWhoseSitesAreCaravanAndCampSitesInASemicolonListOffersTheOvernightChips() =
+        runTest {
+            search.photonDown = true
+            search.pinakesDown = true
+            search.viewDown = true
+            val cities =
+                listOf(
+                    // Tokyo (Japanese names), Nairobi and São Paulo.
+                    Triple("キャンプ", GeoPoint(35.681, 139.767), listOf("若洲キャンプ場", "キャンプ村")),
+                    Triple("camp", GeoPoint(-1.286, 36.817), listOf("Nairobi Camp", "Karen Camp")),
+                    Triple("camping", GeoPoint(-23.55, -46.633), listOf("Camping Paulista", "Camping Serra")),
+                )
+            for ((query, centre, names) in cities) {
+                val here =
+                    SearchArea(
+                        centre = centre,
+                        zoom = 13.0,
+                        halfDiagonalMeters = 3_000.0,
+                        view = GeoBox(centre.lon - 0.03, centre.lat - 0.02, centre.lon + 0.03, centre.lat + 0.02),
+                    )
+                offlinePlaces =
+                    names.mapIndexed { i, name ->
+                        val value = if (i == 0) "caravan_site;camp_site" else " Camp_Site ; caravan_site"
+                        OfflinePlace(
+                            name = name,
+                            osm = OsmId(OsmType.Way, 7681L + i),
+                            key = "tourism",
+                            value = value,
+                            category = categoryOf("tourism", value, null),
+                            point = GeoPoint(centre.lat + 0.001 * (i + 1), centre.lon),
+                            facts = mapOf("tourism" to value),
+                        )
+                    }
+                val c = controller()
+                c.startEditing()
+                c.onQueryChange(query, here)
+                c.submit(here)
+                advanceUntilIdle()
+                val listed =
+                    c.state.value.listed
+                        .map { it.place.title }
+                        .toSet()
+                assertEquals(names.toSet(), listed, query)
+                assertTrue(c.state.value.offersOvernightFilter, query)
+            }
+        }
+
     @Test
     fun switchingToEventsOrTagFilterClearsActiveOvernightFilter() =
         runTest {

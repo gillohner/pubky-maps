@@ -326,7 +326,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   rest areas, motorway services and farms with `motorhome=yes|designated|permissive`): a road,
   building, shop or petrol station the search finds by its name stays in whatever its `maxheight` or
   `maxlength` says, also with `motorhome=yes`. Overnight, motorhome and campsite
-  category searches (and free-text searches whose listed results are all overnight sites) also offer
+  category searches (and free-text searches, also along a route, whose listed results are all
+  overnight sites, a site tagged `caravan_site;camp_site` among them) also offer
   **Free**, **Power**, **Water**, **Dump**, **Toilets** (`toilets=yes`, also for customers),
   **Showers** (`shower=yes|hot|cold`, also for customers), **Dogs allowed** (`dog=yes|leashed|unleashed|designated|permissive`;
   a café's `dog=outside` is no pitch for a dog), **Laundry** (a washing machine, `washing_machine=yes`, also
