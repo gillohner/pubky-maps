@@ -114,12 +114,25 @@ data class SleptHerePost(
 )
 
 /**
- * Returns true when [PlacePageState] is a motorhome site, campsite or car park, or a point of its own
- * (a dropped pin, typed coordinates, a saved point, a GPX waypoint): a spot to sleep that no map has, such as a quiet lay-by, is
- * written as a stay on its `geo:` point. A stay post alone does not make a place one: anyone can
- * write "Slept here" on a café, and the row would then show there for all.
+ * Returns true when [PlacePageState] is a motorhome site, campsite or car park, a point of its own
+ * (a dropped pin, typed coordinates, a saved point, a GPX waypoint), or a bare `geo:` point someone
+ * put on Pubky ([isBareGeoPoint], known to Pinakes): a spot to sleep that no map has, such as a
+ * quiet lay-by, is written as a stay on its `geo:` point, and a second stay there goes on the same
+ * link, so the stays of one spot gather on one page. A `geo:` link Pinakes does not know (another
+ * app's shared position) is not on Pubky: its point could be where the user stands, to the metre,
+ * and a stay on it would go out with no Spot choice. A stay post alone does not make a place one:
+ * anyone can write "Slept here" on a café, and the row would then show there for all.
  */
-fun PlacePageState.isOvernightStayPlace(): Boolean = place.source == PlaceSource.Coordinates || isOvernightSite()
+fun PlacePageState.isOvernightStayPlace(): Boolean =
+    place.source == PlaceSource.Coordinates ||
+        (place.source == PlaceSource.Pinakes && isBareGeoPoint(place.uri)) ||
+        isOvernightSite()
+
+/**
+ * True when [uri] is a `geo:` link that names a point and nothing else ("geo:47.066,8.407"): no
+ * search or name (`?q=`), which another app's link to a café or a shop has.
+ */
+fun isBareGeoPoint(uri: String): Boolean = uri.startsWith("geo:", ignoreCase = true) && '?' !in uri && geoLinkPoint(uri) != null
 
 /** Returns true when [PlacePageState] is a motorhome site, campsite or car park of a map or a card. */
 fun PlacePageState.isOvernightSite(): Boolean {

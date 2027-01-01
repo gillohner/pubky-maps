@@ -426,6 +426,39 @@ class PlaceWritesTest {
         }
 
     @Test
+    fun aPointSomeonePutOnPubkyOffersSleptHereOnItsOwnLink() =
+        runTest {
+            val writes = controller()
+            runCurrent()
+            // Someone's stay spot outside Nairobi, opened from the map's Pubky places.
+            val spot =
+                PlacePageState(
+                    place = PlaceRef("geo:-1.292,36.822", "-1.292, 36.822", GeoPoint(-1.292, 36.822), null, PlaceSource.Pinakes),
+                    loading = emptySet(),
+                )
+            val actions =
+                placeWriteActions(page = spot, own = OwnData(viewer = ME), writes = writes, onWrite = {
+                    _,
+                    _,
+                    ->
+                }, onOpenSleptHere = {})
+            assertNotNull(actions.onSleptHere)
+            // Not the user's own point: the stay goes on the spot's link, with no Spot choice to round it.
+            val target = spot.writeTarget()
+            assertEquals("geo:-1.292,36.822", target.uri)
+            assertFalse(target.pointPage)
+            // Another app's link to a café names it: no stay row for everyone there.
+            val cafe = spot.copy(place = spot.place.copy(uri = "geo:51.5074,-0.1278?q=Caf%C3%A9", source = PlaceSource.LinkText))
+            assertNull(
+                placeWriteActions(page = cafe, own = OwnData(viewer = ME), writes = writes, onWrite = {
+                    _,
+                    _,
+                    ->
+                }, onOpenSleptHere = {}).onSleptHere,
+            )
+        }
+
+    @Test
     fun placeWriteActionsRouteWritesAndSignInGates() =
         runTest {
             settings =

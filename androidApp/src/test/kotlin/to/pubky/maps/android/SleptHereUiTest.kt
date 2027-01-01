@@ -512,6 +512,46 @@ class SleptHereUiTest {
     }
 
     @Test
+    fun aStayOnAPointSomeonePutOnPubkyDoesNotSayItsPhotoKeepsItsLocation() {
+        lateinit var state: PlaceComposerState
+        compose.setContent {
+            state = rememberPlaceComposerState("geo:-33.868,151.207")
+            PubkyMapsTheme {
+                PlaceComposerSheet(
+                    visible = state.open,
+                    placeName = "-33.868, 151.207",
+                    draft = state.activeDraft(),
+                    onTextChange = state::updateText,
+                    onRatingChange = state::updateRating,
+                    onChoosePhotos = {},
+                    onTakePhoto = null,
+                    onRemovePhoto = state::removePhoto,
+                    onAltChange = state::updateAlt,
+                    onPost = {},
+                    onClose = state::close,
+                    today = today,
+                    geoPoint = true,
+                )
+            }
+        }
+        val kept = "Camera photo keeps its location (Photo locations: Public)."
+        val photo = PreparedPhoto(byteArrayOf(1), "image/jpeg", 4, 3, keptLocation = true, removedLocation = false)
+        compose.runOnIdle {
+            state.openSleptHere()
+            state.onPhotoResult(PhotoResult.Ready(photo))
+        }
+        compose.waitForIdle()
+        // No Spot choice there: the stay goes on the spot's link, its photos without their spot.
+        assertTrue(compose.onAllNodesWithText("Within about 100 m").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText(kept).fetchSemanticsNodes().isEmpty())
+
+        compose.runOnIdle { state.open() }
+        compose.waitForIdle()
+        // An ordinary post there keeps the photo's spot, as Photo locations says.
+        compose.onNodeWithText(kept).assertExists()
+    }
+
+    @Test
     fun composerStateRestoresSleptHereDraftAcrossRecreation() {
         val restoration = StateRestorationTester(compose)
         lateinit var currentMode: ComposerMode

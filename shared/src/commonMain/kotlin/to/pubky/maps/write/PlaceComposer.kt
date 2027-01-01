@@ -206,13 +206,27 @@ data class PlaceComposerDraft(
     fun roundsSpot(pointPage: Boolean): Boolean = mode == ComposerMode.SleptHere && spot == SleptSpot.Rounded && pointPage
 
     /**
-     * The photos as they are sent to [target]: without their GPS spot when [roundsSpot], decided when
-     * the post is sent, so the order of picking a photo, switching to Slept here or to Within about
-     * 100 m, or restoring the draft does not matter. Null when a photo's spot could not be removed.
+     * True when this draft's photos go without their GPS spot, whatever Photo locations says: a stay
+     * on a point of its own with a Spot choice ([spotChoice]) when it is [SleptSpot.Rounded]
+     * ([roundsSpot]), and any other stay on a `geo:` point ([geoPoint]), such as a spot someone put on
+     * Pubky: the point says where the spot is, a photo's spot could say more, to the metre where the
+     * person slept.
+     */
+    fun photosWithoutLocation(
+        spotChoice: Boolean,
+        geoPoint: Boolean,
+    ): Boolean = if (spotChoice) roundsSpot(pointPage = true) else mode == ComposerMode.SleptHere && geoPoint
+
+    /**
+     * The photos as they are sent to [target]: without their GPS spot when [photosWithoutLocation],
+     * decided when the post is sent, so the order of picking a photo, switching to Slept here or to
+     * Within about 100 m, or restoring the draft does not matter. Null when a photo's spot could not
+     * be removed.
      */
     fun sendPhotos(target: WriteTarget): List<ComposerPhoto>? {
-        // As sendTarget and the sheet's Spot choice: only a point of its own with its point known.
-        if (!roundsSpot(target.pointPage && target.point != null)) return photos
+        // As sendTarget and the sheet's Spot choice: only a point of its own with its point known has one.
+        val spotChoice = target.pointPage && target.point != null
+        if (!photosWithoutLocation(spotChoice, geoPoint = target.uri.startsWith("geo:", ignoreCase = true))) return photos
         return photos.map { item -> item.copy(photo = item.photo.withoutLocation() ?: return null) }
     }
 
@@ -462,7 +476,8 @@ class PlaceComposerState(
         val submitText = currentDraft.formattedText(today) ?: return
         val photos = currentDraft.sendPhotos(target)
         if (photos == null) {
-            draft = draft.copy(error = "A photo's location could not be removed. Remove the photo or choose Exact point.")
+            val choose = if (target.pointPage && target.point != null) " or choose Exact point" else ""
+            draft = draft.copy(error = "A photo's location could not be removed. Remove the photo$choose.")
             return
         }
         postingPlaces.value = postingPlaces.value + targetUri
@@ -625,6 +640,8 @@ fun PlaceComposerSheet(
     onSpotChange: ((SleptSpot) -> Unit)? = null,
     /** The point a [SleptSpot.Rounded] stay is written on, said under the choice ([roundedSpot]). */
     roundedPoint: GeoPoint? = null,
+    /** The place is a `geo:` point: a stay on it sends its photos without their spot ([PlaceComposerDraft.photosWithoutLocation]). */
+    geoPoint: Boolean = false,
 ) {
     // Composed while open, and while it slides out after.
     var composed by remember { mutableStateOf(false) }
@@ -707,6 +724,7 @@ fun PlaceComposerSheet(
                 onLegalSignsToggle = onLegalSignsToggle,
                 onSpotChange = onSpotChange,
                 roundedPoint = roundedPoint,
+                geoPoint = geoPoint,
                 onChoosePhotos = onChoosePhotos,
                 onTakePhoto = onTakePhoto,
                 onRemovePhoto = onRemovePhoto,
@@ -828,6 +846,7 @@ private fun PlaceComposerBody(
     onLegalSignsToggle: (SleptLegalSigns) -> Unit,
     onSpotChange: ((SleptSpot) -> Unit)?,
     roundedPoint: GeoPoint?,
+    geoPoint: Boolean,
     onChoosePhotos: (() -> Unit)?,
     onTakePhoto: (() -> Unit)?,
     onRemovePhoto: (Int) -> Unit,
@@ -925,8 +944,10 @@ private fun PlaceComposerBody(
         draft.error?.let { error ->
             Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
-        // A stay within about 100 m sends its photos without their spot (PlaceComposerDraft.sendPhotos).
-        if (draft.photos.any { it.photo.keptLocation } && !draft.roundsSpot(pointPage = onSpotChange != null)) {
+        // A stay within about 100 m, or on a point someone put on Pubky, sends its photos without their spot (PlaceComposerDraft.sendPhotos).
+        if (draft.photos.any { it.photo.keptLocation } &&
+            !draft.photosWithoutLocation(spotChoice = onSpotChange != null, geoPoint = geoPoint)
+        ) {
             Text(
                 "Camera photo keeps its location (Photo locations: Public).",
                 style = MaterialTheme.typography.bodySmall,

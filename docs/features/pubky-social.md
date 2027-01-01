@@ -188,8 +188,9 @@ re-attached after an activity restart.
   dropped with a message. Each photo is re-encoded on the phone as JPEG (HEIC too), stripping camera
   and phone details and, unless Photo locations is Public, its GPS spot (when a camera photo keeps
   its location, the composer says so). A **Slept here** stay **Within about 100 m** on a point of
-  its own sends its photos without their spot whatever Photo locations says, and so does a photo
-  added later to a stay on a `geo:` point while editing it.
+  its own sends its photos without their spot whatever Photo locations says, as does any other
+  stay on a `geo:` link (Exact point on a point of its own aside) and a photo added later to a stay
+  on a `geo:` point while editing it.
 - Each attached photo shows as a thumbnail with an **×** button to remove it and a small **Alt**
   pill (with a check mark when filled, scaling with the font size) that opens an optional
   description field (up to 1000 characters, counter from 800 on) for people who cannot see the

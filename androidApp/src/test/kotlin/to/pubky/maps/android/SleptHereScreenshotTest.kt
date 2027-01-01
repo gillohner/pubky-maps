@@ -226,6 +226,58 @@ class SleptHereScreenshotTest {
         PlaceholderMap(placePage = slot)
     }
 
+    /** Someone's stay spot in the Blue Mountains, opened from the map's Pubky places: its stays and Slept here to add one. */
+    private val spotPage =
+        PlacePageState(
+            place =
+                PlaceRef(
+                    uri = "geo:-33.711,150.312",
+                    name = "-33.711, 150.312",
+                    point = GeoPoint(-33.711, 150.312),
+                    osm = null,
+                    source = PlaceSource.Pinakes,
+                ),
+            social = PlaceSocial(emptyList(), emptyList(), 1, 0),
+            people = carParkPage.people,
+            posts =
+                listOf(
+                    PlacePost(
+                        uri = "pubky://$ben/pub/social/v1/posts/C",
+                        author = ben,
+                        kind = "note",
+                        content =
+                            formatSleptHerePost(
+                                nightDate = LocalDate.parse("2026-12-29"),
+                                rating = 8,
+                                quiet = SleptQuiet.Quiet,
+                                level = SleptLevel.Level,
+                                legalSigns = SleptLegalSigns.NoneSeen,
+                                note = "Gravel lay-by off the road, room for two vans.",
+                            ),
+                        indexedAt = 1_798_600_000_000,
+                        images = emptyList(),
+                    ),
+                ),
+            viewer = me,
+            loading = emptySet(),
+        )
+
+    @Composable
+    private fun SpotScreen() {
+        val slot =
+            PlacePageSlot(
+                full = true,
+                sheet = { frame ->
+                    PlaceSheet(spotPage, context, actions, SheetStop.Full, {}, frame)
+                },
+                panel = { modifier ->
+                    PlacePanel(spotPage, context, actions, modifier)
+                },
+                composerOpen = false,
+            )
+        PlaceholderMap(placePage = slot)
+    }
+
     @Composable
     private fun SleptHereComposerScreen() {
         val draft =
@@ -331,6 +383,18 @@ class SleptHereScreenshotTest {
     @Test
     fun pinStayComposerLargeFontPhoneLight() =
         capture("slept-here-pin-composer", Device.Phone, dark = false, largeFont = true) { PinStayComposerScreen() }
+
+    @Test
+    fun spotSleptHerePhoneLight() = capture("slept-here-pubky-spot", Device.Phone, dark = false) { SpotScreen() }
+
+    @Test
+    fun spotSleptHerePhoneDark() = capture("slept-here-pubky-spot", Device.Phone, dark = true) { SpotScreen() }
+
+    @Test
+    fun spotSleptHereTabletLight() = capture("slept-here-pubky-spot", Device.Tablet, dark = false) { SpotScreen() }
+
+    @Test
+    fun spotSleptHereTabletDark() = capture("slept-here-pubky-spot", Device.Tablet, dark = true) { SpotScreen() }
 
     @Test
     fun placeSleptHerePhoneLight() = capture("place-slept-here", Device.Phone, dark = false) { CarParkScreen() }

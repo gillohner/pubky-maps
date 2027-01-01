@@ -11,7 +11,8 @@ on Pubky. It opens from search, from the map, and from links of other apps.
 - Get [directions](directions.md) to it, or start directions from it (**Start here**).
 - Share it or open it in another map app (**Open in**).
 - Signed in: Bookmark it, Tag it, log an overnight stay (**Slept here** on any motorhome site,
-  campsite or car park, and on a point of its own for a spot no map has), write a Post, add a photo, add it to a collection (see
+  campsite or car park, on a point of its own for a spot no map has, and on a spot someone else put
+  on Pubky), write a Post, add a photo, add it to a collection (see
   [Pubky social](pubky-social.md)).
 - [Correct this place](osm-account.md#correcting-a-place) (for OpenStreetMap places) or
   [Report a map problem](map-notes.md) to OpenStreetMap's mappers (for OpenStreetMap places,
@@ -238,7 +239,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    NDW Open Data` in Map data) without OpenStreetMap edits, map-problem reports, Pinakes resolve,
    or Nexus lookups.
 9. **Posts**: a single section holding a **Slept here** row on any motorhome site, campsite, car
-   park or point of its own (see [Dropped pins](#dropped-pins); when signed in, opening the stay sheet for night date, quietness, levelness, legal signs
+   park, point of its own or bare `geo:` point Pinakes knows (see [Dropped pins](#dropped-pins); when signed in, opening the stay sheet for night date, quietness, levelness, legal signs
    seen, half-star rating, photos and optional note), followed by a borderless **Share your
    experience** prompt row at the top (opening the composer bottom sheet when signed in, or sign-in
    when signed out) and the posts about the place from Nexus and your own posts written here, with
@@ -348,6 +349,15 @@ coordinates, a saved point and a GPX waypoint offer the same. The page of a poin
 no server, so it shows only your own stays, not other people's; the Post is public for any Pubky
 app to read. Posts on a point of its own show their relative time
 ("2 h ago") unless a stay is among them.
+
+Other people's spots show on the map as [Pubky places](map.md#pubky-places-on-the-map). The page of
+a bare `geo:` point that Pinakes knows (one that names a point and nothing else, such as
+"geo:-33.711,150.312") has **Slept here** too, with their stays under **Posts** (dated by night).
+Your stay there goes on the same link, so the stays of one spot gather on one page: the sheet has
+no Spot choice, as the point is already public, and its photos go without their GPS spot whatever
+Photo locations says. No **Slept here** row is added to a `geo:` link that names a place (`?q=` a
+café, or any other part after the point), nor to a position another app shared that Pinakes does
+not know: it could be where you stand, to the metre; drop a pin there for the Spot choice.
 
 ## Overture Maps places
 

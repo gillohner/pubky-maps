@@ -43,6 +43,9 @@ class StayPhotoLocationTest {
 
     private val pin = WriteTarget("geo:51.50733,-0.12765", null, GeoPoint(51.50733, -0.12765), pointPage = true)
     private val site = WriteTarget("https://www.openstreetmap.org/node/1", "Site", GeoPoint(35.6762, 139.6503))
+
+    /** Someone's stay spot on Pubky (not the user's own point): no Spot choice, the stay goes on its link. */
+    private val spot = WriteTarget("geo:-1.292,36.822", null, GeoPoint(-1.292, 36.822))
     private val today = LocalDate(2027, 1, 1)
 
     private fun sentPhotos(
@@ -128,6 +131,42 @@ class StayPhotoLocationTest {
             assertContentEquals(located, only.bytes)
             assertTrue(only.keptLocation)
         }
+    }
+
+    @Test
+    fun aStayOnAPointSomeonePutOnPubkySendsItsPhotosWithoutTheirSpot() {
+        val stay =
+            sentPhotos(spot) {
+                onPhotoResult(PhotoResult.Ready(photo(keptLocation = true)))
+                openSleptHere()
+            }
+        val only = assertNotNull(stay).single()
+        assertContentEquals(clean, only.bytes)
+        assertFalse(only.keptLocation)
+        // An ordinary Post there keeps what Photo locations says.
+        val post =
+            sentPhotos(spot) {
+                open()
+                onPhotoResult(PhotoResult.Ready(photo(keptLocation = true)))
+            }
+        assertContentEquals(located, assertNotNull(post).single().bytes)
+        val draft = PlaceComposerDraft(mode = ComposerMode.SleptHere)
+        assertTrue(draft.photosWithoutLocation(spotChoice = false, geoPoint = true))
+        assertFalse(draft.photosWithoutLocation(spotChoice = false, geoPoint = false))
+        assertFalse(draft.copy(spot = SleptSpot.Exact).photosWithoutLocation(spotChoice = true, geoPoint = true))
+        assertFalse(draft.copy(mode = ComposerMode.Post).photosWithoutLocation(spotChoice = false, geoPoint = true))
+    }
+
+    @Test
+    fun aPhotoWhoseSpotCannotBeRemovedOnAPointSomeonePutOnPubkyOffersNoExactPoint() {
+        val broken = PreparedPhoto(soi, "image/jpeg", 4, 3, keptLocation = true, removedLocation = false)
+        val state = PlaceComposerState(placeUri = spot.uri)
+        state.openSleptHere()
+        state.onPhotoResult(PhotoResult.Ready(broken))
+        var sent = false
+        state.submit(target = spot, targetUri = spot.uri, typedPosts = false, today = today) { _, _, _, _, _ -> sent = true }
+        assertFalse(sent)
+        assertEquals("A photo's location could not be removed. Remove the photo.", state.draft.error)
     }
 
     @Test
