@@ -1325,7 +1325,8 @@ private fun ResultRow(
         remember(result.event, now, place.point) {
             result.event?.let { event -> now?.let { eventTimeText(event, it.now, event.zoneOf(place.point, it.phoneZone)) } }
         }
-    val facts = resultFacts(result, distanceText(userLocation, place.point, currentDistanceUnit), eventLine)
+    val unit = currentDistanceUnit
+    val facts = resultFacts(result, distanceText(userLocation, place.point, unit), eventLine)
     val nowEpochSec = now?.now?.epochSeconds ?: result.fuelPrices?.meta?.fetchedAt ?: 0L
     val fuelSummary =
         remember(result.fuelPrices, preferredFuelGrade, nowEpochSec) {
@@ -1351,11 +1352,13 @@ private fun ResultRow(
             includeMissingPlug,
             fuelSummary == null,
             overnightSummary == null,
+            unit,
         ) {
             result.rowDetailsSummary(
                 includeMissingPlug,
                 includeFuels = fuelSummary == null,
                 includeOvernightAmenities = overnightSummary == null,
+                unit = unit,
             )
         }
     ListRow(

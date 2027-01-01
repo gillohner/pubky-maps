@@ -567,8 +567,9 @@ internal fun OvernightSpotCard(
         remember(schedule, now, place.point) {
             schedule?.let { s -> now?.at(place.point)?.let { local -> openingLine(s.status(local), local) } }
         }
-    val maxLengthText = remember(result.osmDetails) { result.osmDetails?.maxLength }
-    val maxHeightText = remember(result.osmDetails) { result.osmDetails?.maxHeight }
+    val unit = currentDistanceUnit
+    val maxLengthText = remember(result.osmDetails, unit) { result.osmDetails?.maxLengthText(unit) }
+    val maxHeightText = remember(result.osmDetails, unit) { result.osmDetails?.maxHeightText(unit) }
     val lastStayText = remember(result.stay) { result.stay?.lastStayText() }
     val largeFont = LocalDensity.current.fontScale >= LARGE_FONT_CARD_THRESHOLD
     val a11yActions =

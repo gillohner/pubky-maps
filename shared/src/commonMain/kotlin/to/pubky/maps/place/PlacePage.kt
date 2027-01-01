@@ -157,6 +157,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -1811,8 +1812,8 @@ private fun OsmDetailRows(
         osm.powerSupply?.let { DetailRow(AppIcons.Bolt, it) }
         osm.waterPoint?.let { DetailRow(AppIcons.WaterDrop, it) }
         osm.dumpStation?.let { DetailRow(AppIcons.Info, it) }
-        osm.maxLength?.let { DetailRow(AppIcons.Straighten, it) }
-        osm.maxHeight?.let { DetailRow(AppIcons.Height, it) }
+        osm.maxLengthText(currentDistanceUnit)?.let { DetailRow(AppIcons.Straighten, it) }
+        osm.maxHeightText(currentDistanceUnit)?.let { DetailRow(AppIcons.Height, it) }
         osm.season?.let { DetailRow(AppIcons.Event, it) }
         osm.toilets?.let { DetailRow(AppIcons.Wc, it) }
         osm.shower?.let { DetailRow(AppIcons.Shower, it) }

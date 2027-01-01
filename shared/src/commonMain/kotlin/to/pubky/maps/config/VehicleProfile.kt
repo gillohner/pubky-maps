@@ -647,6 +647,28 @@ fun formatVehicleDimension(
     return "${formatCleanDecimal(rounded, twoDecimals)} ${vehicleDimensionUnitSuffix(dimension, unit)}"
 }
 
+/**
+ * Formats a place's size limit of [meters] (a car park's `maxheight`, a site's `maxlength`; a range when its tag lists
+ * several, as `2.5;3.5`) in [unit] as My vehicle shows [dimension] (`"2.1 m"`, `"6.8 ft"`, `"2.5–3.5 m"`), each end
+ * rounded down where My vehicle rounds up: a limit never reads higher than it is, so a vehicle shown no higher than it
+ * fits, and one exactly at it can read a tenth of a foot higher.
+ */
+fun formatVehicleLimit(
+    meters: ClosedFloatingPointRange<Double>,
+    dimension: VehicleDimension,
+    unit: DistanceUnit,
+): String {
+    val twoDecimals = usesTwoDecimals(dimension, unit)
+    val decimals = if (twoDecimals) TWO_DECIMALS else ONE_DECIMAL
+
+    fun roundedDown(value: Double): String =
+        formatCleanDecimal(floor(toDisplayValue(value, dimension, unit) * decimals + DISPLAY_ROUNDING_EPSILON) / decimals, twoDecimals)
+    val least = roundedDown(meters.start)
+    val most = roundedDown(meters.endInclusive)
+    val text = if (least == most) most else "$least–$most"
+    return "$text ${vehicleDimensionUnitSuffix(dimension, unit)}"
+}
+
 /** Numeric text prefilled when editing [dimension] in [unit]. */
 fun editVehicleDimensionText(
     canonicalValue: Double,

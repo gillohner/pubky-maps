@@ -191,8 +191,11 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    Belgium, or opens from its own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
    actions), motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
-   station and grey water / chemical toilet support, max length, max height (`maxheight`, such as a
-   car park's barrier: "Max height 2.1 m") and seasonal opening, toilets
+   station and grey water / chemical toilet support, max length and max height (`maxheight`, such as a
+   car park's barrier: "Max height 2.1 m", "Max height 6.8 ft", "Max height 2.5–3.5 m" when the tag lists
+   several; both in the unit of **Settings → Distance** as My vehicle shows its sizes, rounded down so a
+   limit never reads higher than it is, and left out when the value does not read as a size, such as
+   `low` or one under 10 cm) and seasonal opening, toilets
    (`toilets`), showers (`shower`: hot, cold) and dogs (`dog`: allowed, on a lead, outside only, none;
    a plain yes is left out where it repeats the kind: public toilets, showers, dog parks) and a laundry
    (`washing_machine`, `laundry`: "Washing machine", "Laundry", "No laundry"; left out on a launderette or dry cleaner),

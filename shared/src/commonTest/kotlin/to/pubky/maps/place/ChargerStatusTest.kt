@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import okio.Buffer
 import okio.IOException
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerEntry
 import to.pubky.maps.config.Service
@@ -477,7 +478,10 @@ class ChargerStatusTest {
             assertEquals("Allego Damrak", matchedRow.place.name)
             assertEquals("3 of 6 available", matchedRow.chargerStatus?.availabilitySummaryText())
             // Missing OSM socket:* tags are enriched from NDW instead of showing "Plug not known".
-            assertEquals("2× CCS 180 kW, 4× Type 2 22.1 kW", matchedRow.rowDetailsSummary(includeMissingPlug = true))
+            assertEquals(
+                "2× CCS 180 kW, 4× Type 2 22.1 kW",
+                matchedRow.rowDetailsSummary(includeMissingPlug = true, unit = DistanceUnit.Kilometres),
+            )
 
             // Filtering CCS + Available now keeps Allego (1 CCS free) and drops Fastned (0 CCS free) locally.
             controller.setChargerPlug("type2_combo")
@@ -701,7 +705,7 @@ class ChargerStatusTest {
                         ),
                     chargerStatus = res.index.stations.first(),
                 )
-            val summary = enriched.rowDetailsSummary(includeMissingPlug = true)
+            val summary = enriched.rowDetailsSummary(includeMissingPlug = true, unit = DistanceUnit.Kilometres)
             assertNotNull(summary)
             assertTrue(summary.contains("Paid"))
             assertTrue(summary.contains("CCS 180 kW"))

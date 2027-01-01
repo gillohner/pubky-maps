@@ -1,16 +1,17 @@
 package to.pubky.maps.search
 
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OsmDetails
-import to.pubky.maps.place.maxHeightText
 import to.pubky.maps.place.parseMaxHeightMeters
 import to.pubky.maps.place.placeDetailsSummaryText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -27,23 +28,62 @@ class VehicleHeightTest {
         }
         assertNull(parseMaxHeightMeters(mapOf("maxlength" to "2.1")))
 
-        assertEquals("Max height 2.1 m", maxHeightText(mapOf("maxheight" to "2,1m")))
-        assertEquals("Max height 7'6\"", maxHeightText(mapOf("maxheight" to "7'6\"")))
-        assertNull(maxHeightText(mapOf("maxheight" to "below_default")))
+        assertEquals("Max height 2.1 m", heightText("2,1m", DistanceUnit.Kilometres))
+        assertNull(heightText("below_default", DistanceUnit.Kilometres))
 
         val carPark = OsmDetails.from(mapOf("amenity" to "parking", "motorhome" to "yes", "maxheight" to "2.1"))!!
-        assertEquals("Max height 2.1 m", carPark.maxHeight)
+        assertEquals("Max height 2.1 m", carPark.maxHeightText(DistanceUnit.Kilometres))
         assertEquals(2.1, carPark.maxHeightMeters!!, 1e-6)
         assertTrue(carPark.hasMotorhomeFacts)
-        assertTrue("Max height 2.1 m" in placeDetailsSummaryText("P1", false, false, isMotorhomePlace = false, osm = carPark)!!)
+        assertTrue(
+            "Max height 2.1 m" in
+                placeDetailsSummaryText("P1", false, false, isMotorhomePlace = false, osm = carPark, unit = DistanceUnit.Kilometres)!!,
+        )
         // A plain car park's barrier is a line on its page, not a motorhome line on its search row.
         val plain = OsmDetails.from(mapOf("amenity" to "parking", "fee" to "yes", "maxheight" to "2.0"))!!
         assertEquals(false, plain.hasMotorhomeFacts)
         assertTrue(plain.hasDetailRows)
-        assertNull(placeDetailsSummaryText("Q-Park", false, false, isMotorhomePlace = false, osm = plain))
+        assertNull(placeDetailsSummaryText("Q-Park", false, false, isMotorhomePlace = false, osm = plain, unit = DistanceUnit.Kilometres))
         // Asked from Overpass and kept in offline areas with the other details.
         assertTrue("maxheight" in OsmDetails.KEYS)
         assertTrue("maxheight" in extraDetailKeysFor(OVERNIGHT_CATEGORY))
+    }
+
+    @Test
+    fun aSizeLimitReadsInTheDistanceUnitOfSettingsRoundedDownAndOnlyWhenItParses() {
+        // A New York garage signed in feet, read with Miles (feet) and with Kilometres.
+        assertEquals("Max height 12.5 ft", heightText("12'6\"", DistanceUnit.MilesFeet))
+        assertEquals("Max height 3.81 m", heightText("12'6\"", DistanceUnit.Kilometres))
+        assertEquals("Max height 7.5 ft", heightText("7'6\"", DistanceUnit.MilesFeet))
+        assertEquals("Max height 2.28 m", heightText("7'6\"", DistanceUnit.Kilometres))
+        // A Tokyo or Sydney car park in metres, read in feet (the UK's Miles, yards too): 6.89 ft is never "6.9 ft".
+        assertEquals("Max height 6.8 ft", heightText("2.1", DistanceUnit.MilesFeet))
+        assertEquals("Max height 6.8 ft", heightText("2.1 m", DistanceUnit.MilesYards))
+        assertEquals("Max height 2.3 m", heightText("2.3", DistanceUnit.Kilometres))
+        assertEquals("Max height 2.28 m", heightText("2.289", DistanceUnit.Kilometres))
+        // Two entrances or levels: both limits, never only the higher one the search compares with.
+        assertEquals("Max height 2.5–3.5 m", heightText("2.5;3.5", DistanceUnit.Kilometres))
+        assertEquals("Max height 8.2–11.4 ft", heightText("3.5;2.5", DistanceUnit.MilesFeet))
+        assertEquals("Max height 2.1 m", heightText("2.1;2.104", DistanceUnit.Kilometres))
+        assertEquals("Max length 27.8 ft", OsmDetails.from(mapOf("maxlength" to "8.5"))?.maxLengthText(DistanceUnit.MilesFeet))
+        assertEquals("Max length 8 m", OsmDetails.from(mapOf("maxlength" to "26'3\""))?.maxLengthText(DistanceUnit.Kilometres))
+        // What does not parse is no row, no search row part and no limit (before: "Max height low", "Max height 0;0").
+        for (value in listOf("low", "0;0", "2.1 (trucks)", "3 m;none", "0.004", "0.02", "2.1;0.05")) {
+            val details = OsmDetails.from(mapOf("amenity" to "parking", "motorhome" to "yes", "maxheight" to value))!!
+            assertNull(details.maxHeightText(DistanceUnit.Kilometres), value)
+            assertNull(details.maxHeightText(DistanceUnit.MilesFeet), value)
+            val row = placeDetailsSummaryText("P", false, false, isMotorhomePlace = false, osm = details, unit = DistanceUnit.Kilometres)
+            assertFalse(row.orEmpty().contains("Max height"), "$value -> $row")
+            // Nor a limit the search hides a site by.
+            assertNull(parseMaxHeightMeters(mapOf("maxheight" to value)), value)
+        }
+        assertNull(OsmDetails.from(mapOf("maxheight" to "low")))
+        assertNull(OsmDetails.from(mapOf("tourism" to "caravan_site", "maxlength" to "long"))?.maxLengthText(DistanceUnit.Kilometres))
+        // The search row says it in the same unit as the page.
+        val garage = OsmDetails.from(mapOf("amenity" to "parking", "motorhome" to "yes", "maxheight" to "12'6\""))!!
+        val garageRow =
+            placeDetailsSummaryText("Garage", false, false, isMotorhomePlace = false, osm = garage, unit = DistanceUnit.MilesFeet)
+        assertTrue("Max height 12.5 ft" in garageRow!!, garageRow)
     }
 
     @Test
@@ -145,4 +185,9 @@ class VehicleHeightTest {
         assertEquals(listOf("Wilson Parking Kent Street"), ranked.results.map { it.place.title })
         assertEquals(0, ranked.hiddenTooShortCount)
     }
+
+    private fun heightText(
+        maxheight: String,
+        unit: DistanceUnit,
+    ): String? = OsmDetails.from(mapOf("amenity" to "parking", "maxheight" to maxheight))?.maxHeightText(unit)
 }
