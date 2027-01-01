@@ -69,12 +69,14 @@ class OvernightViewScreenshotTest {
         largeFont: Boolean = false,
         staySpot: Boolean = false,
         firstName: String? = null,
+        photo: Boolean = true,
     ) {
         val theme = if (dark) "dark" else "light"
         val variant =
             (if (staySpot) "-stay-spot" else "") +
                 (if (largeFont) "-large-font" else "") +
-                (if (firstName != null) "-long-name" else "")
+                (if (firstName != null) "-long-name" else "") +
+                (if (photo) "" else "-no-photo")
         captureRoboImage(
             filePath = "screenshots/overnight-view$variant-${device.name.lowercase()}-$theme.png",
             roborazziComposeOptions =
@@ -89,7 +91,11 @@ class OvernightViewScreenshotTest {
                     if (staySpot) {
                         OvernightViewSampleScreen(staySpotState, katoomba)
                     } else {
-                        OvernightViewSampleScreen(if (firstName == null) sampleState else renamedFirst(firstName), ulm)
+                        OvernightViewSampleScreen(
+                            if (firstName == null) sampleState else renamedFirst(firstName),
+                            ulm,
+                            if (photo) sampleExtras else sampleExtras.mapValues { (_, extras) -> extras.copy(photoUrl = null) },
+                        )
                     }
                 }
             }
@@ -257,6 +263,7 @@ class OvernightViewScreenshotTest {
     private fun OvernightViewSampleScreen(
         state: SearchState,
         userLocation: GeoPoint,
+        extras: Map<String, OvernightSpotExtras> = sampleExtras,
     ) {
         val dark = isSystemInDarkTheme()
         MapScreen(
@@ -275,7 +282,7 @@ class OvernightViewScreenshotTest {
                     recents = emptyList(),
                     userLocation = userLocation,
                     actions = SearchActions(),
-                    overnightExtras = sampleExtras + (staySpotUri to checkNotNull(staySummary.overnightExtras())),
+                    overnightExtras = extras + (staySpotUri to checkNotNull(staySummary.overnightExtras())),
                 ),
         ) {
             Box(
@@ -295,6 +302,16 @@ class OvernightViewScreenshotTest {
 
     @Test
     fun overnightViewPhoneLargeFontLight() = capture(Device.Phone, dark = false, largeFont = true)
+
+    /**
+     * The photo has not come yet (or failed): the kind's icon holds the photo's place and the long
+     * name is already above it, so the card does not jump when the photo comes.
+     */
+    @Test
+    fun overnightViewPhoneLargeFontNoPhotoLight() = capture(Device.Phone, dark = false, largeFont = true, photo = false)
+
+    @Test
+    fun overnightViewPhoneNoPhotoDark() = capture(Device.Phone, dark = true, photo = false)
 
     /** Every word fits beside the photo, the whole name does not: it goes above the photo, whole. */
     @Test

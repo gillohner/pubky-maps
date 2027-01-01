@@ -4,8 +4,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -18,7 +20,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -50,7 +54,8 @@ import to.pubky.maps.ui.PubkyMapsTheme
  * The Overnight card's name keeps every word whole: a word wider than the room beside the photo
  * ("Wohnmobilstellplatz" at 200 % font) puts the name above the photo on the card's whole width;
  * so does a name that would take more than the card's lines beside it. A name that fits stays
- * beside it. Native graphics, so text is measured with real fonts.
+ * beside it, and the name keeps its place when the photo comes late or fails. Native graphics, so
+ * text is measured with real fonts.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -61,11 +66,17 @@ class OvernightCardLargeFontTest {
 
     private var width by mutableIntStateOf(412)
 
+    private var photoUrl by mutableStateOf<String?>(SPOT_PHOTO)
+
     private val osm = OsmId(OsmType.Node, 501L)
 
-    /** [StandInImage] with a tag, so the test finds where the photo is. */
+    /** [StandInImage] with a tag, so the test finds where the photo is; [BROKEN_PHOTO] fails to load. */
     private val taggedImage: RemoteImageContent = { url, description, modifier, public, scale, onError ->
-        StandInImage(url, description, modifier.testTag(PHOTO), public, scale, onError)
+        if (url == BROKEN_PHOTO) {
+            SideEffect { onError() }
+        } else {
+            StandInImage(url, description, modifier.testTag(PHOTO), public, scale, onError)
+        }
     }
 
     private fun spot(name: String) =
@@ -98,15 +109,16 @@ class OvernightCardLargeFontTest {
                 photon = SourceState.Answered,
                 pinakes = SourceState.Answered,
             )
-        val extras = if (photo) mapOf(osm.url to OvernightSpotExtras(photoUrl = "https://example.org/spot.jpg")) else emptyMap()
+        photoUrl = if (photo) SPOT_PHOTO else null
         compose.setContent {
+            val extras = photoUrl?.let { mapOf(osm.url to OvernightSpotExtras(photoUrl = it)) } ?: emptyMap()
             val density = LocalDensity.current
             CompositionLocalProvider(
                 LocalDensity provides Density(density.density, fontScale = fontScale),
                 LocalRemoteImage provides taggedImage,
             ) {
                 PubkyMapsTheme {
-                    Box(Modifier.width(width.dp)) {
+                    Box(Modifier.width(width.dp).testTag(PAGER)) {
                         OvernightBottomCardPager(
                             state = state,
                             userLocation = null,
@@ -202,17 +214,42 @@ class OvernightCardLargeFontTest {
     }
 
     @Test
-    fun withoutAPhotoTheKindsSmallerIconLeavesRoomAndNarrowerTheNameGoesAbove() {
-        val name = "Wohnmobilstellplatz Donaubad"
-        show(name, photo = false)
-        assertWhole(name, width)
-        // The card's padding plus its own: a name beside the 48 dp icon starts past 80 dp.
-        assertTrue("on a 412 dp phone the name (${titleBounds()}) is beside the icon", titleBounds().left > 80.dp)
+    fun aNameAboveThePhotoStaysAboveWhileThePhotoComesLateOrFails() = assertPlaceKept("Wohnmobilstellplatz Donaubad", above = true)
 
-        compose.runOnUiThread { width = 360 }
-        compose.waitForIdle()
-        assertWhole(name, width)
-        assertTrue("at 360 dp the name (${titleBounds()}) starts at the card's start edge", titleBounds().left < 40.dp)
+    @Test
+    fun aNameBesideThePhotoStaysBesideWhileThePhotoComesLateOrFails() = assertPlaceKept("Parkplatz Donauhalle", above = false)
+
+    /**
+     * A card first shown with the kind's icon, then given a photo (the Pinakes card came), then
+     * one that fails to load: [name] stays whole and [above] or beside the photo's place all along,
+     * and the card keeps its height. The card's padding plus its own: a name beside the photo's
+     * place starts past 80 dp, a name above it at the card's start edge.
+     */
+    private fun assertPlaceKept(
+        name: String,
+        above: Boolean,
+    ) {
+        show(name, photo = false)
+        for (w in listOf(360, 412)) {
+            var height: Dp? = null
+            for ((moment, url) in listOf("before the photo" to null, "with it" to SPOT_PHOTO, "after it failed" to BROKEN_PHOTO)) {
+                compose.runOnUiThread {
+                    width = w
+                    photoUrl = url
+                }
+                compose.waitForIdle()
+                assertWhole(name, w)
+                val title = titleBounds()
+                assertTrue(
+                    "\"$name\" ($title) is ${if (above) "above" else "beside"} the photo's place $moment at $w dp",
+                    if (above) title.left < 40.dp else title.left > 80.dp,
+                )
+                val pager = compose.onNodeWithTag(PAGER).getUnclippedBoundsInRoot()
+                val now = pager.bottom - pager.top
+                val first = height ?: now.also { height = it }
+                assertEquals("the card's height $moment at $w dp", first.value, now.value, 0.01f)
+            }
+        }
     }
 
     @Test
@@ -237,5 +274,8 @@ class OvernightCardLargeFontTest {
 
     private companion object {
         const val PHOTO = "overnight-card-photo"
+        const val PAGER = "overnight-card-pager"
+        const val SPOT_PHOTO = "https://example.org/spot.jpg"
+        const val BROKEN_PHOTO = "https://example.org/broken.jpg"
     }
 }
