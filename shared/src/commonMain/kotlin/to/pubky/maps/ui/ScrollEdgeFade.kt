@@ -85,28 +85,35 @@ internal fun Modifier.scrollEdgeFade(
  * height cap (the directions' waypoints at a large font, or one row tall on a landscape phone)
  * shows that it goes on. The fade is at most a quarter of the list's height, so a list one row tall
  * keeps that row readable. The layer reaches [shadowRoom] past the list's left and right sides, where
- * a lifted row's shadow falls.
+ * a lifted row's shadow falls. [strength] (read while drawing, 0 to 1) shortens both fades by that
+ * share: 0 draws the list unfaded, so a row held and dragged past an edge is never see-through.
  */
 internal fun Modifier.verticalScrollEdgeFade(
     state: LazyListState,
     length: Dp = ScrollEdgeFadeLength,
     shadowRoom: Dp = Space.sm,
-): Modifier = edgeFade(length, shadowRoom, vertical = true) { cap -> state.layoutInfo.hiddenBeyondEdges(cap) }
+    strength: () -> Float = { 1f },
+): Modifier = edgeFade(length, shadowRoom, vertical = true, strength) { cap -> state.layoutInfo.hiddenBeyondEdges(cap) }
 
 /**
  * Draws the fade; [hidden] gives the px hidden past the start and past the end, capped at its argument.
  * [vertical] fades the top and bottom instead of the sides. The fade is never longer than a quarter of
- * the scrolling side, which only a short list reaches.
+ * the scrolling side, which only a short list reaches. [strength] scales both fades, 0 to 1.
  */
 private fun Modifier.edgeFade(
     length: Dp,
     shadowRoom: Dp,
     vertical: Boolean = false,
+    strength: () -> Float = { 1f },
     hidden: (capPx: Int) -> Pair<Int, Int>,
 ): Modifier =
     drawWithContent {
         val side = if (vertical) size.height else size.width
-        val (before, after) = hidden(minOf(length.roundToPx(), (side / 4f).toInt()))
+        val share = strength().coerceIn(0f, 1f)
+        val (before, after) =
+            hidden(minOf(length.roundToPx(), (side / 4f).toInt())).let { (start, end) ->
+                (start * share).toInt() to (end * share).toInt()
+            }
         if (before == 0 && after == 0) {
             drawContent()
             return@drawWithContent
