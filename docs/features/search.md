@@ -91,7 +91,9 @@ With an empty field the page shows, in this order:
   ("Café · 790 m · Open · Closes 18:00": its kind, how far it is from you in the active
   [Distance](settings-and-servers.md#map) unit, and whether it is open), optional EV charging or
   fuel facts ("2× CCS 300 kW · Fastned · Paid · Contactless", **"Plug not known"**, or "Diesel,
-  Petrol 95, LPG, AdBlue"),
+  Petrol 95, LPG, AdBlue"; also on a place whose `amenity` is a `;` list such as
+  `parking;charging_station` or `fuel;car_wash`, which gets its charger status and fuel prices too,
+  and a car park first, such as `parking;charging_station`, keeps its price and icons line),
   and its address (repeating price, power, fresh water or dump labels is omitted when shown above). A place people referenced on Pubky has a small teal mark at the row's end, the
   badge such a place has on the map; TalkBack says "On Pubky". Fuel prices, EV/motorhome details,
   and facts wrap in full (`factsLine`, `keepFactSeparators`, `unbrokenFact` and `keepUnitSpaces`

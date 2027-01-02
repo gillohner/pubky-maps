@@ -35,6 +35,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceTimeZones
 import to.pubky.maps.place.defaultPlaceClock
 import to.pubky.maps.place.formatCoordinate
+import to.pubky.maps.place.osmTagValues
 import to.pubky.maps.status.ServiceHealth
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.write.LabelResult
@@ -3151,11 +3152,11 @@ class SearchController(
                         val fuelPoints =
                             answer
                                 .valueOrEmpty()
-                                .filter { it.osmKey == "amenity" && it.osmValue == "fuel" }
+                                .filter { it.osmKey == "amenity" && "fuel" in it.osmValue.osmTagValues() }
                                 .map { it.point } +
                                 places
                                     .orEmpty()
-                                    .filter { it.key == "amenity" && it.value == "fuel" }
+                                    .filter { it.key == "amenity" && "fuel" in it.value.osmTagValues() }
                                     .map { it.point }
                         if (fuelPoints.isNotEmpty()) {
                             loadFuelCountries(fuelPrices.countriesForPoints(fuelPoints))
@@ -3218,7 +3219,7 @@ class SearchController(
                         val fuelPoints =
                             answer
                                 .valueOrEmpty()
-                                .filter { it.osmKey == "amenity" && it.osmValue == "fuel" }
+                                .filter { it.osmKey == "amenity" && "fuel" in it.osmValue.osmTagValues() }
                                 .map { it.point }
                         if (fuelPoints.isNotEmpty()) {
                             loadFuelCountries(fuelPrices.countriesForPoints(fuelPoints))

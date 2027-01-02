@@ -714,7 +714,12 @@ class FuelPricesTest {
         }
 
     @Test
-    fun searchControllerLoadsFuelPricesForNamedFuelStationTextSearchInSupportedCountry() =
+    fun searchControllerLoadsFuelPricesForNamedFuelStationTextSearchInSupportedCountry() {
+        // Also a station whose `amenity` is a `;` list (`fuel;car_wash`).
+        for (amenity in listOf("fuel", "fuel;car_wash")) fuelPricesForNamedStation(amenity)
+    }
+
+    private fun fuelPricesForNamedStation(amenity: String) =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val area = SearchArea(centre = paris, zoom = 14.0, halfDiagonalMeters = 2_000.0)
@@ -724,7 +729,7 @@ class FuelPricesTest {
                     name = "TotalEnergies",
                     point = paris,
                     osmKey = "amenity",
-                    osmValue = "fuel",
+                    osmValue = amenity,
                     type = "other",
                     street = null,
                     houseNumber = null,
@@ -794,7 +799,7 @@ class FuelPricesTest {
             controller.submit(area)
             advanceUntilIdle()
 
-            assertEquals(1, loadedPointsCount)
+            assertEquals(1, loadedPointsCount, amenity)
             assertEquals(
                 1.799,
                 controller.state.value.listed
