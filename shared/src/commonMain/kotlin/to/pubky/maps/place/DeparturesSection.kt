@@ -150,7 +150,6 @@ private fun DeparturesList(
         val (inlineBadgeWidth, inline) =
             remember(
                 departures,
-                nowSeconds,
                 zone,
                 availableWidthPx,
                 density,
@@ -160,11 +159,9 @@ private fun DeparturesList(
                 destinationStyle,
                 minutesStyle,
                 subStyle,
-                activeNotice,
             ) {
                 departuresFitInline(
                     departures = departures,
-                    nowSeconds = nowSeconds,
                     zone = zone,
                     availableWidthPx = availableWidthPx,
                     density = density,
@@ -173,7 +170,6 @@ private fun DeparturesList(
                     destinationStyle = destinationStyle,
                     minutesStyle = minutesStyle,
                     subStyle = subStyle,
-                    activeNotice = activeNotice,
                 )
             }
         Column(Modifier.fillMaxWidth()) {
@@ -200,11 +196,12 @@ private fun DeparturesList(
  * Decides whether the whole board keeps the compact 3-column layout (`badge | destination | minutes`)
  * or switches uniformly to stacked rows (`badge` + `minutes` over full-width destination/details):
  * stacked whenever a line badge needs more than the capped inline width on one line or any row's
- * middle column would squeeze a destination word, time/platform label, or status text mid-word.
+ * middle column would squeeze a destination word, time, or platform label mid-word. Uses a fixed
+ * worst-case width for the minutes column and ignores row status notices so the layout never
+ * jumps as minutes pass or a row is tapped.
  */
 private fun departuresFitInline(
     departures: List<Departure>,
-    nowSeconds: Long,
     zone: TimeZone,
     availableWidthPx: Int,
     density: Density,
@@ -213,7 +210,6 @@ private fun departuresFitInline(
     destinationStyle: TextStyle,
     minutesStyle: TextStyle,
     subStyle: TextStyle,
-    activeNotice: DepartureRowNotice?,
 ): Pair<Dp, Boolean> =
     with(density) {
         val badgeIconDp = BadgeIconSize.toDp()
@@ -237,17 +233,16 @@ private fun departuresFitInline(
 
         val hPadPx = Space.lg.roundToPx()
         val gapPx = Space.md.roundToPx()
+        val worstMinutesPx =
+            listOf("59 min", "Now").maxOf { label ->
+                measurer.measure(label, minutesStyle, softWrap = false, maxLines = 1).size.width
+            } + gapPx
+        val middleWidthPx = (availableWidthPx - 2 * hPadPx - badgePx - gapPx - worstMinutesPx).coerceAtLeast(0)
         val subMediumStyle = subStyle.copy(fontWeight = FontWeight.Medium)
         val fitsEveryRow =
             departures.all { departure ->
-                val minutes = minutesUntil(departure, nowSeconds)
-                val minutesPx =
-                    minutes?.let { measurer.measure(it, minutesStyle, softWrap = false, maxLines = 1).size.width + gapPx } ?: 0
-                val middleWidthPx = (availableWidthPx - 2 * hPadPx - badgePx - gapPx - minutesPx).coerceAtLeast(0)
-                val notice = activeNotice?.takeIf { it.key == DepartureTapKey.of(departure) }
-                val statusText = notice?.failure?.let(::departureFailureText) ?: if (notice?.loading == true) "Loading route…" else null
                 val late = departure.delay?.takeIf { it > 0 }
-                val clockText = clockTime(departure.planned, zone, nowSeconds) + if (late != null) "\u00A0+$late" else ""
+                val clockText = clockTime(departure.planned, zone) + if (late != null) "\u00A0+$late" else ""
                 val platformText = departure.platform?.let { formatPlatformLabel(it, departure.mode ?: TransitLegMode.Rail) }
                 val widestWordPx =
                     maxOf(
@@ -255,7 +250,6 @@ private fun departuresFitInline(
                         longestWordWidthPx(clockText, if (late != null) subMediumStyle else subStyle, measurer),
                         if (departure.live) longestWordWidthPx("Live", subMediumStyle, measurer) else 0,
                         platformText?.let { longestWordWidthPx(it, subStyle, measurer) } ?: 0,
-                        statusText?.let { longestWordWidthPx(it, subStyle, measurer) } ?: 0,
                     )
                 widestWordPx <= middleWidthPx
             }
@@ -384,7 +378,13 @@ private fun DepartureDetails(
     loading: Boolean,
     failureText: String?,
 ) {
-    Text(departure.to, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val maxDestinationLines = if (LocalDensity.current.fontScale >= 1.3f) 3 else 2
+    Text(
+        departure.to,
+        style = MaterialTheme.typography.bodyLarge,
+        maxLines = maxDestinationLines,
+        overflow = TextOverflow.Ellipsis,
+    )
     // The time, live mark and platform side by side, wrapping cleanly at large font sizes.
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
         Text(

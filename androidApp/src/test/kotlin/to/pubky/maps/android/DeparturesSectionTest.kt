@@ -44,6 +44,9 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.Departure
+import to.pubky.maps.place.DepartureRowNotice
+import to.pubky.maps.place.DepartureRunFailure
+import to.pubky.maps.place.DepartureTapKey
 import to.pubky.maps.place.DeparturesState
 import to.pubky.maps.place.NotUpdated
 import to.pubky.maps.place.PlaceCardInfo
@@ -714,6 +717,176 @@ class DeparturesSectionTest {
             "Split-screen destination (${ziegelBounds.top}) stacks below S2 (${s2Bounds.bottom})",
             ziegelBounds.top >= s2Bounds.bottom,
         )
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tappingARowKeepsBoardLayoutStable() {
+        val depEpoch = now + 3600L
+        val shortDestBoard =
+            StopBoard(
+                stop = "Bern",
+                departures = listOf(Departure("S2", "Bern", depEpoch, mode = TransitLegMode.Rail)),
+            )
+        var notice by mutableStateOf<DepartureRowNotice?>(null)
+        var widthDp by mutableIntStateOf(300)
+        compose.setContent {
+            val density = LocalDensity.current
+            val testContext = context.copy(nowMillis = (depEpoch - 600L) * 1000)
+            val actions =
+                PlacePageActions(
+                    onClose = {},
+                    onShare = null,
+                    openIn = emptyList(),
+                    onOpenIn = {},
+                    onOpenLink = {},
+                    onLoadMorePosts = {},
+                    onSelectDeparture = { _, _ -> },
+                    departures = DeparturesState(stop, shortDestBoard, loading = false),
+                    departureRowNotice = notice,
+                )
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(widthDp.dp)) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PlaceSections(page, testContext, actions)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tapping a row (loading, then failed) keeps the board's inline layout at a width where
+        // the destination and worst-case minutes fit, even though "Loading route…" / "timetable"
+        // is wider than the destination.
+        var sawInlineWithNotice = false
+        for (w in 260..360 step 10) {
+            compose.runOnUiThread {
+                widthDp = w
+                notice = null
+            }
+            compose.waitForIdle()
+            val baseInline = isRowInline("S2", "Bern")
+            if (baseInline) sawInlineWithNotice = true
+            for (nextNotice in listOf(
+                DepartureRowNotice(stop, DepartureTapKey.of(shortDestBoard.departures.first()), loading = true),
+                DepartureRowNotice(
+                    stop,
+                    DepartureTapKey.of(shortDestBoard.departures.first()),
+                    loading = false,
+                    failure = DepartureRunFailure.Unreachable,
+                ),
+            )) {
+                compose.runOnUiThread { notice = nextNotice }
+                compose.waitForIdle()
+                assertEquals("Row layout jumped at ${w}dp on notice $nextNotice", baseInline, isRowInline("S2", "Bern"))
+            }
+        }
+        assertTrue("Expected inline layout to fit at least at the wider test widths", sawInlineWithNotice)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun minutesPassingKeepBoardLayoutStable() {
+        val depEpoch = now + 3600L
+        val board =
+            StopBoard(
+                stop = "Zürich HB",
+                departures = listOf(Departure("S2", "Zürich", depEpoch, mode = TransitLegMode.Rail)),
+            )
+        var clockNowSeconds by mutableStateOf(depEpoch - 3600L)
+        var clockWidthDp by mutableIntStateOf(300)
+        compose.setContent {
+            val density = LocalDensity.current
+            val testContext = context.copy(nowMillis = clockNowSeconds * 1000)
+            val actions =
+                PlacePageActions(
+                    onClose = {},
+                    onShare = null,
+                    openIn = emptyList(),
+                    onOpenIn = {},
+                    onOpenLink = {},
+                    onLoadMorePosts = {},
+                    onSelectDeparture = { _, _ -> },
+                    departures = DeparturesState(stop, board, loading = false),
+                )
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(clockWidthDp.dp)) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PlaceSections(page, testContext, actions)
+                        }
+                    }
+                }
+            }
+        }
+        var sawStacked = false
+        var sawInline = false
+        for (w in 240..412 step 8) {
+            compose.runOnUiThread {
+                clockWidthDp = w
+                clockNowSeconds = depEpoch - 3600L // 60 min (no minutes label)
+            }
+            compose.waitForIdle()
+            val at60 = isRowInline("S2", "Zürich")
+            if (at60) sawInline = true else sawStacked = true
+            for (secondsAhead in listOf(3540L, 600L, 540L, 60L, 0L)) {
+                compose.runOnUiThread { clockNowSeconds = depEpoch - secondsAhead }
+                compose.waitForIdle()
+                assertEquals(
+                    "Row layout jumped at ${w}dp when moving to ${secondsAhead / 60} min",
+                    at60,
+                    isRowInline("S2", "Zürich"),
+                )
+            }
+        }
+        assertTrue("Expected both stacked and inline widths to be tested", sawStacked && sawInline)
+    }
+
+    private fun isRowInline(
+        line: String,
+        dest: String,
+    ): Boolean {
+        val badgeBounds = compose.onNodeWithText(line, useUnmergedTree = true).getBoundsInRoot()
+        val destBounds = compose.onNodeWithText(dest, useUnmergedTree = true).getBoundsInRoot()
+        return destBounds.left >= badgeBounds.right
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun splitScreenLargeFontDestinationAllowsThreeLinesBeforeEllipsis() {
+        val longDest = "E 42nd St & 3rd Ave (Midtown East)"
+        val longBoard =
+            StopBoard(
+                stop = "Global Transit",
+                departures = listOf(Departure("42nd St", longDest, now + 180, mode = TransitLegMode.Bus)),
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                departures = DeparturesState(stop, longBoard, loading = false),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(280.dp)) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PlaceSections(page, context, actions)
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val layout = layoutOfUnmerged(longDest)
+        assertTrue("Expected 3 lines on 280 dp split screen at 200 % font, got ${layout.lineCount}", layout.lineCount >= 3)
+        assertFalse("Destination must not ellipsize within 3 lines", layout.isLineEllipsized(layout.lineCount - 1))
     }
 
     private fun layoutOfUnmerged(text: String): TextLayoutResult {
