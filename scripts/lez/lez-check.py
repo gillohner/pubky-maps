@@ -798,7 +798,9 @@ class BuildLezTests(unittest.TestCase):
         build_lez.validate_built_zones(zones)
 
     def test_french_phase_transition_builds_and_cuts_all_emitted_phases_for_2026_and_2027(self) -> None:
+        import contextlib
         import gzip
+        import io
         import json
         import tempfile
 
@@ -1039,32 +1041,35 @@ class BuildLezTests(unittest.TestCase):
 
             def _run_date(date_str: str) -> dict[str, list[build_lez.RingPolygon]]:
                 out_p = root / f"lez-{date_str}.tsv.gz"
-                rc = build_lez.main(
-                    [
-                        "--date",
-                        date_str,
-                        "--uba",
-                        str(uba_p),
-                        "--fr-aires",
-                        str(fr_aires_p),
-                        "--fr-ids",
-                        str(fr_ids_p),
-                        "--ndw",
-                        str(ndw_p),
-                        "--overpass",
-                        str(op_p),
-                        "--darmstadt",
-                        str(da_p),
-                        "--stuttgart-inner",
-                        str(st_p),
-                        "--es-atlas",
-                        str(es_p),
-                        "--uk-ulez",
-                        str(uk_p),
-                        "--out",
-                        str(out_p),
-                    ]
-                )
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = build_lez.main(
+                        [
+                            "--date",
+                            date_str,
+                            "--uba",
+                            str(uba_p),
+                            "--fr-aires",
+                            str(fr_aires_p),
+                            "--fr-ids",
+                            str(fr_ids_p),
+                            "--ndw",
+                            str(ndw_p),
+                            "--overpass",
+                            str(op_p),
+                            "--darmstadt",
+                            str(da_p),
+                            "--stuttgart-inner",
+                            str(st_p),
+                            "--es-atlas",
+                            str(es_p),
+                            "--uk-ulez",
+                            str(uk_p),
+                            "--reference-lez",
+                            "none",
+                            "--out",
+                            str(out_p),
+                        ]
+                    )
                 self.assertEqual(0, rc)
                 parsed: dict[str, list[build_lez.RingPolygon]] = {}
                 cur_id: str | None = None
@@ -1578,7 +1583,7 @@ class BuildLezTests(unittest.TestCase):
             )
             for i in range(110)
         ]
-        merged = build_lez.merge_official_and_osm(osm, [], [], es_zones=[], es_in_force_shapes=shapes, extra_zones=filler)
+        merged = build_lez.merge_official_and_osm(osm, [], [], es_zones=[], es_in_force_shapes=shapes, extra_zones=filler, reference_path=None)
         kept = {z.zone_id for z in merged if z.zone_id.startswith("osm:")}
         self.assertEqual({"osm:future", "osm:suspended", "osm:corner"}, kept)
 
@@ -1702,6 +1707,365 @@ class BuildLezTests(unittest.TestCase):
         self.assertEqual("de_green", inner.sticker)
         self.assertEqual(1, len(inner.polygons))
         self.assertEqual(1, len(inner.polygons[0].holes))
+
+    def test_overpass_rejects_any_non_empty_remark(self) -> None:
+        self.assertEqual(
+            {"elements": [{"id": 1}]},
+            build_lez.validate_overpass_response({"elements": [{"id": 1}]}),
+        )
+        self.assertEqual(
+            {"remark": "   ", "elements": [{"id": 1}]},
+            build_lez.validate_overpass_response({"remark": "   ", "elements": [{"id": 1}]}),
+        )
+        for remark in (
+            "Query stalled due to load",
+            "Quota exceeded",
+            "Partial result returned",
+        ):
+            with self.assertRaisesRegex(RuntimeError, "remark"):
+                build_lez.validate_overpass_response(
+                    {"remark": remark, "elements": [{"id": 1}]}
+                )
+
+    def test_es_atlas_malformed_dates_fail_loudly_naming_zone(self) -> None:
+        ring = [[[2.70, 39.76], [2.72, 39.76], [2.72, 39.78], [2.70, 39.78], [2.70, 39.76]]]
+        base_rule = {"acceso": "prohibido", "etiquetas": ["A"], "condicion": "siempre"}
+        # Timestamp suffixes and empty/None stay valid.
+        good_atlas = self._atlas_with(
+            [
+                {
+                    "id": "99005-good-ts",
+                    "nombre": "ZBE Good TS",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [
+                        {**base_rule, "desde": "2025-01-01T00:00:00Z", "hasta": ""},
+                    ],
+                }
+            ]
+        )
+        good_zones, _ = build_lez.parse_es_atlas(good_atlas, "2026-12-31")
+        self.assertEqual("2025-01-01", next(z for z in good_zones if z.zone_id == "es:99005-good-ts").valid_from)
+
+        # Multi-rule zone where rule 0 is valid must still validate rule 1's dates; unverified zones stay unknown.
+        multi_bad = self._atlas_with(
+            [
+                {
+                    "id": "99005-bad-date",
+                    "nombre": "ZBE Bad Date",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [
+                        {**base_rule, "desde": "2025-01-01"},
+                        {"acceso": "prohibido", "etiquetas": ["B"], "condicion": "episodio_contaminacion", "desde": "invalid"},
+                    ],
+                }
+            ]
+        )
+        with self.assertRaisesRegex(RuntimeError, "99005-bad-date"):
+            build_lez.parse_es_atlas(multi_bad, "2026-12-31")
+
+        unverified = self._atlas_with(
+            [
+                {
+                    "id": "99006-unverified",
+                    "nombre": "ZBE Unverified",
+                    "estado": "sin_verificar",
+                    "estadoSancion": "sin_verificar",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [{**base_rule, "desde": "por determinar"}],
+                }
+            ]
+        )
+        uv_zones, _ = build_lez.parse_es_atlas(unverified, "2026-12-31")
+        self.assertIn("unknown", next(z for z in uv_zones if z.zone_id == "es:99006-unverified").flags)
+
+        for field_name, bad_value, cond in (
+            ("desde", "2026-02-30", "siempre"),
+            ("hasta", "pending", "siempre"),
+            ("desde", "2026/01/01", "siempre"),
+            ("desde", "2026-01-01xyz", "siempre"),
+            ("desde", "2026-01-01Tbad", "siempre"),
+            ("desde", "2026-01-01 foo", "siempre"),
+            ("hasta", True, "siempre"),
+            ("desde", "not-a-date", "episodio_contaminacion"),
+        ):
+            bad_atlas = self._atlas_with(
+                [
+                    {
+                        "id": "99005-bad-date",
+                        "nombre": "ZBE Bad Date",
+                        "estado": "activa",
+                        "estadoSancion": "sanciona",
+                        "geometria": {"type": "Polygon", "coordinates": ring},
+                        "reglas": [
+                            {"acceso": "prohibido", "etiquetas": ["A"], "condicion": cond, field_name: bad_value},
+                        ],
+                    }
+                ]
+            )
+            with self.assertRaisesRegex(RuntimeError, "99005-bad-date"):
+                build_lez.parse_es_atlas(bad_atlas, "2026-12-31")
+
+    def test_merge_official_and_osm_rejects_partial_overpass_against_reference(self) -> None:
+        import gzip
+        import tempfile
+
+        def box(w: float, s: float, e: float, n: float) -> list[tuple[float, float]]:
+            return [(w, s), (e, s), (e, n), (w, n), (w, s)]
+
+        def zrec(zid: str, country: str, name: str, lon: float = 10.0) -> build_lez.ZoneRecord:
+            return build_lez.ZoneRecord(
+                zone_id=zid, country=country, name=name, kind="lez", flags=set(),
+                diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None, sticker="",
+                weight_min_tonnes=None, charge="", hours="", valid_from="", valid_to="",
+                source="OpenStreetMap" if zid.startswith("osm:") else "Official",
+                checked_date="2026-12-31", url="", rule_note="",
+                polygons=[build_lez.build_ring_polygon(box(lon, 45.0, lon + 0.1, 45.1), [])],
+            )
+
+        ref_zones = [
+            zrec("osm:r14980", "DE", "Berlin"),
+            zrec("osm:r4016166", "DE", "München"),
+            zrec("osm:r271888", "DE", "Stuttgart"),
+            zrec("osm:r7538499", "DE", "Frankfurt"),
+            zrec("osm:r7966961", "BE", "Antwerpen"),
+            zrec("osm:r7966939", "BE", "Bruxelles"),
+            zrec("osm:r9626436", "BE", "Gent"),
+            zrec("osm:r9979634", "FR", "Grand Paris"),
+            zrec("osm:r3937563", "GB", "London LEZ"),
+            zrec("gb:london-ulez", "GB", "London ULEZ"),
+            zrec("osm:r9633879", "IT", "Milano Area B"),
+            zrec("osm:r18957600", "IT", "Milano Area C"),
+            zrec("osm:r17792822", "PL", "Warszawa"),
+            zrec("nl:amsterdam", "NL", "Amsterdam"),
+            zrec("es:madrid#1", "ES", "Madrid ZBE", lon=-3.7),
+            zrec("es:barcelona", "ES", "Barcelona ZBE", lon=2.1),
+            zrec("osm:es-old", "ES", "ES OSM", lon=0.5),
+            zrec("fr:244200770-ZFE-002", "FR", "Saint-Étienne"),
+        ] + [zrec(f"osm:de-{i}", "DE", f"DE Zone {i}") for i in range(20)] + [
+            zrec(f"es:extra-{i}", "ES", f"ES Extra {i}", lon=1.0 + i * 0.2) for i in range(90)
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            ref_path = pathlib.Path(td) / "ref-lez.tsv.gz"
+            ref_path.write_bytes(gzip.compress(build_lez.serialize_lez_tsv(ref_zones, "2026-12-31").encode("utf-8")))
+
+            osm_all = [z for z in ref_zones if z.zone_id.startswith("osm:")]
+            fr_all = [z for z in ref_zones if z.country == "FR" and not z.zone_id.startswith("osm:")]
+            nl_all = [z for z in ref_zones if z.country == "NL"]
+            es_all = [z for z in ref_zones if z.country == "ES" and not z.zone_id.startswith("osm:")]
+            extra_all = [z for z in ref_zones if z.zone_id == "gb:london-ulez"]
+
+            # Clean pass when ES Atlas supersedes osm:es-old and phase suffixes transition (es:madrid#1 -> es:madrid, ZFE-002 -> ZFE-003).
+            es_next = [
+                zrec("es:madrid", "ES", "Madrid ZBE", lon=-3.7) if z.zone_id == "es:madrid#1" else z
+                for z in es_all
+            ]
+            fr_next = [zrec("fr:244200770-ZFE-003", "FR", "Saint-Étienne")]
+            shapes = [z.polygons for z in ref_zones if z.zone_id == "osm:es-old"]
+            merged = build_lez.merge_official_and_osm(
+                osm_all, fr_next, nl_all, es_zones=es_next, es_in_force_shapes=shapes,
+                extra_zones=extra_all, reference_path=ref_path,
+            )
+            self.assertNotIn("osm:es-old", {z.zone_id for z in merged})
+
+            # Partial Overpass response still keeping > 100 zones and all 11 anchor city names
+            # must fail when it drops multiple osm:de-* IDs.
+            osm_partial = [z for z in osm_all if not (z.zone_id.startswith("osm:de-") and int(z.zone_id.split("-")[1]) < 8)]
+            with self.assertRaisesRegex(RuntimeError, "DE|osm:de-"):
+                build_lez.merge_official_and_osm(
+                    osm_partial, fr_all, nl_all, es_zones=es_all, extra_zones=extra_all, reference_path=ref_path,
+                )
+
+            # Dropping a whole small country (IT) must fail even with > 100 zones and anchor names.
+            osm_no_it = [z for z in osm_all if z.country != "IT"]
+            with self.assertRaisesRegex(RuntimeError, "IT|osm:r9633879"):
+                build_lez.merge_official_and_osm(
+                    osm_no_it, fr_all, nl_all, es_zones=es_all, extra_zones=extra_all, reference_path=ref_path,
+                )
+
+            # Replacing Antwerpen's core ID with another zone named Antwerpen must still fail on the missing anchor ID.
+            osm_swapped_be = [
+                zrec("osm:r9999999", "BE", "Antwerpen") if z.zone_id == "osm:r7966961" else z
+                for z in osm_all
+            ]
+            with self.assertRaisesRegex(RuntimeError, "osm:r7966961"):
+                build_lez.merge_official_and_osm(
+                    osm_swapped_be, fr_all, nl_all, es_zones=es_all, extra_zones=extra_all, reference_path=ref_path,
+                )
+
+            # Even when per-country counts stay >= 85%, missing more than max_missing_osm
+            # bundled osm:* IDs must fail loudly.
+            # Add extra ES/NL zones in ref so per-country floor tolerates small drops while > max_missing_osm triggers.
+            extra_osm_refs = [zrec(f"osm:gb-{i}", "GB", f"GB Zone {i}") for i in range(1, 30)]
+            big_ref = ref_zones + extra_osm_refs
+            big_ref_path = pathlib.Path(td) / "big-ref-lez.tsv.gz"
+            big_ref_path.write_bytes(
+                gzip.compress(build_lez.serialize_lez_tsv(big_ref, "2026-12-31").encode("utf-8"))
+            )
+            # Dropping 4 GB + 2 DE IDs leaves DE 22/24 (92%) and GB 26/30 (87%), passing country floors,
+            # while missing 6 osm:* IDs > max_missing_osm (min(4, ...)=4) must fail.
+            osm_six_missing = [
+                z
+                for z in (osm_all + extra_osm_refs)
+                if z.zone_id not in {"osm:de-0", "osm:de-1", "osm:gb-1", "osm:gb-2", "osm:gb-3", "osm:gb-4"}
+            ]
+            with self.assertRaisesRegex(RuntimeError, r"missing 6/.*osm:\*"):
+                build_lez.merge_official_and_osm(
+                    osm_six_missing, fr_all, nl_all, es_zones=es_all, extra_zones=extra_all, reference_path=big_ref_path,
+                )
+
+            # Expired reference phases (valid_to < build date) must be ignored in country floors
+            # so year-boundary rollovers do not eat into coverage headroom.
+            fr_expired_ref = [
+                build_lez.ZoneRecord(
+                    zone_id=f"fr:old-{i}", country="FR", name=f"FR Old {i}", kind="lez", flags=set(),
+                    diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None, sticker="",
+                    weight_min_tonnes=None, charge="", hours="", valid_from="2025-01-01", valid_to="2026-12-31",
+                    source="Official", checked_date="2026-12-31", url="", rule_note="",
+                    polygons=[build_lez.build_ring_polygon(box(2.0, 45.0, 2.1, 45.1), [])],
+                )
+                for i in range(4)
+            ]
+            fr_active_only = [
+                zrec(f"fr:active-{i}", "FR", f"FR Active {i}") for i in range(4)
+            ] + [zrec("fr:244200770-ZFE-003", "FR", "Saint-Étienne")]
+            rollover_ref_path = pathlib.Path(td) / "rollover-ref.tsv.gz"
+            rollover_ref_zones = ref_zones + fr_active_only + fr_expired_ref
+            rollover_ref_path.write_bytes(
+                gzip.compress(build_lez.serialize_lez_tsv(rollover_ref_zones, "2026-12-31").encode("utf-8"))
+            )
+            # On 2027-01-02 the 4 expired rows are absent and 1 active FR zone is dropped (leaving 6 of 7 active).
+            # Counting expired rows (11 FR rows -> floor 10) would fail; skipping expired rows passes (7 -> floor 6).
+            merged_2027 = build_lez.merge_official_and_osm(
+                osm_all, fr_active_only, nl_all, es_zones=es_all, extra_zones=extra_all,
+                reference_path=rollover_ref_path, checked_date="2027-01-02",
+            )
+            self.assertEqual(6, sum(1 for z in merged_2027 if z.country == "FR"))
+
+            # Missing reference file path and empty --reference-lez path fail with RuntimeError.
+            with self.assertRaisesRegex(RuntimeError, "Missing reference LEZ dataset"):
+                build_lez.merge_official_and_osm(
+                    osm_all, fr_all, nl_all, es_zones=es_all, extra_zones=extra_all,
+                    reference_path=pathlib.Path(td) / "does-not-exist.tsv.gz",
+                )
+            with self.assertRaisesRegex(RuntimeError, "Empty --reference-lez"):
+                build_lez.main(["--reference-lez", ""])
+
+            # Default comparison uses the bundled repository lez.tsv.gz when present.
+            if build_lez.DEFAULT_BUNDLED_LEZ_PATH.exists():
+                with self.assertRaisesRegex(RuntimeError, "too small|coverage too low|missing"):
+                    build_lez.merge_official_and_osm(
+                        osm_all, fr_all, nl_all, es_zones=es_all, extra_zones=extra_all,
+                    )
+
+    def test_excluded_cuts_source_shape_hash_roundtrip_and_drift_detection(self) -> None:
+        import contextlib
+        import io
+        import tempfile
+        from unittest import mock
+
+        def _z(zid: str, w: float, s: float, e: float, n: float) -> build_lez.ZoneRecord:
+            return build_lez.ZoneRecord(
+                zone_id=zid, country="XX", name=zid, kind="lez", flags=set(),
+                diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None,
+                sticker="", weight_min_tonnes=None, charge="", hours="24/7",
+                valid_from="", valid_to="", source="Test", checked_date="2026-12-31",
+                url="https://example.org/", rule_note="",
+                polygons=build_lez._geojson_geom_to_polygons(
+                    {"type": "Polygon", "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]]}
+                ),
+            )
+
+        zones = [
+            _z("osm:r14980", 13.26, 52.46, 13.48, 52.56),
+            _z("fr:243300316-ZFE-001", -0.70, 44.80, -0.55, 44.90),
+            _z("fr:244200770-ZFE-003", 4.35, 45.40, 4.45, 45.48),
+            _z("osm:r9979634", 2.20, 48.80, 2.45, 48.95),
+            _z("osm:r3937563", -0.55, 51.40, 0.10, 51.60),
+            _z("gb:london-ulez", -0.55, 51.40, 0.10, 51.60),
+        ]
+        motorways = {
+            "elements": [
+                {"type": "way", "id": 1, "tags": {"highway": "motorway", "ref": "A 100"}, "geometry": [{"lon": 13.2848, "lat": 52.509}, {"lon": 13.2848, "lat": 52.511}]},
+                {"type": "way", "id": 3, "tags": {"highway": "motorway", "ref": "A 630"}, "geometry": [{"lon": -0.662115, "lat": 44.855}, {"lon": -0.662115, "lat": 44.858}]},
+                {"type": "way", "id": 4, "tags": {"highway": "trunk", "ref": "N 88"}, "geometry": [{"lon": 4.412355, "lat": 45.454}, {"lon": 4.412355, "lat": 45.457}]},
+                {"type": "way", "id": 5, "tags": {"highway": "motorway", "ref": "A 86"}, "geometry": [{"lon": 2.35587, "lat": 48.921}, {"lon": 2.35587, "lat": 48.924}]},
+                {"type": "way", "id": 6, "tags": {"highway": "motorway", "ref": "M25"}, "geometry": [{"lon": -0.495215, "lat": 51.473}, {"lon": -0.495215, "lat": 51.476}]},
+            ]
+        }
+        tsv = build_lez.serialize_excluded_cuts_tsv(zones, motorways, "2026-12-31")
+        cuts, hashes = build_lez.parse_excluded_cuts_table(tsv)
+        self.assertEqual(set(cuts.keys()), set(hashes.keys()))
+        for prefix, digest in hashes.items():
+            self.assertRegex(digest, r"^[0-9a-f]{64}$", prefix)
+
+        # Malformed source-shape hash column must fail parsing.
+        bad_hash_lines = []
+        for line in tsv.splitlines():
+            f = line.split("\t")
+            if f[0] == "S" and f[1] == "osm:r14980":
+                f[-1] = "not-a-sha256"
+            bad_hash_lines.append("\t".join(f))
+        with self.assertRaisesRegex(RuntimeError, "shape hash"):
+            build_lez.parse_excluded_cuts_tsv("\n".join(bad_hash_lines) + "\n")
+
+        # Matching shapes emit no warning; expanded Berlin polygon triggers a clear drift warning and strict failure.
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            build_lez.check_excluded_cut_source_shapes(zones, hashes, strict=False)
+        self.assertEqual("", buf.getvalue())
+
+        drifted = [_z("osm:r14980", 13.25, 52.45, 13.49, 52.57) if z.zone_id == "osm:r14980" else z for z in zones]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            build_lez.check_excluded_cut_source_shapes(drifted, hashes, strict=False)
+        self.assertIn("::warning::", buf.getvalue())
+        self.assertIn("osm:r14980", buf.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "osm:r14980"):
+                build_lez.check_excluded_cut_source_shapes(drifted, hashes, strict=True)
+
+        # Duplicate phase zones sharing a polygon keep the exact same source-shape hash.
+        two_phase_same_poly = zones + [_z("fr:244200770-ZFE-002", 4.35, 45.40, 4.45, 45.48)]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            build_lez.check_excluded_cut_source_shapes(two_phase_same_poly, hashes, strict=True)
+        self.assertEqual("", buf.getvalue())
+
+        # Missing hash fails when strict=True, and --strict-cut-shapes triggers the check in main().
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "no source shape hash"):
+                build_lez.check_excluded_cut_source_shapes(zones, {}, strict=True)
+        with tempfile.TemporaryDirectory() as td:
+            cuts_p = pathlib.Path(td) / "cuts.tsv"
+            cuts_p.write_text(
+                "\n".join(line.rsplit("\t", 1)[0] if line.startswith("S\t") else line for line in tsv.splitlines()) + "\n",
+                encoding="utf-8",
+            )
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                mock.patch.object(build_lez, "http_get", return_value=b""),
+                mock.patch.object(build_lez, "parse_uba_html", return_value=build_lez.parse_uba_html(_sample_uba_html())),
+                mock.patch.object(build_lez, "fetch_fr_live", return_value=({}, "")),
+                mock.patch.object(build_lez, "parse_fr_aires", return_value=[]),
+                mock.patch.object(build_lez.gzip, "decompress", return_value=b""),
+                mock.patch.object(build_lez, "parse_ndw_xml", return_value=[]),
+                mock.patch.object(build_lez.json, "loads", return_value={}),
+                mock.patch.object(build_lez, "parse_es_atlas", return_value=([], [])),
+                mock.patch.object(build_lez, "parse_uk_ulez", return_value=zones[-1]),
+                mock.patch.object(build_lez, "fetch_overpass", return_value={"elements": []}),
+                mock.patch.object(build_lez, "parse_stuttgart_inner_zone", return_value=zones[-1]),
+                mock.patch.object(build_lez, "parse_overpass_zones", return_value=[]),
+                mock.patch.object(build_lez, "merge_official_and_osm", return_value=zones),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "no source shape hash"):
+                    build_lez.main(
+                        ["--cuts", str(cuts_p), "--reference-lez", "none", "--strict-cut-shapes", "--out", str(pathlib.Path(td) / "out.tsv.gz")]
+                    )
 
 
 if __name__ == "__main__":

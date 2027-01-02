@@ -35,8 +35,9 @@ The app uses only public sources that need no key. Each one is credited where it
   [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL), with officially exempt
   through-roads (Berlin `A 100`, Bordeaux `A 630`, Saint-Étienne `M 201`/`N 88`/`A 47`/`A 72`,
   Grand Paris `A 86`, London LEZ and ULEZ `M25`) cut out from checked-in corridor shapes backed by
-  verbatim official quotes (`scripts/lez/excluded-motorway-cuts.tsv`, generated offline from OSM road
-  data by the road selector in `scripts/lez/build-lez.py --write-cuts`).
+  verbatim official quotes (`scripts/lez/excluded-motorway-cuts.tsv`, carrying optional SHA-256
+  source-shape digests written by `scripts/lez/build-lez.py --write-cuts` so weekly builds warn on
+  source geometry drift alongside per-country/reference `osm:*` ID coverage checks).
 - Fixed enforcement cameras (`routing/cameras.tsv.gz` and simplified country rule borders
   `routing/camera-borders.tsv.gz`, built by `scripts/cameras/build-cameras.py`): worldwide speed,
   red-light and average-speed cameras and OpenStreetMap `admin_level=2` country boundaries

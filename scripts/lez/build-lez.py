@@ -28,6 +28,7 @@ import argparse
 import csv
 import datetime as dt
 import gzip
+import hashlib
 import html
 import io
 import json
@@ -38,6 +39,7 @@ import sys
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass, field
 
 USER_AGENT = "PubkyMaps-Build/1.0 (+https://github.com/gillohner/pubky-maps)"
@@ -96,6 +98,40 @@ DEFAULT_MOTORWAY_HALF_WIDTH_M = 9.0
 DEFAULT_LINK_HALF_WIDTH_M = 6.0
 FREE_MOTORWAY_CAP_SIMPLIFY_DEG = 0.00002
 DEFAULT_CUTS_PATH = pathlib.Path(__file__).resolve().parent / "excluded-motorway-cuts.tsv"
+DEFAULT_BUNDLED_LEZ_PATH = (
+    pathlib.Path(__file__).resolve().parents[2]
+    / "androidApp/src/main/assets/routing/lez.tsv.gz"
+)
+CORE_ANCHOR_ZONE_IDS: tuple[str, ...] = (
+    "osm:r14980",
+    "osm:r4016166",
+    "osm:r271888",
+    "de:stuttgart-kleine-umweltzone",
+    "osm:r7538499",
+    "osm:r7926895",
+    "osm:r7966961",
+    "osm:r7966939",
+    "osm:r9626436",
+    "osm:r9979634",
+    "osm:r3937563",
+    "gb:london-ulez",
+    "osm:r9633879",
+    "osm:r18957600",
+    "osm:r17792822",
+)
+ANCHOR_CITY_NAMES: tuple[str, ...] = (
+    "muenchen",
+    "stuttgart",
+    "berlin",
+    "frankfurt",
+    "amsterdam",
+    "bruxelles",
+    "antwerpen",
+    "paris",
+    "london",
+    "madrid",
+    "barcelona",
+)
 
 MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 
@@ -1756,15 +1792,28 @@ def _format_atlas_horario(horario: dict | None) -> str:
     return out
 
 
-def _safe_iso_date(raw: object) -> str:
-    s = str(raw or "").strip()[:10]
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+def _safe_iso_date(raw: object, *, zone_id: str = "", field_name: str = "") -> str:
+    """Parses optional Atlas `desde`/`hasta` ISO dates and fails loudly on non-empty malformed values."""
+    if raw is None:
         return ""
+    who = f"zone '{zone_id}' " if zone_id else ""
+    what = f"'{field_name}' " if field_name else ""
+    if isinstance(raw, bool):
+        raise RuntimeError(f"Spain Atlas ZBE {who}has malformed {what}date: {raw!r}")
+    text = str(raw).strip()
+    if not text:
+        return ""
+    head = text[:10]
+    if not re.match(
+        r"^\d{4}-\d{2}-\d{2}(?:$|[Zz]$|[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?$)",
+        text,
+    ):
+        raise RuntimeError(f"Spain Atlas ZBE {who}has malformed {what}date: {text!r}")
     try:
-        dt.date.fromisoformat(s)
-        return s
-    except ValueError:
-        return ""
+        dt.date.fromisoformat(head)
+        return head
+    except ValueError as exc:
+        raise RuntimeError(f"Spain Atlas ZBE {who}has malformed {what}date: {text!r}") from exc
 
 
 def _es_rule_weight_tonnes(rule: dict) -> float | None:
@@ -1804,10 +1853,10 @@ def _es_strictest_label_rank(labels: set[str]) -> int:
     return 0
 
 
-def _es_rule_valid_on(rule: dict, day: str) -> bool:
+def _es_rule_valid_on(rule: dict, day: str, *, zone_id: str = "") -> bool:
     """True when an Atlas rule's `desde`/`hasta` dates (both optional, inclusive) hold `day`."""
-    d1 = _safe_iso_date(rule.get("desde"))
-    d2 = _safe_iso_date(rule.get("hasta"))
+    d1 = _safe_iso_date(rule.get("desde"), zone_id=zone_id, field_name="desde")
+    d2 = _safe_iso_date(rule.get("hasta"), zone_id=zone_id, field_name="hasta")
     return (not d1 or d1 <= day) and (not d2 or d2 >= day)
 
 
@@ -1835,15 +1884,8 @@ def parse_es_atlas(
             continue
         estado = str(z.get("estado") or "").strip().lower()
         sancion = str(z.get("estadoSancion") or "").strip().lower()
-        # In force today: active and fining, warning or episode-only, with at least one rule valid
-        # today (a status can run ahead of its rules' dates). Future ("programada"), suspended,
-        # unrestricted and unverified entries never replace an OSM zone.
-        if (
-            estado == "activa"
-            and sancion in ("sanciona", "aviso", "solo_episodios")
-            and any(_es_rule_valid_on(r, checked_date) for r in (z.get("reglas") or []))
-        ):
-            in_force_shapes.append(polys)
+        zone_ref = f"es:{zid}"
+        reglas = z.get("reglas") or []
         if estado in ("suspendida", "inactiva") or sancion == "sin_restricciones":
             continue
 
@@ -1851,7 +1893,7 @@ def parse_es_atlas(
         if estado == "sin_verificar" or sancion == "sin_verificar":
             zones.append(
                 ZoneRecord(
-                    zone_id=f"es:{zid}",
+                    zone_id=zone_ref,
                     country="ES",
                     name=name,
                     kind="lez",
@@ -1874,12 +1916,24 @@ def parse_es_atlas(
             )
             continue
 
-        reglas = z.get("reglas") or []
+        # Evaluate every rule's dates upfront (without short-circuiting) so malformed `desde`/`hasta`
+        # never slip past later rules on an active or scheduled zone.
+        rule_valid_flags = [_es_rule_valid_on(r, checked_date, zone_id=zone_ref) for r in reglas]
+        # In force today: active and fining, warning or episode-only, with at least one rule valid
+        # today (a status can run ahead of its rules' dates). Future ("programada") entries never
+        # replace an OSM zone.
+        if (
+            estado == "activa"
+            and sancion in ("sanciona", "aviso", "solo_episodios")
+            and any(rule_valid_flags)
+        ):
+            in_force_shapes.append(polys)
+
         perm_rules = []
         for r in reglas:
             if r.get("condicion") != "siempre":
                 continue
-            d2 = _safe_iso_date(r.get("hasta"))
+            d2 = _safe_iso_date(r.get("hasta"), zone_id=zone_ref, field_name="hasta")
             if d2 and d2 < checked_date:
                 continue
             applies, van_only = _es_rule_applies_to_scope(r)
@@ -1928,8 +1982,8 @@ def parse_es_atlas(
             cutpoint_set: set[str] = set()
             has_active_now = False
             for r in scope_rules:
-                d1 = _safe_iso_date(r.get("desde"))
-                d2 = _safe_iso_date(r.get("hasta"))
+                d1 = _safe_iso_date(r.get("desde"), zone_id=zone_ref, field_name="desde")
+                d2 = _safe_iso_date(r.get("hasta"), zone_id=zone_ref, field_name="hasta")
                 if not d1 or d1 <= checked_date:
                     has_active_now = True
                 elif d1 > checked_date:
@@ -1946,8 +2000,8 @@ def parse_es_atlas(
             for idx, start_iso in enumerate(cutpoints):
                 active_here = []
                 for r in scope_rules:
-                    d1 = _safe_iso_date(r.get("desde"))
-                    d2 = _safe_iso_date(r.get("hasta"))
+                    d1 = _safe_iso_date(r.get("desde"), zone_id=zone_ref, field_name="desde")
+                    d2 = _safe_iso_date(r.get("hasta"), zone_id=zone_ref, field_name="hasta")
                     if d1 and d1 > start_iso:
                         continue
                     if d2 and d2 < start_iso:
@@ -1958,7 +2012,7 @@ def parse_es_atlas(
 
                 phase_valid_from = start_iso if start_iso > checked_date else ""
                 if not phase_valid_from:
-                    active_starts = [_safe_iso_date(r.get("desde")) for r in active_here]
+                    active_starts = [_safe_iso_date(r.get("desde"), zone_id=zone_ref, field_name="desde") for r in active_here]
                     non_empty_starts = [s for s in active_starts if s]
                     if len(non_empty_starts) == len(active_here):
                         phase_valid_from = min(non_empty_starts)
@@ -2213,6 +2267,96 @@ def covered_share(polys: list[RingPolygon], cover: list[list[RingPolygon]], step
     return covered / inside
 
 
+def load_reference_zone_coverage(
+    path: pathlib.Path,
+    *,
+    as_of_date: str = "",
+) -> tuple[dict[str, str], dict[str, int]]:
+    """Loads `{zone_id: country}` and per-country counts from a reference LEZ TSV/TSV.GZ, skipping rows expired before `as_of_date`."""
+    if not path.exists():
+        raise RuntimeError(f"Missing reference LEZ dataset: {path}")
+    if path.is_dir():
+        raise RuntimeError(f"Reference LEZ dataset is a directory, not a file: {path}")
+    raw = path.read_bytes()
+    text = gzip.decompress(raw).decode("utf-8") if path.suffix == ".gz" else raw.decode("utf-8")
+    zone_countries: dict[str, str] = {}
+    country_counts: dict[str, int] = {}
+    seen_any_zone = False
+    for line in text.splitlines():
+        if not line.startswith("Z\t"):
+            continue
+        cols = line.split("\t")
+        if len(cols) < 3 or not cols[1]:
+            raise RuntimeError(f"Malformed reference LEZ row in {path}: {line!r}")
+        seen_any_zone = True
+        valid_to = cols[14].strip() if len(cols) > 14 else ""
+        if as_of_date and valid_to and valid_to < as_of_date:
+            continue
+        zid, country = cols[1], cols[2]
+        zone_countries[zid] = country
+        country_counts[country] = country_counts.get(country, 0) + 1
+    if not seen_any_zone or not zone_countries:
+        raise RuntimeError(f"Reference LEZ dataset {path} contains no active zones")
+    return zone_countries, country_counts
+
+
+def validate_merged_coverage(
+    merged: list[ZoneRecord],
+    *,
+    reference_path: pathlib.Path | None = DEFAULT_BUNDLED_LEZ_PATH,
+    superseded_osm_ids: set[str] | None = None,
+    checked_date: str = "",
+) -> None:
+    """Validates anchor cities, per-country zone floors, and reference `osm:*` ID retention."""
+    merged_names = " | ".join(fold_name(z.name) for z in merged)
+    for anchor in ANCHOR_CITY_NAMES:
+        if anchor not in merged_names:
+            raise RuntimeError(f"Merged LEZ dataset missing expected anchor '{anchor}'")
+    if len(merged) < 100:
+        raise RuntimeError(f"Merged LEZ dataset too small ({len(merged)} zones)")
+    if reference_path is None:
+        return
+
+    as_of_date = checked_date or next((z.checked_date for z in merged if z.checked_date), "")
+    ref_zone_countries, ref_country_counts = load_reference_zone_coverage(
+        reference_path, as_of_date=as_of_date
+    )
+    merged_ids = {z.zone_id for z in merged}
+    min_total = max(100 if len(ref_zone_countries) >= 100 else 1, math.floor(len(ref_zone_countries) * 0.85))
+    if len(merged) < min_total:
+        raise RuntimeError(
+            f"Merged LEZ dataset too small vs reference {reference_path.name}: got {len(merged)}, expected >= {min_total}"
+        )
+
+    for anchor_id in CORE_ANCHOR_ZONE_IDS:
+        if anchor_id in ref_zone_countries and anchor_id not in merged_ids:
+            raise RuntimeError(f"Merged LEZ dataset missing expected anchor zone ID '{anchor_id}'")
+
+    merged_country_counts = Counter(z.country for z in merged)
+    for country, ref_count in sorted(ref_country_counts.items()):
+        allowed_drop = min(ref_count - 1, max(1, math.floor(ref_count * 0.15)))
+        min_country = max(1, ref_count - allowed_drop)
+        actual_count = merged_country_counts.get(country, 0)
+        if actual_count < min_country:
+            label = country or "<global>"
+            raise RuntimeError(
+                f"Merged LEZ coverage too low for {label}: got {actual_count}, expected >= {min_country} (reference {ref_count})"
+            )
+
+    superseded = superseded_osm_ids or set()
+    ref_osm_ids = {zid for zid in ref_zone_countries if zid.startswith("osm:")}
+    if ref_osm_ids:
+        missing_osm = sorted(ref_osm_ids - merged_ids - superseded)
+        max_missing_osm = min(4, max(1, len(ref_osm_ids) // 20))
+        if len(missing_osm) > max_missing_osm:
+            preview = ", ".join(missing_osm[:10])
+            more = f" (+{len(missing_osm) - 10} more)" if len(missing_osm) > 10 else ""
+            raise RuntimeError(
+                f"Merged LEZ dataset missing {len(missing_osm)}/{len(ref_osm_ids)} reference osm:* zone IDs "
+                f"(max allowed {max_missing_osm}): {preview}{more}"
+            )
+
+
 def merge_official_and_osm(
     osm_zones: list[ZoneRecord],
     fr_zones: list[ZoneRecord],
@@ -2220,6 +2364,9 @@ def merge_official_and_osm(
     es_zones: list[ZoneRecord] | None = None,
     es_in_force_shapes: list[list[RingPolygon]] | None = None,
     extra_zones: list[ZoneRecord] | None = None,
+    *,
+    reference_path: pathlib.Path | None = DEFAULT_BUNDLED_LEZ_PATH,
+    checked_date: str = "",
 ) -> list[ZoneRecord]:
     # Deduplicate OSM zones covered by official French aires.geojson, Dutch NDW, or Spanish Atlas ZBE.
     fr_names = {fold_name(z.name) for z in fr_zones}
@@ -2229,10 +2376,12 @@ def merge_official_and_osm(
     has_uk_ulez = any(z.zone_id == "gb:london-ulez" for z in extra)
 
     kept_osm: list[ZoneRecord] = []
+    superseded_osm_ids: set[str] = set()
     has_grand_paris = any(z.zone_id == "osm:r9979634" for z in osm_zones)
     for z in osm_zones:
         # Ville de Paris ZCR is fully inside Grand Paris ZFE with the same Crit'Air >= 2 rule.
         if z.zone_id == "osm:r9975922" and has_grand_paris:
+            superseded_osm_ids.add(z.zone_id)
             continue
         fz = fold_name(z.name)
         if z.country == "FR":
@@ -2242,6 +2391,7 @@ def merge_official_and_osm(
                 for city in ("lyon", "marseille", "strasbourg", "montpellier", "reims", "toulouse", "rouen", "bordeaux", "rennes", "nantes", "annemasse", "grenoble", "nancy", "clermont", "nice", "lille")
             )
             if is_covered:
+                superseded_osm_ids.add(z.zone_id)
                 continue
         if z.country == "NL":
             is_covered = any(
@@ -2249,23 +2399,25 @@ def merge_official_and_osm(
                 for city in ("amsterdam", "utrecht", "den haag", "s gravenhage", "rotterdam", "maastricht", "eindhoven", "arnhem", "haarlem", "delft", "leiden", "tilburg", "breda", "nijmegen")
             )
             if is_covered:
+                superseded_osm_ids.add(z.zone_id)
                 continue
         # A Spanish OSM zone goes only when Atlas zones in force today cover the same place.
         if z.country == "ES" and es_shapes and covered_share(z.polygons, es_shapes) >= ES_OSM_COVERED_SHARE:
+            superseded_osm_ids.add(z.zone_id)
             continue
         if has_uk_ulez and z.country == "GB" and ("ultra low emission" in fz or "ulez" in fz):
+            superseded_osm_ids.add(z.zone_id)
             continue
         kept_osm.append(z)
 
     merged = fr_zones + nl_zones + (es_zones or []) + extra + kept_osm
-    # Validate key anchor cities so schema drift fails loudly
-    merged_names = " | ".join(fold_name(z.name) for z in merged)
-    for anchor in ("muenchen", "stuttgart", "berlin", "frankfurt", "amsterdam", "bruxelles", "antwerpen", "paris", "london", "madrid", "barcelona"):
-        if anchor not in merged_names:
-            raise RuntimeError(f"Merged LEZ dataset missing expected anchor '{anchor}'")
-    if len(merged) < 100:
-        raise RuntimeError(f"Merged LEZ dataset too small ({len(merged)} zones)")
-    # Sort smallest bbox area first for deterministic output
+    validate_merged_coverage(
+        merged,
+        reference_path=reference_path,
+        superseded_osm_ids=superseded_osm_ids,
+        checked_date=checked_date,
+    )
+    # Sort deterministically for repeatable output
     merged.sort(key=lambda z: (z.country, z.name, z.zone_id))
     return merged
 
@@ -2915,9 +3067,24 @@ def select_excluded_road_lines(
     return out
 
 
-def parse_excluded_cuts_tsv(text: str) -> dict[str, list[tuple[float, list[tuple[float, float]]]]]:
-    """Parses and validates checked-in excluded motorway cut corridors."""
-    sources: dict[str, tuple[str, str, str]] = {}
+def zone_polygons_sha256(polys: list[RingPolygon]) -> str:
+    """Returns a deterministic SHA-256 hex digest of unique formatted zone polygon geometries."""
+    encoded_polys: set[str] = set()
+    for p in polys:
+        outer_s = ";".join(f"{format_coord(lon)},{format_coord(lat)}" for lon, lat in p.outer)
+        holes_s = sorted(
+            ";".join(f"{format_coord(lon)},{format_coord(lat)}" for lon, lat in h)
+            for h in p.holes
+        )
+        encoded_polys.add(f"{outer_s}|{'/'.join(holes_s)}")
+    return hashlib.sha256("\n".join(sorted(encoded_polys)).encode("utf-8")).hexdigest()
+
+
+def parse_excluded_cuts_table(
+    text: str,
+) -> tuple[dict[str, list[tuple[float, list[tuple[float, float]]]]], dict[str, str]]:
+    """Parses checked-in excluded motorway cuts together with optional pre-cut source-shape hashes."""
+    sources: dict[str, tuple[str, str, str, str]] = {}
     cuts_by_prefix: dict[str, list[tuple[float, list[tuple[float, float]]]]] = {}
     known_prefixes = {prefix for prefix, _ in EXCLUDED_MOTORWAYS_BY_ZONE}
     for lineno, raw_line in enumerate(text.splitlines(), 1):
@@ -2926,14 +3093,21 @@ def parse_excluded_cuts_tsv(text: str) -> dict[str, list[tuple[float, list[tuple
         f = raw_line.split("\t")
         kind = f[0]
         if kind == "S":
-            if len(f) < 5:
+            if len(f) < 5 or len(f) > 6:
                 raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: malformed S row")
             prefix, url, qdate, quote = f[1], f[2], f[3], f[4]
+            shape_hash = f[5].strip() if len(f) == 6 else ""
             if prefix not in known_prefixes:
                 raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: unknown prefix {prefix}")
+            if prefix in sources:
+                raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: duplicate S row for {prefix}")
             if not re.match(r"^https://", url) or not re.match(r"^\d{4}-\d{2}-\d{2}$", qdate) or not quote.strip():
                 raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: missing url/date/quote")
-            sources[prefix] = (url, qdate, quote)
+            if shape_hash and not re.fullmatch(r"[0-9a-f]{64}", shape_hash):
+                raise RuntimeError(
+                    f"excluded-motorway-cuts.tsv line {lineno}: invalid source shape hash {shape_hash!r}"
+                )
+            sources[prefix] = (url, qdate, quote, shape_hash)
         elif kind == "W":
             if len(f) < 4:
                 raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: malformed W row")
@@ -2950,15 +3124,68 @@ def parse_excluded_cuts_tsv(text: str) -> dict[str, list[tuple[float, list[tuple
         else:
             raise RuntimeError(f"excluded-motorway-cuts.tsv line {lineno}: unknown record kind {kind!r}")
 
+    source_hashes: dict[str, str] = {}
     for prefix, rule in EXCLUDED_MOTORWAYS_BY_ZONE:
         if prefix not in sources:
             raise RuntimeError(f"excluded-motorway-cuts.tsv missing S source row for {prefix}")
-        url, qdate, quote = sources[prefix]
+        url, qdate, quote, shape_hash = sources[prefix]
         if url != rule.official_url or qdate != rule.quote_date or quote != rule.quote:
             raise RuntimeError(f"excluded-motorway-cuts.tsv source/quote mismatch for {prefix}")
         if not cuts_by_prefix.get(prefix):
             raise RuntimeError(f"excluded-motorway-cuts.tsv missing W cut lines for {prefix}")
+        if shape_hash:
+            source_hashes[prefix] = shape_hash
+    return cuts_by_prefix, source_hashes
+
+
+def parse_excluded_cuts_tsv(text: str) -> dict[str, list[tuple[float, list[tuple[float, float]]]]]:
+    """Parses and validates checked-in excluded motorway cut corridors."""
+    cuts_by_prefix, _ = parse_excluded_cuts_table(text)
     return cuts_by_prefix
+
+
+def check_excluded_cut_source_shapes(
+    zones: list[ZoneRecord],
+    source_hashes: dict[str, str],
+    *,
+    strict: bool = False,
+) -> list[str]:
+    """Warns (or fails with `strict=True`) when a cut zone's live pre-cut source shape changed."""
+    polys_by_prefix: dict[str, list[RingPolygon]] = {}
+    for z in zones:
+        matched = excluded_motorways_match(z.zone_id)
+        if matched is None or not z.polygons:
+            continue
+        prefix, _ = matched
+        polys_by_prefix.setdefault(prefix, []).extend(z.polygons)
+
+    warnings: list[str] = []
+    for prefix, _ in EXCLUDED_MOTORWAYS_BY_ZONE:
+        polys = polys_by_prefix.get(prefix) or []
+        if not polys:
+            continue
+        actual_hash = zone_polygons_sha256(polys)
+        expected_hash = source_hashes.get(prefix, "")
+        if not expected_hash:
+            msg = (
+                f"excluded-motorway-cuts.tsv has no source shape hash for {prefix} "
+                f"(live {actual_hash[:12]}); run build-lez.py --write-cuts to record it"
+            )
+            print(f"::warning::{msg}", flush=True)
+            warnings.append(msg)
+            if strict:
+                raise RuntimeError(msg)
+        elif actual_hash != expected_hash:
+            msg = (
+                f"Source shape changed for excluded-motorways zone {prefix} "
+                f"(cuts table {expected_hash[:12]} != live {actual_hash[:12]}); "
+                "run build-lez.py --write-cuts to refresh motorway cuts"
+            )
+            print(f"::warning::{msg}", flush=True)
+            warnings.append(msg)
+            if strict:
+                raise RuntimeError(msg)
+    return warnings
 
 
 def _cut_zone_with_road_lines(
@@ -3032,7 +3259,12 @@ def serialize_excluded_cuts_tsv(
 
     lines = [f"#\t{checked_date}\t{source_note}"]
     for prefix, rule in EXCLUDED_MOTORWAYS_BY_ZONE:
-        lines.append(f"S\t{prefix}\t{rule.official_url}\t{rule.quote_date}\t{rule.quote}")
+        polys = polys_by_prefix.get(prefix) or []
+        shape_hash = zone_polygons_sha256(polys) if polys else ""
+        if shape_hash:
+            lines.append(f"S\t{prefix}\t{rule.official_url}\t{rule.quote_date}\t{rule.quote}\t{shape_hash}")
+        else:
+            lines.append(f"S\t{prefix}\t{rule.official_url}\t{rule.quote_date}\t{rule.quote}")
     for prefix, _ in EXCLUDED_MOTORWAYS_BY_ZONE:
         polys = polys_by_prefix.get(prefix) or []
         if not polys:
@@ -3158,14 +3390,12 @@ def write_gzip_utf8(path: pathlib.Path, content: str) -> None:
 
 
 def validate_overpass_response(data: object) -> dict:
-    """Rejects incomplete, timed-out, or empty Overpass JSON responses."""
+    """Rejects incomplete, remarked, timed-out, or empty Overpass JSON responses."""
     if not isinstance(data, dict):
         raise RuntimeError("Overpass response is not a JSON object")
     remark = str(data.get("remark") or "").strip()
     if remark:
-        low = remark.lower()
-        if any(w in low for w in ("error", "timed out", "timeout", "runtime", "memory", "out of")):
-            raise RuntimeError(f"Overpass returned incomplete response remark: {remark}")
+        raise RuntimeError(f"Overpass returned incomplete response remark: {remark}")
     elems = data.get("elements")
     if not isinstance(elems, list) or not elems:
         raise RuntimeError("Overpass returned no elements")
@@ -3217,8 +3447,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stuttgart-inner", type=pathlib.Path)
     parser.add_argument("--es-atlas", type=pathlib.Path)
     parser.add_argument("--uk-ulez", type=pathlib.Path)
+    parser.add_argument(
+        "--reference-lez",
+        default=str(DEFAULT_BUNDLED_LEZ_PATH),
+        help="Reference LEZ dataset for completeness checks, or 'none' for minimal synthetic builds.",
+    )
+    parser.add_argument(
+        "--strict-cut-shapes",
+        action="store_true",
+        help="Fail instead of warning when a cut zone's source polygon differs from excluded-motorway-cuts.tsv.",
+    )
     args = parser.parse_args(argv)
 
+    source_hashes: dict[str, str] = {}
     if args.write_cuts:
         if not args.motorways:
             raise RuntimeError("--write-cuts requires --motorways <osm-json>")
@@ -3227,7 +3468,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         if not args.cuts.exists():
             raise RuntimeError(f"Missing checked-in motorway cuts file: {args.cuts}")
-        cuts_by_prefix = parse_excluded_cuts_tsv(args.cuts.read_text("utf-8"))
+        cuts_by_prefix, source_hashes = parse_excluded_cuts_table(args.cuts.read_text("utf-8"))
 
     uba_html = (
         args.uba.read_text("utf-8")
@@ -3283,6 +3524,10 @@ def main(argv: list[str] | None = None) -> int:
 
     osm_zones = parse_overpass_zones(overpass_json, uba, args.date, darmstadt_json)
 
+    ref_arg = str(args.reference_lez).strip()
+    if not ref_arg:
+        raise RuntimeError("Empty --reference-lez path; pass 'none' to disable reference checks")
+    reference_path = None if ref_arg.lower() == "none" else pathlib.Path(ref_arg)
     merged = merge_official_and_osm(
         osm_zones,
         fr_zones,
@@ -3290,6 +3535,8 @@ def main(argv: list[str] | None = None) -> int:
         es_zones=es_zones,
         es_in_force_shapes=es_in_force_shapes,
         extra_zones=extra_zones,
+        reference_path=reference_path,
+        checked_date=args.date,
     )
     if args.write_cuts:
         cuts_tsv = serialize_excluded_cuts_tsv(merged, motorways_json, args.date)
@@ -3301,6 +3548,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Wrote excluded motorway cuts table to {args.write_cuts}")
         return 0
     assert cuts_by_prefix is not None
+    check_excluded_cut_source_shapes(merged, source_hashes, strict=args.strict_cut_shapes)
     merged = apply_excluded_motorways(merged, cuts_by_prefix)
     validate_built_zones(merged)
     tsv = serialize_lez_tsv(merged, args.date)
