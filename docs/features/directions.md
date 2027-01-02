@@ -176,7 +176,8 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     with Botnang outside, France's `transport.data.gouv.fr` ZFE dataset including `vp`/`vul`/`pl`
     thresholds and future phases, the Netherlands' NDW `emissiezones.xml.gz` with transitional
     exemption end dates, Spain's Atlas ZBE / DGT dataset with per-city DGT label rules and
-    scheduled phases, London Datastore's Greater London ULEZ boundary, and OpenStreetMap, with
+    scheduled phases, London Datastore's Greater London ULEZ boundary, and OpenStreetMap (a German
+    zone stays while OpenStreetMap maps it, also once Umweltbundesamt lists it as repealed), with
     officially exempt through-roads—such as Berlin's `A 100` Stadtautobahn, Bordeaux's `A 630`
     rocade, Saint-Étienne's `M 201`/`N 88`/`A 47`/`A 72`, Grand Paris' `A 86`, and London LEZ and
     ULEZ's `M25`—and free-to-free connecting ramps cut out using narrow per-road carriageway widths
