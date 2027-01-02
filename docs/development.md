@@ -700,7 +700,7 @@ jobs" keeps the old main.
 
 The `changes` job also checks (`scripts/ci/already-tested.py`) whether a push to `main` can skip all
 downstream jobs because one of the latest 100 green runs already tested the exact same tree as its
-own head (`changes`, `build`, and every `emulator-smoke` part green, no failed job), or whether a
+own head (`changes`, `build`, `apk`, and every `emulator-smoke` part green, no failed job), or whether a
 nightly run (`schedule`, `30 1 * * *`) can skip because `main`'s tree already passed a full
 `schedule` or `workflow_dispatch` run (every job and matrix part green). When a run is
 not skipped, a nightly or manual run runs all jobs, and on a branch `changes` picks which jobs a
@@ -709,7 +709,7 @@ when the map, theme, benchmark, its recorded answers, Gradle setup, `android.yml
 Kotlin in `*Test/`), `region-pack` when the region-pack reader, test or MapLibre version changed, and the
 update probe when the updater or the release changed.
 
-Every job that needs cargo-ndk, and the Synonym-blocked job, which only reads the build job's
+Every job that needs cargo-ndk, and the Synonym-blocked job, which only reads the `apk` job's
 cargo cache, gets Rust through `.github/actions/rust-android`, which holds the one cargo-ndk
 version. That version is part of the cargo cache's name, so a new cargo-ndk starts a new cache.
 The Synonym-blocked job sets the action's `android: false`: it builds only a host example, so it
@@ -729,7 +729,7 @@ decisions or section headings in `docs/decisions/*.md` are checked by
 `.agents/skills/verify/check-links.py` in the build job (self-checked by
 `scripts/ci/check-links-check.py`).
 
-The `build` job's `check, screenshots, debug APK` step times out its Gradle command at 30 minutes
+The `build` job's `check, screenshots` step times out its Gradle command at 30 minutes
 inside a 33-minute step limit (45-minute job limit). On timeout it prints `jstack -l` for any
 running `GradleWorkerMain` before stopping Gradle so `if: failure()` still uploads reports.
 
@@ -762,6 +762,8 @@ libraries in steps it can try again, and the emulator tests never download any:
   shared-cache ktlint check (`scripts/ci/ktlint-cache-check.py`) runs `--offline` after `check` with
   a 10-minute step limit and a 180 s limit per Gradle call (printing output so far and retrying once
   on timeout), verified by `scripts/ci/ktlint-cache-self-check.py`.
+- The `apk` job runs it in its own step too, before it builds the debug APK. It only reads the Gradle
+  cache. It alone saves the cargo cache, since it builds the core for this machine and for Android.
 - The frame-timing job and both jobs of `baseline-profile.yml` run it with their build, in the same
   loop, then run the emulator test with `--offline`. A library the test run would fetch then fails
   every run, not only a busy one.

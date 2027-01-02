@@ -1,8 +1,10 @@
 name: android
-# One build job checks the app (unit tests, Android lint, ktlint, Roborazzi screenshots, the release
-# and CI tools' self-checks) and builds the debug APK, with the Rust core built by Gradle (bindings from a
-# host build, jniLibs with cargo-ndk). The emulator-smoke job runs as three parallel parts
-# (smoke-offline, search-place, sign-in-pois, via scripts/ci/emulator-suite.sh --part): smoke-offline
+# The build job checks the app (unit tests, Android lint, ktlint, Roborazzi screenshots, the release
+# and CI tools' self-checks; Gradle builds the host Rust core for bindings and tests) and saves
+# the Gradle cache. In parallel, the apk job builds only the debug APK (with the Rust core's jniLibs
+# built via cargo-ndk), saves the cargo cache and uploads pubky-maps-debug-apk for the emulator jobs. The
+# emulator-smoke job runs as three parallel parts (smoke-offline, search-place, sign-in-pois, via
+# scripts/ci/emulator-suite.sh --part): smoke-offline
 # runs the smoke test (installs the APK, waits for the map to draw, Settings and theme persistence,
 # open-source licences, street-level photos, saved map view across theme switches and Back, start-time
 # budget) and offline maps (scripts/ci/emulator-offline.sh); search-place runs search
@@ -42,8 +44,8 @@ name: android
 # main tests it against the new main ("Re-run failed jobs" keeps the first attempt's main), and a
 # branch that conflicts with main fails until it is rebased.
 # A push to main skips all jobs after changes (scripts/ci/already-tested.py) when one of the 100
-# newest green runs already tested the exact same tree as its own head with changes, build and all
-# emulator-smoke parts green and no failed job. A nightly schedule (01:30 UTC, 02:30 in Switzerland
+# newest green runs already tested the exact same tree as its own head with changes, build, apk,
+# and all emulator-smoke parts green and no failed job. A nightly schedule (01:30 UTC, 02:30 in Switzerland
 # in winter) runs every job unless main's tree already passed a full schedule or workflow_dispatch run.
 # changes gets actions: read alongside contents: read for this check; no other job gets new rights.
 on:
@@ -89,10 +91,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # The apk job saves the cargo cache: it also builds the core for Android, this one only for this machine.
       - uses: ./.github/actions/rust-android
         with:
           cache-key: android-app
-      # Only this job saves the Gradle and cargo caches; the release builds and other jobs read them.
+          save: false
+      # Only this job saves the Gradle cache; the release builds and other jobs read it.
       # A key is saved once, by the first job to finish, and this job resolves more (ktlint, lint,
       # test libraries) than they do. A branch can only read its own and main's caches; when a push
       # to main skips this job, a changed library version reaches main's cache at night when the
@@ -187,7 +191,7 @@ jobs:
       # The screenshot run's reference check and the pruning of Roborazzi's copy hang on Roborazzi's
       # task names (androidApp/build.gradle.kts); a rename would turn them off without failing, so the
       # step also fails when either did not print its line.
-      - name: check, screenshots, debug APK
+      - name: check, screenshots
         shell: bash
         timeout-minutes: 33
         run: |
@@ -195,7 +199,7 @@ jobs:
           rm -f "$rc_file"
           (
             set +e -o pipefail
-            ./gradlew --continue check verifyRoborazziDirectDebug assembleDirectDebug 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+            ./gradlew --continue check verifyRoborazziDirectDebug 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
             echo "$?" > "$rc_file"
           ) &
           gradle_pid=$!
@@ -222,12 +226,6 @@ jobs:
           rc=$(cat "$rc_file")
           [ "$rc" -eq 0 ] || exit "$rc"
           python3 -I scripts/ci/screenshot-references-ran.py "$RUNNER_TEMP/gradle-build.log"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pubky-maps-debug-apk
-          path: androidApp/build/outputs/apk/direct/debug/androidApp-direct-debug.apk
-          if-no-files-found: error
-          retention-days: 14
       # Checkouts on one machine share a build cache, and ktlint's results name absolute paths:
       # two copies of this tree each lint and format their own files (about 30 s). Runs offline
       # since `libraries` and `check` already fetched every dependency into the Gradle cache.
@@ -245,8 +243,63 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  apk:
+    needs: changes
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) && needs.changes.outputs.tested != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The branch merged with main as the changes job found it (scripts/ci/merge-main.py).
+      - name: merge main
+        env:
+          MAIN: ${{ needs.changes.outputs.main }}
+        run: python3 -I scripts/ci/merge-main.py "$MAIN"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      # Only this job saves the cargo cache. It builds the core for this machine and for both Android
+      # targets, which frame-timing and update-apks need too: a cache saved by a job without the Android
+      # builds would have all of them compile the core's crates again in every run.
+      - uses: ./.github/actions/rust-android
+        with:
+          cache-key: android-app
+      # The build job's Gradle cache, read only: only one job saves each cache.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-android-build-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
+          restore-keys: |
+            gradle-android-build-
+            gradle-
+      # The committed gradle-wrapper.jar must be an official Gradle release before anything runs it.
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # What the cache lacks comes from Maven Central, which answers GitHub's runners with 429 at
+      # times, so this step is tried again after a pause that grows (1, 2 and 3 minutes). The build
+      # has its own step: a compile error fails at once.
+      - name: libraries
+        run: |
+          for i in 1 2 3 4; do
+            ./gradlew downloadDependencies && break
+            [ "$i" = 4 ] && exit 1
+            sleep $((i * 60))
+          done
+      - name: debug APK
+        run: ./gradlew :androidApp:assembleDirectDebug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pubky-maps-debug-apk
+          path: androidApp/build/outputs/apk/direct/debug/androidApp-direct-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
   emulator-smoke:
-    needs: [build, changes]
+    needs: [apk, changes]
     strategy:
       fail-fast: false
       matrix:
@@ -352,7 +405,7 @@ jobs:
   # NXDOMAIN for them and the emulator uses it. Two boots: Synonym blocked, then also the first map
   # style (tiles.openfreemap.org), so the style fallback runs on a real device image.
   synonym-blocked:
-    needs: [build, changes]
+    needs: [apk, changes]
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -375,7 +428,7 @@ jobs:
         with:
           name: pubky-maps-debug-apk
           path: apk
-      # The build job's cargo cache, under the same name (it carries the cargo-ndk version), for the
+      # The apk job's cargo cache, under the same name (it carries the cargo-ndk version), for the
       # host example below only: no Android targets, cargo-ndk or NDK.
       - uses: ./.github/actions/rust-android
         with:
@@ -504,7 +557,7 @@ jobs:
   # downloaded from a signed test list and drawn in Offline mode (scripts/ci/emulator-regions.sh),
   # from three pinned downloads of the region packs' releases.
   region-pack:
-    needs: [build, changes]
+    needs: [apk, changes]
     if: needs.changes.outputs.regions == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -620,7 +673,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      # The build job's cargo and Gradle caches, read only: only one job saves each cache.
+      # The apk job's cargo cache and the build job's Gradle cache, read only: only one job saves each.
       - uses: ./.github/actions/rust-android
         with:
           cache-key: android-app
@@ -835,8 +888,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      # The build job's cargo and Gradle caches, read only: that job resolves and builds what this one
-      # needs and more, and only one job saves each cache.
+      # The apk job's cargo cache and the build job's Gradle cache, read only: those jobs build and
+      # resolve what this one needs, and only one job saves each cache.
       - uses: ./.github/actions/rust-android
         with:
           cache-key: android-app

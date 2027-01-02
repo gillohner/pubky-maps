@@ -190,6 +190,7 @@ def make_jobs(*pairs: tuple[str, str], status: str = "completed") -> dict:
 FULL_BRANCH_JOBS = make_jobs(
     ("changes", "success"),
     ("build", "success"),
+    ("apk", "success"),
     ("emulator-smoke (smoke-offline)", "success"),
     ("emulator-smoke (search-place)", "success"),
     ("emulator-smoke (sign-in-pois)", "success"),
@@ -204,6 +205,7 @@ FULL_BRANCH_JOBS = make_jobs(
 FULL_NIGHTLY_JOBS = make_jobs(
     ("changes", "success"),
     ("build", "success"),
+    ("apk", "success"),
     ("emulator-smoke (smoke-offline)", "success"),
     ("emulator-smoke (search-place)", "success"),
     ("emulator-smoke (sign-in-pois)", "success"),
@@ -303,11 +305,12 @@ try:
         tested, notice = eval_repo(repo_dir, fixture.base_url)
         expect(tested is False and len(fixture.requests) == 1, f"other tree: {tested} {notice} reqs={len(fixture.requests)}")
 
-        # 4. Green run whose emulator-smoke part was skipped (or build/changes skipped, or any job failed) -> false.
+        # 4. Green run whose emulator-smoke part was skipped (or build/apk/changes skipped/missing/failed, or any job failed) -> false.
         for bad_name, bad_jobs in (
             ("skipped smoke part", make_jobs(
                 ("changes", "success"),
                 ("build", "success"),
+                ("apk", "success"),
                 ("emulator-smoke (smoke-offline)", "success"),
                 ("emulator-smoke (search-place)", "skipped"),
                 ("emulator-smoke (sign-in-pois)", "success"),
@@ -315,12 +318,37 @@ try:
             ("missing smoke part", make_jobs(
                 ("changes", "success"),
                 ("build", "success"),
+                ("apk", "success"),
                 ("emulator-smoke (smoke-offline)", "success"),
                 ("emulator-smoke (search-place)", "success"),
             )),
             ("skipped build", make_jobs(
                 ("changes", "success"),
                 ("build", "skipped"),
+                ("apk", "success"),
+                ("emulator-smoke (smoke-offline)", "success"),
+                ("emulator-smoke (search-place)", "success"),
+                ("emulator-smoke (sign-in-pois)", "success"),
+            )),
+            ("skipped apk", make_jobs(
+                ("changes", "success"),
+                ("build", "success"),
+                ("apk", "skipped"),
+                ("emulator-smoke (smoke-offline)", "success"),
+                ("emulator-smoke (search-place)", "success"),
+                ("emulator-smoke (sign-in-pois)", "success"),
+            )),
+            ("missing apk", make_jobs(
+                ("changes", "success"),
+                ("build", "success"),
+                ("emulator-smoke (smoke-offline)", "success"),
+                ("emulator-smoke (search-place)", "success"),
+                ("emulator-smoke (sign-in-pois)", "success"),
+            )),
+            ("failed apk", make_jobs(
+                ("changes", "success"),
+                ("build", "success"),
+                ("apk", "failure"),
                 ("emulator-smoke (smoke-offline)", "success"),
                 ("emulator-smoke (search-place)", "success"),
                 ("emulator-smoke (sign-in-pois)", "success"),
@@ -328,6 +356,7 @@ try:
             ("skipped changes", make_jobs(
                 ("changes", "skipped"),
                 ("build", "success"),
+                ("apk", "success"),
                 ("emulator-smoke (smoke-offline)", "success"),
                 ("emulator-smoke (search-place)", "success"),
                 ("emulator-smoke (sign-in-pois)", "success"),
@@ -335,6 +364,7 @@ try:
             ("failed optional job", make_jobs(
                 ("changes", "success"),
                 ("build", "success"),
+                ("apk", "success"),
                 ("emulator-smoke (smoke-offline)", "success"),
                 ("emulator-smoke (search-place)", "success"),
                 ("emulator-smoke (sign-in-pois)", "success"),
@@ -473,6 +503,47 @@ try:
                 fixture.jobs[203] = {"total_count": len(jobs), "jobs": jobs}
                 tested, _ = eval_repo(repo_dir, fixture.base_url, event="schedule", ref="refs/heads/main")
                 expect(tested is False, f"nightly with {job['name']} {what} should be False")
+
+        # Main push guard self-check: a broken copy of already-tested.py without "apk" in required_jobs
+        # would wrongly accept a run with missing or skipped apk.
+        broken_script = SCRIPT.read_text(encoding="utf-8").replace('"apk", ', "")
+        assert broken_script != SCRIPT.read_text(encoding="utf-8"), "self-check could not mutate required_jobs"
+        broken_ns = {"__file__": str(SCRIPT), "__name__": "already_tested_broken"}
+        exec(compile(broken_script, str(SCRIPT), "exec"), broken_ns)
+        for bad_name, bad_jobs in (
+            ("missing apk", make_jobs(
+                ("changes", "success"),
+                ("build", "success"),
+                ("emulator-smoke (smoke-offline)", "success"),
+                ("emulator-smoke (search-place)", "success"),
+                ("emulator-smoke (sign-in-pois)", "success"),
+            )),
+            ("skipped apk", make_jobs(
+                ("changes", "success"),
+                ("build", "success"),
+                ("apk", "skipped"),
+                ("emulator-smoke (smoke-offline)", "success"),
+                ("emulator-smoke (search-place)", "success"),
+                ("emulator-smoke (sign-in-pois)", "success"),
+            )),
+        ):
+            fixture.reset()
+            fixture.runs = [make_run(115, event="push", branch="loop/feat", head_sha=feat_sha, tree_id=feat_tree)]
+            fixture.compares[(parent_sha, feat_sha)] = {"behind_by": 0}
+            fixture.jobs[115] = bad_jobs
+            broken_tested, _ = broken_ns["evaluate"](
+                {
+                    "GITHUB_EVENT_NAME": "push",
+                    "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_REPOSITORY": "o/r",
+                    "GITHUB_TOKEN": SECRET_TOKEN,
+                },
+                api_base=fixture.base_url,
+                cwd=repo_dir,
+                workflow_path=WORKFLOW,
+                timeout=2.0,
+            )
+            expect(broken_tested is True, f"broken already-tested guard unexpectedly rejected {bad_name}")
 
         # An earlier full nightly run behind a skipped nightly run still reuses the full run.
         fixture.reset()
@@ -619,27 +690,31 @@ expect(
     "changes job does not invoke already-tested.py with GITHUB_TOKEN via env",
 )
 
-# build skips when tested == 'true', runs already-tested-check.py, and keeps cache save comments.
+# build and apk skip when tested == 'true', build runs already-tested-check.py and keeps cache save comments.
 build_job = job_blocks.get("build", "")
 expect("needs.changes.outputs.tested != 'true'" in build_job, "build job does not skip when tested == 'true'")
 expect("python3 -I scripts/ci/already-tested-check.py" in build_job,
        "build job does not run scripts/ci/already-tested-check.py in release and CI tools")
 expect("at night" in build_job, "build job cache comment does not mention nightly cache refresh")
+apk_job = job_blocks.get("apk", "")
+expect(bool(apk_job), "missing job apk")
+expect("needs.changes.outputs.tested != 'true'" in apk_job, "apk job does not skip when tested == 'true'")
+expect(":androidApp:assembleDirectDebug" in apk_job, "apk job does not build :androidApp:assembleDirectDebug")
 
-# Downstream jobs skip cleanly when build is skipped and update/app/regions/frames are false.
+# Downstream jobs skip cleanly when apk/update-apks are skipped and update/app/regions/frames are false.
 for jname in ("emulator-smoke", "synonym-blocked", "region-pack", "frame-timing", "update-apks", "update-probe"):
     jbody = job_blocks.get(jname, "")
     expect(bool(jbody), f"missing job {jname}")
     header = jbody.split("\n    steps:\n", 1)[0]
     expect(not re.search(r"\b(always|failure|cancelled)\s*\(", header), f"job {jname} condition overrides success()")
     if jname == "emulator-smoke":
-        expect("build" in header, "emulator-smoke must need build so it skips when tested=true")
+        expect("apk" in header, "emulator-smoke must need apk so it skips when tested=true")
     elif jname == "update-probe":
         expect("update-apks" in header, "update-probe must need update-apks so it skips when tested=true")
     elif jname == "synonym-blocked":
-        expect("needs.changes.outputs.app == 'true'" in header and "build" in header, "synonym-blocked wiring mismatch")
+        expect("needs.changes.outputs.app == 'true'" in header and "apk" in header, "synonym-blocked wiring mismatch")
     elif jname == "region-pack":
-        expect("needs.changes.outputs.regions == 'true'" in header and "build" in header, "region-pack wiring mismatch")
+        expect("needs.changes.outputs.regions == 'true'" in header and "apk" in header, "region-pack wiring mismatch")
     elif jname == "frame-timing":
         expect("needs.changes.outputs.frames == 'true'" in header, "frame-timing wiring mismatch")
     elif jname == "update-apks":
