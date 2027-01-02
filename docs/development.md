@@ -781,12 +781,13 @@ libraries in steps it can try again, and the emulator tests never download any:
   (`**/build/reports/`). It only reads the Gradle cache, and alone saves the cargo cache, since it
   builds the core for this machine and for Android. The `changes` job has a 10-minute timeout so
   full-history checkouts do not time out on slow runners.
-- `frame-timing`, `update-apks`, `baseline-profile.yml`, `release.yml`'s `build` job, and
-  `gradle-advisories.yml` likewise run Gradle through `scripts/ci/gradle-offline-first.sh`
-  (verified by `scripts/ci/gradle-offline-first-check.py` in the build job), retrying only
-  download/resolution tasks online while running build tasks once; `frame-timing` and
-  `baseline-profile.yml` then run their emulator tests with `--offline`. A library the test run
-  would fetch then fails every run, not only a busy one.
+- `frame-timing`, `update-apks`, `baseline-profile.yml`, and `release.yml`'s `build` job likewise run
+  Gradle through `scripts/ci/gradle-offline-first.sh` (verified by
+  `scripts/ci/gradle-offline-first-check.py` in the build job), retrying only `downloadDependencies`
+  online while running build tasks once; `frame-timing` and `baseline-profile.yml` then run their
+  emulator tests with `--offline`, and `gradle-advisories.yml` keeps running
+  `:androidApp:listShippedLibraries` online. A library the test run would fetch then fails every
+  run, not only a busy one.
 
 `scripts/ci/cache-keys-check.py` (build job) fails a workflow that breaks one of these rules.
 

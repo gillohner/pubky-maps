@@ -2,8 +2,8 @@
 # Runs a Gradle command `--offline` first on an exact Gradle cache hit (GRADLE_CACHE_HIT=true).
 # Only a failure whose output names a missing library in offline mode ("No cached version",
 # "offline mode") falls back to online; any other failure exits immediately with Gradle's own exit
-# code. Online, download/resolution steps (downloadDependencies, :androidApp:listShippedLibraries)
-# are retried with growing waits while any build tasks run once.
+# code. Online, download steps (downloadDependencies) are retried with growing waits while any build
+# tasks run once.
 set -euo pipefail
 
 if [ "$#" -eq 0 ]; then
@@ -31,20 +31,15 @@ if [ "${GRADLE_CACHE_HIT:-}" = true ]; then
   echo "::warning::offline Gradle missed a library; falling back to online"
 fi
 
-# Split download/resolution tasks from build tasks so online retries only re-run downloads, never
-# a failing Kotlin, Rust or R8 build.
+# Split download tasks from build tasks so online retries only re-run downloads, never a failing
+# Kotlin, Rust or R8 build.
 has_download=false
-has_list_shipped=false
 flags=()
 build_args=()
 for arg in "$@"; do
   case "$arg" in
     downloadDependencies)
       has_download=true
-      ;;
-    :androidApp:listShippedLibraries)
-      has_list_shipped=true
-      build_args+=("$arg")
       ;;
     -*)
       flags+=("$arg")
@@ -79,8 +74,6 @@ if [ "$has_download" = true ]; then
   if [ "${#build_args[@]}" -gt "${#flags[@]}" ]; then
     "$gradle" "${build_args[@]}"
   fi
-elif [ "$has_list_shipped" = true ] && [ "${#build_args[@]}" -eq "$((${#flags[@]} + 1))" ]; then
-  retry_task "${build_args[@]}"
 else
   "$gradle" "$@"
 fi
