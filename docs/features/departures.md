@@ -66,8 +66,9 @@ with its next departures, as Google Maps lists them on a stop's page.
   inline width or the middle column (with a fixed worst-case minutes width) would break a
   destination word, time or platform mid-word (such as at 200 % font or on narrow split screens),
   the board places the badge and minutes on one line with the destination (up to three lines at large
-  font sizes) and details full-width below; inline loading or failure notices stay out of that
-  choice so the board never jumps as minutes pass or a row is tapped.
+  font sizes) and details full-width below; inline loading or failure notices appear on their own
+  full-width line below the row and stay out of that choice so the board never jumps as minutes
+  pass or a row is tapped.
 - Times are shown in the stop's own time zone (`tz` returned by the server, falling back to the
   place's local zone or the phone's zone), regardless of the phone's time zone.
 - Each departure is a 48 dp+ button whose TalkBack label says the vehicle and line (without
@@ -110,7 +111,8 @@ with its next departures, as Google Maps lists them on a stop's page.
   stop's page.
 - When no trip or stop list is available (`"Route not available"`), Offline mode is on (`"Needs a
   connection"`) or the server is unreachable (`"Can't reach the timetable"`), the board stays on
-  screen and that row states the reason inline.
+  screen and that row states the reason on a full-width line below the departure. The departure run's
+  source credit link is a 48 dp touch target.
 
 ## Refreshing and caching
 

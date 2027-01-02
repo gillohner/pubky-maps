@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -2432,7 +2433,7 @@ internal fun TransitTripRunView(
                 val focusedPoint = ui.directions.focusedTransitStop
                 val summary =
                     factsLine(
-                        "${stops.size} stops",
+                        numberedFact("${stops.size} stops"),
                         fullLeg.agencyName?.takeIf { it.isNotBlank() },
                         if (fullLeg.points.size < 2) "Stops only" else null,
                     )
@@ -2617,16 +2618,21 @@ internal fun DepartureRunBody(
             } else {
                 run.hostBoard.credit ?: ServerDefaults.transitous
             }
-        LinkLabelText(
-            credit.label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            textDecoration = TextDecoration.Underline,
-            modifier =
-                Modifier
-                    .clickable(role = Role.Button, onClickLabel = "Open") { onOpenLink(credit.url) }
-                    .padding(vertical = Space.xs),
-        )
+        Box(
+            Modifier
+                .heightIn(min = TouchTarget)
+                .widthIn(min = TouchTarget)
+                .clickable(role = Role.Button, onClickLabel = "Open") { onOpenLink(credit.url) }
+                .padding(vertical = Space.xs),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            LinkLabelText(
+                credit.label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                textDecoration = TextDecoration.Underline,
+            )
+        }
         Spacer(Modifier.height(Space.md))
     }
 }

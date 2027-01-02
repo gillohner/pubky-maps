@@ -880,6 +880,33 @@ class FactsWrapLargeFontTest {
     }
 
     @Test
+    fun aTransitTripRunsSummaryKeepsItsStopCountWithItsUnit() {
+        // TransitTripRunView summary: "3 stops · Verkehrsbetriebe Zürich" must keep "3" and "stops" together on wrap.
+        val base = missedConnectionTrip(s5RunOpen = true)
+        val found = base.directions.status as RouteStatus.TransitFound
+        val runFound = found.tripRun as TransitRunState.Found
+        val longAgencyLeg = runFound.leg.copy(agencyName = "Verkehrsbetriebe Zürich")
+        val ui =
+            base.copy(
+                directions =
+                    base.directions.copy(
+                        status =
+                            found.copy(
+                                tripRun =
+                                    runFound.copy(
+                                        leg = longAgencyLeg,
+                                        run = runFound.run.copy(itinerary = runFound.run.itinerary.copy(legs = listOf(longAgencyLeg))),
+                                    ),
+                            ),
+                    ),
+            )
+        show { RouteScreen(ui, stop = SheetStop.Full) }
+        compose.onNodeWithText("3\u00A0stops", substring = true, useUnmergedTree = true).assertExists()
+        val wrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("the trip run summary wraps at 200 % ($wrapped wrapped)", wrapped >= 10)
+    }
+
+    @Test
     fun aTransitLinesStopCountKeepsItsNumber() {
         // A tapped line's "SBB CFF FFS · 2 stops in view": never "· 2" over "stops in view".
         val stops =

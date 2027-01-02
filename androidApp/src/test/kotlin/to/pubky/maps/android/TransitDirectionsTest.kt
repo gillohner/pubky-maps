@@ -875,7 +875,7 @@ class TransitDirectionsTest {
         }
         compose.waitForIdle()
 
-        compose.onNodeWithText("5 stops\u00A0· SBB").assertIsDisplayed()
+        compose.onNodeWithText("5\u00A0stops\u00A0· SBB").assertIsDisplayed()
         compose.onNodeWithText("Board\u00A0· Pl.\u00A03").assertIsDisplayed()
         compose.onNodeWithText("Arth-Goldau").assertIsDisplayed()
         compose.onNodeWithText("Get off\u00A0· Pl.\u00A04").assertIsDisplayed()

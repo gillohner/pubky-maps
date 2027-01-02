@@ -289,17 +289,25 @@ private fun DepartureRow(
             .clearAndSetSemantics { contentDescription = description }
 
     if (inline) {
-        Row(
+        Column(
             rowModifier,
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.xs, Alignment.CenterVertically),
         ) {
-            DepartureLineBadge(departure, badgeStyle, Modifier.width(inlineBadgeWidth))
-            Column(Modifier.weight(1f)) {
-                DepartureDetails(departure, nowSeconds, zone, late, lateColour, loading, failureText)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.md),
+            ) {
+                DepartureLineBadge(departure, badgeStyle, Modifier.width(inlineBadgeWidth))
+                Column(Modifier.weight(1f)) {
+                    DepartureDetails(departure, nowSeconds, zone, late, lateColour)
+                }
+                if (minutesText != null) {
+                    MinutesUntilText(minutesText, minutesStyle, late != null, lateColour)
+                }
             }
-            if (minutesText != null) {
-                MinutesUntilText(minutesText, minutesStyle, late != null, lateColour)
+            if (loading || failureText != null) {
+                DepartureRowStatus(loading, failureText, lateColour)
             }
         }
     } else {
@@ -325,7 +333,10 @@ private fun DepartureRow(
                     MinutesUntilText(minutesText, minutesStyle, late != null, lateColour)
                 }
             }
-            DepartureDetails(departure, nowSeconds, zone, late, lateColour, loading, failureText)
+            DepartureDetails(departure, nowSeconds, zone, late, lateColour)
+            if (loading || failureText != null) {
+                DepartureRowStatus(loading, failureText, lateColour)
+            }
         }
     }
 }
@@ -375,8 +386,6 @@ private fun DepartureDetails(
     zone: TimeZone,
     late: Int?,
     lateColour: Color,
-    loading: Boolean,
-    failureText: String?,
 ) {
     val maxDestinationLines = if (LocalDensity.current.fontScale >= 1.3f) 3 else 2
     Text(
@@ -407,6 +416,14 @@ private fun DepartureDetails(
         }
         departure.platform?.let { SmallText(formatPlatformLabel(it, departure.mode ?: TransitLegMode.Rail)) }
     }
+}
+
+@Composable
+private fun DepartureRowStatus(
+    loading: Boolean,
+    failureText: String?,
+    lateColour: Color,
+) {
     if (loading) {
         SmallText("Loading route…")
     } else if (failureText != null) {
