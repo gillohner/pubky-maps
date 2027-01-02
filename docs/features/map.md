@@ -611,7 +611,8 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   reached, stacking cleanly below on narrow or large-font screens) and offers **Share a find**; the
   forest sheet offers the same **Share a find** beside **View place**. The sheet and the picker
   name no grid: they say "Forecast for an area about 11 km across", "3 finds in 2 areas of about
-  1 km, not the exact spot" and "An area about 1 km across, not a find's exact spot", each size
+  1 km, not their exact spots" ("not its exact spot" for one find) and "An area about 1 km
+  across, not a find's exact spot", each size
   in the distance unit of Settings (about 6.8 mi and 0.6 mi in miles), and the weather as "Rain in
   the last 14 days: 42 mm, 14 mm of it in the last 5 days · Last 7 days: average 14 °C, low 8 °C".
   The temperatures follow the phone's temperature unit (Android 14's Regional preferences, else the

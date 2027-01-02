@@ -125,7 +125,7 @@ class ForagingFindsScreenshotTest {
         show()
 
         compose.onNodeWithText("Finds on Pubky").assertIsDisplayed()
-        compose.onNodeWithText("3 finds in 2 areas of about 1\u00A0km, not the exact spot").assertIsDisplayed()
+        compose.onNodeWithText("3 finds in 2 areas of about 1\u00A0km, not their exact spots").assertIsDisplayed()
         compose.onNodeWithText("47.36° N, 8.55° E · 2 finds · Chanterelle").assertIsDisplayed()
         compose.onNodeWithText("Share a find").assertIsEnabled()
 
@@ -147,7 +147,7 @@ class ForagingFindsScreenshotTest {
         show()
 
         compose.onNodeWithText("Forecast for an area about 6.8\u00A0mi across").assertIsDisplayed()
-        compose.onNodeWithText("3 finds in 2 areas of about 0.6\u00A0mi, not the exact spot").assertIsDisplayed()
+        compose.onNodeWithText("3 finds in 2 areas of about 0.6\u00A0mi, not their exact spots").assertIsDisplayed()
         compose
             .onNodeWithText(
                 // Rain is a length: inches with miles and feet; the temperature keeps the phone's °C.
