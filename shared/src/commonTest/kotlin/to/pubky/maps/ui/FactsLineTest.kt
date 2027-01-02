@@ -43,4 +43,24 @@ class FactsLineTest {
         assertEquals("2× CCS 180\u00A0kW, 4× Type 2 22.1\u00A0kW", keepUnitSpaces("2× CCS 180 kW, 4× Type 2 22.1 kW"))
         assertEquals("Max height 12.5\u00A0ft", keepUnitSpaces("Max height 12.5 ft"))
     }
+
+    @Test
+    fun keepUnitSpacesHandlesPowerUnitsAnyCaseKwCurrencyCodesAndRelativeAges() {
+        assertEquals(
+            "Power hookup (3.6\u00A0kw, 16\u00A0A, 230\u00A0V, 500\u00A0W)",
+            keepUnitSpaces("Power hookup (3.6 kw, 16 A, 230 V, 500 W)"),
+        )
+        assertEquals(
+            "2× CEE red 16\u00A0A · CEE red 32\u00A0A",
+            keepUnitSpaces("2× CEE red 16 A · CEE red 32 A"),
+        )
+        assertEquals(
+            "14.49\u00A0kr/L · 300.9\u00A0ISK/L · 1.85\u00A0CHF · Paid (0.69\u00A0EUR/kWh)",
+            keepUnitSpaces("14.49 kr/L · 300.9 ISK/L · 1.85 CHF · Paid (0.69 EUR/kWh)"),
+        )
+        assertEquals(
+            "5\u00A0min ago · 3\u00A0h ago · 15 Nov 2026 · 2 a.m.",
+            keepUnitSpaces("5 min ago · 3 h ago · 15 Nov 2026 · 2 a.m."),
+        )
+    }
 }

@@ -161,8 +161,9 @@ class Regions(
 
     /**
      * The boundaries [file] as kept on the phone, else fetched ([fetch]) from beside each address of
-     * the Offline regions server list (a mirror), then from the address the list names, and kept;
-     * null when no copy checks out (size and SHA-256).
+     * the Offline regions server list (a mirror, skipping another release of the same GitHub
+     * repository), then from the address the list names, and kept; null when no copy checks out
+     * (size and SHA-256).
      */
     private suspend fun readBoundaries(
         io: BoundariesFile,
@@ -187,9 +188,8 @@ class Regions(
             onPhone ?: if (!fetch) {
                 null
             } else {
-                val mirrors = settings.first().servers[Service.Regions].mapNotNull { mirrorAddress(it.url, file.name) }
-                (mirrors + file.url)
-                    .distinct()
+                val addresses = regionFileAddresses(settings.first().servers[Service.Regions].map { it.url }, file.url, file.name)
+                addresses
                     .firstNotNullOfOrNull { url ->
                         try {
                             io.fetch(url).takeIf(::good)

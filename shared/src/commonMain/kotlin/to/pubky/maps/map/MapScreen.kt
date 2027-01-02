@@ -350,6 +350,8 @@ fun MapScreen(
     /** Selected emission zone tapped on the map when the optional Emission zones layer is active. */
     emissionZone: MapEmissionZoneDetail? = null,
     onCloseEmissionZone: () -> Unit = {},
+    /** An open map theme (e.g. Nature) taking the top bar and bottom sheet/panel while active. */
+    theme: MapThemeUi? = null,
     /** A small passive note shown above the credits chip (e.g. "No sharper imagery here" past zoom 14 on Sentinel-2). */
     imageryNote: String? = null,
     /** Status notice for the detail layer switched on last while it draws nothing. */
@@ -422,7 +424,11 @@ fun MapScreen(
         val mode = search?.state?.mode ?: SearchMode.Idle
         // A place's page, else a tapped transit line's, else a collection's, else an open track's: one sheet or panel at a time.
         val page =
-            if (routePickPrompt != null || plannedAlongShown || spotPicking) null else (placePage ?: transitRoute ?: collection ?: track)
+            if (routePickPrompt != null || plannedAlongShown || spotPicking) {
+                null
+            } else {
+                placePage ?: transitRoute ?: collection ?: track ?: theme?.slot
+            }
         val overnightShown =
             routePickPrompt == null &&
                 !plannedAlongShown &&
@@ -480,7 +486,7 @@ fun MapScreen(
         val barHeight =
             when {
                 routeBar != null && routeBarHeight > 0.dp -> routeBarHeight
-                search != null && !searchPage && searchBarHeight > 0.dp -> searchBarHeight
+                (theme != null || (search != null && !searchPage)) && searchBarHeight > 0.dp -> searchBarHeight
                 else -> SearchBarHeight
             }
         val underBar by animateDpAsState(barHeight + Space.sm, Motion.spatial(), label = "under the bar")
@@ -593,7 +599,7 @@ fun MapScreen(
             )
         val closePanels = searchPage || startSearch != null
         val composerShown = placePage?.composer != null && placePage.composerOpen && !pickingMode && guidance == null && !closePanels
-        val foragingOpen = foragingCell != null || foragingForest != null || foragingFind != null
+        val foragingOpen = theme == null && (foragingCell != null || foragingForest != null || foragingFind != null)
         // Layers has no shade: the credits and missing-parts chips, a foraging badge and a wide place
         // panel's composer stay in reach under it. Whatever of them opens closes Layers, so two sheets
         // never stack and Back closes the one on top.
@@ -757,7 +763,7 @@ fun MapScreen(
                                     .fillMaxSize()
                                     // Under a full-screen search page or open modal panel the controls are out of TalkBack's reach.
                                     .then(
-                                        if (mapDataOpen || missingOpen || foragingCell != null || pageOverMap) {
+                                        if (mapDataOpen || missingOpen || foragingOpen || pageOverMap) {
                                             Modifier.clearAndSetSemantics {}
                                         } else {
                                             Modifier
@@ -767,7 +773,14 @@ fun MapScreen(
                                     .padding(MapControlMargin),
                             ) {
                                 // The bar takes the width a phone has; on a wide screen it keeps the panel's width.
-                                val barWidth = if (wide && search != null) Modifier.width(panelWidth) else Modifier.fillMaxWidth()
+                                val barWidth =
+                                    if (wide &&
+                                        (search != null || theme != null)
+                                    ) {
+                                        Modifier.width(panelWidth)
+                                    } else {
+                                        Modifier.fillMaxWidth()
+                                    }
                                 AnimatedVisibility(
                                     // The route panel takes the bar's place: the bar fades out as the panel slides in.
                                     visible = routeBar == null,
@@ -776,7 +789,23 @@ fun MapScreen(
                                     enter = slideInVertically(Motion.spatial()) { -it } + fadeIn(Motion.effects()),
                                     exit = slideOutVertically(Motion.spatial()) { -it } + fadeOut(Motion.effects()),
                                 ) {
-                                    if (search == null) {
+                                    if (theme != null) {
+                                        ThemeBar(
+                                            theme = theme,
+                                            offline = offline,
+                                            offlineMode = regions?.offlineMode == true,
+                                            onOfflineClick =
+                                                if (regions != null) {
+                                                    {
+                                                        layersOpen = false
+                                                        offlineOpen = true
+                                                    }
+                                                } else {
+                                                    controls.onOfflineIcon
+                                                },
+                                            modifier = Modifier.onSizeChanged { searchBarHeight = with(density) { it.height.toDp() } },
+                                        )
+                                    } else if (search == null) {
                                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
                                             if (you != null) {
                                                 YouMapButton(
@@ -1218,7 +1247,18 @@ fun MapScreen(
                         if (layersShown) SystemBack { layersOpen = false }
                         MapLayersPanel(
                             visible = layersShown,
-                            ui = layers,
+                            ui =
+                                layers.copy(
+                                    onOpenTheme = { opened ->
+                                        layersOpen = false
+                                        layers.onOpenTheme(opened)
+                                    },
+                                    // A layer of the normal map toggled in a theme closes the theme, so the map shows it at once.
+                                    onDetailChange = { detail, on ->
+                                        theme?.onClose?.invoke()
+                                        layers.onDetailChange(detail, on)
+                                    },
+                                ),
                             onClose = { layersOpen = false },
                             snackbars = { if (snackbarOwner == SnackbarOwner.Layers) PanelSnackbars(snackbarHostState) },
                         )
@@ -1283,12 +1323,13 @@ fun MapScreen(
             snackbars = { if (snackbarOwner == SnackbarOwner.MapData) PanelSnackbars(snackbarHostState) },
         )
         if (foragingOpen) SystemBack { onCloseForagingCell() }
+        // With a theme open its own sheet shows the tapped cell, forest or find: never this modal over it.
         ForagingForecastPanel(
-            forecast = foragingCell,
+            forecast = foragingCell.takeIf { theme == null },
             onClose = onCloseForagingCell,
-            forest = foragingForest,
+            forest = foragingForest.takeIf { theme == null },
             forestSummary = foragingForestSummary,
-            findCell = foragingFind,
+            findCell = foragingFind.takeIf { theme == null },
             cellFinds = foragingCellFinds,
             findsUnreachable = foragingFindsUnreachable,
             onRetryFinds = onRetryForagingFinds,

@@ -870,9 +870,17 @@ internal fun isFuelStation(
  * Whether the first `amenity` value in [facts] (the one [to.pubky.maps.search.categoryOf] names the place by) is
  * neither `charging_station` nor `fuel`, as in `parking;charging_station`: a car park first that also has a
  * charger, so its search row keeps the overnight price and utility line a charger or petrol station drops.
+ * With no `amenity` value in [facts], a raw Pinakes [category] such as `amenity/parking;charging_station` says
+ * it, as it does for [isChargingStation].
  */
-internal fun isNamedByOtherAmenity(facts: Map<String, String>?): Boolean {
-    val first = facts?.osmTagValues("amenity")?.firstOrNull() ?: return false
+internal fun isNamedByOtherAmenity(
+    category: String?,
+    facts: Map<String, String>?,
+): Boolean {
+    val first =
+        facts?.osmTagValues("amenity")?.firstOrNull()
+            ?: amenityOsmCategoryValues(category).firstOrNull()
+            ?: return false
     return first != "charging_station" && first != "fuel"
 }
 
@@ -892,11 +900,14 @@ private fun isAmenity(
 private fun isAmenityOsmCategory(
     value: String,
     osmCategory: String?,
-): Boolean {
-    if (osmCategory == null) return false
+): Boolean = value in amenityOsmCategoryValues(osmCategory)
+
+/** The values of an `amenity/<values>` [osmCategory] in their order (`amenity/parking;fuel`), else none. */
+private fun amenityOsmCategoryValues(osmCategory: String?): List<String> {
+    if (osmCategory == null) return emptyList()
     val slash = osmCategory.indexOf('/')
-    if (slash <= 0 || osmCategory.substring(0, slash).trim().lowercase() != "amenity") return false
-    return value in osmCategory.substring(slash + 1).osmTagValues()
+    if (slash <= 0 || osmCategory.substring(0, slash).trim().lowercase() != "amenity") return emptyList()
+    return osmCategory.substring(slash + 1).osmTagValues()
 }
 
 /** Whether a place with [facts] is a motorhome/camping/service place whose `drinking_water` tag is relevant. */

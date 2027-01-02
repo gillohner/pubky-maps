@@ -35,7 +35,7 @@ With an empty field the page shows, in this order:
    without adding "Overnight" to your recent searches), **Events** (searches at once for upcoming
    events around the map ([Events](#events)) without adding "Events" to your recent searches), and
    **Bookmarks** (stays on the search page and opens your Bookmarks and Collections, also reachable
-   directly from [You](you.md)). Each tile is its icon in a tonal circle over its word. Where the
+   directly from [You](you.md)), and **Nature** (opens the Nature theme on the map, [Nature theme](map.md#nature-theme-and-foraging)). Each tile is its icon in a tonal circle over its word. Where the
    longest word ("Supermarkets") does not fit a quarter of the width, as from a font size of about
    130 % on a phone, the grid is two tiles wide, and one where it does not fit half: no word is
    broken.
@@ -44,7 +44,7 @@ With an empty field the page shows, in this order:
 - The tile of a kind of place searches its word at once, as if you had typed it and pressed Search, and shows the results
   on the map ([A kind of place](#a-kind-of-place)). A tile's search is not added to the recent
   searches: the grid is always there.
-- Typed text takes the grid (the kinds, **Overnight**, **Events** and **Bookmarks**) away. Under 3 characters the list shows the recent
+- Typed text takes the grid (the kinds, **Overnight**, **Events**, **Bookmarks** and **Nature**) away. Under 3 characters the list shows the recent
   searches that start with the text; from 3 on, the results.
 - The search for an end of a route ([Another start or destination](directions.md#another-start-or-destination))
   has the same page without the grid (**Overnight** and **Events** are omitted, while **Bookmarks** stays as its own row): an end is a place, not a kind of place or an event.
@@ -78,7 +78,8 @@ With an empty field the page shows, in this order:
 
 - The same OpenStreetMap place from both sources is one result. A stop and the platforms, stop
   positions, poles and stops of the same kind with its name within 150 m are one stop, also when
-  the stop's tag lists more values (`highway=bus_stop;crossing`); farther away they are rows of
+  the stop's tag lists more values (`highway=bus_stop;crossing`, or `highway=crossing;bus_stop`,
+  which is labelled "Bus stop" rather than "Crossing"); farther away they are rows of
   their own. When kept offline details tag a street-level stop with vehicle modes (`tram`,
   `light_rail`, `bus`, `monorail`, ...), the result row and saved recent search show that kind
   (`"Tram stop"` instead of `"Bus stop"`) without a new request.
@@ -224,6 +225,14 @@ button moves the map.
 It takes the place of a lower notice (a missing service, an update), waits under the download chip,
 and shows 8 dp under "The map could not load". With the results sheet raised to full height the chip
 is under it, and TalkBack skips it there.
+
+The empty card says "No places to stay in this area" only when the places to stay could be read:
+online when Pubky places and map places did not fail, offline when the offline maps answered. With
+one of them down, the card names that outage instead ("Pubky places are not answering", "Map
+places are not answering") and keeps **Show nearest**. A filter or **This area** / **Everywhere**
+tapped before the new area answers lists the places already found again for the new area. Whether
+the text is a kind of place is decided with the new area's languages: "apotheke" stays in the area
+in Berlin but is searched as a name in Tokyo, "薬局" the other way round.
 
 ### A kind of place
 

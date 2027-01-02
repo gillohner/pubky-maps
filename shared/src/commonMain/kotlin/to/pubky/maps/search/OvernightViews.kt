@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
@@ -69,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -338,6 +340,16 @@ internal fun overnightStatusLine(
 }
 
 /**
+ * Snaps a restored pager to [page]. A drag or a TalkBack scroll that takes the pager over ends the
+ * snap and wins; this still returns, so the caller's first sync ends. Only a cancel of the caller
+ * itself (its keys changed) throws, which leaves the sync to the restarted caller.
+ */
+suspend fun PagerState.snapToRestoredPage(page: Int) {
+    // The snap runs as a child: its cancel by a drag does not cancel the caller.
+    coroutineScope { launch { scrollToPage(page) } }
+}
+
+/**
  * Swipeable bottom card pager for the Overnight view: shows a loading skeleton while querying, an
  * actionable status card when empty, or a [HorizontalPager] of overnight spots with photo, name,
  * stars, price, service icons, distance and a **Directions** button (plus one muted status line
@@ -392,6 +404,7 @@ fun OvernightBottomCardPager(
             val listKeys = remember(results) { results.map { it.place.uri } }
             var previousListKeys by remember { mutableStateOf(listKeys) }
             var expectedPage by remember { mutableIntStateOf(focusedIndex) }
+            var initialSyncDone by remember { mutableStateOf(false) }
             var programmaticTargetUri by remember { mutableStateOf<String?>(null) }
             val currentResults by rememberUpdatedState(results)
             val currentFocus by rememberUpdatedState(onFocusSpot)
@@ -409,6 +422,22 @@ fun OvernightBottomCardPager(
                 val targetUri = results.getOrNull(focusedIndex)?.place?.uri
                 val wasProgrammatic = programmaticTargetUri != null && programmaticTargetUri == targetUri
                 if (!wasProgrammatic) programmaticTargetUri = null
+                if (!initialSyncDone) {
+                    // Hold onFocusSpot until a restored pager snaps to focusedIndex, e.g. after
+                    // rotation when a nearer spot arrived and shifted the saved page index.
+                    if (focusedIndex in results.indices) {
+                        expectedPage = focusedIndex
+                        if (pagerState.currentPage != focusedIndex || pagerState.currentPageOffsetFraction != 0f) {
+                            programmaticTargetUri = targetUri
+                            pagerState.snapToRestoredPage(focusedIndex)
+                        }
+                        programmaticTargetUri = null
+                    }
+                    // Also after a drag interrupted the snap: the effect does not run again for the
+                    // same keys, so a sync left open would hold every later swipe.
+                    initialSyncDone = true
+                    return@LaunchedEffect
+                }
                 val wasScrolling = pagerState.isScrollInProgress
                 if (wasScrolling && !wasProgrammatic) {
                     snapshotFlow { pagerState.isScrollInProgress }.first { !it }
@@ -431,8 +460,12 @@ fun OvernightBottomCardPager(
             }
             LaunchedEffect(pagerState) {
                 snapshotFlow {
-                    pagerState.settledPage.takeIf {
-                        !pagerState.isScrollInProgress && it == pagerState.currentPage
+                    if (!initialSyncDone) {
+                        null
+                    } else {
+                        pagerState.settledPage.takeIf {
+                            !pagerState.isScrollInProgress && it == pagerState.currentPage
+                        }
                     }
                 }.filterNotNull()
                     .distinctUntilChanged()
@@ -561,7 +594,13 @@ private fun OvernightEmptyCard(
         inArea &&
             !state.filters.hasOvernightFilter &&
             state.hiddenTooShortCount == 0 &&
-            (!state.offline || state.offlineMaps == SourceState.Answered)
+            // Said only when the places to stay could be read: offline from the offline maps, online
+            // with Pinakes and Overpass answering; with one of them down, its outage is the line.
+            if (state.offline) {
+                state.offlineMaps == SourceState.Answered
+            } else {
+                state.pinakes != SourceState.Unreachable && state.overpass != SourceState.Unreachable
+            }
     val line = if (showAreaEmpty) "No places to stay in this area" else (status ?: "No overnight spots found")
     val secondaryStatus = status?.takeIf { showAreaEmpty }
     val nearest = state.nearestOvernightElsewhere
@@ -813,7 +852,7 @@ internal fun OvernightSpotCard(
                                     )
                                 }
                             }
-                            val priceOrKind = summary?.priceText ?: place.category
+                            val priceOrKind = summary?.priceText?.let(::keepUnitSpaces) ?: place.category
                             if (priceOrKind != null) {
                                 Text(
                                     text = priceOrKind,

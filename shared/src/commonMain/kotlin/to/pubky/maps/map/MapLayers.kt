@@ -9,6 +9,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -73,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapDetailSection
 import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapTheme
 import to.pubky.maps.config.MapType
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapColors
@@ -87,7 +89,7 @@ import to.pubky.maps.ui.Space
 /**
  * The Layers panel as plain state, for screenshots: the map type and details the user chose
  * ([choice], which also says whether layers that need a connection can be drawn now), the layers
- * switched on whose servers did not answer, and whether seasonal [MapDetail.Foraging] shows.
+ * switched on whose servers did not answer, and the open [activeTheme] if any.
  */
 data class MapLayersUi(
     val choice: MapLayerChoice,
@@ -104,10 +106,12 @@ data class MapLayersUi(
      * its toggle stays usable (the places on the phone are drawn offline), so one line says why the map shows none.
      */
     val bitcoinNeedsList: Boolean = false,
-    /** Whether [MapDetail.Foraging] is currently in season (shown in the panel only in season until Nature exists). */
-    val foragingInSeason: Boolean = false,
     /** Whether Settings → My vehicle sets an emission class or electric/hydrogen fuel (gates [MapDetail.EmissionZones] in the panel). */
     val hasEmissionClass: Boolean = false,
+    /** Currently open theme on the map, if any. */
+    val activeTheme: MapTheme? = null,
+    /** Opens a theme from the panel's **Themes** section. */
+    val onOpenTheme: (MapTheme) -> Unit = {},
 )
 
 /** Whether the **Emission zones** layer toggle should appear in the Layers panel for [vehicle]. */
@@ -149,27 +153,27 @@ internal fun MapLayersPanel(
         }
         SectionTitle("Map type")
         MapTypeRow(ui.choice, ui.onMapTypeChange)
-        var keepForagingWhileOpen by remember { mutableStateOf(false) }
         var keepEmissionZonesWhileOpen by remember { mutableStateOf(false) }
         var wasVisible by remember { mutableStateOf(false) }
         if (visible != wasVisible) {
             if (visible) {
-                keepForagingWhileOpen = MapDetail.Foraging in ui.choice.details
                 keepEmissionZonesWhileOpen = MapDetail.EmissionZones in ui.choice.details
             }
             wasVisible = visible
         }
-        val onTheMapDetails = MapDetail.entries.filter { it.section == MapDetailSection.OnTheMap }
+        val onTheMapDetails = MapDetail.entries.filter { it.section == MapDetailSection.OnTheMap && it.inLayersPanel }
         val highlightDetails =
             MapDetail.entries.filter {
                 it.section == MapDetailSection.HighlightPlaces &&
-                    (it != MapDetail.Foraging || ui.foragingInSeason || it in ui.choice.details || keepForagingWhileOpen) &&
+                    it.inLayersPanel &&
                     (it != MapDetail.EmissionZones || ui.hasEmissionClass || it in ui.choice.details || keepEmissionZonesWhileOpen)
             }
         SectionTitle(MapDetailSection.OnTheMap.title)
         DetailGrid(onTheMapDetails, ui.choice, ui.statuses, ui.onDetailChange)
         SectionTitle(MapDetailSection.HighlightPlaces.title)
         DetailGrid(highlightDetails, ui.choice, ui.statuses, ui.onDetailChange)
+        SectionTitle("Themes")
+        ThemeGrid(MapTheme.entries, ui.activeTheme, ui.choice, ui.statuses, ui.onOpenTheme)
         if (ui.bitcoinNeedsList) {
             Text(
                 BITCOIN_NEEDS_LIST_LINE,
@@ -438,6 +442,73 @@ private fun DetailGrid(
     }
 }
 
+/** Theme tiles in **Themes**, using the same grid geometry as [DetailGrid]. */
+@Composable
+private fun ThemeGrid(
+    themes: List<MapTheme>,
+    activeTheme: MapTheme?,
+    choice: MapLayerChoice,
+    statuses: Map<MapDetail, MapDetailStatus>,
+    onOpen: (MapTheme) -> Unit,
+) {
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val statusStyle = MaterialTheme.typography.labelSmall
+    val measurer = rememberTextMeasurer()
+    val statusLabels =
+        themes.map { theme ->
+            themeStatusLabel(theme, activeTheme, choice, statuses)
+        }
+    val maxWordPx =
+        remember(measurer, themes, statusLabels, labelStyle, statusStyle) {
+            maxOf(
+                longestWordPx(themes.map { it.title }, labelStyle, measurer),
+                longestWordPx(statusLabels.filterNotNull(), statusStyle, measurer),
+            )
+        }
+    AdaptiveTileGrid(
+        items = themes,
+        maxColumnsFor = ::detailGridColumns,
+        maxWordPx = maxWordPx,
+        horizontalReservedPx = with(LocalDensity.current) { (DETAIL_ICON_BOX + Space.md).roundToPx() },
+        modifier = Modifier.padding(horizontal = Space.xl),
+    ) { theme, horizontal, _, itemModifier ->
+        val active = theme == activeTheme
+        val pinned = theme.pinnedDetail in choice.details
+        val status = if (pinned && choice.available(theme.pinnedDetail)) statuses[theme.pinnedDetail] else null
+        val statusLabel = themeStatusLabel(theme, activeTheme, choice, statuses)
+        val look = theme.pinnedDetail.look
+        LayerTileContent(
+            title = theme.title,
+            icon = look.icon,
+            activeColor = look.color,
+            filled = active || pinned,
+            highlighted = active || pinned,
+            available = true,
+            statusLabel = statusLabel,
+            isUnreachable = !active && pinned && status == MapDetailStatus.Unreachable,
+            horizontal = horizontal,
+            modifier =
+                itemModifier
+                    .clip(MaterialTheme.shapes.large)
+                    .clickable(role = Role.Button, onClick = { onOpen(theme) })
+                    .semantics { if (statusLabel != null) stateDescription = statusLabel }
+                    .padding(vertical = Space.xs),
+        )
+    }
+}
+
+private fun themeStatusLabel(
+    theme: MapTheme,
+    activeTheme: MapTheme?,
+    choice: MapLayerChoice,
+    statuses: Map<MapDetail, MapDetailStatus>,
+): String? {
+    if (theme == activeTheme) return "Open"
+    if (theme.pinnedDetail !in choice.details) return null
+    if (!choice.available(theme.pinnedDetail)) return "Needs connection"
+    return statuses[theme.pinnedDetail]?.let(::tileStatusLabel) ?: "Pinned"
+}
+
 @Composable
 private fun DetailToggle(
     detail: MapDetail,
@@ -449,10 +520,6 @@ private fun DetailToggle(
     horizontal: Boolean = false,
 ) {
     val look = detail.look
-    val colors = MaterialTheme.colorScheme
-    val fill by animateColorAsState(if (on) look.color else colors.surfaceContainerHighest, Motion.effects(), label = "fill")
-    val ring by animateColorAsState(if (on) colors.primary else Color.Transparent, Motion.effects(), label = "ring")
-    val label by animateColorAsState(if (on) colors.primary else colors.onSurface, Motion.effects(), label = "label")
     val statusLabel = if (on && available) status?.let(::tileStatusLabel) else null
     val statusDescription =
         if (on && available && status != null && status != MapDetailStatus.Drawn && status != MapDetailStatus.Offline) {
@@ -468,18 +535,48 @@ private fun DetailToggle(
         } else {
             null
         }
-    val toggleModifier =
-        modifier
-            .clip(MaterialTheme.shapes.large)
-            .toggleable(value = on, enabled = available, role = Role.Switch, onValueChange = onChange)
-            .semantics {
-                if (!available) {
-                    stateDescription = needsConnectionState(if (on) "On" else "Off")
-                } else if (statusDescription != null) {
-                    stateDescription = statusDescription
-                }
-            }.alpha(if (available) 1f else DISABLED_ALPHA)
-            .padding(vertical = Space.xs)
+    LayerTileContent(
+        title = detail.title,
+        icon = look.icon,
+        activeColor = look.color,
+        filled = on,
+        highlighted = on,
+        available = available,
+        statusLabel = statusLabel,
+        isUnreachable = status == MapDetailStatus.Unreachable,
+        horizontal = horizontal,
+        modifier =
+            modifier
+                .clip(MaterialTheme.shapes.large)
+                .toggleable(value = on, enabled = available, role = Role.Switch, onValueChange = onChange)
+                .semantics {
+                    if (!available) {
+                        stateDescription = needsConnectionState(if (on) "On" else "Off")
+                    } else if (statusDescription != null) {
+                        stateDescription = statusDescription
+                    }
+                }.alpha(if (available) 1f else DISABLED_ALPHA)
+                .padding(vertical = Space.xs),
+    )
+}
+
+@Composable
+private fun LayerTileContent(
+    title: String,
+    icon: ImageVector,
+    activeColor: Color,
+    filled: Boolean,
+    highlighted: Boolean,
+    available: Boolean,
+    statusLabel: String?,
+    isUnreachable: Boolean,
+    horizontal: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val fill by animateColorAsState(if (filled) activeColor else colors.surfaceContainerHighest, Motion.effects(), label = "fill")
+    val ring by animateColorAsState(if (highlighted) colors.primary else Color.Transparent, Motion.effects(), label = "ring")
+    val label by animateColorAsState(if (highlighted) colors.primary else colors.onSurface, Motion.effects(), label = "label")
     val iconBox: @Composable () -> Unit = {
         Box(
             Modifier
@@ -491,7 +588,7 @@ private fun DetailToggle(
         ) {
             // The icon turns white on the layer's colour, scaling in from 0.8 as a value that changes in place.
             AnimatedContent(
-                targetState = on,
+                targetState = filled,
                 transitionSpec = {
                     (scaleIn(Motion.spatialFast(), initialScale = 0.8f) + fadeIn(Motion.effects())) togetherWith
                         fadeOut(Motion.effectsFast())
@@ -499,7 +596,7 @@ private fun DetailToggle(
                 label = "detailIcon",
             ) { shown ->
                 Icon(
-                    look.icon,
+                    icon,
                     contentDescription = null,
                     tint = if (shown) Color.White else colors.onSurfaceVariant,
                     modifier = Modifier.size(24.dp),
@@ -508,27 +605,27 @@ private fun DetailToggle(
         }
     }
     if (horizontal) {
-        Row(toggleModifier, verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
             iconBox()
             Column(Modifier.weight(1f).padding(start = Space.md)) {
                 DetailLabels(
-                    title = detail.title,
+                    title = title,
                     statusLabel = statusLabel,
                     labelColor = label,
-                    isUnreachable = status == MapDetailStatus.Unreachable,
+                    isUnreachable = isUnreachable && available,
                     textAlign = TextAlign.Unspecified,
                     titleModifier = Modifier,
                 )
             }
         }
     } else {
-        Column(toggleModifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
             iconBox()
             DetailLabels(
-                title = detail.title,
+                title = title,
                 statusLabel = statusLabel,
                 labelColor = label,
-                isUnreachable = status == MapDetailStatus.Unreachable,
+                isUnreachable = isUnreachable && available,
                 textAlign = TextAlign.Center,
                 titleModifier = Modifier.padding(top = Space.xs),
             )

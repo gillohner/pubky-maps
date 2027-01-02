@@ -65,6 +65,7 @@ import to.pubky.maps.ui.SectionHeader
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.keepUnitSpaces
 import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.conditionAboutTitle
@@ -191,7 +192,7 @@ private fun SummaryBlocks(
             val heading = hazard.heading?.let { "Heading $it°" }
             val whenLine =
                 factsLine(
-                    ageText(context.nowMillis, hazard.at, localDate(hazard.at, context)),
+                    keepUnitSpaces(ageText(context.nowMillis, hazard.at, localDate(hazard.at, context))),
                     "until ${hazardEndText(hazard.expiresAt, context)}",
                     heading,
                 )
@@ -276,11 +277,12 @@ private fun ConditionRow(
     onConfirm: ((postUri: String, label: String, currentMine: Set<String>) -> Unit)?,
 ) {
     val state = if (line.state == ConditionIs.Ok) "OK" else line.state.title.lowercase()
+    val age = keepUnitSpaces(ageText(context.nowMillis, line.at, localDate(line.at, context)))
     val time =
         if (line.current) {
-            factsLine("Now", ageText(context.nowMillis, line.at, localDate(line.at, context)), "until ${dateOf(line.expiresAt, context)}")
+            factsLine("Now", age, "until ${dateOf(line.expiresAt, context)}")
         } else {
-            factsLine("Past", ageText(context.nowMillis, line.at, localDate(line.at, context)))
+            factsLine("Past", age)
         }
     val confirmations = line.confirmations
     val stillPeople =
@@ -547,7 +549,10 @@ private fun SentRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                factsLine(post.content.kind.title, ageText(context.nowMillis, post.createdAt, localDate(post.createdAt, context))),
+                factsLine(
+                    post.content.kind.title,
+                    keepUnitSpaces(ageText(context.nowMillis, post.createdAt, localDate(post.createdAt, context))),
+                ),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

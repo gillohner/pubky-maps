@@ -176,7 +176,8 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     with Botnang outside, France's `transport.data.gouv.fr` ZFE dataset including `vp`/`vul`/`pl`
     thresholds and future phases, the Netherlands' NDW `emissiezones.xml.gz` with transitional
     exemption end dates, Spain's Atlas ZBE / DGT dataset with per-city DGT label rules and
-    scheduled phases, London Datastore's Greater London ULEZ boundary, and OpenStreetMap, with
+    scheduled phases, London Datastore's Greater London ULEZ boundary, and OpenStreetMap (a German
+    zone stays while OpenStreetMap maps it, also once Umweltbundesamt lists it as repealed), with
     officially exempt through-roads—such as Berlin's `A 100` Stadtautobahn, Bordeaux's `A 630`
     rocade, Saint-Étienne's `M 201`/`N 88`/`A 47`/`A 72`, Grand Paris' `A 86`, and London LEZ and
     ULEZ's `M25`—and free-to-free connecting ramps cut out using narrow per-road carriageway widths
@@ -636,7 +637,8 @@ planning fades out under them; when it ends they slide out again and route plann
   button.
 - Each row stays to two lines: name (falling back to brand, operator, or category when unnamed) and
   single fuel price when known (naming the fallback grade when a station lacks the active grade,
-  with `(Old)` when stale; stale prices leave the map pins within a minute), above `On route · <distance>` / `+N min · <distance>` and
+  with `(Old)` when stale and keeping currency prices such as `"14.49 kr"` / `"300.9 ISK"` on rows
+  and `"300.9 ISK/L"` on the confirmation card with their unit at large fonts; stale prices leave the map pins within a minute), above `On route · <distance>` / `+N min · <distance>` and
   `Closed` or `Open 24 hours` only when it matters (plus live availability and `Old` for Dutch
   **Charging** stops; **Overnight** rows and confirmation cards also keep their price/amenity line), with no category word, full fuels list, payment cards, address, dividers,
   or search field. Stations behind the current position are excluded (as soon as your position is known), and stations on the opposite

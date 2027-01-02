@@ -810,8 +810,8 @@ class ChargerAndFuelUiTest {
             }
         }
         compose.onNodeWithText("Fuel prices").assertIsDisplayed()
-        compose.onNodeWithText("14.49 kr/L").assertIsDisplayed()
-        compose.onNodeWithText("13.49 kr/L").assertIsDisplayed()
+        compose.onNodeWithText("14.49\u00A0kr/L").assertIsDisplayed()
+        compose.onNodeWithText("13.49\u00A0kr/L").assertIsDisplayed()
         compose.onNodeWithText("Source: OK, Shell & Q8/F24 (BEK 1351/2025)").performClick()
         assertEquals(listOf("https://www.retsinformation.dk/eli/lta/2025/1351"), openedUrls)
     }
@@ -880,8 +880,8 @@ class ChargerAndFuelUiTest {
             }
         }
         compose.onNodeWithText("Fuel prices").assertIsDisplayed()
-        compose.onNodeWithText("300.9 ISK/L").assertIsDisplayed()
-        compose.onNodeWithText("232.1 ISK/L").assertIsDisplayed()
+        compose.onNodeWithText("300.9\u00A0ISK/L").assertIsDisplayed()
+        compose.onNodeWithText("232.1\u00A0ISK/L").assertIsDisplayed()
         compose.onNodeWithText("Source: Gasvaktin").performClick()
         assertEquals(listOf("https://gasvaktin.is/"), openedUrls)
     }

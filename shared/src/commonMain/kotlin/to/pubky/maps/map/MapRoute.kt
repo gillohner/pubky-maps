@@ -104,6 +104,7 @@ import to.pubky.maps.config.LAYER_ZOOM_TARGET_EPS
 import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapTheme
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.SATELLITE_REGIONAL_DECLARE_MIN_ZOOM
 import to.pubky.maps.config.SatelliteLayerWindow
@@ -192,7 +193,6 @@ import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.foragingFindCellOf
 import to.pubky.maps.place.formatCoordinate
 import to.pubky.maps.place.httpLink
-import to.pubky.maps.place.isForagingSeason
 import to.pubky.maps.place.ownLinks
 import to.pubky.maps.place.placeActionPoint
 import to.pubky.maps.place.placePageNow
@@ -593,9 +593,11 @@ fun MapRoute(
             ?.value
     // "Without a connection" is one state (net/Connection.kt): the map's styles, the offline icon and the download chip read it.
     val connected = rememberConnected()
-    // What the Layers panel chose, and what of it the map can draw: a layer that needs a connection
-    // keeps its choice in Offline mode and without a connection, but asks nothing and draws nothing.
-    val layerChoice = MapLayerChoice(layers.mapType, layers.mapDetails, usable = connected && !regions.offlineMode)
+    val ui = rememberMapRouteUiState()
+    val activeTheme = ui.activeThemeState.value
+    // What the Layers panel shows as saved on the normal map, and what the map draws (with a theme open, only its layers draw).
+    val persistedLayerChoice = MapLayerChoice(layers.mapType, layers.mapDetails, usable = connected && !regions.offlineMode)
+    val layerChoice = themeDrawnLayers(persistedLayerChoice, activeTheme)
     val shownDetails = layerChoice.shownDetails
     val hasRegions = phone != null && (phone.installed.isNotEmpty() || phone.world != null)
     val onlineStyles = mapStylesShown(servers)
@@ -622,7 +624,6 @@ fun MapRoute(
     val fallback = styleRetry.fallback
     val locationState = rememberLocationState(provider = rememberDefaultLocationProvider())
     ReportUserLocation(locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }, writes)
-    val ui = rememberMapRouteUiState()
     // A point of interest or Pubky place tapped on the map, or a pin dropped by a long-press; kept on rotation.
     val tappedState = ui.tappedState
     var tapped by tappedState
@@ -805,8 +806,25 @@ fun MapRoute(
                 search?.controller?.close()
                 links.onClosePlace()
                 tapped = null
+                if (ui.activeThemeState.value == MapTheme.Nature && ui.themeSheetStopState.value == SheetStop.Lowest) {
+                    ui.themeSheetStopState.value = SheetStop.Half
+                }
             },
         )
+
+    fun openTheme(theme: MapTheme) {
+        openMapTheme(
+            theme = theme,
+            ui = ui,
+            departures = places?.departures,
+            search = search?.controller,
+            directions = directions,
+            onCloseTrack = tracks.onClose,
+            onCloseCollection = writes.collectionMap?.onClose,
+            onClosePlaceLink = links.onClosePlace,
+            clearForagingSelection = foraging.clearSelection,
+        )
+    }
     val transitVector =
         rememberTransitVectorMapState(
             regions = regions.regions,
@@ -842,9 +860,11 @@ fun MapRoute(
             places = places,
             servers = servers,
             layerChoice = layerChoice,
+            persistedLayerChoice = persistedLayerChoice,
+            activeTheme = activeTheme,
+            onOpenTheme = ::openTheme,
             currentStyleUrl = fallback.current?.url,
             foraging = foraging,
-            foragingInSeason = isForagingSeason(rest?.lat ?: startView?.lat ?: 0.0),
             hasEmissionClass = hasEmissionClass,
             emissionZonesLoaded = emissionZonesLoaded,
             emissionZones = emissionZones,
@@ -1090,6 +1110,8 @@ fun MapRoute(
             voiceQueryInput = voiceQueryInput,
             lastRoute = lastRoute,
             guidanceBackground = guidanceBackground,
+            layers = layers,
+            startView = startView,
         )
     val map =
         MapRouteMapState(
@@ -1144,6 +1166,7 @@ fun MapRoute(
         onConsumeRouteBookmark = onConsumeRouteBookmark,
         openTapped = ::openTapped,
         openMapPlace = ::openMapPlace,
+        onOpenTheme = ::openTheme,
     )
 }
 
@@ -1171,6 +1194,7 @@ private fun MapRouteSessionAndOverlays(
     onConsumeRouteBookmark: () -> Unit,
     openTapped: (PlaceRef) -> Unit,
     openMapPlace: (PlaceRef) -> Unit,
+    onOpenTheme: (MapTheme) -> Unit = {},
 ) {
     val servers = context.servers
     val links = context.links
@@ -1229,6 +1253,7 @@ private fun MapRouteSessionAndOverlays(
                         ?.second
                 },
                 onDirections = { result -> ui.onOvernightDirectionsState.value(result) },
+                onNature = { onOpenTheme(MapTheme.Nature) },
             ).copy(
                 // Places from the offline maps are the map's own data: its credits name them.
                 credits = searchCredits(servers, searchState),
@@ -1656,6 +1681,7 @@ private fun MapRouteSessionAndOverlays(
                 linkOpening = linkOpening,
                 mapDirections = mapDirections,
                 directionsUi = directionsUi,
+                held = held,
                 openTapped = openTapped,
                 openMapPlace = openMapPlace,
             ),
@@ -1871,6 +1897,7 @@ private fun rememberMapSearch(
     hasPoiSources: Boolean? = null,
     resultsRoom: () -> DpRect? = { null },
     onDirections: (SearchResult) -> Unit = {},
+    onNature: () -> Unit = {},
 ): MapSearch {
     val controller = search.controller
     val currentResultsRoom by rememberUpdatedState(resultsRoom)
@@ -1942,7 +1969,7 @@ private fun rememberMapSearch(
     val userLocation = locationState.lastLocation?.position?.let { GeoPoint(it.latitude, it.longitude) }
     val scope = rememberCoroutineScope()
     val actions =
-        remember(controller, search.recents, mapState, moves, onOpenSaved, hasPoiSources, layoutDirection) {
+        remember(controller, search.recents, mapState, moves, onOpenSaved, hasPoiSources, layoutDirection, onNature) {
             SearchActions(
                 onOpenSaved = onOpenSaved,
                 onRemoveRecent = search.recents::remove,
@@ -1971,6 +1998,7 @@ private fun rememberMapSearch(
                 onClearOvernightFilters = controller::clearOvernightFilters,
                 onShowNearestOvernight = controller::showNearestOvernight,
                 onDirections = onDirections,
+                onNature = onNature,
                 onZoomInForMarks =
                     if (hasPoiSources == false) {
                         null
@@ -3526,6 +3554,7 @@ internal class ForagingMapState(
         userPosition: Position?,
         cameraCenter: Position,
         currentZoom: Double,
+        shownCell: ForagingCell?,
         onMove: (Position, Double) -> Unit,
     ) -> Unit,
     val cancelPicker: () -> Unit,
@@ -3699,8 +3728,9 @@ private fun rememberForagingMapState(
             foragingFindLayer?.tryAgain()
         },
         retryFinds = { foragingFindLayer?.tryAgain() },
-        startSharePicker = { userPosition, cameraCenter, currentZoom, onMove ->
-            val cell = activeForagingCell
+        startSharePicker = { userPosition, cameraCenter, currentZoom, shownCell, onMove ->
+            // The cell the sheet shows (Nature's area forecast has no tapped one), so the picker starts at the person inside it.
+            val cell = activeForagingCell ?: shownCell
             selectedForaging = null
             selectedForagingForest = null
             selectedForagingFind = null
@@ -3728,6 +3758,7 @@ internal fun foragingIdleEffects(
     areaPickerOpen: Boolean,
     typedPosts: Boolean,
     writes: WriteController?,
+    regionCellOverride: ForagingCell? = null,
 ): ForagingFindCell? {
     val foragingLayer = places?.foraging
     val foragingForestLayer = places?.foragingForests
@@ -3735,10 +3766,14 @@ internal fun foragingIdleEffects(
     val openMeteoServers = remember(servers) { servers[Service.OpenMeteo].map { it.url } }
     val overpassServers = remember(servers) { servers[Service.Overpass].map { it.url } }
     val photonServers = remember(servers) { servers[Service.Photon].map { it.url } }
-    LaunchedEffect(foragingLayer, foraging.activeCell, photonServers, online) {
-        val cell = foraging.activeCell ?: return@LaunchedEffect
-        if (online) foragingLayer?.lookupRegion(cell, photonServers)
-    }
+    val activeRegionCell = foraging.activeCell ?: regionCellOverride
+    NatureThemeRegionLookupEffect(
+        foragingLayer = foragingLayer,
+        activeRegionCell = activeRegionCell,
+        photonServers = photonServers,
+        online = online,
+        layerHeld = layerHeld,
+    )
     if (foragingLayer != null && foraging.on) {
         OverpassLayerIdle(mapState, openMeteoServers, online, layerHeld, foragingLayer, foragingLayer::onCameraIdle)
     }
@@ -3849,9 +3884,11 @@ private fun rememberMapDetailLayers(
     places: PlaceServices?,
     servers: ServerLists,
     layerChoice: MapLayerChoice,
+    persistedLayerChoice: MapLayerChoice,
+    activeTheme: MapTheme?,
+    onOpenTheme: (MapTheme) -> Unit,
     currentStyleUrl: String?,
     foraging: ForagingMapState,
-    foragingInSeason: Boolean,
     hasEmissionClass: Boolean,
     emissionZonesLoaded: Boolean,
     emissionZones: List<EmissionZone>,
@@ -4013,24 +4050,26 @@ private fun rememberMapDetailLayers(
     // Only where both runners are, so every toggle of the panel draws what it says.
     val layersUi =
         if (photoLayer != null && tileLayers != null) {
+            val activeNotDrawn =
+                layerChoice.withNotDrawn(
+                    tileStates = tileStates,
+                    streetPhotosDrawn = photoTiles.value != null,
+                    bitcoinDrawn = bitcoinDrawn,
+                    wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
+                    veganUnreachable = veganOn && veganState?.unreachable == true,
+                    motorhomesUnreachable = motorhomesOn && motorhomesState?.unreachable == true,
+                    hikingTrailsDrawn = trailWays.value != null,
+                    foragingUnreachable =
+                        foraging.on && foraging.cellsState.value == null && foraging.unreachable,
+                    transitVectorActive = transitVectorActive,
+                    transitVectorDrawn = transitVectorDrawn,
+                    customTransitServer = customTransitServer,
+                    transitOverpassDrawn = transitOverpassDrawn,
+                )
             MapLayersUi(
                 // The button counts a layer only once its tiles or data are on the map.
                 choice =
-                    layerChoice.withNotDrawn(
-                        tileStates = tileStates,
-                        streetPhotosDrawn = photoTiles.value != null,
-                        bitcoinDrawn = bitcoinDrawn,
-                        wheelchairUnreachable = wheelchairOn && wheelchairState?.unreachable == true,
-                        veganUnreachable = veganOn && veganState?.unreachable == true,
-                        motorhomesUnreachable = motorhomesOn && motorhomesState?.unreachable == true,
-                        hikingTrailsDrawn = trailWays.value != null,
-                        foragingUnreachable =
-                            foraging.on && foraging.cellsState.value == null && foraging.unreachable,
-                        transitVectorActive = transitVectorActive,
-                        transitVectorDrawn = transitVectorDrawn,
-                        customTransitServer = customTransitServer,
-                        transitOverpassDrawn = transitOverpassDrawn,
-                    ),
+                    themePanelChoice(persistedLayerChoice, activeNotDrawn),
                 onMapTypeChange = layers.onMapTypeChange,
                 onDetailChange = layers.onMapDetailChange,
                 unreachable =
@@ -4043,7 +4082,8 @@ private fun rememberMapDetailLayers(
                         veganUnreachable = veganOn && veganState?.unreachable == true,
                         motorhomesUnreachable = motorhomesOn && motorhomesState?.unreachable == true,
                         trailConditionsUnreachable = hikingOn && trailConditionsState?.unreachable == true,
-                        foragingUnreachable = foraging.on && foraging.anyLayerUnreachable,
+                        foragingUnreachable =
+                            (MapDetail.Foraging in persistedLayerChoice.details) && foraging.anyLayerUnreachable,
                         transitVectorUnreachable = transitVectorRemoteFailed,
                         transitVectorActive = transitVectorActive,
                         customTransitServer = customTransitServer,
@@ -4064,9 +4104,15 @@ private fun rememberMapDetailLayers(
                     if (transitOverpassActive && MapDetail.Transit in shownDetails) transitOverpassLayer?.tryAgain()
                     for (service in tileServices) tileLayers.retry(service, servers[service])
                 },
-                bitcoinNeedsList = bitcoinNeedsList(layerChoice, needsConnection = bitcoinState == BitcoinLayerState.NeedsConnection),
-                foragingInSeason = foragingInSeason,
+                bitcoinNeedsList =
+                    bitcoinNeedsList(
+                        persistedLayerChoice,
+                        needsConnection =
+                            bitcoinState == BitcoinLayerState.NeedsConnection,
+                    ),
                 hasEmissionClass = hasEmissionClass,
+                activeTheme = activeTheme,
+                onOpenTheme = onOpenTheme,
             )
         } else {
             null

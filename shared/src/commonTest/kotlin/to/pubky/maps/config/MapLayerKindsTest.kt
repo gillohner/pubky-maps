@@ -213,10 +213,12 @@ class MapLayerKindsTest {
                 MapDetail.Outdoor,
                 MapDetail.Motorhomes,
                 MapDetail.EmissionZones,
-                MapDetail.Foraging,
             ),
-            MapDetail.entries.filter { it.section == MapDetailSection.HighlightPlaces },
+            MapDetail.entries.filter { it.section == MapDetailSection.HighlightPlaces && it.inLayersPanel },
         )
+        assertEquals(MapDetail.Foraging, MapTheme.Nature.pinnedDetail)
+        assertEquals(MapTheme.Nature, MapTheme.fromKey("nature"))
+        assertNull(MapTheme.fromKey("unknown"))
     }
 
     @Test

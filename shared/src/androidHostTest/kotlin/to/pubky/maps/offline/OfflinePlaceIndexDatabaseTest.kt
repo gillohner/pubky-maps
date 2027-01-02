@@ -221,12 +221,44 @@ class OfflinePlaceIndexDatabaseTest {
             }
         assertEquals(listOf("Wash & Fuel", "Outside Wash"), lpgWithView?.map { it.name })
 
-        // Replacing or deleting the area removes the old tag index rows cleanly.
+        fun tagRowCount(
+            where: String = "",
+            vararg args: String,
+        ): Long =
+            driver
+                .executeQuery(
+                    null,
+                    if (where.isEmpty()) "SELECT COUNT(*) FROM place_tag_value" else "SELECT COUNT(*) FROM place_tag_value WHERE $where",
+                    { cursor ->
+                        app.cash.sqldelight.db.QueryResult.Value(
+                            if (cursor.next().value) cursor.getLong(0)!! else 0L,
+                        )
+                    },
+                    args.size,
+                    { args.forEachIndexed { i, value -> bindString(i, value) } },
+                ).value
+
+        // Replacing or deleting the area removes the old tag index rows cleanly without leaving orphans.
+        assertEquals(14L, tagRowCount())
+        assertEquals(14L, tagRowCount("place IN (SELECT id FROM place WHERE area = ?)", "a"))
         index.replace("b", 1, sequenceOf(place("Other Café", 47.3771, 8.5421, osm = 20, key = "amenity", value = "pub;cafe")))
+        assertEquals(16L, tagRowCount())
+        assertEquals(14L, tagRowCount("place IN (SELECT id FROM place WHERE area = ?)", "a"))
+        assertEquals(2L, tagRowCount("place IN (SELECT id FROM place WHERE area = ?)", "b"))
         index.replace("a", 2, sequenceOf(place("Only Bakery", 47.3770, 8.5420, osm = 1, key = "amenity", value = "bakery")))
+        assertEquals(3L, tagRowCount())
+        assertEquals(1L, tagRowCount("place IN (SELECT id FROM place WHERE area = ?)", "a"))
+        assertEquals(2L, tagRowCount("place IN (SELECT id FROM place WHERE area = ?)", "b"))
+        assertEquals(0L, tagRowCount("place NOT IN (SELECT id FROM place)"))
         assertEquals(listOf("Other Café"), runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), zurich) }?.map { it.name })
         index.delete("b")
+        assertEquals(1L, tagRowCount())
+        assertEquals(1L, tagRowCount("place IN (SELECT id FROM place WHERE area = ?)", "a"))
+        assertEquals(0L, tagRowCount("place IN (SELECT id FROM place WHERE area = ?)", "b"))
+        assertEquals(0L, tagRowCount("place NOT IN (SELECT id FROM place)"))
         assertEquals(emptyList(), runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), zurich) })
+        index.delete("a")
+        assertEquals(0L, tagRowCount())
         driver.close()
     }
 

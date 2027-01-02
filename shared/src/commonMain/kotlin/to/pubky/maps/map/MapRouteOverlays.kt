@@ -63,6 +63,7 @@ import to.pubky.maps.config.AttributionLink
 import to.pubky.maps.config.LAYER_ZOOM_TARGET_EPS
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapTheme
 import to.pubky.maps.config.NO_SHARPER_IMAGERY_TEXT
 import to.pubky.maps.config.SatelliteLayerWindow
 import to.pubky.maps.config.ServerEntry
@@ -81,6 +82,7 @@ import to.pubky.maps.place.BitcoinLayerState
 import to.pubky.maps.place.DepartureRunRestore
 import to.pubky.maps.place.DepartureRunState
 import to.pubky.maps.place.ForagingFindCell
+import to.pubky.maps.place.ForagingLayer
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.MapPlace
 import to.pubky.maps.place.OpenInApps
@@ -90,6 +92,7 @@ import to.pubky.maps.place.PlaceServices
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.StreetViewStart
+import to.pubky.maps.place.foragingCellOf
 import to.pubky.maps.place.title
 import to.pubky.maps.routes.showSavedRouteMessage
 import to.pubky.maps.routing.AlternativeRouteOption
@@ -861,6 +864,10 @@ class MapRouteUiState(
     val onOvernightDirectionsState: MutableState<(to.pubky.maps.search.SearchResult) -> Unit> = mutableStateOf({}),
     /** Whether the pin of the Overnight view's Add a spot is being placed ([AddSpotUi]). */
     val pickingSpotState: MutableState<Boolean> = mutableStateOf(false),
+    /** Currently active map theme (e.g. [MapTheme.Nature]), null when on the normal map. */
+    val activeThemeState: MutableState<MapTheme?> = mutableStateOf(null),
+    /** Sheet stop for the open theme's bottom sheet on phones. */
+    val themeSheetStopState: MutableState<SheetStop> = mutableStateOf(SheetStop.Lowest),
 ) {
     val pickingArea: Boolean get() = pickingAreaState.value
 
@@ -920,6 +927,8 @@ fun rememberMapRouteUiState(): MapRouteUiState {
     val transitRouteSheetStopState = remember { mutableStateOf<SheetStop?>(null) }
     val focusedTransitVectorStopState = remember { mutableStateOf<GeoPoint?>(null) }
     val selectedEmissionZoneState = remember { mutableStateOf<MapEmissionZoneDetail?>(null) }
+    val activeThemeState = rememberSaveable(stateSaver = MapThemeSaver) { mutableStateOf<MapTheme?>(null) }
+    val themeSheetStopState = rememberSaveable { mutableStateOf(SheetStop.Lowest) }
     return remember(
         tappedState,
         routeHostPlaceState,
@@ -1001,9 +1010,17 @@ fun rememberMapRouteUiState(): MapRouteUiState {
             transitRouteSheetStopState = transitRouteSheetStopState,
             focusedTransitVectorStopState = focusedTransitVectorStopState,
             selectedEmissionZoneState = selectedEmissionZoneState,
+            activeThemeState = activeThemeState,
+            themeSheetStopState = themeSheetStopState,
         )
     }
 }
+
+private val MapThemeSaver: androidx.compose.runtime.saveable.Saver<MapTheme?, String> =
+    androidx.compose.runtime.saveable.Saver(
+        save = { it?.key.orEmpty() },
+        restore = { it.takeIf(String::isNotEmpty)?.let(MapTheme::fromKey) },
+    )
 
 @Stable
 internal class MapRouteOverlaysContext(
@@ -1032,6 +1049,8 @@ internal class MapRouteOverlaysContext(
     val voiceQueryInput: VoiceQueryInput?,
     val lastRoute: LastRouteStore? = null,
     val guidanceBackground: GuidanceBackground? = null,
+    val layers: MapLayerConfig = MapLayerConfig(),
+    val startView: MapView? = null,
 )
 
 @Stable
@@ -1087,6 +1106,7 @@ internal class MapRouteSessionState(
     val linkOpening: Boolean,
     val mapDirections: MapDirectionsState,
     val directionsUi: DirectionsUi? = mapDirections.directionsUi,
+    val held: Boolean = false,
     val openTapped: (PlaceRef) -> Unit,
     val openMapPlace: (PlaceRef) -> Unit,
 )
@@ -1103,6 +1123,7 @@ private class MapRouteScreenSlots(
     val collectionSlot: PlacePageSlot?,
     val trackSlot: PlacePageSlot?,
     val transitRouteSlot: PlacePageSlot?,
+    val themeUi: MapThemeUi?,
     val satellite: SatelliteImageryState,
     val mapCredits: List<AttributionLink>,
     val regionsUi: MapRegionsUi?,
@@ -1380,6 +1401,22 @@ internal fun MapRouteOverlaysAndScreen(
         ui.selectedEmissionZoneState.value = null
         foraging.clearSelection()
     }
+    val activeTheme = ui.activeThemeState.value
+    val centerLat = map.restState.value?.lat ?: context.startView?.lat ?: map.mapState.cameraPosition.center.latitude
+    val centerLon = map.restState.value?.lon ?: context.startView?.lon ?: map.mapState.cameraPosition.center.longitude
+    val centerCell = foragingCellOf(centerLat, centerLon)
+    // Read from the camera, so Nature opened close in never says "Zoom in" before the layer's first look.
+    val natureZoomedOut by remember(map.mapState) {
+        derivedStateOf { !(map.mapState.cameraPosition.zoom reaches ForagingLayer.MIN_ZOOM) }
+    }
+    val themeRegionCell =
+        natureRegionCell(
+            open = activeTheme == MapTheme.Nature,
+            usable = map.layerChoice.usable,
+            zoomedOut = natureZoomedOut,
+            held = session.held,
+            centerCell = centerCell,
+        )
     val pickedForagingCell =
         foragingIdleEffects(
             mapState = map.mapState,
@@ -1391,6 +1428,7 @@ internal fun MapRouteOverlaysAndScreen(
             areaPickerOpen = areaPicker != null,
             typedPosts = writes.typedPosts,
             writes = writes.controller,
+            regionCellOverride = themeRegionCell,
         )
     // An offline map's area the user asked to see (its row in Offline maps): the map frames it, with no
     // place open over it, above an open track's card as a track's fit does. The move waits for the map,
@@ -1630,7 +1668,12 @@ internal fun MapRouteOverlaysAndScreen(
         servers = servers,
         offlineMode = regions.offlineMode,
         layerHeld = map.layerHeld,
-        suppressed = ui.alongRouteOpenState.value || map.collectionData != null || ui.pickingArea || searchPinsActive,
+        suppressed =
+            ui.alongRouteOpenState.value ||
+                map.collectionData != null ||
+                ui.pickingArea ||
+                searchPinsActive ||
+                activeTheme != null,
         suppressedUris = suppressedFuelUris,
         suppressedPoint = shown?.place?.point ?: activeOpenPage?.card?.point,
         overlayState = ui.mapFuelOverlayState,
@@ -1660,6 +1703,19 @@ internal fun MapRouteOverlaysAndScreen(
                 regions.onOpenOfflineMaps,
             )
         }
+    val themeUi =
+        rememberNatureThemeUi(
+            context = context,
+            ui = ui,
+            map = map,
+            session = session,
+            hasPlacePage = hasPlacePage,
+            areaPickerOpen = areaPicker != null,
+            offlineMode = regions.offlineMode,
+            zoomedOut = natureZoomedOut,
+            centerLat = centerLat,
+            centerCell = centerCell,
+        )
     val slots =
         MapRouteScreenSlots(
             placePage = placePage,
@@ -1672,6 +1728,7 @@ internal fun MapRouteOverlaysAndScreen(
             collectionSlot = collectionSlot,
             trackSlot = trackSlot,
             transitRouteSlot = transitRouteSlot,
+            themeUi = themeUi,
             satellite = satellite,
             mapCredits = mapCredits,
             regionsUi = regionsUi,
@@ -1812,6 +1869,7 @@ private fun MapRouteScreen(
                 map.locationState.lastLocation?.position,
                 mapState.cameraPosition.center,
                 mapState.cameraPosition.zoom,
+                null,
             ) { target, zoom ->
                 map.scope.launch { map.moves.toPlace(target, zoom = zoom) }
             }
@@ -1890,12 +1948,16 @@ private fun MapRouteScreen(
             ),
         controls = mapControlsUi(map.connected, map.snackbarHostState, map.scope, context.zoomButtons, map.moves, mapState),
         layers = layerStatusPresentation.layersUi,
-        layerNotice = layerStatusPresentation.notice,
+        layerNotice =
+            layerStatusPresentation.notice.takeUnless {
+                ui.activeThemeState.value == MapTheme.Nature && it?.detail == MapDetail.Foraging
+            },
         onTapLayerNotice = layerStatusPresentation.onTapNotice,
         onDismissLayerNotice = layerStatusPresentation.onDismissNotice,
         track = slots.trackSlot,
         collection = slots.collectionSlot,
         transitRoute = slots.transitRouteSlot,
+        theme = slots.themeUi,
     ) {
         RouteMapWithDragOverlay(
             ui = ui,

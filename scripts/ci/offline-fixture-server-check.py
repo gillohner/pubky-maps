@@ -304,6 +304,95 @@ with tempfile.TemporaryDirectory() as tmp:
                 r_after.status == 200 and bool(rows_after) and rows_after[-1].get("open") == 1,
                 f"open_tiles leaked after client disconnect: {rows_after[-1] if rows_after else 'missing'}",
             )
+
+            # POST with missing, invalid, or chunked length closes the keep-alive connection cleanly.
+            bad_posts = [
+                (
+                    "missing Content-Length",
+                    b"POST /overpass HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                    b"HTTP/1.1 411",
+                ),
+                (
+                    "Transfer-Encoding: chunked",
+                    (
+                        b"POST /overpass HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                        b"Transfer-Encoding: chunked\r\n\r\n5\r\ndata=\r\n0\r\n\r\n"
+                    ),
+                    b"HTTP/1.1 400",
+                ),
+                (
+                    "negative Content-Length",
+                    b"POST /overpass HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: -5\r\n\r\n",
+                    b"HTTP/1.1 400",
+                ),
+                (
+                    "non-numeric Content-Length",
+                    b"POST /overpass HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: abc\r\n\r\n",
+                    b"HTTP/1.1 400",
+                ),
+                (
+                    "duplicate Content-Length",
+                    b"POST /overpass HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n",
+                    b"HTTP/1.1 400",
+                ),
+                (
+                    "missing Content-Length on /missing",
+                    b"POST /missing HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                    b"HTTP/1.1 411",
+                ),
+                (
+                    "invalid UTF-8 POST body",
+                    b"POST /overpass HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\n\r\n\xff\xfe",
+                    b"HTTP/1.1 400",
+                ),
+            ]
+            before_bad_posts = len([l for l in log_path.read_text(encoding="utf-8").splitlines() if l.strip()])
+            for label, payload, expected_prefix in bad_posts:
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as bad_sock:
+                    bad_sock.sendall(payload)
+                    head, _ = read_http_response(bad_sock)
+                    eof = bad_sock.recv(4096)
+                    expect(
+                        head.startswith(expected_prefix) and b"\r\nConnection: close" in head and eof == b"",
+                        f"POST with {label} did not close connection cleanly: head={head!r} eof={eof!r}",
+                    )
+            # Truncated POST body closes cleanly without traceback.
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as trunc_sock:
+                trunc_sock.sendall(b"POST /overpass HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\nabc")
+                trunc_sock.shutdown(socket.SHUT_WR)
+                eof = trunc_sock.recv(4096)
+                expect(eof == b"", f"truncated POST body did not close cleanly: {eof!r}")
+            # Framed malformed /overpass queries return 400 without logging or dropping keep-alive.
+            c_bad_query = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            for label, body_q in (
+                ("empty body", ""),
+                ("bad bbox", "data=[out:csv(::type,::id;false)][bbox:bad];out;"),
+            ):
+                c_bad_query.request(
+                    "POST",
+                    "/overpass",
+                    body=body_q,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                )
+                r_bad = c_bad_query.getresponse()
+                r_bad.read()
+                expect(r_bad.status == 400, f"framed /overpass with {label} returned {r_bad.status}, expected 400")
+            after_bad_posts = len([l for l in log_path.read_text(encoding="utf-8").splitlines() if l.strip()])
+            expect(
+                after_bad_posts == before_bad_posts,
+                f"rejected POST requests logged unexpected entries: {before_bad_posts} -> {after_bad_posts}",
+            )
+            c_bad_query.request("GET", "/light.json")
+            r_after_bad = c_bad_query.getresponse()
+            r_after_bad.read()
+            c_bad_query.close()
+            expect(r_after_bad.status == 200, f"keep-alive broke after 400 /overpass: status={r_after_bad.status}")
+            c_post_ok = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c_post_ok.request("GET", "/light.json")
+            r_post_ok = c_post_ok.getresponse()
+            r_post_ok.read()
+            c_post_ok.close()
+            expect(r_post_ok.status == 200, f"server unhealthy after rejected POSTs: status={r_post_ok.status}")
     finally:
         proc.terminate()
         try:

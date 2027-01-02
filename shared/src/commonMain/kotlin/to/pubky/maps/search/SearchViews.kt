@@ -186,6 +186,8 @@ data class SearchActions(
     val onDirections: ((SearchResult) -> Unit)? = null,
     /** The search page's Events row: upcoming events around the map are searched at once. */
     val onEvents: () -> Unit = {},
+    /** The search page's Nature tile: opens the Nature theme on the map. */
+    val onNature: () -> Unit = {},
     /**
      * Action when tapping the "zoom in to see any on the map" line on a kind of place's empty
      * results ([offersZoomInForMarks]): the map zooms in to where they are drawn. Null where no map
@@ -1391,7 +1393,7 @@ private fun ResultRow(
                 now = now,
             )
         }
-        fuelSummary?.let { RowLine(keepFactSeparators(it)) }
+        fuelSummary?.let { RowLine(keepFactSeparators(keepUnitSpaces(it))) }
         detailSummary?.let { RowLine(keepFactSeparators(keepUnitSpaces(it))) }
         resultAddress(result)?.let { RowLine(it, maxLines = rowAddressMaxLines()) }
     }
@@ -1400,9 +1402,9 @@ private fun ResultRow(
 private val OVERNIGHT_ICON_SIZE = 16.sp
 
 /**
- * [SearchResult.overnightSummary] of [result], kept while what it reads stays: the row's facts too, since a
- * car park first in a `;` list (`amenity=parking;charging_station`) keeps the line a charger drops, and the
- * facts of a row may arrive after it is shown.
+ * [SearchResult.overnightSummary] of [result], kept while what it reads stays: also whether a `;` list names the
+ * row by a car park first (`amenity=parking;charging_station`), which keeps the line a charger drops; the facts
+ * or category that say it may arrive after the row is shown.
  */
 @Composable
 internal fun rememberOvernightSummary(result: SearchResult): OvernightRowSummary? =
@@ -1411,7 +1413,7 @@ internal fun rememberOvernightSummary(result: SearchResult): OvernightRowSummary
         result.isChargingStation,
         result.isFuelStation,
         result.osmDetails,
-        result.place.facts,
+        result.isNamedByOtherAmenity,
     ) {
         result.overnightSummary()
     }
@@ -1434,7 +1436,7 @@ internal fun OvernightSummaryLine(
     ) {
         summary.priceText?.let { price ->
             Text(
-                text = price,
+                text = keepUnitSpaces(price),
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
@@ -1564,7 +1566,7 @@ private fun KindGrid(
     modifier: Modifier = Modifier,
 ) {
     val shortcuts =
-        remember(actions.onKind, actions.onOvernight, actions.onEvents, actions.onOpenSaved) {
+        remember(actions.onKind, actions.onOvernight, actions.onEvents, actions.onOpenSaved, actions.onNature) {
             buildList {
                 for (kind in SEARCH_GRID) {
                     add(GridShortcut(kind.category.kind.icon, kind.label) { actions.onKind(kind) })
@@ -1574,6 +1576,7 @@ private fun KindGrid(
                 actions.onOpenSaved?.let { openSaved ->
                     add(GridShortcut(AppIcons.BookmarkBorder, BOOKMARKS_LABEL, openSaved))
                 }
+                add(GridShortcut(AppIcons.Forest, NATURE_LABEL, actions.onNature))
             }
         }
     val measurer = rememberTextMeasurer()
@@ -1619,6 +1622,7 @@ internal fun gridColumns(
 ): Int = listOf(GRID_COLUMNS, GRID_COLUMNS / 2).firstOrNull { columns -> (width - gap * (columns - 1)) / columns >= widestWord } ?: 1
 
 internal const val GRID_COLUMNS = 4
+internal const val NATURE_LABEL = "Nature"
 
 @Composable
 private fun KindTile(

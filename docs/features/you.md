@@ -131,7 +131,8 @@ homeserver, empty sections explain that they are kept on your homeserver and how
 **Phone only** in **Settings → What is stored online** instead of telling you to tap
 **Bookmark** or add a place to a collection while signed out.
 **Posts (`0`)** and **Tags (`0`)** note that they are kept on your homeserver without repeating
-sign-in prompts. Section **See all** / **All** rows and post dates wrap cleanly at large fonts,
+sign-in prompts. Section **See all** / **All** rows and post dates wrap cleanly at large fonts
+(keeping relative ages such as `"5 min ago"` and `"3 h ago"` with their unit),
 and **Routes** page rows expand beyond 2 title lines and 3 fact lines at large fonts (`1.3×+`, placing
 the mini-map and menu above full-width text on narrow screens under 340 dp) so full route names,
 climb totals and waypoint counts stay visible without truncation or mid-word breaks.

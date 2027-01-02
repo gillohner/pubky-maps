@@ -119,6 +119,7 @@ private class Shown {
     var saved = 0
     var overnight = 0
     var events = 0
+    var nature = 0
 }
 
 @Composable
@@ -156,6 +157,7 @@ private fun SearchScreen(shown: Shown) {
                             onKind = { shown.kinds += it },
                             onOvernight = { shown.overnight++ },
                             onEvents = { shown.events++ },
+                            onNature = { shown.nature++ },
                         ),
                 ),
         ) { Box(Modifier.fillMaxSize().background(Color.Gray)) }
@@ -204,6 +206,7 @@ class SearchPageTest {
                         "Overnight",
                         "Events",
                         "Bookmarks",
+                        "Nature",
                         "Recent searches",
                         "zoo",
                         "Uetliberg",
@@ -266,10 +269,10 @@ class SearchPageTest {
         show(editing)
         val kindTiles = SEARCH_GRID.map { compose.onNode(hasText(it.label) and hasClickAction()).getUnclippedBoundsInRoot() }
         val thirdRowTiles =
-            listOf("Overnight", "Events", "Bookmarks").map {
+            listOf("Overnight", "Events", "Bookmarks", "Nature").map {
                 compose.onNode(hasText(it) and hasClickAction()).getUnclippedBoundsInRoot()
             }
-        // Three rows of up to four, each tile at least a touch target.
+        // Three rows of four, each tile at least a touch target.
         assertEquals(
             1,
             kindTiles
@@ -290,12 +293,14 @@ class SearchPageTest {
         assertTrue(kindTiles[4].top > kindTiles[0].top)
         assertTrue(thirdRowTiles[0].top > kindTiles[4].top)
         assertEquals(kindTiles.take(4).map { it.left }, kindTiles.drop(4).map { it.left })
-        assertEquals(kindTiles.take(3).map { it.left }, thirdRowTiles.map { it.left })
+        assertEquals(kindTiles.take(4).map { it.left }, thirdRowTiles.map { it.left })
         for (tile in kindTiles + thirdRowTiles) {
             assertTrue("$tile", tile.bottom - tile.top >= 48.dp && tile.right - tile.left >= 48.dp)
         }
         compose.onNode(hasText("Bakeries") and hasClickAction()).performClick()
         assertEquals(listOf("Bakeries"), shown.kinds.map { it.label })
+        compose.onNode(hasText("Nature") and hasClickAction()).performClick()
+        assertEquals(1, shown.nature)
     }
 
     @Test
@@ -305,6 +310,7 @@ class SearchPageTest {
         compose.onNodeWithText("Overnight").assertDoesNotExist()
         compose.onNodeWithText("Events").assertDoesNotExist()
         compose.onNodeWithText("Bookmarks").assertDoesNotExist()
+        compose.onNodeWithText("Nature").assertDoesNotExist()
         // The recent search that starts with the text stays.
         compose.onNodeWithText("Uetliberg").assertExists()
         compose.onNodeWithText("zoo").assertDoesNotExist()
@@ -596,7 +602,7 @@ class SearchRowsTest {
 
     /** The lines each tile's word takes: at most one for each of its words, so none is broken in two. */
     private fun assertNoWordIsBroken(at: String) {
-        val labels = SEARCH_GRID.map { it.label } + listOf("Overnight", "Events", "Bookmarks")
+        val labels = SEARCH_GRID.map { it.label } + listOf("Overnight", "Events", "Bookmarks", "Nature")
         for (label in labels) {
             val layouts = mutableListOf<TextLayoutResult>()
             val text = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()

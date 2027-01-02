@@ -106,8 +106,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    no address yet (unless its name is them); once the card is in, or has failed, they move to
    Details and the card's address, if it has one, takes their place.
    When this line, the address line or another line of facts on the page wraps at a large font
-   (a fuel price's age, a charger's plugs, Mangrove's rating, a photo's credit, a post's kind and
-   age, a condition's time), the dot stays at the end of a line, so no line starts with "·".
+   (a fuel price's age, currency fuel prices, EV/CEE plugs, power hookups, fees, Mangrove's
+   rating, a photo's credit, a post's kind and relative age, a condition's time), the dot stays at
+   the end of a line, so no line starts with "·", and numbers stay with their units (`km`, `m`,
+   `mi`, `ft`, `yd`, `min`, `h`, `kW`/`kw`, `A`, `V`, `W`, `kr`, ISO currency codes).
    An event's line says when it is in place of what it is, as its row in
    [search](search.md#events) does: "Today, 19:00–22:00 · 850 m", in the zone its card names (else
    the place's own clock, else the phone's). When opened from search or recent searches, it keeps
@@ -243,8 +245,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    available vs. total connectors per plug kind and power rating (from NDW Open Data, green when
    any connector of that group is free and red at 0, scaling its bolt icon with the font and moving
    the count onto a second line below the plug label at large fonts or narrow widths; where a plug
-   name would not fit beside the bolt, as "CHAdeMO" at 200 % on a split screen, every row drops the
-   bolt so the names read whole and start together), matched 1-to-1 against nearby OpenStreetMap
+   name or availability count word would not fit beside the bolt, as "CHAdeMO" or "available" at
+   200 % on a narrow split screen, every row drops the bolt so the names and counts read whole and
+   start together), matched 1-to-1 against nearby OpenStreetMap
    chargers (or reusing the resolved match from search so unmatched neighbors never grab a neighbor's
    station), with its checked timestamp (`Checked HH:mm`),
    an `"Old"` tag when the cached feed is more than 30 minutes old, and a link to NDW Open Data.
@@ -272,7 +275,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     Tripadvisor**, or **Search on Google Maps** (never shown as an exact match, and omitted when the
     place has no name). No ratings, prices or review texts are read from those sites; nothing is sent
     before a tap; links carry no affiliate codes; and each site can be switched off in Settings →
-    [Open in other apps](settings-and-servers.md#open-in-other-apps).
+    [Open in other apps](settings-and-servers.md#open-in-other-apps). At large fonts on a narrow
+    screen, when a word would break beside the rows' icons ("Search on Tripadvis" / "or"), the
+    rows of "Look it up on" drop their icons together and stay aligned; "Also on" does the same. A
+    word too long for the whole row ("Booking.com" on a 200 dp split screen) breaks where it must.
 12. **Reviews from Mangrove**, read-only when open reviews exist for the place on
     [Mangrove](https://mangrove.reviews): average 5-star rating and review count, up to three cards
     at first (**Show all N reviews** opens the rest in place), each showing reviewer name (or

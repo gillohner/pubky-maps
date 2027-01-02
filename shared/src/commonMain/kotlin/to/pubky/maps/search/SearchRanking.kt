@@ -171,17 +171,22 @@ data class SearchResult(
      * First-line price and utility icon summary for overnight/camping/motorhome rows; a place that is a charger
      * or petrol station only second (`amenity=parking;charging_station`) keeps it.
      */
-    internal fun overnightSummary(): OvernightRowSummary? {
-        val otherFirst =
-            to.pubky.maps.place
-                .isNamedByOtherAmenity(place.facts)
-        return overnightRowSummary(
+    internal fun overnightSummary(): OvernightRowSummary? =
+        overnightRowSummary(
             isOvernightPlace = isOvernightPlace,
-            isChargingStation = isChargingStation && !otherFirst,
-            isFuelStation = isFuelStation && !otherFirst,
+            isChargingStation = isChargingStation && !isNamedByOtherAmenity,
+            isFuelStation = isFuelStation && !isNamedByOtherAmenity,
             osm = osmDetails,
         )
-    }
+
+    /**
+     * True when the first `amenity` value this row is named by, from its facts or else its raw Pinakes category,
+     * is neither a charger nor fuel (`parking;charging_station`): see [to.pubky.maps.place.isNamedByOtherAmenity].
+     */
+    internal val isNamedByOtherAmenity: Boolean
+        get() =
+            to.pubky.maps.place
+                .isNamedByOtherAmenity(category = place.category, facts = place.facts)
 
     /** Parsed OSM `maxlength` in metres, or null when absent or unparseable. */
     internal fun maxLengthMeters(): Double? = osmDetails?.maxLengthMeters ?: parseMaxLengthMeters(place.facts)
@@ -1616,26 +1621,74 @@ private val LANDMARK_SCHEMA_TYPES =
         "CollegeOrUniversity",
     )
 
-/** A short label for a place's OSM tag ("Museum", "Bus stop", "Street", "Bakery"; see [TAG_LABELS]). */
+/**
+ * The values that name a `;` list as a stop, a specific stop or station before a general one.
+ * A list of its own, not [TRANSIT_TAGS]: `highway=stop` is a stop sign, `amenity` lists keep their
+ * first value (the fuel, charger and motorhome rules read it), and railway track types
+ * (`light_rail`, `subway`) and `aeroway` are no stops.
+ */
+private val STOP_CATEGORY_VALUES: List<Map<String, Set<String>>> =
+    listOf(
+        mapOf(
+            "highway" to setOf("bus_stop"),
+            "railway" to setOf("station", "halt", "tram_stop", "subway_entrance"),
+            "public_transport" to setOf("station"),
+        ),
+        mapOf(
+            "highway" to setOf("platform"),
+            "railway" to setOf("stop", "platform"),
+            "public_transport" to setOf("platform", "stop_position", "stop_area", "pole"),
+        ),
+    )
+
+/**
+ * A short label for a place's OSM tag ("Museum", "Bus stop", "Street", "Bakery"; see [TAG_LABELS]).
+ * A `;` list uses the first value that has a label, choosing a stop value ([STOP_CATEGORY_VALUES])
+ * before others so `highway=crossing;bus_stop` is labelled `"Bus stop"` and folds with nearby
+ * same-name stops.
+ */
 internal fun categoryOf(
     key: String?,
     value: String?,
     photonType: String?,
 ): String? {
-    if (key == null || value == null) return null
-    val rawPrimary = value.split(';').firstNotNullOfOrNull { it.trim().ifEmpty { null } } ?: return null
-    val primary = rawPrimary.lowercase()
-    return when {
-        key == "highway" && photonType == "street" -> "Street"
-        key == "place" -> humanize(rawPrimary)
-        "$key/$primary" in TAG_LABELS -> TAG_LABELS.getValue("$key/$primary")
-        key == "building" && primary == "yes" -> "Building"
-        key == "shop" && primary == "yes" -> "Shop"
-        key == "shop" -> "${humanize(primary)} shop"
-        key == "boundary" -> null
-        primary == "yes" -> humanize(key)
-        else -> humanize(primary)
+    val normalizedKey = key?.trim()?.lowercase()?.ifEmpty { null } ?: return null
+    if (value == null || normalizedKey == "boundary") return null
+    val isStreet = normalizedKey == "highway" && photonType == "street"
+    if (';' !in value) {
+        val rawPrimary = value.trim().ifEmpty { return null }
+        return if (isStreet) "Street" else categoryForSingleValue(normalizedKey, rawPrimary)
     }
+    val tokens = value.split(';').mapNotNull { it.trim().ifEmpty { null } }
+    if (tokens.isEmpty()) return null
+    if (isStreet) return "Street"
+    for (stopValues in STOP_CATEGORY_VALUES) {
+        val values = stopValues[normalizedKey] ?: continue
+        for (token in tokens) {
+            if (token.lowercase() in values) {
+                categoryForSingleValue(normalizedKey, token)?.let { return it }
+            }
+        }
+    }
+    return tokens.firstNotNullOfOrNull { categoryForSingleValue(normalizedKey, it) }
+}
+
+private fun categoryForSingleValue(
+    normalizedKey: String,
+    rawValue: String,
+): String? {
+    val lower = rawValue.lowercase()
+    val label =
+        when {
+            normalizedKey == "place" -> humanize(rawValue)
+            "$normalizedKey/$lower" in TAG_LABELS -> TAG_LABELS.getValue("$normalizedKey/$lower")
+            normalizedKey == "building" && lower == "yes" -> "Building"
+            normalizedKey == "shop" && lower == "yes" -> "Shop"
+            normalizedKey == "shop" -> humanize(lower).ifEmpty { null }?.let { "$it shop" }
+            lower == "yes" -> humanize(normalizedKey)
+            else -> humanize(lower)
+        }
+    return label?.ifEmpty { null }
 }
 
 /** "bus_stop" -> "Bus stop". */

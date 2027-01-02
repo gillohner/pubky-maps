@@ -151,7 +151,7 @@ class OvernightUiTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Stellplatz Donaubad").assertIsDisplayed()
-        compose.onNodeWithText("15 EUR").assertIsDisplayed()
+        compose.onNodeWithText("15\u00A0EUR").assertIsDisplayed()
         assertEquals(2, compose.onAllNodesWithText("Free").fetchSemanticsNodes().size)
         compose.onAllNodesWithText("Free")[1].assertIsDisplayed()
         compose.onNodeWithContentDescription("Power hookup").assertIsDisplayed()
@@ -316,7 +316,7 @@ class OvernightUiTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Stellplatz Donaubad").assertIsDisplayed()
-        compose.onNodeWithText("15 EUR").assertIsDisplayed()
+        compose.onNodeWithText("15\u00A0EUR").assertIsDisplayed()
         compose.onNodeWithContentDescription("Power hookup").assertIsDisplayed()
         compose.onNodeWithContentDescription("Fresh water").assertIsDisplayed()
         compose.onNodeWithContentDescription("Dump station").assertIsDisplayed()
@@ -664,7 +664,7 @@ class OvernightUiTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Stellplatz Donaubad").assertIsDisplayed()
-        compose.onNodeWithText("15 EUR").assertIsDisplayed()
+        compose.onNodeWithText("15\u00A0EUR").assertIsDisplayed()
         compose.onNodeWithContentDescription("Power hookup").assertIsDisplayed()
         compose.onNodeWithContentDescription("Fresh water").assertIsDisplayed()
         compose.onNodeWithContentDescription("Dump station").assertIsDisplayed()
@@ -711,7 +711,7 @@ class OvernightUiTest {
         }
         compose.waitForIdle()
         compose.onNodeWithText("Stellplatz Donaubad").assertIsDisplayed()
-        compose.onNodeWithText("15 EUR").assertIsDisplayed()
+        compose.onNodeWithText("15\u00A0EUR").assertIsDisplayed()
         compose.onNodeWithContentDescription("Power hookup").assertIsDisplayed()
         compose.onNodeWithContentDescription("Fresh water").assertIsDisplayed()
         compose.onNodeWithContentDescription("Dump station").assertIsDisplayed()

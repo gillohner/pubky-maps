@@ -15,28 +15,36 @@ sys.modules["build_lez"] = build_lez
 SPEC.loader.exec_module(build_lez)
 
 
-def _uba_row(state: str, city: str, status: str, col4: str = "-", href: str = "") -> str:
+def _uba_row(
+    state: str,
+    city: str,
+    status: str,
+    col4: str = "-",
+    href: str = "",
+    repeal_date: str = "-",
+) -> str:
     link = f'<a href="{href}">Link</a>' if href else ""
     return (
         f"<tr><td></td><td>{state}</td><td>{city}</td><td>{status}</td>"
-        f"<td>{col4}</td><td>-</td><td>-</td><td>{link}</td></tr>"
+        f"<td>{col4}</td><td>-</td><td>-</td><td>{repeal_date}</td><td>{link}</td></tr>"
     )
 
 
 def _sample_uba_html() -> str:
     rows = [
+        "<tr><th></th><th>Bundesland</th><th>Ort</th><th>Status</th><th>Stufe 1</th><th>Stufe 2</th><th>Stufe 3</th><th>Aufhebung</th><th>Link</th></tr>",
         _uba_row("Berlin", "Berlin", "aktiv", "01.01.2010", "https://berlin.example/lez"),
         _uba_row("Bayern", "München", "aktiv", "01.10.2012", "https://bayern.example/uwz"),
         _uba_row("Baden-Württemberg", "Stuttgart", "aktiv", "01.01.2012", "https://bw.example/uwz"),
         _uba_row("Hessen", "Frankfurt a.M.", "aktiv", "01.01.2012", "https://hessen.example/uwz"),
-        _uba_row("Baden-Württemberg", "Karlsruhe", "aufgehoben", "01.01.2013"),
-        _uba_row("Bayern", "Neu-Ulm", "aufgehoben", "01.11.2009"),
+        _uba_row("Baden-Württemberg", "Karlsruhe", "aufgehoben", "01.01.2013", repeal_date="01.03.2023"),
+        _uba_row("Bayern", "Neu-Ulm", "aufgehoben", "01.11.2009", repeal_date="04.06.2024"),
     ]
     # Add filler active & repealed rows to satisfy minimum count checks
     for i in range(18):
         rows.append(_uba_row("NRW", f"Stadt{i}", "aktiv", "01.07.2014", "https://nrw.example/uwz"))
     for i in range(10):
-        rows.append(_uba_row("BW", f"AltStadt{i}", "aufgehoben", "01.01.2013"))
+        rows.append(_uba_row("BW", f"AltStadt{i}", "aufgehoben", "01.01.2013", repeal_date="01.01.2024"))
     rows.extend(
         [
             _uba_row(
@@ -84,7 +92,7 @@ def _box_ring(west: float, south: float, east: float, north: float) -> list[dict
 
 class BuildLezTests(unittest.TestCase):
     def test_uba_parser_extracts_active_repealed_and_diesel_bans(self) -> None:
-        uba = build_lez.parse_uba_html(_sample_uba_html())
+        uba = build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")
         self.assertIn("muenchen", uba.active_cities)
         self.assertIn("berlin", uba.active_cities)
         self.assertIn("karlsruhe", uba.repealed_cities)
@@ -96,7 +104,7 @@ class BuildLezTests(unittest.TestCase):
 
     def test_uba_parser_fails_loudly_on_shape_drift(self) -> None:
         with self.assertRaises(RuntimeError):
-            build_lez.parse_uba_html("<html><body><table><tr><td>Broken</td></tr></table></body></html>")
+            build_lez.parse_uba_html("<html><body><table><tr><td>Broken</td></tr></table></body></html>", "2027-01-02")
 
     def test_osm_euro_expression_parses_brussels_and_darmstadt(self) -> None:
         brussels_expr = (
@@ -130,7 +138,7 @@ class BuildLezTests(unittest.TestCase):
         self.assertIsNone(o2)
 
     def test_brussels_overpass_permit_sets_flag_never_ban(self) -> None:
-        uba = build_lez.parse_uba_html(_sample_uba_html())
+        uba = build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")
         overpass = {
             "elements": [
                 {
@@ -359,8 +367,8 @@ class BuildLezTests(unittest.TestCase):
         self.assertIn("zero_emission", by_name["ZE Amsterdam"].flags)
         self.assertEqual([(5, "2025-01-01", "2026-12-31")], by_name["ZE Amsterdam"].exemptions)
 
-    def test_repealed_german_zone_is_dropped_and_munich_gets_uba_rule(self) -> None:
-        uba = build_lez.parse_uba_html(_sample_uba_html())
+    def test_repealed_german_zone_still_in_osm_stays_and_munich_gets_uba_rule(self) -> None:
+        uba = build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")
         overpass = {
             "elements": [
                 {
@@ -380,14 +388,44 @@ class BuildLezTests(unittest.TestCase):
         zones = build_lez.parse_overpass_zones(overpass, uba, "2026-12-29")
         names = [z.name for z in zones]
         self.assertIn("Umweltzone München", names)
-        self.assertNotIn("Umweltzone Karlsruhe", names)
+        # UBA repealed Karlsruhe, but the build never drops a zone OpenStreetMap still has.
+        self.assertIn("karlsruhe", uba.repealed_cities)
+        self.assertIn("Umweltzone Karlsruhe", names)
         munich = next(z for z in zones if z.name == "Umweltzone München")
         self.assertEqual(5, munich.diesel_min_euro)
         self.assertEqual("de_green", munich.sticker)
         self.assertEqual("Umweltbundesamt + OpenStreetMap", munich.source)
 
+    def test_uba_active_city_without_link_stays_active_and_gets_green_sticker(self) -> None:
+        html_src = _sample_uba_html().replace(
+            "</table></body>",
+            _uba_row("NRW", "LinkloseStadt", "aktiv", "01.01.2015", href="/relative/link")
+            + _uba_row("BW", "LinkloseStadt", "aufgehoben", "01.01.2010", repeal_date="01.01.2024")
+            + "</table></body>",
+        )
+        uba = build_lez.parse_uba_html(html_src, "2027-01-02")
+        self.assertIn("linklosestadt", uba.active_cities)
+        self.assertEqual("", uba.active_cities["linklosestadt"])
+        self.assertNotIn("linklosestadt", uba.repealed_cities)
+        overpass = {
+            "elements": [
+                {
+                    "type": "way",
+                    "id": 4444,
+                    "tags": {"boundary": "low_emission_zone", "name": "Umweltzone LinkloseStadt"},
+                    "geometry": _box_ring(7.1, 51.2, 7.2, 51.3),
+                }
+            ]
+        }
+        zones = build_lez.parse_overpass_zones(overpass, uba, "2027-01-02")
+        self.assertEqual(1, len(zones))
+        self.assertEqual("de_green", zones[0].sticker)
+        self.assertEqual("24/7", zones[0].hours)
+        self.assertEqual("Umweltbundesamt + OpenStreetMap", zones[0].source)
+        self.assertEqual("", zones[0].url)
+
     def test_english_frankfurt_name_matches_uba_and_semicolon_urls_clean(self) -> None:
-        uba = build_lez.parse_uba_html(_sample_uba_html())
+        uba = build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")
         overpass = {
             "elements": [
                 {
@@ -411,7 +449,7 @@ class BuildLezTests(unittest.TestCase):
         self.assertEqual("Umweltbundesamt + OpenStreetMap", frankfurt.source)
 
     def test_osm_drops_prices_car_parks_toll_plazas_and_keeps_empty_hours(self) -> None:
-        uba = build_lez.parse_uba_html(_sample_uba_html())
+        uba = build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")
         overpass = {
             "elements": [
                 {
@@ -564,7 +602,7 @@ class BuildLezTests(unittest.TestCase):
             build_lez.parse_excluded_cuts_tsv("\n".join(bad_lines) + "\n")
 
     def test_berlin_rebuild_cuts_a100_and_free_to_free_links_but_keeps_city_exits_and_parallel_streets(self) -> None:
-        uba = build_lez.parse_uba_html(_sample_uba_html())
+        uba = build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")
         overpass = {
             "elements": [
                 {
@@ -618,7 +656,7 @@ class BuildLezTests(unittest.TestCase):
         self.assertTrue(build_lez._zone_contains(berlin, 13.41, 52.52))
 
     def test_saint_etienne_and_london_exclusions_keep_included_roads_inside(self) -> None:
-        uba = build_lez.parse_uba_html(_sample_uba_html())
+        uba = build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")
         overpass = {
             "elements": [
                 {
@@ -773,7 +811,7 @@ class BuildLezTests(unittest.TestCase):
             out_path.write_bytes(b"existing-valid-dataset")
             with (
                 mock.patch.object(build_lez, "http_get", return_value=b""),
-                mock.patch.object(build_lez, "parse_uba_html", return_value=build_lez.parse_uba_html(_sample_uba_html())),
+                mock.patch.object(build_lez, "parse_uba_html", return_value=build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")),
                 mock.patch.object(build_lez, "fetch_fr_live", return_value=({}, "")),
                 mock.patch.object(build_lez, "parse_fr_aires", return_value=[]),
                 mock.patch.object(build_lez.gzip, "decompress", return_value=b""),
@@ -1773,7 +1811,7 @@ class BuildLezTests(unittest.TestCase):
             )
 
     def test_stuttgart_inner_zone_dissolves_shared_ways_and_preserves_enclave_hole(self) -> None:
-        uba = build_lez.parse_uba_html(_sample_uba_html())
+        uba = build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")
         stuttgart_json = {
             "elements": [
                 {
@@ -2065,6 +2103,296 @@ class BuildLezTests(unittest.TestCase):
                         osm_all, fr_all, nl_all, es_zones=es_all, extra_zones=extra_all,
                     )
 
+    def test_uba_repealed_german_zones_count_as_superseded(self) -> None:
+        import contextlib
+        import gzip
+        import io
+        import json
+        import tempfile
+        from unittest import mock
+
+        def de_way(wid: int, name: str, lon: float = 10.0, lat: float = 50.0) -> dict:
+            return {
+                "type": "way",
+                "id": wid,
+                "tags": {"name": name, "boundary": "low_emission_zone", "access": "green_sticker_germany"},
+                "geometry": _box_ring(lon, lat, lon + 0.05, lat + 0.05),
+            }
+
+        def be_way(wid: int, name: str, lon: float, lat: float) -> dict:
+            return {
+                "type": "way",
+                "id": wid,
+                "tags": {"name": name, "boundary": "low_emission_zone"},
+                "geometry": _box_ring(lon, lat, lon + 0.05, lat + 0.05),
+            }
+
+        def extra_zone(zid: str, country: str, name: str, lon: float = 2.0) -> build_lez.ZoneRecord:
+            return build_lez.ZoneRecord(
+                zone_id=zid,
+                country=country,
+                name=name,
+                kind="lez",
+                flags=set(),
+                diesel_min_euro=None,
+                petrol_min_euro=None,
+                other_min_euro=None,
+                sticker="",
+                weight_min_tonnes=None,
+                charge="",
+                hours="",
+                valid_from="",
+                valid_to="",
+                source="Official",
+                checked_date="2027-01-02",
+                url="",
+                rule_note="",
+                polygons=[
+                    build_lez.build_ring_polygon(
+                        [(lon, 41.0), (lon + 0.1, 41.0), (lon + 0.1, 41.1), (lon, 41.1), (lon, 41.0)],
+                        [],
+                    )
+                ],
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            uba_p = root / "uba.html"
+            uba_p.write_text(_sample_uba_html(), encoding="utf-8")
+            uba = build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")
+
+            # 6 German zones in the reference dataset that UBA lists as repealed (`AltStadt0`..`AltStadt5`).
+            repealed_ways = [de_way(9000 + i, f"Umweltzone AltStadt{i}", lon=8.0 + i * 0.1) for i in range(6)]
+            active_de_ways = [
+                de_way(14980, "Umweltzone Berlin", lon=13.3, lat=52.5),
+                de_way(4016166, "Umweltzone München", lon=11.5, lat=48.1),
+                de_way(271888, "Umweltzone Stuttgart", lon=9.1, lat=48.7),
+                de_way(7538499, "Umweltzone Frankfurt", lon=8.6, lat=50.1),
+            ] + [de_way(8000 + i, f"Umweltzone Stadt{i}", lon=7.0 + i * 0.1, lat=51.0) for i in range(18)]
+            be_ways = [
+                be_way(7966961, "Antwerpen", lon=4.4, lat=51.2),
+                be_way(7966939, "Bruxelles", lon=4.35, lat=50.85),
+                be_way(9626436, "Gent", lon=3.7, lat=51.05),
+            ]
+            overpass_all = {"elements": active_de_ways + be_ways + repealed_ways}
+            # Include all 11 anchor names and >= 100 zones total so only UBA repeals differ.
+            es_anchor_and_filler = [
+                extra_zone("es:madrid", "ES", "Madrid ZBE", lon=-3.7),
+                extra_zone("es:barcelona", "ES", "Barcelona ZBE", lon=2.1),
+            ] + [extra_zone(f"es:filler-{i}", "ES", f"ES Filler {i}", lon=1.0 + i * 0.2) for i in range(90)]
+            fr_zones = [extra_zone("fr:paris", "FR", "Grand Paris")]
+            nl_zones = [extra_zone("nl:amsterdam", "NL", "Amsterdam")]
+            uk_ulez = extra_zone("gb:london-ulez", "GB", "London ULEZ")
+            stuttgart_inner = extra_zone("de:stuttgart-kleine-umweltzone", "DE", "Kleine Umweltzone Stuttgart", lon=9.18)
+
+            ref_zones = (
+                fr_zones
+                + nl_zones
+                + es_anchor_and_filler
+                + [uk_ulez, stuttgart_inner]
+                + build_lez.parse_overpass_zones(overpass_all, uba, "2026-12-31")
+            )
+            ref_p = root / "ref-lez.tsv.gz"
+            ref_p.write_bytes(gzip.compress(build_lez.serialize_lez_tsv(ref_zones, "2026-12-31").encode("utf-8")))
+
+            overpass_p = root / "overpass.json"
+            darmstadt_p = root / "darmstadt.json"
+            stuttgart_p = root / "stuttgart.json"
+            fr_aires_p = root / "fr-aires.json"
+            fr_ids_p = root / "fr-ids.csv"
+            ndw_p = root / "ndw.xml.gz"
+            es_atlas_p = root / "es-atlas.json"
+            uk_ulez_p = root / "uk-ulez.json"
+            cuts_p = root / "cuts.tsv"
+            for p, content in (
+                (darmstadt_p, '{"elements": [{"type": "node", "id": 1, "lon": 0.0, "lat": 0.0}]}'),
+                (stuttgart_p, '{"elements": [{"type": "node", "id": 1, "lon": 0.0, "lat": 0.0}]}'),
+                (fr_aires_p, "{}"),
+                (fr_ids_p, ""),
+                (es_atlas_p, "{}"),
+                (uk_ulez_p, "{}"),
+            ):
+                p.write_text(content, encoding="utf-8")
+            ndw_p.write_bytes(gzip.compress(b""))
+            cuts_p.write_text("", encoding="utf-8")
+            out_p = root / "out.tsv.gz"
+
+            def run_build(elements: list[dict], uba_path: pathlib.Path = uba_p, *extra: str) -> str:
+                overpass_p.write_text(json.dumps({"elements": elements}), encoding="utf-8")
+                with (
+                    contextlib.redirect_stdout(io.StringIO()),
+                    mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
+                    mock.patch.object(build_lez, "fetch_overpass", side_effect=AssertionError("fetched Overpass")),
+                    mock.patch.object(build_lez, "parse_excluded_cuts_table", return_value=({}, {})),
+                    mock.patch.object(build_lez, "check_excluded_cut_source_shapes"),
+                    mock.patch.object(build_lez, "apply_excluded_motorways", side_effect=lambda z, _c: z),
+                    mock.patch.object(build_lez, "validate_built_zones"),
+                    mock.patch.object(build_lez, "parse_fr_aires", return_value=fr_zones),
+                    mock.patch.object(build_lez, "parse_ndw_xml", return_value=nl_zones),
+                    mock.patch.object(build_lez, "parse_es_atlas", return_value=(es_anchor_and_filler, [])),
+                    mock.patch.object(build_lez, "parse_uk_ulez", return_value=uk_ulez),
+                    mock.patch.object(build_lez, "parse_stuttgart_inner_zone", return_value=stuttgart_inner),
+                ):
+                    self.assertEqual(
+                        0,
+                        build_lez.main(
+                            [
+                                "--date", "2027-01-02",
+                                "--uba", str(uba_path),
+                                "--fr-aires", str(fr_aires_p),
+                                "--fr-ids", str(fr_ids_p),
+                                "--ndw", str(ndw_p),
+                                "--es-atlas", str(es_atlas_p),
+                                "--uk-ulez", str(uk_ulez_p),
+                                "--overpass", str(overpass_p),
+                                "--darmstadt", str(darmstadt_p),
+                                "--stuttgart-inner", str(stuttgart_p),
+                                "--cuts", str(cuts_p),
+                                "--reference-lez", str(ref_p),
+                                "--out", str(out_p),
+                                *extra,
+                            ]
+                        ),
+                    )
+                return gzip.decompress(out_p.read_bytes()).decode("utf-8")
+
+            # Case 1: repealed zones that OpenStreetMap still has stay in the file.
+            built_text = run_build(active_de_ways + be_ways + repealed_ways)
+            for i in range(6):
+                self.assertIn(f"osm:w{9000 + i}", built_text)
+
+            # Case 2: all 6 gone from OpenStreetMap, each with an exact name and a past date: superseded (> 4 missing passes).
+            built_text = run_build(active_de_ways + be_ways)
+            for i in range(6):
+                self.assertNotIn(f"osm:w{9000 + i}", built_text)
+
+            # Case 3: dropping 5 active DE osm:* zones still fails DE coverage.
+            with self.assertRaisesRegex(RuntimeError, r"coverage too low for DE"):
+                run_build(active_de_ways[:-5] + be_ways)
+
+            # Case 4: dropping 2 active DE zones passes the DE floor and fails osm:* retention, whose
+            # missing X/Y denominator leaves out the 6 repealed zones (25 active osm:* ref IDs, not 31).
+            with self.assertRaisesRegex(RuntimeError, r"missing 2/25 reference osm:\* zone IDs"):
+                run_build(active_de_ways[:-2] + be_ways)
+
+            # Case 5: repeal dates in the future, blank, two dates, or no date at all are not repeals yet.
+            for label, cell in (
+                ("future", "01.06.2027"),
+                ("blank", ""),
+                ("dash", "-"),
+                ("two dates", "01.03.2023 (verschoben auf 01.06.2027)"),
+                ("no date", "keine Angabe"),
+                ("impossible date", "31.02.2024"),
+                ("ISO date", "2024-01-01"),
+            ):
+                with self.subTest(repeal_cell=label):
+                    later_uba = build_lez.parse_uba_html(
+                        _sample_uba_html().replace(
+                            _uba_row("BW", "AltStadt0", "aufgehoben", "01.01.2013", repeal_date="01.01.2024"),
+                            _uba_row("BW", "AltStadt0", "aufgehoben", "01.01.2013", repeal_date=cell),
+                        ),
+                        "2027-01-02",
+                    )
+                    self.assertNotIn("altstadt0", later_uba.repealed_cities)
+                    self.assertIn("altstadt1", later_uba.repealed_cities)
+                    # osm:w9000 is missing and not excused (3/26), the other 5 repealed zones are.
+                    merged = [z for z in ref_zones if z.zone_id not in {f"osm:w{9000 + i}" for i in range(6)} | {"osm:w8016", "osm:w8017"}]
+                    with self.assertRaisesRegex(RuntimeError, r"missing 3/26 reference osm:\*"):
+                        build_lez.validate_merged_coverage(merged, reference_path=ref_p, uba=later_uba, checked_date="2027-01-02")
+            # On its repeal date the future one counts.
+            on_the_day = build_lez.parse_uba_html(
+                _sample_uba_html().replace(
+                    _uba_row("BW", "AltStadt0", "aufgehoben", "01.01.2013", repeal_date="01.01.2024"),
+                    _uba_row("BW", "AltStadt0", "aufgehoben", "01.01.2013", repeal_date="01.06.2027"),
+                ),
+                "2027-06-01",
+            )
+            self.assertIn("altstadt0", on_the_day.repealed_cities)
+
+            # Case 6: more than MAX_UBA_REPEALED_DE_PER_RUN (7 > 6) repealed reference zones fail unless --allow-mass-uba-repeals.
+            mass_uba_p = root / "uba-mass.html"
+            mass_uba_p.write_text(
+                _sample_uba_html().replace(
+                    _uba_row("NRW", "Stadt17", "aktiv", "01.07.2014", "https://nrw.example/uwz"),
+                    _uba_row("NRW", "Stadt17", "aufgehoben", "01.07.2014", repeal_date="01.01.2027"),
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, r"UBA repealed 7 German reference zones.*--allow-mass-uba-repeals"):
+                run_build(active_de_ways[:-1] + be_ways, mass_uba_p)
+            run_build(active_de_ways[:-1] + be_ways, mass_uba_p, "--allow-mass-uba-repeals")
+
+    def test_uba_repeal_excuses_only_an_exact_city_name(self) -> None:
+        import gzip
+        import tempfile
+
+        def de_zone(zid: str, name: str) -> build_lez.ZoneRecord:
+            return build_lez.ZoneRecord(
+                zone_id=zid, country="DE", name=name, kind="lez", flags=set(),
+                diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None,
+                sticker="de_green", weight_min_tonnes=None, charge="", hours="24/7",
+                valid_from="", valid_to="", source="Test", checked_date="2027-01-02", url="", rule_note="",
+                polygons=[build_lez.build_ring_polygon([(8.3, 49.0), (8.4, 49.0), (8.4, 49.1), (8.3, 49.1), (8.3, 49.0)], [])],
+            )
+
+        uba = build_lez.parse_uba_html(
+            _sample_uba_html().replace(
+                "</table></body>",
+                _uba_row("NRW", "Halle (Westf.)", "aufgehoben", "01.01.2012", repeal_date="01.01.2023") + "</table></body>",
+            ),
+            "2027-01-02",
+        )
+        self.assertIn("halle westf", uba.repealed_cities)
+        self.assertNotIn("halle", uba.repealed_cities)
+        self.assertIn("karlsruhe", uba.repealed_cities)
+        merged = [
+            de_zone("osm:r14980", "Umweltzone Berlin"),
+            de_zone("osm:r4016166", "Umweltzone München"),
+            de_zone("osm:r271888", "Umweltzone Stuttgart"),
+            de_zone("de:stuttgart-kleine-umweltzone", "Kleine Umweltzone Stuttgart"),
+            de_zone("osm:r7538499", "Umweltzone Frankfurt am Main"),
+            de_zone("osm:r7926895", "Umweltzone Köln"),
+        ] + [de_zone(f"osm:w{7100 + j}", f"Umweltzone Stadt{j}") for j in range(12)]
+        merged += [
+            build_lez.ZoneRecord(
+                zone_id=f"es:{i}", country="ES", name=n, kind="lez", flags=set(),
+                diesel_min_euro=None, petrol_min_euro=None, other_min_euro=None,
+                sticker="", weight_min_tonnes=None, charge="", hours="", valid_from="", valid_to="",
+                source="Atlas", checked_date="2027-01-02", url="", rule_note="",
+                polygons=[build_lez.build_ring_polygon([(0.0, 41.0), (0.1, 41.0), (0.1, 41.1), (0.0, 41.1), (0.0, 41.0)], [])],
+            )
+            for i, n in enumerate(["Madrid", "Barcelona", "Amsterdam", "Bruxelles", "Antwerpen", "Paris", "London"] + [f"ES{j}" for j in range(90)])
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            # One active zone (Stadt0) is missing too, the most the check lets through; a second missing zone
+            # fails unless the repeal excuses it.
+            stadt0 = de_zone("osm:w7777", "Umweltzone Stadt0")
+            for label, gone, excused in (
+                ("exact", de_zone("osm:w1000", "Umweltzone Karlsruhe"), True),
+                ("other Halle", de_zone("osm:w1001", "Umweltzone Halle (Saale)"), False),
+                ("Halle without its part", de_zone("osm:w1004", "Umweltzone Halle"), False),
+                ("compound", de_zone("osm:w1002", "Umweltzone Karlsruhe / Ettlingen"), False),
+                ("more words", de_zone("osm:w1003", "Umweltzone Karlsruhe Innenstadt"), False),
+            ):
+                with self.subTest(name=label):
+                    ref_p = pathlib.Path(td) / f"ref-{gone.zone_id}.tsv.gz"
+                    ref_p.write_bytes(gzip.compress(build_lez.serialize_lez_tsv(merged + [stadt0, gone], "2027-01-02").encode("utf-8")))
+                    if excused:
+                        build_lez.validate_merged_coverage(merged, reference_path=ref_p, uba=uba, checked_date="2027-01-02")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, r"missing 2/\d+ reference osm:\*"):
+                            build_lez.validate_merged_coverage(merged, reference_path=ref_p, uba=uba, checked_date="2027-01-02")
+
+    def test_uba_parser_stops_on_repealed_rows_without_aufhebung_column(self) -> None:
+        header = "<tr><th></th><th>Bundesland</th><th>Ort</th><th>Status</th><th>Stufe 1</th><th>Stufe 2</th><th>Stufe 3</th><th>Aufhebung</th><th>Link</th></tr>"
+        for label, html_src in (
+            ("renamed", _sample_uba_html().replace("<th>Aufhebung</th>", "<th>Ende</th>")),
+            ("no header", _sample_uba_html().replace(header, "")),
+        ):
+            with self.subTest(table=label):
+                with self.assertRaisesRegex(RuntimeError, "no column headed 'Aufhebung'"):
+                    build_lez.parse_uba_html(html_src, "2027-01-02")
+
     def test_excluded_cuts_source_shape_hash_roundtrip_and_drift_detection(self) -> None:
         import contextlib
         import io
@@ -2152,7 +2480,7 @@ class BuildLezTests(unittest.TestCase):
             with (
                 contextlib.redirect_stdout(io.StringIO()),
                 mock.patch.object(build_lez, "http_get", return_value=b""),
-                mock.patch.object(build_lez, "parse_uba_html", return_value=build_lez.parse_uba_html(_sample_uba_html())),
+                mock.patch.object(build_lez, "parse_uba_html", return_value=build_lez.parse_uba_html(_sample_uba_html(), "2027-01-02")),
                 mock.patch.object(build_lez, "fetch_fr_live", return_value=({}, "")),
                 mock.patch.object(build_lez, "parse_fr_aires", return_value=[]),
                 mock.patch.object(build_lez.gzip, "decompress", return_value=b""),
@@ -2189,11 +2517,32 @@ class BuildLezTests(unittest.TestCase):
             read_only = pathlib.Path(td) / "read-only.tsv.gz"
             read_only.write_bytes(b"")
             read_only.chmod(0o444)
+            unreadable = pathlib.Path(td) / "unreadable.json"
+            unreadable.write_text("{}", encoding="utf-8")
+            unreadable.chmod(0o000)
             read_only_dir = pathlib.Path(td) / "read-only-dir"
             read_only_dir.mkdir()
             read_only_dir.chmod(0o555)
             read_only_link = pathlib.Path(td) / "read-only-link"
             read_only_link.symlink_to(read_only_dir / "target")
+            loop_a = pathlib.Path(td) / "loop-a"
+            loop_b = pathlib.Path(td) / "loop-b"
+            loop_a.symlink_to(loop_b)
+            loop_b.symlink_to(loop_a)
+            broken_into_loop = pathlib.Path(td) / "broken-into-loop"
+            broken_into_loop.symlink_to(loop_a / "target")
+            os.symlink("missing_dir/", pathlib.Path(td) / "broken-trailing-slash")
+            cuts_file = pathlib.Path(td) / "cuts.tsv"
+            cuts_file.write_text("", encoding="utf-8")
+            link_to_cuts = pathlib.Path(td) / "link-to-cuts"
+            link_to_cuts.symlink_to(cuts_file)
+            link_to_present = pathlib.Path(td) / "link-to-present"
+            link_to_present.symlink_to(present)
+            unsearchable_dir = pathlib.Path(td) / "unsearchable-dir"
+            unsearchable_dir.mkdir()
+            unsearchable_child = unsearchable_dir / "child.json"
+            unsearchable_child.write_text("{}", encoding="utf-8")
+            unsearchable_dir.chmod(0o000)
             bad_args = [
                 # A date that is no YYYY-MM-DD compares wrongly as a string: 2026/12/31 sorts after every ISO date.
                 (["--date", "2026/12/31"], "Invalid --date"),
@@ -2211,6 +2560,12 @@ class BuildLezTests(unittest.TestCase):
                 (["--reference-lez", "none", "--es-atlas", str(missing)], "--es-atlas"),
                 (["--reference-lez", "none", "--overpass", td], "--overpass is a folder"),
                 (["--reference-lez", "none", "--write-cuts", str(pathlib.Path(td) / "cuts.tsv"), "--motorways", str(missing)], "--motorways"),
+                # Symlink loops as input or output fail before any source is fetched.
+                (["--reference-lez", "none", "--es-atlas", str(loop_a)], "--es-atlas is a symlink loop"),
+                (["--reference-lez", "none", "--es-atlas", str(loop_a / "in.json")], "--es-atlas lies below a symlink loop"),
+                (["--reference-lez", "none", "--out", str(loop_a)], "--out is a symlink loop"),
+                (["--reference-lez", "none", "--out", str(loop_a / "out.tsv.gz")], "--out lies below a symlink loop"),
+                (["--reference-lez", "none", "--out", str(broken_into_loop)], "symlink loop"),
                 # An output that can never be written: a folder, or a path below a file.
                 (["--reference-lez", "none", "--out", td], "--out is a folder"),
                 (["--reference-lez", "none", "--out", str(present / "out.tsv.gz")], "--out lies below a file"),
@@ -2219,46 +2574,105 @@ class BuildLezTests(unittest.TestCase):
                 # An output below a broken link, or a broken link into a missing folder: the writer cannot create either.
                 (["--reference-lez", "none", "--out", str(broken_link / "out.tsv.gz")], "--out lies below a broken link"),
                 (["--reference-lez", "none", "--out", str(broken_link)], "--out is a broken link into a folder that does not exist"),
+                (["--reference-lez", "none", "--out", str(pathlib.Path(td) / "broken-trailing-slash")], "--out is a broken link into a folder that does not exist"),
                 # A cuts table that is missing or a folder.
                 (["--reference-lez", "none", "--cuts", str(missing)], "Missing checked-in motorway cuts file"),
                 (["--reference-lez", "none", "--cuts", td], "--cuts is a folder"),
+                # --out or --write-cuts pointing at another input file (directly or via symlink) must be refused early.
+                (["--reference-lez", "none", "--cuts", str(cuts_file), "--out", str(cuts_file)], "--out cannot point to input --cuts"),
+                (["--reference-lez", "none", "--cuts", str(cuts_file), "--out", str(link_to_cuts)], "--out cannot point to input --cuts"),
+                (["--reference-lez", "none", "--es-atlas", str(present), "--out", str(present)], "--out cannot point to input --es-atlas"),
+                (["--reference-lez", "none", "--es-atlas", str(present), "--out", str(link_to_present)], "--out cannot point to input --es-atlas"),
+                (["--reference-lez", str(present), "--write-cuts", str(present), "--motorways", str(motorways)], "--write-cuts cannot point to input --reference-lez"),
+                (["--reference-lez", str(present), "--write-cuts", str(link_to_present), "--motorways", str(motorways)], "--write-cuts cannot point to input --reference-lez"),
+                (["--reference-lez", "none", "--write-cuts", str(motorways), "--motorways", str(motorways)], "--write-cuts cannot point to input --motorways"),
             ]
             if os.geteuid() != 0:
-                # Root writes anywhere, so these hold only for another user.
+                # Root reads/writes anywhere, so these hold only for another user.
                 bad_args += [
+                    (["--reference-lez", str(unreadable)], "--reference-lez is not readable"),
+                    (["--reference-lez", "none", "--es-atlas", str(unreadable)], "--es-atlas is not readable"),
+                    (["--reference-lez", "none", "--es-atlas", str(unsearchable_child)], "--es-atlas is not readable"),
+                    (["--reference-lez", "none", "--cuts", str(unreadable)], "--cuts is not readable"),
                     (["--reference-lez", "none", "--out", str(read_only)], "--out is not writable"),
                     (["--reference-lez", "none", "--out", str(read_only_dir / "new" / "out.tsv.gz")], f"--out lies in a folder that is not writable: {read_only_dir}"),
-                    (["--reference-lez", "none", "--out", str(read_only_link)], f"--out lies in a folder that is not writable: {read_only_dir}"),
+                    (["--reference-lez", "none", "--out", str(read_only_link)], f"--out lies in a folder that is not writable: {read_only_dir.resolve()}"),
                     (
                         ["--reference-lez", "none", "--write-cuts", str(read_only_dir / "cuts.tsv"), "--motorways", str(motorways)],
                         "--write-cuts lies in a folder that is not writable",
                     ),
                 ]
-            for argv, message in bad_args:
-                with self.subTest(argv=argv):
-                    with (
-                        mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
-                        mock.patch.object(build_lez, "fetch_overpass", side_effect=AssertionError("fetched Overpass")),
-                        contextlib.redirect_stdout(io.StringIO()),
-                        self.assertRaisesRegex(RuntimeError, re.escape(message)),
-                    ):
-                        # A test's own --out comes last and wins over this default one.
-                        build_lez.main(["--out", str(pathlib.Path(td) / "out.tsv.gz")] + argv)
+            try:
+                for argv, message in bad_args:
+                    with self.subTest(argv=argv):
+                        with (
+                            mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
+                            mock.patch.object(build_lez, "fetch_overpass", side_effect=AssertionError("fetched Overpass")),
+                            contextlib.redirect_stdout(io.StringIO()),
+                            self.assertRaisesRegex(RuntimeError, re.escape(message)),
+                        ):
+                            # A test's own --out comes last and wins over this default one.
+                            build_lez.main(["--out", str(pathlib.Path(td) / "out.tsv.gz")] + argv)
 
-            # A pipe or device still passes the check and reaches the first fetch, here the UBA page.
-            with (
-                mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
-                self.assertRaisesRegex(AssertionError, "fetched a source"),
-            ):
-                build_lez.main(["--reference-lez", "none", "--fr-aires", "/dev/null", "--fr-ids", "/dev/null", "--out", str(pathlib.Path(td) / "out.tsv.gz")])
-            # A broken link whose target's folder exists can be written (that creates the target), so it passes too.
-            writable_link = pathlib.Path(td) / "writable-link"
-            writable_link.symlink_to(pathlib.Path(td) / "built.tsv.gz")
-            with (
-                mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
-                self.assertRaisesRegex(AssertionError, "fetched a source"),
-            ):
-                build_lez.main(["--reference-lez", "none", "--out", str(writable_link)])
+                # A pipe or device still passes the check and reaches the first fetch, here the UBA page.
+                with (
+                    mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
+                    self.assertRaisesRegex(AssertionError, "fetched a source"),
+                ):
+                    build_lez.main(["--reference-lez", "none", "--fr-aires", "/dev/null", "--fr-ids", "/dev/null", "--out", str(pathlib.Path(td) / "out.tsv.gz")])
+                # A broken link whose target's folder exists can be written (that creates the target), so it passes too.
+                writable_link = pathlib.Path(td) / "writable-link"
+                writable_link.symlink_to(pathlib.Path(td) / "built.tsv.gz")
+                # A valid symlinked output folder and an existing writable output reached through a link also pass.
+                real_out_dir = pathlib.Path(td) / "real-out-dir"
+                real_out_dir.mkdir()
+                link_out_dir = pathlib.Path(td) / "link-out-dir"
+                link_out_dir.symlink_to(real_out_dir)
+                existing_writable = real_out_dir / "existing.tsv.gz"
+                existing_writable.write_bytes(b"")
+                link_to_writable = pathlib.Path(td) / "link-to-writable"
+                link_to_writable.symlink_to(existing_writable)
+                for valid_out, valid_args in (
+                    (writable_link, ["--reference-lez", "none", "--out", str(writable_link)]),
+                    (link_out_dir / "out.tsv.gz", ["--reference-lez", "none", "--out", str(link_out_dir / "out.tsv.gz")]),
+                    (link_to_writable, ["--reference-lez", "none", "--out", str(link_to_writable)]),
+                    # Intentional in-place updates (--out == --reference-lez and --write-cuts == --cuts) remain allowed.
+                    (existing_writable, ["--reference-lez", str(existing_writable), "--out", str(existing_writable)]),
+                    (cuts_file, ["--reference-lez", "none", "--cuts", str(cuts_file), "--write-cuts", str(cuts_file), "--motorways", str(motorways)]),
+                ):
+                    with self.subTest(valid_out=valid_out):
+                        with (
+                            mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
+                            self.assertRaisesRegex(AssertionError, "fetched a source"),
+                        ):
+                            build_lez.main(valid_args)
+
+                # Even when TMPDIR (the test directory's parent chain) goes through a symlink, read_only_link
+                # resolves its target's folder before formatting the error message.
+                if os.geteuid() != 0:
+                    sym_parent = pathlib.Path(td) / "sym-parent"
+                    sym_parent.symlink_to(real_out_dir)
+                    sym_ro_dir = sym_parent / "ro"
+                    sym_ro_dir.mkdir()
+                    sym_ro_dir.chmod(0o555)
+                    sym_ro_link = sym_parent / "ro-link"
+                    sym_ro_link.symlink_to(sym_ro_dir / "target")
+                    try:
+                        with (
+                            mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
+                            self.assertRaisesRegex(
+                                RuntimeError,
+                                re.escape(f"--out lies in a folder that is not writable: {sym_ro_dir.resolve()}"),
+                            ),
+                        ):
+                            build_lez.main(["--reference-lez", "none", "--out", str(sym_ro_link)])
+                    finally:
+                        sym_ro_dir.chmod(0o755)
+            finally:
+                # Ensure TemporaryDirectory cleanup can remove unreadable/read_only_dir/unsearchable_dir cleanly.
+                unreadable.chmod(0o644)
+                read_only_dir.chmod(0o755)
+                unsearchable_dir.chmod(0o755)
 
     def test_checked_date_keeps_iso_dates_and_defaults_to_utc_today(self) -> None:
         import datetime as dt

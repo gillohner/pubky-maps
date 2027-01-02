@@ -816,181 +816,185 @@ internal fun foragingPillScore(
     return best.rating to best.score
 }
 
-private data class ForagingSheetSpeciesRow(
+internal data class ForagingSheetSpeciesRow(
     val species: ForagingSpecies,
     val score: Int?,
     val rating: ForagingRating?,
 )
 
-/**
- * The sheet opened when tapping a foraging cell or woodland badge on the map: fruiting rating &
- * score, 14-day rain and temperature summary, forest leaf type and habitat matching, in-season
- * species, local picking rules reminder, disclaimer and Open-Meteo / OpenStreetMap credits.
- */
+/** Evaluated header & body fields shared between [ForagingForecastPanel] and the Nature theme sheet. */
+internal data class ForagingForecastDisplay(
+    val active: ForagingForecast?,
+    val activeForest: ForagingForest?,
+    val activeFind: ForagingFindArea?,
+    val evaluatedAt: Instant,
+    val pillBg: Color,
+    val pillFg: Color,
+    val pillText: String,
+    val titleLine: String,
+    val subtitleLine: String,
+    val summary: ForestSummary?,
+    val orderedRows: List<ForagingSheetSpeciesRow>,
+    val cellFinds: List<ForagingFindArea>,
+    val findsUnreachable: Boolean,
+    val region: CellRegionLookup?,
+    val credits: List<AttributionLink>,
+)
+
 @Composable
-internal fun ForagingForecastPanel(
+internal fun rememberForagingForecastDisplay(
     forecast: ForagingForecast?,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-    forest: ForagingForest? = null,
-    forestSummary: ForestSummary? = null,
-    findCell: ForagingFindArea? = null,
-    cellFinds: List<ForagingFindArea> = emptyList(),
-    findsUnreachable: Boolean = false,
-    onRetryFinds: (() -> Unit)? = null,
-    onShareFind: (() -> Unit)? = null,
-    onOpenForestPlace: ((PlaceRef) -> Unit)? = null,
-    region: CellRegionLookup? = null,
-    mushroomPickingBans: Boolean = true,
-    onOpenMushroomPickingBans: () -> Unit = {},
-    now: Instant? = null,
-    credits: List<AttributionLink> = ServerDefaults.lists[Service.OpenMeteo].first().attribution,
-    snackbars: @Composable () -> Unit = {},
-) {
-    // Keep the last non-null forecast, forest, find cell, and region around while MapPanel slides out on close.
-    val open = forecast != null || forest != null || findCell != null
-    var shown by remember { mutableStateOf(forecast) }
-    var shownForest by remember { mutableStateOf(forest) }
-    var shownForestSummary by remember { mutableStateOf(forestSummary) }
-    var shownFindCell by remember { mutableStateOf(findCell) }
-    var shownCellFinds by remember { mutableStateOf(cellFinds) }
-    var shownFindsUnreachable by remember { mutableStateOf(findsUnreachable) }
-    var shownRegion by remember { mutableStateOf(region) }
-    var wasOpen by remember { mutableStateOf(false) }
-    var openedAt by remember { mutableStateOf(now ?: Clock.System.now()) }
-    if (open) {
-        if (!wasOpen || shown != forecast || shownForest != forest || shownFindCell != findCell) {
-            openedAt = now ?: Clock.System.now()
-        }
-        shown = forecast
-        shownForest = forest
-        shownForestSummary = forestSummary
-        shownFindCell = findCell
-        shownCellFinds = cellFinds
-        shownFindsUnreachable = findsUnreachable
-        shownRegion = region
-    }
-    wasOpen = open
-    val openLink = rememberSafeLinkOpener()
-    MapPanel(
-        visible = open,
-        title = "Foraging forecast",
-        onClose = onClose,
-        modifier = modifier,
-        snackbars = snackbars,
-    ) {
-        val active = shown
-        val activeForest = shownForest
-        val activeFind = shownFindCell
-        if (active == null && activeForest == null && activeFind == null) return@MapPanel
-        val evaluatedAt = now ?: openedAt
-        val rule = (shownRegion as? CellRegionLookup.Ready)?.region?.let(::foragingRuleFor)
-        val status = rule?.statusAt(evaluatedAt)
-        val closedEnforced = mushroomPickingBans && status is ForagingRuleStatus.Closed
-        val matchedPill = active?.let { foragingPillScore(it, activeForest) }
-        val (pillBg, pillFg, pillText) =
-            when {
-                activeFind != null -> {
-                    Triple(
-                        if (closedEnforced) MaterialTheme.colorScheme.surfaceVariant else MapColors.ForagingFind,
-                        if (closedEnforced) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,
-                        "${activeFind.count} ${if (activeFind.count == 1) "find" else "finds"}",
-                    )
-                }
-
-                matchedPill != null -> {
-                    val (rating, score) = matchedPill
-                    val (bg, fg) = rating.colors()
-                    Triple(
-                        if (closedEnforced) MaterialTheme.colorScheme.surfaceVariant else bg,
-                        if (closedEnforced) MaterialTheme.colorScheme.onSurfaceVariant else fg,
-                        "${rating.label} · $score / 100",
-                    )
-                }
-
-                activeForest != null -> {
-                    val (bg, fg) = activeForest.leafType.colors()
-                    Triple(
-                        if (closedEnforced) MaterialTheme.colorScheme.surfaceVariant else bg,
-                        if (closedEnforced) MaterialTheme.colorScheme.onSurfaceVariant else fg,
-                        activeForest.leafType.shortLabel,
-                    )
-                }
-
-                else -> {
-                    Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "")
-                }
-            }
-        val titleLine =
-            when {
-                activeFind != null -> "Foraging area · ${foragingPointTitle(activeFind.cell.centerLat, activeFind.cell.centerLon)}"
-                activeForest != null -> activeForest.name ?: activeForest.leafType.title
-                active != null -> foragingCellTitle(active)
-                else -> ""
-            }
-        val subtitleLine =
-            when {
-                activeFind != null -> {
-                    "~1 km grid cell · Shown to about 1 km"
-                }
-
-                activeForest != null && activeForest.name != null -> {
-                    "${activeForest.leafType.title} · ${foragingPointTitle(activeForest.lat, activeForest.lon)}"
-                }
-
-                activeForest != null -> {
-                    foragingPointTitle(activeForest.lat, activeForest.lon)
-                }
-
-                else -> {
-                    "~11 km grid area"
-                }
-            }
-        val cellForSpecies = active?.cell ?: activeForest?.let { foragingCellOf(it.lat, it.lon) } ?: activeFind?.cell?.parentCell
-        val baseRows: List<ForagingSheetSpeciesRow> =
-            if (active != null) {
-                active.inSeason.map { ForagingSheetSpeciesRow(it.species, it.score, it.rating) }
-            } else {
-                val month = evaluatedAt.toLocalDateTime(TimeZone.currentSystemDefault()).month.number
-                val lat = activeForest?.lat ?: activeFind?.cell?.centerLat ?: cellForSpecies?.centerLat ?: 0.0
-                val localMonth = if (lat >= 0.0) month else ((month + 5) % 12) + 1
-                ForagingSpecies.entries
-                    .filter { localMonth in it.months }
-                    .map { ForagingSheetSpeciesRow(it, null, null) }
-            }
-        val summary = shownForestSummary?.takeIf { it.total > 0 }
-        val orderedRows =
-            when {
-                activeForest != null -> {
-                    baseRows.sortedWith(
-                        compareByDescending<ForagingSheetSpeciesRow> { it.species.matchesForest(activeForest.leafType) }
-                            .thenByDescending { it.score ?: 0 },
-                    )
-                }
-
-                summary != null -> {
-                    baseRows.sortedWith(
-                        compareByDescending<ForagingSheetSpeciesRow> { summary.matches(it.species) }
-                            .thenByDescending { it.score ?: 0 },
-                    )
-                }
-
-                else -> {
-                    baseRows
-                }
-            }
-        Column(Modifier.fillMaxWidth().padding(horizontal = Space.xl)) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(Space.xs),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    titleLine,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(end = Space.md),
+    forest: ForagingForest?,
+    forestSummary: ForestSummary?,
+    findCell: ForagingFindArea?,
+    cellFinds: List<ForagingFindArea>,
+    findsUnreachable: Boolean,
+    region: CellRegionLookup?,
+    mushroomPickingBans: Boolean,
+    evaluatedAt: Instant,
+    centerLat: Double,
+    credits: List<AttributionLink>,
+): ForagingForecastDisplay {
+    val rule = (region as? CellRegionLookup.Ready)?.region?.let(::foragingRuleFor)
+    val status = rule?.statusAt(evaluatedAt)
+    val closedEnforced = mushroomPickingBans && status is ForagingRuleStatus.Closed
+    val matchedPill = forecast?.let { foragingPillScore(it, forest) }
+    val (pillBg, pillFg, pillText) =
+        when {
+            findCell != null -> {
+                Triple(
+                    if (closedEnforced) MaterialTheme.colorScheme.surfaceVariant else MapColors.ForagingFind,
+                    if (closedEnforced) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,
+                    "${findCell.count} ${if (findCell.count == 1) "find" else "finds"}",
                 )
+            }
+
+            matchedPill != null -> {
+                val (rating, score) = matchedPill
+                val (bg, fg) = rating.colors()
+                Triple(
+                    if (closedEnforced) MaterialTheme.colorScheme.surfaceVariant else bg,
+                    if (closedEnforced) MaterialTheme.colorScheme.onSurfaceVariant else fg,
+                    "${rating.label} · $score / 100",
+                )
+            }
+
+            forest != null -> {
+                val (bg, fg) = forest.leafType.colors()
+                Triple(
+                    if (closedEnforced) MaterialTheme.colorScheme.surfaceVariant else bg,
+                    if (closedEnforced) MaterialTheme.colorScheme.onSurfaceVariant else fg,
+                    forest.leafType.shortLabel,
+                )
+            }
+
+            else -> {
+                Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "")
+            }
+        }
+    val titleLine =
+        when {
+            findCell != null -> "Foraging area · ${foragingPointTitle(findCell.cell.centerLat, findCell.cell.centerLon)}"
+            forest != null -> forest.name ?: forest.leafType.title
+            forecast != null -> foragingCellTitle(forecast)
+            else -> ""
+        }
+    val subtitleLine =
+        when {
+            findCell != null -> {
+                "~1 km grid cell · Shown to about 1 km"
+            }
+
+            forest != null && forest.name != null -> {
+                "${forest.leafType.title} · ${foragingPointTitle(forest.lat, forest.lon)}"
+            }
+
+            forest != null -> {
+                foragingPointTitle(forest.lat, forest.lon)
+            }
+
+            forecast != null -> {
+                "~11 km grid area"
+            }
+
+            else -> {
+                ""
+            }
+        }
+    val cellForSpecies = forecast?.cell ?: forest?.let { foragingCellOf(it.lat, it.lon) } ?: findCell?.cell?.parentCell
+    val baseRows: List<ForagingSheetSpeciesRow> =
+        if (forecast != null) {
+            forecast.inSeason.map { ForagingSheetSpeciesRow(it.species, it.score, it.rating) }
+        } else {
+            val month = evaluatedAt.toLocalDateTime(TimeZone.currentSystemDefault()).month.number
+            val lat = forest?.lat ?: findCell?.cell?.centerLat ?: cellForSpecies?.centerLat ?: centerLat
+            val localMonth = if (lat >= 0.0) month else ((month + 5) % 12) + 1
+            ForagingSpecies.entries
+                .filter { localMonth in it.months }
+                .map { ForagingSheetSpeciesRow(it, null, null) }
+        }
+    val summary = forestSummary?.takeIf { it.total > 0 }
+    val orderedRows =
+        when {
+            forest != null -> {
+                baseRows.sortedWith(
+                    compareByDescending<ForagingSheetSpeciesRow> { it.species.matchesForest(forest.leafType) }
+                        .thenByDescending { it.score ?: 0 },
+                )
+            }
+
+            summary != null -> {
+                baseRows.sortedWith(
+                    compareByDescending<ForagingSheetSpeciesRow> { summary.matches(it.species) }
+                        .thenByDescending { it.score ?: 0 },
+                )
+            }
+
+            else -> {
+                baseRows
+            }
+        }
+    return ForagingForecastDisplay(
+        active = forecast,
+        activeForest = forest,
+        activeFind = findCell,
+        evaluatedAt = evaluatedAt,
+        pillBg = pillBg,
+        pillFg = pillFg,
+        pillText = pillText,
+        titleLine = titleLine,
+        subtitleLine = subtitleLine,
+        summary = summary,
+        orderedRows = orderedRows,
+        cellFinds = cellFinds,
+        findsUnreachable = findsUnreachable,
+        region = region,
+        credits = credits,
+    )
+}
+
+@Composable
+internal fun ForagingForecastTitleAndPill(
+    titleLine: String,
+    subtitleLine: String,
+    pillText: String,
+    pillBg: Color,
+    pillFg: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                titleLine,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(end = Space.md),
+            )
+            if (pillText.isNotEmpty()) {
                 Surface(
                     shape = pillShape(32.dp),
                     color = pillBg,
@@ -1004,14 +1008,50 @@ internal fun ForagingForecastPanel(
                     )
                 }
             }
+        }
+        if (subtitleLine.isNotEmpty()) {
             Spacer(Modifier.height(Space.xs))
             Text(
                 subtitleLine,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+internal fun ForagingForecastBodyContent(
+    display: ForagingForecastDisplay,
+    mushroomPickingBans: Boolean,
+    onRetryFinds: (() -> Unit)?,
+    onShareFind: (() -> Unit)?,
+    onOpenForestPlace: ((PlaceRef) -> Unit)?,
+    onOpenMushroomPickingBans: () -> Unit,
+    emptyStatusBlock: (@Composable () -> Unit)? = null,
+    showHeaderTitleAndSubtitle: Boolean = true,
+) {
+    val active = display.active
+    val activeForest = display.activeForest
+    val activeFind = display.activeFind
+    val summary = display.summary
+    val openLink = rememberSafeLinkOpener()
+    Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Space.xl)) {
+            if (showHeaderTitleAndSubtitle && display.titleLine.isNotEmpty()) {
+                ForagingForecastTitleAndPill(
+                    titleLine = display.titleLine,
+                    subtitleLine = display.subtitleLine,
+                    pillText = display.pillText,
+                    pillBg = display.pillBg,
+                    pillFg = display.pillFg,
+                )
+            }
+            if (active == null && activeForest == null && activeFind == null && emptyStatusBlock != null) {
+                emptyStatusBlock()
+            }
             if (active != null) {
-                Spacer(Modifier.height(Space.md))
+                if (showHeaderTitleAndSubtitle) Spacer(Modifier.height(Space.md))
                 Text(
                     "Last 14 days: ${active.rain14dMm.roundToInt()} mm rain " +
                         "(${active.rainRecent5dMm.roundToInt()} mm in last 5 d) · " +
@@ -1059,8 +1099,8 @@ internal fun ForagingForecastPanel(
                     }
                 }
                 if (activeForest == null && active != null) {
-                    val finds = shownCellFinds
-                    if (finds.isNotEmpty() || shownFindsUnreachable) {
+                    val finds = display.cellFinds
+                    if (finds.isNotEmpty() || display.findsUnreachable) {
                         Spacer(Modifier.height(Space.sm))
                         Text(
                             "Pubky finds (~1 km grid)",
@@ -1117,7 +1157,7 @@ internal fun ForagingForecastPanel(
                                 }
                             }
                         }
-                    } else if (shownFindsUnreachable) {
+                    } else if (display.findsUnreachable) {
                         NoteWithAction(
                             note = {
                                 Text(
@@ -1154,14 +1194,14 @@ internal fun ForagingForecastPanel(
                 modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(Space.xs))
-            if (orderedRows.isEmpty()) {
+            if (display.orderedRows.isEmpty()) {
                 Text(
                     "No common mushroom group is in season this month.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                for (item in orderedRows) {
+                for (item in display.orderedRows) {
                     val habitatNote =
                         when {
                             activeForest != null -> {
@@ -1224,7 +1264,7 @@ internal fun ForagingForecastPanel(
                 }
             }
             Spacer(Modifier.height(Space.md))
-            ForagingLocalRulesBlock(shownRegion, mushroomPickingBans, evaluatedAt, onOpenMushroomPickingBans)
+            ForagingLocalRulesBlock(display.region, mushroomPickingBans, display.evaluatedAt, onOpenMushroomPickingBans)
             Spacer(Modifier.height(Space.sm))
             Text(
                 FORAGING_DISCLAIMER,
@@ -1234,7 +1274,7 @@ internal fun ForagingForecastPanel(
         }
         val weatherCredits =
             if (active != null) {
-                credits.ifEmpty { ServerDefaults.lists[Service.OpenMeteo].first().attribution }
+                display.credits.ifEmpty { ServerDefaults.lists[Service.OpenMeteo].first().attribution }
             } else {
                 emptyList()
             }
@@ -1258,6 +1298,93 @@ internal fun ForagingForecastPanel(
             }
         }
         Spacer(Modifier.height(Space.sm))
+    }
+}
+
+/**
+ * The sheet opened when tapping a foraging cell or woodland badge on the map when Nature is pinned
+ * to the normal map: fruiting rating & score, 14-day rain and temperature summary, forest leaf type
+ * and habitat matching, in-season species, local picking rules reminder, disclaimer and Open-Meteo
+ * / OpenStreetMap credits.
+ */
+@Composable
+internal fun ForagingForecastPanel(
+    forecast: ForagingForecast?,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    forest: ForagingForest? = null,
+    forestSummary: ForestSummary? = null,
+    findCell: ForagingFindArea? = null,
+    cellFinds: List<ForagingFindArea> = emptyList(),
+    findsUnreachable: Boolean = false,
+    onRetryFinds: (() -> Unit)? = null,
+    onShareFind: (() -> Unit)? = null,
+    onOpenForestPlace: ((PlaceRef) -> Unit)? = null,
+    region: CellRegionLookup? = null,
+    mushroomPickingBans: Boolean = true,
+    onOpenMushroomPickingBans: () -> Unit = {},
+    now: Instant? = null,
+    credits: List<AttributionLink> = ServerDefaults.lists[Service.OpenMeteo].first().attribution,
+    snackbars: @Composable () -> Unit = {},
+) {
+    // Keep the last non-null forecast, forest, find cell, and region around while MapPanel slides out on close.
+    val open = forecast != null || forest != null || findCell != null
+    var shown by remember { mutableStateOf(forecast) }
+    var shownForest by remember { mutableStateOf(forest) }
+    var shownForestSummary by remember { mutableStateOf(forestSummary) }
+    var shownFindCell by remember { mutableStateOf(findCell) }
+    var shownCellFinds by remember { mutableStateOf(cellFinds) }
+    var shownFindsUnreachable by remember { mutableStateOf(findsUnreachable) }
+    var shownRegion by remember { mutableStateOf(region) }
+    var wasOpen by remember { mutableStateOf(false) }
+    var openedAt by remember { mutableStateOf(now ?: Clock.System.now()) }
+    if (open) {
+        if (!wasOpen || shown != forecast || shownForest != forest || shownFindCell != findCell) {
+            openedAt = now ?: Clock.System.now()
+        }
+        shown = forecast
+        shownForest = forest
+        shownForestSummary = forestSummary
+        shownFindCell = findCell
+        shownCellFinds = cellFinds
+        shownFindsUnreachable = findsUnreachable
+        shownRegion = region
+    }
+    wasOpen = open
+    MapPanel(
+        visible = open,
+        title = "Foraging forecast",
+        onClose = onClose,
+        modifier = modifier,
+        snackbars = snackbars,
+    ) {
+        val active = shown
+        val activeForest = shownForest
+        val activeFind = shownFindCell
+        if (active == null && activeForest == null && activeFind == null) return@MapPanel
+        val display =
+            rememberForagingForecastDisplay(
+                forecast = active,
+                forest = activeForest,
+                forestSummary = shownForestSummary,
+                findCell = activeFind,
+                cellFinds = shownCellFinds,
+                findsUnreachable = shownFindsUnreachable,
+                region = shownRegion,
+                mushroomPickingBans = mushroomPickingBans,
+                evaluatedAt = now ?: openedAt,
+                centerLat = active?.cell?.centerLat ?: activeForest?.lat ?: activeFind?.cell?.centerLat ?: 0.0,
+                credits = credits,
+            )
+        ForagingForecastBodyContent(
+            display = display,
+            mushroomPickingBans = mushroomPickingBans,
+            onRetryFinds = onRetryFinds,
+            onShareFind = onShareFind,
+            onOpenForestPlace = onOpenForestPlace,
+            onOpenMushroomPickingBans = onOpenMushroomPickingBans,
+            showHeaderTitleAndSubtitle = true,
+        )
     }
 }
 

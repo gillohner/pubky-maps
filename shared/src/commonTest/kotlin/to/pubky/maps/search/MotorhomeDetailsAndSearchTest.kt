@@ -28,6 +28,7 @@ import to.pubky.maps.place.isChargingStation
 import to.pubky.maps.place.isFuelStation
 import to.pubky.maps.place.isMotorhomePlace
 import to.pubky.maps.place.isMotorhomeSite
+import to.pubky.maps.place.isNamedByOtherAmenity
 import to.pubky.maps.place.isOvernightOpenOrInSeason
 import to.pubky.maps.place.overnightRowSummary
 import to.pubky.maps.place.parseMaxLengthMeters
@@ -2024,5 +2025,57 @@ class MotorhomeDetailsAndSearchTest {
         assertTrue(fuelFirst.isFuelStation)
         assertNull(fuelFirst.overnightSummary())
         assertNotNull(row("parking").overnightSummary())
+    }
+
+    @Test
+    fun rawPinakesAmenityCategoryNamesTheRowWhenItsFactsHaveNoAmenity() {
+        assertTrue(isNamedByOtherAmenity(category = "amenity/parking;charging_station", facts = null))
+        assertTrue(isNamedByOtherAmenity(category = " Amenity /parking;fuel", facts = mapOf("fee" to "no")))
+        assertFalse(isNamedByOtherAmenity(category = "amenity/charging_station;parking", facts = null))
+        assertFalse(isNamedByOtherAmenity(category = "amenity/fuel;car_wash", facts = mapOf("amenity" to " ; ")))
+        assertFalse(isNamedByOtherAmenity(category = "Charging station", facts = null))
+        assertFalse(isNamedByOtherAmenity(category = "tourism/parking;charging_station", facts = null))
+        assertFalse(isNamedByOtherAmenity(category = null, facts = null))
+        // The row's own facts win over its category.
+        assertFalse(
+            isNamedByOtherAmenity(
+                category = "amenity/parking;charging_station",
+                facts = mapOf("amenity" to "charging_station;parking"),
+            ),
+        )
+        assertTrue(
+            isNamedByOtherAmenity(category = "amenity/charging_station", facts = mapOf("amenity" to "parking;charging_station")),
+        )
+
+        // A São Paulo car park with a charger, known only by its Pinakes category: its facts say a motorhome may stay
+        // but carry no `amenity`.
+        fun row(category: String): SearchResult {
+            val facts = mapOf("motorhome" to "yes", "fee" to "no", "power_supply" to "yes")
+            return SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:way/7720",
+                        name = "Estacionamento Vila Madalena",
+                        point = GeoPoint(-23.5534, -46.6907),
+                        osm = OsmId(OsmType.Way, 7720),
+                        category = category,
+                        source = PlaceSource.Pinakes,
+                        facts = facts,
+                    ),
+                kind = PlaceKind.Parking,
+                osmDetails = OsmDetails.from(facts),
+            )
+        }
+        val carParkFirst = row("amenity/parking;charging_station")
+        assertTrue(carParkFirst.isOvernightPlace)
+        assertTrue(carParkFirst.isChargingStation)
+        assertTrue(carParkFirst.isNamedByOtherAmenity)
+        assertEquals(
+            OvernightRowSummary(priceText = "Free", hasPower = true, hasWater = false, hasDump = false),
+            carParkFirst.overnightSummary(),
+        )
+        // A charger or petrol station first still drops the overnight line.
+        assertNull(row("amenity/charging_station;parking").overnightSummary())
+        assertNull(row("amenity/fuel;parking").overnightSummary())
     }
 }

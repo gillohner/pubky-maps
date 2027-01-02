@@ -192,8 +192,8 @@ enum class MapDetail(
 
     /**
      * Mushroom and foraging fruiting forecast from the last 14 days of rain and temperature
-     * (Open-Meteo, per 0.1° grid cell) and species season. Shown in the panel only in season until
-     * the Nature theme exists.
+     * (Open-Meteo, per 0.1° grid cell) and species season. Drawn inside the [MapTheme.Nature]
+     * theme, or on the normal map when Nature is pinned ([MapTheme.Nature]).
      */
     Foraging(
         "foraging",
@@ -205,8 +205,29 @@ enum class MapDetail(
     ),
     ;
 
+    /** Whether this detail appears as a toggle in the Layers panel's On the map / Highlight places grids. */
+    val inLayersPanel: Boolean get() = this != Foraging
+
     companion object {
         fun fromKey(key: String): MapDetail? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * A topic with its own map layers and bottom sheet on the same map, opened from Layers or Search.
+ * When pinned to the map, its [pinnedDetail] stays drawn on the normal map after closing the theme.
+ */
+enum class MapTheme(
+    val key: String,
+    val title: String,
+    /** The [MapDetail] kept in settings when the user pins this theme to the normal map. */
+    val pinnedDetail: MapDetail,
+) {
+    Nature("nature", "Nature", MapDetail.Foraging),
+    ;
+
+    companion object {
+        fun fromKey(key: String): MapTheme? = entries.firstOrNull { it.key == key }
     }
 }
 

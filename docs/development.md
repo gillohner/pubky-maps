@@ -262,7 +262,8 @@ check them against a fake adb).
   the tap dismissed another app's "isn't responding" dialog and the page still did not open, the row
   or button is tapped again, as the tap may have fallen on the dialog. `emulator-smoke.sh`'s
   `open_settings` (`wait_settled` in `emulator-lib.sh`) and `scroll_to` also wait until two dumps
-  1 s apart show the same bounds for the target before tapping, so screen transitions and scrolled
+  1 s apart show the same bounds for the target before tapping (re-checking without swiping while a
+  visible row keeps moving), so screen transitions and scrolled
   rows have come to rest (`scripts/ci/emulator-lib-check.py` and `scripts/ci/emulator-smoke-check.py`
   check this against a fake adb).
 - Map layers opens over half the screen, and `uiautomator` leaves out every row below the edge. A test that
@@ -598,7 +599,7 @@ the result file to `scripts/ci/frame_timing.py` with `--expect` so missing paths
 without a baseline) fail with exit 2. The helpers it shares with the generator and `StartupBenchmark` are in
 `baselineprofile/.../StartSteps.kt` (including a 90 s `waitForMapDrawn` budget for cold software
 renders); `offline_fixture_server.py` keeps `HTTP/1.1` connections open over `adb reverse` with a
-64-connection listen backlog (`scripts/ci/offline-fixture-server-check.py`).
+64-connection listen backlog and closes the connection on unframed `POST` requests (`scripts/ci/offline-fixture-server-check.py`).
 
 Both `frame-timing` (on the `benchmarkRelease` APK) and `update-apks` (on `old.apk`) fail if any
 method in the shrunk APK uses more than 256 registers (`scripts/ci/dex-registers.py`, checked by

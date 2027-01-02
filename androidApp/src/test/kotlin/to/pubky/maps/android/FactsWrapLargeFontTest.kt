@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -75,6 +76,7 @@ import to.pubky.maps.osm.OsmAddPlacePage
 import to.pubky.maps.osm.OsmNearbyPlace
 import to.pubky.maps.place.ChargerConnectorAvailability
 import to.pubky.maps.place.LiveChargerStatus
+import to.pubky.maps.place.MangroveReview
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlaceClock
@@ -82,6 +84,7 @@ import to.pubky.maps.place.PlaceHeader
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
+import to.pubky.maps.place.PlacePost
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSections
 import to.pubky.maps.place.PlaceSource
@@ -130,8 +133,17 @@ import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackPanel
 import to.pubky.maps.tracks.Waypoint
+import to.pubky.maps.typed.ConditionLine
+import to.pubky.maps.typed.HazardLine
+import to.pubky.maps.typed.TypedContent
+import to.pubky.maps.typed.TypedPlaceUi
+import to.pubky.maps.typed.TypedPostView
+import to.pubky.maps.typed.TypedSummary
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.HazardKind
+import to.pubky.maps.write.PaidHow
 import to.pubky.maps.you.MyPostsScreen
 import to.pubky.maps.you.YouPostItem
 import to.pubky.maps.you.YouScreen
@@ -222,9 +234,10 @@ class FactsWrapLargeFontTest {
     private fun assertTheNumberStaysWithItsUnit(
         number: String,
         startingWith: String? = null,
+        startWidth: Int = 200,
     ): Int {
         var wrapped = 0
-        for (w in 200..412 step 2) {
+        for (w in startWidth..412 step 2) {
             compose.runOnUiThread { width = w }
             compose.waitForIdle()
             val nodes =
@@ -583,6 +596,88 @@ class FactsWrapLargeFontTest {
         assertCoordinatesNotBroken("52.5163, 13.3777", setOf("52.5163, 13.3777", "52.5163,", "13.3777"), 200)
     }
 
+    /**
+     * The "Look it up on" rows ("Search on Tripadvisor", "Search on Booking.com")
+     * keep every word whole from a 200 dp split screen to a 412 dp phone: where a word would not fit
+     * beside the row's icon, the icon steps aside, as the coordinates row's pin does. Where it fits, the
+     * icon stays, and the rows of the section start at the same edge. Only a word wider than the whole
+     * row may break.
+     */
+    @Test
+    fun thePlacePagesLookUpRowsBreakNoWordInTheMiddle() {
+        fun pageOf(category: String): PlacePageState =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/3",
+                        name = "Hotel Adlon",
+                        point = GeoPoint(52.5163, 13.3777),
+                        osm = OsmId(OsmType.Node, 3),
+                        source = PlaceSource.Map,
+                        category = category,
+                    ),
+                loading = emptySet(),
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                nowMillis = 1_795_608_000_000,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+                provider = null,
+            )
+        val actions =
+            PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
+        var shownPage by mutableStateOf(pageOf("Monument"))
+        show { PlaceSections(shownPage, context, actions) }
+        val rows = listOf("Search on Tripadvisor", "Search on Google Maps")
+        compose.runOnUiThread { width = 412 }
+        compose.waitForIdle()
+        val phoneLeft = bounds("Search on Google Maps").left
+
+        fun assertRowsWhole(texts: List<String>) {
+            for (w in 200..412 step 2) {
+                compose.runOnUiThread { width = w }
+                compose.waitForIdle()
+                for (row in texts) {
+                    val layout = layoutOf(row)
+                    val input = layout.layoutInput
+                    val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
+                    val rowWidthPx = with(input.density) { (w - 32).dp.toPx() }
+                    for (line in 0 until layout.lineCount - 1) {
+                        val start = layout.getLineStart(line)
+                        val end = layout.getLineEnd(line)
+                        if (!row[end - 1].isLetterOrDigit() || !row[end].isLetterOrDigit()) continue
+                        // Only a word wider than the whole row ("Booking.com" at 200 dp) may break.
+                        val wordStart = row.lastIndexOf(' ', end - 1) + 1
+                        val wordEnd = row.indexOf(' ', end).let { if (it < 0) row.length else it }
+                        val word = row.substring(wordStart, wordEnd)
+                        val wordPx = measurer.measure(word, input.style, softWrap = false, maxLines = 1).size.width
+                        assertTrue(
+                            "at $w dp '$row' breaks inside a word: '${row.substring(start, end)}' / " +
+                                "'${row.substring(end, layout.getLineEnd(line + 1))}'",
+                            wordPx > rowWidthPx,
+                        )
+                    }
+                }
+                // The section decides once, so its rows start at the same edge at every width.
+                val lefts = texts.map { bounds(it).left }
+                assertTrue("at $w dp the rows do not line up: $lefts", lefts.all { kotlin.math.abs(it - lefts.first()) < 0.5f })
+            }
+        }
+        assertRowsWhole(rows)
+        // On a phone the icon stays beside each row; at 200 dp it steps aside for "Tripadvisor".
+        assertEquals(phoneLeft, bounds("Search on Tripadvisor").left, 0.5f)
+        compose.runOnUiThread { width = 200 }
+        compose.waitForIdle()
+        assertTrue("at 200 dp the search icon steps aside", bounds("Search on Tripadvisor").left < phoneLeft)
+
+        compose.runOnUiThread { shownPage = pageOf("tourism/hotel") }
+        compose.waitForIdle()
+        assertRowsWhole(listOf("Search on Booking.com") + rows)
+    }
+
     /** A place page for an OSM node with [facts] on its card, as [thePlacePagesFactsNeverStartALineWithTheDot] shows it. */
     private fun showOsmPlacePage(
         name: String,
@@ -726,6 +821,47 @@ class FactsWrapLargeFontTest {
         compose.waitForIdle()
         assertEquals(labelLeft("CCS, CHAdeMO 150\u00A0kW"), labelLeft("Type 2 22\u00A0kW"), 0.5f)
         assertTrue("on a phone the bolt stands before the labels", labelLeft("Type 2 22\u00A0kW") > narrowLeft)
+    }
+
+    @Test
+    fun aType2OnlyChargersLiveAvailabilityBreaksNoWordInTheMiddle() {
+        showOsmPlacePage(
+            name = "Laadpaal",
+            type = "Charging station",
+            category = "amenity/charging_station",
+            facts = mapOf("amenity" to "charging_station"),
+            chargerStatus =
+                LiveChargerStatus(
+                    stationId = "ev-type2",
+                    point = GeoPoint(52.5163, 13.3777),
+                    connectors = listOf(ChargerConnectorAvailability("type2", "Type 2", 6, 2, 22.0)),
+                    fetchedAtMs = 1_795_600_000_000L,
+                ),
+        )
+        compose.onNodeWithText("Live availability").assertExists()
+        compose.onNodeWithText("2 of 6 available").assertExists()
+        // At narrow split-screen widths and 200 % font on a Type 2-only charger, "available" needs
+        // the bolt's width too; measuring only plug labels left the bolt in place and broke "available".
+        for (w in 180..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            // The page's coordinates row is not part of the section.
+            assertNoWordBreaksInTheMiddle(w, except = setOf("52.5163, 13.3777"))
+            assertWhole("Type 2 22\u00A0kW", w)
+            assertWhole("2 of 6 available", w)
+        }
+        val labelLeft = { text: String ->
+            compose
+                .onNodeWithText(text, useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.left
+        }
+        compose.runOnUiThread { width = 180 }
+        compose.waitForIdle()
+        val narrowLeft = labelLeft("Type 2 22\u00A0kW")
+        compose.runOnUiThread { width = 412 }
+        compose.waitForIdle()
+        assertTrue("on a phone the bolt stands before the label", labelLeft("Type 2 22\u00A0kW") > narrowLeft)
     }
 
     @Test
@@ -1337,7 +1473,16 @@ class FactsWrapLargeFontTest {
                 place = spotPlace,
                 kind = PlaceKind.CaravanSite,
                 openingHours = "Mo-Su 06:00-22:00",
-                osmDetails = OsmDetails.from(mapOf("tourism" to "caravan_site", "maxlength" to "8.5", "maxheight" to "3.4")),
+                osmDetails =
+                    OsmDetails.from(
+                        mapOf(
+                            "tourism" to "caravan_site",
+                            "fee" to "yes",
+                            "charge" to "15 kr night",
+                            "maxlength" to "8.5",
+                            "maxheight" to "3.4",
+                        ),
+                    ),
             )
         val overnightState =
             SearchState(
@@ -1392,6 +1537,7 @@ class FactsWrapLargeFontTest {
         // "1.7 km" token at 200 % font is wider than the remaining column (~72 dp at 200 dp).
         val cardWrapped = assertNoLineStartsWithTheDotAtAnyWidth(startWidth = 238)
         val cardUnitsWrapped = assertNoNumberLeavesItsUnitAtAnyWidth(startWidth = 238)
+        assertTheNumberStaysWithItsUnit("15", startingWith = "15\u00A0kr", startWidth = 238)
         assertTrue("Overnight card hours wrap at 200 % ($cardWrapped wrapped)", cardWrapped >= 5)
         assertTrue("Overnight card distance/limit units wrap at 200 % ($cardUnitsWrapped wrapped)", cardUnitsWrapped >= 10)
         compose.runOnUiThread { showGuidedCard = true }
@@ -1657,7 +1803,388 @@ class FactsWrapLargeFontTest {
     private fun bottom(text: String) = bounds(text).bottom
 
     private fun bounds(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+    @Test
+    fun powerHookupsAndCeePlugsKeepNumbersWithTheirUnitsOnPlacePageAndSearch() {
+        val origin = GeoPoint(47.3769, 8.5417)
+        val spot = GeoPoint(47.381, 8.548)
+        val uri = "https://www.openstreetmap.org/node/901"
+        val facts =
+            mapOf(
+                "tourism" to "caravan_site",
+                "motorhome" to "yes",
+                "power_supply" to "3.6 kw;16 A;230 V;500 W",
+                "socket:cee_red_16a" to "2",
+                "socket:cee_red_32a" to "1",
+                "fee" to "yes",
+                "charge" to "0.69 EUR/kWh",
+            )
+        val details = OsmDetails.from(facts)
+        val result =
+            SearchResult(
+                PlaceRef(uri, "Stellplatz", spot, OsmId(OsmType.Node, 901), PlaceSource.Map, category = "Caravan site"),
+                kind = PlaceKind.CaravanSite,
+                osmDetails = details,
+            )
+        val page =
+            PlacePageState(
+                place = result.place,
+                card =
+                    PlaceCardInfo(
+                        id = "901",
+                        uri = uri,
+                        name = "Stellplatz",
+                        type = "Caravan site",
+                        category = "tourism/caravan_site",
+                        address = null,
+                        lat = spot.lat,
+                        lon = spot.lon,
+                        description = null,
+                        image = null,
+                        credits = emptyList(),
+                        attribution = null,
+                        alsoOn = emptyList(),
+                        refs = listOf(uri),
+                        collections = 0,
+                        facts = facts,
+                    ),
+                loading = emptySet(),
+            )
+        val clock = PlaceClock(Instant.fromEpochSeconds(1_795_608_000L), TimeZone.UTC)
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                nowMillis = 1_795_608_000_000L,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+                provider = LinkProvider.Google,
+            )
+        val actions =
+            PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
+        var showPage by mutableStateOf(false)
+        show {
+            if (showPage) {
+                PlaceSections(page, context, actions)
+            } else {
+                SearchList(
+                    SearchState(
+                        mode = SearchMode.Results,
+                        query = "stellplatz",
+                        resultsQuery = "stellplatz",
+                        results = listOf(result),
+                        photon = SourceState.Answered,
+                        pinakes = SourceState.Answered,
+                    ),
+                    recents = emptyList(),
+                    userLocation = origin,
+                    actions = SearchActions(),
+                    now = clock,
+                )
+            }
+        }
+        val searchWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("search power/CEE units wrap at 200 % ($searchWrapped wrapped)", searchWrapped >= 10)
+        compose.runOnUiThread { showPage = true }
+        compose.waitForIdle()
+        val pageWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("place page power/CEE units wrap at 200 % ($pageWrapped wrapped)", pageWrapped >= 10)
+        for (number in listOf("3.6", "16", "230", "500")) {
+            assertTheNumberStaysWithItsUnit(number, startingWith = "Power hookup")
+        }
+        assertTheNumberStaysWithItsUnit("16", startingWith = "2× CEE")
+        assertTheNumberStaysWithItsUnit("32", startingWith = "2× CEE")
+        assertTheNumberStaysWithItsUnit("0.69", startingWith = "Paid")
+    }
+
+    @Test
+    fun fuelPricesWithCurrencyCodesKeepNumbersWithTheirUnits() {
+        val origin = GeoPoint(55.745, 12.485)
+        val spot = GeoPoint(55.752, 12.495)
+        val uri = "https://www.openstreetmap.org/node/902"
+        val meta =
+            FuelCountryMeta(
+                country = "dk",
+                sourceName = "OK",
+                sourceUrl = "https://example.org",
+                currency = "DKK",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = 1_798_620_000L,
+                sourceUpdatedAt = 1_798_620_000L,
+                file = "dk.json.gz",
+            )
+        val station =
+            FuelStation(
+                id = "dk1",
+                country = "dk",
+                lat = spot.lat,
+                lon = spot.lon,
+                brand = "OK",
+                name = "OK Søborg",
+                prices =
+                    listOf(
+                        FuelPriceEntry(FuelGrade.Diesel, 14.49, updatedAtEpochSec = 1_798_620_000L, currency = "DKK"),
+                        FuelPriceEntry(FuelGrade.Petrol95, 300.9, updatedAtEpochSec = 1_798_620_000L, currency = "ISK"),
+                        FuelPriceEntry(FuelGrade.Petrol98, 1.85, updatedAtEpochSec = 1_798_620_000L, currency = "CHF"),
+                    ),
+            )
+        val prices = FuelStationPrices(station, meta, isCountryMax = true)
+        val result =
+            SearchResult(
+                PlaceRef(uri, "OK Søborg", spot, OsmId(OsmType.Node, 902), PlaceSource.Map, category = "Petrol station"),
+                kind = PlaceKind.Fuel,
+                fuelPrices = prices,
+            )
+        val item =
+            AlongRoutePlace(
+                result = result,
+                detourMeters = 100.0,
+                alongMeters = 900.0,
+                detourSeconds = 120.0,
+                fuelPrices = prices,
+            )
+        val page = PlacePageState(place = result.place, loading = emptySet(), fuelPrices = prices)
+        val clock = PlaceClock(Instant.fromEpochSeconds(1_798_620_000L), TimeZone.UTC)
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-12-30"), LocalTime(12, 0)),
+                nowMillis = 1_798_620_000_000L,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+                provider = LinkProvider.Google,
+            )
+        val actions =
+            PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
+        var screen by mutableIntStateOf(0)
+        var pickedUri by mutableStateOf<String?>(null)
+        show {
+            when (screen) {
+                0 -> {
+                    PlaceSections(page, context, actions)
+                }
+
+                1 -> {
+                    SearchList(
+                        SearchState(
+                            mode = SearchMode.Results,
+                            query = "fuel",
+                            resultsQuery = "fuel",
+                            results = listOf(result),
+                            photon = SourceState.Answered,
+                            pinakes = SourceState.Answered,
+                        ),
+                        recents = emptyList(),
+                        userLocation = origin,
+                        actions = SearchActions(),
+                        now = clock,
+                    )
+                }
+
+                else -> {
+                    GuidanceSearchOverlay(
+                        GuidanceSearchUi(
+                            state =
+                                AlongRouteState(
+                                    open = true,
+                                    query = "Fuel",
+                                    activeTile = AlongRouteTile.Fuel,
+                                    availableFuelGrades = listOf(FuelGrade.Diesel, FuelGrade.Petrol95),
+                                    activeFuelGrade = FuelGrade.Petrol95,
+                                    results = listOf(item),
+                                    selectedUri = pickedUri,
+                                ),
+                            onClose = {},
+                            onBackToTiles = {},
+                            onPickTile = {},
+                            onSubmitQuery = {},
+                            onPickPlace = {},
+                            now = clock,
+                        ),
+                    )
+                }
+            }
+        }
+        val pageWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("place page currency fuel prices wrap at 200 % ($pageWrapped wrapped)", pageWrapped >= 10)
+        for (number in listOf("14.49", "300.9", "1.85")) {
+            assertTheNumberStaysWithItsUnit(number)
+        }
+        compose.runOnUiThread { screen = 1 }
+        compose.waitForIdle()
+        val searchWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("search currency fuel prices wrap at 200 % ($searchWrapped wrapped)", searchWrapped >= 5)
+        assertTheNumberStaysWithItsUnit("14.49")
+        compose.runOnUiThread { screen = 2 }
+        compose.waitForIdle()
+        val alongListWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("along-route currency fuel row wraps at 200 % ($alongListWrapped wrapped)", alongListWrapped >= 5)
+        compose.runOnUiThread { pickedUri = uri }
+        compose.waitForIdle()
+        val alongPickedWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("along-route currency fuel picked card wraps at 200 % ($alongPickedWrapped wrapped)", alongPickedWrapped >= 5)
+        assertTheNumberStaysWithItsUnit("300.9")
+    }
+
+    @Test
+    fun relativeAgesKeepNumbersWithTheirUnitsAcrossPostsReviewsConditionsAndMyPosts() {
+        val nowMillis = 1_795_608_000_000L
+        val uri = "https://www.openstreetmap.org/node/903"
+        val place = PlaceRef(uri, "Café", GeoPoint(47.37, 8.54), OsmId(OsmType.Node, 903), PlaceSource.Map, category = "Café")
+        val condition =
+            ConditionLine(
+                about = "amenity=drinking_water",
+                state = ConditionIs.Ok,
+                note = null,
+                at = nowMillis - 4 * 60_000L,
+                expiresAt = nowMillis + 7 * 86_400_000L,
+                current = true,
+                postUri = "pubky://anna/pub/maps/v1/posts/c1",
+            )
+        val hazard =
+            HazardLine(
+                type = HazardKind.Obstacle,
+                heading = 180,
+                note = null,
+                at = nowMillis - 2 * 60_000L,
+                expiresAt = nowMillis + 3_600_000L,
+                postUri = "pubky://anna/pub/maps/v1/posts/h1",
+            )
+        val ownTyped =
+            TypedPostView(
+                uri = "pubky://me/pub/maps/v1/posts/t1",
+                author = "me",
+                createdAt = nowMillis - 6 * 60_000L,
+                parent = uri,
+                content = TypedContent.Paid(accepted = true, methods = listOf(PaidHow.Lightning), at = nowMillis - 6 * 60_000L),
+            )
+        val typedUi =
+            TypedPlaceUi(
+                summary = TypedSummary(conditions = listOf(condition), hazards = listOf(hazard)),
+                mine = listOf(ownTyped),
+                loading = false,
+                unreachable = false,
+                canDelete = true,
+                onDelete = {},
+            )
+        val page =
+            PlacePageState(
+                place = place,
+                loading = emptySet(),
+                posts =
+                    listOf(
+                        PlacePost(
+                            uri = "pubky://anna/pub/social/v1/posts/p1",
+                            author = "anna",
+                            kind = "note",
+                            content = "Fresh croissants.",
+                            indexedAt = nowMillis - 5 * 60_000L,
+                            images = emptyList(),
+                        ),
+                    ),
+                mangroveReviews =
+                    listOf(
+                        MangroveReview(
+                            signature = "sig1",
+                            subject = "geo:47.37,8.54",
+                            author = "Ada",
+                            rating = 80,
+                            opinion = "Great coffee.",
+                            writtenAtMillis = nowMillis - 3 * 3_600_000L,
+                            license = "CC-BY-4.0",
+                        ),
+                    ),
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                nowMillis = nowMillis,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+                provider = LinkProvider.Google,
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                typed = typedUi,
+            )
+        val youState =
+            YouUiState(
+                account =
+                    AccountState.SignedIn(
+                        AccountUser("me", "Me"),
+                        cached = CachedAccount("me", "Me", refreshedAt = null, tags = emptyList(), bookmarks = emptyList()),
+                        connection = Connection.Online,
+                    ),
+                posts =
+                    listOf(
+                        YouPostItem(
+                            place = uri,
+                            placeName = "Café",
+                            text = "Fresh croissants.",
+                            at = nowMillis - 55 * 60_000L,
+                            uri = "pubky://me/pub/social/v1/posts/p2",
+                        ),
+                    ),
+                postsKnown = true,
+            )
+        var screen by mutableIntStateOf(0)
+        show {
+            when (screen) {
+                0 -> {
+                    PlaceSections(
+                        page = page,
+                        context = context,
+                        actions = actions,
+                    )
+                }
+
+                1 -> {
+                    MyPostsScreen(
+                        state = youState,
+                        onBack = {},
+                        nowMillis = nowMillis,
+                        timeZone = TimeZone.UTC,
+                    )
+                }
+
+                else -> {
+                    YouScreen(
+                        state = youState,
+                        onBack = {},
+                        onOpenSettings = {},
+                        nowMillis = nowMillis,
+                        timeZone = TimeZone.UTC,
+                    )
+                }
+            }
+        }
+        val pageWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("place page relative ages wrap at 200 % ($pageWrapped wrapped)", pageWrapped >= 10)
+        assertTheNumberStaysWithItsUnit("4", startingWith = "Now")
+        assertTheNumberStaysWithItsUnit("2", startingWith = "2\u00A0min")
+        assertTheNumberStaysWithItsUnit("6", startingWith = "Paid here")
+        assertTheNumberStaysWithItsUnit("5", startingWith = "5\u00A0min")
+        assertTheNumberStaysWithItsUnit("3", startingWith = "3\u00A0h")
+        compose.runOnUiThread { screen = 1 }
+        compose.waitForIdle()
+        val myPostsWrapped = assertNoNumberLeavesItsUnitAtAnyWidth(startWidth = 136)
+        assertTrue("MyPosts relative age wraps at 200 % ($myPostsWrapped wrapped)", myPostsWrapped >= 5)
+        assertTheNumberStaysWithItsUnit("55", startingWith = "55\u00A0min", startWidth = 136)
+        compose.runOnUiThread { screen = 2 }
+        compose.waitForIdle()
+        val youWrapped = assertNoNumberLeavesItsUnitAtAnyWidth(startWidth = 180)
+        assertTrue("You relative age wraps at 200 % ($youWrapped wrapped)", youWrapped >= 5)
+        assertTheNumberStaysWithItsUnit("55", startingWith = "55\u00A0min", startWidth = 180)
+    }
 }
 
 /** The units and counted words a number is held to in a line of facts. */
-private const val COUNTED_WORDS = "km|m|mi|ft|yd|min|h|kW|changes?|stops?|waypoints?|parts"
+private const val COUNTED_WORDS = """km|m|mi|ft|yd|min|h|[kK][wW]|[AVW]|kr|[A-Z]{3}|changes?|stops?|waypoints?|parts"""

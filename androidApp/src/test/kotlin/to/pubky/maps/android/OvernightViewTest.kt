@@ -1,11 +1,16 @@
 package to.pubky.maps.android
 
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +33,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -41,7 +47,13 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -85,6 +97,7 @@ import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.SourceState
+import to.pubky.maps.search.snapToRestoredPage
 import to.pubky.maps.ui.PubkyMapsTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -240,7 +253,7 @@ class OvernightViewTest {
         compose.onNodeWithContentDescription(OvernightFilter.Power.label).assertIsOff()
         compose.onNodeWithText("Wohnmobilstellplatz Donaubad").assertIsDisplayed()
         compose.onNodeWithText("4.6", substring = true).assertExists()
-        compose.onNodeWithText("15 EUR").assertExists()
+        compose.onNodeWithText("15\u00A0EUR").assertExists()
         compose.onNodeWithText("1 of 2").assertExists()
 
         // Tap 3: start Directions straight from the bottom card.
@@ -336,7 +349,7 @@ class OvernightViewTest {
             directionsBounds.left >= 0.dp && directionsBounds.right <= 412.dp && directionsBounds.bottom <= 915.dp,
         )
         compose.onNodeWithText("4.6", substring = true).assertExists()
-        compose.onNodeWithText("15 EUR").assertExists()
+        compose.onNodeWithText("15\u00A0EUR").assertExists()
         compose.onNodeWithText("1 of 2").assertExists()
     }
 
@@ -824,7 +837,44 @@ class OvernightViewTest {
     }
 
     @Test
-    fun emptyAreaStillSaysNoPlacesToStayWhenPinakesIsUnreachable() {
+    fun emptyAreaNamesTheOutageInsteadOfNoPlacesToStayWhenPinakesIsUnreachable() {
+        emptyAreaWithOneSourceDown(pinakes = SourceState.Unreachable, overpass = SourceState.Answered)
+
+        compose.onNodeWithText("Pubky places are not answering").assertIsDisplayed()
+        compose.onNodeWithText("No places to stay in this area").assertDoesNotExist()
+        compose.onNodeWithText("Show nearest: Wohnmobilstellplatz Donaubad", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyAreaNamesTheOutageInsteadOfNoPlacesToStayWhenOverpassIsUnreachable() {
+        emptyAreaWithOneSourceDown(pinakes = SourceState.Answered, overpass = SourceState.Unreachable)
+
+        compose.onNodeWithText("Map places are not answering").assertIsDisplayed()
+        compose.onNodeWithText("No places to stay in this area").assertDoesNotExist()
+        compose.onNodeWithText("Show nearest: Wohnmobilstellplatz Donaubad", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyAreaSaysNoPlacesToStayOfflineWhenTheOfflineMapsAnswered() {
+        emptyAreaWithOneSourceDown(
+            photon = SourceState.Unreachable,
+            pinakes = SourceState.Unreachable,
+            overpass = SourceState.Unreachable,
+            offlineMaps = SourceState.Answered,
+        )
+
+        compose.onNodeWithText("No places to stay in this area").assertIsDisplayed()
+        compose.onNodeWithText("Search is offline: places from your offline maps").assertIsDisplayed()
+        compose.onNodeWithText("Show nearest: Wohnmobilstellplatz Donaubad", substring = true).assertIsDisplayed()
+    }
+
+    /** An Overnight view that Search this area left empty, with the sources in these states. */
+    private fun emptyAreaWithOneSourceDown(
+        pinakes: SourceState,
+        overpass: SourceState,
+        photon: SourceState = SourceState.Answered,
+        offlineMaps: SourceState = SourceState.Idle,
+    ) {
         val emptyState =
             SearchState(
                 mode = SearchMode.Results,
@@ -835,9 +885,10 @@ class OvernightViewTest {
                 searchedThisArea = true,
                 results = emptyList(),
                 nearestOvernightElsewhere = spot1,
-                photon = SourceState.Answered,
-                pinakes = SourceState.Unreachable,
-                overpass = SourceState.Answered,
+                photon = photon,
+                pinakes = pinakes,
+                overpass = overpass,
+                offlineMaps = offlineMaps,
             )
         compose.setContent {
             Harness(
@@ -846,10 +897,6 @@ class OvernightViewTest {
             )
         }
         compose.waitForIdle()
-
-        compose.onNodeWithText("No places to stay in this area").assertIsDisplayed()
-        compose.onNodeWithText("Pubky places are not answering").assertIsDisplayed()
-        compose.onNodeWithText("Show nearest: Wohnmobilstellplatz Donaubad", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -943,6 +990,244 @@ class OvernightViewTest {
                 ?.place
                 ?.uri,
         )
+    }
+
+    @Test
+    fun restoringAfterRotationWhenANearerSpotArrivesSyncsWithoutFocusingRestoredPage() {
+        val spot0 =
+            overnightSpot(
+                id = 500L,
+                name = "Brand New Closer Spot",
+                kindLabel = "Caravan site",
+                kind = PlaceKind.CaravanSite,
+                facts = mapOf("tourism" to "caravan_site"),
+                latOffset = 0.001,
+            )
+        var search by mutableStateOf(
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1, spot2),
+                overnightView = true,
+                listsStaySpots = true,
+                focusedOvernightUri = null,
+                heldOvernightUri = spot1.place.uri,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Loading,
+            ),
+        )
+        val focused = mutableListOf<String>()
+        var updateOnDispose = false
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            DisposableEffect(Unit) {
+                onDispose {
+                    if (updateOnDispose) {
+                        updateOnDispose = false
+                        compose.mainClock.autoAdvance = false
+                        search =
+                            search.copy(
+                                results = listOf(spot0, spot1, spot2),
+                            )
+                    }
+                }
+            }
+            Harness(
+                search = search,
+                actions =
+                    SearchActions(
+                        onFocusOvernight = {
+                            focused += it.place.uri
+                            search = search.copy(focusedOvernightUri = it.place.uri, heldOvernightUri = null)
+                        },
+                    ),
+            )
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").assertIsDisplayed()
+        compose.onNodeWithText("1 of 2").assertIsDisplayed()
+        assertTrue(focused.isEmpty())
+
+        // Recreate while a nearer spot arrives ahead of the held first spot: pause the clock in
+        // onDispose so frame 0 of the restored composition is inspected before any animation settles.
+        updateOnDispose = true
+        restoration.emulateSavedInstanceStateRestore()
+        compose.mainClock.advanceTimeByFrame()
+
+        assertTrue("Expected no focus callback on restoration, got $focused", focused.isEmpty())
+        assertNull(search.focusedOvernightUri)
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").assertIsDisplayed()
+        compose.onNodeWithText("2 of 3").assertIsDisplayed()
+
+        // Touching the pager right after restoration must not cancel into restored page 0 (spot0).
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").performTouchInput {
+            down(center)
+            moveBy(
+                androidx.compose.ui.geometry
+                    .Offset(-20f, 0f),
+            )
+            up()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+
+        assertTrue("Expected no focus callback after post-restore touch, got $focused", focused.isEmpty())
+        assertNull(search.focusedOvernightUri)
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").assertIsDisplayed()
+        compose.onNodeWithText("2 of 3").assertIsDisplayed()
+
+        // Swiping back to page 0 (spot0) after restoration still focuses spot0 normally.
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        assertEquals(listOf(spot0.place.uri), focused)
+        compose.onNodeWithText("Brand New Closer Spot").assertIsDisplayed()
+        compose.onNodeWithText("1 of 3").assertIsDisplayed()
+    }
+
+    @Test
+    fun restoringAfterRotationKeepsUserChosenSpotWhenANearerSpotArrives() {
+        val spot0 =
+            overnightSpot(
+                id = 500L,
+                name = "Brand New Closer Spot",
+                kindLabel = "Caravan site",
+                kind = PlaceKind.CaravanSite,
+                facts = mapOf("tourism" to "caravan_site"),
+                latOffset = 0.001,
+            )
+        var search by mutableStateOf(
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1, spot2),
+                overnightView = true,
+                listsStaySpots = true,
+                focusedOvernightUri = spot2.place.uri,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Loading,
+            ),
+        )
+        val focused = mutableListOf<String>()
+        var updateOnDispose = false
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            DisposableEffect(Unit) {
+                onDispose {
+                    if (updateOnDispose) {
+                        updateOnDispose = false
+                        search =
+                            search.copy(
+                                results = listOf(spot0, spot1, spot2),
+                                overpass = SourceState.Answered,
+                            )
+                    }
+                }
+            }
+            Harness(
+                search = search,
+                actions =
+                    SearchActions(
+                        onFocusOvernight = {
+                            focused += it.place.uri
+                            search = search.copy(focusedOvernightUri = it.place.uri)
+                        },
+                    ),
+            )
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Parkplatz Donauhalle").assertIsDisplayed()
+        compose.onNodeWithText("2 of 2").assertIsDisplayed()
+        assertTrue(focused.isEmpty())
+
+        updateOnDispose = true
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        assertTrue("Expected no focus callback on restoration, got $focused", focused.isEmpty())
+        assertEquals(spot2.place.uri, search.focusedOvernightUri)
+        compose.onNodeWithText("Parkplatz Donauhalle").assertIsDisplayed()
+        compose.onNodeWithText("3 of 3").assertIsDisplayed()
+    }
+
+    /**
+     * The restored pager's first snap, taken over by a drag: an earlier scroll that ends slowly keeps
+     * the snap waiting for the pager, and the drag then takes it. In the whole view the snap ends
+     * inside one frame, before any drag can start, so the race is staged on the pager's own state.
+     */
+    private fun stageRestoreSnap(): Triple<PagerState, CoroutineScope, CompletableDeferred<Unit>> {
+        lateinit var pager: PagerState
+        lateinit var scope: CoroutineScope
+        compose.setContent {
+            pager = rememberPagerState(initialPage = 0) { 3 }
+            scope = rememberCoroutineScope()
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { Box(Modifier.fillMaxSize()) }
+        }
+        compose.waitForIdle()
+        val earlierScrollEnds = CompletableDeferred<Unit>()
+        compose.runOnIdle {
+            scope.launch {
+                pager.scroll {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) { earlierScrollEnds.await() }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        return Triple(pager, scope, earlierScrollEnds)
+    }
+
+    @Test
+    fun aDragThatInterruptsTheRestoreSnapEndsTheSnapAndWins() {
+        val (pager, scope, earlierScrollEnds) = stageRestoreSnap()
+        var snapReturned = false
+        var dragScrolled = false
+        compose.runOnIdle {
+            scope.launch {
+                pager.snapToRestoredPage(2)
+                snapReturned = true
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { scope.launch { pager.scroll(MutatePriority.UserInput) { dragScrolled = true } } }
+        compose.waitForIdle()
+        compose.runOnIdle { earlierScrollEnds.complete(Unit) }
+        compose.waitForIdle()
+
+        // The first sync ends (later swipes report their spot again) and the drag keeps the pager.
+        assertTrue("The snap must return when a drag interrupts it", snapReturned)
+        assertTrue(dragScrolled)
+        assertEquals(0, pager.currentPage)
+    }
+
+    @Test
+    fun aCancelOfTheCallerStillCancelsTheRestoreSnap() {
+        val (pager, scope, earlierScrollEnds) = stageRestoreSnap()
+        var snapReturned = false
+        lateinit var caller: Job
+        compose.runOnIdle {
+            caller =
+                scope.launch {
+                    pager.snapToRestoredPage(2)
+                    snapReturned = true
+                }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { caller.cancel() }
+        compose.waitForIdle()
+        compose.runOnIdle { earlierScrollEnds.complete(Unit) }
+        compose.waitForIdle()
+
+        // Keys changed: the sync stays open for the restarted effect.
+        assertFalse(snapReturned)
+        assertTrue(caller.isCancelled)
+        assertEquals(0, pager.currentPage)
     }
 
     /** The filter row: the one list with a column for each filter (its first item may have scrolled away). */

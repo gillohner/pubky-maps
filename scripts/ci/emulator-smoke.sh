@@ -169,7 +169,7 @@ scroll_to() {
                     sleep 1
                     dump=$(dump_ui scroll) || exit 1
                     if ! next=$(bounds_of "$dump" "$1"); then
-                        if [ "$y" -lt 800 ]; then y=0; fi
+                        if [ "$y" -lt 800 ]; then y=0; else y=$limit; fi
                         break
                     fi
                     if [ "$next" = "$bounds" ]; then
@@ -182,6 +182,9 @@ scroll_to() {
                     bounds=$next
                     if [ "$y" -lt 280 ] || [ "$y" -ge "$limit" ]; then break; fi
                 done
+                if [ "$y" -ge 280 ] && [ "$y" -lt "$limit" ]; then
+                    continue
+                fi
             fi
             if [ "$y" -lt 280 ]; then
                 adb shell input swipe 540 900 540 1400 1000

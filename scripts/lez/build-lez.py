@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import errno
 import gzip
 import hashlib
 import html
@@ -133,6 +134,9 @@ ANCHOR_CITY_NAMES: tuple[str, ...] = (
     "madrid",
     "barcelona",
 )
+# UBA repealed at most 4 cities on one day (2023-03-01, 2023-05-01, 2024-01-01, 2024-06-04) and 8 within two months
+# (March-May 2023); 6 lets one such day and a few more pass before the bundled file is refreshed.
+MAX_UBA_REPEALED_DE_PER_RUN = 6
 
 MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 
@@ -580,10 +584,28 @@ class UbaData:
     darmstadt_url: str
 
 
-def parse_uba_html(raw_html: str) -> UbaData:
+_UBA_REPEAL_DATE = re.compile(r"\b(\d{2})\.(\d{2})\.(\d{4})\b")
+
+
+def _uba_repeal_in_force(cell: str, checked_date: str) -> bool:
+    """True only when the `Aufhebung` cell holds exactly one valid `DD.MM.YYYY` date that is `checked_date` or earlier."""
+    dates = _UBA_REPEAL_DATE.findall(cell)
+    if len(dates) != 1:
+        return False
+    d, mo, y = dates[0]
+    try:
+        day = dt.date(int(y), int(mo), int(d)).isoformat()
+    except ValueError:
+        return False
+    return day <= checked_date
+
+
+def parse_uba_html(raw_html: str, checked_date: str) -> UbaData:
+    """Reads UBA's zone table; a city counts as repealed only once its `Aufhebung` date has come (`checked_date`)."""
     trs = re.findall(r"<tr[^>]*>.*?</tr>", raw_html, re.S)
     active: dict[str, str] = {}
     repealed: set[str] = set()
+    aufhebung_col: int | None = None
     munich_diesel_min: int | None = None
     munich_url = ""
     stuttgart_diesel_min: int | None = None
@@ -599,6 +621,10 @@ def parse_uba_html(raw_html: str) -> UbaData:
             for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, re.S)
         ]
         if len(cells) < 5:
+            continue
+        if fold_name(cells[3]) == "status":
+            # The header row: the repeal date's column is found by its name, never guessed.
+            aufhebung_col = next((i for i, c in enumerate(cells) if fold_name(c) == "aufhebung"), None)
             continue
         hrefs = re.findall(r'href=["\']([^"\']+)["\']', tr)
         link = next((html.unescape(h) for h in hrefs if h.startswith("http")), "")
@@ -618,13 +644,11 @@ def parse_uba_html(raw_html: str) -> UbaData:
                     for part in sub.split(","):
                         active[fold_name(part)] = link
         elif status_cell == "aufgehoben":
-            base_city = re.sub(r"\s*\([^)]*\)", "", city_cell).strip()
-            key = fold_name(base_city)
-            repealed.add(key)
-            for part in re.split(r"[/,]", base_city):
-                p = fold_name(part)
-                if p:
-                    repealed.add(p)
+            if aufhebung_col is None or aufhebung_col >= len(cells):
+                raise RuntimeError(f"UBA table changed: repealed row '{city_cell}' but no column headed 'Aufhebung'")
+            # The whole city cell, so "Halle (Westf.)" never stands for "Halle (Saale)".
+            if _uba_repeal_in_force(cells[aufhebung_col], checked_date):
+                repealed.add(fold_name(city_cell))
         elif "durchfahrtsbeschraenkung" in fold_name(status_cell):
             fc = fold_name(city_cell)
             if "muenchen" in fc:
@@ -1407,7 +1431,8 @@ def parse_overpass_zones(
         elif country == "FR" and "paris" in folded and not sticker:
             sticker = "crit_air:2"
 
-        # Germany UBA authoritative overlay & repealed filtering
+        # Germany UBA authoritative overlay. A zone UBA lists as repealed stays while OpenStreetMap has it;
+        # the repeal list only excuses a zone OpenStreetMap no longer has (validate_merged_coverage).
         if country == "DE" and not is_hgv_only:
             raw_names = [
                 n for n in (tags.get("name"), tags.get("name:en"), tags.get("name:de"), tags.get("short_name")) if n
@@ -1432,23 +1457,20 @@ def parse_overpass_zones(
                 c_words = candidate.split()
                 return u_words[0] == c_words[0] and len(u_words[0]) >= 4
 
+            # An active city without a link is "" and still active, so only None means no match.
             matched_uba_url = next(
                 (uba.active_cities[k] for k in city_keys if k in uba.active_cities),
                 None,
             )
-            if not matched_uba_url:
+            if matched_uba_url is None:
                 for ck in city_keys:
                     for u_city, u_url in uba.active_cities.items():
                         if _match_uba_city(u_city, ck):
                             matched_uba_url = u_url
                             break
-                    if matched_uba_url:
+                    if matched_uba_url is not None:
                         break
-            if not matched_uba_url and city_keys and any(
-                _match_uba_city(rep, ck) for rep in uba.repealed_cities for ck in city_keys
-            ):
-                continue
-            if matched_uba_url:
+            if matched_uba_url is not None:
                 sticker = sticker or "de_green"
                 url = url or clean_http_url(matched_uba_url)
                 source = "Umweltbundesamt + OpenStreetMap"
@@ -2288,8 +2310,11 @@ def load_reference_zone_coverage(
     path: pathlib.Path,
     *,
     as_of_date: str = "",
-) -> tuple[dict[str, str], dict[str, int]]:
-    """Loads `{zone_id: country}` and per-country counts from a reference LEZ TSV/TSV.GZ, skipping rows expired before `as_of_date`."""
+) -> tuple[dict[str, str], dict[str, int], dict[str, str]]:
+    """Loads `{zone_id: country}`, per-country counts and `{zone_id: name}` from a reference LEZ TSV/TSV.GZ.
+
+    Rows expired before `as_of_date` are skipped.
+    """
     if not path.exists():
         raise RuntimeError(f"Missing reference LEZ dataset: {path}")
     if path.is_dir():
@@ -2298,6 +2323,7 @@ def load_reference_zone_coverage(
     text = gzip.decompress(raw).decode("utf-8") if path.suffix == ".gz" else raw.decode("utf-8")
     zone_countries: dict[str, str] = {}
     country_counts: dict[str, int] = {}
+    zone_names: dict[str, str] = {}
     seen_any_zone = False
     for line in text.splitlines():
         if not line.startswith("Z\t"):
@@ -2312,9 +2338,15 @@ def load_reference_zone_coverage(
         zid, country = cols[1], cols[2]
         zone_countries[zid] = country
         country_counts[country] = country_counts.get(country, 0) + 1
+        zone_names[zid] = cols[3] if len(cols) > 3 else ""
     if not seen_any_zone or not zone_countries:
         raise RuntimeError(f"Reference LEZ dataset {path} contains no active zones")
-    return zone_countries, country_counts
+    return zone_countries, country_counts, zone_names
+
+
+def _uba_repealed_name_key(zone_name: str) -> str:
+    """A reference zone's folded name with a leading `Umweltzone` cut off, nothing else (`Umweltzone Halle (Saale)` -> `halle saale`)."""
+    return fold_name(zone_name).removeprefix("umweltzone ")
 
 
 def validate_merged_coverage(
@@ -2322,7 +2354,9 @@ def validate_merged_coverage(
     *,
     reference_path: pathlib.Path | None = DEFAULT_BUNDLED_LEZ_PATH,
     superseded_osm_ids: set[str] | None = None,
+    uba: UbaData | None = None,
     checked_date: str = "",
+    allow_mass_uba_repeals: bool = False,
 ) -> None:
     """Validates anchor cities, per-country zone floors, and reference `osm:*` ID retention."""
     merged_names = " | ".join(fold_name(z.name) for z in merged)
@@ -2335,33 +2369,61 @@ def validate_merged_coverage(
         return
 
     as_of_date = checked_date or next((z.checked_date for z in merged if z.checked_date), "")
-    ref_zone_countries, ref_country_counts = load_reference_zone_coverage(
+    ref_zone_countries, ref_country_counts, ref_zone_names = load_reference_zone_coverage(
         reference_path, as_of_date=as_of_date
     )
     merged_ids = {z.zone_id for z in merged}
-    min_total = max(100 if len(ref_zone_countries) >= 100 else 1, math.floor(len(ref_zone_countries) * 0.85))
-    if len(merged) < min_total:
+    # A German zone that OpenStreetMap no longer has counts as superseded only when its whole name is a
+    # city UBA has repealed: an exact match, so "Halle (Westf.)" never excuses "Halle (Saale)".
+    repealed_ref_ids = {
+        zid
+        for zid, country in ref_zone_countries.items()
+        if uba is not None
+        and zid.startswith("osm:")
+        and country == "DE"
+        and zid not in merged_ids
+        and _uba_repealed_name_key(ref_zone_names[zid]) in uba.repealed_cities
+    }
+    # Repealed UBA zones have no replacement zone (unlike FR/NL/ES/GB deduplication), so exclude
+    # them from both the reference country/total baselines and missing osm:* retention checks,
+    # capped per run unless explicitly overridden.
+    if len(repealed_ref_ids) > MAX_UBA_REPEALED_DE_PER_RUN and not allow_mass_uba_repeals:
+        preview = ", ".join(sorted(repealed_ref_ids)[:10])
+        more = f" (+{len(repealed_ref_ids) - 10} more)" if len(repealed_ref_ids) > 10 else ""
         raise RuntimeError(
-            f"Merged LEZ dataset too small vs reference {reference_path.name}: got {len(merged)}, expected >= {min_total}"
+            f"UBA repealed {len(repealed_ref_ids)} German reference zones "
+            f"(max allowed {MAX_UBA_REPEALED_DE_PER_RUN} without --allow-mass-uba-repeals): {preview}{more}"
         )
+
+    effective_ref_total = max(0, len(ref_zone_countries) - len(repealed_ref_ids))
+    if effective_ref_total > 0:
+        min_total = max(100 if effective_ref_total >= 100 else 1, math.floor(effective_ref_total * 0.85))
+        if len(merged) < min_total:
+            raise RuntimeError(
+                f"Merged LEZ dataset too small vs reference {reference_path.name}: got {len(merged)}, expected >= {min_total}"
+            )
 
     for anchor_id in CORE_ANCHOR_ZONE_IDS:
         if anchor_id in ref_zone_countries and anchor_id not in merged_ids:
             raise RuntimeError(f"Merged LEZ dataset missing expected anchor zone ID '{anchor_id}'")
 
+    repealed_by_country = Counter(ref_zone_countries[zid] for zid in repealed_ref_ids)
     merged_country_counts = Counter(z.country for z in merged)
     for country, ref_count in sorted(ref_country_counts.items()):
-        allowed_drop = min(ref_count - 1, max(1, math.floor(ref_count * 0.15)))
-        min_country = max(1, ref_count - allowed_drop)
+        effective_ref_count = ref_count - repealed_by_country.get(country, 0)
+        if effective_ref_count <= 0:
+            continue
+        allowed_drop = min(effective_ref_count - 1, max(1, math.floor(effective_ref_count * 0.15)))
+        min_country = max(1, effective_ref_count - allowed_drop)
         actual_count = merged_country_counts.get(country, 0)
         if actual_count < min_country:
             label = country or "<global>"
             raise RuntimeError(
-                f"Merged LEZ coverage too low for {label}: got {actual_count}, expected >= {min_country} (reference {ref_count})"
+                f"Merged LEZ coverage too low for {label}: got {actual_count}, expected >= {min_country} (reference {effective_ref_count})"
             )
 
     superseded = superseded_osm_ids or set()
-    ref_osm_ids = {zid for zid in ref_zone_countries if zid.startswith("osm:")}
+    ref_osm_ids = {zid for zid in ref_zone_countries if zid.startswith("osm:")} - repealed_ref_ids
     if ref_osm_ids:
         missing_osm = sorted(ref_osm_ids - merged_ids - superseded)
         max_missing_osm = min(4, max(1, len(ref_osm_ids) // 20))
@@ -2383,7 +2445,9 @@ def merge_official_and_osm(
     extra_zones: list[ZoneRecord] | None = None,
     *,
     reference_path: pathlib.Path | None = DEFAULT_BUNDLED_LEZ_PATH,
+    uba: UbaData | None = None,
     checked_date: str = "",
+    allow_mass_uba_repeals: bool = False,
 ) -> list[ZoneRecord]:
     # Deduplicate OSM zones covered by official French aires.geojson, Dutch NDW, or Spanish Atlas ZBE.
     fr_names = {fold_name(z.name) for z in fr_zones}
@@ -2432,7 +2496,9 @@ def merge_official_and_osm(
         merged,
         reference_path=reference_path,
         superseded_osm_ids=superseded_osm_ids,
+        uba=uba,
         checked_date=checked_date,
+        allow_mass_uba_repeals=allow_mass_uba_repeals,
     )
     # Sort deterministically for repeatable output
     merged.sort(key=lambda z: (z.country, z.name, z.zone_id))
@@ -3472,25 +3538,50 @@ INPUT_FILE_OPTIONS = (
 )
 
 
+def _stat_error(path: pathlib.Path) -> OSError | None:
+    try:
+        os.stat(path)
+        return None
+    except OSError as exc:
+        return exc
+
+
+def _check_eloop(flag: str, path: pathlib.Path) -> None:
+    err = _stat_error(path)
+    if err is not None and err.errno == errno.ELOOP:
+        kind = "is" if path.is_symlink() else "lies below"
+        raise RuntimeError(f"{flag} {kind} a symlink loop: {path}")
+
+
 def _check_input_file(flag: str, missing: str, path: pathlib.Path) -> None:
-    """Refuses an input path that names no file: a folder is named as such, anything else as missing."""
+    """Refuses an input path that names no readable file: symlink loops, folders, missing paths, and unreadable files."""
+    _check_eloop(flag, path)
+    err = _stat_error(path)
+    if err is not None and err.errno in (errno.EACCES, errno.EPERM):
+        raise RuntimeError(f"{flag} is not readable: {path}")
     if path.is_dir():
         raise RuntimeError(f"{flag} is a folder, not a file: {path}")
     if not path.exists():
         raise RuntimeError(f"{missing}: {path}")
+    if not os.access(path, os.R_OK):
+        raise RuntimeError(f"{flag} is not readable: {path}")
 
 
 def _check_output_file(option: str, path: pathlib.Path) -> None:
     """Refuses an output path that can never be written.
 
-    That is a folder, a file that is not writable, a broken link whose target's folder is missing or not writable
-    (writing through the link creates the target, but not its folder), a path below a file or a broken link, or a
-    new path whose nearest existing folder is not writable (the writer creates the missing folders in it).
+    That is a symlink loop (or a path below one), a folder, a file that is not writable, a broken link whose
+    target's folder is missing or not writable (writing through the link creates the target, but not its folder),
+    a path below a file or a broken link, or a new path whose nearest existing folder is not writable (the writer
+    creates the missing folders in it).
     """
     flag = f"--{option.replace('_', '-')}"
+    _check_eloop(flag, path)
     if path.is_dir():
         raise RuntimeError(f"{flag} is a folder, not a file: {path}")
     if path.is_symlink() and not path.exists():
+        if os.readlink(path).endswith(os.sep):
+            raise RuntimeError(f"{flag} is a broken link into a folder that does not exist: {path}")
         folder = path.resolve().parent
         if not folder.is_dir():
             raise RuntimeError(f"{flag} is a broken link into a folder that does not exist: {path}")
@@ -3510,6 +3601,18 @@ def _check_output_file(option: str, path: pathlib.Path) -> None:
             if not os.access(parent, os.W_OK | os.X_OK):
                 raise RuntimeError(f"{flag} lies in a folder that is not writable: {parent}")
             return
+
+
+def _check_output_does_not_alias_input(
+    output_flag: str,
+    output_path: pathlib.Path,
+    inputs: list[tuple[str, pathlib.Path]],
+) -> None:
+    if not output_path.exists():
+        return
+    for input_flag, input_path in inputs:
+        if input_path.exists() and os.path.samefile(output_path, input_path):
+            raise RuntimeError(f"{output_flag} cannot point to input {input_flag}: {output_path}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -3542,6 +3645,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Fail instead of warning when a cut zone's source polygon differs from excluded-motorway-cuts.tsv.",
     )
+    parser.add_argument(
+        "--allow-mass-uba-repeals",
+        action="store_true",
+        help=f"Allow UBA repeals to remove more than {MAX_UBA_REPEALED_DE_PER_RUN} German reference zones in one run.",
+    )
     args = parser.parse_args(argv)
     # The inputs are checked before any source is fetched, so a wrong one fails at once and offline
     # instead of after minutes of downloads (or, for --date, not at all). A pipe or device still counts as a file.
@@ -3554,16 +3662,24 @@ def main(argv: list[str] | None = None) -> int:
         _check_input_file("--reference-lez", "Missing reference LEZ dataset", reference_path)
     if bool(args.fr_aires) != bool(args.fr_ids):
         raise RuntimeError("Pass --fr-aires and --fr-ids together, or neither to fetch the live French data")
+    checked_inputs: list[tuple[str, pathlib.Path]] = []
     for option in INPUT_FILE_OPTIONS:
         path = getattr(args, option)
         if path is not None:
             flag = f"--{option.replace('_', '-')}"
             _check_input_file(flag, f"Missing {flag} file", path)
+            checked_inputs.append((flag, path))
     # --write-cuts writes the cuts table instead of the dataset, so --out is checked only when it is written.
     if args.write_cuts:
         _check_output_file("write_cuts", args.write_cuts)
+        write_cuts_inputs = list(checked_inputs)
+        if reference_path is not None:
+            write_cuts_inputs.append(("--reference-lez", reference_path))
+        _check_output_does_not_alias_input("--write-cuts", args.write_cuts, write_cuts_inputs)
     else:
         _check_output_file("out", args.out)
+        _check_input_file("--cuts", "Missing checked-in motorway cuts file", args.cuts)
+        _check_output_does_not_alias_input("--out", args.out, [("--cuts", args.cuts), *checked_inputs])
 
     source_hashes: dict[str, str] = {}
     if args.write_cuts:
@@ -3572,7 +3688,6 @@ def main(argv: list[str] | None = None) -> int:
         motorways_json = validate_overpass_response(json.loads(args.motorways.read_text("utf-8")))
         cuts_by_prefix = None
     else:
-        _check_input_file("--cuts", "Missing checked-in motorway cuts file", args.cuts)
         cuts_by_prefix, source_hashes = parse_excluded_cuts_table(args.cuts.read_text("utf-8"))
 
     uba_html = (
@@ -3580,7 +3695,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.uba
         else http_get(UBA_URL, timeout=30).decode("utf-8", "replace")
     )
-    uba = parse_uba_html(uba_html)
+    uba = parse_uba_html(uba_html, args.date)
 
     if args.fr_aires and args.fr_ids:
         aires_json = json.loads(args.fr_aires.read_text("utf-8"))
@@ -3637,7 +3752,9 @@ def main(argv: list[str] | None = None) -> int:
         es_in_force_shapes=es_in_force_shapes,
         extra_zones=extra_zones,
         reference_path=reference_path,
+        uba=uba,
         checked_date=args.date,
+        allow_mass_uba_repeals=args.allow_mass_uba_repeals,
     )
     if args.write_cuts:
         cuts_tsv = serialize_excluded_cuts_tsv(merged, motorways_json, args.date)

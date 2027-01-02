@@ -62,6 +62,24 @@ internal fun rememberLongestWordWidthPx(texts: List<Pair<String, TextStyle>>): I
 }
 
 /**
+ * Width in px of each distinct breakable-whitespace-delimited word across [texts], so a layout can
+ * tell whether giving a text more room would keep one of its words whole, even where another word
+ * is too long for any room.
+ */
+@Composable
+internal fun rememberWordWidthsPx(texts: List<Pair<String, TextStyle>>): List<Int> {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    return remember(texts, measurer, density, layoutDirection) {
+        texts
+            .flatMap { (text, style) -> splitBreakableWords(text).map { it to style } }
+            .distinct()
+            .map { (word, style) -> measurer.measure(word, style, softWrap = false, maxLines = 1).size.width }
+    }
+}
+
+/**
  * How many lines [text] takes in [widthPx] with no line limit, so a layout can tell before drawing
  * whether a text beside something else would be cut there and give it more room instead.
  */
