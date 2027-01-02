@@ -3,6 +3,7 @@
 package to.pubky.maps.android
 
 import android.app.Application
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +29,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -35,12 +38,14 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import to.pubky.maps.account.SecretStore
 import to.pubky.maps.config.ServerEntry
@@ -99,6 +104,23 @@ class OsmAddPlacePageTest {
 
     private val pin = GeoPoint(47.3722, 8.5446)
     private val mapper = OsmUser(id = 42, displayName = "mapper42")
+    private val controllerScopes = mutableListOf<CoroutineScope>()
+
+    @After
+    fun cancelControllerScopes() {
+        controllerScopes.forEach { it.cancel() }
+        controllerScopes.clear()
+    }
+
+    private fun controllerScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main).also { controllerScopes += it }
+
+    private fun newEditController(
+        edits: OsmEdits,
+        outbox: OsmEditOutbox = MemoryEditOutbox(),
+    ): OsmEditController =
+        OsmEditController(edits, controllerScope(), outbox = outbox, io = Dispatchers.Main).also {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
 
     private fun nameField() = compose.onNode(hasSetTextAction() and hasText("Name", substring = true))
 
@@ -176,7 +198,7 @@ class OsmAddPlacePageTest {
         }
     }
 
-    private fun signedInOsmAccount(scope: CoroutineScope): OsmAccountUi {
+    private fun signedInOsmAccount(): OsmAccountUi {
         val serverUrl = "https://master.apis.dev.openstreetmap.org"
         val auth =
             object : OsmAuthClient {
@@ -209,9 +231,12 @@ class OsmAddPlacePageTest {
             OsmAccountController(
                 authClient = auth,
                 secrets = secrets,
-                scope = scope,
-                io = Dispatchers.Unconfined,
-            ).also { it.start() }
+                scope = controllerScope(),
+                io = Dispatchers.Main,
+            ).also {
+                it.start()
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+            }
         return OsmAccountUi(
             controller = ctrl,
             activeServer = { ServerEntry("OpenStreetMap dev", serverUrl, oauthClientId = "cid") },
@@ -232,8 +257,8 @@ class OsmAddPlacePageTest {
                 tags = mapOf("amenity" to "cafe", "name" to "Café Luna"),
             )
         val edits = FakeEdits(OsmNearbyFetchResult.Loaded(listOf(existing)), OsmEditAnswer.Sent(1L, emptyMap(), OsmId(OsmType.Node, 9001)))
-        val controller =
-            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        val controller = newEditController(edits)
+        val account = signedInOsmAccount()
         val switched = mutableListOf<OsmEditTarget>()
 
         compose.setContent {
@@ -244,7 +269,7 @@ class OsmAddPlacePageTest {
                     onClose = {},
                     onSwitchToEdit = { switched += it },
                     onOpenOsmAccount = {},
-                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    osmAccount = account,
                     activeServerName = "OpenStreetMap dev",
                     activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                 )
@@ -284,8 +309,8 @@ class OsmAddPlacePageTest {
                 OsmNearbyFetchResult.Loaded(listOf(existing)),
                 OsmEditAnswer.Sent(1L, mapOf("amenity" to "cafe", "name" to "Café Luna"), OsmId(OsmType.Node, 9001)),
             )
-        val controller =
-            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        val controller = newEditController(edits)
+        val account = signedInOsmAccount()
 
         compose.setContent {
             PubkyMapsTheme {
@@ -295,7 +320,7 @@ class OsmAddPlacePageTest {
                     onClose = {},
                     onSwitchToEdit = {},
                     onOpenOsmAccount = {},
-                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    osmAccount = account,
                     activeServerName = "OpenStreetMap dev",
                     activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                 )
@@ -336,8 +361,8 @@ class OsmAddPlacePageTest {
                 OsmNearbyFetchResult.Loaded(emptyList()),
                 OsmEditAnswer.Sent(1L, mapOf("tourism" to "camp_site"), OsmId(OsmType.Node, 9002)),
             )
-        val controller =
-            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        val controller = newEditController(edits)
+        val account = signedInOsmAccount()
         compose.setContent {
             PubkyMapsTheme {
                 OsmAddPlaceRoute(
@@ -346,7 +371,7 @@ class OsmAddPlacePageTest {
                     onClose = {},
                     onSwitchToEdit = {},
                     onOpenOsmAccount = {},
-                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    osmAccount = account,
                     activeServerName = "OpenStreetMap dev",
                     activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                     languages = { listOf("en") },
@@ -397,8 +422,8 @@ class OsmAddPlacePageTest {
                 OsmNearbyFetchResult.Loaded(emptyList()),
                 OsmEditAnswer.Sent(1L, mapOf("amenity" to "parking"), OsmId(OsmType.Node, 9003)),
             )
-        val controller =
-            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        val controller = newEditController(edits)
+        val account = signedInOsmAccount()
         var overnight by mutableStateOf(false)
         compose.setContent {
             PubkyMapsTheme {
@@ -409,7 +434,7 @@ class OsmAddPlacePageTest {
                         onClose = {},
                         onSwitchToEdit = {},
                         onOpenOsmAccount = {},
-                        osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                        osmAccount = account,
                         activeServerName = "OpenStreetMap dev",
                         activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                         languages = { listOf("en") },
@@ -449,7 +474,8 @@ class OsmAddPlacePageTest {
     fun offlineUnnamedCategoryQueuesAndDuplicateWaitingReopensWithCreateAnyway() {
         val outbox = MemoryEditOutbox()
         val edits = FakeEdits(OsmNearbyFetchResult.Unreachable, OsmEditAnswer.Unreachable)
-        val controller = OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = outbox, io = Dispatchers.Unconfined)
+        val controller = newEditController(edits, outbox)
+        val account = signedInOsmAccount()
 
         compose.setContent {
             PubkyMapsTheme {
@@ -459,7 +485,7 @@ class OsmAddPlacePageTest {
                     onClose = {},
                     onSwitchToEdit = {},
                     onOpenOsmAccount = {},
-                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    osmAccount = account,
                     activeServerName = "OpenStreetMap dev",
                     activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                 )
@@ -567,8 +593,8 @@ class OsmAddPlacePageTest {
                 OsmNearbyFetchResult.Loaded(emptyList()),
                 OsmEditAnswer.Sent(1L, mapOf("amenity" to "toilets"), OsmId(OsmType.Node, 999)),
             )
-        val dupController =
-            OsmEditController(dupEdits, CoroutineScope(Dispatchers.Unconfined), outbox = dupOutbox, io = Dispatchers.Unconfined)
+        val dupController = newEditController(dupEdits, dupOutbox)
+        val account = signedInOsmAccount()
         compose.setContent {
             PubkyMapsTheme {
                 OsmAddPlaceRoute(
@@ -577,7 +603,7 @@ class OsmAddPlacePageTest {
                     onClose = {},
                     onSwitchToEdit = {},
                     onOpenOsmAccount = {},
-                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    osmAccount = account,
                     activeServerName = "OpenStreetMap dev",
                     activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                     waitingEditId = "dup1",
@@ -616,8 +642,8 @@ class OsmAddPlacePageTest {
                 OsmNearbyFetchResult.Loaded(emptyList()),
                 OsmEditAnswer.NearbyDuplicate(listOf(lateMatch)),
             )
-        val controller =
-            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        val controller = newEditController(edits)
+        val account = signedInOsmAccount()
 
         compose.setContent {
             PubkyMapsTheme {
@@ -627,7 +653,7 @@ class OsmAddPlacePageTest {
                     onClose = {},
                     onSwitchToEdit = {},
                     onOpenOsmAccount = {},
-                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    osmAccount = account,
                     activeServerName = "OpenStreetMap dev",
                     activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                 )
@@ -658,8 +684,8 @@ class OsmAddPlacePageTest {
     fun stateRestorationPreservesAddPlaceDraftAcrossRecreation() {
         val restoration = StateRestorationTester(compose)
         val edits = FakeEdits(OsmNearbyFetchResult.Loaded(emptyList()), OsmEditAnswer.Unreachable)
-        val controller =
-            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        val controller = newEditController(edits)
+        val account = signedInOsmAccount()
 
         restoration.setContent {
             PubkyMapsTheme {
@@ -669,7 +695,7 @@ class OsmAddPlacePageTest {
                     onClose = {},
                     onSwitchToEdit = {},
                     onOpenOsmAccount = {},
-                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    osmAccount = account,
                     activeServerName = "OpenStreetMap dev",
                     activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                 )
@@ -769,8 +795,8 @@ class OsmAddPlacePageTest {
         assertTrue(quickTen.containsAll(listOf("Toilets", "Drinking water", "Bench", "Charging station")))
 
         val edits = FakeEdits(OsmNearbyFetchResult.Loaded(emptyList()), OsmEditAnswer.Unreachable)
-        val controller =
-            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = MemoryEditOutbox(), io = Dispatchers.Unconfined)
+        val controller = newEditController(edits)
+        val account = signedInOsmAccount()
         compose.setContent {
             PubkyMapsTheme {
                 OsmAddPlaceRoute(
@@ -779,7 +805,7 @@ class OsmAddPlacePageTest {
                     onClose = {},
                     onSwitchToEdit = {},
                     onOpenOsmAccount = {},
-                    osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                    osmAccount = account,
                     activeServerName = "OpenStreetMap dev",
                     activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                 )
@@ -821,8 +847,8 @@ class OsmAddPlacePageTest {
                 OsmNearbyFetchResult.Loaded(emptyList()),
                 OsmEditAnswer.Sent(1L, mapOf("amenity" to "toilets"), OsmId(OsmType.Node, 998)),
             )
-        val controller =
-            OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = outbox, io = Dispatchers.Unconfined)
+        val controller = newEditController(edits, outbox)
+        val account = signedInOsmAccount()
         var reopened by mutableStateOf(false)
         var closed = 0
 
@@ -848,7 +874,7 @@ class OsmAddPlacePageTest {
                         onClose = { closed++ },
                         onSwitchToEdit = {},
                         onOpenOsmAccount = {},
-                        osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                        osmAccount = account,
                         activeServerName = "OpenStreetMap dev",
                         activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                         waitingEditId = "maybe-1",
@@ -899,8 +925,8 @@ class OsmAddPlacePageTest {
                     OsmNearbyFetchResult.Loaded(emptyList()),
                     OsmEditAnswer.Sent(1L, mapOf("amenity" to "pharmacy"), OsmId(OsmType.Node, 999)),
                 )
-            val controller =
-                OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = outbox, io = Dispatchers.Unconfined)
+            val controller = newEditController(edits, outbox)
+            val account = signedInOsmAccount()
             compose.setContent {
                 PubkyMapsTheme {
                     OsmAddPlaceRoute(
@@ -909,7 +935,7 @@ class OsmAddPlacePageTest {
                         onClose = {},
                         onSwitchToEdit = {},
                         onOpenOsmAccount = {},
-                        osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                        osmAccount = account,
                         activeServerName = "OpenStreetMap dev",
                         activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                         languages = { listOf("de", "en") },
@@ -931,9 +957,8 @@ class OsmAddPlacePageTest {
                     CategoryPresets.version.first { it > presetsVersionBefore }
                 }
             }
-            compose.waitUntil(timeoutMillis = 30_000) {
-                compose.onAllNodesWithText("Pharmacy").fetchSemanticsNodes().isNotEmpty()
-            }
+            compose.waitForIdle()
+            compose.onNodeWithText("Pharmacy").assertExists()
             assertEquals(emptyList<String>(), mainThreadReads)
             assertTrue(anyReads.isNotEmpty())
         } finally {
@@ -1004,8 +1029,8 @@ class OsmAddPlacePageTest {
                     OsmNearbyFetchResult.Loaded(emptyList()),
                     OsmEditAnswer.Sent(1L, mapOf("amenity" to "pharmacy"), OsmId(OsmType.Node, 999)),
                 )
-            val controller =
-                OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = outbox, io = Dispatchers.Unconfined)
+            val controller = newEditController(edits, outbox)
+            val account = signedInOsmAccount()
             compose.setContent {
                 PubkyMapsTheme {
                     OsmAddPlaceRoute(
@@ -1014,7 +1039,7 @@ class OsmAddPlacePageTest {
                         onClose = {},
                         onSwitchToEdit = {},
                         onOpenOsmAccount = {},
-                        osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                        osmAccount = account,
                         activeServerName = "OpenStreetMap dev",
                         activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                     )
@@ -1031,25 +1056,40 @@ class OsmAddPlacePageTest {
 
             if (presetsFirst) {
                 presetsGate.countDown()
-                compose.waitUntil(timeoutMillis = 30_000) {
-                    CategoryPresets.version.value > presetsVersionBefore && "search/id-presets.tsv.gz" in anyReads
+                runBlocking {
+                    withTimeout(30_000) {
+                        CategoryPresets.version.first { it > presetsVersionBefore }
+                    }
                 }
+                assertTrue("search/id-presets.tsv.gz" in anyReads)
                 compose.waitForIdle()
                 compose.onNodeWithText(expectedLabel).assertDoesNotExist()
                 countriesGate.countDown()
+                runBlocking {
+                    withTimeout(30_000) {
+                        CountryLanguages.version.first { it > countriesVersionBefore }
+                    }
+                }
             } else {
                 countriesGate.countDown()
-                compose.waitUntil(timeoutMillis = 30_000) {
-                    CountryLanguages.version.value > countriesVersionBefore && "search/countries.tsv.gz" in anyReads
+                runBlocking {
+                    withTimeout(30_000) {
+                        CountryLanguages.version.first { it > countriesVersionBefore }
+                    }
                 }
+                assertTrue("search/countries.tsv.gz" in anyReads)
                 compose.waitForIdle()
                 compose.onNodeWithText(expectedLabel).assertDoesNotExist()
                 presetsGate.countDown()
+                runBlocking {
+                    withTimeout(30_000) {
+                        CategoryPresets.version.first { it > presetsVersionBefore }
+                    }
+                }
             }
 
-            compose.waitUntil(timeoutMillis = 30_000) {
-                compose.onAllNodesWithText(expectedLabel).fetchSemanticsNodes().isNotEmpty()
-            }
+            compose.waitForIdle()
+            compose.onNodeWithText(expectedLabel).assertExists()
             assertEquals(emptyList<String>(), mainThreadReads)
             assertTrue("search/id-presets.tsv.gz" in anyReads)
             assertTrue("search/countries.tsv.gz" in anyReads)
@@ -1120,8 +1160,8 @@ class OsmAddPlacePageTest {
                     OsmNearbyFetchResult.Loaded(emptyList()),
                     OsmEditAnswer.Sent(1L, mapOf("amenity" to "pharmacy"), OsmId(OsmType.Node, 999)),
                 )
-            val controller =
-                OsmEditController(edits, CoroutineScope(Dispatchers.Unconfined), outbox = outbox, io = Dispatchers.Unconfined)
+            val controller = newEditController(edits, outbox)
+            val account = signedInOsmAccount()
             var show by mutableStateOf(true)
             compose.setContent {
                 PubkyMapsTheme {
@@ -1132,7 +1172,7 @@ class OsmAddPlacePageTest {
                             onClose = {},
                             onSwitchToEdit = {},
                             onOpenOsmAccount = {},
-                            osmAccount = signedInOsmAccount(CoroutineScope(Dispatchers.Unconfined)),
+                            osmAccount = account,
                             activeServerName = "OpenStreetMap dev",
                             activeServerUrl = "https://master.apis.dev.openstreetmap.org",
                         )
