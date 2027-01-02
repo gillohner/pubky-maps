@@ -2170,6 +2170,70 @@ class BuildLezTests(unittest.TestCase):
                         ["--cuts", str(cuts_p), "--reference-lez", "none", "--strict-cut-shapes", "--out", str(pathlib.Path(td) / "out.tsv.gz")]
                     )
 
+    def test_main_refuses_bad_arguments_before_fetching_any_source(self) -> None:
+        import contextlib
+        import io
+        import re
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            present = pathlib.Path(td) / "present.json"
+            present.write_text("{}", encoding="utf-8")
+            missing = pathlib.Path(td) / "missing.json"
+            bad_args = [
+                # A date that is no YYYY-MM-DD compares wrongly as a string: 2026/12/31 sorts after every ISO date.
+                (["--date", "2026/12/31"], "Invalid --date"),
+                (["--date", "31.12.2026"], "Invalid --date"),
+                (["--date", "2026-02-30"], "Invalid --date"),
+                (["--date", ""], "Invalid --date"),
+                (["--date", "2026-12-31T00:00"], "Invalid --date"),
+                # A reference that is missing or a folder.
+                (["--reference-lez", str(missing)], "Missing reference LEZ dataset"),
+                (["--reference-lez", td], "Missing reference LEZ dataset"),
+                # One of the two French files alone would silently fetch the live French data.
+                (["--reference-lez", "none", "--fr-aires", str(present)], "--fr-aires and --fr-ids"),
+                (["--reference-lez", "none", "--fr-ids", str(present)], "--fr-aires and --fr-ids"),
+                # A given input file that is missing fails before any other source is fetched.
+                (["--reference-lez", "none", "--es-atlas", str(missing)], "--es-atlas"),
+                (["--reference-lez", "none", "--overpass", td], "--overpass"),
+                (["--reference-lez", "none", "--write-cuts", str(pathlib.Path(td) / "cuts.tsv"), "--motorways", str(missing)], "--motorways"),
+            ]
+            for argv, message in bad_args:
+                with self.subTest(argv=argv):
+                    with (
+                        mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
+                        mock.patch.object(build_lez, "fetch_overpass", side_effect=AssertionError("fetched Overpass")),
+                        contextlib.redirect_stdout(io.StringIO()),
+                        self.assertRaisesRegex(RuntimeError, re.escape(message)),
+                    ):
+                        build_lez.main(argv + ["--out", str(pathlib.Path(td) / "out.tsv.gz")])
+
+            # A pipe or device still passes the check and reaches the first fetch, here the UBA page.
+            with (
+                mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
+                self.assertRaisesRegex(AssertionError, "fetched a source"),
+            ):
+                build_lez.main(["--reference-lez", "none", "--fr-aires", "/dev/null", "--fr-ids", "/dev/null", "--out", str(pathlib.Path(td) / "out.tsv.gz")])
+
+    def test_checked_date_keeps_iso_dates_and_defaults_to_utc_today(self) -> None:
+        import datetime as dt
+        import types
+        from unittest import mock
+
+        self.assertEqual("2026-12-31", build_lez._checked_date("2026-12-31"))
+        self.assertEqual("2028-02-29", build_lez._checked_date("2028-02-29"))
+        # Without --date the day is UTC's, as on the weekly CI runner, not the machine's local day.
+        fake_utc = dt.datetime(2026, 12, 31, 23, 30, tzinfo=dt.timezone.utc)
+        fake_local = dt.datetime(2027, 1, 1, 0, 30)
+        fake_datetime = mock.Mock(wraps=dt.datetime)
+        fake_datetime.now = mock.Mock(side_effect=lambda tz=None: fake_utc if tz == dt.timezone.utc else fake_local)
+        fake_date = mock.Mock(wraps=dt.date)
+        fake_date.today = mock.Mock(return_value=fake_local.date())
+        fake_dt = types.SimpleNamespace(datetime=fake_datetime, date=fake_date, timezone=dt.timezone)
+        with mock.patch.object(build_lez, "dt", fake_dt):
+            self.assertEqual("2026-12-31", build_lez._checked_date(None))
+
 
 if __name__ == "__main__":
     unittest.main()

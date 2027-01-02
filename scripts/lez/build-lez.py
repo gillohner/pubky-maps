@@ -3443,6 +3443,34 @@ def fetch_fr_live() -> tuple[dict, str]:
     return aires_json, zfe_csv
 
 
+def _checked_date(raw: str | None) -> str:
+    """The build's --date as YYYY-MM-DD; UTC today when it is not given.
+
+    Phases are compared with it as strings, so a date in any other form (2026/12/31 sorts after every ISO
+    date) would count every phase as in force or none: it is read as a date and written back as YYYY-MM-DD.
+    """
+    if raw is None:
+        return dt.datetime.now(dt.timezone.utc).date().isoformat()
+    try:
+        return dt.date.fromisoformat(raw).isoformat()
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid --date {raw!r}: expected YYYY-MM-DD") from exc
+
+
+INPUT_FILE_OPTIONS = (
+    "uba",
+    "fr_aires",
+    "fr_ids",
+    "ndw",
+    "overpass",
+    "darmstadt",
+    "motorways",
+    "stuttgart_inner",
+    "es_atlas",
+    "uk_ulez",
+)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -3450,7 +3478,7 @@ def main(argv: list[str] | None = None) -> int:
         type=pathlib.Path,
         default=pathlib.Path("androidApp/src/main/assets/routing/lez.tsv.gz"),
     )
-    parser.add_argument("--date", default=dt.date.today().isoformat())
+    parser.add_argument("--date", help="Day the phases are read for, YYYY-MM-DD (default: today, UTC).")
     parser.add_argument("--uba", type=pathlib.Path)
     parser.add_argument("--fr-aires", type=pathlib.Path)
     parser.add_argument("--fr-ids", type=pathlib.Path)
@@ -3474,11 +3502,21 @@ def main(argv: list[str] | None = None) -> int:
         help="Fail instead of warning when a cut zone's source polygon differs from excluded-motorway-cuts.tsv.",
     )
     args = parser.parse_args(argv)
-    # Checked before any source is fetched, so an empty --reference-lez fails at once and offline.
+    # The inputs are checked before any source is fetched, so a wrong one fails at once and offline
+    # instead of after minutes of downloads (or, for --date, not at all). A pipe or device still counts as a file.
+    args.date = _checked_date(args.date)
     ref_arg = str(args.reference_lez).strip()
     if not ref_arg:
         raise RuntimeError("Empty --reference-lez path; pass 'none' to disable reference checks")
     reference_path = None if ref_arg.lower() == "none" else pathlib.Path(ref_arg)
+    if reference_path is not None and (not reference_path.exists() or reference_path.is_dir()):
+        raise RuntimeError(f"Missing reference LEZ dataset: {reference_path}")
+    if bool(args.fr_aires) != bool(args.fr_ids):
+        raise RuntimeError("Pass --fr-aires and --fr-ids together, or neither to fetch the live French data")
+    for option in INPUT_FILE_OPTIONS:
+        path = getattr(args, option)
+        if path is not None and (not path.exists() or path.is_dir()):
+            raise RuntimeError(f"Missing --{option.replace('_', '-')} file: {path}")
 
     source_hashes: dict[str, str] = {}
     if args.write_cuts:
