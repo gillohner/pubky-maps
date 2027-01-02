@@ -9291,4 +9291,168 @@ class SearchControllerTest {
                     ?.uri,
             )
         }
+
+    @Test
+    fun overnightFilterAndScopeTappedBeforeTheNewAreaAnswersListTheAnswersInHandForIt() =
+        runTest {
+            val view1 = GeoBox(8.30, 47.04, 8.36, 47.07)
+            val area1 = SearchArea(GeoPoint(47.055, 8.33), zoom = 13.0, halfDiagonalMeters = 2_500.0, view = view1)
+            val view2 = GeoBox(8.34, 47.04, 8.40, 47.07)
+            val area2 = SearchArea(GeoPoint(47.055, 8.37), zoom = 13.0, halfDiagonalMeters = 2_500.0, view = view2)
+
+            fun spot(
+                id: Long,
+                name: String,
+                lon: Double,
+                fee: String,
+            ) = OfflinePlace(
+                name = name,
+                osm = OsmId(OsmType.Node, id),
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(47.055, lon),
+                facts = mapOf("tourism" to "caravan_site", "fee" to fee),
+            )
+            val west = spot(90401, "West Stop", 8.31, "no")
+            val freeInBoth = spot(90402, "Free Stop", 8.35, "no")
+            val paidInBoth = spot(90403, "Paid Stop", 8.355, "yes")
+            // Every source of the new area waits, so the taps come before its first answer.
+            val newAreaGate = CompletableDeferred<Unit>()
+            var gated = false
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> {
+                        if (gated) newAreaGate.await()
+                        return SourceAnswer.Answered(emptyList(), "photon")
+                    }
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> {
+                        if (gated) newAreaGate.await()
+                        return SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+                    }
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        if (gated) newAreaGate.await()
+                        return SourceAnswer.Answered(listOf(west, freeInBoth, paidInBoth), "overpass")
+                    }
+                }
+            val c = SearchController(search, InMemoryRecentSearchStore(), this, io = UnconfinedTestDispatcher(testScheduler))
+            c.searchOvernight(area1)
+            advanceUntilIdle()
+            c.resultsFitted(OVERNIGHT_QUERY)
+            c.mapMovedByUser()
+            gated = true
+            c.searchThisArea(area2)
+            runCurrent()
+            assertTrue(c.state.value.searching)
+            assertEquals(
+                setOf("Free Stop", "Paid Stop"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+
+            // A filter tapped while the new area is still asked lists only the spots that match it.
+            c.toggleOvernightFilter(OvernightFilter.Free)
+            assertEquals(
+                listOf("Free Stop"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+            c.toggleOvernightFilter(OvernightFilter.Free)
+
+            // Everywhere lists the answers elsewhere again; unpicking it ends the stay in the area.
+            c.setScope(SearchScope.Everywhere)
+            assertEquals(
+                setOf("West Stop", "Free Stop", "Paid Stop"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+            assertFalse(c.state.value.searchedThisArea)
+            c.setScope(SearchScope.AreaFirst)
+            assertFalse(c.state.value.searchedThisArea)
+
+            newAreaGate.complete(Unit)
+            advanceUntilIdle()
+            assertFalse(c.state.value.searching)
+        }
+
+    @Test
+    fun searchThisAreaDecidesAKindOfPlaceWithTheNewAreasLanguages() =
+        runTest {
+            val berlin =
+                SearchArea(
+                    GeoPoint(52.5200, 13.4050),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 1_200.0,
+                    view = GeoBox(13.385, 52.510, 13.425, 52.530),
+                )
+            val tokyo =
+                SearchArea(
+                    GeoPoint(35.6812, 139.7671),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 1_200.0,
+                    view = GeoBox(139.747, 35.671, 139.787, 35.691),
+                )
+            val pharmacyIn: (SearchArea, Long) -> OfflinePlace = { a, id ->
+                OfflinePlace(
+                    name = "Pharmacy $id",
+                    osm = OsmId(OsmType.Node, id),
+                    key = "amenity",
+                    value = "pharmacy",
+                    category = "Pharmacy",
+                    point = a.centre,
+                )
+            }
+            search.photonEmpty = true
+            search.pinakesEmpty = true
+            search.overpassResult = SourceAnswer.Answered(listOf(pharmacyIn(berlin, 601), pharmacyIn(tokyo, 602)), "overpass")
+            val c =
+                SearchController(
+                    search,
+                    recents,
+                    this,
+                    health = health,
+                    languagesFor = { a -> CountryLanguages.languagesFor(a.centre, "en") },
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+            // "Apotheke" is a kind of place in Berlin, but only a word in Tokyo (Japanese and English).
+            assertNull(searchCategoryOf("apotheke", CountryLanguages.languagesFor(tokyo.centre, "en")))
+            c.onQueryChange("apotheke", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+            assertNotNull(c.state.value.categoryOnMap)
+            c.resultsFitted("apotheke")
+            c.mapMovedByUser()
+            c.searchThisArea(tokyo)
+            assertFalse(c.state.value.searchedThisArea, "a name in Tokyo's languages does not stay in the area")
+            advanceUntilIdle()
+            assertFalse(c.state.value.searchedThisArea)
+
+            // "薬局" is a word in Berlin (German and English) and a kind of place in Tokyo.
+            assertNull(searchCategoryOf("薬局", CountryLanguages.languagesFor(berlin.centre, "en")))
+            c.startEditing()
+            c.onQueryChange("薬局", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+            c.resultsFitted("薬局")
+            c.mapMovedByUser()
+            c.searchThisArea(tokyo)
+            assertTrue(c.state.value.searchedThisArea, "a kind of place in Tokyo's languages stays in the area")
+        }
 }

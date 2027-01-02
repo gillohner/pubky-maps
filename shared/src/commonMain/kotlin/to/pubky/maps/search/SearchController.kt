@@ -1215,7 +1215,10 @@ class SearchController(
         val text = s.resultsQuery.trim()
         val searchText = (parseGeoInput(text, area.centre) as? GeoInput.Query)?.text ?: text
         cancelSearch()
-        val isCategory = s.overnightView || s.resolvedCategory() != null || s.effectiveResultsCategory() != null
+        // Decided as [run] will decide it, with the new area's languages: a word can be a kind of
+        // place in one region and a name in another.
+        val isCategory =
+            s.overnightView || (!s.asksPinakesOnly(searchText) && categoryAskedFor(searchText, area, s.filters) != null)
         val staysInArea = isCategory && area.view != null
         _state.update {
             val view = area.view
@@ -1288,6 +1291,10 @@ class SearchController(
                 overnightAwaitingAreaAnswer = updated.overnightView && keepFocusedUri == null && keepHeldUri == null,
             )
         }
+        // The answers in hand, ranked for the new area until its own come: a filter or scope tapped
+        // meanwhile lists them again for it (inView against the new view) instead of keeping rows
+        // that do not match.
+        shown = shown?.takeIf { it.results === s.results }?.copy(area = area, results = state.value.results)
         startSearch(searchText, area, wait = false)
     }
 
@@ -2677,6 +2684,21 @@ class SearchController(
             .filter { it.inView == false && it.place.point != null }
             .minByOrNull { distanceMeters(area.centre, checkNotNull(it.place.point)) }
 
+    /**
+     * The kind of place [text] asks for in [area] (its country's languages, then English); null for
+     * a search for events. [run] and [searchThisArea] decide it the same way.
+     */
+    private fun categoryAskedFor(
+        text: String,
+        area: SearchArea,
+        filters: SearchFilters,
+    ): SearchCategory? {
+        val tagSearch = parseTagSearch(text)
+        if (isEventSearch(text) || tagSearch?.eventsOnly == true || filters.type == SearchTypeFilter.Events) return null
+        val categoryText = tagSearch?.text ?: if (tagSearch == null) text else ""
+        return searchCategoryIfLoaded(categoryText, languagesFor(area))
+    }
+
     /** Asks both sources; the list updates as each answers. */
     private suspend fun run(
         text: String,
@@ -2694,12 +2716,8 @@ class SearchController(
         val filters = current.filters
         // Events, Pubky `#tag` searches and active tag/event filter chips ask Pinakes alone,
         // while keeping any category extracted from the non-tag query words for rule/length filtering.
-        val tagSearch = parseTagSearch(text)
         val pinakesOnly = current.asksPinakesOnly(text)
-        val eventsOnlyQuery =
-            isEventSearch(text) || tagSearch?.eventsOnly == true || filters.type == SearchTypeFilter.Events
-        val categoryText = tagSearch?.text ?: if (tagSearch == null) text else ""
-        val category = if (eventsOnlyQuery) null else searchCategoryIfLoaded(categoryText, languagesFor(area))
+        val category = categoryAskedFor(text, area, filters)
         val askCategorySources = !pinakesOnly && category != null
         if ((askCategorySources && category.isOvernightCategory()) || filters.overnight.openNow) {
             ensureTimeZonesLoaded()

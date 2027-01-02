@@ -75,11 +75,13 @@ class OvernightViewScreenshotTest {
         photo: Boolean = true,
         pickingSpot: Boolean = false,
         emptyArea: Boolean = false,
+        pinakesDown: Boolean = false,
     ) {
         val theme = if (dark) "dark" else "light"
         val variant =
             (if (pickingSpot) "-add-spot" else "") +
                 (if (emptyArea) "-empty-area" else "") +
+                (if (pinakesDown) "-pinakes-down" else "") +
                 (if (staySpot) "-stay-spot" else "") +
                 (if (largeFont) "-large-font" else "") +
                 (if (firstName != null) "-long-name" else "") +
@@ -98,7 +100,10 @@ class OvernightViewScreenshotTest {
                     if (pickingSpot) {
                         OvernightViewSampleScreen(sampleState, ulm, pickingSpot = true)
                     } else if (emptyArea) {
-                        OvernightViewSampleScreen(emptyAreaState, ulm)
+                        OvernightViewSampleScreen(
+                            if (pinakesDown) emptyAreaState.copy(pinakes = SourceState.Unreachable) else emptyAreaState,
+                            ulm,
+                        )
                     } else if (staySpot) {
                         OvernightViewSampleScreen(staySpotState, katoomba)
                     } else {
@@ -401,4 +406,10 @@ class OvernightViewScreenshotTest {
 
     @Test
     fun overnightEmptyAreaTabletDark() = capture(Device.Tablet, dark = true, emptyArea = true)
+
+    @Test
+    fun overnightEmptyAreaPinakesDownPhoneLight() = capture(Device.Phone, dark = false, emptyArea = true, pinakesDown = true)
+
+    @Test
+    fun overnightEmptyAreaPinakesDownPhoneDark() = capture(Device.Phone, dark = true, emptyArea = true, pinakesDown = true)
 }

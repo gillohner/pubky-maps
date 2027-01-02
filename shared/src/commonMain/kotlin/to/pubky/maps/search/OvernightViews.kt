@@ -561,7 +561,13 @@ private fun OvernightEmptyCard(
         inArea &&
             !state.filters.hasOvernightFilter &&
             state.hiddenTooShortCount == 0 &&
-            (!state.offline || state.offlineMaps == SourceState.Answered)
+            // Said only when the places to stay could be read: offline from the offline maps, online
+            // with Pinakes and Overpass answering; with one of them down, its outage is the line.
+            if (state.offline) {
+                state.offlineMaps == SourceState.Answered
+            } else {
+                state.pinakes != SourceState.Unreachable && state.overpass != SourceState.Unreachable
+            }
     val line = if (showAreaEmpty) "No places to stay in this area" else (status ?: "No overnight spots found")
     val secondaryStatus = status?.takeIf { showAreaEmpty }
     val nearest = state.nearestOvernightElsewhere

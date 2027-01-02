@@ -225,6 +225,14 @@ It takes the place of a lower notice (a missing service, an update), waits under
 and shows 8 dp under "The map could not load". With the results sheet raised to full height the chip
 is under it, and TalkBack skips it there.
 
+The empty card says "No places to stay in this area" only when the places to stay could be read:
+online when Pubky places and map places did not fail, offline when the offline maps answered. With
+one of them down, the card names that outage instead ("Pubky places are not answering", "Map
+places are not answering") and keeps **Show nearest**. A filter or **This area** / **Everywhere**
+tapped before the new area answers lists the places already found again for the new area. Whether
+the text is a kind of place is decided with the new area's languages: "apotheke" stays in the area
+in Berlin but is searched as a name in Tokyo, "薬局" the other way round.
+
 ### A kind of place
 
 A search for a kind of place ("cafe", "restaurants", "apotheke", "farmacia", "薬局", "ATM", "toilet")

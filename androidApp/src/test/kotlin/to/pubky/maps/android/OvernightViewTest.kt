@@ -824,7 +824,44 @@ class OvernightViewTest {
     }
 
     @Test
-    fun emptyAreaStillSaysNoPlacesToStayWhenPinakesIsUnreachable() {
+    fun emptyAreaNamesTheOutageInsteadOfNoPlacesToStayWhenPinakesIsUnreachable() {
+        emptyAreaWithOneSourceDown(pinakes = SourceState.Unreachable, overpass = SourceState.Answered)
+
+        compose.onNodeWithText("Pubky places are not answering").assertIsDisplayed()
+        compose.onNodeWithText("No places to stay in this area").assertDoesNotExist()
+        compose.onNodeWithText("Show nearest: Wohnmobilstellplatz Donaubad", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyAreaNamesTheOutageInsteadOfNoPlacesToStayWhenOverpassIsUnreachable() {
+        emptyAreaWithOneSourceDown(pinakes = SourceState.Answered, overpass = SourceState.Unreachable)
+
+        compose.onNodeWithText("Map places are not answering").assertIsDisplayed()
+        compose.onNodeWithText("No places to stay in this area").assertDoesNotExist()
+        compose.onNodeWithText("Show nearest: Wohnmobilstellplatz Donaubad", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun emptyAreaSaysNoPlacesToStayOfflineWhenTheOfflineMapsAnswered() {
+        emptyAreaWithOneSourceDown(
+            photon = SourceState.Unreachable,
+            pinakes = SourceState.Unreachable,
+            overpass = SourceState.Unreachable,
+            offlineMaps = SourceState.Answered,
+        )
+
+        compose.onNodeWithText("No places to stay in this area").assertIsDisplayed()
+        compose.onNodeWithText("Search is offline: places from your offline maps").assertIsDisplayed()
+        compose.onNodeWithText("Show nearest: Wohnmobilstellplatz Donaubad", substring = true).assertIsDisplayed()
+    }
+
+    /** An Overnight view that Search this area left empty, with the sources in these states. */
+    private fun emptyAreaWithOneSourceDown(
+        pinakes: SourceState,
+        overpass: SourceState,
+        photon: SourceState = SourceState.Answered,
+        offlineMaps: SourceState = SourceState.Idle,
+    ) {
         val emptyState =
             SearchState(
                 mode = SearchMode.Results,
@@ -835,9 +872,10 @@ class OvernightViewTest {
                 searchedThisArea = true,
                 results = emptyList(),
                 nearestOvernightElsewhere = spot1,
-                photon = SourceState.Answered,
-                pinakes = SourceState.Unreachable,
-                overpass = SourceState.Answered,
+                photon = photon,
+                pinakes = pinakes,
+                overpass = overpass,
+                offlineMaps = offlineMaps,
             )
         compose.setContent {
             Harness(
@@ -846,10 +884,6 @@ class OvernightViewTest {
             )
         }
         compose.waitForIdle()
-
-        compose.onNodeWithText("No places to stay in this area").assertIsDisplayed()
-        compose.onNodeWithText("Pubky places are not answering").assertIsDisplayed()
-        compose.onNodeWithText("Show nearest: Wohnmobilstellplatz Donaubad", substring = true).assertIsDisplayed()
     }
 
     @Test
