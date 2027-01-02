@@ -212,6 +212,11 @@ data class SearchState(
      */
     val heldOvernightUri: String? = null,
     /**
+     * True after **Search this area** dropped the previously held card while leftover rows or marks
+     * remain in view, until the new area's first result or settled search publishes.
+     */
+    internal val overnightAwaitingAreaAnswer: Boolean = false,
+    /**
      * Counts explicit Overnight focus actions (swiping cards, tapping a pin, or Show nearest) so
      * the Overnight focus camera effect moves the map only for user actions, never after Search this
      * area, filter changes, slower source updates, or returning from Add a spot.
@@ -378,12 +383,16 @@ data class SearchState(
         }
 
     internal fun reconciledHeldOvernightUri(focusedUri: String? = focusedOvernightUri): String? {
-        if (!overnightView || focusedUri != null) return null
+        if (!overnightView || focusedUri != null || !resultsAreCurrent) return null
         val currentListed = listed
         return when (mode) {
             SearchMode.Results -> {
                 heldOvernightUri?.takeIf { uri -> currentListed.any { it.place.uri == uri } }
-                    ?: currentListed.firstOrNull()?.place?.uri
+                    ?: currentListed
+                        .firstOrNull()
+                        ?.place
+                        ?.uri
+                        ?.takeIf { !overnightAwaitingAreaAnswer }
             }
 
             // Preserve an already-held card while temporarily in Editing or Selected (e.g. Add a spot)
@@ -728,6 +737,7 @@ class SearchController(
                 overnightView = false,
                 focusedOvernightUri = null,
                 heldOvernightUri = null,
+                overnightAwaitingAreaAnswer = false,
                 overnightFocusMovedFor = it.overnightFocusPicks,
                 searchedThisArea = false,
                 nearestOvernightElsewhere = null,
@@ -813,6 +823,7 @@ class SearchController(
                 it.copy(
                     focusedOvernightUri = result.place.uri,
                     heldOvernightUri = null,
+                    overnightAwaitingAreaAnswer = false,
                     overnightFocusPicks = it.overnightFocusPicks + 1,
                 )
             } else {
@@ -854,6 +865,7 @@ class SearchController(
                 scopePickedFor = if (overnightView) null else it.scopePickedFor,
                 focusedOvernightUri = null,
                 heldOvernightUri = null,
+                overnightAwaitingAreaAnswer = false,
                 overnightFocusMovedFor = it.overnightFocusPicks,
                 searchedThisArea = false,
                 nearestOvernightElsewhere = null,
@@ -961,6 +973,7 @@ class SearchController(
                 marksRead = false,
                 focusedOvernightUri = if (it.overnightView) result.place.uri else it.focusedOvernightUri,
                 heldOvernightUri = if (it.overnightView) null else it.heldOvernightUri,
+                overnightAwaitingAreaAnswer = if (it.overnightView) false else it.overnightAwaitingAreaAnswer,
             )
         }
     }
@@ -1266,7 +1279,14 @@ class SearchController(
                     rankedHiddenTooShortOsmIds = emptySet(),
                     markedTooShort = emptyList(),
                 )
-            updated.copy(heldOvernightUri = updated.reconciledHeldOvernightUri(keepFocusedUri))
+            val keepHeldUri =
+                it.heldOvernightUri?.takeIf { uri ->
+                    updated.overnightView && keepFocusedUri == null && updated.listed.any { r -> r.place.uri == uri }
+                }
+            updated.copy(
+                heldOvernightUri = keepHeldUri,
+                overnightAwaitingAreaAnswer = updated.overnightView && keepFocusedUri == null && keepHeldUri == null,
+            )
         }
         startSearch(searchText, area, wait = false)
     }
@@ -1343,6 +1363,7 @@ class SearchController(
                     rankedHiddenTooShortOsmIds = ranked.hiddenTooShortOsmIds,
                     focusedOvernightUri = nextFocusUri,
                     heldOvernightUri = null,
+                    overnightAwaitingAreaAnswer = false,
                     overnightFocusPicks = s.overnightFocusPicks + 1,
                     tagFacets = activeFacets(from.answers, SearchScope.AreaFirst),
                     pinakesItemCount = activePinakesCount(from.answers, SearchScope.AreaFirst),
@@ -1836,15 +1857,17 @@ class SearchController(
                         mapTooFarForMarks = s.mapTooFarForMarks,
                     )
                 } else {
-                    val clearedFocusedUri = s.focusedOvernightUri?.takeIf { uri -> remaining.any { it.place.uri == uri } }
                     val next =
                         s.copy(
                             results = remaining,
                             selected = clearedSelection,
                             mode = nextMode,
-                            focusedOvernightUri = clearedFocusedUri,
                         )
-                    next.copy(heldOvernightUri = next.reconciledHeldOvernightUri(clearedFocusedUri))
+                    val clearedFocusedUri = s.focusedOvernightUri?.takeIf { uri -> next.listed.any { it.place.uri == uri } }
+                    next.copy(
+                        focusedOvernightUri = clearedFocusedUri,
+                        heldOvernightUri = next.reconciledHeldOvernightUri(clearedFocusedUri),
+                    )
                 }
             }
         shown =
@@ -2155,15 +2178,21 @@ class SearchController(
                 resultsViewKnown = area.view != null,
                 nearestOvernightElsewhere = ranked.nearestElsewhere,
             )
+        val settledAwaiting =
+            if (next.overnightAwaitingAreaAnswer && (next.results.isNotEmpty() || next.sourcesSettled)) {
+                next.copy(overnightAwaitingAreaAnswer = false)
+            } else {
+                next
+            }
         val settledFocusUri =
-            if (!next.searching && next.overnightView && next.focusedOvernightUri != null &&
-                next.listed.none { it.place.uri == next.focusedOvernightUri }
+            if (!settledAwaiting.searching && settledAwaiting.overnightView && settledAwaiting.focusedOvernightUri != null &&
+                settledAwaiting.listed.none { it.place.uri == settledAwaiting.focusedOvernightUri }
             ) {
                 null
             } else {
-                next.focusedOvernightUri
+                settledAwaiting.focusedOvernightUri
             }
-        val withFocus = next.copy(focusedOvernightUri = settledFocusUri)
+        val withFocus = settledAwaiting.copy(focusedOvernightUri = settledFocusUri)
         return withFocus.copy(
             heldOvernightUri = withFocus.reconciledHeldOvernightUri(settledFocusUri),
             tagFacets = activeFacets(answers, withFocus.listedScope),
