@@ -258,6 +258,10 @@ private fun OvernightFilterIcon(
             Icon(AppIcons.Bedtime, contentDescription = null, tint = tint)
         }
 
+        OvernightFilter.Nature -> {
+            Icon(AppIcons.Forest, contentDescription = null, tint = tint)
+        }
+
         OvernightFilter.OpenNow -> {
             Icon(AppIcons.Schedule, contentDescription = null, tint = tint)
         }

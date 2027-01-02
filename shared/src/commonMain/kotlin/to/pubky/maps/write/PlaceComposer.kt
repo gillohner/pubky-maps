@@ -184,6 +184,7 @@ data class PlaceComposerDraft(
     val earlierDateText: String = "",
     val quiet: SleptQuiet? = null,
     val level: SleptLevel? = null,
+    val surroundings: SleptSurroundings? = null,
     val legalSigns: SleptLegalSigns? = null,
     /** Where a stay on a point of its own is written ([WriteTarget.pointPage]); places keep their own link. */
     val spot: SleptSpot = SleptSpot.Rounded,
@@ -254,6 +255,7 @@ data class PlaceComposerDraft(
                     level = level,
                     legalSigns = legalSigns,
                     note = text,
+                    surroundings = surroundings,
                 )
             }
         }
@@ -419,6 +421,11 @@ class PlaceComposerState(
         draft = draft.copy(level = if (draft.level == value) null else value)
     }
 
+    fun toggleSurroundings(value: SleptSurroundings) {
+        if (posting) return
+        draft = draft.copy(surroundings = if (draft.surroundings == value) null else value)
+    }
+
     fun toggleLegalSigns(value: SleptLegalSigns) {
         if (posting) return
         draft = draft.copy(legalSigns = if (draft.legalSigns == value) null else value)
@@ -521,10 +528,11 @@ class PlaceComposerState(
                         state.draft.level?.name,
                         state.draft.legalSigns?.name,
                         state.draft.spot.name,
+                        state.draft.surroundings?.name,
                     )
                 },
                 restore = { saved ->
-                    if (saved.size != 6 && saved.size != 12 && saved.size != 13) return@listSaver null
+                    if (saved.size != 6 && saved.size != 12 && saved.size != 13 && saved.size != 14) return@listSaver null
                     val placeUri =
                         when (val raw = saved[0]) {
                             null -> null
@@ -564,12 +572,17 @@ class PlaceComposerState(
                             val spot =
                                 (saved.getOrNull(12) as? String)?.let { name -> SleptSpot.entries.firstOrNull { it.name == name } }
                                     ?: SleptSpot.Rounded
+                            val surroundings =
+                                (saved.getOrNull(13) as? String)?.let { name ->
+                                    SleptSurroundings.entries.firstOrNull { it.name == name }
+                                }
                             PlaceComposerDraft(
                                 mode = mode,
                                 nightChoice = night,
                                 earlierDateText = earlier,
                                 quiet = quiet,
                                 level = level,
+                                surroundings = surroundings,
                                 legalSigns = signs,
                                 spot = spot,
                             )
@@ -635,6 +648,7 @@ fun PlaceComposerSheet(
     onEarlierDateChange: (String) -> Unit = {},
     onQuietToggle: (SleptQuiet) -> Unit = {},
     onLevelToggle: (SleptLevel) -> Unit = {},
+    onSurroundingsToggle: (SleptSurroundings) -> Unit = {},
     onLegalSignsToggle: (SleptLegalSigns) -> Unit = {},
     /** Set on a point of its own (a dropped pin, typed coordinates): a stay offers to round its spot. */
     onSpotChange: ((SleptSpot) -> Unit)? = null,
@@ -721,6 +735,7 @@ fun PlaceComposerSheet(
                 onEarlierDateChange = onEarlierDateChange,
                 onQuietToggle = onQuietToggle,
                 onLevelToggle = onLevelToggle,
+                onSurroundingsToggle = onSurroundingsToggle,
                 onLegalSignsToggle = onLegalSignsToggle,
                 onSpotChange = onSpotChange,
                 roundedPoint = roundedPoint,
@@ -843,6 +858,7 @@ private fun PlaceComposerBody(
     onEarlierDateChange: (String) -> Unit,
     onQuietToggle: (SleptQuiet) -> Unit,
     onLevelToggle: (SleptLevel) -> Unit,
+    onSurroundingsToggle: (SleptSurroundings) -> Unit,
     onLegalSignsToggle: (SleptLegalSigns) -> Unit,
     onSpotChange: ((SleptSpot) -> Unit)?,
     roundedPoint: GeoPoint?,
@@ -883,6 +899,7 @@ private fun PlaceComposerBody(
                 onEarlierDateChange = onEarlierDateChange,
                 onQuietToggle = onQuietToggle,
                 onLevelToggle = onLevelToggle,
+                onSurroundingsToggle = onSurroundingsToggle,
                 onLegalSignsToggle = onLegalSignsToggle,
                 onSpotChange = onSpotChange,
                 roundedPoint = roundedPoint,
@@ -1232,6 +1249,7 @@ private fun SleptHereFields(
     onEarlierDateChange: (String) -> Unit,
     onQuietToggle: (SleptQuiet) -> Unit,
     onLevelToggle: (SleptLevel) -> Unit,
+    onSurroundingsToggle: (SleptSurroundings) -> Unit,
     onLegalSignsToggle: (SleptLegalSigns) -> Unit,
     onSpotChange: ((SleptSpot) -> Unit)?,
     roundedPoint: GeoPoint?,
@@ -1319,6 +1337,14 @@ private fun SleptHereFields(
         label = { it.label },
         enabled = editable,
         onToggle = onLevelToggle,
+    )
+    SleptChipGroup(
+        title = "Surroundings",
+        entries = SleptSurroundings.entries,
+        selected = draft.surroundings,
+        label = { it.label },
+        enabled = editable,
+        onToggle = onSurroundingsToggle,
     )
     SleptChipGroup(
         title = "Legal signs seen",

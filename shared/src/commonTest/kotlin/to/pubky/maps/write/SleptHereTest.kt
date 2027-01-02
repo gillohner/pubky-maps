@@ -321,4 +321,63 @@ class SleptHereTest {
         assertEquals("Slept here · 2026-12-30\n★ 4", sentText)
         assertEquals(0, sentRating)
     }
+
+    @Test
+    fun surroundingsRoundTripsAndTogglesInComposer() {
+        val inNature =
+            formatSleptHerePost(
+                nightDate = LocalDate(2026, 12, 30),
+                rating = 9,
+                quiet = SleptQuiet.Quiet,
+                level = SleptLevel.Level,
+                surroundings = SleptSurroundings.InNature,
+                legalSigns = SleptLegalSigns.NoneSeen,
+            )
+        assertEquals("Slept here · 2026-12-30\n★ 4.5 · Quiet · Level · In nature · No signs seen", inNature)
+        assertEquals(
+            SleptHerePost(
+                nightDate = LocalDate(2026, 12, 30),
+                rating = 9,
+                quiet = SleptQuiet.Quiet,
+                level = SleptLevel.Level,
+                surroundings = SleptSurroundings.InNature,
+                legalSigns = SleptLegalSigns.NoneSeen,
+            ),
+            parseSleptHerePost(inNature),
+        )
+
+        val town =
+            formatSleptHerePost(
+                nightDate = LocalDate(2026, 12, 29),
+                surroundings = SleptSurroundings.TownOrRoad,
+            )
+        assertEquals("Slept here · 2026-12-29\nTown or road", town)
+        assertEquals(
+            SleptHerePost(nightDate = LocalDate(2026, 12, 29), surroundings = SleptSurroundings.TownOrRoad),
+            parseSleptHerePost(town),
+        )
+
+        // Wrong token order or duplicate surroundings are left ordinary posts.
+        assertNull(parseSleptHerePost("Slept here · 2026-12-30\nIn nature · Level"))
+        assertNull(parseSleptHerePost("Slept here · 2026-12-30\nIn nature · Town or road"))
+
+        val state = PlaceComposerState(placeUri = "geo:47.066,8.407")
+        state.openSleptHere()
+        state.toggleSurroundings(SleptSurroundings.InNature)
+        assertEquals(SleptSurroundings.InNature, state.activeDraft().surroundings)
+        state.toggleSurroundings(SleptSurroundings.InNature)
+        assertNull(state.activeDraft().surroundings)
+        state.toggleSurroundings(SleptSurroundings.TownOrRoad)
+        var sent: String? = null
+        state.submit(
+            target = WriteTarget("geo:47.066,8.407", null),
+            targetUri = "geo:47.066,8.407",
+            typedPosts = false,
+            today = today,
+        ) { _, text, _, _, onQueued ->
+            sent = text
+            onQueued(true)
+        }
+        assertEquals("Slept here · 2026-12-30\nTown or road", sent)
+    }
 }

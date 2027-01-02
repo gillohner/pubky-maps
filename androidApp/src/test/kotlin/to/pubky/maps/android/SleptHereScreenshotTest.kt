@@ -55,6 +55,7 @@ import to.pubky.maps.write.SleptLevel
 import to.pubky.maps.write.SleptNightChoice
 import to.pubky.maps.write.SleptQuiet
 import to.pubky.maps.write.SleptSpot
+import to.pubky.maps.write.SleptSurroundings
 import to.pubky.maps.write.formatSleptHerePost
 import to.pubky.maps.write.roundedSpot
 
@@ -264,6 +265,7 @@ class SleptHereScreenshotTest {
                                 rating = 8,
                                 quiet = SleptQuiet.Quiet,
                                 level = SleptLevel.Level,
+                                surroundings = SleptSurroundings.InNature,
                                 legalSigns = SleptLegalSigns.NoneSeen,
                                 note = "Gravel lay-by off the road, room for two vans.",
                             ),
@@ -301,6 +303,7 @@ class SleptHereScreenshotTest {
                 nightChoice = SleptNightChoice.LastNight,
                 quiet = SleptQuiet.Quiet,
                 level = SleptLevel.Level,
+                surroundings = SleptSurroundings.InNature,
                 legalSigns = SleptLegalSigns.Allowed,
             )
         val slot =

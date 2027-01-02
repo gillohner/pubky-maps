@@ -372,21 +372,22 @@ is a café and a restaurant); Overpass finds only a place whose tag is that valu
   sites; tapping **Open now** finishes loading bundled time zones when needed and re-filters),
   **Open all year** (`seasonal=no`, or `opening_hours=24/7` with no `seasonal`; a site whose tags
   say nothing about toilets, showers, dogs, a laundry or the season is left out by those filters; the season
-  values are those the place page reads as "Open all year", such as `year_round`) and
+  values are those the place page reads as "Open all year", such as `year_round`),
+  **Nature** (stay spots most of whose answered stays say `In nature` and OpenStreetMap campsites tagged `backcountry=yes|designated`; when stays could not be read online it says `"Can't reach stays on Pubky for Nature"`) and
   **No campsites** (omitted when searching strictly for campsites) filter chips that narrow the
   results locally without extra server calls while hiding untagged base-map badges and clear when
   switching to **Events** or a `#tag` (when all in-view results are filtered out, the list falls
   back to nearby matches or reports `"Nothing in this area matches …"` / `"No overnight places
   match …"`; offline, when the offline maps hold none of the tags a chosen **Power**, **Water**,
-  **Dump**, **Toilets**, **Showers**, **Dogs allowed** or **Laundry** filter reads, such as an area saved before
+  **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry** or **Nature** filter reads, such as an area saved before
   showers were kept, the line says so instead: `"Your offline maps don't say which sites have
-  showers"`, also along the route). The map marks only the motorhome
+  showers"` or `"Your offline maps don't say which sites are in nature"`, also along the route). The map marks only the motorhome
   sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the
   campsites and car parks too, with the same motorhome details as other motorhome results. Tapping
   **Overnight** on the search page opens the dedicated Overnight map view directly from the map:
   instead of a draggable results list, pins show price (`"Free"`, short fee, or `"Paid"`) or kind,
   a single horizontal row of 48 dp filters (**Free** as a round-ended pill, plus icons for
-  **Power**, **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Quiet** (a moon), **Open now**,
+  **Power**, **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Quiet** (a moon), **Nature** (trees), **Open now**,
   **Open all year**, **No campsites**, each named for TalkBack and on a long press) sits under the bar on a
   phone and beside it on a wide screen (all in view on a landscape tablet); where they do not all
   fit it scrolls sideways out to the screen's edge, fading out towards a side while more filters
@@ -427,8 +428,8 @@ is a café and a restaurant); Overpass finds only a place whose tag is that valu
   **Stay spot** with a bed icon and how many stays it holds ("2 stays"); a spot Pubky places list
   themselves is one row under the name they give it (if any), with the same stays. Its Overnight card also
   has the mean of the stays' stars with how many gave any when more than one ("4.3 (2)"), the
-  newest night slept there ("Last stay 30 Dec 2026"), how quiet and how level it is as most stays
-  that said so said ("Quiet", "Some noise" or "Noisy"; "Level ground" or "Sloped"; a tie goes to
+  newest night slept there ("Last stay 30 Dec 2026"), how quiet, how level and what surroundings it has as most stays
+  that said so said ("Quiet", "Some noise" or "Noisy"; "Level ground" or "Sloped"; "In nature" or "Town or road"; a tie goes to
   the newest answer) and the photo of the newest stay that has one, all read from the same Posts
   with no request of their own. **Quiet**, offered where the search lists stay spots (an Overnight,
   motorhome or campsite search of the map in view and the Overnight view; not along a route, nor
@@ -450,9 +451,9 @@ is a café and a restaurant); Overpass finds only a place whose tag is that valu
   with no campsite says "nothing found" only once they are in; the search waits for them at most
   8 seconds, and spots that cannot be read add no line of their own. A card you chose or the first
   card already shown in the Overnight view stays when a spot comes in. A stay spot says nothing of
-  fees, services or hours, so **Free**, **Power** and the other filters except **No campsites**
-  leave it out: with one of them on no spot is asked, and taking the last such filter off asks
-  for them then.
+  fees, services or hours, so **Free**, **Power** and the other filters except **Quiet**, **Nature**
+  and **No campsites** leave it out: with one of them on no spot is asked, and taking the last
+  such filter off asks for them then.
 - Kinds that are often unnamed on OpenStreetMap (`atm`, `toilets`, `drinking_water`, `bench`,
   `post_box`, `recycling`, `parking`, `bicycle_parking`, `charging_station`, `caravan_site`,
   `sanitary_dump_station`, `water_point`, `shelter`,

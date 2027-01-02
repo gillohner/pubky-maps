@@ -997,6 +997,13 @@ private fun emptyOvernightFilterMessage(state: SearchState): String {
             "Quiet comes from stays on Pubky, which need a connection"
         }
 
+        state.filters.overnight.nature &&
+            state.filters.overnight.canListStaySpot &&
+            !state.offline &&
+            state.staySpots == SourceState.Unreachable -> {
+            "Can't reach stays on Pubky for Nature"
+        }
+
         state.offline && state.offlineMaps == SourceState.Answered -> {
             state.filters.overnight.offlineMissingLine(state.offlineOvernightWithoutFacts) ?: if (inArea) {
                 "Nothing in this area of your offline maps matches $summary"

@@ -1855,6 +1855,30 @@ class MotorhomeDetailsAndSearchTest {
     }
 
     @Test
+    fun backcountryReadsAsPlacePageLineAndMatchesNatureFilter() {
+        fun line(vararg facts: Pair<String, String>) = OsmDetails.from(mapOf("tourism" to "camp_site") + facts)?.backcountry
+        assertEquals("Backcountry", line("backcountry" to "yes"))
+        assertEquals("Backcountry", line("backcountry" to "designated"))
+        assertNull(line("backcountry" to "no"))
+        assertNull(line("backcountry" to "maybe"))
+
+        val backcountrySite = overnightSite(9401, mapOf("tourism" to "camp_site", "backcountry" to "yes"))
+        val notBackcountry = overnightSite(9402, mapOf("tourism" to "camp_site", "backcountry" to "no"))
+        val silentSite = overnightSite(9403, mapOf("tourism" to "camp_site"))
+        assertEquals(
+            listOf(backcountrySite),
+            listOf(backcountrySite, notBackcountry, silentSite).applyOvernightFilter(OvernightFilters(nature = true)),
+        )
+        assertTrue("backcountry" in OsmDetails.KEYS, "backcountry not kept for offline areas")
+        assertTrue("backcountry" in MOTORHOME_LAYER_FACT_KEYS, "backcountry not asked by the Motorhomes layer")
+        assertTrue(
+            "\"backcountry\"" in overpassCategoryQuery(assertNotNull(searchCategoryOf("Stellplatz")), view, ulm),
+            "backcountry not asked",
+        )
+        assertEquals(setOf("backcountry"), OvernightFilter.Nature.factKeys)
+    }
+
+    @Test
     fun semicolonDelimitedTourismCarriesMotorhomeFactsRowSummaryAndNoCampsitesRule() {
         val mixedFacts = mapOf("tourism" to "caravan_site;camp_site", "fee" to "no", "drinking_water" to "yes")
         assertTrue(isMotorhomeSite(mixedFacts))

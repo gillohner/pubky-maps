@@ -207,8 +207,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    does not read as a size, such as `low`, one under 10 cm, a height over 50 m or a length over 100 m
    (`maxheight=210`, centimetres without their unit)) and seasonal opening, toilets
    (`toilets`), showers (`shower`: hot, cold) and dogs (`dog`: allowed, on a lead, outside only, none;
-   a plain yes is left out where it repeats the kind: public toilets, showers, dog parks) and a laundry
+   a plain yes is left out where it repeats the kind: public toilets, showers, dog parks), a laundry
    (`washing_machine`, `laundry`: "Washing machine", "Laundry", "No laundry"; left out on a launderette or dry cleaner),
+   and backcountry campsites (`backcountry=yes|designated`: "Backcountry"),
    on any place that has them; overnight
    and camping searches compare single or all-numeric `maxlength` in metric (`m`, `cm`) or imperial (`ft`/`'`/`"`, `in`) against **Settings → My vehicle** length, and `maxheight` the same way against its height, leaving mixed `none`/`unlimited`/`default` or unparseable parts in), and trail difficulty (`sac_scale`), trail visibility and surface when the
    place is a trail. When the website row comes into view online (from OpenStreetMap `website`/
@@ -273,14 +274,14 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    no camping rather than no overnight stays), and the section appears only once the boundary
    tables have finished loading so the page never jumps.
 10. **Posts**: a single section holding a **Slept here** row on any motorhome site, campsite, car
-   park, point of its own or bare `geo:` point Pinakes knows (see [Dropped pins](#dropped-pins); when signed in, opening the stay sheet for night date, quietness, levelness, legal signs
+   park, point of its own or bare `geo:` point Pinakes knows (see [Dropped pins](#dropped-pins); when signed in, opening the stay sheet for night date, quietness, levelness, surroundings (`In nature` / `Town or road`), legal signs
    seen, half-star rating, photos and optional note), followed by a borderless **Share your
    experience** prompt row at the top (opening the composer bottom sheet when signed in, or sign-in
    when signed out) and the posts about the place from Nexus and your own posts written here, with
    your own posts and posts from people you follow shown first (newest first within each group).
    Each post card shows its author's picture and name, date (always shown as a calendar date on
    stay reports and on posts on overnight sites and car parks; otherwise relative until a week old),
-   stay details (star rating, quiet, level, legal signs seen) when present, text, and attached photos
+   stay details (star rating, quiet, level, surroundings, legal signs seen) when present, text, and attached photos
    in one card. Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
 11. The same place on other services ("Also on"), as full-width rows.
 12. **Look it up on**: for hotels (Booking.com, Tripadvisor, Google Maps) and for food places and

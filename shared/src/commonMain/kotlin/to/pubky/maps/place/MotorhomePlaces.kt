@@ -124,6 +124,7 @@ internal val MOTORHOME_LAYER_FACT_KEYS: List<String> =
         "dog",
         "washing_machine",
         "laundry",
+        "backcountry",
     )
 
 /**

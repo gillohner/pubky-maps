@@ -1965,6 +1965,7 @@ private fun OsmDetailRows(
         osm.shower?.let { DetailRow(AppIcons.Shower, it) }
         osm.dogs?.let { DetailRow(AppIcons.Pets, it) }
         osm.laundry?.let { DetailRow(AppIcons.LocalLaundryService, it) }
+        osm.backcountry?.let { DetailRow(AppIcons.Forest, it) }
         osm.phone?.let { phone ->
             val tel = OsmDetails.telUri(phone)
             DetailRow(AppIcons.Phone, phone, if (tel != null) "Call" else null, onClick = tel?.let { { actions.onOpenLink(it) } })
@@ -3218,6 +3219,7 @@ private fun SleptHereCardBody(slept: SleptHerePost) {
         slept.rating != null ||
             slept.quiet != null ||
             slept.level != null ||
+            slept.surroundings != null ||
             slept.legalSigns != null
     if (hasAttrs) {
         FlowRow(
@@ -3241,6 +3243,9 @@ private fun SleptHereCardBody(slept: SleptHerePost) {
             }
             slept.level?.let { level ->
                 Text(level.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            slept.surroundings?.let { surroundings ->
+                Text(surroundings.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             slept.legalSigns?.let { signs ->
                 Text(

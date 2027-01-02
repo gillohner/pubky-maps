@@ -17,6 +17,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.ResourceView
 import to.pubky.maps.write.SleptLevel
 import to.pubky.maps.write.SleptQuiet
+import to.pubky.maps.write.SleptSurroundings
 import to.pubky.maps.write.formatSleptHerePost
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -1014,5 +1015,223 @@ class StaySpotsTest {
                 c.state.value.filters.overnight
                     .summaryLabel(),
             )
+        }
+
+    @Test
+    fun aSpotIsInNatureOrTownAsMostOfItsStaysSay() {
+        fun stayWithSurroundings(
+            uri: String,
+            night: String,
+            surroundings: SleptSurroundings?,
+            indexedAt: Long = 1_798_000_000_000,
+        ) = PlacePost(
+            uri = uri,
+            author = "author1",
+            kind = "short",
+            content =
+                formatSleptHerePost(
+                    kotlinx.datetime.LocalDate.parse(night),
+                    quiet = SleptQuiet.Quiet,
+                    surroundings = surroundings,
+                ),
+            indexedAt = indexedAt,
+            images = emptyList(),
+        )
+
+        val summary =
+            assertNotNull(
+                staySummaryOf(
+                    listOf(
+                        stayWithSurroundings("pubky://a/1", "2026-12-31", SleptSurroundings.TownOrRoad),
+                        stayWithSurroundings("pubky://b/2", "2026-12-30", SleptSurroundings.InNature),
+                        stayWithSurroundings("pubky://c/3", "2026-12-29", SleptSurroundings.InNature),
+                        stayWithSurroundings("pubky://d/4", "2026-12-28", null),
+                    ),
+                ),
+            )
+        assertEquals(SleptSurroundings.InNature, summary.surroundings)
+        assertEquals(listOf("Quiet", "In\u00A0nature"), summary.groundTexts())
+
+        val tie =
+            assertNotNull(
+                staySummaryOf(
+                    listOf(
+                        stayWithSurroundings("pubky://e/5", "2026-12-31", SleptSurroundings.TownOrRoad),
+                        stayWithSurroundings("pubky://f/6", "2026-12-20", SleptSurroundings.InNature),
+                    ),
+                ),
+            )
+        assertEquals(SleptSurroundings.TownOrRoad, tie.surroundings)
+        assertEquals(listOf("Quiet", "Town\u00A0or\u00A0road"), tie.groundTexts())
+    }
+
+    @Test
+    fun natureKeepsInNatureStaySpotsAndBackcountrySites() =
+        runTest {
+            val view = GeoBox(west = -46.7, south = -23.6, east = -46.6, north = -23.5)
+            val area = SearchArea(centre = GeoPoint(-23.55, -46.65), zoom = 13.0, halfDiagonalMeters = 7_000.0, view = view)
+
+            fun spot(
+                point: GeoPoint,
+                surroundings: SleptSurroundings?,
+            ) = staySpot(point).copy(
+                stay =
+                    StaySummary(
+                        count = 1,
+                        lastNight = kotlinx.datetime.LocalDate(2026, 12, 30),
+                        surroundings = surroundings,
+                    ),
+            )
+            val natureSpot = spot(GeoPoint(-23.561, -46.655), SleptSurroundings.InNature)
+            val townSpot = spot(GeoPoint(-23.571, -46.665), SleptSurroundings.TownOrRoad)
+            val silentSpot = spot(GeoPoint(-23.581, -46.675), null)
+            val backcountryOsm =
+                to.pubky.maps.links
+                    .OsmId(to.pubky.maps.links.OsmType.Node, 78)
+            val backcountrySite =
+                OfflinePlace(
+                    name = "Camping da Serra",
+                    osm = backcountryOsm,
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(-23.54, -46.63),
+                    facts = mapOf("tourism" to "camp_site", "backcountry" to "yes"),
+                )
+            val search =
+                object : PlaceSearch by OvernightSearch() {
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(listOf(backcountrySite), "o")
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    staySpots = { listOf(natureSpot, townSpot, silentSpot) },
+                )
+            c.startEditing()
+            c.onQueryChange("overnight", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(5, c.state.value.listed.size)
+
+            assertTrue(OvernightFilters(nature = true).canListStaySpot)
+            c.toggleOvernightFilter(OvernightFilter.Nature)
+            assertEquals(
+                setOf(backcountryOsm.url, natureSpot.uri),
+                c.state.value.listed
+                    .map { it.place.uri }
+                    .toSet(),
+            )
+            assertEquals(
+                "Nature",
+                c.state.value.filters.overnight
+                    .summaryLabel(),
+            )
+
+            // Combining Nature + No campsites keeps the stay spot and excludes the backcountry campsite.
+            c.toggleOvernightFilter(OvernightFilter.NoCampsites)
+            assertEquals(
+                listOf(natureSpot.uri),
+                c.state.value.listed
+                    .map { it.place.uri },
+            )
+
+            // When stay spots cannot be read while online, Nature says so instead of claiming none match.
+            val unreachableController =
+                SearchController(
+                    OvernightSearch(),
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    staySpots = { null },
+                )
+            unreachableController.startEditing()
+            unreachableController.onQueryChange("overnight", area)
+            unreachableController.submit(area)
+            advanceUntilIdle()
+            unreachableController.toggleOvernightFilter(OvernightFilter.Nature)
+            assertEquals("Can't reach stays on Pubky for Nature", statusLine(unreachableController.state.value))
+
+            // Adding a non-stay filter (Power) must not blame Pubky stays since no stay spot can pass it.
+            unreachableController.toggleOvernightFilter(OvernightFilter.Power)
+            assertEquals("No overnight places match Power\u00A0· Nature", statusLine(unreachableController.state.value))
+
+            // Offline without backcountry in offline maps reports the missing-tags line; with it kept, matches or reports empty.
+            val offlineUnreachable =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Unreachable
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Unreachable
+                }
+            val plainSite =
+                OfflinePlace(
+                    name = "Camping Centro",
+                    osm =
+                        to.pubky.maps.links
+                            .OsmId(to.pubky.maps.links.OsmType.Node, 79),
+                    key = "tourism",
+                    value = "camp_site",
+                    category = "Campsite",
+                    point = GeoPoint(-23.55, -46.65),
+                    facts = mapOf("tourism" to "camp_site"),
+                )
+
+            fun offlineNature(hasBackcountryKey: Boolean): SearchController =
+                SearchController(
+                    offlineUnreachable,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    offline =
+                        object : to.pubky.maps.offline.OfflinePlaceSearch {
+                            override suspend fun search(
+                                query: String,
+                                area: SearchArea,
+                            ) = listOf(plainSite)
+
+                            override suspend fun searchCategory(
+                                tags: List<OsmTag>,
+                                area: SearchArea,
+                                requiredFacts: Map<String, Set<String>>,
+                            ) = listOf(plainSite)
+
+                            override suspend fun hasFactKeys(
+                                keys: Set<String>,
+                                area: SearchArea,
+                            ) = if ("backcountry" in keys) hasBackcountryKey else true
+                        },
+                    staySpots = { null },
+                )
+
+            val offlineMissing = offlineNature(hasBackcountryKey = false)
+            offlineMissing.startEditing()
+            offlineMissing.onQueryChange("overnight", area)
+            offlineMissing.submit(area)
+            advanceUntilIdle()
+            offlineMissing.toggleOvernightFilter(OvernightFilter.Nature)
+            assertEquals("Your offline maps don't say which sites are in nature", statusLine(offlineMissing.state.value))
+
+            val offlinePresent = offlineNature(hasBackcountryKey = true)
+            offlinePresent.startEditing()
+            offlinePresent.onQueryChange("overnight", area)
+            offlinePresent.submit(area)
+            advanceUntilIdle()
+            offlinePresent.toggleOvernightFilter(OvernightFilter.Nature)
+            assertEquals("Nothing in your offline maps matches Nature", statusLine(offlinePresent.state.value))
         }
 }
