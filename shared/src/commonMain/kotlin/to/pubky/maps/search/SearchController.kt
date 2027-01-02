@@ -1252,10 +1252,18 @@ class SearchController(
                     it.results
                 }
             val updatedMarked =
-                if (view != null && (staysInArea || it.scope == SearchScope.ThisArea)) {
-                    it.marked.filter { m -> m.place.point?.let(view::contains) == true }
-                } else {
-                    it.marked
+                when {
+                    !isCategory -> {
+                        emptyList()
+                    }
+
+                    view != null && (staysInArea || it.scope == SearchScope.ThisArea) -> {
+                        it.marked.filter { m -> m.place.point?.let(view::contains) == true }
+                    }
+
+                    else -> {
+                        it.marked
+                    }
                 }
             val loadingNow = staysInArea && updatedResults.isEmpty()
             val updated =
@@ -1271,6 +1279,11 @@ class SearchController(
                     overnightFocusMovedFor = it.overnightFocusPicks,
                     results = updatedResults,
                     marked = updatedMarked,
+                    markedArea = if (isCategory) it.markedArea else null,
+                    markedCentre = if (isCategory) it.markedCentre else null,
+                    marksRead = if (isCategory) it.marksRead else false,
+                    resultsCategory = if (isCategory) it.resultsCategory else null,
+                    resultsCategoryQuery = if (isCategory) it.resultsCategoryQuery else text,
                     photon = if (loadingNow && it.photon != SourceState.Idle) SourceState.Loading else it.photon,
                     pinakes = if (loadingNow && it.pinakes != SourceState.Idle) SourceState.Loading else it.pinakes,
                     overpass = if (loadingNow && it.overpass != SourceState.Idle) SourceState.Loading else it.overpass,
@@ -1294,7 +1307,16 @@ class SearchController(
         // The answers in hand, ranked for the new area until its own come: a filter or scope tapped
         // meanwhile lists them again for it (inView against the new view) instead of keeping rows
         // that do not match.
-        shown = shown?.takeIf { it.results === s.results }?.copy(area = area, results = state.value.results)
+        shown =
+            shown
+                ?.takeIf { it.results === s.results }
+                ?.let { prev ->
+                    prev.copy(
+                        area = area,
+                        results = state.value.results,
+                        category = if (isCategory) prev.category else null,
+                    )
+                }
         startSearch(searchText, area, wait = false)
     }
 
@@ -2135,9 +2157,9 @@ class SearchController(
     private fun marksForPublish(
         state: SearchState,
         query: String,
-        pinakesOnly: Boolean,
+        askCategorySources: Boolean,
     ): Pair<List<SearchResult>, List<SearchResult>> =
-        if (!pinakesOnly && state.resultsQuery.trim() == query.trim()) {
+        if (askCategorySources && state.resultsQuery.trim() == query.trim()) {
             state.marked to state.markedTooShort
         } else {
             emptyList<SearchResult>() to emptyList()
@@ -2778,16 +2800,16 @@ class SearchController(
                     chargerStatusFailed = false,
                     mapMovedSinceAsked = if (keepUserMoved) it.mapMovedSinceAsked else false,
                     scopePickedFor = null,
-                    marked = if (pinakesOnly) emptyList() else it.marked,
-                    markedArea = if (pinakesOnly || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
+                    marked = if (!askCategorySources) emptyList() else it.marked,
+                    markedArea = if (!askCategorySources || (keepUserMoved && it.mapMovedSinceAsked)) null else area,
                     markedCentre =
                         when {
-                            pinakesOnly -> null
+                            !askCategorySources -> null
                             keepUserMoved && it.mapMovedSinceAsked -> it.markedCentre
                             else -> area.centre
                         },
                     marksRead = false,
-                    markedTooShort = if (pinakesOnly || it.resultsQuery.trim() != query.trim()) emptyList() else it.markedTooShort,
+                    markedTooShort = if (!askCategorySources || it.resultsQuery.trim() != query.trim()) emptyList() else it.markedTooShort,
                     fittedElsewhere = false,
                 )
             } else {
@@ -2955,7 +2977,7 @@ class SearchController(
                     if (!snapshotState.stillFor(query)) return@withLock
                     val snapshotSize = if (hidesTooShort) currentVehicleSize() else null
                     val snapshotPreferredFuel = if (tracksPreferredFuel) preferredFuel() else null
-                    val (snapshotMarked, snapshotMarkedTooShort) = marksForPublish(snapshotState, query, pinakesOnly)
+                    val (snapshotMarked, snapshotMarkedTooShort) = marksForPublish(snapshotState, query, askCategorySources)
                     val prev = lastCandidate
                     val candidate =
                         withContext(io) {
@@ -2988,7 +3010,7 @@ class SearchController(
                         }
                         val currentSize = if (hidesTooShort) currentVehicleSize() else null
                         val currentPreferredFuel = if (tracksPreferredFuel) preferredFuel() else null
-                        val (baseMarked, baseMarkedTooShort) = marksForPublish(it, query, pinakesOnly)
+                        val (baseMarked, baseMarkedTooShort) = marksForPublish(it, query, askCategorySources)
                         val candidate =
                             buildCandidate(
                                 it,

@@ -9455,4 +9455,195 @@ class SearchControllerTest {
             c.searchThisArea(tokyo)
             assertTrue(c.state.value.searchedThisArea, "a kind of place in Tokyo's languages stays in the area")
         }
+
+    @Test
+    fun searchThisAreaDropsOldTileMarksWhenWordIsAPlainNameInNewArea() =
+        runTest {
+            val berlin =
+                SearchArea(
+                    GeoPoint(52.5200, 13.4050),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 1_200.0,
+                    view = GeoBox(13.385, 52.510, 13.425, 52.530),
+                )
+            val tokyo =
+                SearchArea(
+                    GeoPoint(35.6812, 139.7671),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 1_200.0,
+                    view = GeoBox(139.747, 35.671, 139.787, 35.691),
+                )
+            val berlinMark =
+                SearchResult(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/901",
+                        name = "Berlin Apotheke Tile",
+                        point = berlin.centre,
+                        osm = OsmId(OsmType.Node, 901),
+                        source = PlaceSource.Map,
+                        category = "Pharmacy",
+                    ),
+                    kind = PlaceKind.Pharmacy,
+                    inView = true,
+                )
+            val tokyoGate = CompletableDeferred<Unit>()
+            var gateTokyo = false
+            val gatedSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> {
+                        if (gateTokyo) tokyoGate.await()
+                        return SourceAnswer.Answered(emptyList(), "photon")
+                    }
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> {
+                        if (gateTokyo) tokyoGate.await()
+                        return SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+                    }
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(emptyList(), "overpass")
+                }
+            val c =
+                SearchController(
+                    gatedSearch,
+                    recents,
+                    this,
+                    health = health,
+                    languagesFor = { a -> CountryLanguages.languagesFor(a.centre, "en") },
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+            c.onQueryChange("apotheke", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+            assertNotNull(c.state.value.categoryOnMap)
+            c.mapMarked("apotheke", listOf(berlinMark))
+            assertEquals(listOf(berlinMark), c.state.value.marked)
+            assertEquals(
+                listOf("Berlin Apotheke Tile"),
+                c.state.value.listed
+                    .map { it.place.title },
+            )
+
+            c.resultsFitted("apotheke")
+            c.mapMovedByUser()
+            gateTokyo = true
+            c.searchThisArea(tokyo)
+            runCurrent()
+
+            assertTrue(c.state.value.searching)
+            assertNull(c.state.value.categoryOnMap, "moving to Tokyo makes 'apotheke' a plain name, not a map category")
+            assertEquals(emptyList(), c.state.value.marked, "old Berlin tile marks must drop immediately while Tokyo loads")
+            assertTrue(
+                c.state.value.listed
+                    .none { it.place.uri == berlinMark.place.uri },
+                "no old Berlin tile mark may stay listed while Tokyo loads",
+            )
+
+            tokyoGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse(c.state.value.searching)
+            assertNull(c.state.value.categoryOnMap)
+            assertEquals(emptyList(), c.state.value.marked)
+            assertEquals(emptyList(), c.state.value.listed)
+            assertEquals("No results for “apotheke”", statusLine(c.state.value))
+        }
+
+    @Test
+    fun resubmitInAreaWhereWordIsAPlainNameDropsOldTileMarks() =
+        runTest {
+            val berlin =
+                SearchArea(
+                    GeoPoint(52.5200, 13.4050),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 1_200.0,
+                    view = GeoBox(13.385, 52.510, 13.425, 52.530),
+                )
+            val tokyo =
+                SearchArea(
+                    GeoPoint(35.6812, 139.7671),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 1_200.0,
+                    view = GeoBox(139.747, 35.671, 139.787, 35.691),
+                )
+            val berlinMark =
+                SearchResult(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/902",
+                        name = "Berlin Apotheke Tile",
+                        point = berlin.centre,
+                        osm = OsmId(OsmType.Node, 902),
+                        source = PlaceSource.Map,
+                        category = "Pharmacy",
+                    ),
+                    kind = PlaceKind.Pharmacy,
+                    inView = true,
+                )
+            var photonReachable = false
+            val retrySearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> =
+                        if (photonReachable) {
+                            SourceAnswer.Answered(emptyList(), "photon")
+                        } else {
+                            SourceAnswer.Unreachable
+                        }
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> = SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(emptyList(), "overpass")
+                }
+            val c =
+                SearchController(
+                    retrySearch,
+                    recents,
+                    this,
+                    health = health,
+                    languagesFor = { a -> CountryLanguages.languagesFor(a.centre, "en") },
+                    io = UnconfinedTestDispatcher(testScheduler),
+                )
+            c.onQueryChange("apotheke", berlin)
+            c.submit(berlin)
+            advanceUntilIdle()
+            c.mapMarked("apotheke", listOf(berlinMark))
+            assertEquals(listOf(berlinMark), c.state.value.marked)
+
+            // Re-submitting the same query in Tokyo (where Photon was Unreachable so submit re-runs)
+            // runs without searchThisArea and must still drop old tile marks in run() and marksForPublish().
+            photonReachable = true
+            c.startEditing()
+            c.submit(tokyo)
+            advanceUntilIdle()
+
+            assertNull(c.state.value.categoryOnMap)
+            assertNull(c.state.value.markedArea)
+            assertEquals(emptyList(), c.state.value.marked)
+            assertEquals(emptyList(), c.state.value.listed)
+            assertEquals("No results for “apotheke”", statusLine(c.state.value))
+        }
 }
