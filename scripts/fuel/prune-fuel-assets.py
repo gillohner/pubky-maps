@@ -4,7 +4,8 @@
 Keeps every file referenced by the current or previous manifest plus fuel-manifest.json itself,
 and deletes older country bundles only after they have aged past the phone manifest cache lifetime.
 Pruning runs after every price file is published, so a failed or unreadable list or a failed delete
-is only a warning (a listed entry that is not an object is skipped with a warning): the files it leaves are kept by
+is only a warning (so is an answer that is not an object or whose `assets` is missing or not a list, even an
+empty `{}`; a listed entry that is not an object is skipped with a warning): the files it leaves are kept by
 no manifest and the next scheduled run takes them again. A file that is still there a day after it
 could first be deleted fails the run, so a delete that never works is seen.
 """
@@ -77,10 +78,15 @@ def main() -> int:
             ["gh", "release", "view", args.tag, "-R", args.repo, "--json", "assets"],
             text=True,
         )
-        listed = json.loads(raw_assets).get("assets") or []
+        answer = json.loads(raw_assets)
+        # An empty release lists `[]`; a falsy `assets` that is not a list (`{}`, `0`, `false`, null) or no
+        # `assets` at all is an answer whose shape changed, so it is not read as "no files".
+        if not isinstance(answer, dict) or "assets" not in answer:
+            raise ValueError(f"the answer is a {type(answer).__name__} without assets")
+        listed = answer["assets"]
         if not isinstance(listed, list):
             raise ValueError(f"assets is a {type(listed).__name__}, not a list")
-    except (subprocess.CalledProcessError, ValueError, AttributeError) as e:
+    except (subprocess.CalledProcessError, ValueError) as e:
         print(f"::warning::could not list the {args.tag} release's files, nothing pruned this run: {e}")
         return 0
     # An entry that is not an object names no file: skip it with a warning instead of crashing after every

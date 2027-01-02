@@ -12,6 +12,7 @@ import random
 import re
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -693,6 +694,142 @@ class BuildCamerasTests(unittest.TestCase):
         self.assertEqual("110", by_id["r:9100"].maxspeed)
         self.assertEqual("70", by_id["r:9101"].maxspeed)
 
+    def test_average_speed_only_covers_used_from_and_to_nodes(self) -> None:
+        nodes = {
+            "4010": build_cameras.CameraNode("4010", 48.59800, 2.59800, "50", "", "speed"),
+            "9010": build_cameras.CameraNode("9010", 48.30000, 2.30000, "", "", "average_speed"),
+            "9011": build_cameras.CameraNode("9011", 48.30050, 2.30100, "90", "", "average_speed"),
+            "9012": build_cameras.CameraNode("9012", 48.32000, 2.30000, "", "", "average_speed"),
+            "9013": build_cameras.CameraNode("9013", 48.32050, 2.30100, "70", "", "average_speed"),
+            "9020": build_cameras.CameraNode("9020", 48.40000, 2.40000, "", "", "average_speed"),
+            "9021": build_cameras.CameraNode("9021", 48.40010, 2.40000, "50", "", "average_speed"),
+            "9030": build_cameras.CameraNode("9030", 48.50000, 2.50000, "130", "", "average_speed"),
+            "9031": build_cameras.CameraNode("9031", 48.50020, 2.50000, "", "", "average_speed"),
+            "9032": build_cameras.CameraNode("9032", 48.52000, 2.50000, "", "", "average_speed"),
+            "9033": build_cameras.CameraNode("9033", 48.52040, 2.50000, "120", "", "average_speed"),
+            "9034": build_cameras.CameraNode("9034", 48.51000, 2.50100, "140", "", "average_speed"),
+            "9040": build_cameras.CameraNode("9040", 48.60000, 2.60000, "", "", "average_speed"),
+            "9041": build_cameras.CameraNode("9041", 48.62000, 2.60000, "", "", "average_speed"),
+            "9042": build_cameras.CameraNode("9042", 48.62050, 2.60100, "100", "", "average_speed"),
+            "9050": build_cameras.CameraNode("9050", 48.70000, 2.70000, "", "", "maxspeed"),
+            "9051": build_cameras.CameraNode("9051", 48.70030, 2.70030, "60", "", "maxspeed"),
+            "9052": build_cameras.CameraNode("9052", 48.70100, 2.70000, "80", "", "maxspeed"),
+            "9060": build_cameras.CameraNode("9060", 48.80000, 2.80000, "50", "n:90", "average_speed"),
+            "9061": build_cameras.CameraNode("9061", 48.80040, 2.80040, "70", "n:180", "average_speed"),
+        }
+        rels = {
+            # Multiple `from` and `to` cameras: only the emitted first `from` (9010) and `to` (9012) are covered.
+            "9102": (
+                "average_speed",
+                "",
+                "",
+                [
+                    build_cameras.RelationMember("from", "9010", "node", "POINT(2.30000 48.30000)", "", pos=0),
+                    build_cameras.RelationMember("from", "9011", "node", "POINT(2.30100 48.30050)", "", pos=1),
+                    build_cameras.RelationMember("to", "9012", "node", "POINT(2.30000 48.32000)", "", pos=2),
+                    build_cameras.RelationMember("to", "9013", "node", "POINT(2.30100 48.32050)", "", pos=3),
+                ],
+            ),
+            # Short (< 50 m) average_speed emits no end_lat/end_lon, so `to` node 9021 is not covered.
+            "9103": (
+                "average_speed",
+                "",
+                "",
+                [
+                    build_cameras.RelationMember("from", "9020", "node", "POINT(2.40000 48.40000)", "", pos=0),
+                    build_cameras.RelationMember("to", "9021", "node", "POINT(2.40000 48.40010)", "", pos=1),
+                ],
+            ),
+            # Unparseable `from` (9030), `to` (9033), and `device` (9034) members are skipped and stay uncovered without lending maxspeed.
+            "9104": (
+                "average_speed",
+                "",
+                "",
+                [
+                    build_cameras.RelationMember("from", "9030", "node", "INVALID", "", pos=0),
+                    build_cameras.RelationMember("from", "9031", "node", "POINT(2.50000 48.50020)", "", pos=1),
+                    build_cameras.RelationMember("device", "9034", "node", "INVALID", "", pos=2),
+                    build_cameras.RelationMember("to", "9033", "node", "INVALID", "", pos=3),
+                    build_cameras.RelationMember("to", "9032", "node", "POINT(2.50000 48.52000)", "", pos=4),
+                ],
+            ),
+            # Way `from` (4010, leaving node 4010 untouched), device pole 9040, and two `to` cameras: only device (9040) and used `to` (9041) are covered.
+            "9105": (
+                "average_speed",
+                "",
+                "",
+                [
+                    build_cameras.RelationMember("from", "4010", "way", "LINESTRING(2.60000 48.59900, 2.60000 48.60000)", "", pos=0),
+                    build_cameras.RelationMember("device", "9040", "node", "POINT(2.60000 48.60000)", "", pos=1),
+                    build_cameras.RelationMember("to", "9041", "node", "POINT(2.60000 48.62000)", "", pos=2),
+                    build_cameras.RelationMember("to", "9042", "node", "POINT(2.60100 48.62050)", "", pos=3),
+                ],
+            ),
+            # Non-average-speed fallback without force/device covers only the used `from` node 9050.
+            "9106": (
+                "maxspeed",
+                "",
+                "",
+                [
+                    build_cameras.RelationMember("from", "9050", "node", "POINT(2.70000 48.70000)", "", pos=0),
+                    build_cameras.RelationMember("from", "9051", "node", "POINT(2.70030 48.70030)", "", pos=1),
+                    build_cameras.RelationMember("to", "9052", "node", "POINT(2.70000 48.70100)", "", pos=2),
+                ],
+            ),
+            # Single-end average_speed without `to` inherits direction and maxspeed from the covered `from` node 9060 only.
+            "9108": (
+                "average_speed",
+                "",
+                "",
+                [
+                    build_cameras.RelationMember("from", "9060", "node", "POINT(2.80000 48.80000)", "", pos=0),
+                    build_cameras.RelationMember("from", "9061", "node", "POINT(2.80040 48.80040)", "", pos=1),
+                ],
+            ),
+        }
+        records = build_cameras.merge_nodes_and_relations(nodes, rels)
+        by_id = {r.camera_id: r for r in records}
+
+        self.assertNotIn("n:9010", by_id)
+        self.assertNotIn("n:9012", by_id)
+        self.assertIn("n:9011", by_id)
+        self.assertIn("n:9013", by_id)
+        self.assertEqual("", by_id["r:9102"].maxspeed)
+        self.assertEqual("90", by_id["n:9011"].maxspeed)
+        self.assertEqual("70", by_id["n:9013"].maxspeed)
+
+        self.assertNotIn("n:9020", by_id)
+        self.assertIn("n:9021", by_id)
+        self.assertIsNone(by_id["r:9103"].end_lat)
+        self.assertEqual("", by_id["r:9103"].maxspeed)
+        self.assertEqual("50", by_id["n:9021"].maxspeed)
+
+        self.assertIn("n:9030", by_id)
+        self.assertIn("n:9033", by_id)
+        self.assertIn("n:9034", by_id)
+        self.assertNotIn("n:9031", by_id)
+        self.assertNotIn("n:9032", by_id)
+        self.assertAlmostEqual(48.50020, by_id["r:9104"].lat, places=5)
+        self.assertEqual("", by_id["r:9104"].maxspeed)
+
+        self.assertIn("n:4010", by_id)
+        self.assertNotIn("n:9040", by_id)
+        self.assertNotIn("n:9041", by_id)
+        self.assertIn("n:9042", by_id)
+        self.assertEqual("", by_id["r:9105"].maxspeed)
+
+        self.assertNotIn("n:9050", by_id)
+        self.assertIn("n:9051", by_id)
+        self.assertIn("n:9052", by_id)
+        self.assertEqual("", by_id["r:9106"].maxspeed)
+
+        self.assertNotIn("n:9060", by_id)
+        self.assertIn("n:9061", by_id)
+        self.assertEqual("50", by_id["r:9108"].maxspeed)
+        self.assertEqual("n:90", by_id["r:9108"].direction)
+        self.assertEqual("70", by_id["n:9061"].maxspeed)
+        self.assertEqual("n:180", by_id["n:9061"].direction)
+
     def test_shared_start_gantry_sections_and_shuffled_row_determinism(self) -> None:
         nodes_rows = [
             '<https://www.openstreetmap.org/node/100>\tPOINT(1.00000 45.00000)\t"50"\t"90"\t"maxspeed"',
@@ -788,7 +925,7 @@ class BuildCamerasTests(unittest.TestCase):
             with self.assertRaises(UnicodeDecodeError):
                 build_cameras.fetch_qlever_tsv("SELECT 1")
 
-        # Default date is UTC
+        # Default date is UTC; invalid explicit --date values fail loudly.
         with tempfile.TemporaryDirectory() as tmp:
             out_path = pathlib.Path(tmp) / "out.tsv.gz"
             nodes_path = pathlib.Path(tmp) / "n.tsv"
@@ -796,14 +933,52 @@ class BuildCamerasTests(unittest.TestCase):
             nodes_path.write_text(SAMPLE_NODES_TSV, encoding="utf-8")
             rels_path.write_text(SAMPLE_RELS_TSV, encoding="utf-8")
             fake_utc = dt.datetime(2026, 12, 31, 0, 5, tzinfo=dt.timezone.utc)
-            with mock.patch.object(build_cameras.dt, "datetime") as mock_dt:
-                mock_dt.now.return_value = fake_utc
-                mock_dt.timezone = dt.timezone
+            fake_local = dt.datetime(2026, 12, 30, 19, 5)
+            fake_datetime = mock.Mock(wraps=dt.datetime)
+            fake_datetime.now = mock.Mock(
+                side_effect=lambda tz=None: fake_utc if tz == dt.timezone.utc else fake_local
+            )
+            fake_dt = types.SimpleNamespace(datetime=fake_datetime, date=dt.date, timezone=dt.timezone)
+            with mock.patch.object(build_cameras, "dt", fake_dt):
                 build_cameras.main(
                     ["--nodes-tsv", str(nodes_path), "--rels-tsv", str(rels_path), "--skip-validate", "--out", str(out_path)]
                 )
-            header = gzip.decompress(out_path.read_bytes()).decode("utf-8").splitlines()[0]
-            self.assertEqual("#\t2026-12-31\t7", header)
+                fake_datetime.now.assert_called_once_with(dt.timezone.utc)
+                header = gzip.decompress(out_path.read_bytes()).decode("utf-8").splitlines()[0]
+                self.assertEqual("#\t2026-12-31\t7", header)
+                fake_datetime.now.reset_mock()
+                build_cameras.main(
+                    [
+                        "--nodes-tsv",
+                        str(nodes_path),
+                        "--rels-tsv",
+                        str(rels_path),
+                        "--date",
+                        "2026-12-30",
+                        "--skip-validate",
+                        "--out",
+                        str(out_path),
+                    ]
+                )
+                fake_datetime.now.assert_not_called()
+            explicit_header = gzip.decompress(out_path.read_bytes()).decode("utf-8").splitlines()[0]
+            self.assertEqual("#\t2026-12-30\t7", explicit_header)
+
+            for bad_date in ("", "  ", "20261230", "2026-02-30", "2026-12-30\nbad"):
+                with self.assertRaises(RuntimeError, msg=bad_date):
+                    build_cameras.main(
+                        [
+                            "--nodes-tsv",
+                            str(nodes_path),
+                            "--rels-tsv",
+                            str(rels_path),
+                            "--date",
+                            bad_date,
+                            "--skip-validate",
+                            "--out",
+                            str(out_path),
+                        ]
+                    )
 
     def test_check_bundled_cameras_validates_size_rows_and_country_rules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

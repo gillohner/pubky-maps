@@ -142,17 +142,22 @@ internal fun overpassMotorhomeQuery(box: GeoBox): String {
         ).joinToString(",")
     val extraCols = MOTORHOME_LAYER_FACT_KEYS.joinToString(",") { "\"$it\"" }
     val sitesFilter = overpassSemicolonFilter("tourism", "caravan_site", "camp_site")
+    val servicesFilter = overpassSemicolonFilter("amenity", "sanitary_dump_station", "water_point")
     val dumpsFilter = overpassSemicolonFilter("amenity", "sanitary_dump_station")
     val waterFilter = overpassSemicolonFilter("amenity", "water_point")
+    // The cell's `amenity` values are scanned by regex once (.services); dump stations and water
+    // points are then picked from that small set, so the regex never runs over the cell again.
     return "[out:csv(::type,::id,::lat,::lon,name,tourism,amenity,$extraCols;false)][timeout:$QUERY_TIMEOUT_S][bbox:$bbox];" +
         "nwr$sitesFilter->.sites;" +
-        "nwr$dumpsFilter->.dumps;" +
+        "nwr$servicesFilter->.services;" +
+        "nwr.services$dumpsFilter->.dumps;" +
+        "nwr.services$waterFilter->.water;" +
         "(.sites;.dumps;)->.sd;" +
         "(.sd;" +
-        "nwr$waterFilter[\"motorhome\"][\"motorhome\"!=\"no\"];" +
-        "nwr$waterFilter[\"caravans\"][\"caravans\"!=\"no\"];" +
-        "nwr$waterFilter[\"caravan\"][\"caravan\"!=\"no\"];" +
-        "nwr$waterFilter(around.sd:50););" +
+        "nwr.water[\"motorhome\"][\"motorhome\"!=\"no\"];" +
+        "nwr.water[\"caravans\"][\"caravans\"!=\"no\"];" +
+        "nwr.water[\"caravan\"][\"caravan\"!=\"no\"];" +
+        "nwr.water(around.sd:50););" +
         "out center qt $MAX_PLACES;way[highway];make $PROBE_LINE name=count(ways);out;make $END_LINE;out;"
 }
 

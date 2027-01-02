@@ -435,6 +435,7 @@ class BuildFuelPricesTest(unittest.TestCase):
         failing_age_hours: int = 3,
         extra_assets: tuple[object, ...] = (),
         assets_override: object = None,
+        payload_override: object = ...,
     ) -> tuple[subprocess.CompletedProcess, list[str]]:
         """Runs prune-fuel-assets.py against a fake `gh` that lists `it-old*`/`fr-old*`/`hr-old*` and fails as told."""
         now = datetime.now(timezone.utc).timestamp()
@@ -456,6 +457,8 @@ class BuildFuelPricesTest(unittest.TestCase):
         }
         if assets_override is not None:
             assets = {"assets": assets_override}
+        if payload_override is not ...:
+            assets = payload_override
         (root / "assets.json").write_text(json.dumps(assets), encoding="utf-8")
         deleted = root / "deleted.txt"
         bin_dir = root / "bin"
@@ -529,6 +532,27 @@ class BuildFuelPricesTest(unittest.TestCase):
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual([], deleted)
             self.assertIn("::warning::could not list the fuel-prices release's files", result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+
+    def test_prune_warns_when_the_listed_files_are_empty_but_not_a_list_or_missing(self):
+        # `gh` lists the release's files as a JSON list (fuel-manifest.json was just uploaded). An answer whose
+        # `assets` is missing, null or another falsy non-list has changed shape; it is not an empty release.
+        for payload in ({"assets": {}}, {"assets": 0}, {"assets": False}, {"assets": ""}, {"assets": None}, {}, None, []):
+            with self.subTest(payload=payload), tempfile.TemporaryDirectory() as tmp:
+                result, deleted = self._run_prune_with_fake_gh(
+                    Path(tmp), view_exit=0, failing_delete="", payload_override=payload
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual([], deleted)
+                self.assertIn("::warning::could not list the fuel-prices release's files", result.stdout)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_prune_reads_an_empty_listed_files_list_without_a_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, deleted = self._run_prune_with_fake_gh(Path(tmp), view_exit=0, failing_delete="", assets_override=[])
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual([], deleted)
+            self.assertNotIn("::warning::", result.stdout)
             self.assertNotIn("Traceback", result.stderr)
 
     def test_dk_merges_ok_shell_and_q8_with_dkk_currency_and_prev_coords(self):

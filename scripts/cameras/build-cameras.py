@@ -591,6 +591,17 @@ def _record_rank(rec: CameraRecord) -> tuple[int, int, int, str]:
     )
 
 
+def _checked_date(raw: str | None) -> str:
+    if raw is None:
+        return dt.datetime.now(dt.timezone.utc).date().isoformat()
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", raw):
+        raise RuntimeError(f"Invalid --date {raw!r}: expected YYYY-MM-DD")
+    try:
+        return dt.date.fromisoformat(raw).isoformat()
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid --date {raw!r}: expected YYYY-MM-DD") from exc
+
+
 def merge_nodes_and_relations(
     nodes: dict[str, CameraNode],
     rels: dict[str, tuple[str, str, str, list[RelationMember]]],
@@ -608,23 +619,33 @@ def merge_nodes_and_relations(
         from_member = from_pair[0] if from_pair is not None else None
         from_anc = from_pair[1] if from_pair is not None else None
         to_pair = _first_anchor_member(members, "to")
+        to_member = to_pair[0] if to_pair is not None else None
         to_anc = to_pair[1] if to_pair is not None else None
         force_ancs = _all_anchors(members, "force")
         device_ancs = _all_anchors(members, "device")
         section_ancs = _all_anchors(members, "section")
 
-        device_nodes = [m for m in members if m.role in ("device", "force") and m.member_kind == "node"]
+        device_nodes = [
+            m
+            for m in members
+            if m.role in ("device", "force") and m.member_kind == "node" and parse_wkt_endpoints(m.geom_wkt) is not None
+        ]
         inherited_speed = rel_maxspeed
         inherited_dir = rel_dir
-        for m in device_nodes:
-            if not inherited_dir and m.direction:
-                inherited_dir = m.direction
-            node = nodes.get(m.member_id)
-            if node is not None:
-                if not inherited_speed and node.maxspeed:
-                    inherited_speed = node.maxspeed
-                if not inherited_dir and node.direction:
-                    inherited_dir = node.direction
+
+        def _inherit_member_tags(member_list: list[RelationMember], inherit_direction: bool) -> None:
+            nonlocal inherited_speed, inherited_dir
+            for m in member_list:
+                if inherit_direction and not inherited_dir and m.direction:
+                    inherited_dir = m.direction
+                node = nodes.get(m.member_id)
+                if node is not None:
+                    if not inherited_speed and node.maxspeed:
+                        inherited_speed = node.maxspeed
+                    if inherit_direction and not inherited_dir and node.direction:
+                        inherited_dir = node.direction
+
+        _inherit_member_tags(device_nodes, inherit_direction=True)
 
         start_pt: tuple[float, float] | None = None
         end_pt: tuple[float, float] | None = None
@@ -632,8 +653,11 @@ def merge_nodes_and_relations(
         extra_covered_nodes: list[RelationMember] = []
 
         if kind == "average_speed":
+            used_from_member: RelationMember | None = None
+            used_to_member: RelationMember | None = None
             if from_anc is not None:
                 start_pt = from_anc[1]
+                used_from_member = from_member
             elif has_member_order and device_ancs:
                 start_pt = device_ancs[0][1]
             elif force_ancs:
@@ -651,8 +675,10 @@ def merge_nodes_and_relations(
                 continue
 
             end_candidate: tuple[float, float] | None = None
+            candidate_to_member: RelationMember | None = None
             if to_anc is not None:
                 end_candidate = to_anc[1]
+                candidate_to_member = to_member
             elif from_anc is not None and device_ancs:
                 end_candidate = max(
                     (a[1] for a in device_ancs),
@@ -668,16 +694,23 @@ def merge_nodes_and_relations(
 
             if end_candidate is not None and haversine_meters(start_pt[0], start_pt[1], end_candidate[0], end_candidate[1]) >= 50.0:
                 end_pt = end_candidate
+                used_to_member = candidate_to_member
                 if from_anc and to_anc:
                     travel_bearing = bearing_deg(start_pt[0], start_pt[1], end_pt[0], end_pt[1])
             elif from_anc and to_anc and haversine_meters(from_anc[1][0], from_anc[1][1], to_anc[1][0], to_anc[1][1]) >= 3.0:
                 travel_bearing = bearing_deg(from_anc[1][0], from_anc[1][1], to_anc[1][0], to_anc[1][1])
 
-            extra_covered_nodes = [m for m in members if m.role in ("from", "to") and m.member_kind == "node"]
-            for m in extra_covered_nodes:
-                node = nodes.get(m.member_id)
-                if node is not None and not inherited_speed and node.maxspeed:
-                    inherited_speed = node.maxspeed
+            # Cover only the `from`/`to` camera nodes actually emitted in this relation record so extra
+            # `from`/`to` nodes (or an unemitted `< 50 m` `to` node) stay standalone cameras and never lend tags.
+            used_from_nodes = (
+                [used_from_member] if used_from_member is not None and used_from_member.member_kind == "node" else []
+            )
+            used_to_nodes = (
+                [used_to_member] if used_to_member is not None and used_to_member.member_kind == "node" else []
+            )
+            _inherit_member_tags(used_from_nodes, inherit_direction=True)
+            _inherit_member_tags(used_to_nodes, inherit_direction=False)
+            extra_covered_nodes = used_from_nodes + used_to_nodes
         else:
             start_pt = (
                 force_ancs[0][1]
@@ -688,14 +721,7 @@ def merge_nodes_and_relations(
                 continue
             if not force_ancs and not device_ancs and from_member is not None and from_member.member_kind == "node":
                 extra_covered_nodes = [from_member]
-                if not inherited_dir and from_member.direction:
-                    inherited_dir = from_member.direction
-                node = nodes.get(from_member.member_id)
-                if node is not None:
-                    if not inherited_speed and node.maxspeed:
-                        inherited_speed = node.maxspeed
-                    if not inherited_dir and node.direction:
-                        inherited_dir = node.direction
+                _inherit_member_tags(extra_covered_nodes, inherit_direction=True)
             if from_anc and to_anc and haversine_meters(from_anc[1][0], from_anc[1][1], to_anc[1][0], to_anc[1][1]) >= 3.0:
                 travel_bearing = bearing_deg(from_anc[1][0], from_anc[1][1], to_anc[1][0], to_anc[1][1])
             elif from_anc and haversine_meters(from_anc[1][0], from_anc[1][1], start_pt[0], start_pt[1]) >= 3.0:
@@ -1196,12 +1222,13 @@ def main(argv: list[str] | None = None) -> int:
         default=pathlib.Path("androidApp/src/main/assets/routing/cameras.tsv.gz"),
     )
     parser.add_argument("--borders-out", type=pathlib.Path)
-    parser.add_argument("--date", default=dt.datetime.now(dt.timezone.utc).date().isoformat())
+    parser.add_argument("--date")
     parser.add_argument("--nodes-tsv", type=pathlib.Path)
     parser.add_argument("--rels-tsv", type=pathlib.Path)
     parser.add_argument("--boundaries-tsv", type=pathlib.Path)
     parser.add_argument("--skip-validate", action="store_true")
     args = parser.parse_args(argv)
+    checked_date = _checked_date(args.date)
 
     nodes_tsv = args.nodes_tsv.read_text("utf-8") if args.nodes_tsv else fetch_qlever_tsv(NODES_SPARQL)
     rels_tsv = args.rels_tsv.read_text("utf-8") if args.rels_tsv else fetch_qlever_tsv(RELS_SPARQL)
@@ -1223,7 +1250,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.skip_validate:
         validate_cameras(records, boundaries=boundaries)
 
-    tsv = serialize_cameras_tsv(records, args.date)
+    tsv = serialize_cameras_tsv(records, checked_date)
     write_gzip_utf8(args.out, tsv)
     print(
         f"Wrote {len(records)} fixed cameras from {len(nodes)} nodes and {len(rels)} relations "
@@ -1234,7 +1261,7 @@ def main(argv: list[str] | None = None) -> int:
         borders_out = args.out.parent / "camera-borders.tsv.gz"
     if borders_out is not None and boundaries_tsv is not None:
         rings = parse_boundaries_rings_tsv(boundaries_tsv)
-        borders_tsv = serialize_borders_tsv(rings, args.date)
+        borders_tsv = serialize_borders_tsv(rings, checked_date)
         write_gzip_utf8(borders_out, borders_tsv)
         print(
             f"Wrote simplified country borders ({borders_out.stat().st_size} bytes gz, "
