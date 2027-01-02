@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import to.pubky.maps.account.AccountState
@@ -112,6 +114,19 @@ internal const val PUBLIC_WRITES_EXPLAINED = "public_writes_explained"
 internal val PINAKES_SETTLES = 2.seconds
 
 internal const val EXPIRED_HAZARD_MESSAGE = "Your hazard report expired before it could be sent, so it was not posted."
+
+/** Lifecycle of an in-drive hazard report submitted through [WriteController.submitHazardReport]. */
+enum class HazardReportPhase {
+    Sending,
+    Sent,
+    Failed,
+}
+
+/** Tracked state of an in-drive hazard report across activity recreations. */
+data class HazardReportState(
+    val id: Long,
+    val phase: HazardReportPhase,
+)
 
 /** A hazard report still waiting when its lifetime has passed ([HazardKind.defaultLifetimeMillis] after it was written). */
 internal fun WriteOp.isExpiredHazard(now: Long): Boolean {
@@ -247,6 +262,15 @@ class WriteController(
      * waits" before the outbox was read. Android sends what waits with the app closed while it is true.
      */
     val waiting: StateFlow<Boolean?> = mutableWaiting.asStateFlow()
+
+    private val nextHazardReportId = MutableStateFlow(0L)
+    private val mutableHazardReport = MutableStateFlow<HazardReportState?>(null)
+
+    /**
+     * Latest in-drive hazard report started through [submitHazardReport], kept across activity
+     * recreations until the UI clears it via [clearHazardReport].
+     */
+    val hazardReport: StateFlow<HazardReportState?> = mutableHazardReport.asStateFlow()
 
     /** The account the controller acts on is known (not [AccountState.Loading]). */
     private var accountKnown = false
@@ -663,16 +687,62 @@ class WriteController(
     ) = enqueue {
         var builtOk = false
         try {
-            val trimmed = draft.trimmed()
-            val built = build { core, author -> core.buildTypedPost(author, target.uri, trimmed) } ?: return@enqueue
-            if (add(target, WriteOp.TypedPost(target.uri, trimmed, now(), built.path, built.uri, built.json))) {
-                markPublicWritesExplainedNow()
-                builtOk = true
-            }
-            send()
+            queueTypedPost(target, draft) { builtOk = true }
         } finally {
             onBuilt(builtOk)
         }
+    }
+
+    /**
+     * Submits an in-drive hazard report ([target], [draft]) and publishes its build/queue status on
+     * [hazardReport] under the returned submission ID so an activity recreated mid-send keeps the
+     * card busy and observes completion or failure.
+     */
+    fun submitHazardReport(
+        target: WriteTarget,
+        draft: TypedDraft.Hazard,
+    ): Long {
+        val id = nextHazardReportId.updateAndGet { it + 1L }
+        mutableHazardReport.update { current ->
+            if (current == null || current.id < id) HazardReportState(id = id, phase = HazardReportPhase.Sending) else current
+        }
+        enqueue {
+            var builtOk = false
+            try {
+                queueTypedPost(target, draft) { builtOk = true }
+            } finally {
+                val phase = if (builtOk) HazardReportPhase.Sent else HazardReportPhase.Failed
+                mutableHazardReport.update { current ->
+                    if (current?.id == id) current.copy(phase = phase) else current
+                }
+            }
+        }
+        return id
+    }
+
+    /**
+     * Clears [hazardReport] when its tracked submission matches [id] (or any submission when [id]
+     * is null).
+     */
+    fun clearHazardReport(id: Long? = null) {
+        mutableHazardReport.update { current ->
+            if (current != null && (id == null || current.id == id)) null else current
+        }
+    }
+
+    private suspend fun queueTypedPost(
+        target: WriteTarget,
+        draft: TypedDraft,
+        onQueued: () -> Unit,
+    ) {
+        val trimmed = draft.trimmed()
+        val built = build { core, author -> core.buildTypedPost(author, target.uri, trimmed) } ?: return
+        if (!add(target, WriteOp.TypedPost(target.uri, trimmed, now(), built.path, built.uri, built.json))) {
+            return
+        }
+        onQueued()
+        markPublicWritesExplainedNow()
+        send()
     }
 
     /** Deletes the user's typed post [uri] about the place, through the outbox like the other writes. */

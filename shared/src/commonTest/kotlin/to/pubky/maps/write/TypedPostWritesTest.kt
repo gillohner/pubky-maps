@@ -728,4 +728,104 @@ class TypedPostWritesTest {
             runCurrent()
             assertTrue((condUri to "still-there") in writer.own.value.removedPostTags)
         }
+
+    @Test
+    fun submitHazardReportTracksSendingSentFailedAndClearHazardReport() =
+        runTest {
+            signedIn()
+            val hazardTarget = WriteTarget("geo:35.68123,139.76712", null, GeoPoint(35.68123, 139.76712), pointPage = true)
+            val draft = TypedDraft.Hazard(HazardKind.Ice, heading = 90, note = "Black ice")
+
+            val ioScheduler = StandardTestDispatcher(testScheduler)
+            val writer =
+                WriteController(
+                    writes = { writes },
+                    store = store,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = account,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = ioScheduler,
+                    now = { clock },
+                    webPages = NoWebPages,
+                    pinakesServers = MutableStateFlow(emptyList()),
+                )
+            runCurrent()
+
+            // First submission enters Sending synchronously, then transitions to Sent when IO completes.
+            val firstId = writer.submitHazardReport(hazardTarget, draft)
+            assertEquals(HazardReportState(firstId, HazardReportPhase.Sending), writer.hazardReport.value)
+            runCurrent()
+            assertEquals(HazardReportState(firstId, HazardReportPhase.Sent), writer.hazardReport.value)
+
+            // clearHazardReport ignores mismatched IDs and clears matching IDs.
+            writer.clearHazardReport(firstId + 99L)
+            assertEquals(HazardReportState(firstId, HazardReportPhase.Sent), writer.hazardReport.value)
+            writer.clearHazardReport(firstId)
+            assertEquals(null, writer.hazardReport.value)
+
+            // Clearing while Sending (e.g., guidance ended) drops completion so a later report is untouched.
+            val cancelledId = writer.submitHazardReport(hazardTarget, draft)
+            assertEquals(HazardReportState(cancelledId, HazardReportPhase.Sending), writer.hazardReport.value)
+            writer.clearHazardReport(cancelledId)
+            assertEquals(null, writer.hazardReport.value)
+            runCurrent()
+            assertEquals(null, writer.hazardReport.value)
+
+            // Signed-out submission fails and publishes Failed.
+            val signedOutWriter =
+                WriteController(
+                    writes = { writes },
+                    store = store,
+                    phone = MemoryPhoneStore(),
+                    files = MemoryOutboxFiles(),
+                    account = MutableStateFlow(AccountState.SignedOut()),
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { clock },
+                    webPages = NoWebPages,
+                    pinakesServers = MutableStateFlow(emptyList()),
+                )
+            runCurrent()
+            val failedId = signedOutWriter.submitHazardReport(hazardTarget, draft)
+            assertEquals(HazardReportState(failedId, HazardReportPhase.Sending), signedOutWriter.hazardReport.value)
+            runCurrent()
+            assertEquals(HazardReportState(failedId, HazardReportPhase.Failed), signedOutWriter.hazardReport.value)
+            signedOutWriter.clearHazardReport()
+            assertEquals(null, signedOutWriter.hazardReport.value)
+
+            // If marking the public-writes flag throws after the outbox already stored the post, report Sent (never prompt a duplicate retry).
+            val failingFlagPhone =
+                object : PhoneStore by MemoryPhoneStore() {
+                    override fun setFlag(name: String) {
+                        error("disk full")
+                    }
+                }
+            val flagFailWriter =
+                WriteController(
+                    writes = { writes },
+                    store = store,
+                    phone = failingFlagPhone,
+                    files = MemoryOutboxFiles(),
+                    account = account,
+                    updateAccount = {},
+                    refreshAccount = {},
+                    settings = { AppSettings(typedPosts = true) },
+                    scope = backgroundScope,
+                    io = StandardTestDispatcher(testScheduler),
+                    now = { clock },
+                    webPages = NoWebPages,
+                    pinakesServers = MutableStateFlow(emptyList()),
+                )
+            runCurrent()
+            val queuedId = flagFailWriter.submitHazardReport(hazardTarget, draft)
+            runCurrent()
+            assertEquals(HazardReportState(queuedId, HazardReportPhase.Sent), flagFailWriter.hazardReport.value)
+        }
 }
