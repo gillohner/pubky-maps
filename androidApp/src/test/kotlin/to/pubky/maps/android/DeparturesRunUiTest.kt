@@ -1205,7 +1205,11 @@ class DeparturesRunUiTest {
         val summaryNode = compose.onNodeWithText("18\u00A0stops", substring = true, useUnmergedTree = true)
         summaryNode.assertExists()
         val summaryLayouts = mutableListOf<TextLayoutResult>()
-        summaryNode.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(summaryLayouts)
+        summaryNode
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(summaryLayouts)
         val summaryLayout = summaryLayouts.single()
         val summaryText = summaryLayout.layoutInput.text.text
         for (line in 0 until summaryLayout.lineCount - 1) {
@@ -1220,7 +1224,11 @@ class DeparturesRunUiTest {
         val creditNode = compose.onNodeWithText("Timetable: opentransportdata.swiss", useUnmergedTree = true)
         creditNode.performScrollTo()
         val creditLayouts = mutableListOf<TextLayoutResult>()
-        creditNode.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(creditLayouts)
+        creditNode
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(creditLayouts)
         val creditLayout = creditLayouts.single()
         assertTrue("Host credit should wrap across lines at 280 dp 200 % font", creditLayout.lineCount >= 2)
         val creditShown = creditLayout.layoutInput.text.text
