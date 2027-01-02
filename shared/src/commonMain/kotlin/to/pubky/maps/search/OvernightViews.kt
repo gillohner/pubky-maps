@@ -340,14 +340,19 @@ internal fun overnightStatusLine(
 }
 
 /**
- * Snaps a restored pager to [page]. A drag or a TalkBack scroll that takes the pager over ends the
- * snap and wins; this still returns, so the caller's first sync ends. Only a cancel of the caller
- * itself (its keys changed) throws, which leaves the sync to the restarted caller.
+ * Runs the pager's own [scroll]. A drag or a TalkBack scroll that takes the pager over ends the
+ * scroll and wins; this still returns, so the caller goes on (ends its first sync, clears its mark
+ * of the pager's own scroll: a TalkBack scroll sends no drag that would clear it). A cancel of the
+ * caller itself (its keys changed) still throws, which leaves both to the restarted caller, and so
+ * does a failure of [scroll] other than a takeover.
  */
-suspend fun PagerState.snapToRestoredPage(page: Int) {
-    // The snap runs as a child: its cancel by a drag does not cancel the caller.
-    coroutineScope { launch { scrollToPage(page) } }
+internal suspend fun PagerState.scrollUnlessTakenOver(scroll: suspend PagerState.() -> Unit) {
+    // The scroll runs as a child: its cancel by another scroll does not cancel the caller.
+    coroutineScope { launch { scroll() } }
 }
+
+/** Snaps a restored pager to [page], through [scrollUnlessTakenOver]. */
+suspend fun PagerState.snapToRestoredPage(page: Int) = scrollUnlessTakenOver { scrollToPage(page) }
 
 /**
  * Swipeable bottom card pager for the Overnight view: shows a loading skeleton while querying, an
@@ -448,12 +453,12 @@ fun OvernightBottomCardPager(
                     if (listChanged) {
                         if (pagerState.currentPage != focusedIndex) {
                             programmaticTargetUri = targetUri
-                            pagerState.scrollToPage(focusedIndex)
+                            pagerState.scrollUnlessTakenOver { scrollToPage(focusedIndex) }
                         }
                         programmaticTargetUri = null
                     } else if (pagerState.targetPage != focusedIndex || wasProgrammatic) {
                         programmaticTargetUri = targetUri
-                        pagerState.animateScrollToPage(focusedIndex)
+                        pagerState.scrollUnlessTakenOver { animateScrollToPage(focusedIndex) }
                         programmaticTargetUri = null
                     }
                 }
