@@ -128,7 +128,7 @@ The app uses only public sources that need no key. Each one is credited where it
   typed `facts` posts when known, or a search by name and town), with no data fetched from them and
   no affiliate codes.
 - Foraging forecast: [Open-Meteo](https://open-meteo.com/en/terms) (CC BY 4.0), 14-day rain and
-  temperature per 0.1° grid cell while the Foraging layer is on, credited in Map data and on the
+  temperature per 0.1° grid cell while Nature is open or pinned to the map, credited in Map data and on the
   forecast sheet.
 - Fuel prices: whole-country open official feeds built into gzipped JSON per country (`fr`, `es`,
   `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `au`, `mx`, `tw`) and credited on each station's place page:

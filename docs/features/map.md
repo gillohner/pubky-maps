@@ -601,9 +601,9 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   via `by_ids` so several people tagging the same place add up, and merges any recent typed
   `Found` posts (within 12 months when experimental typed posts are on). Every shown find is
   snapped to a 0.01° grid cell (about 1.1 km north–south) and drawn as a tinted grid square with a
-  centre tag badge under street names; like the rest of the Foraging layer, it is off in Offline
+  centre tag badge under street names; like the rest of Nature's foraging forecast, it is off in Offline
   mode or without a connection. A foraging tag placed directly on an exact pin or node elsewhere
-  remains public at that resource, while the foraging layer draws and opens everything rounded to
+  remains public at that resource, while Nature draws and opens everything rounded to
   ~1 km.
 - Tapping a 0.01° grid badge opens **Foraging forecast** for that find area about 1 km across (**View area**
   opens its public `geo:` place page where community Tags and Posts collect). The 0.1° cell sheet

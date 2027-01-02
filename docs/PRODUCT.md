@@ -52,7 +52,7 @@ made is in [docs/decisions/](decisions/README.md).
 - A rule that depends on the country (closed days for picking mushrooms) follows **Mushroom picking
   bans** under Settings → Local rules: on by default, and the rule stays shown with a Change link
   when off.
-- A forecast says it is one. The Foraging layer never suggests that a mushroom is safe to eat, and
+- A forecast says it is one. Nature's foraging forecast never suggests that a mushroom is safe to eat, and
   shares a find only as a grid cell of about 1 km.
 - Experimental features are off until switched on in Settings → Experimental, and change nothing
   while off.
