@@ -1182,6 +1182,32 @@ class SearchRankingTest {
     }
 
     @Test
+    fun aStopTaggedWithASemicolonListIsOneStopWithItsSameNamePlatformsAndStops() {
+        // OSM maps a stop that is also a crossing as `highway=bus_stop;crossing`; it is still the stop.
+        val listStop = OsmId(OsmType.Node, 8101)
+        val plainStop = OsmId(OsmType.Node, 8102)
+        val platform = OsmId(OsmType.Node, 8103)
+        val farStop = OsmId(OsmType.Node, 8104)
+        val tokyo =
+            listOf(
+                photonPlace(listStop.id, "渋谷駅前", 35.65900, 139.70060, rank = 0, key = "highway", value = "bus_stop;crossing"),
+                photonPlace(plainStop.id, "渋谷駅前", 35.65910, 139.70070, rank = 1, key = "highway", value = "bus_stop"),
+                photonPlace(platform.id, "渋谷駅前", 35.65905, 139.70050, rank = 2, key = "public_transport", value = "platform"),
+                // 400 m away: another stop of that name and tag, kept by distance alone.
+                photonPlace(farStop.id, "渋谷駅前", 35.66260, 139.70060, rank = 3, key = "highway", value = "bus_stop;crossing"),
+            )
+        val rows =
+            SearchRanking.rank(
+                "渋谷駅前",
+                SearchArea(GeoPoint(35.6590, 139.7006), 16.0, halfDiagonalMeters = 800.0),
+                tokyo,
+                emptyList(),
+            )
+        assertEquals(listOf(listStop, farStop), rows.map { it.place.osm })
+        assertTrue(rows.all { it.prominence == Prominence.Minor })
+    }
+
+    @Test
     fun overnightVehicleLengthAndPinakesTagRulesAndMergedPhotonAddressWorkEndToEnd() {
         val bern =
             SearchArea(

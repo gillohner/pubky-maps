@@ -76,10 +76,12 @@ With an empty field the page shows, in this order:
 
 ## Results
 
-- The same OpenStreetMap place from both sources is one result, and a stop's platforms, stop
-  positions and poles are one stop. When kept offline details tag a street-level stop with vehicle
-  modes (`tram`, `light_rail`, `bus`, `monorail`, ...), the result row and saved recent search show
-  that kind (`"Tram stop"` instead of `"Bus stop"`) without a new request.
+- The same OpenStreetMap place from both sources is one result. A stop and the platforms, stop
+  positions, poles and stops of the same kind with its name within 150 m are one stop, also when
+  the stop's tag lists more values (`highway=bus_stop;crossing`); farther away they are rows of
+  their own. When kept offline details tag a street-level stop with vehicle modes (`tram`,
+  `light_rail`, `bus`, `monorail`, ...), the result row and saved recent search show that kind
+  (`"Tram stop"` instead of `"Bus stop"`) without a new request.
 - The list starts with a result. The places on screen come first, with no title; what you may have
   meant further away follows under "Elsewhere", which keeps at least five rows when there are that
   many. A list wholly on screen, or wholly elsewhere (the map goes to those), has no title.
