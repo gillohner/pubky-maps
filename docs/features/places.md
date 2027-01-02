@@ -174,7 +174,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    cuisine, vegan options, operator, fee (`charge=free`, `none`, or `0` is shown as `"Free"` unless
    `fee=yes`), payment methods (contactless, cards, cash, app, RFID,
    DKV, UTA, Bitcoin/Lightning), EV charging sockets with plug counts and output power in kW
-   (showing **"Plug not known"** on a charging station when socket tags are missing, no live
+   (each power, as in Live availability and each size limit below, keeps its number and unit on one line
+   at large fonts; **"Plug not known"** shows on a charging station when socket tags are missing, no live
    charger status is attached, and the active source queried plug tags), fuel types
    (diesel, petrol grades, LPG, CNG, AdBlue, E85), live or cached fuel prices (`Fuel prices` with
    price per unit, fuel grade, update time, **`Old`** badge on stale grade rows and `Old · …` on the

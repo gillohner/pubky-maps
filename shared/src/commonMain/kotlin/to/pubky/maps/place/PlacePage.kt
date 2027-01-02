@@ -160,6 +160,7 @@ import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.keepFactSeparators
+import to.pubky.maps.ui.keepUnitSpaces
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.successColor
 import to.pubky.maps.ui.unbrokenFact
@@ -1725,7 +1726,7 @@ private fun LiveAvailabilitySection(
                     modifier = Modifier.weight(1f),
                     note = {
                         Text(
-                            connector.plugText(),
+                            keepUnitSpaces(connector.plugText()),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(end = Space.md),
@@ -1799,8 +1800,9 @@ private fun OsmDetailRows(
 ) {
     Column {
         osm.openingHours?.let { OpeningHoursRow(it, context) }
+        // "150 kW" and "8.5 m" keep the number with its unit at 200 % font, as search rows and the Overnight card do.
         if (osm.sockets.isNotEmpty()) {
-            DetailRow(AppIcons.Bolt, osm.sockets.joinToString(FACT_SEPARATOR) { it.displayText() })
+            DetailRow(AppIcons.Bolt, keepUnitSpaces(osm.sockets.joinToString(FACT_SEPARATOR) { it.displayText() }))
         } else if (showMissingPlug) {
             DetailRow(AppIcons.Bolt, PLUG_NOT_KNOWN)
         }
@@ -1812,8 +1814,8 @@ private fun OsmDetailRows(
         osm.powerSupply?.let { DetailRow(AppIcons.Bolt, it) }
         osm.waterPoint?.let { DetailRow(AppIcons.WaterDrop, it) }
         osm.dumpStation?.let { DetailRow(AppIcons.Info, it) }
-        osm.maxLengthText(currentDistanceUnit)?.let { DetailRow(AppIcons.Straighten, it) }
-        osm.maxHeightText(currentDistanceUnit)?.let { DetailRow(AppIcons.Height, it) }
+        osm.maxLengthText(currentDistanceUnit)?.let { DetailRow(AppIcons.Straighten, keepUnitSpaces(it)) }
+        osm.maxHeightText(currentDistanceUnit)?.let { DetailRow(AppIcons.Height, keepUnitSpaces(it)) }
         osm.season?.let { DetailRow(AppIcons.Event, it) }
         osm.toilets?.let { DetailRow(AppIcons.Wc, it) }
         osm.shower?.let { DetailRow(AppIcons.Shower, it) }

@@ -212,12 +212,14 @@ class FactsWrapLargeFontTest {
 
     /**
      * At every width, no line of the texts starting with [startingWith] (else of every text holding
-     * [number]) ends with [number] alone, as "(180" over "m)" would.
+     * [number]) ends with [number] alone, as "(180" over "m)" would. Returns how many of those texts
+     * wrapped at any width, so a test can check it measured a wrap at all.
      */
     private fun assertTheNumberStaysWithItsUnit(
         number: String,
         startingWith: String? = null,
-    ) {
+    ): Int {
+        var wrapped = 0
         for (w in 200..412 step 2) {
             compose.runOnUiThread { width = w }
             compose.waitForIdle()
@@ -240,12 +242,14 @@ class FactsWrapLargeFontTest {
                     ?.invoke(results)
                 val layout = results.single()
                 val text = layout.layoutInput.text.text
+                if (layout.lineCount > 1) wrapped++
                 for (line in 0 until layout.lineCount) {
                     val shown = text.substring(layout.getLineStart(line), layout.getLineEnd(line)).trimEnd()
                     assertTrue("at $w dp a line of '$text' ends with the number alone: '$shown'", !shown.endsWith(number))
                 }
             }
         }
+        return wrapped
     }
 
     @Test
@@ -427,6 +431,122 @@ class FactsWrapLargeFontTest {
         assertTrue("the header line and the address line wrap at 200 % ($wrapped wrapped)", wrapped >= 100)
         // The distance's number stays with its unit, now that "km ·" is held together as one word.
         assertTheNumberStaysWithItsUnit("1.2", startingWith = "Museum")
+    }
+
+    /** A place page for an OSM node with [facts] on its card, as [thePlacePagesFactsNeverStartALineWithTheDot] shows it. */
+    private fun showOsmPlacePage(
+        name: String,
+        type: String,
+        category: String,
+        facts: Map<String, String>,
+        chargerStatus: LiveChargerStatus? = null,
+    ) {
+        val uri = "https://www.openstreetmap.org/node/2"
+        val point = GeoPoint(52.5163, 13.3777)
+        val page =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = uri,
+                        name = name,
+                        point = point,
+                        osm = OsmId(OsmType.Node, 2),
+                        source = PlaceSource.Map,
+                        category = type,
+                    ),
+                card =
+                    PlaceCardInfo(
+                        id = "2",
+                        uri = uri,
+                        name = name,
+                        type = type,
+                        category = category,
+                        address = null,
+                        lat = point.lat,
+                        lon = point.lon,
+                        description = null,
+                        image = null,
+                        credits = emptyList(),
+                        attribution = null,
+                        alsoOn = emptyList(),
+                        refs = listOf(uri),
+                        collections = 0,
+                        facts = facts,
+                    ),
+                loading = emptySet(),
+                chargerStatus = chargerStatus,
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                nowMillis = 1_795_608_000_000,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+                provider = LinkProvider.Google,
+            )
+        val actions =
+            PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
+        show { PlaceSections(page, context, actions) }
+    }
+
+    @Test
+    fun aChargersPlugsKeepTheirPowerWithItsUnit() {
+        showOsmPlacePage(
+            name = "Ladepark",
+            type = "Charging station",
+            category = "amenity/charging_station",
+            facts =
+                mapOf(
+                    "amenity" to "charging_station",
+                    "socket:type2_combo" to "2",
+                    "socket:type2_combo:output" to "150 kW",
+                    "socket:type2" to "4",
+                    "socket:type2:output" to "22 kW",
+                ),
+        )
+        compose.onNodeWithText("2× CCS", substring = true).assertExists()
+        // "2× CCS 150 kW · 4× Type 2 22 kW": never "150" over "kW", while "Type 2" may still break.
+        val wrapped = assertTheNumberStaysWithItsUnit("150", startingWith = "2× CCS")
+        assertTrue("the plug row wraps at 200 % ($wrapped wrapped)", wrapped > 0)
+        assertTheNumberStaysWithItsUnit("22", startingWith = "2× CCS")
+    }
+
+    @Test
+    fun aChargersLiveAvailabilityKeepsItsPowerWithItsUnit() {
+        showOsmPlacePage(
+            name = "Laadplein",
+            type = "Charging station",
+            category = "amenity/charging_station",
+            facts = mapOf("amenity" to "charging_station"),
+            chargerStatus =
+                LiveChargerStatus(
+                    stationId = "ev3",
+                    point = GeoPoint(52.5163, 13.3777),
+                    connectors = listOf(ChargerConnectorAvailability("chademo", "CCS, CHAdeMO", 4, 2, 150.0)),
+                    fetchedAtMs = 1_795_600_000_000L,
+                ),
+        )
+        compose.onNodeWithText("Live availability").assertExists()
+        // "CCS, CHAdeMO 150 kW" beside or above "2 of 4 available": never "150" over "kW".
+        val wrapped = assertTheNumberStaysWithItsUnit("150", startingWith = "CCS, CHAdeMO")
+        assertTrue("the live plug label wraps at 200 % ($wrapped wrapped)", wrapped > 0)
+    }
+
+    @Test
+    fun aCampsitesVehicleLimitsKeepTheirUnits() {
+        showOsmPlacePage(
+            name = "Stellplatz am See",
+            type = "Campsite",
+            category = "tourism/camp_site",
+            facts = mapOf("tourism" to "camp_site", "maxlength" to "8.5", "maxheight" to "3.5"),
+        )
+        compose.onNodeWithText("Max length", substring = true).assertExists()
+        // "Max length 8.5 m" and "Max height 3.5 m": never "8.5" over "m".
+        val wrapped =
+            assertTheNumberStaysWithItsUnit("8.5", startingWith = "Max length") +
+                assertTheNumberStaysWithItsUnit("3.5", startingWith = "Max height")
+        assertTrue("the size limits wrap at 200 % ($wrapped wrapped)", wrapped > 0)
     }
 
     /**
