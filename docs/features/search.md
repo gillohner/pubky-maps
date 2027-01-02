@@ -233,8 +233,8 @@ language(s) of the country in view (using OpenStreetMap iD preset translations a
 language boundaries), beside English extra words such as "ATM" and "toilet". It queries Overpass
 and downloaded offline areas/regions by OpenStreetMap tag in addition to Pinakes (`category=<key>/<value>`),
 Photon, and the base map's tiles, and marks every place of that kind in view beyond the list's pins.
-A downloaded region also finds a place by any value of a `;` list (`restaurant;cafe` is a café and a
-restaurant); Overpass and downloaded areas find only a place whose tag is that value alone.
+Downloaded regions and downloaded areas also find a place by any value of a `;` list (`restaurant;cafe`
+is a café and a restaurant); Overpass finds only a place whose tag is that value alone.
 
 - Places of that kind in view come first, then the nearest nearby places (`85%` distance + `15%`
   Pubky collections); Overpass queries from the map's centre outward (300 m, 1 km, then the box)
@@ -337,8 +337,8 @@ restaurant); Overpass and downloaded areas find only a place whose tag is that v
   `amenity` is a `;` list such as `caravan_site;camp_site`, where category labels take the first
   tag, **No campsites** excludes any site carrying `camp_site`, client-side category matching, tag
   admission rules (including Pinakes admission and `;`-delimited fact values) and Overpass CSV
-  parsing evaluate every value in the list, while Overpass, downloaded areas and map-tile tag
-  queries ask for exact single tag values (a downloaded region finds every value), and the Motorhomes map layer prioritizes caravan sites over campsites), show price or `"Free"` and
+  parsing evaluate every value in the list, as do downloaded regions and areas, while Overpass and
+  map-tile tag queries ask for exact single tag values, and the Motorhomes map layer prioritizes caravan sites over campsites), show price or `"Free"` and
   small power, water and dump icons on the first line where known (short prices inline, long tariffs
   shown as `"Paid"` while the full text stays on the place page), and hide overnight/camping
   sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**, or

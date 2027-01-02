@@ -14,6 +14,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OfflineLocality
+import to.pubky.maps.place.osmTagValues
 import to.pubky.maps.place.splitBoxesAround
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.SearchArea
@@ -119,6 +120,12 @@ class SqlOfflinePlaceIndex internal constructor(
         )
         val id = queries.lastPlaceId().executeAsOne()
         wordsOf(place).forEach { queries.insertWord(it, id) }
+        val tagKey = place.key.trim().lowercase()
+        if (tagKey.isNotEmpty()) {
+            for (tagValue in place.value.osmTagValues().distinct()) {
+                queries.insertPlaceTag(tagKey, tagValue, id)
+            }
+        }
         return id
     }
 
@@ -126,6 +133,7 @@ class SqlOfflinePlaceIndex internal constructor(
 
     private fun removeArea(area: String) {
         queries.deleteWords(area)
+        queries.deletePlaceTags(area)
         queries.deletePlaces(area)
         queries.deleteArea(area)
     }
@@ -180,13 +188,20 @@ class SqlOfflinePlaceIndex internal constructor(
     ): List<OfflinePlace>? =
         withContext(io) {
             if (queries.areas().executeAsList().isEmpty()) return@withContext null
-            if (tags.isEmpty()) return@withContext emptyList()
+            val normalizedTags =
+                tags
+                    .mapNotNull { tag ->
+                        val key = tag.key.trim().lowercase()
+                        val value = tag.value.trim().lowercase()
+                        if (key.isEmpty() || value.isEmpty()) null else OsmTag(key, value)
+                    }.distinct()
+            if (normalizedTags.isEmpty()) return@withContext emptyList()
             val view = area.viewToAsk
             val unique =
                 if (requiredFacts.isEmpty()) {
                     val limit = WordSearch.RESULTS.toLong()
                     val found = ArrayList<OfflinePlace>()
-                    for (tag in tags) {
+                    for (tag in normalizedTags) {
                         if (view != null) {
                             found +=
                                 queries
@@ -245,7 +260,7 @@ class SqlOfflinePlaceIndex internal constructor(
                             if (facts.matchesRequiredFacts(requiredFacts)) base.copy(facts = facts) else base.copy(facts = emptyMap())
                         }
                     }
-                    for (tag in tags) {
+                    for (tag in normalizedTags) {
                         if (view != null) {
                             candidates +=
                                 queries

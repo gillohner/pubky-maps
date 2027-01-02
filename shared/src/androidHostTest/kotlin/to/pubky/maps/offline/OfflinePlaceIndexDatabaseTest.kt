@@ -156,6 +156,81 @@ class OfflinePlaceIndexDatabaseTest {
     }
 
     @Test
+    fun findsPlacesWithSemicolonDelimitedOsmTagsAcrossAreasAndRequiredFacts() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "semicolon.db").path}", Properties())
+        OfflinePlacesDatabase.Schema.create(driver)
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        val view = GeoBox(west = 8.535, south = 47.372, east = 8.550, north = 47.382)
+        val viewArea = zurich.copy(view = view)
+        index.replace(
+            "a",
+            0,
+            sequenceOf(
+                place("Bistro Café", 47.3770, 8.5420, osm = 1, key = "amenity", value = "restaurant;cafe", category = "Restaurant"),
+                place("Night Bar", 47.3780, 8.5430, osm = 2, key = "amenity", value = "bar; Cafe ", category = "Bar"),
+                place("Outside Café", 47.3900, 8.5600, osm = 3, key = "amenity", value = "bakery;cafe", category = "Bakery"),
+                place("Plain Cafeteria", 47.3775, 8.5425, osm = 4, key = "amenity", value = "cafeteria", category = "Cafeteria"),
+                place("Shop Café", 47.3776, 8.5426, osm = 5, key = "shop", value = "cafe", category = "Shop"),
+                place("Wash & Fuel", 47.3772, 8.5422, osm = 6, key = "amenity", value = "fuel;car_wash", category = "Petrol station"),
+                place("Outside Wash", 47.3910, 8.5610, osm = 7, key = "amenity", value = "car_wash;fuel", category = "Car wash"),
+                place("Bad Fuel", 47.3773, 8.5423, osm = 8, key = "amenity", value = "fuel;car_wash", category = "Petrol station"),
+            ),
+        )
+        SqlOfflineDetails(driver).replace(
+            "a",
+            100,
+            listOf(
+                ElementDetails(OsmId(OsmType.Node, 6), mapOf("fuel:lpg" to "yes")),
+                ElementDetails(OsmId(OsmType.Node, 7), mapOf("fuel:lpg" to "only")),
+                ElementDetails(OsmId(OsmType.Node, 8), mapOf("fuel:lpg" to "no")),
+            ),
+        )
+
+        val cafesNoView = runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), zurich) }
+        assertEquals(listOf("Bistro Café", "Night Bar", "Outside Café"), cafesNoView?.map { it.name })
+        assertEquals("restaurant;cafe", cafesNoView?.first()?.value)
+
+        val cafesWithView = runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), viewArea) }
+        assertEquals(listOf("Bistro Café", "Night Bar", "Outside Café"), cafesWithView?.map { it.name })
+
+        // Requesting both tags in a semicolon list returns each matching place once.
+        val foodOrDrink =
+            runBlocking { index.searchCategory(listOf(OsmTag("amenity", "restaurant"), OsmTag("amenity", "cafe")), viewArea) }
+        assertEquals(listOf("Bistro Café", "Night Bar", "Outside Café"), foodOrDrink?.map { it.name })
+
+        // Substrings and other keys do not match.
+        assertEquals(emptyList(), runBlocking { index.searchCategory(listOf(OsmTag("amenity", "caf")), viewArea) })
+
+        val lpgNoView =
+            runBlocking {
+                index.searchCategory(
+                    listOf(OsmTag("amenity", "fuel")),
+                    zurich,
+                    requiredFacts = mapOf("fuel:lpg" to setOf("yes", "only")),
+                )
+            }
+        assertEquals(listOf("Wash & Fuel", "Outside Wash"), lpgNoView?.map { it.name })
+
+        val lpgWithView =
+            runBlocking {
+                index.searchCategory(
+                    listOf(OsmTag("amenity", "fuel")),
+                    viewArea,
+                    requiredFacts = mapOf("fuel:lpg" to setOf("yes", "only")),
+                )
+            }
+        assertEquals(listOf("Wash & Fuel", "Outside Wash"), lpgWithView?.map { it.name })
+
+        // Replacing or deleting the area removes the old tag index rows cleanly.
+        index.replace("b", 1, sequenceOf(place("Other Café", 47.3771, 8.5421, osm = 20, key = "amenity", value = "pub;cafe")))
+        index.replace("a", 2, sequenceOf(place("Only Bakery", 47.3770, 8.5420, osm = 1, key = "amenity", value = "bakery")))
+        assertEquals(listOf("Other Café"), runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), zurich) }?.map { it.name })
+        index.delete("b")
+        assertEquals(emptyList(), runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), zurich) })
+        driver.close()
+    }
+
+    @Test
     fun anAreaIsReplacedAndDeletedAsAWholeAndAPlaceSeenTwiceIsStoredOnce() {
         val index = index()
         index.replace(
@@ -418,13 +493,14 @@ class OfflinePlaceIndexDatabaseTest {
             "INSERT INTO place VALUES (2, 'a', 'Zürich', 'Node', 10, 'place', 'city', NULL, 47.3700, 8.5400, NULL)",
             "INSERT INTO word VALUES ('rosa', 1)",
         ).forEach { driver.execute(null, it, 0) }
-        assertEquals(6L, OfflinePlacesDatabase.Schema.version)
+        assertEquals(7L, OfflinePlacesDatabase.Schema.version)
 
         OfflinePlacesDatabase.Schema.migrate(driver, 2, OfflinePlacesDatabase.Schema.version)
 
         val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
         assertEquals(mapOf("a" to 5L), index.areas())
         assertEquals(listOf("Café Rosa"), index.find("rosa"))
+        assertEquals(listOf("Café Rosa"), runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), zurich) }?.map { it.name })
         assertEquals("Zürich", index.localityOf(OsmId(OsmType.Node, 1), GeoPoint(47.3700, 8.5410), null))
         assertEquals("Zürich", index.localityOf(null, GeoPoint(47.3710, 8.5420), null))
         val indexes =
@@ -434,7 +510,51 @@ class OfflinePlaceIndexDatabaseTest {
                         .Value(buildList { while (c.next().value) add(c.getString(0)!!) })
                 }, 0)
                 .value
-        assertEquals(setOf("place_area", "place_osm", "place_point", "place_label", "place_tag"), indexes.toSet())
+        assertEquals(
+            setOf("place_area", "place_osm", "place_point", "place_label", "place_tag_value_lookup", "place_tag_value_place"),
+            indexes.toSet(),
+        )
+    }
+
+    @Test
+    fun aVersionSixDatabaseSplitsSemicolonTagsIntoPlaceTagValueOnMigration() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "v6.db").path}", Properties())
+        listOf(
+            "CREATE TABLE area (id TEXT NOT NULL PRIMARY KEY, new_data_at INTEGER NOT NULL)",
+            "CREATE TABLE place (id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, name TEXT NOT NULL, osm_type TEXT, " +
+                "osm_id INTEGER, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, category TEXT, lat REAL NOT NULL, lon REAL NOT NULL, " +
+                "locality TEXT)",
+            "CREATE INDEX place_area ON place(area)",
+            "CREATE INDEX place_tag ON place(tag_key, tag_value)",
+            "CREATE INDEX place_osm ON place(osm_id, osm_type) WHERE osm_id IS NOT NULL",
+            "CREATE INDEX place_point ON place(lat, lon)",
+            "CREATE INDEX place_label ON place(lat, lon) WHERE tag_key = 'place'",
+            "CREATE TABLE word (word TEXT NOT NULL, place INTEGER NOT NULL)",
+            "CREATE INDEX word_word ON word(word)",
+            "CREATE INDEX word_place ON word(place)",
+            "CREATE TABLE details_area (id TEXT NOT NULL PRIMARY KEY, fetched_at INTEGER NOT NULL, asked_plugs INTEGER NOT NULL DEFAULT 0)",
+            "CREATE TABLE details (area TEXT NOT NULL, osm_type TEXT NOT NULL, osm_id INTEGER NOT NULL, facts TEXT NOT NULL)",
+            "CREATE INDEX details_osm ON details(osm_id, osm_type)",
+            "CREATE INDEX details_by_area ON details(area)",
+            "INSERT INTO area VALUES ('a', 5)",
+            "INSERT INTO place VALUES (1, 'a', 'Bistro Café', 'Node', 1, 'amenity', 'restaurant;cafe', 'Restaurant', 47.3770, 8.5420, 'Zürich')",
+            "INSERT INTO place VALUES (2, 'a', 'Dup Café', 'Node', 2, 'Amenity ', 'cafe; Cafe ; ', 'Café', 47.3780, 8.5430, 'Zürich')",
+            "INSERT INTO place VALUES (3, 'a', 'Empty Tag', 'Node', 3, 'amenity', ' ; ', NULL, 47.3790, 8.5440, 'Zürich')",
+            "INSERT INTO place VALUES (4, 'a', 'Blank Key', 'Node', 4, '   ', 'cafe', NULL, 47.3795, 8.5445, 'Zürich')",
+        ).forEach { driver.execute(null, it, 0) }
+
+        OfflinePlacesDatabase.Schema.migrate(driver, 6, OfflinePlacesDatabase.Schema.version)
+
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        val cafes = runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), zurich) }
+        assertEquals(listOf("Bistro Café", "Dup Café"), cafes?.map { it.name })
+        assertEquals("restaurant;cafe", cafes?.first()?.value)
+        assertEquals(
+            listOf("Bistro Café"),
+            runBlocking { index.searchCategory(listOf(OsmTag("amenity", "restaurant")), zurich) }?.map { it.name },
+        )
+        assertEquals(emptyList(), runBlocking { index.searchCategory(listOf(OsmTag(" ", "cafe")), zurich) })
+        driver.close()
     }
 
     @Test
@@ -626,6 +746,101 @@ class OfflinePlaceIndexDatabaseTest {
         val locality = fastestOf { assertNotNull(index.localityOf(null, GeoPoint(47.36, 8.52), null)) }
         println("a locality in $locality")
         assertTrue(locality < LOCALITY_BOUND, "a locality took $locality at best")
+    }
+
+    @Test
+    fun categorySearchOnALargeAreaUsesTheTagSideTableAndStaysFast() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "large-category.db").path}", Properties())
+        OfflinePlacesDatabase.Schema.create(driver)
+        val captured = mutableListOf<Triple<String, Int, (app.cash.sqldelight.db.SqlPreparedStatement.() -> Unit)?>>()
+        val capturingDriver =
+            object : app.cash.sqldelight.db.SqlDriver by driver {
+                override fun <R> executeQuery(
+                    identifier: Int?,
+                    sql: String,
+                    mapper: (app.cash.sqldelight.db.SqlCursor) -> app.cash.sqldelight.db.QueryResult<R>,
+                    parameters: Int,
+                    binders: (app.cash.sqldelight.db.SqlPreparedStatement.() -> Unit)?,
+                ): app.cash.sqldelight.db.QueryResult<R> {
+                    if ("place_tag_value" in sql) {
+                        captured += Triple(sql, parameters, binders)
+                    }
+                    return driver.executeQuery(identifier, sql, mapper, parameters, binders)
+                }
+            }
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        val places =
+            (0 until 60_000).asSequence().map { i ->
+                val lat = 47.30 + (i % 300) * 0.0005
+                val lon = 8.45 + (i / 300) * 0.0008
+                when {
+                    i % 1200 == 0 -> place("Pharmacy $i", lat, lon, osm = i.toLong() + 1, value = "pharmacy;clinic", category = "Pharmacy")
+                    i % 12 == 0 -> place("Bistro $i", lat, lon, osm = i.toLong() + 1, value = "restaurant;cafe", category = "Restaurant")
+                    i % 60 == 1 -> place("Station $i", lat, lon, osm = i.toLong() + 1, value = "fuel;car_wash", category = "Petrol station")
+                    else -> place("Shop $i", lat, lon, osm = i.toLong() + 1, key = "shop", value = "supermarket", category = "Supermarket")
+                }
+            }
+        val stored = measureTime { index.replace("a", 0, places) }
+        val details =
+            (1 until 60_000 step 60)
+                .filterIndexed { idx, _ -> idx % 5 == 0 }
+                .map { i -> ElementDetails(OsmId(OsmType.Node, i.toLong() + 1), mapOf("fuel:lpg" to "yes")) }
+        SqlOfflineDetails(driver).replace("a", 100, details)
+
+        val view = GeoBox(west = 8.5329, south = 47.3636, east = 8.5505, north = 47.3902)
+        val viewArea = zurich.copy(view = view)
+        val rare = fastestOf { assertEquals(30, runBlocking { index.searchCategory(listOf(OsmTag("amenity", "pharmacy")), zurich) }?.size) }
+        val common = fastestOf { assertEquals(30, runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), zurich) }?.size) }
+        val commonInView =
+            fastestOf {
+                val found = runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), viewArea) }.orEmpty()
+                assertTrue(found.size >= 30 && found.take(30).all { view.contains(it.point) })
+            }
+        val lpg =
+            fastestOf {
+                val found =
+                    runBlocking {
+                        index.searchCategory(
+                            listOf(OsmTag("amenity", "fuel")),
+                            viewArea,
+                            requiredFacts = mapOf("fuel:lpg" to setOf("yes", "only")),
+                        )
+                    }.orEmpty()
+                assertTrue(found.isNotEmpty() && found.all { it.facts["fuel:lpg"] == "yes" })
+            }
+        println("60k category replace=$stored rare=$rare common=$common commonInView=$commonInView lpg=$lpg")
+        assertTrue(rare < SEARCH_BOUND, "rare category took $rare")
+        assertTrue(common < SEARCH_BOUND, "common category took $common")
+        assertTrue(commonInView < SEARCH_BOUND, "common category in view took $commonInView")
+        assertTrue(lpg < SEARCH_BOUND, "required-fact category took $lpg")
+
+        val inspectedIndex = SqlOfflinePlaceIndex(capturingDriver, io = Dispatchers.Unconfined)
+        runBlocking {
+            inspectedIndex.searchCategory(listOf(OsmTag("amenity", "cafe")), viewArea)
+            inspectedIndex.searchCategory(
+                listOf(OsmTag("amenity", "fuel")),
+                viewArea,
+                requiredFacts = mapOf("fuel:lpg" to setOf("yes", "only")),
+            )
+        }
+        assertEquals(4, captured.size, "expected placesByTagIn, placesByTag, placesByTagInWithDetails, placesByTagWithDetails")
+        for ((sql, params, binders) in captured) {
+            val plan =
+                driver
+                    .executeQuery(
+                        null,
+                        "EXPLAIN QUERY PLAN $sql",
+                        { c ->
+                            app.cash.sqldelight.db.QueryResult
+                                .Value(buildList { while (c.next().value) add(c.getString(3).orEmpty()) })
+                        },
+                        params,
+                        binders,
+                    ).value
+            assertTrue(plan.any { "USING COVERING INDEX place_tag_value_lookup" in it }, "expected place_tag_value_lookup in $plan")
+            assertFalse(plan.any { it.startsWith("SCAN ") }, "unexpected full table scan in $plan")
+        }
+        driver.close()
     }
 
     @Test

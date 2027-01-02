@@ -1,0 +1,36 @@
+-- Version 7: index each `;`-delimited OpenStreetMap tag value in a side table so category searches
+-- in downloaded areas find multi-value tags such as `amenity=restaurant;cafe`.
+
+CREATE TABLE place_tag_value (
+    tag_key TEXT NOT NULL,
+    tag_value TEXT NOT NULL,
+    place INTEGER NOT NULL
+);
+
+WITH RECURSIVE split(place, tag_key, token, rest) AS (
+    SELECT
+        id,
+        LOWER(TRIM(tag_key)),
+        '',
+        tag_value || ';'
+    FROM place
+    WHERE TRIM(tag_key) != ''
+    UNION ALL
+    SELECT
+        place,
+        tag_key,
+        LOWER(TRIM(SUBSTR(rest, 1, INSTR(rest, ';') - 1))),
+        SUBSTR(rest, INSTR(rest, ';') + 1)
+    FROM split
+    WHERE rest != ''
+)
+INSERT INTO place_tag_value(tag_key, tag_value, place)
+SELECT DISTINCT tag_key, token, place
+FROM split
+WHERE token != '';
+
+CREATE INDEX place_tag_value_lookup ON place_tag_value(tag_key, tag_value, place);
+
+CREATE INDEX place_tag_value_place ON place_tag_value(place);
+
+DROP INDEX IF EXISTS place_tag;

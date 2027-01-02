@@ -33,7 +33,9 @@ class OfflinePlacesNearestAcrossTheAntimeridianTest {
         word: String,
     ) {
         queries.insertPlace("fiji", name, "Node", osm, key, value, null, LAT, lon, null)
-        queries.insertWord(word, queries.lastPlaceId().executeAsOne())
+        val placeId = queries.lastPlaceId().executeAsOne()
+        queries.insertWord(word, placeId)
+        queries.insertPlaceTag(key, value, placeId)
         if (key == "amenity") queries.insertDetails("fiji", "Node", osm, """{"internet_access":"wlan"}""")
     }
 
