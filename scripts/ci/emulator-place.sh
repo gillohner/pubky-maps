@@ -567,6 +567,7 @@ wait_for_start "Dropped pin" 10 > /dev/null || fail "a long-press while guiding 
 wait_for "Add stop" 5 > /dev/null || fail "the guided place card did not offer Add stop"
 wait_for "End" 5 > /dev/null || fail "a long-press while guiding ended the guidance"
 wait_for "Turn left onto Rudolf-Brun-Brücke." 5 > /dev/null || fail "the guidance banner went after a long-press"
+wait_settled "Add stop" 10 > /dev/null || fail "the guided place card did not settle"
 adb shell input tap 540 1400  # not tap_to: tapping the empty map closes the guided place card
 wait_gone "Add stop" 20 || fail "a tap on the empty map did not close the guided place card"
 check_alive "long-press while guiding"

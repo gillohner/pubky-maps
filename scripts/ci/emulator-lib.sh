@@ -89,21 +89,30 @@ dump_ui() {
     echo "$file"
 }
 
-# Centre of the first node whose content-desc or text is $2 in dump $1, as "x y".
-centre_of() {
+# Bounds of the first node whose content-desc or text is $2 in dump $1, as "x1 y1 x2 y2".
+bounds_of() {
     python3 -I - "$1" "$2" <<'PY'
 import re, sys, xml.etree.ElementTree as ET
 try:
     root = ET.parse(sys.argv[1]).getroot()
-except ET.ParseError:
+except (ET.ParseError, OSError):
     sys.exit(1)
 for node in root.iter("node"):
     if sys.argv[2] in (node.get("content-desc"), node.get("text")):
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
-        print((x1 + x2) // 2, (y1 + y2) // 2)
-        sys.exit(0)
+        nums = re.findall(r"-?\d+", node.get("bounds") or "")
+        if len(nums) == 4:
+            print(" ".join(nums))
+            sys.exit(0)
 sys.exit(1)
 PY
+}
+
+# Centre of the first node whose content-desc or text is $2 in dump $1, as "x y".
+centre_of() {
+    local bounds x1 y1 x2 y2
+    bounds=$(bounds_of "$1" "$2") || return 1
+    read -r x1 y1 x2 y2 <<< "$bounds"
+    echo "$(((x1 + x2) / 2)) $(((y1 + y2) / 2))"
 }
 
 # A system "<app> isn't responding" dialog in dump $1: fails when it is about this app; for another
@@ -149,6 +158,27 @@ wait_for() {
         dump=$(dump_ui "wait") || exit 1
         if centre_of "$dump" "$1"; then return 0; fi
         sleep 2
+    done
+    return 1
+}
+
+# Waits up to $2 seconds for a node labelled $1 whose bounds match in two dumps 1 s apart
+# (so a screen transition or sheet animation has finished before tapping); prints its centre.
+wait_settled() {
+    local deadline=$((SECONDS + $2)) dump bounds prev="" x1 y1 x2 y2
+    while ((SECONDS < deadline)); do
+        dump=$(dump_ui "wait") || exit 1
+        if bounds=$(bounds_of "$dump" "$1"); then
+            if [ "$bounds" = "$prev" ]; then
+                read -r x1 y1 x2 y2 <<< "$bounds"
+                echo "$(((x1 + x2) / 2)) $(((y1 + y2) / 2))"
+                return 0
+            fi
+            prev=$bounds
+        else
+            prev=""
+        fi
+        sleep 1
     done
     return 1
 }

@@ -260,8 +260,11 @@ check them against a fake adb).
   (`scripts/ci/core_threads.py`, checked by `scripts/ci/core-threads-check.py`).
 - A tap that opens a page goes through `tap_to` (`scripts/ci/emulator-lib.sh`): when a read after
   the tap dismissed another app's "isn't responding" dialog and the page still did not open, the row
-  or button is tapped again, as the tap may have fallen on the dialog. `scripts/ci/emulator-lib-check.py`
-  checks this against a fake adb.
+  or button is tapped again, as the tap may have fallen on the dialog. `emulator-smoke.sh`'s
+  `open_settings` (`wait_settled` in `emulator-lib.sh`) and `scroll_to` also wait until two dumps
+  1 s apart show the same bounds for the target before tapping, so screen transitions and scrolled
+  rows have come to rest (`scripts/ci/emulator-lib-check.py` and `scripts/ci/emulator-smoke-check.py`
+  check this against a fake adb).
 - Map layers opens over half the screen, and `uiautomator` leaves out every row below the edge. A test that
   switches a layer uses `layer_switch` (`scripts/ci/emulator-lib.sh`), one that only reads the panel
   `open_layers` and `layer_row`: they raise the panel by one tap on its handle and scroll to the row. The
@@ -311,7 +314,9 @@ under the top. A slow drag from half to the lowest stop leaves the map above the
 taken again every 2 s (at most 30 s) until the area holds drawn map content (at least 40 colours,
 none over 90 %) and two shots in a row are at least 97 % alike (`scripts/ci/emulator-place-check.py`
 checks this settle loop, the route-line retry and the Walk-at-top step order), so street names and
-icons have finished drawing first.
+icons have finished drawing first. While guiding, after a long-press opens the `Add stop` card, the
+test waits for `Add stop` to settle at the same bounds in two dumps 1 s apart (`wait_settled`) before
+tapping the empty map to close it.
 
 ### Pubky places (`scripts/ci/emulator-pubky-pois.sh`)
 

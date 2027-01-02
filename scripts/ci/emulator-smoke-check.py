@@ -1076,6 +1076,113 @@ expect(
     f"release helper missed back crash before destroy: rc={rc} sleeps={crash_sleeps} err={err_s!r}",
 )
 
+
+def ui_hierarchy(*nodes):
+    return "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">" + "".join(nodes) + "</hierarchy>"
+
+
+def ui_node(label, bounds, desc=False):
+    return (
+        f'<node index="0" text="{"" if desc else label}" resource-id="" class="android.view.View" '
+        f'package="to.pubky.maps" content-desc="{label if desc else ""}" checkable="false" '
+        f'checked="false" clickable="true" enabled="true" focusable="false" focused="false" '
+        f'scrollable="false" long-clickable="false" password="false" selected="false" bounds="{bounds}" />'
+    )
+
+
+def run_smoke_ui(screens, body):
+    ui_fns = "\n".join(extract_smoke_fn(name) for name in ("scroll_to", "open_settings"))
+    fake_ui_adb = r"""#!/usr/bin/env bash
+state="$FAKE_UI_STATE"
+echo "$*" >> "$state/calls"
+case "$*" in
+    "shell uiautomator dump"*)
+        n=$(( $(cat "$state/at") + 1 ))
+        [ -e "$state/screens/$n" ] && echo "$n" > "$state/at"
+        ;;
+    "exec-out cat /sdcard/ui.xml")
+        cat "$state/screens/$(cat "$state/at")"
+        ;;
+    "shell input tap"*) echo "$4 $5" >> "$state/taps" ;;
+    "shell input swipe"*) echo "$*" >> "$state/swipes" ;;
+esac
+exit 0
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bin").mkdir()
+        adb = tmp / "bin" / "adb"
+        adb.write_text(fake_ui_adb, encoding="utf-8")
+        adb.chmod(0o755)
+        sleep_bin = tmp / "bin" / "sleep"
+        sleep_bin.write_text('#!/usr/bin/env bash\necho "$1" >> "$FAKE_UI_STATE/sleeps"\n', encoding="utf-8")
+        sleep_bin.chmod(0o755)
+        state = tmp / "state"
+        (state / "screens").mkdir(parents=True)
+        for i, screen in enumerate(screens, 1):
+            (state / "screens" / str(i)).write_text(screen, encoding="utf-8")
+        (state / "at").write_text("0", encoding="utf-8")
+        out = tmp / "out"
+        out.mkdir()
+        env = {**os.environ, "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "FAKE_UI_STATE": str(state)}
+        bash_sleep = (
+            'sleep() { echo "$1" >> "$FAKE_UI_STATE/sleeps"; '
+            'case "$1" in ""|*[!0-9]*) ;; *) SECONDS=$((SECONDS + $1)) ;; esac; }; '
+        )
+        script = (
+            f'set -euo pipefail; {bash_sleep}out="$1"; pkg=to.pubky.maps; '
+            'source "$2"; screenshot() { :; }; check_alive() { :; }; '
+            f'{ui_fns}\n{body}'
+        )
+        done = subprocess.run(
+            ["bash", "-c", script, "check", str(out), str(HERE / "emulator-lib.sh")],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=15,
+        )
+        taps = (state / "taps").read_text().splitlines() if (state / "taps").exists() else []
+        swipes = (state / "swipes").read_text().splitlines() if (state / "swipes").exists() else []
+        sleeps = (state / "sleeps").read_text().split() if (state / "sleeps").exists() else []
+        return done.returncode, done.stdout.strip(), done.stderr, taps, swipes, sleeps
+
+
+# scroll_to waits until two dumps 1 s apart show the same bounds for the row, without swiping while it settles.
+ROW_MID = ui_hierarchy(ui_node("What is stored online", "[42,1400][500,1500]"))
+ROW_SETTLED = ui_hierarchy(ui_node("What is stored online", "[42,1000][500,1100]"))
+ROW_TOO_HIGH = ui_hierarchy(ui_node("What is stored online", "[42,100][500,200]"))
+ROW_PULLED_DOWN = ui_hierarchy(ui_node("What is stored online", "[42,600][500,700]"))
+
+rc, out_s, err_s, _, swipes, sleeps = run_smoke_ui(
+    [ROW_MID, ROW_SETTLED, ROW_SETTLED], 'xy=$(scroll_to "What is stored online"); echo "$xy"'
+)
+expect(
+    rc == 0 and out_s == "271 1050" and swipes == [] and sleeps == ["1", "1"],
+    f"scroll_to did not wait for settled bounds without swiping: rc={rc} out={out_s!r} swipes={swipes} sleeps={sleeps} err={err_s!r}",
+)
+
+# If the row coasts behind the top bar (y < 280) while settling, scroll_to swipes down slowly and settles again.
+rc, out_s, err_s, _, swipes, sleeps = run_smoke_ui(
+    [ROW_MID, ROW_TOO_HIGH, ROW_PULLED_DOWN, ROW_PULLED_DOWN], 'xy=$(scroll_to "What is stored online"); echo "$xy"'
+)
+expect(
+    rc == 0 and out_s == "271 650" and swipes == ["shell input swipe 540 900 540 1400 1000"],
+    f"scroll_to missed row coasting above top bar: rc={rc} out={out_s!r} swipes={swipes} err={err_s!r}",
+)
+
+# open_settings waits for Settings bounds to settle after You opens (sliding in via NavHost) before tapping it.
+MAP_YOU = ui_hierarchy(ui_node("You", "[900,100][1000,200]", desc=True))
+YOU_SLIDING = ui_hierarchy(ui_node("Settings", "[960,120][1088,248]", desc=True))
+YOU_SETTLED = ui_hierarchy(ui_node("Settings", "[900,120][1028,248]", desc=True))
+SETTINGS_PAGE = ui_hierarchy(ui_node("Theme", "[42,400][300,460]"))
+rc, out_s, err_s, taps, _, _ = run_smoke_ui(
+    [MAP_YOU, YOU_SLIDING, YOU_SETTLED, YOU_SETTLED, SETTINGS_PAGE], "open_settings"
+)
+expect(
+    rc == 0 and taps == ["950 150", "964 184"],
+    f"open_settings tapped stale/mid-slide Settings bounds: rc={rc} taps={taps} err={err_s!r}",
+)
+
 if failures:
     for f in failures:
         print(f"FAIL: {f}")

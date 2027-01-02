@@ -131,9 +131,10 @@ python3 -I "$here/core_threads.py" "$out/threads-signed-out.txt" || fail "the si
 open_settings() {
     local xy
     xy=$(wait_for "You" 10) || fail "no You button"
-    xy=$(tap_to "$xy" "You" "Settings" 15) || fail "You did not open"
+    tap_to "$xy" "You" "Settings" 15 > /dev/null || fail "You did not open"
     screenshot you
     check_alive "you"
+    xy=$(wait_settled "Settings" 10) || fail "no Settings button on You"
     tap_to "$xy" "Settings" "Theme" 15 > /dev/null || fail "Settings did not open"
 }
 
@@ -149,20 +150,38 @@ visit() {
     wait_for "$4" 15 > /dev/null || fail "back from \"$1\" did not return (no \"$4\")"
 }
 
-# Swipes the page up until a node labelled $1 is on screen and clear of the bottom edge (the gesture
-# bar); prints its centre. $2 lowers that edge for a page's last row, which the list cannot scroll
-# further up than just over the navigation bar (its centre near y 2180 to 2240). A row that a swipe
-# threw up behind the page's top bar (it ends near y 231) is still in the dump, but a tap there falls
-# on the bar: a slow swipe, which does not fling, brings it down again.
+# Swipes the page up until a node labelled $1 stays at the same bounds in two dumps 1 s apart
+# and clear of the bottom edge (the gesture bar); prints its centre. $2 lowers that edge for a
+# page's last row, which the list cannot scroll further up than just over the navigation bar (its
+# centre near y 2180 to 2240). A row that a swipe threw up behind the page's top bar (it ends near
+# y 231) is still in the dump, but a tap there falls on the bar: a slow swipe, which does not
+# fling, brings it down again.
 scroll_to() {
-    local xy y dump limit=${2:-1900}
+    local bounds x1 y1 x2 y2 y next limit=${2:-1900}
+    local dump
     for _ in $(seq 1 12); do
         dump=$(dump_ui scroll) || exit 1
-        if xy=$(centre_of "$dump" "$1"); then
-            y=${xy#* }
+        if bounds=$(bounds_of "$dump" "$1"); then
+            read -r x1 y1 x2 y2 <<< "$bounds"
+            y=$(((y1 + y2) / 2))
             if [ "$y" -ge 280 ] && [ "$y" -lt "$limit" ]; then
-                echo "$xy"
-                return 0
+                for _ in $(seq 1 5); do
+                    sleep 1
+                    dump=$(dump_ui scroll) || exit 1
+                    if ! next=$(bounds_of "$dump" "$1"); then
+                        if [ "$y" -lt 800 ]; then y=0; fi
+                        break
+                    fi
+                    if [ "$next" = "$bounds" ]; then
+                        read -r x1 y1 x2 y2 <<< "$bounds"
+                        echo "$(((x1 + x2) / 2)) $(((y1 + y2) / 2))"
+                        return 0
+                    fi
+                    read -r x1 y1 x2 y2 <<< "$next"
+                    y=$(((y1 + y2) / 2))
+                    bounds=$next
+                    if [ "$y" -lt 280 ] || [ "$y" -ge "$limit" ]; then break; fi
+                done
             fi
             if [ "$y" -lt 280 ]; then
                 adb shell input swipe 540 900 540 1400 1000
