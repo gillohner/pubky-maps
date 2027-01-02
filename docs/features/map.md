@@ -605,7 +605,7 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   mode or without a connection. A foraging tag placed directly on an exact pin or node elsewhere
   remains public at that resource, while the foraging layer draws and opens everything rounded to
   ~1 km.
-- Tapping a 0.01° grid badge opens **Foraging forecast** for that ~1 km cell (**View place**
+- Tapping a 0.01° grid badge opens **Foraging forecast** for that find area about 1 km across (**View area**
   opens its public `geo:` place page where community Tags and Posts collect). The 0.1° cell sheet
   lists loaded grid finds under **Finds on Pubky** (with **Try again** if Pubky places could not be
   reached, stacking cleanly below on narrow or large-font screens) and offers **Share a find**; the

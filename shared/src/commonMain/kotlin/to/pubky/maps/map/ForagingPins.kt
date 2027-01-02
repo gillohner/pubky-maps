@@ -1104,8 +1104,9 @@ internal fun ForagingForecastBodyContent(
                 }
                 if (onOpenForestPlace != null) {
                     Spacer(Modifier.height(Space.sm))
+                    // "area", as the sheet names it: a 1 km square, not one place.
                     OutlinedButton(onClick = { onOpenForestPlace(activeFind.cell.toPlaceRef()) }) {
-                        Text("View place")
+                        Text("View area")
                     }
                 }
             } else {
