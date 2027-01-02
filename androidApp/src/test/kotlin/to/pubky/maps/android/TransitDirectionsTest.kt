@@ -8,13 +8,17 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -875,7 +879,7 @@ class TransitDirectionsTest {
         }
         compose.waitForIdle()
 
-        compose.onNodeWithText("5 stops\u00A0· SBB").assertIsDisplayed()
+        compose.onNodeWithText("5\u00A0stops\u00A0· SBB").assertIsDisplayed()
         compose.onNodeWithText("Board\u00A0· Pl.\u00A03").assertIsDisplayed()
         compose.onNodeWithText("Arth-Goldau").assertIsDisplayed()
         compose.onNodeWithText("Get off\u00A0· Pl.\u00A04").assertIsDisplayed()
@@ -2701,6 +2705,100 @@ class TransitDirectionsTest {
         assertTrue(
             "Wrapped RTL row-1 arrow beside departure must point left (leftInk=$leftInk > rightInk=$rightInk)",
             leftInk > rightInk,
+        )
+    }
+
+    @Test
+    fun attributionFooterLinksMeetMinimumTouchTargetAndOpenUrlsAcrossTripViews() {
+        val plan = samplePlan()
+        val riderLeg =
+            plan.itineraries
+                .first()
+                .transitLegs
+                .first()
+        val fullRun =
+            TransitTripRun(
+                tripId = "trip-ir70",
+                itinerary =
+                    TransitItinerary(
+                        id = "run-ir70",
+                        startTime = Instant.parse("2026-12-25T20:09:00Z"),
+                        endTime = Instant.parse("2026-12-25T21:45:00Z"),
+                        durationSeconds = 5760,
+                        transfers = 0,
+                        legs = listOf(riderLeg),
+                    ),
+                server = "https://api.transitous.org",
+            )
+        var status by mutableStateOf<RouteStatus>(RouteStatus.TransitFound(plan))
+        val openedUrls = mutableListOf<String>()
+        val uriHandler =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    openedUrls += uri
+                }
+            }
+        compose.setContent {
+            PubkyMapsTheme {
+                CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+                    RouteScreen(transitUi(status = status), stop = SheetStop.Full)
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        fun assertFooterTargets(viewName: String) {
+            val transitousNode =
+                compose
+                    .onNode(hasText(ServerDefaults.transitous.label) and hasClickAction())
+                    .performScrollTo()
+            transitousNode.assertHeightIsAtLeast(TouchTarget)
+            transitousNode.assertWidthIsAtLeast(TouchTarget)
+            val swissNode =
+                compose
+                    .onNode(hasText("Occupancy: opentransportdata.swiss") and hasClickAction())
+                    .performScrollTo()
+            swissNode.assertHeightIsAtLeast(TouchTarget)
+            swissNode.assertWidthIsAtLeast(TouchTarget)
+
+            val transitousBounds = transitousNode.getBoundsInRoot()
+            val swissBounds = swissNode.getBoundsInRoot()
+            assertTrue(
+                "$viewName: expected footer links not to overlap (${transitousBounds.bottom} <= ${swissBounds.top})",
+                transitousBounds.bottom <= swissBounds.top,
+            )
+
+            transitousNode.performClick()
+            swissNode.performClick()
+        }
+
+        assertFooterTargets("TransitTripList")
+
+        compose.runOnUiThread { status = RouteStatus.TransitFound(plan, tripPageOpen = true) }
+        compose.waitForIdle()
+        assertFooterTargets("TransitTripDetailView")
+
+        compose.runOnUiThread {
+            status =
+                RouteStatus.TransitFound(
+                    plan,
+                    tripPageOpen = true,
+                    tripRun = TransitRunState.Found(riderLeg, "trip-ir70", fullRun),
+                )
+        }
+        compose.waitForIdle()
+        assertFooterTargets("TransitTripRunView")
+
+        assertEquals(
+            listOf(
+                ServerDefaults.transitous.url,
+                ServerDefaults.opendataChTimetable.url,
+                ServerDefaults.transitous.url,
+                ServerDefaults.opendataChTimetable.url,
+                ServerDefaults.transitous.url,
+                ServerDefaults.opendataChTimetable.url,
+            ),
+            openedUrls,
         )
     }
 

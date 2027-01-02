@@ -29,6 +29,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -122,6 +123,7 @@ import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetFrame
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.ui.TouchTarget
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -1223,6 +1225,9 @@ class DeparturesRunUiTest {
 
         val creditNode = compose.onNodeWithText("Timetable: opentransportdata.swiss", useUnmergedTree = true)
         creditNode.performScrollTo()
+        compose
+            .onNode(hasText("Timetable: opentransportdata.swiss") and hasClickAction())
+            .assertHeightIsAtLeast(TouchTarget)
         val creditLayouts = mutableListOf<TextLayoutResult>()
         creditNode
             .fetchSemanticsNode()
@@ -1242,6 +1247,51 @@ class DeparturesRunUiTest {
                 before.isLetter() && after.isLetter(),
             )
         }
+    }
+
+    @Test
+    fun departureRunCreditMeetsMinimumTouchTargetAtNormalFont() {
+        var openedUrl: String? = null
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                departureRun =
+                    DepartureRunUi(
+                        run = sampleRun(),
+                        onBack = {},
+                        onFocusStop = {},
+                        onOpenStopPlace = { _, _ -> },
+                        onOpenLink = { openedUrl = it },
+                    ),
+            )
+        compose.setContent {
+            PubkyMapsTheme {
+                Box(Modifier.fillMaxSize()) {
+                    PlaceSheet(
+                        damPage,
+                        context,
+                        actions,
+                        SheetStop.Full,
+                        {},
+                        frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp, opensAtOnce = true),
+                        modifier = Modifier.align(Alignment.BottomCenter).height(800.dp),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val creditNode =
+            compose
+                .onNode(hasText("Timetable: Transitous sources") and hasClickAction())
+                .performScrollTo()
+        creditNode.assertHeightIsAtLeast(TouchTarget)
+        creditNode.performClick()
+        assertEquals(ServerDefaults.transitous.url, openedUrl)
     }
 
     private fun assertNoTextEllipsis(text: String) {

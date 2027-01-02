@@ -412,6 +412,8 @@ class SearchRankingTest {
         assertEquals(Prominence.Ordinary, prominenceOf("highway", " ; "))
         assertEquals(Prominence.Ordinary, prominenceOf("tourism", "museums"))
         assertEquals(Prominence.Minor, prominenceOf("information", null))
+        assertEquals(Prominence.Minor, prominenceOf(" Information ", "something"))
+        assertEquals(Prominence.Ordinary, prominenceOf("shop", "bakery;cafe"))
         assertEquals(Prominence.Ordinary, prominenceOf(null, "museum"))
         assertEquals(Prominence.Landmark, prominenceOf(" Tourism", "Museum"))
     }
@@ -1481,6 +1483,133 @@ class SearchRankingTest {
     }
 
     @Test
+    fun overnightTagFilterVehicleSizeHidesLowSitesAndCarParksButKeepsNamedRoadsAndFuelStations() {
+        val tokyo = GeoPoint(35.681, 139.767)
+        val tokyoArea =
+            SearchArea(
+                tokyo,
+                zoom = 13.0,
+                halfDiagonalMeters = 3_000.0,
+                view = GeoBox(139.74, 35.66, 139.80, 139.79),
+            )
+        val lowSiteOsm = OsmId(OsmType.Node, 8101)
+        val lowCarParkOsm = OsmId(OsmType.Way, 8102)
+        val namedRoadOsm = OsmId(OsmType.Way, 8103)
+        val namedFuelOsm = OsmId(OsmType.Node, 8104)
+        val fitSiteOsm = OsmId(OsmType.Node, 8105)
+
+        val lowSite =
+            OfflinePlace(
+                name = "狭いキャンピング",
+                osm = lowSiteOsm,
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(35.682, 139.767),
+                facts = mapOf("tourism" to "caravan_site", "maxheight" to "2.5"),
+            )
+        val lowCarPark =
+            OfflinePlace(
+                name = "低い駐車場",
+                osm = lowCarParkOsm,
+                key = "amenity",
+                value = "parking",
+                category = "Parking",
+                point = GeoPoint(35.683, 139.767),
+                facts = mapOf("amenity" to "parking", "motorhome" to "yes", "maxheight" to "2.1"),
+            )
+        val namedRoadPhoton =
+            photonPlace(
+                id = 8103,
+                name = "キャンプ通り",
+                lat = 35.684,
+                lon = 139.767,
+                rank = 0,
+                key = "highway",
+                value = "secondary",
+            ).copy(osm = namedRoadOsm)
+        val namedFuel =
+            OfflinePlace(
+                name = "キャンプ給油所",
+                osm = namedFuelOsm,
+                key = "amenity",
+                value = "fuel",
+                category = "Petrol station",
+                point = GeoPoint(35.685, 139.767),
+                facts = mapOf("amenity" to "fuel", "motorhome" to "designated", "maxheight" to "2.5"),
+            )
+        val fitSite =
+            OfflinePlace(
+                name = "広いオートキャンプ場",
+                osm = fitSiteOsm,
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(35.686, 139.767),
+                facts = mapOf("tourism" to "caravan_site", "maxheight" to "3.5"),
+            )
+        val keptFacts =
+            mapOf(
+                namedRoadOsm to mapOf("motorhome" to "yes", "maxheight" to "2.0"),
+            )
+
+        val byTagChip =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = tokyoArea,
+                photon = listOf(namedRoadPhoton),
+                pinakes = emptyList(),
+                offline = listOf(lowSite, lowCarPark, namedFuel, fitSite),
+                keptFacts = keptFacts,
+                filters = SearchFilters(tags = listOf("quiet")),
+                category = OVERNIGHT_CATEGORY,
+                vehicleHeightMeters = 3.2,
+            )
+        assertEquals(
+            setOf("キャンプ通り", "キャンプ給油所", "広いオートキャンプ場"),
+            byTagChip.results.map { it.place.title }.toSet(),
+        )
+        assertEquals(2, byTagChip.hiddenTooShortCount)
+        assertEquals(setOf(lowSiteOsm, lowCarParkOsm), byTagChip.hiddenTooShortOsmIds)
+
+        val byTagQuery =
+            SearchRanking.rankWithMeta(
+                query = "#quiet overnight",
+                area = tokyoArea,
+                photon = listOf(namedRoadPhoton),
+                pinakes = emptyList(),
+                offline = listOf(lowSite, lowCarPark, namedFuel, fitSite),
+                keptFacts = keptFacts,
+                category = OVERNIGHT_CATEGORY,
+                vehicleHeightMeters = 3.2,
+            )
+        assertEquals(
+            setOf("キャンプ通り", "キャンプ給油所", "広いオートキャンプ場"),
+            byTagQuery.results.map { it.place.title }.toSet(),
+        )
+        assertEquals(2, byTagQuery.hiddenTooShortCount)
+        assertEquals(setOf(lowSiteOsm, lowCarParkOsm), byTagQuery.hiddenTooShortOsmIds)
+
+        val withoutHeight =
+            SearchRanking.rankWithMeta(
+                query = "#quiet overnight",
+                area = tokyoArea,
+                photon = listOf(namedRoadPhoton),
+                pinakes = emptyList(),
+                offline = listOf(lowSite, lowCarPark, namedFuel, fitSite),
+                keptFacts = keptFacts,
+                category = OVERNIGHT_CATEGORY,
+                vehicleHeightMeters = null,
+            )
+        assertEquals(
+            setOf("狭いキャンピング", "低い駐車場", "キャンプ通り", "キャンプ給油所", "広いオートキャンプ場"),
+            withoutHeight.results.map { it.place.title }.toSet(),
+        )
+        assertEquals(0, withoutHeight.hiddenTooShortCount)
+        assertEquals(emptySet(), withoutHeight.hiddenTooShortOsmIds)
+    }
+
+    @Test
     fun pinakesAdmissionSplitsSemicolonTagsAndFactLists() {
         val berlinCentre = GeoPoint(52.5200, 13.4050)
         val berlinView = GeoBox(13.390, 52.510, 13.420, 52.530)
@@ -1592,6 +1721,102 @@ class SearchRankingTest {
                     ),
             )
         assertEquals(listOf("ENEOS LPG & Wash"), lpgRanked.results.map { it.place.title })
+    }
+
+    @Test
+    fun pinakesAdmissionNormalizesCategoryAndFactKeys() {
+        val berlinCentre = GeoPoint(52.5200, 13.4050)
+        val berlinView = GeoBox(13.390, 52.510, 13.420, 52.530)
+        val berlinArea = SearchArea(berlinCentre, zoom = 14.0, halfDiagonalMeters = 1_500.0, view = berlinView)
+
+        val unnormalizedCategory =
+            SearchCategory(
+                tags = listOf(OsmTag("tourism", "camp_site")),
+                kind = PlaceKind.Hotel,
+                tagFacts =
+                    mapOf(
+                        OsmTag(" Amenity ", "Parking") to TagFacts(required = mapOf("motorhome" to setOf("yes"))),
+                    ),
+            )
+        val localNoMotorhome = OsmId(OsmType.Way, 9831)
+        val schemaNoMotorhome = OsmId(OsmType.Way, 9832)
+        val admittedMix = OsmId(OsmType.Way, 9833)
+        val unrelatedTourism = OsmId(OsmType.Way, 9834)
+        val ranked =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = berlinArea,
+                photon = emptyList(),
+                pinakes =
+                    listOf(
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/local-no-mh",
+                            name = "Local Day Park",
+                            point = GeoPoint(52.521, 13.406),
+                            type = "LocalBusiness",
+                            osm = localNoMotorhome,
+                            collections = 1,
+                            rank = 0,
+                            typePath = listOf("Thing", "Place", "LocalBusiness"),
+                        ),
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/schema-no-mh",
+                            name = "Schema Day Park",
+                            point = GeoPoint(52.522, 13.407),
+                            type = "ParkingFacility",
+                            osm = schemaNoMotorhome,
+                            collections = 1,
+                            rank = 1,
+                            typePath = listOf("Thing", "Place", "CivicStructure", "ParkingFacility"),
+                        ),
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/admitted-mix",
+                            name = "Sydney Camper Park",
+                            point = GeoPoint(52.523, 13.408),
+                            type = "LocalBusiness",
+                            osm = admittedMix,
+                            collections = 1,
+                            rank = 2,
+                            typePath = listOf("Thing", "Place", "LocalBusiness"),
+                        ),
+                    ),
+                category = unnormalizedCategory,
+                keptFacts =
+                    mapOf(
+                        localNoMotorhome to mapOf("Amenity" to "parking"),
+                        admittedMix to mapOf("Amenity" to "parking;sanitary_dump_station", "motorhome" to "yes"),
+                    ),
+            )
+        assertEquals(listOf("Sydney Camper Park"), ranked.results.map { it.place.title })
+
+        val requiredCategory =
+            SearchCategory(
+                tags = listOf(OsmTag("amenity", "parking")),
+                kind = PlaceKind.Parking,
+                requiredFacts = mapOf("motorhome" to setOf("yes")),
+            )
+        val unrelatedRanked =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = berlinArea,
+                photon = emptyList(),
+                pinakes =
+                    listOf(
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/unrelated-tourism",
+                            name = "Hotel Near Park",
+                            point = GeoPoint(52.524, 13.409),
+                            type = "LocalBusiness",
+                            osm = unrelatedTourism,
+                            collections = 1,
+                            rank = 0,
+                            typePath = listOf("Thing", "Place", "LocalBusiness"),
+                        ),
+                    ),
+                category = requiredCategory,
+                keptFacts = mapOf(unrelatedTourism to mapOf("Tourism" to "hotel", "motorhome" to "yes")),
+            )
+        assertEquals(emptyList(), unrelatedRanked.results)
     }
 
     @Test

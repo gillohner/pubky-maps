@@ -1088,7 +1088,7 @@ class OverpassCategoryTest {
             SearchCategory(
                 tags = listOf(OsmTag("amenity", "charging_station")),
                 kind = PlaceKind.Fuel,
-                tagFacts = mapOf(OsmTag("amenity", "charging_station") to TagFacts(required = mapOf("socket:type2" to setOf("yes+1")))),
+                tagFacts = mapOf(OsmTag(" Amenity ", "Charging_Station") to TagFacts(required = mapOf("socket:type2" to setOf("yes+1")))),
             )
         assertTrue("[\"socket:type2\"~\"^(yes\\\\+1)$\",i]" in overpassCategoryQuery(special, box, annecy))
 

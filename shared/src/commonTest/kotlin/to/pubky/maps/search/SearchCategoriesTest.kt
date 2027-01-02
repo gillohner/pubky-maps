@@ -561,4 +561,67 @@ class SearchCategoriesTest {
             ),
         )
     }
+
+    @Test
+    fun categoryTagKeysNormalizeConsistentlyAcrossAdmitsWithoutFactRulesVehicleAndRulesSearch() =
+        runTest {
+            val category =
+                SearchCategory(
+                    tags = listOf(OsmTag("amenity", "parking"), OsmTag("tourism", "camp_site")),
+                    kind = PlaceKind.Hotel,
+                    tagFacts =
+                        mapOf(
+                            OsmTag(" Amenity ", "Parking") to TagFacts(required = mapOf("motorhome" to setOf("yes"))),
+                        ),
+                )
+            assertFalse(category.admits("amenity", "parking", emptyMap()))
+            assertTrue(category.admits(" AMENITY ", "Parking", mapOf("motorhome" to "yes")))
+            assertEquals(listOf(OsmTag("tourism", "camp_site")), category.withoutFactRules()?.tags)
+
+            val asked = mutableListOf<Pair<List<OsmTag>, Map<String, Set<String>>>>()
+            val fakeSearch =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ): List<OfflinePlace> = emptyList()
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
+                    ): List<OfflinePlace> {
+                        asked += tags to requiredFacts
+                        return emptyList()
+                    }
+                }
+            val berlin = SearchArea(GeoPoint(52.5200, 13.4050), zoom = 14.0, halfDiagonalMeters = 1_500.0)
+            fakeSearch.searchCategoryByRules(category, berlin)
+            assertEquals(
+                listOf(
+                    listOf(OsmTag("tourism", "camp_site")) to emptyMap(),
+                    listOf(OsmTag("amenity", "parking")) to mapOf("motorhome" to setOf("yes")),
+                ),
+                asked,
+            )
+
+            val normalizedOvernight =
+                SearchCategory(
+                    tags = listOf(OsmTag(" Tourism ", "Caravan_Site")),
+                    kind = PlaceKind.Hotel,
+                )
+            assertTrue(normalizedOvernight.hidesTooShortForVehicle())
+            assertTrue(normalizedOvernight.isOvernightCategory())
+            assertTrue(
+                SearchCategory(
+                    tags = listOf(OsmTag(" Tourism ", "Camp_Site")),
+                    kind = PlaceKind.Hotel,
+                ).isCampsiteOnlyCategory(),
+            )
+
+            assertTrue(mapOf("motorhome" to "yes").matchesRequiredFacts(mapOf("motorhome" to emptySet())))
+            assertTrue(mapOf("motorhome" to "no").matchesRequiredFacts(mapOf("motorhome" to emptySet())))
+            assertFalse(mapOf("motorhome" to " ; ").matchesRequiredFacts(mapOf("motorhome" to emptySet())))
+            assertFalse(mapOf("motorhome" to "yes").matchesRequiredFacts(mapOf("motorhome" to setOf(" "))))
+        }
 }

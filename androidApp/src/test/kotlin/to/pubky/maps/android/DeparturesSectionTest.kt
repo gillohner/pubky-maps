@@ -889,6 +889,139 @@ class DeparturesSectionTest {
         assertFalse("Destination must not ellipsize within 3 lines", layout.isLineEllipsized(layout.lineCount - 1))
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun inlineDepartureLoadingAndFailureUseFullRowWidthWithoutMidWordBreak() {
+        val shortStop = TransitStop("Zürich HB", point)
+        val shortBoard =
+            StopBoard(
+                stop = "Zürich HB",
+                departures =
+                    listOf(
+                        Departure("S2", "Zug", now + 180, platform = "1", live = true, mode = TransitLegMode.Rail),
+                    ),
+                timeZoneId = "Europe/Zurich",
+            )
+        val key = DepartureTapKey("S2", "Zug", now + 180, tripId = null)
+        var notice by mutableStateOf<DepartureRowNotice?>(DepartureRowNotice(shortStop, key, loading = true))
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(292.dp)) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PlaceSections(
+                                page,
+                                context,
+                                PlacePageActions(
+                                    onClose = {},
+                                    onShare = null,
+                                    openIn = emptyList(),
+                                    onOpenIn = {},
+                                    onOpenLink = {},
+                                    onLoadMorePosts = {},
+                                    onSelectDeparture = { _, _ -> },
+                                    departures = DeparturesState(shortStop, shortBoard, loading = false),
+                                    departureRowNotice = notice,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        assertTrue("Short destination must keep row inline at 292 dp", isRowInline("S2", "Zug"))
+        val badgeBounds = compose.onNodeWithText("S2", useUnmergedTree = true).getBoundsInRoot()
+        val destBounds = compose.onNodeWithText("Zug", useUnmergedTree = true).getBoundsInRoot()
+        val loadingBounds = compose.onNodeWithText("Loading route…", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(
+            "Loading status (${loadingBounds.top}) should sit below the inline row (${destBounds.bottom})",
+            loadingBounds.top >= destBounds.bottom,
+        )
+        assertTrue(
+            "Loading status (${loadingBounds.left}) should align with the row start (${badgeBounds.left}), not the narrow middle column",
+            loadingBounds.left <= badgeBounds.left + 0.5.dp,
+        )
+        assertNoMidWordBreak(layoutOfUnmerged("Loading route…"), "Inline loading notice")
+        compose.onNodeWithContentDescription("Loading route", substring = true).assertExists()
+
+        for (
+        (failure, text) in listOf(
+            DepartureRunFailure.Unreachable to "Can't reach the timetable",
+            DepartureRunFailure.Offline to "Needs a connection",
+            DepartureRunFailure.NotFound to "Route not available",
+        )
+        ) {
+            compose.runOnUiThread { notice = DepartureRowNotice(shortStop, key, loading = false, failure = failure) }
+            compose.waitForIdle()
+            assertTrue("Row must stay inline while showing '$text'", isRowInline("S2", "Zug"))
+            val failureBounds = compose.onNodeWithText(text, useUnmergedTree = true).getBoundsInRoot()
+            assertTrue(
+                "'$text' (${failureBounds.top}) should sit below the inline row (${destBounds.bottom})",
+                failureBounds.top >= destBounds.bottom,
+            )
+            assertTrue(
+                "'$text' (${failureBounds.left}) should start full-width with badge (${badgeBounds.left})",
+                failureBounds.left <= badgeBounds.left + 0.5.dp,
+            )
+            assertNoMidWordBreak(layoutOfUnmerged(text), "Inline failure '$text'")
+            compose.onNodeWithContentDescription(text, substring = true).assertExists()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun timetableCreditAtNarrowLargeFontBreaksHostOnlyAfterDot() {
+        val creditBoard =
+            StopBoard(
+                stop = "Bahnhofplatz/HB",
+                departures = listOf(Departure("4", "Tiefenbrunnen", now + 120, mode = TransitLegMode.Tram)),
+                timeZoneId = "Europe/Zurich",
+                credit = ServerDefaults.opendataChTimetable,
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(280.dp)) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PlaceSections(
+                                page,
+                                context,
+                                PlacePageActions(
+                                    onClose = {},
+                                    onShare = null,
+                                    openIn = emptyList(),
+                                    onOpenIn = {},
+                                    onOpenLink = {},
+                                    onLoadMorePosts = {},
+                                    departures = DeparturesState(TransitStop("Bahnhofplatz/HB", point), creditBoard, loading = false),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val creditLayout = layoutOfUnmerged("Timetable: opentransportdata.swiss")
+        assertTrue("Host credit should wrap across lines at 280 dp 200 % font", creditLayout.lineCount >= 2)
+        val shown = creditLayout.layoutInput.text.text
+        for (line in 0 until creditLayout.lineCount - 1) {
+            val end = creditLayout.getLineEnd(line)
+            if (end <= 0 || end >= shown.length) continue
+            val before = shown[end - 1]
+            val after = shown[end]
+            assertFalse(
+                "Host credit broke mid-word across line $line: '${shown.substring(0, end)}' / '${shown.substring(end)}'",
+                before.isLetter() && after.isLetter(),
+            )
+        }
+    }
+
     private fun layoutOfUnmerged(text: String): TextLayoutResult {
         val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
         val layouts = mutableListOf<TextLayoutResult>()

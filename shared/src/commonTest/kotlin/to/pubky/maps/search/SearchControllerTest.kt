@@ -32,6 +32,7 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.categoryUnmarkedIds
+import to.pubky.maps.map.tileIdsOf
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.ChargerStatusIndex
@@ -6033,6 +6034,141 @@ class SearchControllerTest {
             )
             assertEquals(emptySet(), c.state.value.hiddenTooShortOsmIds)
             assertEquals(0, c.state.value.hiddenTooShortCount)
+        }
+
+    @Test
+    fun baseMapMarksHidingLowSitesAndCarParksByVehicleSizeKeepNamedRoadsAndFuelStations() =
+        runTest {
+            var vehicleHeight: Double? = 3.2
+            val tokyo =
+                SearchArea(
+                    GeoPoint(35.681, 139.767),
+                    zoom = 13.0,
+                    halfDiagonalMeters = 3_000.0,
+                    view = GeoBox(139.74, 35.66, 139.80, 139.79),
+                )
+            val caravanOsm = OsmId(OsmType.Node, 9611)
+            val parkingOsm = OsmId(OsmType.Way, 9612)
+            val roadOsm = OsmId(OsmType.Way, 9613)
+            val fuelOsm = OsmId(OsmType.Node, 9614)
+            val search =
+                FakeSearch().apply {
+                    photonEmpty = true
+                    viewDown = true
+                    pinakesEmpty = true
+                    overpassResult = SourceAnswer.Unreachable
+                }
+            val hours =
+                object : KeptOpeningHours {
+                    override suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String> = emptyMap()
+
+                    override suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> =
+                        mapOf(
+                            caravanOsm to mapOf("tourism" to "caravan_site", "maxheight" to "2.5"),
+                            parkingOsm to mapOf("amenity" to "parking", "motorhome" to "yes", "maxheight" to "2.1"),
+                            roadOsm to mapOf("motorhome" to "yes", "maxheight" to "2.0"),
+                            fuelOsm to mapOf("amenity" to "fuel", "motorhome" to "designated", "maxheight" to "2.5"),
+                        ).filterKeys { it in elements }
+                }
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    hours = hours,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    vehicleHeightMeters = { vehicleHeight },
+                )
+
+            c.startEditing()
+            c.onQueryChange("overnight", tokyo)
+            c.submit(tokyo)
+            advanceUntilIdle()
+            val caravanMark =
+                SearchResult(
+                    place = PlaceRef(caravanOsm.url, "2.5m Caravan Site", GeoPoint(35.681, 139.767), caravanOsm, PlaceSource.Map),
+                    kind = PlaceKind.CaravanSite,
+                    inView = true,
+                )
+            val parkingMark =
+                SearchResult(
+                    place = PlaceRef(parkingOsm.url, "2.1m Motorhomes Parking", GeoPoint(35.682, 139.767), parkingOsm, PlaceSource.Map),
+                    kind = PlaceKind.Parking,
+                    inView = true,
+                )
+            val roadMark =
+                SearchResult(
+                    place =
+                        PlaceRef(
+                            roadOsm.url,
+                            "明治通り",
+                            GeoPoint(35.683, 139.767),
+                            roadOsm,
+                            PlaceSource.Map,
+                            category = "Secondary road",
+                        ),
+                    kind = PlaceKind.Other,
+                    inView = true,
+                )
+            val fuelMark =
+                SearchResult(
+                    place =
+                        PlaceRef(
+                            fuelOsm.url,
+                            "丸の内給油所",
+                            GeoPoint(35.684, 139.767),
+                            fuelOsm,
+                            PlaceSource.Map,
+                            category = "Petrol station",
+                        ),
+                    kind = PlaceKind.Fuel,
+                    inView = true,
+                )
+            c.mapMarked("overnight", listOf(caravanMark, parkingMark, roadMark, fuelMark))
+            advanceUntilIdle()
+
+            assertEquals(
+                setOf("明治通り", "丸の内給油所"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+            assertEquals(setOf(caravanOsm, parkingOsm), c.state.value.hiddenTooShortOsmIds)
+            assertEquals(2, c.state.value.hiddenTooShortCount)
+            val hiddenTileIds =
+                categoryUnmarkedIds(
+                    results = emptyList(),
+                    selected = null,
+                    highlights = emptyList(),
+                    saved = emptyList(),
+                    hiddenOsmIds = c.state.value.hiddenTooShortOsmIds,
+                )
+            assertTrue(tileIdsOf(caravanOsm).all { it in hiddenTileIds })
+            assertTrue(tileIdsOf(parkingOsm).all { it in hiddenTileIds })
+            assertTrue(tileIdsOf(roadOsm).none { it in hiddenTileIds })
+            assertTrue(tileIdsOf(fuelOsm).none { it in hiddenTileIds })
+
+            vehicleHeight = 1.8
+            c.onVehicleChanged()
+            assertEquals(
+                setOf("2.5m Caravan Site", "2.1m Motorhomes Parking", "明治通り", "丸の内給油所"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+            assertEquals(emptySet(), c.state.value.hiddenTooShortOsmIds)
+            assertEquals(0, c.state.value.hiddenTooShortCount)
+
+            vehicleHeight = 3.2
+            c.onVehicleChanged()
+            assertEquals(
+                setOf("明治通り", "丸の内給油所"),
+                c.state.value.listed
+                    .map { it.place.title }
+                    .toSet(),
+            )
+            assertEquals(setOf(caravanOsm, parkingOsm), c.state.value.hiddenTooShortOsmIds)
+            assertEquals(2, c.state.value.hiddenTooShortCount)
         }
 
     @Test
