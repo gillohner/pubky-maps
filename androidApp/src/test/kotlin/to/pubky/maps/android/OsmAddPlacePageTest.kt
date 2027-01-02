@@ -957,7 +957,9 @@ class OsmAddPlacePageTest {
                     CategoryPresets.version.first { it > presetsVersionBefore }
                 }
             }
-            compose.waitForIdle()
+            compose.waitUntil(timeoutMillis = 30_000) {
+                compose.onAllNodesWithText("Pharmacy").fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText("Pharmacy").assertExists()
             assertEquals(emptyList<String>(), mainThreadReads)
             assertTrue(anyReads.isNotEmpty())
@@ -1088,7 +1090,9 @@ class OsmAddPlacePageTest {
                 }
             }
 
-            compose.waitForIdle()
+            compose.waitUntil(timeoutMillis = 30_000) {
+                compose.onAllNodesWithText(expectedLabel).fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText(expectedLabel).assertExists()
             assertEquals(emptyList<String>(), mainThreadReads)
             assertTrue("search/id-presets.tsv.gz" in anyReads)
