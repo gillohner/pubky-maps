@@ -129,7 +129,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -724,18 +726,27 @@ fun PlaceSections(
     val cantonsVersion by SwissCantons.version.collectAsStateWithLifecycle()
     val isCarPark = page.overnightSiteKind() == OsmSiteKind.Parking
     val carParkPoint = (page.place.point ?: page.card?.point).takeIf { isCarPark }
-    val explicitCountry =
-        page
-            .parkingRuleFacts()
-            ?.get("addr:country")
-            ?.trim()
-            ?.uppercase()
-    LaunchedEffect(isCarPark, carParkPoint, explicitCountry) {
-        if (!isCarPark || carParkPoint == null) return@LaunchedEffect
-        CountryLanguages.ensureLoaded()
-        if (explicitCountry == "CH" || CountryLanguages.countryCodeIfLoaded(carParkPoint) == "CH") {
-            SwissCantons.ensureLoaded()
+    val parkingFacts = if (isCarPark) page.parkingRuleFacts() else null
+    val explicitCountry = explicitCountryCode(parkingFacts)
+    val explicitCanton = explicitSwissCantonCode(parkingFacts)
+    val needsCountries = isCarPark && carParkPoint != null && explicitCountry == null
+    val needsCantons =
+        isCarPark &&
+            carParkPoint != null &&
+            explicitCanton == null &&
+            (explicitCountry == "CH" || (explicitCountry == null && SwissCantons.isNearSwitzerland(carParkPoint)))
+    val tablesReady = (!needsCountries || CountryLanguages.isLoaded()) && (!needsCantons || SwissCantons.isLoaded)
+    var boundariesSettled by remember(needsCountries, needsCantons, carParkPoint) { mutableStateOf(tablesReady) }
+    LaunchedEffect(needsCountries, needsCantons, carParkPoint) {
+        if (!needsCountries && !needsCantons) {
+            boundariesSettled = true
+            return@LaunchedEffect
         }
+        coroutineScope {
+            if (needsCountries) launch { CountryLanguages.ensureLoaded() }
+            if (needsCantons) launch { SwissCantons.ensureLoaded() }
+        }
+        boundariesSettled = true
     }
     Column(modifier) {
         val writes = actions.writes
@@ -883,8 +894,8 @@ fun PlaceSections(
                     )
                 }
                 val sleepingRule =
-                    remember(page, countriesVersion, cantonsVersion) {
-                        overnightSleepingRuleFor(page)
+                    remember(page, countriesVersion, cantonsVersion, boundariesSettled, tablesReady) {
+                        if (boundariesSettled || tablesReady) overnightSleepingRuleFor(page) else null
                     }
                 sleepingRule?.let { rule ->
                     SleepingInVehicleSection(rule, actions.onOpenLink)
@@ -1602,8 +1613,7 @@ private fun DetailsSection(
 
 /**
  * Canton or country rules on sleeping in a parked vehicle, shown on car parks only with the
- * verified source and check date (or a plain global fallback elsewhere), always letting posted
- * signs and municipal bylaws take priority.
+ * verified source and check date, plus any one-line OpenStreetMap restriction notice.
  */
 @Composable
 private fun SleepingInVehicleSection(
@@ -1620,12 +1630,14 @@ private fun SleepingInVehicleSection(
                 modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
             )
         }
-        Text(
-            rule.summary,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
-        )
+        rule.summary?.let { summary ->
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+            )
+        }
         rule.localTagNotice?.let { notice ->
             Text(
                 notice,

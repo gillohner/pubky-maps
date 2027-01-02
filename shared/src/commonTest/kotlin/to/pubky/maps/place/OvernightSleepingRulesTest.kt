@@ -17,63 +17,79 @@ import kotlin.test.assertTrue
 
 class OvernightSleepingRulesTest {
     @Test
-    fun allCoveredRulesHaveSourceDateSignsNoticeAndNeverClaimAllowedHere() {
+    fun allCoveredRulesHaveLinkedSourceShortSentencesNoBannedWordsAndNeverClaimAllowedHere() {
         val codes =
             listOf(
-                "CH" to null,
-                "LI" to null,
                 "DE" to null,
                 "FR" to null,
-                "IT" to null,
-                "AT" to null,
-                "ES" to null,
-                "PT" to null,
-                "NL" to null,
                 "BE" to null,
-                "GB" to null,
                 "NO" to null,
+                "IT" to null,
+                "PT" to null,
                 "SE" to null,
-                "US" to null,
-                "CA" to null,
-                "AU" to null,
-                "NZ" to null,
                 "JP" to null,
             ) + SWISS_CANTON_NAMES.keys.map { "CH" to it }
 
+        val bannedWords = listOf("allowed here", "covers", "notes", "is distinguished from", "art.", "§", "r111", "prot ")
         for ((cc, canton) in codes) {
             val rule = overnightSleepingRuleFor(cc, canton)
+            assertNotNull(rule, "Expected rule for $cc/$canton")
             assertFalse(rule.regionLabel.isNullOrBlank(), "Missing regionLabel for $cc/$canton")
+            val summary = rule.summary
+            assertFalse(summary.isNullOrBlank(), "Missing summary for $cc/$canton")
             assertFalse(rule.source.isNullOrBlank(), "Missing source for $cc/$canton")
+            assertFalse(rule.sourceUrl.isNullOrBlank(), "Missing sourceUrl for $cc/$canton")
             assertFalse(rule.checkedDate.isNullOrBlank(), "Missing checkedDate for $cc/$canton")
-            assertFalse("allowed here" in rule.summary.lowercase(), "Must never say 'allowed here' for $cc/$canton")
-            assertTrue("signs" in rule.summary.lowercase(), "Must state signs win for $cc/$canton")
+            assertTrue(
+                summary.endsWith("Signs and local rules come first."),
+                "Must end with 'Signs and local rules come first.' for $cc/$canton",
+            )
+            val sentences = summary.trim().split('.').filter { it.isNotBlank() }
+            assertTrue(sentences.size <= 2, "Expected at most 2 sentences for $cc/$canton, got ${sentences.size}: $summary")
+            val lower = summary.lowercase()
+            for (word in bannedWords) {
+                assertFalse(word in lower, "Unexpected '$word' in $cc/$canton: $summary")
+            }
         }
     }
 
     @Test
-    fun luzernExplainsConflictingSourcesAndNeverSaysAllowedHere() {
-        val rule = overnightSleepingRuleFor("CH", "LU")
-        assertEquals("Canton Luzern, Switzerland", rule.regionLabel)
-        assertTrue("conflict" in rule.summary.lowercase())
-        assertTrue("TCS" in rule.summary)
-        assertTrue("municipal" in rule.summary.lowercase())
-        assertTrue("signs" in rule.summary.lowercase())
-        assertFalse("allowed here" in rule.summary.lowercase())
-        assertTrue((rule.source ?: "").contains("TCS"))
-        assertNotNull(rule.sourceUrl)
-        assertNotNull(rule.checkedDate)
+    fun swissCantonRulesMatchTcsAnswersForLuJuGeAndBe() {
+        val lu = overnightSleepingRuleFor("CH", "LU")
+        assertNotNull(lu)
+        assertEquals("Canton Luzern, Switzerland", lu.regionLabel)
+        assertEquals("TCS (tcs.ch)", lu.source)
+        assertFalse("conflict" in (lu.summary ?: "").lowercase())
+        assertTrue("road law" in (lu.summary ?: "").lowercase())
+        assertTrue("camping is not" in (lu.summary ?: "").lowercase())
+
+        val ju = overnightSleepingRuleFor("CH", "JU")
+        val zh = overnightSleepingRuleFor("CH", "ZH")
+        assertNotNull(ju)
+        assertNotNull(zh)
+        assertEquals(zh.summary, ju.summary)
+        assertFalse("prohibited" in (ju.summary ?: "").lowercase())
+
+        val ge = overnightSleepingRuleFor("CH", "GE")
+        assertNotNull(ge)
+        assertTrue("24 hours" in (ge.summary ?: ""))
+        assertTrue("permission" in (ge.summary ?: "").lowercase())
+
+        val be = overnightSleepingRuleFor("CH", "BE")
+        assertNotNull(be)
+        assertTrue("City of Bern" in (be.summary ?: ""))
+        for (canton in SWISS_CANTON_NAMES.keys - "BE") {
+            val other = overnightSleepingRuleFor("CH", canton)
+            assertFalse("Bern" in (other?.summary ?: ""), "City of Bern must not appear in $canton")
+        }
     }
 
     @Test
-    fun nonCoveredCountryAndNullCountryReturnPlainGlobalFallbackWithoutErrorOrFakeSource() {
-        for (cc in listOf("KE", "BR", "TH", "AE", null)) {
-            val rule = overnightSleepingRuleFor(cc)
-            assertNull(rule.regionLabel)
-            assertNull(rule.source)
-            assertNull(rule.checkedDate)
-            assertFalse("allowed here" in rule.summary.lowercase())
-            assertTrue("signs" in rule.summary.lowercase())
+    fun uncoveredCountriesAndUnresolvedSwitzerlandReturnNullWithoutBoilerplate() {
+        for (cc in listOf("LI", "AT", "ES", "NL", "GB", "US", "CA", "AU", "NZ", "KE", "BR", "TH", "AE", null)) {
+            assertNull(overnightSleepingRuleFor(cc), "Expected null for $cc")
         }
+        assertNull(overnightSleepingRuleFor("CH", null))
     }
 
     @Test
@@ -150,34 +166,81 @@ class OvernightSleepingRulesTest {
     }
 
     @Test
-    fun restrictingOsmTagsAddLocalTagNoticeWhilePermissiveMotorhomeTagDoesNot() {
-        fun parkingWith(facts: Map<String, String>) =
-            PlacePageState(
-                place =
-                    PlaceRef(
-                        uri = "https://www.openstreetmap.org/way/2",
-                        name = "Parkplatz",
-                        point = GeoPoint(47.05, 8.31),
-                        osm = OsmId(OsmType.Way, 2),
-                        source = PlaceSource.Map,
-                        category = "Parking",
-                        facts = facts + ("amenity" to "parking") + ("addr:country" to "CH") + ("addr:state" to "LU"),
-                    ),
-            )
+    fun restrictingOsmTagsCoverConditionalsVehicleTagsPermitResidentsDiscouragedAndUncoveredCountries() {
+        fun parkingWith(
+            facts: Map<String, String>,
+            country: String = "CH",
+            state: String? = "LU",
+        ) = PlacePageState(
+            place =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/way/2",
+                    name = "Parkplatz",
+                    point = GeoPoint(47.05, 8.31),
+                    osm = OsmId(OsmType.Way, 2),
+                    source = PlaceSource.Map,
+                    category = "Parking",
+                    facts =
+                        facts +
+                            ("amenity" to "parking") +
+                            ("addr:country" to country) +
+                            (state?.let { mapOf("addr:state" to it) }.orEmpty()),
+                ),
+        )
 
         assertNull(overnightSleepingRuleFor(parkingWith(mapOf("motorhome" to "yes")))?.localTagNotice)
         val noOvernight = overnightSleepingRuleFor(parkingWith(mapOf("overnight" to "no")))
-        assertNotNull(noOvernight?.localTagNotice)
-        assertTrue(noOvernight.localTagNotice.contains("no overnight", ignoreCase = true))
+        assertTrue(noOvernight?.localTagNotice?.contains("no overnight", ignoreCase = true) == true)
 
-        val noCamping = overnightSleepingRuleFor(parkingWith(mapOf("camping" to "no")))
-        assertNotNull(noCamping?.localTagNotice)
+        val conditionalOvernight = overnightSleepingRuleFor(parkingWith(mapOf("overnight:conditional" to "no @ (22:00-06:00)")))
+        assertTrue(conditionalOvernight?.localTagNotice?.contains("overnight", ignoreCase = true) == true)
 
-        val noMotorhome = overnightSleepingRuleFor(parkingWith(mapOf("motorhome" to "no")))
-        assertNotNull(noMotorhome?.localTagNotice)
+        val noCampingAlone = overnightSleepingRuleFor(parkingWith(mapOf("camping" to "no")))
+        assertTrue(noCampingAlone?.localTagNotice?.contains("no overnight", ignoreCase = true) == true)
 
-        val privateAccess = overnightSleepingRuleFor(parkingWith(mapOf("access" to "private")))
-        assertNotNull(privateAccess?.localTagNotice)
+        val conditionalCamping = overnightSleepingRuleFor(parkingWith(mapOf("camping:conditional" to "no @ (May-Sep)")))
+        assertTrue(conditionalCamping?.localTagNotice?.contains("restrict overnight", ignoreCase = true) == true)
+
+        val permitCamping = overnightSleepingRuleFor(parkingWith(mapOf("camping" to "permit")))
+        assertTrue(permitCamping?.localTagNotice?.contains("restrict overnight", ignoreCase = true) == true)
+
+        // camping=no with overnight=yes is not an overnight ban.
+        val noCampingWithOvernightYes =
+            overnightSleepingRuleFor(parkingWith(mapOf("overnight" to "yes", "camping" to "no")))
+        assertNotNull(noCampingWithOvernightYes?.localTagNotice)
+        assertTrue("no camping" in noCampingWithOvernightYes.localTagNotice.lowercase())
+        assertFalse("no overnight" in noCampingWithOvernightYes.localTagNotice.lowercase())
+
+        for (tag in listOf(
+            "motorhome" to "no",
+            "motorhome" to "discouraged",
+            "access" to "private",
+            "access" to "permit",
+            "access" to "residents",
+            "motor_vehicle" to "no",
+            "vehicle" to "permit",
+            "access:conditional" to "no @ (22:00-06:00)",
+            "motor_vehicle:conditional" to "residents @ (Mo-Fr)",
+        )) {
+            val restricted = overnightSleepingRuleFor(parkingWith(mapOf(tag)))
+            assertNotNull(restricted?.localTagNotice, "Expected notice for $tag")
+            assertTrue("restrict" in restricted.localTagNotice.lowercase(), "Unexpected notice for $tag: ${restricted.localTagNotice}")
+        }
+
+        // Uncovered country still shows the one-line OSM tag notice with no country summary or source.
+        val uncoveredWithTag =
+            overnightSleepingRuleFor(
+                parkingWith(
+                    facts = mapOf("access:conditional" to "no @ (22:00-06:00)"),
+                    country = "KE",
+                    state = null,
+                ),
+            )
+        assertNotNull(uncoveredWithTag)
+        assertNull(uncoveredWithTag.regionLabel)
+        assertNull(uncoveredWithTag.summary)
+        assertNull(uncoveredWithTag.source)
+        assertNotNull(uncoveredWithTag.localTagNotice)
     }
 
     @Test
@@ -199,14 +262,14 @@ class OvernightSleepingRulesTest {
 
         val viaName =
             viaIso.copy(
-                place = viaIso.place.copy(facts = mapOf("amenity" to "parking", "addr:country" to "CH", "addr:state" to "Ticino")),
+                place = viaIso.place.copy(facts = mapOf("amenity" to "parking", "addr:country" to "CH", "is_in:state" to "Ticino")),
             )
         assertEquals("Canton Ticino, Switzerland", overnightSleepingRuleFor(viaName)?.regionLabel)
     }
 
     @Test
-    fun swissCantonsParseHandlesEnclavesHolesAndOutOfBoundsSafely() {
-        val tsv =
+    fun swissCantonsParseRequiresAll26CantonsAndFiniteCoordinates() {
+        val missingCantonsTsv =
             """
             C	OW
             P	8.35,46.78,8.45,46.85	8.35,46.78;8.45,46.78;8.45,46.85;8.35,46.85
@@ -214,12 +277,30 @@ class OvernightSleepingRulesTest {
             P	8.25,46.75,8.55,47.00	8.25,46.75;8.55,46.75;8.55,47.00;8.25,47.00
             H	8.35,46.78;8.45,46.78;8.45,46.85;8.35,46.85
             """.trimIndent()
-        val parsed = SwissCantons.parse(tsv)
-        assertEquals(listOf("OW", "NW"), parsed.map { it.code })
-        // Enclave smaller polygon sorts first.
-        assertTrue(parsed[0].polygons[0].contains(8.40, 46.82))
-        assertFalse(parsed[1].polygons[0].contains(8.40, 46.82))
-        assertTrue(parsed[1].polygons[0].contains(8.36, 46.95))
+        assertNull(SwissCantons.parse(missingCantonsTsv))
+        assertNull(SwissCantons.parse(""))
+        assertNull(SwissCantons.parse("not valid tsv"))
+
+        val all26ValidTsv =
+            buildString {
+                for ((index, code) in SWISS_CANTON_NAMES.keys.sorted().withIndex()) {
+                    val lon = 6.0 + index * 0.1
+                    appendLine("C\t$code")
+                    appendLine("P\t$lon,46.8,${lon + 0.05},46.85\t$lon,46.8;${lon + 0.05},46.8;${lon + 0.05},46.85;$lon,46.85")
+                }
+            }
+        val parsed = SwissCantons.parse(all26ValidTsv)
+        assertNotNull(parsed)
+        assertEquals(26, parsed.size)
+
+        val withNaN = all26ValidTsv.replaceFirst("6.0,46.8,6.05,46.85", "NaN,46.8,6.05,46.85")
+        assertNull(SwissCantons.parse(withNaN))
+
+        val withInfinity = all26ValidTsv.replaceFirst("6.0,46.8;", "Infinity,46.8;")
+        assertNull(SwissCantons.parse(withInfinity))
+
+        val withUnknownCanton = all26ValidTsv + "C\tXX\nP\t7.0,47.0,7.1,47.1\t7.0,47.0;7.1,47.0;7.1,47.1;7.0,47.1\n"
+        assertNull(SwissCantons.parse(withUnknownCanton))
 
         SwissCantons.clearLoadedForTest()
         assertNull(SwissCantons.cantonCodeIfLoaded(GeoPoint(47.05, 8.31)))
@@ -227,7 +308,7 @@ class OvernightSleepingRulesTest {
     }
 
     @Test
-    fun pinakesCardFactsWithoutOsmDetailsAndLocalOsmEditStillDriveCarParkRuleAndNotice() {
+    fun pinakesCardFactsOverrideOlderKeptAndSearchFactsWhileLocalOsmEditOverridesBoth() {
         val base =
             PlacePageState(
                 place =
@@ -238,7 +319,12 @@ class OvernightSleepingRulesTest {
                         osm = OsmId(OsmType.Way, 701),
                         source = PlaceSource.Map,
                         category = "Parking",
-                        facts = mapOf("amenity" to "parking"),
+                        facts = mapOf("amenity" to "parking", "overnight" to "yes", "addr:state" to "AG"),
+                    ),
+                keptDetails =
+                    KeptDetails(
+                        facts = mapOf("amenity" to "parking", "overnight" to "yes", "addr:state" to "ZH"),
+                        fetchedAt = 1_000L,
                     ),
                 card =
                     PlaceCardInfo(
@@ -266,14 +352,14 @@ class OvernightSleepingRulesTest {
                             ),
                     ),
             )
-        // Pinakes card carried no OsmDetails fields (so cardOsm is null), yet its tags must not be
-        // shadowed by place.facts {"amenity": "parking"}.
+        // Pinakes card carried no OsmDetails fields (so cardOsm is null), yet its newer tags must
+        // override stale keptDetails and place.facts on colliding keys.
         assertNull(base.osm)
         val fromCard = overnightSleepingRuleFor(base)
         assertEquals("Canton Luzern, Switzerland", fromCard?.regionLabel)
         assertNotNull(fromCard?.localTagNotice)
 
-        // Optimistic local OSM edit overrides addr:state and clears overnight=no.
+        // Optimistic local OSM edit overrides card.facts.
         val edited =
             base.copy(
                 localOsmEdit =

@@ -175,7 +175,11 @@ data class PlacePageState(
      */
     internal fun parkingRuleFacts(): Map<String, String>? {
         if (cardOsm != null) return osmFacts
-        val merged = card?.facts.orEmpty() + nonCardOsmFacts.orEmpty()
+        val merged =
+            keptDetails?.facts.orEmpty() +
+                place.facts +
+                card?.facts.orEmpty() +
+                localCreatedOsmPlace?.tags.orEmpty()
         val local = localOsmEdit
         return when {
             local != null -> local.patch.applyTo(merged)
@@ -701,15 +705,17 @@ class PlacePageController(
         val current = _state.value?.takeIf { it.place.uri == place.uri } ?: return
         if (current.overnightSiteKind() != OsmSiteKind.Parking) return
         val point = current.place.point ?: current.card?.point ?: return
-        CountryLanguages.ensureLoaded(io)
-        val explicitCountry =
-            current
-                .parkingRuleFacts()
-                ?.get("addr:country")
-                ?.trim()
-                ?.uppercase()
-        if (explicitCountry == "CH" || CountryLanguages.countryCodeIfLoaded(point) == "CH") {
-            SwissCantons.ensureLoaded(io)
+        val facts = current.parkingRuleFacts()
+        val explicitCountry = explicitCountryCode(facts)
+        val explicitCanton = explicitSwissCantonCode(facts)
+        val needsCountries = explicitCountry == null
+        val needsCantons =
+            explicitCanton == null &&
+                (explicitCountry == "CH" || (explicitCountry == null && SwissCantons.isNearSwitzerland(point)))
+        if (!needsCountries && !needsCantons) return
+        coroutineScope {
+            if (needsCountries) launch { CountryLanguages.ensureLoaded(io) }
+            if (needsCantons) launch { SwissCantons.ensureLoaded(io) }
         }
     }
 

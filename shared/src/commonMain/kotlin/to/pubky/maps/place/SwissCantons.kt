@@ -39,24 +39,54 @@ object SwissCantons {
     fun clearLoadedForTest() = loader.clearForTest()
 
     /**
-     * Returns the two-letter Swiss canton code at [point] when polygons are already loaded, or
-     * null before loading or outside Switzerland.
+     * Returns true when [point] lies within the generous bounding box of Switzerland (so callers can
+     * load canton polygons in parallel with country polygons when a point might be Swiss).
+     */
+    internal fun isNearSwitzerland(point: GeoPoint): Boolean =
+        point.lat.isFinite() &&
+            point.lon.isFinite() &&
+            point.lat in MIN_CH_LAT..MAX_CH_LAT &&
+            point.lon in MIN_CH_LON..MAX_CH_LON
+
+    /**
+     * Returns the two-letter Swiss canton code strictly containing [point] when polygons are already
+     * loaded, or null before loading or outside all cantons (including foreign enclaves and lakes).
      */
     fun cantonCodeIfLoaded(point: GeoPoint): String? {
-        if (!point.lat.isFinite() || !point.lon.isFinite()) return null
-        if (point.lat !in MIN_CH_LAT..MAX_CH_LAT || point.lon !in MIN_CH_LON..MAX_CH_LON) return null
+        if (!isNearSwitzerland(point)) return null
         val all = loader.current() ?: return null
-        return findContainingOrNearest(all, point.lon, point.lat) { it.polygons }?.code
+        return all.firstOrNull { canton -> canton.polygons.any { it.contains(point.lon, point.lat) } }?.code
     }
 
-    internal fun parse(text: String): List<CantonPolygon> {
+    /**
+     * Returns distinct two-letter Swiss canton codes whose polygon lies within [radiusMeters] of
+     * [point] when polygons are already loaded.
+     */
+    internal fun nearbyCantonCodesIfLoaded(
+        point: GeoPoint,
+        radiusMeters: Double,
+    ): List<String> {
+        if (!isNearSwitzerland(point)) return emptyList()
+        val all = loader.current() ?: return emptyList()
+        val seen = LinkedHashSet<String>(4)
+        for (canton in all) {
+            if (canton.code in seen) continue
+            if (canton.polygons.any { it.isWithinMeters(point.lon, point.lat, radiusMeters) }) {
+                seen += canton.code
+            }
+        }
+        return seen.toList()
+    }
+
+    internal fun parse(text: String): List<CantonPolygon>? {
         val result = ArrayList<CantonPolygon>(64)
+        val seenCantons = HashSet<String>(SWISS_CANTON_NAMES.size)
         var code: String? = null
         var curOuter: BoundaryRing? = null
         var curBounds: FloatArray? = null
         var curHoles = ArrayList<BoundaryRing>()
 
-        fun flushPolygon() {
+        fun flushPolygon(): Boolean {
             val canton = code
             val outer = curOuter
             val bounds = curBounds
@@ -64,43 +94,48 @@ object SwissCantons {
             curOuter = null
             curBounds = null
             curHoles = ArrayList()
-            if (canton == null || outer == null || bounds == null) return
+            if (outer == null && bounds == null) return holes.isEmpty()
+            if (canton == null || outer == null || bounds == null) return false
             val area = (bounds[2] - bounds[0]) * (bounds[3] - bounds[1])
+            if (!area.isFinite()) return false
+            seenCantons += canton
             result += CantonPolygon(canton, listOf(BoundaryPolygon(bounds[0], bounds[1], bounds[2], bounds[3], outer, holes)), area)
+            return true
         }
 
         for (line in text.lineSequence()) {
             if (line.isEmpty()) continue
             when {
                 line.startsWith("C\t") -> {
-                    flushPolygon()
-                    code =
-                        line
-                            .substring(2)
-                            .trim()
-                            .uppercase()
-                            .takeIf { it.length == 2 }
+                    if (!flushPolygon()) return null
+                    val parsedCode = line.substring(2).trim().uppercase()
+                    if (parsedCode !in SWISS_CANTON_NAMES) return null
+                    code = parsedCode
                 }
 
                 line.startsWith("P\t") -> {
-                    flushPolygon()
+                    if (!flushPolygon()) return null
+                    if (code == null) return null
                     val secondTab = line.indexOf('\t', 2)
-                    if (secondTab > 2) {
-                        val b = parseBoundaryBounds(line.substring(2, secondTab))
-                        val ring = parseBoundaryRing(line.substring(secondTab + 1))
-                        if (b != null && ring != null) {
-                            curBounds = b
-                            curOuter = ring
-                        }
-                    }
+                    if (secondTab <= 2) return null
+                    val b = parseBoundaryBounds(line.substring(2, secondTab)) ?: return null
+                    val ring = parseBoundaryRing(line.substring(secondTab + 1)) ?: return null
+                    curBounds = b
+                    curOuter = ring
                 }
 
                 line.startsWith("H\t") -> {
-                    parseBoundaryRing(line.substring(2))?.let { curHoles += it }
+                    if (curOuter == null) return null
+                    curHoles += parseBoundaryRing(line.substring(2)) ?: return null
+                }
+
+                else -> {
+                    return null
                 }
             }
         }
-        flushPolygon()
+        if (!flushPolygon()) return null
+        if (seenCantons != SWISS_CANTON_NAMES.keys) return null
         // Smallest polygons first so enclaves/exclaves (such as Basel-Stadt or Engelberg) match before surrounding cantons.
         result.sortBy { it.bboxArea }
         return result

@@ -13,6 +13,7 @@ import to.pubky.maps.links.OsmType
 import to.pubky.maps.search.CountryLanguages
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -30,8 +31,22 @@ class SwissCantonsAssetTest {
         }
     }
 
+    private fun carParkAt(point: GeoPoint) =
+        PlacePageState(
+            place =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/way/100",
+                    name = "Car Park",
+                    point = point,
+                    osm = OsmId(OsmType.Way, 100),
+                    source = PlaceSource.Map,
+                    category = "Parking",
+                    facts = mapOf("amenity" to "parking"),
+                ),
+        )
+
     @Test
-    fun bundledSwissCantonsResolveAll26CantonsAndEngelbergExclave() =
+    fun bundledSwissCantonsResolveAll26CantonsAndRejectEnclavesAndForeignBorderTowns() =
         runTest {
             registerHostAssets()
             SwissCantons.clearLoadedForTest()
@@ -70,63 +85,100 @@ class SwissCantonsAssetTest {
             for ((expected, point) in cases) {
                 assertEquals(expected, SwissCantons.cantonCodeIfLoaded(point), "Point $point")
             }
-            assertNull(SwissCantons.cantonCodeIfLoaded(GeoPoint(52.52, 13.40)))
+
+            // Enclaves and foreign border towns must not snap to a neighbouring canton.
+            assertNull(SwissCantons.cantonCodeIfLoaded(GeoPoint(47.6970, 8.6905)), "Büsingen")
+            assertNull(SwissCantons.cantonCodeIfLoaded(GeoPoint(45.9685, 8.9715)), "Campione")
+            assertNull(SwissCantons.cantonCodeIfLoaded(GeoPoint(47.6633, 9.1753)), "Konstanz")
+            assertNull(SwissCantons.cantonCodeIfLoaded(GeoPoint(45.8081, 9.0852)), "Como")
+            assertNull(SwissCantons.cantonCodeIfLoaded(GeoPoint(47.1410, 9.5209)), "Vaduz")
+            assertNull(SwissCantons.cantonCodeIfLoaded(GeoPoint(52.52, 13.40)), "Berlin")
         }
 
     @Test
-    fun worldwideCarParksResolveCoveredRulesAndPlainGlobalFallbackFromBundledPolygons() =
+    fun bordersEnclavesAndLakeCantonBoundariesReturnNoSectionWhileInteriorCantonsResolve() =
         runTest {
             registerHostAssets()
             CountryLanguages.ensureLoaded()
             SwissCantons.ensureLoaded()
 
-            fun carParkAt(point: GeoPoint) =
-                PlacePageState(
-                    place =
-                        PlaceRef(
-                            uri = "https://www.openstreetmap.org/way/100",
-                            name = "Car Park",
-                            point = point,
-                            osm = OsmId(OsmType.Way, 100),
-                            source = PlaceSource.Map,
-                            category = "Parking",
-                            facts = mapOf("amenity" to "parking"),
-                        ),
-                )
+            // Enclaves, border towns, and cross-rule cantonal border on Lake Lucerne return null.
+            assertNull(overnightSleepingRuleFor(carParkAt(GeoPoint(47.6970, 8.6905))), "Büsingen")
+            assertNull(overnightSleepingRuleFor(carParkAt(GeoPoint(45.9685, 8.9715))), "Campione")
+            assertNull(overnightSleepingRuleFor(carParkAt(GeoPoint(47.5840, 7.5900))), "Basel near Weil")
+            assertNull(overnightSleepingRuleFor(carParkAt(GeoPoint(47.6633, 9.1753))), "Konstanz")
+            assertNull(overnightSleepingRuleFor(carParkAt(GeoPoint(46.9700, 8.3150))), "Lake Lucerne OW/NW")
 
-            val luzern = overnightSleepingRuleFor(carParkAt(GeoPoint(47.0502, 8.3093)))
-            assertNotNull(luzern)
-            assertEquals("Canton Luzern, Switzerland", luzern.regionLabel)
-            assertNotNull(luzern.source)
-            assertNotNull(luzern.checkedDate)
+            // Interior points of five cantons resolve cleanly.
+            val fiveCantons =
+                listOf(
+                    GeoPoint(47.0502, 8.3093) to "Canton Luzern, Switzerland",
+                    GeoPoint(46.8211, 8.4013) to "Canton Obwalden, Switzerland",
+                    GeoPoint(46.9480, 7.4474) to "Canton Bern, Switzerland",
+                    GeoPoint(46.0037, 8.9511) to "Canton Ticino, Switzerland",
+                    GeoPoint(47.3769, 8.5417) to "Canton Zürich, Switzerland",
+                )
+            for ((point, expectedLabel) in fiveCantons) {
+                val rule = overnightSleepingRuleFor(carParkAt(point))
+                assertNotNull(rule, "Expected rule at $point")
+                assertEquals(expectedLabel, rule.regionLabel)
+            }
+        }
+
+    @Test
+    fun worldwideCarParksShowVerifiedCountriesAndNoSectionElsewhere() =
+        runTest {
+            registerHostAssets()
+            CountryLanguages.ensureLoaded()
+            SwissCantons.ensureLoaded()
 
             val berlin = overnightSleepingRuleFor(carParkAt(GeoPoint(52.5200, 13.4050)))
             assertEquals("Germany", berlin?.regionLabel)
+            assertNotNull(berlin?.sourceUrl)
 
-            val london = overnightSleepingRuleFor(carParkAt(GeoPoint(51.5074, -0.1278)))
-            assertEquals("United Kingdom", london?.regionLabel)
+            val paris = overnightSleepingRuleFor(carParkAt(GeoPoint(48.8566, 2.3522)))
+            assertEquals("France", paris?.regionLabel)
+            assertNotNull(paris?.sourceUrl)
 
-            val newYork = overnightSleepingRuleFor(carParkAt(GeoPoint(40.7128, -74.0060)))
-            assertEquals("United States", newYork?.regionLabel)
+            val rome = overnightSleepingRuleFor(carParkAt(GeoPoint(41.9028, 12.4964)))
+            assertEquals("Italy", rome?.regionLabel)
+            assertNotNull(rome?.sourceUrl)
 
             val tokyo = overnightSleepingRuleFor(carParkAt(GeoPoint(35.6762, 139.6503)))
             assertEquals("Japan", tokyo?.regionLabel)
-
-            val sydney = overnightSleepingRuleFor(carParkAt(GeoPoint(-33.8688, 151.2093)))
-            assertEquals("Australia", sydney?.regionLabel)
+            assertNotNull(tokyo?.sourceUrl)
 
             for (point in listOf(
-                GeoPoint(-1.2921, 36.8219), // Nairobi
-                GeoPoint(-23.5505, -46.6333), // São Paulo
-                GeoPoint(25.2048, 55.2708), // Dubai
-                GeoPoint(13.7563, 100.5018), // Bangkok
+                GeoPoint(51.5074, -0.1278), // London (uncovered)
+                GeoPoint(40.7128, -74.0060), // New York (uncovered)
+                GeoPoint(-33.8688, 151.2093), // Sydney (uncovered)
+                GeoPoint(-1.2921, 36.8219), // Nairobi (uncovered)
+                GeoPoint(-23.5505, -46.6333), // São Paulo (uncovered)
+                GeoPoint(25.2048, 55.2708), // Dubai (uncovered)
+                GeoPoint(13.7563, 100.5018), // Bangkok (uncovered)
             )) {
-                val fallback = overnightSleepingRuleFor(carParkAt(point))
-                assertNotNull(fallback)
-                assertNull(fallback.regionLabel)
-                assertNull(fallback.source)
-                assertNull(fallback.checkedDate)
-                assertTrue("signs" in fallback.summary.lowercase())
+                assertNull(overnightSleepingRuleFor(carParkAt(point)), "Expected no section at $point")
+            }
+        }
+
+    @Test
+    fun damagedCantonAssetIsNotMarkedAsLoaded() =
+        runTest {
+            try {
+                SwissCantons.clearLoadedForTest()
+                registerBundledAssets { path ->
+                    if (path == "place/ch-cantons.tsv.gz") {
+                        "C\tZH\nP\t8.5,47.3,8.6,47.4\t8.5,47.3;8.6,47.3;8.6,47.4;8.5,47.4\n".encodeToByteArray()
+                    } else {
+                        null
+                    }
+                }
+                SwissCantons.ensureLoaded()
+                assertFalse(SwissCantons.isLoaded)
+                assertNull(SwissCantons.cantonCodeIfLoaded(GeoPoint(47.35, 8.55)))
+            } finally {
+                SwissCantons.clearLoadedForTest()
+                registerHostAssets()
             }
         }
 }

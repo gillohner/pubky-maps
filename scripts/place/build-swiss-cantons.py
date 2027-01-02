@@ -124,7 +124,7 @@ def simplify_ring(
 
 
 def format_coord(v: float) -> str:
-    s = f"{v:.4f}".rstrip("0").rstrip(".")
+    s = f"{v:.5f}".rstrip("0").rstrip(".")
     return "0" if s == "-0" else s
 
 

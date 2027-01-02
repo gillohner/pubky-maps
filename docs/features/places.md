@@ -255,14 +255,20 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    NDW Open Data` in Map data) without OpenStreetMap edits, map-problem reports, Pinakes resolve,
    or Nexus lookups.
 9. **Sleeping in a vehicle** (car parks only): shows the jurisdiction's rule on sleeping in a
-   parked vehicle from offline country and Swiss canton boundaries (`place/ch-cantons.tsv.gz` from
-   swisstopo `swissBOUNDARIES3D`, plus `addr:country`/`addr:state` when present), never claiming
-   sleeping is allowed at that spot, noting where sources conflict (such as Canton Luzern),
-   stating that posted signs and municipal bylaws apply first, highlighting any restricting
-   OpenStreetMap tags (`overnight=no`, `camping=no`, `motorhome=no`, `caravans=no`,
-   `access=private`/`no`/`customers`), and naming the verified source (tappable when a link is
-   listed) and check date; outside covered countries it shows a plain global note that local rules
-   and posted signs govern.
+   parked vehicle in covered countries (`DE`, `FR`, `BE`, `NO`, `IT`, `PT`, `SE`, `JP`, and the
+   26 Swiss cantons) from offline country and Swiss canton boundaries (`place/ch-cantons.tsv.gz`
+   from swisstopo `swissBOUNDARIES3D`, plus `addr:country` and `addr:state` / `is_in:state` when
+   present), never claiming sleeping is allowed at that spot, keeping signs and local rules first,
+   and naming the linked source and check date. Without explicit tags, no jurisdiction rule is shown
+   near a national border (`CountryLanguages`) or within 400 m of another Swiss canton with a
+   different rule, or in foreign enclaves (`Büsingen`, `Campione`); uncovered countries show no
+   section unless restricting OpenStreetMap tags are present. Any restricting OpenStreetMap tags
+   (`overnight`, `camping`, `motorhome`, `caravan`, `caravans`, `access`, `motor_vehicle`, `vehicle`
+   and their `:conditional` forms with `no`, `private`, `customers`, `permit`, `residents`,
+   `discouraged`, `destination`, `employees`/`staff`, `guests`, `members`) show as a one-line
+   warning even where no country rule is listed (with `camping=no` beside `overnight=yes` noting
+   no camping rather than no overnight stays), and the section appears only once the boundary
+   tables have finished loading so the page never jumps.
 10. **Posts**: a single section holding a **Slept here** row on any motorhome site, campsite, car
    park, point of its own or bare `geo:` point Pinakes knows (see [Dropped pins](#dropped-pins); when signed in, opening the stay sheet for night date, quietness, levelness, legal signs
    seen, half-star rating, photos and optional note), followed by a borderless **Share your

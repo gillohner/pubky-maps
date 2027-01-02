@@ -1,5 +1,6 @@
 package to.pubky.maps.place
 
+import to.pubky.maps.fuel.COUNTRY_MAX_BORDER_MARGIN_METERS
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.osm.OsmSiteKind
 import to.pubky.maps.search.CountryLanguages
@@ -7,39 +8,67 @@ import to.pubky.maps.write.overnightSiteKind
 
 /**
  * Rule summary on sleeping in a parked vehicle shown on a car park's place page. Never claims
- * sleeping is allowed at that spot: posted signs and municipal bylaws always take priority, and
- * every covered jurisdiction names its source and check date.
+ * sleeping is allowed at that spot: signs and local rules always come first, and every covered
+ * jurisdiction names its linked source and check date. Outside verified jurisdictions or near
+ * borders, only a car park's own restricting OpenStreetMap tags are shown.
  */
 data class OvernightSleepingRule(
-    /** Jurisdiction name (such as `"Canton Luzern, Switzerland"` or `"Germany"`), or null for the global fallback. */
+    /** Jurisdiction name (such as `"Canton Luzern, Switzerland"` or `"Germany"`), or null when tag-only. */
     val regionLabel: String?,
-    val summary: String,
-    /** Source cited for [summary], or null for the global fallback. */
+    /** Concise rule text, or null when only [localTagNotice] applies. */
+    val summary: String? = null,
+    /** Source cited for [summary], or null when tag-only. */
     val source: String? = null,
     val sourceUrl: String? = null,
     val checkedDate: String? = null,
-    /** Extra warning when the car park's own OpenStreetMap tags forbid or restrict overnight stays. */
+    /** One-line warning when the car park's own OpenStreetMap tags forbid or restrict overnight stays. */
     val localTagNotice: String? = null,
 )
 
 private const val SLEEPING_RULES_CHECKED = "2 Jan 2027"
-private const val TCS_URL =
-    "https://www.tcs.ch/de/camping-reisen/camping-insider/ratgeber/reisevorbereitung/wild-campen-in-der-schweiz.php"
-private const val DE_STVO_URL = "https://www.gesetze-im-internet.de/stvo_2013/__12.html"
-private const val ES_DGT_URL =
-    "https://www.dgt.es/comunicacion/noticias/la-dgt-aclara-las-diferencias-entre-estacionar-y-acampar/"
-private const val GB_SCOTLAND_URL = "https://www.outdooraccess-scotland.scot/practical-guide-all/camping"
-private const val SE_VISIT_URL =
-    "https://visitsweden.com/what-to-do/nature-outdoors/nature/sustainable-and-rural-tourism/the-right-of-public-access/"
-private const val NZ_ACT_URL = "https://www.legislation.govt.nz/act/public/2011/0061/latest/DLM3742815.html"
+private const val SWISS_CANTON_BORDER_MARGIN_METERS = 400.0
+private const val SIGNS_FIRST = "Signs and local rules come first."
 
-private const val GLOBAL_FALLBACK_SUMMARY =
-    "Sleeping in a parked vehicle is governed by local and municipal rules and landowner permission. " +
-        "Posted signs apply first."
+private const val TCS_CH_URL =
+    "https://www.tcs.ch/de/camping-reisen/camping-insider/ratgeber/reisevorbereitung/wild-campen-in-der-schweiz.php"
+private const val TCS_EUROPE_URL =
+    "https://www.tcs.ch/de/camping-reisen/camping-insider/ratgeber/reisevorbereitung/wild-campen-in-europa.php"
+private const val IT_NORMATTIVA_URL =
+    "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:decreto.legislativo:1992-04-30;285~art185"
+private const val PT_PGDL_URL =
+    "https://www.pgdlisboa.pt/leis/lei_mostra_articulado.php?nid=349&tabela=leis"
+private const val SE_NATURVARDSVERKET_URL =
+    "https://www.naturvardsverket.se/en/topics/the-right-of-public-access/activities-and-places/camper-roof-top-tent-or-caravans"
+private const val JP_MLIT_URL =
+    "https://www.mlit.go.jp/road/soudan/soudan_03_04.html"
+
+private val RESTRICTIVE_OVERNIGHT_VALUES =
+    setOf("no", "prohibited", "private", "customers", "permit", "residents", "discouraged")
+
+private val RESTRICTIVE_ACCESS_VALUES =
+    setOf(
+        "no",
+        "prohibited",
+        "private",
+        "customers",
+        "permit",
+        "residents",
+        "discouraged",
+        "destination",
+        "employees",
+        "staff",
+        "guests",
+        "members",
+    )
+
+private val PERMITTED_OVERNIGHT_VALUES = setOf("yes", "designated", "permissive")
+
+private val VEHICLE_ACCESS_TAG_KEYS = listOf("motorhome", "caravans", "caravan", "access", "motor_vehicle", "vehicle")
 
 /**
  * Resolves the sleeping-in-a-vehicle rule for [page], returning null whenever [page] is not a
- * car park ([OsmSiteKind.Parking]).
+ * car park ([OsmSiteKind.Parking]) or when neither a verified jurisdiction rule nor a restricting
+ * OpenStreetMap tag notice applies.
  */
 fun overnightSleepingRuleFor(page: PlacePageState): OvernightSleepingRule? {
     if (page.overnightSiteKind() != OsmSiteKind.Parking) return null
@@ -48,44 +77,36 @@ fun overnightSleepingRuleFor(page: PlacePageState): OvernightSleepingRule? {
     val countryCode = resolveCountryCode(facts, point)
     val cantonCode = if (countryCode == "CH") resolveSwissCantonCode(facts, point) else null
     val localTagNotice = localTagRestrictionNotice(facts)
-    return overnightSleepingRuleFor(countryCode = countryCode, cantonCode = cantonCode)
-        .copy(localTagNotice = localTagNotice)
+    val countryRule = overnightSleepingRuleFor(countryCode = countryCode, cantonCode = cantonCode)
+    return when {
+        countryRule != null -> countryRule.copy(localTagNotice = localTagNotice)
+        localTagNotice != null -> OvernightSleepingRule(regionLabel = null, summary = null, localTagNotice = localTagNotice)
+        else -> null
+    }
 }
 
 /**
  * Returns the verified sleeping-in-a-vehicle rule for [countryCode] and optional Swiss [cantonCode],
- * or a plain global fallback when no jurisdiction-specific rule is listed.
+ * or null when no verified jurisdiction rule is available.
  */
 fun overnightSleepingRuleFor(
     countryCode: String?,
     cantonCode: String? = null,
-): OvernightSleepingRule {
-    val cc = countryCode?.trim()?.uppercase()?.takeIf { it.length == 2 }
+): OvernightSleepingRule? {
+    val cc = countryCode?.trim()?.uppercase()?.takeIf { it.length == 2 } ?: return null
     return when (cc) {
         "CH" -> {
             swissSleepingRule(cantonCode)
-        }
-
-        "LI" -> {
-            OvernightSleepingRule(
-                regionLabel = "Liechtenstein",
-                summary =
-                    "No general permission for overnight stays in parked vehicles outside official sites; " +
-                        "municipal ordinances, parking limits and private property rules govern. Posted signs apply first.",
-                source = "Liechtensteinische Gesetzessammlung (gesetze.li)",
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
         }
 
         "DE" -> {
             OvernightSleepingRule(
                 regionLabel = "Germany",
                 summary =
-                    "Road law covers a single night inside a parked vehicle to restore fitness to drive " +
-                        "without camping gear outside, never in reserves or on private land without consent. " +
-                        "Posted signs and municipal rules apply first.",
-                source = "StVO § 12 (gesetze-im-internet.de)",
-                sourceUrl = DE_STVO_URL,
+                    "One night inside a parked vehicle is allowed only to restore fitness to drive, " +
+                        "while wild camping is banned. $SIGNS_FIRST",
+                source = "TCS (tcs.ch)",
+                sourceUrl = TCS_EUROPE_URL,
                 checkedDate = SLEEPING_RULES_CHECKED,
             )
         }
@@ -94,71 +115,10 @@ fun overnightSleepingRuleFor(
             OvernightSleepingRule(
                 regionLabel = "France",
                 summary =
-                    "Sleeping inside a legally parked vehicle without camping gear is distinguished from " +
-                        "camping, though municipalities often ban overnight stays in car parks and coastal or " +
-                        "protected areas. Posted signs and municipal decrees apply first.",
-                source = "Code de l'urbanisme Art. R111-32 & local decrees",
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
-        }
-
-        "IT" -> {
-            OvernightSleepingRule(
-                regionLabel = "Italy",
-                summary =
-                    "Under Art. 185, a vehicle is not camping only while resting solely on its wheels with " +
-                        "nothing extended outside; mayors often ban overnight stays near coasts, lakes and " +
-                        "cities. Posted signs and local ordinances apply first.",
-                source = "Codice della Strada Art. 185",
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
-        }
-
-        "AT" -> {
-            OvernightSleepingRule(
-                regionLabel = "Austria",
-                summary =
-                    "State laws (Landesgesetze) strictly limit overnight stays outside campsites (especially " +
-                        "in Tyrol, Salzburg and Vienna), though brief rest for driver fitness may be tolerated " +
-                        "locally. Posted signs and state rules apply first.",
-                source = "Austrian state camping laws (ris.bka.gv.at)",
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
-        }
-
-        "ES" -> {
-            OvernightSleepingRule(
-                regionLabel = "Spain",
-                summary =
-                    "DGT Instruction PROT 2023/14 separates sleeping inside a legally parked vehicle from " +
-                        "camping with external gear, while regions, municipalities and Coastal Law zones often " +
-                        "ban overnight stays. Posted signs and local rules apply first.",
-                source = "DGT PROT 2023/14 (dgt.es)",
-                sourceUrl = ES_DGT_URL,
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
-        }
-
-        "PT" -> {
-            OvernightSleepingRule(
-                regionLabel = "Portugal",
-                summary =
-                    "Highway Code Art. 50-A restricts overnight stays outside designated sites (up to 48 hours " +
-                        "in one municipality only for homologated campervans outside coastal Natura 2000 and " +
-                        "protected zones). Posted signs and local rules apply first.",
-                source = "Código da Estrada Art. 50-A",
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
-        }
-
-        "NL" -> {
-            OvernightSleepingRule(
-                regionLabel = "Netherlands",
-                summary =
-                    "Municipal bylaws (APV) widely prohibit sleeping in a parked vehicle in public car parks and " +
-                        "streets; overnight stays usually require a designated camper site or campsite. Posted signs " +
-                        "and municipal bylaws apply first.",
-                source = "Dutch municipal bylaws (APV)",
+                    "Overnighting on public car parks requires local authority permission, and wild " +
+                        "camping is generally banned. $SIGNS_FIRST",
+                source = "TCS (tcs.ch)",
+                sourceUrl = TCS_EUROPE_URL,
                 checkedDate = SLEEPING_RULES_CHECKED,
             )
         }
@@ -167,23 +127,10 @@ fun overnightSleepingRuleFor(
             OvernightSleepingRule(
                 regionLabel = "Belgium",
                 summary =
-                    "Municipal police ordinances regulate overnight stays in parked vehicles and frequently prohibit " +
-                        "sleeping in public car parks, especially along the coast and in cities. Posted signs and " +
-                        "local ordinances apply first.",
-                source = "Belgian municipal police ordinances",
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
-        }
-
-        "GB" -> {
-            OvernightSleepingRule(
-                regionLabel = "United Kingdom",
-                summary =
-                    "Public car parks and roadsides in England, Wales and Northern Ireland are governed by council " +
-                        "traffic orders and landowner permission; Scotland's Outdoor Access Code does not cover " +
-                        "motorised vehicles. Posted signs and local bylaws apply first.",
-                source = "Scottish Outdoor Access Code & local bylaws",
-                sourceUrl = GB_SCOTLAND_URL,
+                    "One night inside a parked vehicle on a public car park is allowed, while wild " +
+                        "camping is banned. $SIGNS_FIRST",
+                source = "TCS (tcs.ch)",
+                sourceUrl = TCS_EUROPE_URL,
                 checkedDate = SLEEPING_RULES_CHECKED,
             )
         }
@@ -192,10 +139,34 @@ fun overnightSleepingRuleFor(
             OvernightSleepingRule(
                 regionLabel = "Norway",
                 summary =
-                    "Norway's right to roam applies on foot and not to motorised vehicles; overnight parking on " +
-                        "public roadsides or rest areas is subject to traffic rules, distance from houses and local " +
-                        "bans. Posted signs and landowner rules apply first.",
-                source = "Friluftsloven & traffic rules",
+                    "Motorhome or caravan overnight stays are limited to 24 hours and allowed only on " +
+                        "marked spaces. $SIGNS_FIRST",
+                source = "TCS (tcs.ch)",
+                sourceUrl = TCS_EUROPE_URL,
+                checkedDate = SLEEPING_RULES_CHECKED,
+            )
+        }
+
+        "IT" -> {
+            OvernightSleepingRule(
+                regionLabel = "Italy",
+                summary =
+                    "Motorhome parking where permitted is not camping if resting only on wheels, emitting " +
+                        "only engine exhaust, and staying within its footprint. $SIGNS_FIRST",
+                source = "Codice della Strada (normattiva.it)",
+                sourceUrl = IT_NORMATTIVA_URL,
+                checkedDate = SLEEPING_RULES_CHECKED,
+            )
+        }
+
+        "PT" -> {
+            OvernightSleepingRule(
+                regionLabel = "Portugal",
+                summary =
+                    "Overnight stays are banned in Natura 2000, protected and coastal zones, and limited " +
+                        "to 48 hours for homologated campervans elsewhere. $SIGNS_FIRST",
+                source = "Código da Estrada (pgdlisboa.pt)",
+                sourceUrl = PT_PGDL_URL,
                 checkedDate = SLEEPING_RULES_CHECKED,
             )
         }
@@ -204,60 +175,10 @@ fun overnightSleepingRuleFor(
             OvernightSleepingRule(
                 regionLabel = "Sweden",
                 summary =
-                    "Sweden's Right of Public Access excludes motorised off-road driving; public road and rest-area " +
-                        "parking is generally limited to 24 hours on weekdays (longer at weekends) unless signed " +
-                        "otherwise, and private car parks require permission. Posted signs apply first.",
-                source = "Visit Sweden / Terrängkörningslagen",
-                sourceUrl = SE_VISIT_URL,
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
-        }
-
-        "US" -> {
-            OvernightSleepingRule(
-                regionLabel = "United States",
-                summary =
-                    "Rules differ by state, county, city and land manager: many municipal lots and some state " +
-                        "rest areas ban overnight sleeping, while private lots require owner permission. Posted signs " +
-                        "and local ordinances apply first.",
-                source = "State & municipal parking rules",
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
-        }
-
-        "CA" -> {
-            OvernightSleepingRule(
-                regionLabel = "Canada",
-                summary =
-                    "Provincial, territorial and municipal bylaws regulate overnight parking and sleeping in vehicles, " +
-                        "and cities generally prohibit it on public car parks and streets; private lots require owner " +
-                        "permission. Posted signs apply first.",
-                source = "Provincial & municipal bylaws",
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
-        }
-
-        "AU" -> {
-            OvernightSleepingRule(
-                regionLabel = "Australia",
-                summary =
-                    "Local councils regulate overnight vehicle stays and many coastal and urban car parks prohibit " +
-                        "sleeping in vehicles, while signed roadside rest areas have time limits for driver fatigue. " +
-                        "Posted signs and council bylaws apply first.",
-                source = "State & local council rules",
-                checkedDate = SLEEPING_RULES_CHECKED,
-            )
-        }
-
-        "NZ" -> {
-            OvernightSleepingRule(
-                regionLabel = "New Zealand",
-                summary =
-                    "Under the Freedom Camping Act, local council bylaws decide where overnight stays are restricted " +
-                        "and many sites require a certified self-contained vehicle with a fixed toilet. Posted signs " +
-                        "and council bylaws apply first.",
-                source = "Freedom Camping Act 2011 (legislation.govt.nz)",
-                sourceUrl = NZ_ACT_URL,
+                    "Public rest stops allow up to 24 hours on weekdays and longer at weekends, while " +
+                        "driving or parking off-road is illegal. $SIGNS_FIRST",
+                source = "Naturvårdsverket (naturvardsverket.se)",
+                sourceUrl = SE_NATURVARDSVERKET_URL,
                 checkedDate = SLEEPING_RULES_CHECKED,
             )
         }
@@ -266,156 +187,179 @@ fun overnightSleepingRuleFor(
             OvernightSleepingRule(
                 regionLabel = "Japan",
                 summary =
-                    "Sleeping inside a legally parked vehicle at roadside stations (Michi-no-Eki) and rest stops " +
-                        "is often tolerated only without camping gear and where not prohibited, while many urban and " +
-                        "commercial car parks forbid overnight stays. Posted signs (such as 車中泊禁止) apply first.",
-                source = "Road traffic & facility rules",
+                    "Short naps for driving fatigue are allowed at Michi-no-Eki rest areas, while overnight " +
+                        "lodging in public car parks is generally asked against. $SIGNS_FIRST",
+                source = "MLIT (mlit.go.jp)",
+                sourceUrl = JP_MLIT_URL,
                 checkedDate = SLEEPING_RULES_CHECKED,
             )
         }
 
         else -> {
-            OvernightSleepingRule(regionLabel = null, summary = GLOBAL_FALLBACK_SUMMARY)
+            null
         }
     }
 }
 
-private fun swissSleepingRule(cantonCode: String?): OvernightSleepingRule {
-    val code = cantonCode?.trim()?.uppercase()?.takeIf { it in SWISS_CANTON_NAMES }
-    val cantonName = code?.let { SWISS_CANTON_NAMES.getValue(it) }
-    val regionLabel = cantonName?.let { "Canton $it, Switzerland" } ?: "Switzerland"
+private fun swissSleepingRule(cantonCode: String?): OvernightSleepingRule? {
+    val code = cantonCode?.trim()?.uppercase()?.takeIf { it in SWISS_CANTON_NAMES } ?: return null
+    val cantonName = SWISS_CANTON_NAMES.getValue(code)
     val summary =
         when (code) {
             "LU" -> {
-                "Sources conflict: TCS says cantonal law does not ban a night inside a parked vehicle " +
-                    "without camping gear unless prohibited by road, reserve or owner rules, while other " +
-                    "guides and municipal police ordinances forbid it outside campsites. Posted signs and " +
-                    "municipal rules apply first."
+                "A night inside a vehicle is allowed where road law, reserves or the owner do not forbid " +
+                    "it, though camping is not. $SIGNS_FIRST"
             }
 
             "AG" -> {
-                "TCS notes one night inside a parked vehicle on a public car park without camping gear where no " +
-                    "prohibition applies, though municipal police rules take priority. Posted signs and local " +
-                    "bylaws apply first."
+                "One night inside a parked vehicle on a public car park without camping gear is allowed " +
+                    "unless forbidden locally. $SIGNS_FIRST"
             }
 
             "OW" -> {
-                "Cantonal camping law (Art. 8 Campinggesetz) covers one unpermitted night outside campsites only " +
-                    "where no public or private interests are affected and without camping gear. Municipal ordinances " +
-                    "and posted signs apply first."
+                "One unpermitted night outside campsites is allowed at your own risk if no public or " +
+                    "private interests are affected. $SIGNS_FIRST"
             }
 
             "SZ" -> {
-                "No blanket cantonal ban on overnight parking (stays over 48 hours require a permitted campsite), " +
-                    "though municipalities may restrict it. Posted signs, parking limits and local bylaws apply first."
+                "Overnight parking has no blanket cantonal ban, though stays over 48 hours require a " +
+                    "permitted campsite. $SIGNS_FIRST"
             }
 
             "UR" -> {
-                "No general cantonal ban on overnight parking unless restricted by night-parking or time-limit " +
-                    "signs or municipal ordinances. Posted signs and local bylaws apply first."
+                "Overnight parking has no general cantonal ban unless restricted by signs or reserves. " +
+                    SIGNS_FIRST
             }
 
             "AI" -> {
-                "Overnight stays in a vehicle are prohibited on car parks except on spaces specifically marked " +
-                    "for campers. Posted signs and landowner rules apply first."
+                "Overnight stays on car parks are prohibited except on spaces marked for campers. " +
+                    SIGNS_FIRST
             }
 
             "BS" -> {
-                "Overnight stays in vehicles on public car parks and rest stops are prohibited (except designated " +
-                    "24-hour motorhome spaces on Bäumlihofstrasse). Posted signs apply first."
+                "Overnight stays on public car parks and rest stops are prohibited except on marked " +
+                    "spaces on Bäumlihofstrasse. $SIGNS_FIRST"
             }
 
             "FR" -> {
-                "Overnight stays in vehicles on car parks and rest stops are prohibited outside official motorhome " +
-                    "sites. Posted signs apply first."
+                "Overnight stays in vehicles on car parks and rest stops are prohibited outside official " +
+                    "motorhome sites. $SIGNS_FIRST"
             }
 
             "GE" -> {
-                "Municipal rules limit camping vehicles and trailers on public streets and car parks to under " +
-                    "24 hours; overnight camping on public land requires authority approval. Posted signs apply first."
-            }
-
-            "JU" -> {
-                "Overnight stays outside official sites are prohibited without municipal or landowner permission. " +
-                    "Posted signs and local rules apply first."
+                "Some municipalities limit camper parking to under 24 hours, and camping on public land " +
+                    "requires authority permission. $SIGNS_FIRST"
             }
 
             "NW" -> {
-                "Overnight stays on car parks and rest stops are prohibited without the landowner's consent. " +
-                    "Posted signs apply first."
+                "Overnight stays on car parks and rest stops are prohibited without the landowner's " +
+                    "consent. $SIGNS_FIRST"
             }
 
             "TI" -> {
-                "Overnight stays in vehicles on public car parks and rest stops are prohibited under cantonal law. " +
-                    "Posted signs apply first."
+                "Overnight stays in vehicles on public car parks and rest stops are prohibited under " +
+                    "cantonal law. $SIGNS_FIRST"
             }
 
             "VS" -> {
-                "Overnight stays are prohibited along national roads, require a permit along cantonal roads, and " +
-                    "are restricted or banned by municipal ordinances. Posted signs apply first."
+                "Overnight stays are prohibited along national roads, require a permit along cantonal " +
+                    "roads, and follow municipal bans elsewhere. $SIGNS_FIRST"
+            }
+
+            "BE" -> {
+                "No cantonal rule for car parks, though the City of Bern bans overnight stays on public " +
+                    "land outside designated sites. $SIGNS_FIRST"
             }
 
             else -> {
-                "No uniform cantonal rule on sleeping in a parked vehicle; municipalities and landowners set local " +
-                    "bans (for example, the City of Bern bans overnight camping on public land), and no camping gear " +
-                    "may be set out. Posted signs and municipal bylaws apply first."
+                "No cantonal rule for car parks; site, municipal and owner rules govern, with no camping " +
+                    "gear outside. $SIGNS_FIRST"
             }
         }
     return OvernightSleepingRule(
-        regionLabel = regionLabel,
+        regionLabel = "Canton $cantonName, Switzerland",
         summary = summary,
-        source = if (code == "LU") "TCS (tcs.ch) & SRF" else "TCS (tcs.ch)",
-        sourceUrl = TCS_URL,
+        source = "TCS (tcs.ch)",
+        sourceUrl = TCS_CH_URL,
         checkedDate = SLEEPING_RULES_CHECKED,
     )
+}
+
+internal fun explicitCountryCode(facts: Map<String, String>?): String? =
+    facts
+        ?.get("addr:country")
+        ?.trim()
+        ?.uppercase()
+        ?.takeIf { it.length == 2 && it.all { ch -> ch in 'A'..'Z' } }
+
+internal fun explicitSwissCantonCode(facts: Map<String, String>?): String? {
+    val state = facts?.get("addr:state") ?: facts?.get("is_in:state") ?: return null
+    if (state.isBlank()) return null
+    val trimmed = state.trim().uppercase().removePrefix("CH-")
+    if (trimmed in SWISS_CANTON_NAMES) return trimmed
+    return swissCantonCode(state)
 }
 
 private fun resolveCountryCode(
     facts: Map<String, String>?,
     point: GeoPoint?,
 ): String? {
-    val explicit =
-        facts
-            ?.get("addr:country")
-            ?.trim()
-            ?.uppercase()
-            ?.takeIf { it.length == 2 && it.all { ch -> ch in 'A'..'Z' } }
-    if (explicit != null) return explicit
-    return point?.let(CountryLanguages::countryCodeIfLoaded)
+    explicitCountryCode(facts)?.let { return it }
+    if (point == null) return null
+    val detected = CountryLanguages.countryCodeIfLoaded(point) ?: return null
+    if (CountryLanguages.isNearAnotherCountryIfLoaded(point, detected, COUNTRY_MAX_BORDER_MARGIN_METERS)) {
+        return null
+    }
+    return detected
 }
 
 private fun resolveSwissCantonCode(
     facts: Map<String, String>?,
     point: GeoPoint?,
 ): String? {
-    val state =
-        facts?.get("addr:state")
-            ?: facts?.get("is_in:state")
-    if (!state.isNullOrBlank()) {
-        val trimmed = state.trim().uppercase().removePrefix("CH-")
-        if (trimmed in SWISS_CANTON_NAMES) return trimmed
-        swissCantonCode(state)?.let { return it }
+    explicitSwissCantonCode(facts)?.let { return it }
+    if (point == null) return null
+    val detected = SwissCantons.cantonCodeIfLoaded(point) ?: return null
+    val mySummary = swissSleepingRule(detected)?.summary
+    val nearby = SwissCantons.nearbyCantonCodesIfLoaded(point, SWISS_CANTON_BORDER_MARGIN_METERS)
+    if (nearby.any { other -> !other.equals(detected, ignoreCase = true) && swissSleepingRule(other)?.summary != mySummary }) {
+        return null
     }
-    return point?.let(SwissCantons::cantonCodeIfLoaded)
+    return detected
 }
+
+private fun Map<String, String>.osmValuesWithConditionals(key: String): List<String> =
+    (osmTagValues(key) + osmTagValues("$key:conditional"))
+        .map { it.substringBefore('@').trim() }
+        .filter { it.isNotEmpty() }
 
 private fun localTagRestrictionNotice(facts: Map<String, String>?): String? {
     if (facts.isNullOrEmpty()) return null
-    val overnight = facts.osmTagValues("overnight").map { it.lowercase() }
-    val camping = facts.osmTagValues("camping").map { it.lowercase() }
-    if ("no" in overnight || "no" in camping) {
-        return "OpenStreetMap tags state no overnight stays here. Posted signs always take priority."
+    val overnightUnconditional = facts.osmTagValues("overnight").filter { '@' !in it }
+    val overnightAllValues = facts.osmValuesWithConditionals("overnight")
+    val overnightAllowed = overnightUnconditional.any { it in PERMITTED_OVERNIGHT_VALUES }
+    if (overnightAllValues.any { it in RESTRICTIVE_OVERNIGHT_VALUES }) {
+        return if ("no" in overnightUnconditional || "prohibited" in overnightUnconditional) {
+            "OpenStreetMap tags: no overnight stays."
+        } else {
+            "OpenStreetMap tags restrict overnight stays."
+        }
     }
-    val motorhome = facts.osmTagValues("motorhome").map { it.lowercase() }
-    val caravans = facts.osmTagValues("caravans").map { it.lowercase() }
-    val caravan = facts.osmTagValues("caravan").map { it.lowercase() }
-    val access = facts.osmTagValues("access").map { it.lowercase() }
-    if ("no" in motorhome ||
-        "no" in caravans ||
-        "no" in caravan ||
-        access.any { it == "private" || it == "no" || it == "customers" }
-    ) {
-        return "OpenStreetMap tags restrict vehicle access or motorhomes here. Posted signs always take priority."
+    val vehicleRestricted =
+        VEHICLE_ACCESS_TAG_KEYS.any { key ->
+            facts.osmValuesWithConditionals(key).any { it in RESTRICTIVE_ACCESS_VALUES }
+        }
+    if (vehicleRestricted) {
+        return "OpenStreetMap tags restrict vehicle access."
+    }
+    val campingUnconditional = facts.osmTagValues("camping").filter { '@' !in it }
+    val campingRestricted = facts.osmValuesWithConditionals("camping").any { it in RESTRICTIVE_OVERNIGHT_VALUES }
+    if (campingRestricted) {
+        return when {
+            overnightAllowed -> "OpenStreetMap tags: no camping here."
+            "no" in campingUnconditional || "prohibited" in campingUnconditional -> "OpenStreetMap tags: no overnight stays."
+            else -> "OpenStreetMap tags restrict overnight stays."
+        }
     }
     return null
 }

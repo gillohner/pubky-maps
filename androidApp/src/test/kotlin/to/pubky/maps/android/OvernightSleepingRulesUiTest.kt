@@ -8,7 +8,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -21,6 +20,7 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -82,7 +82,7 @@ class OvernightSleepingRulesUiTest {
     )
 
     @Test
-    fun luzernCarParkShowsConflictingRuleSourceDateAndOpensTcsLink() {
+    fun luzernCarParkShowsTcsRuleSourceDateAndOpensTcsLink() {
         val opened = mutableListOf<String>()
         val actions =
             PlacePageActions(
@@ -119,7 +119,7 @@ class OvernightSleepingRulesUiTest {
     }
 
     @Test
-    fun nonCarParkAndFallbackCitiesBehaveCorrectly() {
+    fun uncoveredCountryShowsNothingUnlessRestrictedByOsmTags() {
         val actions =
             PlacePageActions(
                 onClose = {},
@@ -129,46 +129,39 @@ class OvernightSleepingRulesUiTest {
                 onOpenLink = {},
                 onLoadMorePosts = {},
             )
-        val nairobiPark = carParkPage(GeoPoint(-1.2921, 36.8219))
-        val campsite =
-            PlacePageState(
-                place =
-                    PlaceRef(
-                        uri = "https://www.openstreetmap.org/way/502",
-                        name = "Alpine Camp",
-                        point = GeoPoint(47.0502, 8.3093),
-                        osm = OsmId(OsmType.Way, 502),
-                        source = PlaceSource.Map,
-                        category = "Campsite",
-                        facts = mapOf("tourism" to "camp_site"),
-                    ),
-                social = PlaceSocial(emptyList(), emptyList(), 0, 0),
-                loading = emptySet(),
+        val nairobiPlain = carParkPage(GeoPoint(-1.2921, 36.8219))
+        val nairobiRestricted =
+            carParkPage(
+                point = GeoPoint(-1.2921, 36.8219),
+                facts = mapOf("amenity" to "parking", "overnight" to "no"),
             )
-        var showCampsite by mutableStateOf(false)
+        var restricted by mutableStateOf(false)
         compose.setContent {
             PubkyMapsTheme {
                 PlaceSections(
-                    page = if (showCampsite) campsite else nairobiPark,
+                    page = if (restricted) nairobiRestricted else nairobiPlain,
                     context = context,
                     actions = actions,
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             }
         }
-        compose.onNodeWithText("Sleeping in a vehicle").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Posted signs apply first.", substring = true).performScrollTo().assertIsDisplayed()
-
-        compose.runOnIdle { showCampsite = true }
-        compose.waitForIdle()
         compose.onNodeWithText("Sleeping in a vehicle").assertDoesNotExist()
+
+        compose.runOnIdle { restricted = true }
+        compose.waitForIdle()
+        compose.onNodeWithText("Sleeping in a vehicle").performScrollTo().assertIsDisplayed()
+        compose
+            .onNodeWithText("OpenStreetMap tags: no overnight stays.")
+            .performScrollTo()
+            .assertIsDisplayed()
+        compose.onNodeWithText("Source:", substring = true).assertDoesNotExist()
     }
 
     @Test
-    fun lazyLoadOffMainThreadRefreshesLuzernRuleWhenPolygonsWereCleared() {
-        CountryLanguages.clearLoadedForTest()
+    fun sectionStaysHiddenUntilAllNeededBoundaryTablesFinishLoading() {
+        CountryLanguages.ensureLoadedBlockingForUiTest()
         SwissCantons.clearLoadedForTest()
-        val countriesVersionBefore = CountryLanguages.version.value
         val actions =
             PlacePageActions(
                 onClose = {},
@@ -178,25 +171,36 @@ class OvernightSleepingRulesUiTest {
                 onOpenLink = {},
                 onLoadMorePosts = {},
             )
+        compose.mainClock.autoAdvance = false
         compose.setContent {
             PubkyMapsTheme {
                 PlaceSections(
-                    page = carParkPage(GeoPoint(47.0502, 8.3093)),
+                    page =
+                        carParkPage(
+                            point = GeoPoint(47.0502, 8.3093),
+                            facts = mapOf("amenity" to "parking", "overnight" to "no"),
+                        ),
                     context = context,
                     actions = actions,
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             }
         }
-        compose.waitUntil(timeoutMillis = 5_000) {
-            CountryLanguages.version.value > countriesVersionBefore && SwissCantons.isLoaded
-        }
+        // Before SwissCantons finishes loading, nothing should appear yet (no double jump).
+        compose.onNodeWithText("Sleeping in a vehicle").assertDoesNotExist()
+        compose.onNodeWithText("Switzerland").assertDoesNotExist()
+
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil(timeoutMillis = 5_000) { SwissCantons.isLoaded }
         compose.waitForIdle()
         compose.onNodeWithText("Canton Luzern, Switzerland").performScrollTo().assertIsDisplayed()
     }
 
     @Test
-    fun localTagRestrictionAndNonClickableSourceRenderProperly() {
+    fun explicitCountryTagSkipsBoundaryLoadsAndOpensSourceLink() {
+        CountryLanguages.clearLoadedForTest()
+        SwissCantons.clearLoadedForTest()
+        val countriesVersionBefore = CountryLanguages.version.value
         val opened = mutableListOf<String>()
         val actions =
             PlacePageActions(
@@ -207,31 +211,46 @@ class OvernightSleepingRulesUiTest {
                 onOpenLink = { opened += it },
                 onLoadMorePosts = {},
             )
-        val restrictedParisPark =
+        val taggedBerlinPark =
             carParkPage(
-                point = GeoPoint(48.8566, 2.3522),
-                facts = mapOf("amenity" to "parking", "overnight" to "no"),
+                point = GeoPoint(52.52, 13.40),
+                facts =
+                    mapOf(
+                        "amenity" to "parking",
+                        "addr:country" to "DE",
+                        "access:conditional" to "no @ (22:00-06:00)",
+                    ),
             )
         compose.setContent {
             PubkyMapsTheme {
                 PlaceSections(
-                    page = restrictedParisPark,
+                    page = taggedBerlinPark,
                     context = context,
                     actions = actions,
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             }
         }
-        compose.onNodeWithText("France").performScrollTo().assertIsDisplayed()
+        compose.waitForIdle()
+        assertEquals(countriesVersionBefore, CountryLanguages.version.value)
+        assertFalse(SwissCantons.isLoaded)
+        compose.onNodeWithText("Germany").performScrollTo().assertIsDisplayed()
         compose
-            .onNodeWithText("OpenStreetMap tags state no overnight stays here.", substring = true)
+            .onNodeWithText("OpenStreetMap tags restrict vehicle access.")
             .performScrollTo()
             .assertIsDisplayed()
         compose
-            .onNodeWithText("Source: Code de l'urbanisme Art. R111-32 & local decrees", substring = true)
+            .onNodeWithText("Source: TCS (tcs.ch)", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
-            .assertHasNoClickAction()
-        assertEquals(emptyList<String>(), opened)
+            .performClick()
+        assertEquals(
+            listOf("https://www.tcs.ch/de/camping-reisen/camping-insider/ratgeber/reisevorbereitung/wild-campen-in-europa.php"),
+            opened,
+        )
+    }
+
+    private fun CountryLanguages.ensureLoadedBlockingForUiTest() {
+        runBlocking { ensureLoaded(Dispatchers.Unconfined) }
     }
 }
