@@ -382,8 +382,9 @@ Map data, the list of missing parts, a foraging forecast or a place's post compo
   outside packs, any cached 7-day Overpass cells draw or the notice says "Transit needs a
   connection". A user-replaced **Transit layer** tile list continues to draw custom raster tiles. Bitcoin draws from the phone, Outdoor essentials from the base map's tiles,
   Wheelchair access, Vegan and Motorhomes from Overpass online or from your regions and areas offline (below),
-  Hiking's `sac_scale` trail lines from Overpass online from zoom 14, and Foraging from Open-Meteo
-  online from zoom 10 (with forest leaf types from Overpass from zoom 14). A layer's credit shows
+  Hiking's `sac_scale` trail lines from Overpass online from zoom 14, and Nature's foraging
+  forecast from Open-Meteo online from zoom 10 (with forest leaf types from Overpass from zoom 14).
+  A layer's credit shows
   in **Map data** while it is drawn (Overpass Transit credits OpenStreetMap). A layer that is off asks nothing. Pubky places off also stops
   asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
@@ -391,8 +392,10 @@ Map data, the list of missing parts, a foraging forecast or a place's post compo
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
   photos", Bitcoin "Can't reach the Bitcoin layer", Wheelchair access "Can't reach wheelchair
   access", Vegan "Can't reach the vegan layer", Motorhomes "Can't reach the motorhomes layer",
-  Hiking's Overpass trail lines "Can't reach trail conditions" and Foraging "Can't reach the
-  foraging forecast") until a server answers or the layer is switched off. Each raster and elevation server carries its own pixel tile size, zoom range, and
+  Hiking's Overpass trail lines "Can't reach trail conditions" and Nature's foraging forecast,
+  with its forest leaf types, "Can't reach the foraging forecast") until a server answers or the
+  layer is switched off. For Nature, the panel line names the forecast only while Nature is pinned,
+  and the notice stays until Nature is closed and not pinned. Each raster and elevation server carries its own pixel tile size, zoom range, and
   (where bounded) coverage boxes: on 2x+ phone screens, `512 px` Mapterhorn
   elevation tiles declare `256 dp` and `256 px` AWS/Satellite imagery declare `128 dp` so
   MapLibre draws sharply (at the cost of four times the tiles for `256 px` Satellite/AWS sources,
