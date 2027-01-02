@@ -266,8 +266,9 @@ internal class RegionSearchFile private constructor(
         }
 
     /**
-     * Places matching any OSM tag in [tags] (in view first, then nearest [SearchArea.centre]), used
-     * by multilingual category search regardless of the language the user typed.
+     * Places matching any OSM tag in [tags], also as one value of a `;` list (in view first, then
+     * nearest [SearchArea.centre]), used by multilingual category search regardless of the language
+     * the user typed.
      */
     fun placesByTags(
         tags: List<OsmTag>,
@@ -275,8 +276,10 @@ internal class RegionSearchFile private constructor(
         requiredFacts: Map<String, Set<String>> = emptyMap(),
     ): List<OfflinePlace> {
         if (tags.isEmpty()) return emptyList()
-        val wanted = tags.map { it.key to it.value }.toSet()
-        val ofKinds = kinds.filterValues { (it.key to it.value) in wanted }.keys.sorted()
+        val wanted = tags.map { it.key to it.value.trim().lowercase() }.toSet()
+        // A kind whose value is a `;` list (`restaurant;cafe`) holds each of its values; the kinds
+        // are in memory, so this costs the file no query.
+        val ofKinds = kinds.filterValues { kind -> kind.value.osmTagValues().any { (kind.key to it) in wanted } }.keys.sorted()
         if (ofKinds.isEmpty()) return emptyList()
         if (requiredFacts.isNotEmpty()) return placesByTagsWithFacts(ofKinds, area, requiredFacts)
         val limit = WordSearch.RESULTS.toLong()
