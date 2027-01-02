@@ -18,8 +18,8 @@ This is an experiment: the format may change.
 - See current conditions as dots on the map (green for OK, red for closed, dirty, broken, dry,
   blocked, muddy, icy or snow) and active hazards as amber dots.
 - Signed in, add a typed post on a place's page: **Add** in its **Typed posts** section (all six
-  kinds), tap the warning icon on the guidance bar while driving to report a **Hazard** (with a
-  confirmation before every post), or tap stars directly at the top of the place composer sheet
+  kinds), tap **Report hazard** (the warning button on top of the map buttons) while driving to
+  report a **Hazard** (with a confirmation before every post), or tap stars directly at the top of the place composer sheet
   (**Post** / **Add photo**) for a **Rating**, and delete your own.
 - Keep planned routes and opened GPX tracks with a line privately under **You → Routes** on your
   homeserver (`/priv/maps/v1/posts/`): saved offline through the outbox, simplified to stay within
@@ -84,10 +84,21 @@ font-scaled public globe icon in the top bar. What you typed stays when you swit
   directions), and an optional note (required for `Other`). Active hazards stay visible for their
   default lifetime (`Traffic jam` 1 hour; `Police` 2 hours; `Accident`, `Obstacle`, `Poor visibility`
   and `Speed camera` 4 hours; `Ice`, `Flooding` and `Other` 24 hours; `Road closed` and
-  `Roadworks` 7 days) and disappear once expired. While driving (non-transit guidance), the warning
-  button on the guidance bar lets you pick a hazard (capturing your current `geo:` point and route
-  heading) and always opens **"Post this hazard publicly?"** before sending, showing the summary,
-  exact coordinates and lifetime.
+  `Roadworks` 7 days) and disappear once expired.
+- **Report hazard while driving**: signed in with the permission for typed posts, a road route
+  (not public transport) shows **Report hazard** on top of the column of map buttons, away from
+  **End**. Its card takes the guidance bar's place, so the next turn's banner and the voice's switch
+  stay in view: pick a type, then **"Post this hazard publicly?"** shows the summary, the exact
+  `geo:` point, the heading and the lifetime before **Post**. Nothing is posted by picking. System
+  Back goes one step back: from the public step to the types, from the types out of the card.
+  - The report uses only a fresh measured position: at most 10 s old and 50 m wide. While the
+    position is estimated (in a tunnel, in a short gap, waiting at a tunnel's end), approximate,
+    off or missing, the card only says why nothing can be reported now.
+  - The heading is the route's way ahead, sent only while you drive along the route; off the
+    route or while a new route is asked for, no heading is sent.
+  - A report still waiting in the outbox when its lifetime has passed (written offline, sent hours
+    later) is dropped before sending, and the app says so: "Your hazard report expired before it
+    could be sent, so it was not posted."
 - **Rating**: tap a star for full stars, tap the same star again for a half star, tap a third time
   to clear (`1` to `10` half stars). **Post** is on once stars are picked.
 - **Facts**: answer at least one plain-language question (such as Entrance, Accessible toilet,
@@ -155,7 +166,7 @@ Nexus and the kept index.
 | Group | What it shows |
 | --- | --- |
 | Conditions | The newest condition about each subject, current ones first: "Drinking water: dry", "Now · 2 h ago · until 9 Dec". Current conditions show **Still there** and **Gone** buttons with counts and people you follow first. One past its expiry says "Past" and is never shown as current. |
-| Hazards | Every active (non-expired) hazard reported here, newest first, with its type, note, age, expiry date and optional heading; `Speed camera` and `Police` hazards are shown only when their own switches under Settings → **Local rules** are on. |
+| Hazards | Every active (non-expired) hazard reported here, newest first, with its type, note, age, when it ends (the time when that is today, else the date) and optional heading; other people's `Speed camera` and `Police` hazards are shown only while their own switches under Settings → **Local rules** are on (both on by default). Your own stay, and stay under **Yours** and on **You**, with a switch off. |
 | Paid with Bitcoin here | The newest payment's date, whether it worked or was refused, and how ("Last on 3 Dec 2026 · Worked · Lightning"), plus how many typed posts say so |
 | Rating | The average of each person's newest rating ("★ 4.5", "2 ratings"): one person counts once |
 | Facts | The newest value per checked tag across users (plain-language labels; a later post adds to the same person's earlier ones), tappable rows for validated place links naming who posted them (your own also fill missing quick-action and **Look it up on** buttons on the place page), and the newest notes (up to three) |
@@ -207,7 +218,8 @@ copy of what a post says is never used. They come from two sources, merged by th
 
 The map shows a dot for each current condition the app index (or your own sent typed posts) knows a
 place for: green when the newest says OK, red for any problem state. Active non-expired hazards
-show as amber dots (respecting Settings → **Local rules** switches for speed cameras and police).
+show as amber dots; other people's speed cameras and police only while their switches under
+Settings → **Local rules** are on, your own always.
 A dot goes within a minute of its condition's or hazard's expiry. A condition or hazard about a
 `geo:` point is at that point; one about another link only where this phone knows the place's point
 (you Bookmarked, Tagged or opened it). A tap opens the place. Expired entries have no dot.

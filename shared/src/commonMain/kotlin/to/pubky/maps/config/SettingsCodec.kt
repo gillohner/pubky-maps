@@ -250,9 +250,9 @@ private data class StoredSettings(
     val mapDetails: Map<String, Boolean> = emptyMap(),
     /** Written only when off, as [mushroomPickingBans]. */
     val guidanceOnLockScreen: Boolean? = null,
-    /** Written only when on (its default is off), as [streetPhotosLayer]. */
+    /** Written only when off, as [mushroomPickingBans]. */
     val hazardSpeedCameras: Boolean? = null,
-    /** Written only when on (its default is off), as [streetPhotosLayer]. */
+    /** Written only when off, as [mushroomPickingBans]. */
     val hazardPolice: Boolean? = null,
 )
 
@@ -292,8 +292,8 @@ private fun AppSettings.toStored(schemaVersion: Int) =
         mapType = mapType.takeUnless { it == MapType.Default }?.key,
         mapDetails = mapDetails.mapKeys { it.key.key },
         guidanceOnLockScreen = if (guidanceOnLockScreen) null else false,
-        hazardSpeedCameras = if (hazardSpeedCameras) true else null,
-        hazardPolice = if (hazardPolice) true else null,
+        hazardSpeedCameras = if (hazardSpeedCameras) null else false,
+        hazardPolice = if (hazardPolice) null else false,
     )
 
 private fun StoredSettings.toSettings(): AppSettings {
@@ -382,7 +382,7 @@ private fun StoredSettings.toSettings(): AppSettings {
             }
         },
         guidanceOnLockScreen ?: true,
-        hazardSpeedCameras ?: false,
-        hazardPolice ?: false,
+        hazardSpeedCameras ?: true,
+        hazardPolice ?: true,
     )
 }

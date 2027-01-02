@@ -147,8 +147,10 @@ fun summarize(
     val hazards =
         newest
             .mapNotNull { post -> (post.content as? TypedContent.Hazard)?.let { post to it } }
-            .filter { (_, h) -> h.expiresAt > now && h.type.isAllowed(allowSpeedCameraHazards, allowPoliceHazards) }
-            .map { (post, h) ->
+            // The switches govern other people's reports: the user's own stay in view.
+            .filter { (post, h) ->
+                h.expiresAt > now && (post.author == viewer || h.type.isAllowed(allowSpeedCameraHazards, allowPoliceHazards))
+            }.map { (post, h) ->
                 HazardLine(
                     type = h.type,
                     heading = h.heading,

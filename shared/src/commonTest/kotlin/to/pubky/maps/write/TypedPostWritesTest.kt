@@ -41,6 +41,8 @@ class TypedPostWritesTest {
 
     private val sent: List<String> get() = writes.calls.filterNot { it.startsWith("lists(") }
 
+    private var clock = 1_000L
+
     private fun TestScope.controller(typedPosts: Boolean = true): WriteController {
         val controller =
             WriteController(
@@ -54,7 +56,7 @@ class TypedPostWritesTest {
                 settings = { AppSettings(typedPosts = typedPosts) },
                 scope = backgroundScope,
                 io = StandardTestDispatcher(testScheduler),
-                now = { 1_000L },
+                now = { clock },
                 webPages = NoWebPages,
                 pinakesServers = MutableStateFlow(emptyList()),
             )
@@ -109,6 +111,50 @@ class TypedPostWritesTest {
                     .single()
             assertNull(own.uri, "not sent yet")
             assertEquals("Paid with Lightning", own.summary)
+        }
+
+    @Test
+    fun aHazardThatExpiredWhileWaitingIsDroppedBeforeSendingAndTheUserIsTold() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            val spot = GeoPoint(-1.28333, 36.81667)
+            writes.failures += CoreFailure.Network("offline")
+
+            writer.typedPost(WriteTarget("geo:-1.28333,36.81667", null, spot, pointPage = true), TypedDraft.Hazard(HazardKind.Obstacle, 90))
+            runCurrent()
+            assertEquals(1, store.queue().size, "waits offline")
+            val tries = sent.size
+
+            // Back online 5 hours later: an obstacle lasts 4 hours, so the report would publish a spot nobody needs.
+            clock += 5 * 3_600_000L
+            writer.flush()
+            runCurrent()
+
+            assertEquals(tries, sent.size, "never sent")
+            assertTrue(store.queue().isEmpty())
+            assertTrue(
+                writer.own.value.typedPosts
+                    .isEmpty(),
+            )
+            assertEquals(EXPIRED_HAZARD_MESSAGE, messages.last())
+        }
+
+    @Test
+    fun aHazardStillActiveWhenBackOnlineIsSent() =
+        runTest {
+            signedIn()
+            val writer = controller()
+            writes.failures += CoreFailure.Network("offline")
+
+            writer.typedPost(target, TypedDraft.Hazard(HazardKind.Closure, null))
+            runCurrent()
+            clock += 5 * 3_600_000L
+            writer.flush()
+            runCurrent()
+
+            assertTrue(store.queue().isEmpty())
+            assertEquals(2, sent.count { it.startsWith("putTyped(") }, "the offline try, then the send")
         }
 
     @Test
@@ -585,7 +631,7 @@ class TypedPostWritesTest {
                     settings = { AppSettings(typedPosts = true) },
                     scope = backgroundScope,
                     io = StandardTestDispatcher(testScheduler),
-                    now = { 1_000L },
+                    now = { clock },
                     webPages = NoWebPages,
                     pinakesServers = MutableStateFlow(emptyList()),
                 )

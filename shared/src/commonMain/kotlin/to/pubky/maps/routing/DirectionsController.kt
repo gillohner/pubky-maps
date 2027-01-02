@@ -256,6 +256,13 @@ data class GuidanceAnnouncement(
     val text: String,
 )
 
+/** A real position the phone measured, [accuracyMeters] wide when known, measured [age] ago. */
+data class MeasuredFix(
+    val point: GeoPoint,
+    val accuracyMeters: Double?,
+    val age: Duration,
+)
+
 /**
  * Directions between the place [placeUri] at [place] and the user's [position] once known, or the
  * place the user chose to start from ([from]), by [mode]: from the start to the place, or from the
@@ -674,10 +681,23 @@ class DirectionsController(
     private var lastAcceptedPosition: GeoPoint? = null
     private var lastAcceptedMeasuredAt: Instant? = null
 
+    /** The last real fix [guide] accepted on a road or saved route, with its accuracy and when it was measured. */
+    private var lastMeasured: Triple<GeoPoint, Double?, ComparableTimeMark>? = null
+
     private fun resetAcceptedRoadFix() {
         lastAcceptedPosition = null
         lastAcceptedMeasuredAt = null
+        lastMeasured = null
     }
+
+    /**
+     * The last real, measured position [guide] accepted on this route (never a dead-reckoned
+     * estimate), with its accuracy and how long ago it was measured; null before one.
+     */
+    fun lastMeasuredFix(): MeasuredFix? =
+        lastMeasured?.let { (point, accuracyMeters, mark) ->
+            MeasuredFix(point, accuracyMeters, mark.elapsedNow().coerceAtLeast(Duration.ZERO))
+        }
 
     /** Every [start] so far, for [Directions.opening]. */
     private var openings = 0
@@ -1732,6 +1752,7 @@ class DirectionsController(
             val clampedAge = age.coerceAtLeast(Duration.ZERO)
             if (!isGoodSavedFirstFix(accuracyMeters, clampedAge)) return false
             located(position, accuracyMeters, clampedAge)
+            lastMeasured = Triple(position, accuracyMeters, timeSource.markNow() - clampedAge)
             return true
         }
         val transitTrip = (current.status as? RouteStatus.TransitFound)?.selectedTrip
@@ -1754,7 +1775,9 @@ class DirectionsController(
         if (measuredAt != null && position == lastAcceptedPosition && measuredAt == lastAcceptedMeasuredAt) return false
         if (current.savedRoute != null) {
             val bootMark = bootTime.markNow() - clampedAge
-            return guideSavedRoute(current, current.savedRoute, route, position, accuracyMeters, measuredAt, bootMark)
+            val accepted = guideSavedRoute(current, current.savedRoute, route, position, accuracyMeters, measuredAt, bootMark)
+            if (accepted) lastMeasured = Triple(position, accuracyMeters, timeSource.markNow() - clampedAge)
+            return accepted
         }
         val nowMark = timeSource.markNow()
         val fixMark = nowMark - clampedAge
@@ -1762,6 +1785,7 @@ class DirectionsController(
         if (decision is TunnelFixDecision.IgnoreInTunnel) return false
         lastAcceptedPosition = position
         lastAcceptedMeasuredAt = measuredAt
+        lastMeasured = Triple(position, accuracyMeters, fixMark)
         accuracy = accuracyMeters
         val progress =
             when (decision) {

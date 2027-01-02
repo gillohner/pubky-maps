@@ -34,8 +34,8 @@ class SettingsResetTest {
                 guidanceOnLockScreen = false,
                 mushroomPickingBans = false,
                 cameraRulesByCountry = false,
-                hazardSpeedCameras = true,
-                hazardPolice = true,
+                hazardSpeedCameras = false,
+                hazardPolice = false,
                 cameraWarnings = false,
                 voiceGuidance = false,
                 streetPhotosLayer = true,
@@ -126,8 +126,8 @@ class SettingsResetTest {
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings(streetPhotosLayer = true)))
         assertEquals(listOf("The map's type and layers"), settingsToReset(AppSettings().withDetail(MapDetail.PubkyPlaces, false)))
         assertEquals(listOf("Camera rules by country"), settingsToReset(AppSettings(cameraRulesByCountry = false)))
-        assertEquals(listOf(HAZARD_SPEED_CAMERAS_TITLE), settingsToReset(AppSettings(hazardSpeedCameras = true)))
-        assertEquals(listOf(HAZARD_POLICE_TITLE), settingsToReset(AppSettings(hazardPolice = true)))
+        assertEquals(listOf(HAZARD_SPEED_CAMERAS_TITLE), settingsToReset(AppSettings(hazardSpeedCameras = false)))
+        assertEquals(listOf(HAZARD_POLICE_TITLE), settingsToReset(AppSettings(hazardPolice = false)))
         assertEquals(listOf("Camera warnings"), settingsToReset(AppSettings(cameraWarnings = false)))
         // A choice equal to today's default changes nothing the user sees.
         assertEquals(emptyList(), settingsToReset(AppSettings().withStorage(DataKind.SavedPlaces, StorageChoice.HomeserverPrivate)))

@@ -192,7 +192,7 @@ private fun SummaryBlocks(
             val whenLine =
                 factsLine(
                     ageText(context.nowMillis, hazard.at, localDate(hazard.at, context)),
-                    "until ${dateOf(hazard.expiresAt, context)}",
+                    "until ${hazardEndText(hazard.expiresAt, context)}",
                     heading,
                 )
             Fact(
@@ -630,3 +630,13 @@ private fun dateOf(
     millis: Long,
     context: PlacePageContext,
 ): String = dateText(localDate(millis, context))
+
+/** When a hazard ends: its time ("18:30") when that is today on the phone, else its date. */
+internal fun hazardEndText(
+    millis: Long,
+    context: PlacePageContext,
+): String {
+    val end = Instant.fromEpochMilliseconds(millis).toLocalDateTime(context.timeZone)
+    val today = Instant.fromEpochMilliseconds(context.nowMillis).toLocalDateTime(context.timeZone).date
+    return if (end.date == today) clock(end.hour * 60 + end.minute) else dateText(end.date)
+}

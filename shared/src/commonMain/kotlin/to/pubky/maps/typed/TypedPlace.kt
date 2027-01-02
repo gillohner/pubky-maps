@@ -177,7 +177,7 @@ data class HazardDot(
 
 /**
  * The map's hazard dots: non-expired hazards from the app index and the user's own sent ones,
- * respecting [allowSpeedCameras] and [allowPolice] from Settings → Local rules.
+ * respecting [allowSpeedCameras] and [allowPolice] from Settings → Local rules for other people's.
  */
 fun hazardDots(
     posts: List<TypedPostView>,
@@ -185,13 +185,16 @@ fun hazardDots(
     points: Map<String, GeoPoint>,
     allowSpeedCameras: Boolean = false,
     allowPolice: Boolean = false,
+    viewer: String? = null,
     normalize: (String) -> String,
 ): List<HazardDot> =
     posts
         .sortedByDescending { it.createdAt }
         .mapNotNull { post -> (post.content as? TypedContent.Hazard)?.let { post to it } }
-        .filter { (_, hazard) -> hazard.expiresAt > now && hazard.type.isAllowed(allowSpeedCameras, allowPolice) }
-        .distinctBy { (post, _) -> normalize(post.parent) }
+        // The switches govern other people's reports: the user's own ([viewer]'s) stay on the map.
+        .filter { (post, hazard) ->
+            hazard.expiresAt > now && (post.author == viewer || hazard.type.isAllowed(allowSpeedCameras, allowPolice))
+        }.distinctBy { (post, _) -> normalize(post.parent) }
         .mapNotNull { (post, hazard) ->
             val place = normalize(post.parent)
             val point = post.point ?: points[place] ?: return@mapNotNull null

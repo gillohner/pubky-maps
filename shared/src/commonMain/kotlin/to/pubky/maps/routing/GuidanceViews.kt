@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -169,18 +168,24 @@ data class GuidanceUi(
     val positionTrouble: PositionTrouble? = null,
     /** Opens the setting that helps with [positionTrouble]; null when none does or the phone cannot open it. */
     val onFixPosition: (() -> Unit)? = null,
-    /** Opens the in-drive hazard report dialog (behind Settings → Experimental); null hides the button. */
+    /**
+     * Opens the hazard report card (behind Settings → Experimental, signed in with the permission);
+     * null hides **Report hazard** in the column of map buttons, as while the card is open.
+     */
     val onReportHazard: (() -> Unit)? = null,
-    /** Active in-drive hazard report state (picker or privacy confirmation dialog); null when closed. */
+    /** The open hazard report card (why it can't be sent, the picker or the public step); null when closed. */
     val reportHazard: GuidanceHazardReportUi? = null,
 )
 
 /**
- * In-drive hazard report dialog state: picking a hazard kind ([picked] null) and confirming the
- * public post before sending ([picked] non-null).
+ * The in-drive hazard report card: why no report can be sent now ([unavailable]), picking a
+ * hazard kind ([picked] null) or confirming the public post before sending ([picked] non-null).
  */
 data class GuidanceHazardReportUi(
-    val point: GeoPoint,
+    /** The measured spot the report would publish; null with [unavailable]. */
+    val point: GeoPoint?,
+    /** Why no report can be sent now (no fresh, precise, measured position); null when one can. */
+    val unavailable: String? = null,
     val heading: Int? = null,
     val allowedKinds: List<HazardKind>,
     val picked: HazardKind? = null,
@@ -745,16 +750,7 @@ fun GuidanceBar(
                     }
                 },
                 // Tonal: an outlined button's line hardly shows on the bar in dark.
-                action = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                        ui.onReportHazard?.let { reportHazard ->
-                            IconButton(onClick = reportHazard) {
-                                Icon(AppIcons.Warning, contentDescription = "Report hazard")
-                            }
-                        }
-                        FilledTonalButton(onClick = ui.onEnd) { Text("End") }
-                    }
-                },
+                action = { FilledTonalButton(onClick = ui.onEnd) { Text("End") } },
                 modifier = Modifier.padding(start = Space.lg, end = Space.md, top = Space.md, bottom = Space.md),
             )
             if (renderStops && showStops && !expanded && stopsAhead.isNotEmpty()) {
@@ -1230,122 +1226,166 @@ fun CameraWarningStrip(
     }
 }
 
+/** Test tag of the in-drive hazard report card. */
+const val GUIDANCE_HAZARD_CARD_TAG = "guidance-hazard-card"
+
 /**
- * In-drive hazard report dialog: first picks a hazard kind (never posting automatically), then asks
- * before sending the public post with the exact coordinates, heading and lifetime.
+ * The in-drive hazard report card, in the bar's place at the bottom of guidance, so the next turn's
+ * banner and the voice's switch stay in view: first a hazard kind (never posting by itself), then
+ * **Post this hazard publicly?** with the exact point, heading and lifetime. System Back goes one
+ * step back, from the public step to the kinds, from the kinds out of the card. Without a fresh,
+ * precise position it only says why nothing can be reported now ([GuidanceHazardReportUi.unavailable]).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun GuidanceHazardDialog(ui: GuidanceHazardReportUi) {
+fun GuidanceHazardCard(
+    ui: GuidanceHazardReportUi,
+    modifier: Modifier = Modifier,
+) {
+    val picked = ui.picked
+    // Taken also while posting, doing nothing then: Back never falls through to what lies under the card.
     SystemBack {
         when {
-            ui.picked != null && ui.canPost && !ui.posting -> ui.onBackToPicker()
-            !ui.posting -> ui.onDismiss()
+            ui.posting -> {}
+
+            picked != null -> {
+                ui.onBackToPicker()
+            }
+
+            else -> {
+                ui.onDismiss()
+            }
         }
     }
-    val picked = ui.picked
-    if (picked == null) {
-        val trimmedNote = frozenTrim(ui.note)
-        val noteCount = codePointCount(trimmedNote)
-        val hasBadControl = !hasNoDisallowedControl(trimmedNote)
-        val canProceedOther = trimmedNote.isNotEmpty() && noteCount <= TypedLimits.NOTE && !hasBadControl
-        AlertDialog(
-            onDismissRequest = ui.onDismiss,
-            title = { Text("Report hazard") },
-            text = {
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(Space.sm),
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                        verticalArrangement = Arrangement.spacedBy(Space.xs),
-                    ) {
-                        for (kind in ui.allowedKinds) {
-                            FilterChip(
-                                selected = kind == HazardKind.Other && ui.selectingOther,
-                                onClick = { ui.onPickKind(kind) },
-                                label = { Text(kind.title) },
-                            )
-                        }
-                    }
-                    if (ui.selectingOther) {
-                        OutlinedTextField(
-                            value = ui.note,
-                            onValueChange = ui.onNoteChange,
-                            label = { Text("Describe the hazard") },
-                            supportingText = {
-                                Text(
-                                    if (hasBadControl) {
-                                        "Control characters are not allowed"
-                                    } else {
-                                        "$noteCount / ${TypedLimits.NOTE}"
-                                    },
-                                )
-                            },
-                            isError = noteCount > TypedLimits.NOTE || hasBadControl,
-                            modifier = Modifier.fillMaxWidth().floatingLabelClearance("Describe the hazard"),
-                        )
-                    }
+    Surface(
+        modifier = modifier.fillMaxWidth().testTag(GUIDANCE_HAZARD_CARD_TAG),
+        shape = MaterialTheme.shapes.large,
+        color = MapSurfaces.control,
+        border = MapSurfaces.edge,
+        shadowElevation = Elevation.raised,
+    ) {
+        Column(
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(start = Space.lg, end = Space.sm, top = Space.sm, bottom = Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (picked == null || ui.unavailable != null) "Report hazard" else "Post this hazard publicly?",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                IconButton(onClick = ui.onDismiss, enabled = !ui.posting) {
+                    Icon(AppIcons.Close, contentDescription = "Close")
                 }
-            },
-            confirmButton = {
-                if (ui.selectingOther) {
-                    Button(onClick = ui.onConfirmOther, enabled = canProceedOther) { Text("Next") }
+            }
+            Column(Modifier.padding(end = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+                when {
+                    ui.unavailable != null -> HazardUnavailable(ui.unavailable, ui.onDismiss)
+                    picked == null -> HazardPicker(ui)
+                    else -> HazardConfirm(ui, picked)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HazardUnavailable(
+    reason: String,
+    onClose: () -> Unit,
+) {
+    Text(reason, style = MaterialTheme.typography.bodyLarge)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        FilledTonalButton(onClick = onClose) { Text("OK") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HazardPicker(ui: GuidanceHazardReportUi) {
+    val trimmedNote = frozenTrim(ui.note)
+    val noteCount = codePointCount(trimmedNote)
+    val hasBadControl = !hasNoDisallowedControl(trimmedNote)
+    val canProceedOther = trimmedNote.isNotEmpty() && noteCount <= TypedLimits.NOTE && !hasBadControl
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        for (kind in ui.allowedKinds) {
+            FilterChip(
+                selected = kind == HazardKind.Other && ui.selectingOther,
+                onClick = { ui.onPickKind(kind) },
+                label = { Text(kind.title) },
+            )
+        }
+    }
+    if (ui.selectingOther) {
+        OutlinedTextField(
+            value = ui.note,
+            onValueChange = ui.onNoteChange,
+            label = { Text("Describe the hazard") },
+            supportingText = {
+                Text(
+                    if (hasBadControl) {
+                        "Control characters are not allowed"
+                    } else {
+                        "$noteCount / ${TypedLimits.NOTE}"
+                    },
+                )
             },
-            dismissButton = { TextButton(onClick = ui.onDismiss) { Text("Cancel") } },
+            isError = noteCount > TypedLimits.NOTE || hasBadControl,
+            modifier = Modifier.fillMaxWidth().floatingLabelClearance("Describe the hazard"),
         )
-    } else {
-        val note = frozenTrim(ui.note).ifEmpty { null }
-        val summary = TypedDraft.Hazard(picked, ui.heading, note).summary()
-        AlertDialog(
-            onDismissRequest = { if (!ui.posting) ui.onDismiss() },
-            title = { Text("Post this hazard publicly?") },
-            text = {
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(Space.sm),
-                ) {
-                    Text(summary, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "At ${geoUri(ui.point)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "Anyone can see this post on your homeserver, that you were here and when. " +
-                            "Active for ${hazardLifetimeText(picked)}.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    if (!ui.canPost) {
-                        Text(
-                            "Sign in and allow typed posts in Settings → Experimental to post hazards.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    if (ui.postError != null) {
-                        Text(
-                            ui.postError,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                if (ui.canPost) {
-                    Button(onClick = ui.onPost, enabled = !ui.posting) { Text("Post") }
-                } else {
-                    TextButton(onClick = ui.onDismiss) { Text("Close") }
-                }
-            },
-            dismissButton = {
-                if (ui.canPost) {
-                    TextButton(onClick = ui.onBackToPicker, enabled = !ui.posting) { Text("Back") }
-                }
-            },
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Button(onClick = ui.onConfirmOther, enabled = canProceedOther) { Text("Next") }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HazardConfirm(
+    ui: GuidanceHazardReportUi,
+    picked: HazardKind,
+) {
+    val note = frozenTrim(ui.note).ifEmpty { null }
+    Text(TypedDraft.Hazard(picked, ui.heading, note).summary(), style = MaterialTheme.typography.titleMedium)
+    ui.point?.let { point ->
+        Text(
+            "At ${geoUri(point)}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+    Text(
+        "Anyone can see this post on your homeserver, that you were here and when. " +
+            "Active for ${hazardLifetimeText(picked)}.",
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    if (!ui.canPost) {
+        Text(
+            "Sign in and allow typed posts in Settings → Experimental to post hazards.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    if (ui.postError != null) {
+        Text(
+            ui.postError,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Space.sm, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        TextButton(onClick = ui.onBackToPicker, enabled = !ui.posting) { Text("Back") }
+        if (ui.canPost) {
+            Button(onClick = ui.onPost, enabled = !ui.posting) { Text("Post") }
+        }
     }
 }

@@ -22,8 +22,8 @@ class SettingsCodecTest {
             .copy(
                 mushroomPickingBans = false,
                 cameraRulesByCountry = false,
-                hazardSpeedCameras = true,
-                hazardPolice = true,
+                hazardSpeedCameras = false,
+                hazardPolice = false,
                 cameraWarnings = false,
                 voiceGuidance = false,
                 streetPhotosLayer = true,
@@ -92,12 +92,13 @@ class SettingsCodecTest {
         assertFalse("followLocalRules" in text, text)
         assertFalse("hazardSpeedCameras" in text, text)
         assertFalse("hazardPolice" in text, text)
-        assertTrue("\"hazardSpeedCameras\": true" in codec.encode(AppSettings(hazardSpeedCameras = true)))
-        assertTrue("\"hazardPolice\": true" in codec.encode(AppSettings(hazardPolice = true)))
-        assertFalse(codec.decode("{}").hazardSpeedCameras)
-        assertFalse(codec.decode("{}").hazardPolice)
-        assertTrue(codec.decode("""{"hazardSpeedCameras": true}""").hazardSpeedCameras)
-        assertFalse(codec.decode("""{"hazardSpeedCameras": true}""").hazardPolice)
+        assertTrue("\"hazardSpeedCameras\": false" in codec.encode(AppSettings(hazardSpeedCameras = false)))
+        assertTrue("\"hazardPolice\": false" in codec.encode(AppSettings(hazardPolice = false)))
+        // On by default (a feature with a legal side has its own switch, default on).
+        assertTrue(codec.decode("{}").hazardSpeedCameras)
+        assertTrue(codec.decode("{}").hazardPolice)
+        assertFalse(codec.decode("""{"hazardSpeedCameras": false}""").hazardSpeedCameras)
+        assertTrue(codec.decode("""{"hazardSpeedCameras": false}""").hazardPolice)
         assertTrue("\"mushroomPickingBans\": false" in codec.encode(AppSettings(mushroomPickingBans = false)))
         assertTrue("\"cameraRulesByCountry\": false" in codec.encode(AppSettings(cameraRulesByCountry = false)))
         assertTrue("\"cameraWarnings\": false" in codec.encode(AppSettings(cameraWarnings = false)))

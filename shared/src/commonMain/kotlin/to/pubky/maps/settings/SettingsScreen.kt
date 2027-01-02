@@ -58,11 +58,16 @@ import to.pubky.maps.update.UpdatesUiState
 import to.pubky.maps.update.readyToInstall
 
 internal const val HAZARD_SPEED_CAMERAS_TITLE = "Speed camera hazards"
-internal const val HAZARD_SPEED_CAMERAS_ON_SUMMARY = "Shown and offered in hazard posts. Check local traffic laws before reporting."
-internal const val HAZARD_SPEED_CAMERAS_OFF_SUMMARY = "Off: speed camera hazards are hidden and cannot be posted"
+internal const val HAZARD_SPEED_CAMERAS_ON_SUMMARY =
+    "Other people's reports are shown, and Report hazard offers Speed camera. Check local traffic laws first."
+internal const val HAZARD_SPEED_CAMERAS_OFF_SUMMARY =
+    "Off: other people's speed camera reports are hidden, and Report hazard doesn't offer Speed camera. " +
+        "Your own reports stay visible."
 internal const val HAZARD_POLICE_TITLE = "Police hazards"
-internal const val HAZARD_POLICE_ON_SUMMARY = "Shown and offered in hazard posts. Check local traffic laws before reporting."
-internal const val HAZARD_POLICE_OFF_SUMMARY = "Off: police hazards are hidden and cannot be posted"
+internal const val HAZARD_POLICE_ON_SUMMARY =
+    "Other people's reports are shown, and Report hazard offers Police. Check local traffic laws first."
+internal const val HAZARD_POLICE_OFF_SUMMARY =
+    "Off: other people's police reports are hidden, and Report hazard doesn't offer Police. Your own reports stay visible."
 
 private const val SOURCE_URL = ServerDefaults.APP_SOURCE_URL
 private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"

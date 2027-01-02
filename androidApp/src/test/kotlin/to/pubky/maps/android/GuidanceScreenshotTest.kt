@@ -31,6 +31,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.routing.CameraKind
 import to.pubky.maps.routing.CameraWarning
 import to.pubky.maps.routing.Directions
+import to.pubky.maps.routing.GuidanceHazardReportUi
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.GuidedPlaceCardUi
@@ -50,6 +51,7 @@ import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.status.ServicePart
 import to.pubky.maps.ui.isAppDark
+import to.pubky.maps.write.HazardKind
 
 /**
  * Screenshots of the map while a route guides the user (phone 412x915 dp, tablet 1280x800 dp, light
@@ -1051,5 +1053,122 @@ class GuidanceScreenshotTest {
     fun averageSpeedZonePhoneDark() =
         capture("guidance-average-speed", Device.Phone, dark = true) {
             Guiding(cameraWarningGuidance(avgSpeedZoneWarning))
+        }
+
+    // Report hazard: the button on top of the map buttons, its card in the bar's place under the banner.
+    private fun reportCard(
+        picked: HazardKind? = null,
+        unavailable: String? = null,
+    ) = GuidanceHazardReportUi(
+        point = if (unavailable == null) GeoPoint(47.37689, 8.54169) else null,
+        unavailable = unavailable,
+        heading = 180,
+        allowedKinds = HazardKind.visibleFor(allowSpeedCameras = true, allowPolice = true),
+        picked = picked,
+        canPost = true,
+        onPickKind = {},
+        onNoteChange = {},
+        onConfirmOther = {},
+        onBackToPicker = {},
+        onPost = {},
+        onDismiss = {},
+    )
+
+    private fun reporting(card: GuidanceHazardReportUi?) =
+        guidance(onTheWay).copy(
+            onSearchAlongRoute = {},
+            onReportHazard = if (card == null) ({}) else null,
+            reportHazard = card,
+        )
+
+    @Test
+    fun reportButtonPhoneLight() = capture("guidance-hazard-button", Device.Phone, dark = false) { Guiding(reporting(null)) }
+
+    @Test
+    fun reportButtonPhoneDark() = capture("guidance-hazard-button", Device.Phone, dark = true) { Guiding(reporting(null)) }
+
+    // At 200 % with the banner and the stops card: Report stays on top of the buttons, clear of End.
+    @Test
+    fun reportButtonLargeFontPhoneLight() =
+        capture("guidance-hazard-button", Device.Phone, dark = false, largeFont = true) { Guiding(withStops.copy(onReportHazard = {})) }
+
+    @Test
+    fun reportButtonLargeFontPhoneDark() =
+        capture("guidance-hazard-button", Device.Phone, dark = true, largeFont = true) { Guiding(withStops.copy(onReportHazard = {})) }
+
+    @Test
+    fun reportButtonTabletLight() = capture("guidance-hazard-button", Device.Tablet, dark = false) { Guiding(reporting(null)) }
+
+    @Test
+    fun hazardPickerPhoneLight() = capture("guidance-hazard-picker", Device.Phone, dark = false) { Guiding(reporting(reportCard())) }
+
+    @Test
+    fun hazardPickerPhoneDark() = capture("guidance-hazard-picker", Device.Phone, dark = true) { Guiding(reporting(reportCard())) }
+
+    @Test
+    fun hazardPickerTabletLight() = capture("guidance-hazard-picker", Device.Tablet, dark = false) { Guiding(reporting(reportCard())) }
+
+    @Test
+    fun hazardPickerTabletDark() = capture("guidance-hazard-picker", Device.Tablet, dark = true) { Guiding(reporting(reportCard())) }
+
+    @Test
+    fun hazardPickerLargeFontPhoneLight() =
+        capture("guidance-hazard-picker", Device.Phone, dark = false, largeFont = true) { Guiding(reporting(reportCard())) }
+
+    @Test
+    fun hazardPickerLargeFontPhoneDark() =
+        capture("guidance-hazard-picker", Device.Phone, dark = true, largeFont = true) { Guiding(reporting(reportCard())) }
+
+    @Test
+    fun hazardConfirmPhoneLight() =
+        capture("guidance-hazard-confirm", Device.Phone, dark = false) { Guiding(reporting(reportCard(HazardKind.Obstacle))) }
+
+    @Test
+    fun hazardConfirmPhoneDark() =
+        capture("guidance-hazard-confirm", Device.Phone, dark = true) { Guiding(reporting(reportCard(HazardKind.Obstacle))) }
+
+    @Test
+    fun hazardConfirmTabletLight() =
+        capture("guidance-hazard-confirm", Device.Tablet, dark = false) { Guiding(reporting(reportCard(HazardKind.Obstacle))) }
+
+    @Test
+    fun hazardConfirmTabletDark() =
+        capture("guidance-hazard-confirm", Device.Tablet, dark = true) { Guiding(reporting(reportCard(HazardKind.Obstacle))) }
+
+    @Test
+    fun hazardConfirmLargeFontPhoneLight() =
+        capture("guidance-hazard-confirm", Device.Phone, dark = false, largeFont = true) {
+            Guiding(reporting(reportCard(HazardKind.Obstacle)))
+        }
+
+    @Test
+    fun hazardUnavailablePhoneLight() =
+        capture("guidance-hazard-unavailable", Device.Phone, dark = false) {
+            Guiding(
+                reporting(reportCard(unavailable = "Your position is estimated right now. Report the hazard once GPS finds you again.")),
+            )
+        }
+
+    @Test
+    fun hazardUnavailablePhoneDark() =
+        capture("guidance-hazard-unavailable", Device.Phone, dark = true) {
+            Guiding(
+                reporting(reportCard(unavailable = "Your position is estimated right now. Report the hazard once GPS finds you again.")),
+            )
+        }
+
+    @Test
+    fun reportButtonTabletDark() = capture("guidance-hazard-button", Device.Tablet, dark = true) { Guiding(reporting(null)) }
+
+    @Test
+    fun hazardUnavailableTabletLight() =
+        capture("guidance-hazard-unavailable", Device.Tablet, dark = false) {
+            Guiding(reporting(reportCard(unavailable = "No fresh GPS position yet. Try again once GPS finds you.")))
+        }
+
+    @Test
+    fun hazardUnavailableTabletDark() =
+        capture("guidance-hazard-unavailable", Device.Tablet, dark = true) {
+            Guiding(reporting(reportCard(unavailable = "No fresh GPS position yet. Try again once GPS finds you.")))
         }
 }

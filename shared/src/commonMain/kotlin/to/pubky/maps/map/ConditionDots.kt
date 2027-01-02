@@ -175,6 +175,7 @@ internal fun TypedHazardDots(
                 points = own?.points.orEmpty(),
                 allowSpeedCameras = allowSpeedCameras,
                 allowPolice = allowPolice,
+                viewer = own?.viewer,
             ) { link -> writes?.normalize(link) ?: link }
         }
     if (dots.isNotEmpty()) HazardDots(dots, onSelect)

@@ -262,5 +262,12 @@ class TypedSummaryTest {
 
         val policeOnly = summarize(posts, now, allowSpeedCameraHazards = false, allowPoliceHazards = true)
         assertEquals(listOf(HazardKind.Police, HazardKind.Obstacle, HazardKind.Obstacle), policeOnly.hazards.map { it.type })
+
+        // The switches govern other people's reports: the viewer's own speed camera stays with both off.
+        val own = posts + post(ME, "6", TypedContent.Hazard(HazardKind.SpeedCamera, null, null, expiresAt = 20_000), at = 9_000)
+        assertEquals(
+            listOf(HazardKind.SpeedCamera, HazardKind.Obstacle, HazardKind.Obstacle),
+            summarize(own, now, viewer = ME, allowSpeedCameraHazards = false, allowPoliceHazards = false).hazards.map { it.type },
+        )
     }
 }

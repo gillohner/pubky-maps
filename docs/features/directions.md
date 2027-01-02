@@ -472,7 +472,9 @@ planning fades out under them; when it ends they slide out again and route plann
   did ("Arrived at 14:31").
 - Over the bar, at its start, the map's credits chip; its **Map data** names the routing server and
   **Report a map error**. At its end, the round buttons: the voice's switch, a **Search** button
-  to add a stop along the route, and over them **Re-centre**, the one filled button, once you moved the map away. There is no
+  to add a stop along the route, and over them **Re-centre**, the one filled button, once you moved the map away. On top,
+  far from **End**, **Report hazard** when typed posts are on and you are signed in with their
+  permission ([Typed posts](typed-posts.md)); its card takes the bar's place. There is no
   search bar, Layers button or compass.
 - When intermediate stops lie ahead, the bar (or a separate card beside the turn banner at the top
   end on short wide screens, beside the round buttons when room allows) shows the next stop with

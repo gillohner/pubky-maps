@@ -257,5 +257,11 @@ class TypedPlaceTest {
             listOf(HazardKind.Police, HazardKind.Obstacle),
             hazardDots(posts, now, points = emptyMap(), allowSpeedCameras = false, allowPolice = true) { it }.map { it.type },
         )
+        // Seen by OTHER with both switches off: their own police report stays on the map, FRIEND's speed camera does not.
+        assertEquals(
+            listOf(HazardKind.Police, HazardKind.Obstacle),
+            hazardDots(posts, now, points = emptyMap(), allowSpeedCameras = false, allowPolice = false, viewer = OTHER) { it }
+                .map { it.type },
+        )
     }
 }

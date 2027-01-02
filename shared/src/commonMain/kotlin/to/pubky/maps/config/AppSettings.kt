@@ -225,15 +225,16 @@ data class AppSettings(
      */
     val guidanceOnLockScreen: Boolean = true,
     /**
-     * Show and allow reporting speed camera hazards (`speed_camera` typed posts, behind Settings →
-     * Experimental). Off by default; toggled independently in Settings → Local rules.
+     * Show other people's speed camera hazards and offer Speed camera when reporting one
+     * (`speed_camera` typed posts, behind Settings → Experimental). On by default, as every feature
+     * with a legal side, with its own switch in Settings → Local rules; the user's own stay on You.
      */
-    val hazardSpeedCameras: Boolean = false,
+    val hazardSpeedCameras: Boolean = true,
     /**
-     * Show and allow reporting police hazards (`police` typed posts, behind Settings →
-     * Experimental). Off by default; toggled independently in Settings → Local rules.
+     * Show other people's police hazards and offer Police when reporting one (`police` typed posts,
+     * behind Settings → Experimental). On by default, as [hazardSpeedCameras].
      */
-    val hazardPolice: Boolean = false,
+    val hazardPolice: Boolean = true,
 ) {
     companion object {
         /**
