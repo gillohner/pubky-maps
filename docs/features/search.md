@@ -734,11 +734,14 @@ These rules hold for regions and custom areas alike.
 - When the query names a town or district, the other words are looked up around it too ("cafe
   uster" from Zürich). The town is the label whose whole name is typed: "coop bern" is the Coops
   of Bern. A city or a town is also told by one whole word of its name or, in a region, of its
-  other names, of 4 letters or more: "coop biel" is the Coops of Biel/Bienne. Beside a city or town
-  named in full (within 10 km), another city or town named by no other typed word counts only by
-  a whole part of its name or a word of its other names: "restaurant bern" lists the restaurants
+  other names, of 4 letters or more: "coop biel" is the Coops of Biel/Bienne. When the nearest
+  place named in full is a city or town, another city or town within 10 km of it counts only by a
+  whole part of its name or a word of its other names if the cities and towns named in full beside
+  it (within 10 km) hold every typed word of its names. So "restaurant bern" lists the restaurants
   of Bern, not those of Muri bei Bern, which lie nearer Zürich ("coop bern ostermundigen" does
-  not look around Muri bei Bern either), while "coop bern muri" lists the Coops of Muri bei Bern. A word of another
+  not look around Muri bei Bern either), while "coop bern muri" lists the Coops of Muri bei Bern
+  (not when a town named Muri lies beside it too). "coop zurich bern" looks around Zürich and Muri
+  bei Bern: Muri bei Bern lies far from Zürich, the town looked around. A word of another
   name stands for the town only when no place has the words as typed: "coop genf" is the Coops
   of Genève, whose rows say "Genève", while "restaurant felix" stays the restaurant named Felix
   and not the restaurants of Arbon (Arbor Felix). Umlauts typed as "ae", "oe" and "ue" count in
