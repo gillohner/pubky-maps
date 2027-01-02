@@ -63,4 +63,24 @@ class FactsLineTest {
             keepUnitSpaces("5 min ago · 3 h ago · 15 Nov 2026 · 2 a.m."),
         )
     }
+
+    @Test
+    fun keepUnitSpacesHoldsDaysAndOsmPowerUnitsButNotClockOrDateWords() {
+        assertEquals("2\u00A0days ago", keepUnitSpaces("2 days ago"))
+        assertEquals("Reported 1\u00A0day before", keepUnitSpaces("Reported 1 day before"))
+        assertEquals(
+            "Power hookup (3.7\u00A0kVA, 50\u00A0Hz, 16\u00A0amp, 230\u00A0volt, 10\u00A0amps, 110\u00A0volts)",
+            keepUnitSpaces("Power hookup (3.7 kVA, 50 Hz, 16 amp, 230 volt, 10 amps, 110 volts)"),
+        )
+        assertEquals(
+            "3600\u00A0VA · 3.7\u00A0kva · 50\u00A0hz · 16\u00A0Amp · 230\u00A0Volts",
+            keepUnitSpaces("3600 VA · 3.7 kva · 50 hz · 16 Amp · 230 Volts"),
+        )
+        assertEquals("Open from 2 A.M. · 16\u00A0A", keepUnitSpaces("Open from 2 A.M. · 16 A"))
+        assertEquals("Walk 5\u00A0min.", keepUnitSpaces("Walk 5 min."))
+        assertEquals("2 AUG · 2 APR · 3 Vienna", keepUnitSpaces("2 AUG · 2 APR · 3 Vienna"))
+        assertEquals("Closed 15 MAY 2026 · 5\u00A0EUR", keepUnitSpaces("Closed 15 MAY 2026 · 5 EUR"))
+        assertEquals("1 DEC · 3 JAN · 2.50\u00A0USD", keepUnitSpaces("1 DEC · 3 JAN · 2.50 USD"))
+        assertEquals("2 dayshift", keepUnitSpaces("2 dayshift"))
+    }
 }

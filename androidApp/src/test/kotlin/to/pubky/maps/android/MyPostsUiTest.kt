@@ -225,7 +225,7 @@ class MyPostsUiTest {
 
         compose.onNodeWithText("Posts (3)").assertIsDisplayed()
         compose.onNodeWithText("3\u00A0h ago").assertIsDisplayed()
-        compose.onNodeWithText("2 days ago").assertIsDisplayed()
+        compose.onNodeWithText("2\u00A0days ago").assertIsDisplayed()
         compose.onNodeWithText("15 Nov 2026").assertIsDisplayed()
         compose.onNodeWithText("Best terrace in town.").assertIsDisplayed()
         // Caption-less photo post does not repeat "2 photos" above its photo grid.
