@@ -100,6 +100,7 @@ jobs:
           cache-key: android-release
       # android.yml's build job saves the Gradle cache; this job only reads it.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gradle-cache
         with:
           path: |
             ~/.gradle/caches/modules-2
@@ -120,8 +121,9 @@ jobs:
           CHANNEL: ${{ needs.meta.outputs.channel }}
           VERSION_CODE: ${{ needs.meta.outputs.version_code }}
           VERSION_NAME: ${{ needs.meta.outputs.version_name }}
+          GRADLE_CACHE_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
         run: |
-          ./gradlew :androidApp:assembleDirectRelease :androidApp:bundleStoreRelease \
+          bash scripts/ci/gradle-offline-first.sh :androidApp:assembleDirectRelease :androidApp:bundleStoreRelease \
             -Ppubkymaps.versionCode="$VERSION_CODE" -Ppubkymaps.versionName="$VERSION_NAME" \
             -Ppubkymaps.updateChannel="$CHANNEL"
           mkdir -p unsigned

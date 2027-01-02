@@ -32,7 +32,10 @@ runners get "429 Too Many Requests". So:
   job, and the emulator tests resolve libraries check never does;
 - a job that runs an emulator test through Gradle (connected...AndroidTest, generate...Profile),
   also from a scripts/ci/*.sh it runs, downloads them the same way and runs that test with
-  --offline, so a library the test would fetch fails every run, not only a busy one.
+  --offline, so a library the test would fetch fails every run, not only a busy one;
+- a job that restores a Gradle cache (`actions/cache/restore`) and runs Gradle runs every Gradle
+  call through `scripts/ci/gradle-offline-first.sh` (except `--version` or `--offline`), gives the
+  restore step an `id`, and passes `steps.<id>.outputs.cache-hit` via `GRADLE_CACHE_HIT`.
 
 Usage: cache-keys-check.py [workflow.yml ...]   (default: every file in .github/workflows)
 """
@@ -44,6 +47,7 @@ ROBOLECTRIC_JARS = "~/.m2/repository/org/robolectric"
 ROBOLECTRIC_PROPERTIES = "androidApp/src/test/resources/robolectric.properties"
 ROBOLECTRIC_KEY_FILES = ("gradle/libs.versions.toml", ROBOLECTRIC_PROPERTIES)
 TEST_SOURCES = ("androidApp/src/test*/**/*.kt", "androidApp/src/test*/**/*.java")
+OFFLINE_FIRST = "scripts/ci/gradle-offline-first.sh"
 COMMENT = r"(?:[ \t]+#.*)?"
 
 
@@ -124,14 +128,18 @@ TESTS = r"(?<![\w:-])(:?[\w-]+:)*(check|test\w*)(?![\w-])"
 
 
 def downloads(job_steps):
-    """(index of the step that runs ./gradlew downloadDependencies in a loop with a pause, or None,
-    index of the first other step that runs check or the tests, or None)."""
+    """(index of the step that runs ./gradlew downloadDependencies in a loop with a pause or via
+    gradle-offline-first.sh, or None, index of the first other step that runs check or tests, or None)."""
     retried = tests = None
     for i, step in enumerate(job_steps):
         step = uncommented(step)
         commands = gradle_tasks(step)
-        if retried is None and any(re.search(r"(?<![\w:-])downloadDependencies(?![\w-])", c) for c in commands) \
-                and re.search(r"\bfor\b.*\bdo\b", step, re.S) and re.search(r"\bsleep\b", step):
+        joined = re.sub(r"\\[ \t]*\n", " ", step)
+        if retried is None and (
+            (any(re.search(r"(?<![\w:-])downloadDependencies(?![\w-])", c) for c in commands)
+             and re.search(r"\bfor\b.*\bdo\b", step, re.S) and re.search(r"\bsleep\b", step))
+            or re.search(rf"{re.escape(OFFLINE_FIRST)}[^\n]*\bdownloadDependencies\b", joined)
+        ):
             retried = i
         if tests is None and any(re.search(TESTS, c) for c in commands):
             tests = i
@@ -237,6 +245,8 @@ def check(workflows, scripts=None):
                 if not re.search(r"(?<!\S)--offline(?!\S)", args):
                     problems.append(f"{where}: runs an emulator test without --offline: ./gradlew{args}")
             saves_gradle = False
+            restores_gradle = []
+            restores_gradle_missing_id = False
             cached = []
             if installs_cargo_ndk(job_text, scripts):
                 problems.append(f"{where}: installs cargo-ndk itself; use ./.github/actions/rust-android, "
@@ -270,7 +280,14 @@ def check(workflows, scripts=None):
                         if restore and restore[0] != prefix:
                             problems.append(f"{where}: the first restore key {restore[0]!r} is not {prefix!r}")
                 elif "actions/cache/restore@" in uses:
-                    cached += field(step, "path")
+                    paths = field(step, "path")
+                    cached += paths
+                    if any(".gradle" in p for p in paths):
+                        rid = value(step, "id")
+                        if rid:
+                            restores_gradle.append(rid)
+                        else:
+                            restores_gradle_missing_id = True
                 name = None
                 if "./.github/actions/rust-android" in uses:
                     name = value(step, "cache-key")
@@ -290,6 +307,42 @@ def check(workflows, scripts=None):
                                 "(./gradlew downloadDependencies, tried again after a pause)")
             elif saves_gradle and tests is not None and tests < retried:
                 problems.append(f"{where}: runs check or the tests before it downloads the libraries")
+            if restores_gradle or restores_gradle_missing_id:
+                job_steps = steps(job_text)
+                runs_any_gradle = any(
+                    gradle_tasks(s) or OFFLINE_FIRST in uncommented("\n".join(field(s, "run")))
+                    for s in job_steps
+                )
+                if restores_gradle_missing_id and runs_any_gradle:
+                    problems.append(f"{where}: restores the Gradle cache without an id to check cache-hit")
+                for step in job_steps:
+                    run_text = uncommented("\n".join(field(step, "run")))
+                    for c in gradle_tasks(step):
+                        part = re.split(r"\|\||&&|[;|]", c, maxsplit=1)[0]
+                        is_version = bool(re.fullmatch(r"\s*--version\s*", part))
+                        is_offline = bool(re.search(r"(?<!\S)--offline(?!\S)", part))
+                        if not (is_version or is_offline):
+                            problems.append(
+                                f"{where}: runs Gradle directly without {OFFLINE_FIRST} "
+                                f"(--version and --offline only): ./gradlew{c}"
+                            )
+                    if OFFLINE_FIRST in run_text and restores_gradle:
+                        has_hit = any(
+                            re.search(
+                                rf"(?m)^[ \t]*GRADLE_CACHE_HIT:[ \t]*[\"']?\$\{{\{{[ \t]*steps\.{re.escape(rid)}\.outputs\.cache-hit[ \t]*\}}\}}[\"' ]*{COMMENT}[ \t]*$",
+                                step,
+                            )
+                            or re.search(
+                                rf"\bGRADLE_CACHE_HIT=[\"']?\$\{{\{{[ \t]*steps\.{re.escape(rid)}\.outputs\.cache-hit[ \t]*\}}\}}",
+                                run_text,
+                            )
+                            for rid in restores_gradle
+                        )
+                        if not has_hit:
+                            problems.append(
+                                f"{where}: runs {OFFLINE_FIRST} without passing GRADLE_CACHE_HIT "
+                                "from steps.<id>.outputs.cache-hit"
+                            )
     for name, users in list(cargo.items()):
         # The action saves under <cache-key>-cargo-ndk-<version>: a direct save of that name is the same cache.
         base = re.sub(NDK_CACHE_NAME, "", name)
@@ -381,6 +434,39 @@ jobs:
         path: ~/.m2/repository/org/robolectric
         key: r-${{ hashFiles('gradle/libs.versions.toml', 'androidApp/src/test/resources/robolectric.properties') }}
         restore-keys: r-
+  restore_no_id:
+    steps:
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-a-build-${{ hashFiles('x') }}
+      - run: bash scripts/ci/gradle-offline-first.sh assembleRelease
+  restore_direct_gradlew:
+    steps:
+      - uses: actions/cache/restore@v6
+        id: gradle-cache
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-a-build-${{ hashFiles('x') }}
+      - run: ./gradlew assembleRelease && ./gradlew --offline --stop
+  restore_no_cache_hit:
+    steps:
+      - uses: actions/cache/restore@v6
+        id: gradle-cache
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-a-build-${{ hashFiles('x') }}
+      - run: bash scripts/ci/gradle-offline-first.sh assembleRelease
+  restore_wrong_var:
+    steps:
+      - uses: actions/cache/restore@v6
+        id: gradle-cache
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-a-build-${{ hashFiles('x') }}
+      - env:
+          HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
+        run: bash scripts/ci/gradle-offline-first.sh assembleRelease
   tests:
     steps:
       - run: |
@@ -506,11 +592,17 @@ jobs: # one saver per cache
           shared-key: core-host
           save-if: 'false'
       - uses: actions/cache/restore@v6
+        id: gradle-cache
         with:
           path: |
             ~/.gradle/caches/modules-2
           key: gradle-a-build-${{ hashFiles('x') }}
-      - run: ./gradlew assembleRelease -Pnot-a-check=1
+      - run: ./gradlew --version
+      - env:
+          GRADLE_CACHE_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
+        run: |
+          bash scripts/ci/gradle-offline-first.sh assembleRelease -Pnot-a-check=1
+          ./gradlew --offline --stop
   apk:
     steps:
       - uses: ./.github/actions/rust-android
@@ -634,11 +726,15 @@ def self_check():
                      "a.yml job ndk3: installs cargo-ndk itself", "a.yml job ndk4: installs cargo-ndk itself",
                      "a.yml job ndk5: installs cargo-ndk itself", "a.yml job ndk6: installs cargo-ndk itself",
                      "a.yml job ndk7: installs cargo-ndk itself", "a.yml job ndk8: installs cargo-ndk itself",
-                     "a.yml job core3: reads the cargo cache 'android-app-cargo-ndk-4.1.2-rc.1' with rust-cache"):
+                     "a.yml job core3: reads the cargo cache 'android-app-cargo-ndk-4.1.2-rc.1' with rust-cache",
+                     "a.yml job restore_no_id: restores the Gradle cache without an id to check cache-hit",
+                     "a.yml job restore_direct_gradlew: runs Gradle directly without scripts/ci/gradle-offline-first.sh",
+                     "a.yml job restore_no_cache_hit: runs scripts/ci/gradle-offline-first.sh without passing GRADLE_CACHE_HIT",
+                     "a.yml job restore_wrong_var: runs scripts/ci/gradle-offline-first.sh without passing GRADLE_CACHE_HIT"):
         if not any(expected in p for p in found):
             failures.append(f"self-check: not found: {expected} (found {found})")
-    if len(found) != 25:
-        failures.append(f"self-check: expected 25 problems, found {found}")
+    if len(found) != 29:
+        failures.append(f"self-check: expected 29 problems, found {found}")
     wrong = check({"a": OWN}, OFFLINE)
     if wrong:
         failures.append(f"self-check: a correct workflow was refused: {wrong}")

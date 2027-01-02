@@ -57,6 +57,7 @@ jobs:
           java-version: 21
       # android.yml's build job saves the Gradle cache; this job only reads it.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gradle-cache
         with:
           path: |
             ~/.gradle/caches/modules-2
@@ -73,8 +74,12 @@ jobs:
             sleep 20
           done
       # Resolving the graph needs no build: no Rust, no compile, no artifact downloads beyond the POMs
-      # and Gradle module files. A library that does not resolve fails this step.
+      # and Gradle module files. On an exact cache hit it runs --offline first; only a missing
+      # library in offline mode falls back to retried online resolution
+      # (scripts/ci/gradle-offline-first.sh). A library that does not resolve fails this step.
       - name: shipped libraries
-        run: ./gradlew :androidApp:listShippedLibraries
+        env:
+          GRADLE_CACHE_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
+        run: bash scripts/ci/gradle-offline-first.sh :androidApp:listShippedLibraries
       - name: OSV advisories
         run: python3 -I scripts/ci/gradle-advisories.py androidApp/build/shippedLibraries/libraries.txt

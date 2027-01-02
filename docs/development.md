@@ -772,11 +772,21 @@ libraries in steps it can try again, and the emulator tests never download any:
   shared-cache ktlint check (`scripts/ci/ktlint-cache-check.py`) runs `--offline` after `check` with
   a 10-minute step limit and a 180 s limit per Gradle call (printing output so far and retrying once
   on timeout), verified by `scripts/ci/ktlint-cache-self-check.py`.
-- The `apk` job runs it in its own step too, before it builds the debug APK. It only reads the Gradle
-  cache. It alone saves the cargo cache, since it builds the core for this machine and for Android.
-- The frame-timing job and both jobs of `baseline-profile.yml` run it with their build, in the same
-  loop, then run the emulator test with `--offline`. A library the test run would fetch then fails
-  every run, not only a busy one.
+- The `apk` job runs `downloadDependencies` and `:androidApp:assembleDirectDebug` through
+  `scripts/ci/gradle-offline-first.sh` with `actions/cache/restore`'s `cache-hit`: on an exact
+  `gradle-android-build-*` hit it runs `--offline` first, and only a failure naming a missing
+  library in offline mode (`No cached version`, `offline mode`) falls back to retried online
+  `downloadDependencies` (1, 2 and 3 minutes) or a single online build, while compile, Rust or R8
+  errors exit at once with Gradle's own exit code. On failure `apk` uploads `apk-reports`
+  (`**/build/reports/`). It only reads the Gradle cache, and alone saves the cargo cache, since it
+  builds the core for this machine and for Android. The `changes` job has a 10-minute timeout so
+  full-history checkouts do not time out on slow runners.
+- `frame-timing`, `update-apks`, `baseline-profile.yml`, `release.yml`'s `build` job, and
+  `gradle-advisories.yml` likewise run Gradle through `scripts/ci/gradle-offline-first.sh`
+  (verified by `scripts/ci/gradle-offline-first-check.py` in the build job), retrying only
+  download/resolution tasks online while running build tasks once; `frame-timing` and
+  `baseline-profile.yml` then run their emulator tests with `--offline`. A library the test run
+  would fetch then fails every run, not only a busy one.
 
 `scripts/ci/cache-keys-check.py` (build job) fails a workflow that breaks one of these rules.
 

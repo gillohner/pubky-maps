@@ -700,6 +700,21 @@ apk_job = job_blocks.get("apk", "")
 expect(bool(apk_job), "missing job apk")
 expect("needs.changes.outputs.tested != 'true'" in apk_job, "apk job does not skip when tested == 'true'")
 expect(":androidApp:assembleDirectDebug" in apk_job, "apk job does not build :androidApp:assembleDirectDebug")
+expect(
+    any(
+        re.search(r"(?m)^\s*if:\s*failure\(\)\s*$", step)
+        and "uses: actions/upload-artifact@" in step
+        and re.search(r"(?m)^\s*name:\s*apk-reports\s*$", step)
+        and "**/build/reports/" in step
+        for step in apk_job.split("\n      - ")
+    ),
+    "apk job missing failure() upload-artifact step for apk-reports",
+)
+expect(
+    re.search(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", changes_job) is not None
+    and int(re.search(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", changes_job).group(1)) >= 10,
+    "changes job timeout-minutes must be at least 10 for full-history checkout",
+)
 
 # Downstream jobs skip cleanly when apk/update-apks are skipped and update/app/regions/frames are false.
 for jname in ("emulator-smoke", "synonym-blocked", "region-pack", "frame-timing", "update-apks", "update-probe"):
