@@ -2229,7 +2229,15 @@ class RouteEmissionZonesTest {
                 val warns = evaluateRouteEmissionZones(route, noneProfile, bundledZones) { cadizEcoDay }
                 val zoneWarns = warns.filter { w -> w.details.any { it.zone.id == zone.id } }
                 assertEquals(listOf(EmissionZoneSeverity.Check), zoneWarns.map { it.severity }, "zone=${zone.id} got=$warns")
-                assertTrue("(warning phase)" in zoneWarns.single().details.single().ruleText, "got=$zoneWarns")
+                assertTrue(
+                    "(warning phase)" in
+                        zoneWarns
+                            .single()
+                            .details
+                            .single()
+                            .ruleText,
+                    "got=$zoneWarns",
+                )
                 assertFalse(routeHasBlockedEmissionZone(warns), "zone=${zone.id} got=$warns")
                 assertEquals(
                     EmissionZoneMapCompliance.CheckOrNote,
