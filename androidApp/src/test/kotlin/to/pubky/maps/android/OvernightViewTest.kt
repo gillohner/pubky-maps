@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -34,10 +37,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -51,21 +58,32 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.LocalRemoteImage
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.search.InMemoryRecentSearchStore
 import to.pubky.maps.search.OVERNIGHT_QUERY
 import to.pubky.maps.search.OvernightFilter
 import to.pubky.maps.search.OvernightFilters
 import to.pubky.maps.search.OvernightSpotExtras
+import to.pubky.maps.search.PhotonPlace
+import to.pubky.maps.search.PinakesAnswer
+import to.pubky.maps.search.PinakesPlace
 import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.PlaceSearch
 import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SearchCategory
+import to.pubky.maps.search.SearchController
 import to.pubky.maps.search.SearchFilters
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
 import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.ui.PubkyMapsTheme
 
@@ -832,6 +850,99 @@ class OvernightViewTest {
         compose.onNodeWithText("No places to stay in this area").assertIsDisplayed()
         compose.onNodeWithText("Pubky places are not answering").assertIsDisplayed()
         compose.onNodeWithText("Show nearest: Wohnmobilstellplatz Donaubad", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun unchosenFirstCardStaysDisplayedWhenLateNearerSpotIsInsertedBeforeIt() {
+        val ulmBox = GeoBox(west = 9.95, south = 48.38, east = 10.03, north = 48.43)
+        val ulmArea = SearchArea(centre = ulm, zoom = 13.0, halfDiagonalMeters = 3_000.0, view = ulmBox)
+        val farPinakes =
+            PinakesPlace(
+                uri = spot2.place.uri,
+                name = spot2.place.title,
+                point = spot2.place.point!!,
+                type = "Campground",
+                osm = spot2.place.osm,
+                collections = 1,
+                rank = 0,
+            )
+        val nearOverpass =
+            OfflinePlace(
+                name = spot1.place.title,
+                osm = spot1.place.osm,
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = spot1.place.point!!,
+                facts = mapOf("tourism" to "caravan_site", "fee" to "no"),
+            )
+        val overpassGate = CompletableDeferred<Unit>()
+        val search =
+            object : PlaceSearch {
+                override suspend fun photon(
+                    query: String,
+                    area: SearchArea,
+                    within: GeoBox?,
+                ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                override suspend fun pinakes(
+                    query: String,
+                    area: SearchArea,
+                    viewer: String?,
+                    within: GeoBox?,
+                    filters: SearchFilters,
+                ) = SourceAnswer.Answered(PinakesAnswer(items = listOf(farPinakes)), "pinakes")
+
+                override suspend fun overpassCategory(
+                    category: SearchCategory,
+                    area: SearchArea,
+                ): SourceAnswer<List<OfflinePlace>> {
+                    overpassGate.await()
+                    return SourceAnswer.Answered(listOf(nearOverpass), "overpass")
+                }
+            }
+        lateinit var controller: SearchController
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val c =
+                remember {
+                    SearchController(search, InMemoryRecentSearchStore(), scope, io = Dispatchers.Unconfined).also {
+                        controller = it
+                        it.searchOvernight(ulmArea)
+                    }
+                }
+            val state by c.state.collectAsState()
+            Harness(
+                search = state,
+                actions = SearchActions(onFocusOvernight = c::focusOvernightResult),
+            )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Parkplatz Donauhalle").assertIsDisplayed()
+        compose.onNodeWithText("1 of 1").assertIsDisplayed()
+        assertNull(controller.state.value.chosenOvernightResult)
+
+        // Late nearer Overpass spot arrives at index 0: the card already on screen must stay in place.
+        overpassGate.complete(Unit)
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Parkplatz Donauhalle").assertIsDisplayed()
+        compose.onNodeWithText("2 of 2").assertIsDisplayed()
+        assertNull(controller.state.value.chosenOvernightResult)
+
+        // Swiping back to page 1 reveals the nearer spot and records the user's explicit focus.
+        compose.onNodeWithText("Parkplatz Donauhalle").performTouchInput { swipeRight() }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Wohnmobilstellplatz Donaubad").assertIsDisplayed()
+        compose.onNodeWithText("1 of 2").assertIsDisplayed()
+        assertEquals(
+            spot1.place.uri,
+            controller.state.value.chosenOvernightResult
+                ?.place
+                ?.uri,
+        )
     }
 
     /** The filter row: the one list with a column for each filter (its first item may have scrolled away). */

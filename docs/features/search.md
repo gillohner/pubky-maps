@@ -389,7 +389,9 @@ restaurant); Overpass and downloaded areas find only a place whose tag is that v
   muted status line above the card when Pubky places, map places, or offline search sources leave
   results incomplete. Tapping the card opens its place page, and tapping a pin or swiping cards
   focuses that spot and moves the map to keep it in view (unlike **Search this area**, filter
-  changes, slower source updates, or closing **Add a spot**).
+  changes, slower source updates, or closing **Add a spot**); once a first card is shown, it stays
+  in view while slower sources add nearer spots ahead of it, until you swipe, tap a pin, filter it
+  out, or run another search.
   A name with a word too wide for the room beside the photo (such as "Wohnmobilstellplatz" at a
   large font), or a name that would need more than the card's two lines there (three at a large
   font), goes above the photo on the card's whole width, where it has more room; the same name goes
@@ -435,8 +437,8 @@ restaurant); Overpass and downloaded areas find only a place whose tag is that v
   so a slow Nexus holds none of them back: the rows, tag chips, map framing and offline answer come
   as they do without spots. While the spots are read the list still counts as searching, so a view
   with no campsite says "nothing found" only once they are in; the search waits for them at most
-  8 seconds, and spots that cannot be read add no line of their own. A card you chose in the
-  Overnight view stays when a spot comes in. A stay spot says nothing of
+  8 seconds, and spots that cannot be read add no line of their own. A card you chose or the first
+  card already shown in the Overnight view stays when a spot comes in. A stay spot says nothing of
   fees, services or hours, so **Free**, **Power** and the other filters except **No campsites**
   leave it out: with one of them on no spot is asked, and taking the last such filter off asks
   for them then.
