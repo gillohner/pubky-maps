@@ -173,7 +173,7 @@ for job in jobs:
     expect("\n          MAIN: ${{ needs.changes.outputs.main }}" in after, f"{name}: MAIN is not the changes job's main")
     needs = re.search(r"\n    needs: (\[[^\]]*\]|\S+)", job)
     expect(needs and "changes" in re.findall(r"[a-z-]+", needs.group(1)), f"{name}: does not need changes")
-expect({"build", "changes", "emulator-smoke", "synonym-blocked", "update-apks", "update-probe"} <= set(names),
+expect({"apk", "build", "changes", "emulator-smoke", "synonym-blocked", "update-apks", "update-probe"} <= set(names),
        f"android.yml jobs not found: {names}")
 # Main's commit only for a push or run of a branch of this repository, not of main or a tag.
 pick = text.split("\n  changes:\n", 1)[1]

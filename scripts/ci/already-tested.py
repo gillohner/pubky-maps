@@ -9,9 +9,9 @@ when ALL of these hold:
   (`/compare/<parent>...<run head>` has `behind_by == 0`). Why: `merge-main.py` merges `main` into
   a branch that `main` moved under before running tests, so the tree that CI actually tested was
   the merged tree, not `head_commit.tree_id`;
-- in the run's latest attempt (`/actions/runs/<id>/jobs?filter=latest`), `changes`, `build`, and
-  every `emulator-smoke` matrix part concluded `success`, and no job concluded anything other than
-  `success` or `skipped`.
+- in the run's latest attempt (`/actions/runs/<id>/jobs?filter=latest`), `changes`, `build`, `apk`,
+  and every `emulator-smoke` matrix part concluded `success`, and no job concluded anything other
+  than `success` or `skipped`.
 
 A `schedule` run reuses a full run on `main` when a successful run on `main` (`schedule` or
 `workflow_dispatch`) has `head_commit.tree_id == HEAD^{tree}` and every job of android.yml, with
@@ -241,7 +241,7 @@ def _decide_main_push(
     cwd: Path | None,
 ) -> tuple[bool, str]:
     smoke_parts = read_matrix_parts(workflow_text, "emulator-smoke")
-    required_jobs = {"changes", "build", *(f"emulator-smoke ({part})" for part in smoke_parts)}
+    required_jobs = {"changes", "build", "apk", *(f"emulator-smoke ({part})" for part in smoke_parts)}
     head_tree = _git_sha(cwd, "HEAD^{tree}")
     parent = _git_sha(cwd, "HEAD^1")
 
