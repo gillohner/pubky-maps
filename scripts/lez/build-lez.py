@@ -584,15 +584,15 @@ class UbaData:
     darmstadt_url: str
 
 
-_UBA_REPEAL_DATE = re.compile(r"\b(\d{2})\.(\d{2})\.(\d{4})\b")
+_UBA_REPEAL_DATE = re.compile(r"(\d{1,2})\.(\d{1,2})\.(\d{4})\.?")
 
 
 def _uba_repeal_in_force(cell: str, checked_date: str) -> bool:
-    """True only when the `Aufhebung` cell holds exactly one valid `DD.MM.YYYY` date that is `checked_date` or earlier."""
-    dates = _UBA_REPEAL_DATE.findall(cell)
-    if len(dates) != 1:
+    """True only when the trimmed `Aufhebung` cell is a single valid `D.M.YYYY` / `DD.MM.YYYY` date that is `checked_date` or earlier."""
+    m = _UBA_REPEAL_DATE.fullmatch(cell.strip())
+    if m is None:
         return False
-    d, mo, y = dates[0]
+    d, mo, y = m.groups()
     try:
         day = dt.date(int(y), int(mo), int(d)).isoformat()
     except ValueError:
@@ -604,6 +604,7 @@ def parse_uba_html(raw_html: str, checked_date: str) -> UbaData:
     """Reads UBA's zone table; a city counts as repealed only once its `Aufhebung` date has come (`checked_date`)."""
     trs = re.findall(r"<tr[^>]*>.*?</tr>", raw_html, re.S)
     active: dict[str, str] = {}
+    active_raw: set[str] = set()
     repealed: set[str] = set()
     aufhebung_col: int | None = None
     munich_diesel_min: int | None = None
@@ -637,6 +638,7 @@ def parse_uba_html(raw_html: str, checked_date: str) -> UbaData:
             base_city = re.sub(r"\s*\([^)]*\)", "", city_cell).strip()
             key = fold_name(base_city)
             active[key] = link
+            active_raw.add(fold_name(city_cell))
             if "frankfurt a m" in key:
                 active["frankfurt am main"] = link
             if "ruhrgebiet" in key:
@@ -687,7 +689,7 @@ def parse_uba_html(raw_html: str, checked_date: str) -> UbaData:
         )
     return UbaData(
         active_cities=active,
-        repealed_cities=repealed - set(active.keys()),
+        repealed_cities=repealed - set(active.keys()) - active_raw,
         munich_diesel_min=munich_diesel_min,
         munich_url=munich_url or UBA_URL,
         stuttgart_diesel_min=stuttgart_diesel_min,
