@@ -59,6 +59,7 @@ import to.pubky.maps.config.StorageChoice
 import to.pubky.maps.config.ThemeChoice
 import to.pubky.maps.config.detailsOn
 import to.pubky.maps.config.rememberPhoneDistanceUnit
+import to.pubky.maps.config.rememberPhoneTemperatureUnit
 import to.pubky.maps.config.withDetail
 import to.pubky.maps.links.AppLinks
 import to.pubky.maps.links.GeoPoint
@@ -492,7 +493,12 @@ fun AppTheme(
     val distanceUnit = (settings?.distance ?: DistanceChoice.Automatic).resolve(rememberPhoneDistanceUnit())
     val onDark by rememberUpdatedState(onDarkChange)
     LaunchedEffect(dark) { onDark(dark) }
-    PubkyMapsTheme(darkTheme = dark, distanceUnit = distanceUnit, highContrast = rememberPhoneHighContrast()) {
+    PubkyMapsTheme(
+        darkTheme = dark,
+        distanceUnit = distanceUnit,
+        highContrast = rememberPhoneHighContrast(),
+        temperatureUnit = rememberPhoneTemperatureUnit(),
+    ) {
         // The window's own background is the phone's theme (values-night); it would show through
         // while one screen fades into the next.
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }

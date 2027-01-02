@@ -612,8 +612,12 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   forest sheet offers the same **Share a find** beside **View place**. The sheet and the picker
   name no grid: they say "Forecast for an area about 11 km across", "3 finds in 2 areas of about
   1 km, not the exact spot" and "An area about 1 km across, not a find's exact spot", each size
-  in the distance unit of Settings (about 6.8 mi and 0.6 mi in miles), and the weather as "Rain in the last 14 days: 42 mm, 14 mm of it in the last 5 days ·
-  Last 7 days: average 14 °C, low 8 °C"; the local picking rules say they are for the middle of
+  in the distance unit of Settings (about 6.8 mi and 0.6 mi in miles), and the weather as "Rain in
+  the last 14 days: 42 mm, 14 mm of it in the last 5 days · Last 7 days: average 14 °C, low 8 °C".
+  The temperatures follow the phone's temperature unit (Android 14's Regional preferences, else the
+  region: °F in the US and its territories, the Bahamas, Belize, the Cayman Islands and Palau), and
+  the rain is in inches to a tenth ("1.7 in") when Settings' distance is miles with feet, else in
+  millimetres; the local picking rules say they are for the middle of
   the surrounding forecast area. Both share actions open a map picker showing the 0.01° square under the map's centre (starting at your location when known and
   inside the cell), evaluate local picking rules for the picked square, wrap **Cancel** and
   **Share here** when needed at large font sizes, and disable **Share here** when Settings →

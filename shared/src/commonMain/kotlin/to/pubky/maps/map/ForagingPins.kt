@@ -80,7 +80,10 @@ import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.TemperatureUnit
 import to.pubky.maps.config.formatDistanceIn
+import to.pubky.maps.config.formatRainIn
+import to.pubky.maps.config.formatTemperatureIn
 import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.config.reaches
 import to.pubky.maps.links.OsmId
@@ -118,11 +121,11 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TAG_GLYPH
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.currentTemperatureUnit
 import to.pubky.maps.ui.isAppHighContrast
 import to.pubky.maps.ui.keepUnitSpaces
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
-import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -164,6 +167,20 @@ internal fun foragingRulesAreaNote(unit: DistanceUnit): String =
 /** What the sheet and the picker say about an area of finds: its size, and that this layer shows no find at its exact spot. */
 internal fun foragingFindAreaNote(unit: DistanceUnit): String =
     "An area about ${foragingFindAreaSize(unit)} across, not a find's exact spot"
+
+/**
+ * The forecast's weather for the sheet: rain in the length unit of Settings (inches with miles and feet),
+ * temperatures in the phone's [temperature] unit, each number held to its unit at large text.
+ */
+internal fun foragingWeatherLine(
+    forecast: ForagingForecast,
+    distance: DistanceUnit,
+    temperature: TemperatureUnit,
+): String =
+    "Rain in the last 14 days: ${formatRainIn(forecast.rain14dMm, distance)}, " +
+        "${formatRainIn(forecast.rainRecent5dMm, distance)} of it in the last 5 days · " +
+        "Last 7 days: average ${formatTemperatureIn(forecast.tempMean7dC, temperature)}, " +
+        "low ${formatTemperatureIn(forecast.tempMin7dC, temperature)}"
 
 /** Polygon heat cells for [forecasts], one 0.1° rectangle per cell. */
 internal fun foragingHeatFeatures(forecasts: List<ForagingForecast>): FeatureCollection<Polygon, JsonObject> =
@@ -1073,11 +1090,7 @@ internal fun ForagingForecastBodyContent(
             if (active != null) {
                 if (showHeaderTitleAndSubtitle) Spacer(Modifier.height(Space.md))
                 Text(
-                    // No-break spaces hold each number to its unit at large text.
-                    "Rain in the last 14 days: ${active.rain14dMm.roundToInt()}\u00A0mm, " +
-                        "${active.rainRecent5dMm.roundToInt()}\u00A0mm of it in the last 5 days · " +
-                        "Last 7 days: average ${active.tempMean7dC.roundToInt()}\u00A0°C, " +
-                        "low ${active.tempMin7dC.roundToInt()}\u00A0°C",
+                    foragingWeatherLine(active, currentDistanceUnit, currentTemperatureUnit),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }

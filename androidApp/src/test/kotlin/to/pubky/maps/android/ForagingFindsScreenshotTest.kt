@@ -31,6 +31,7 @@ import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
+import to.pubky.maps.config.TemperatureUnit
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.map.FORAGING_PICKER_DOT_TAG
@@ -84,10 +85,11 @@ class ForagingFindsScreenshotTest {
     private var missing by mutableStateOf<Set<ServicePart>>(emptySet())
     private var openedPlace: PlaceRef? = null
     private var distanceUnit = DistanceUnit.Kilometres
+    private var temperatureUnit = TemperatureUnit.Celsius
 
     private fun show() {
         compose.setContent {
-            PubkyMapsTheme(distanceUnit = distanceUnit) {
+            PubkyMapsTheme(distanceUnit = distanceUnit, temperatureUnit = temperatureUnit) {
                 PlaceholderMap(
                     placePage = placePage,
                     layers = layers,
@@ -148,7 +150,8 @@ class ForagingFindsScreenshotTest {
         compose.onNodeWithText("3 finds in 2 areas of about 0.6\u00A0mi, not the exact spot").assertIsDisplayed()
         compose
             .onNodeWithText(
-                "Rain in the last 14 days: 42\u00A0mm, 14\u00A0mm of it in the last 5 days · " +
+                // Rain is a length: inches with miles and feet; the temperature keeps the phone's °C.
+                "Rain in the last 14 days: 1.7\u00A0in, 0.6\u00A0in of it in the last 5 days · " +
                     "Last 7 days: average 14\u00A0°C, low 8\u00A0°C",
             ).assertIsDisplayed()
         compose
@@ -158,6 +161,23 @@ class ForagingFindsScreenshotTest {
             ).assertExists()
         compose.onAllNodesWithText("grid", substring = true).assertCountEquals(0)
         compose.onAllNodesWithText("~", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun theWeatherIsInFahrenheitAndInchesWhereThePhoneAndSettingsUseThem() {
+        seedCellWithFinds()
+        distanceUnit = DistanceUnit.MilesFeet
+        temperatureUnit = TemperatureUnit.Fahrenheit
+        show()
+
+        compose
+            .onNodeWithText(
+                "Rain in the last 14 days: 1.7\u00A0in, 0.6\u00A0in of it in the last 5 days · " +
+                    "Last 7 days: average 57\u00A0°F, low 46\u00A0°F",
+            ).assertIsDisplayed()
+        compose.onAllNodesWithText("°C", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("mm", substring = true).assertCountEquals(0)
+        captureScreenRoboImage("screenshots/foraging-finds-us-units-phone-light.png")
     }
 
     @Test
