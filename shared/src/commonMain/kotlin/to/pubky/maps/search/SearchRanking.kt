@@ -30,6 +30,7 @@ import to.pubky.maps.place.isAddressOrBuildingPlace
 import to.pubky.maps.place.isBareHouseNumber
 import to.pubky.maps.place.isOvernightOpenOrInSeason
 import to.pubky.maps.place.matchChargers
+import to.pubky.maps.place.osmTagValues
 import to.pubky.maps.place.overnightRowSummary
 import to.pubky.maps.place.parseMaxHeightMeters
 import to.pubky.maps.place.parseMaxLengthMeters
@@ -151,14 +152,17 @@ data class SearchResult(
         get() =
             kind == PlaceKind.CaravanSite ||
                 kind == PlaceKind.CampSite ||
-                place.facts.tagValues("tourism").any { it in OVERNIGHT_TOURISM_VALUES } ||
+                place.facts.osmTagValues("tourism").any { it in OVERNIGHT_TOURISM_VALUES } ||
                 place.category?.trim()?.lowercase() in OVERNIGHT_CATEGORY_LABELS
 
-    /** True when this result is a campsite (`tourism=camp_site`) excluded by [OvernightFilter.NoCampsites]. */
+    /**
+     * True when this result is a campsite (`tourism=camp_site`, also in a `;` list such as
+     * `caravan_site;camp_site`) excluded by [OvernightFilter.NoCampsites].
+     */
     internal fun isCampsitePlace(): Boolean {
-        val tourism = place.facts["tourism"]?.trim()?.lowercase()
-        if (tourism == "camp_site") return true
-        if (tourism == "caravan_site") return false
+        val tourism = place.facts.osmTagValues("tourism")
+        if ("camp_site" in tourism) return true
+        if ("caravan_site" in tourism) return false
         if (kind == PlaceKind.CampSite) return true
         return place.category?.trim()?.lowercase() in CAMPSITE_CATEGORY_LABELS
     }
@@ -192,12 +196,12 @@ data class SearchResult(
             val facts = place.facts
             return isOvernightSiteKind ||
                 kind == PlaceKind.Parking ||
-                facts.tagValues("amenity").any { it in VEHICLE_SIZED_AMENITIES } ||
+                facts.osmTagValues("amenity").any { it in VEHICLE_SIZED_AMENITIES } ||
                 to.pubky.maps.place
                     .isMotorhomePlace(category = place.category) ||
                 (
                     place.category?.trim()?.lowercase() in VEHICLE_STOP_CATEGORY_LABELS &&
-                        facts.tagValues("motorhome").any { it in MOTORHOME_STOP_VALUES }
+                        facts.osmTagValues("motorhome").any { it in MOTORHOME_STOP_VALUES }
                 )
         }
 
@@ -1607,16 +1611,18 @@ internal fun categoryOf(
     photonType: String?,
 ): String? {
     if (key == null || value == null) return null
+    val rawPrimary = value.split(';').firstNotNullOfOrNull { it.trim().ifEmpty { null } } ?: return null
+    val primary = rawPrimary.lowercase()
     return when {
         key == "highway" && photonType == "street" -> "Street"
-        key == "place" -> humanize(value)
-        "$key/$value" in TAG_LABELS -> TAG_LABELS.getValue("$key/$value")
-        key == "building" && value == "yes" -> "Building"
-        key == "shop" && value == "yes" -> "Shop"
-        key == "shop" -> "${humanize(value)} shop"
+        key == "place" -> humanize(rawPrimary)
+        "$key/$primary" in TAG_LABELS -> TAG_LABELS.getValue("$key/$primary")
+        key == "building" && primary == "yes" -> "Building"
+        key == "shop" && primary == "yes" -> "Shop"
+        key == "shop" -> "${humanize(primary)} shop"
         key == "boundary" -> null
-        value == "yes" -> humanize(key)
-        else -> humanize(value)
+        primary == "yes" -> humanize(key)
+        else -> humanize(primary)
     }
 }
 
@@ -1958,14 +1964,6 @@ private val VEHICLE_SIZED_AMENITIES = setOf("parking", "sanitary_dump_station", 
 private val VEHICLE_STOP_CATEGORY_LABELS = setOf("rest area", "services", "farm", "farmyard")
 private val MOTORHOME_STOP_VALUES = setOf("yes", "designated", "permissive")
 
-/** The values of OSM [key], split at `;`, trimmed, lower case and without empty parts. */
-private fun Map<String, String>.tagValues(key: String): List<String> =
-    this[key]
-        ?.split(';')
-        ?.map { it.trim().lowercase() }
-        ?.filter { it.isNotEmpty() }
-        .orEmpty()
-
 private val CAMPSITE_CATEGORY_LABELS = setOf("campsite", "camp site", "tourism/camp_site")
 private val OVERNIGHT_CATEGORY_LABELS =
     setOf("caravan site", "motorhome site", "tourism/caravan_site") + CAMPSITE_CATEGORY_LABELS
@@ -1990,10 +1988,10 @@ internal fun SearchResult.matchesOvernightFilter(
     if (filters.free && details?.isFreeFee != true) return false
     if (filters.power && details?.hasPowerSupply != true) return false
     val isStandaloneWaterPoint =
-        place.facts["amenity"]?.trim()?.equals("water_point", ignoreCase = true) == true && details?.waterPoint == null
+        "water_point" in place.facts.osmTagValues("amenity") && details?.waterPoint == null
     if (filters.water && details?.hasWaterPoint != true && !isStandaloneWaterPoint) return false
     val isStandaloneDumpStation =
-        place.facts["amenity"]?.trim()?.equals("sanitary_dump_station", ignoreCase = true) == true && details?.dumpStation == null
+        "sanitary_dump_station" in place.facts.osmTagValues("amenity") && details?.dumpStation == null
     if (filters.dump && details?.hasDumpStation != true && !isStandaloneDumpStation) return false
     if (filters.toilets && details?.hasToilets != true) return false
     if (filters.showers && details?.hasShower != true) return false

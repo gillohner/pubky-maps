@@ -24,6 +24,8 @@ import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.SeasonState
+import to.pubky.maps.place.isMotorhomePlace
+import to.pubky.maps.place.isMotorhomeSite
 import to.pubky.maps.place.isOvernightOpenOrInSeason
 import to.pubky.maps.place.overnightRowSummary
 import to.pubky.maps.place.parseMaxLengthMeters
@@ -1847,5 +1849,118 @@ class MotorhomeDetailsAndSearchTest {
             assertTrue("\"$key\"" in overpassCategoryQuery(assertNotNull(searchCategoryOf("Stellplatz")), view, ulm), "$key not asked")
         }
         assertEquals(setOf("washing_machine", "laundry"), OvernightFilter.Laundry.factKeys)
+    }
+
+    @Test
+    fun semicolonDelimitedTourismCarriesMotorhomeFactsRowSummaryAndNoCampsitesRule() {
+        val mixedFacts = mapOf("tourism" to "caravan_site;camp_site", "fee" to "no", "drinking_water" to "yes")
+        assertTrue(isMotorhomeSite(mixedFacts))
+        assertTrue(isMotorhomeSite(mapOf("tourism" to "caravan_site;camp_site", "fee" to "no")))
+        assertTrue(isMotorhomePlace(osmCategory = "tourism/caravan_site;camp_site"))
+        assertTrue(isMotorhomePlace(category = "tourism/caravan_site;camp_site"))
+        assertEquals("Drinking water", OsmDetails.from(mixedFacts)?.waterPoint)
+        val feeOnlyOsm = OsmDetails.from(mapOf("tourism" to "caravan_site;camp_site", "fee" to "no"))
+        assertEquals(
+            OvernightRowSummary(priceText = "Free", hasPower = false, hasWater = false, hasDump = false),
+            overnightRowSummary(
+                isOvernightPlace = isMotorhomePlace(facts = mapOf("tourism" to "caravan_site;camp_site", "fee" to "no")),
+                isChargingStation = false,
+                isFuelStation = false,
+                osm = feeOnlyOsm,
+            ),
+        )
+
+        val tokyoMixed =
+            SearchRanking
+                .rankWithMeta(
+                    query = "RV",
+                    area = SearchArea(GeoPoint(35.68, 139.76), zoom = 13.0, halfDiagonalMeters = 3_000.0),
+                    photon = emptyList(),
+                    pinakes = emptyList(),
+                    offline =
+                        listOf(
+                            OfflinePlace(
+                                name = "お台場RVキャンプ",
+                                osm = OsmId(OsmType.Way, 9401),
+                                key = "tourism",
+                                value = "caravan_site;camp_site",
+                                category = categoryOf("tourism", "caravan_site;camp_site", null),
+                                point = GeoPoint(35.681, 139.761),
+                                facts = mixedFacts,
+                            ),
+                            OfflinePlace(
+                                name = "Pure Caravan Aire",
+                                osm = OsmId(OsmType.Way, 9402),
+                                key = "tourism",
+                                value = "caravan_site;picnic_site",
+                                category = categoryOf("tourism", "caravan_site;picnic_site", null),
+                                point = GeoPoint(35.682, 139.762),
+                                facts = mapOf("tourism" to "caravan_site;picnic_site", "fee" to "no"),
+                            ),
+                            OfflinePlace(
+                                name = "Tent Picnic Camp",
+                                osm = OsmId(OsmType.Way, 9403),
+                                key = "tourism",
+                                value = "camp_site;picnic_site",
+                                category = categoryOf("tourism", "camp_site;picnic_site", null),
+                                point = GeoPoint(35.683, 139.763),
+                                facts = mapOf("tourism" to "camp_site;picnic_site", "fee" to "no"),
+                            ),
+                        ),
+                ).results
+                .associateBy { it.place.title }
+
+        val mixedRow = assertNotNull(tokyoMixed["お台場RVキャンプ"])
+        assertEquals(PlaceKind.CaravanSite, mixedRow.kind)
+        assertEquals("Caravan site", mixedRow.place.category)
+        assertTrue(mixedRow.isOvernightPlace)
+        assertTrue(mixedRow.isOvernightSiteKind)
+        assertTrue(mixedRow.isCampsitePlace())
+        assertEquals(
+            OvernightRowSummary(priceText = "Free", hasPower = false, hasWater = true, hasDump = false),
+            mixedRow.overnightSummary(),
+        )
+
+        val pureCaravanRow = assertNotNull(tokyoMixed["Pure Caravan Aire"])
+        assertFalse(pureCaravanRow.isCampsitePlace())
+        val tentCampRow = assertNotNull(tokyoMixed["Tent Picnic Camp"])
+        assertTrue(tentCampRow.isCampsitePlace())
+
+        assertEquals(
+            listOf("Pure Caravan Aire"),
+            tokyoMixed.values
+                .toList()
+                .applyOvernightFilter(OvernightFilters(noCampsites = true))
+                .map { it.place.title },
+        )
+
+        val multiWater =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:node/9404",
+                        name = "Semicolon Water",
+                        point = ulm,
+                        osm = OsmId(OsmType.Node, 9404),
+                        source = PlaceSource.Map,
+                        facts = mapOf("amenity" to "drinking_water;water_point"),
+                    ),
+                kind = PlaceKind.Other,
+            )
+        val multiDump =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:node/9405",
+                        name = "Semicolon Dump",
+                        point = ulm,
+                        osm = OsmId(OsmType.Node, 9405),
+                        source = PlaceSource.Map,
+                        facts = mapOf("amenity" to "parking;sanitary_dump_station"),
+                    ),
+                kind = PlaceKind.Parking,
+            )
+        assertEquals(listOf(multiWater), listOf(multiWater, multiDump).applyOvernightFilter(OvernightFilters(water = true)))
+        assertEquals(listOf(multiDump), listOf(multiWater, multiDump).applyOvernightFilter(OvernightFilters(dump = true)))
     }
 }

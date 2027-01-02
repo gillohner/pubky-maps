@@ -1,5 +1,7 @@
 package to.pubky.maps.search
 
+import to.pubky.maps.place.osmTagValues
+
 /**
  * The kind of a place as search shows it: the icon on its row and on its pin. Coarser than its
  * category ("Museum", "Tram stop"), so a handful of icons cover everything; only the kinds the search
@@ -95,8 +97,26 @@ internal val EDUCATION_AMENITIES = setOf("university", "college", "school", "lib
 private val NATURE_LEISURE = setOf("park", "nature_reserve", "garden", "playground")
 private val AREA_TYPES = setOf("city", "district", "locality", "county", "state", "country")
 
-/** The kind of an OSM place from its main tag and Photon's type. */
+/** The kind of an OSM place from its main tag (including `;`-delimited values) and Photon's type. */
 internal fun placeKindOf(
+    key: String?,
+    value: String?,
+    photonType: String?,
+): PlaceKind {
+    if (key == null || value == null) return placeKindForSingleValue(key, null, photonType)
+    if (';' !in value) {
+        val normalized = value.trim().lowercase().ifEmpty { null }
+        return placeKindForSingleValue(key, normalized, photonType)
+    }
+    val values = value.osmTagValues()
+    for (item in values) {
+        val kind = placeKindForSingleValue(key, item, photonType)
+        if (kind != PlaceKind.Other) return kind
+    }
+    return placeKindForSingleValue(key, values.firstOrNull(), photonType)
+}
+
+private fun placeKindForSingleValue(
     key: String?,
     value: String?,
     photonType: String?,
