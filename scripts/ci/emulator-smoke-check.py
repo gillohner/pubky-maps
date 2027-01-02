@@ -1183,6 +1183,19 @@ expect(
     f"scroll_to swiped a visible moving row: rc={rc} out={out_s!r} swipes={swipes} err={err_s!r}",
 )
 
+# If the row stays in [280, limit) and never settles across all 12 outer attempts, scroll_to returns 1 without swiping.
+ROW_NEVER_SETTLES = [
+    ui_hierarchy(ui_node("What is stored online", f"[42,{1400 - (i % 2) * 100}][500,{1500 - (i % 2) * 100}]"))
+    for i in range(72)
+]
+rc, out_s, err_s, _, swipes, _ = run_smoke_ui(
+    ROW_NEVER_SETTLES, 'xy=$(scroll_to "What is stored online"); echo "$xy"'
+)
+expect(
+    rc == 1 and out_s == "" and swipes == [],
+    f"scroll_to did not return 1 without swiping when row never settles: rc={rc} out={out_s!r} swipes={swipes} err={err_s!r}",
+)
+
 # If the row disappears below y >= 800 while settling, scroll_to still swipes up to bring it back.
 EMPTY_SCREEN = ui_hierarchy()
 rc, out_s, err_s, _, swipes, _ = run_smoke_ui(

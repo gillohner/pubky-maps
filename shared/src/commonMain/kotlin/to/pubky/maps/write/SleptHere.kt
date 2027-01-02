@@ -72,6 +72,14 @@ enum class SleptLegalSigns(
     NoneSeen("No signs seen"),
 }
 
+/** Surroundings of a night's stop (in nature vs town or roadside). */
+enum class SleptSurroundings(
+    val label: String,
+) {
+    InNature("In nature"),
+    TownOrRoad("Town or road"),
+}
+
 /** Quick-pick night selector in the Slept here composer. */
 enum class SleptNightChoice(
     val label: String,
@@ -125,6 +133,7 @@ data class SleptHerePost(
     val level: SleptLevel? = null,
     val legalSigns: SleptLegalSigns? = null,
     val note: String? = null,
+    val surroundings: SleptSurroundings? = null,
 )
 
 /**
@@ -214,6 +223,7 @@ fun formatSleptHerePost(
     level: SleptLevel? = null,
     legalSigns: SleptLegalSigns? = null,
     note: String = "",
+    surroundings: SleptSurroundings? = null,
 ): String =
     buildString {
         append(SLEPT_HERE_PREFIX)
@@ -225,6 +235,7 @@ fun formatSleptHerePost(
                 }
                 quiet?.let { add(it.label) }
                 level?.let { add(it.label) }
+                surroundings?.let { add(it.label) }
                 legalSigns?.let { add(it.label) }
             }
         if (attrs.isNotEmpty()) {
@@ -253,6 +264,7 @@ fun parseSleptHerePost(content: String): SleptHerePost? {
     var rating: Int? = null
     var quiet: SleptQuiet? = null
     var level: SleptLevel? = null
+    var surroundings: SleptSurroundings? = null
     var legalSigns: SleptLegalSigns? = null
     val second = lines.getOrNull(1).orEmpty()
     val hasAttrs = second.isNotEmpty()
@@ -269,6 +281,7 @@ fun parseSleptHerePost(content: String): SleptHerePost? {
                 else -> {
                     quiet = quiet ?: SleptQuiet.entries.firstOrNull { it.label == token }
                     level = level ?: SleptLevel.entries.firstOrNull { it.label == token }
+                    surroundings = surroundings ?: SleptSurroundings.entries.firstOrNull { it.label == token }
                     legalSigns = legalSigns ?: SleptLegalSigns.entries.firstOrNull { it.label == token }
                 }
             }
@@ -280,7 +293,7 @@ fun parseSleptHerePost(content: String): SleptHerePost? {
             .joinToString("\n")
             .removePrefix("\n")
             .ifEmpty { null }
-    val parsed = SleptHerePost(nightDate, rating, quiet, level, legalSigns, note)
+    val parsed = SleptHerePost(nightDate, rating, quiet, level, legalSigns, note, surroundings)
     // Writing it again must give the very same text: this refuses unknown words, repeats, another
     // order, another date form and spaces the app never writes.
     val again =
@@ -291,6 +304,7 @@ fun parseSleptHerePost(content: String): SleptHerePost? {
             level = level,
             legalSigns = legalSigns,
             note = note.orEmpty(),
+            surroundings = surroundings,
         )
     return parsed.takeIf { again == content }
 }

@@ -151,4 +151,12 @@ class CategoryLabelsTest {
         // Two general values: the first one names the list.
         assertEquals("Stop position", label("public_transport", "stop_position;platform"))
     }
+
+    @Test
+    fun aerowaySemicolonListsKeepTheirFirstValueAsNonStops() {
+        assertEquals("Runway", label("aeroway", "runway;helipad"))
+        assertEquals("Airport", label("aeroway", "aerodrome;terminal"))
+        assertEquals("Apron", label("aeroway", "apron;aerodrome"))
+        assertEquals("Helipad", label("aeroway", "helipad;gate"))
+    }
 }

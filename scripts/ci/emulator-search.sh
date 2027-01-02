@@ -691,7 +691,7 @@ dump_foraging=$(dump_ui "foraging-sheet") || exit 1
 grep -q 'Canton Zürich, Switzerland' "$dump_foraging" || fail "Foraging forecast sheet missing Canton Zürich header (foraging-sheet.xml)"
 [ "$(grep -o 'text="Foraging forecast"' "$dump_foraging" | wc -l)" = 1 ] || fail "a second Foraging forecast sheet opened over Nature's (foraging-sheet.xml)"
 grep -q 'Forests loaded here: 2 broadleaf · 1 mixed' "$dump_foraging" || fail "Foraging forecast sheet missing loaded forest summary (foraging-sheet.xml)"
-grep -q '2 finds in 1 area of about 1[^a-z]*km, not the exact spot' "$dump_foraging" || fail "Foraging forecast sheet missing snapped Pubky finds summary (foraging-sheet.xml)"
+grep -q '2 finds in 1 area of about 1[^a-z]*km, not their exact spots' "$dump_foraging" || fail "Foraging forecast sheet missing snapped Pubky finds summary (foraging-sheet.xml)"
 grep -q '47.36° N, 8.55° E · 2 finds' "$dump_foraging" || fail "Foraging forecast sheet missing 0.01° snapped grid row (foraging-sheet.xml)"
 grep -q 'Share a find' "$dump_foraging" || fail "Foraging forecast sheet missing Share a find button (foraging-sheet.xml)"
 wait_for "Open-Meteo (CC BY 4.0)" 5 > /dev/null || fail "Foraging forecast sheet missing Open-Meteo credit"

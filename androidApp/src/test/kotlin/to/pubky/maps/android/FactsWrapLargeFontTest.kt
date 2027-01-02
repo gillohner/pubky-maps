@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -51,6 +52,7 @@ import to.pubky.maps.account.Connection
 import to.pubky.maps.cache.CachedAccount
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.GermanSticker
+import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
@@ -694,71 +696,117 @@ class FactsWrapLargeFontTest {
      */
     @Test
     fun thePlacePagesLookUpRowsBreakNoWordInTheMiddle() {
-        fun pageOf(category: String): PlacePageState =
-            PlacePageState(
-                place =
-                    PlaceRef(
-                        uri = "https://www.openstreetmap.org/node/3",
-                        name = "Hotel Adlon",
-                        point = GeoPoint(52.5163, 13.3777),
-                        osm = OsmId(OsmType.Node, 3),
-                        source = PlaceSource.Map,
-                        category = category,
-                    ),
-                loading = emptySet(),
-            )
-        val context =
-            PlacePageContext(
-                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
-                nowMillis = 1_795_608_000_000,
-                timeZone = TimeZone.UTC,
-                language = "en",
-                distance = null,
-                provider = null,
-            )
-        val actions =
-            PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
-        var shownPage by mutableStateOf(pageOf("Monument"))
-        show { PlaceSections(shownPage, context, actions) }
+        var shownPage by mutableStateOf(lookUpPage("Monument"))
+        show { PlaceSections(shownPage, lookUpContext(), lookUpActions(LookUpSite.entries.toSet())) }
         val rows = listOf("Search on Tripadvisor", "Search on Google Maps")
         compose.runOnUiThread { width = 412 }
         compose.waitForIdle()
         val phoneLeft = bounds("Search on Google Maps").left
 
-        fun assertRowsWhole(texts: List<String>) {
-            for (w in 200..412 step 2) {
-                compose.runOnUiThread { width = w }
-                compose.waitForIdle()
-                for (row in texts) {
-                    val layout = layoutOf(row)
-                    // The drawn text: a site name's dot may carry a break ("Booking.\u200Bcom").
-                    val drawn = layout.layoutInput.text.text
-                    for (line in 0 until layout.lineCount - 1) {
-                        val start = layout.getLineStart(line)
-                        val end = layout.getLineEnd(line)
-                        assertTrue(
-                            "at $w dp '$row' breaks inside a word: '${drawn.substring(start, end)}' / " +
-                                "'${drawn.substring(end, layout.getLineEnd(line + 1))}'",
-                            !drawn[end - 1].isLetterOrDigit() || !drawn[end].isLetterOrDigit(),
-                        )
-                    }
-                }
-                // The section decides once, so its rows start at the same edge at every width.
-                val lefts = texts.map { bounds(it).left }
-                assertTrue("at $w dp the rows do not line up: $lefts", lefts.all { kotlin.math.abs(it - lefts.first()) < 0.5f })
-            }
-        }
-        assertRowsWhole(rows)
+        assertLookUpRowsWhole(rows)
         // On a phone the icon stays beside each row; at 200 dp it steps aside for "Tripadvisor".
         assertEquals(phoneLeft, bounds("Search on Tripadvisor").left, 0.5f)
         compose.runOnUiThread { width = 200 }
         compose.waitForIdle()
         assertTrue("at 200 dp the search icon steps aside", bounds("Search on Tripadvisor").left < phoneLeft)
 
-        compose.runOnUiThread { shownPage = pageOf("tourism/hotel") }
+        compose.runOnUiThread { shownPage = lookUpPage("tourism/hotel") }
         compose.waitForIdle()
-        assertRowsWhole(listOf("Search on Booking.com") + rows)
-        // At 200 dp "Booking.com" is wider than the row: it breaks after its dot, and TalkBack still reads it whole.
+        assertLookUpRowsWhole(listOf("Search on Booking.com") + rows)
+        assertBookingBreaksAfterItsDotAndReadsWhole()
+    }
+
+    /**
+     * A hotel with only Booking.com switched on in Settings: its one row decides alone whether the
+     * icon steps aside, from its parts "Booking." and "com", not from the whole name. With Tripadvisor
+     * beside it, "Tripadvisor" moves the icon anyway, so only this page shows it.
+     */
+    @Test
+    fun aLoneBookingRowBreaksNoWordInTheMiddle() {
+        show { PlaceSections(lookUpPage("tourism/hotel"), lookUpContext(), lookUpActions(setOf(LookUpSite.BookingCom))) }
+        compose.onAllNodesWithText("Search on Tripadvisor").assertCountEquals(0)
+        compose.onAllNodesWithText("Search on Google Maps").assertCountEquals(0)
+        compose.runOnUiThread { width = 412 }
+        compose.waitForIdle()
+        val phoneLeft = bounds("Search on Booking.com").left
+
+        // "Search", "on", "Booking." and "com" each fit beside the icon from 200 dp, so it stays at every
+        // width, also where the whole "Booking.com" fits the row but not beside the icon.
+        assertLookUpRowsWhole(listOf("Search on Booking.com"), iconStaysAt = phoneLeft)
+        assertBookingBreaksAfterItsDotAndReadsWhole()
+    }
+
+    /** A page "Look it up on" offers links for: a sight, or a hotel with [category] "tourism/hotel". */
+    private fun lookUpPage(category: String): PlacePageState =
+        PlacePageState(
+            place =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/3",
+                    name = "Hotel Adlon",
+                    point = GeoPoint(52.5163, 13.3777),
+                    osm = OsmId(OsmType.Node, 3),
+                    source = PlaceSource.Map,
+                    category = category,
+                ),
+            loading = emptySet(),
+        )
+
+    private fun lookUpContext() =
+        PlacePageContext(
+            now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+            nowMillis = 1_795_608_000_000,
+            timeZone = TimeZone.UTC,
+            language = "en",
+            distance = null,
+            provider = null,
+        )
+
+    /** The place page's actions with the "Look it up on" [sites] switched on in Settings. */
+    private fun lookUpActions(sites: Set<LookUpSite>) =
+        PlacePageActions(
+            onClose = {},
+            onShare = null,
+            openIn = emptyList(),
+            onOpenIn = {},
+            onOpenLink = {},
+            onLoadMorePosts = {},
+            lookUpSites = sites,
+        )
+
+    /**
+     * From 200 to 412 dp in 2 dp steps no line of [texts] ends inside a word, and the rows of the
+     * section start at the same edge (the section decides once), at [iconStaysAt] when given: the
+     * left edge of a row whose icon stays beside it.
+     */
+    private fun assertLookUpRowsWhole(
+        texts: List<String>,
+        iconStaysAt: Float? = null,
+    ) {
+        for (w in 200..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            for (row in texts) {
+                val layout = layoutOf(row)
+                // The drawn text: a site name's dot may carry a break ("Booking.\u200Bcom").
+                val drawn = layout.layoutInput.text.text
+                for (line in 0 until layout.lineCount - 1) {
+                    val start = layout.getLineStart(line)
+                    val end = layout.getLineEnd(line)
+                    assertTrue(
+                        "at $w dp '$row' breaks inside a word: '${drawn.substring(start, end)}' / " +
+                            "'${drawn.substring(end, layout.getLineEnd(line + 1))}'",
+                        !drawn[end - 1].isLetterOrDigit() || !drawn[end].isLetterOrDigit(),
+                    )
+                }
+            }
+            val lefts = texts.map { bounds(it).left }
+            assertTrue("at $w dp the rows do not line up: $lefts", lefts.all { kotlin.math.abs(it - lefts.first()) < 0.5f })
+            if (iconStaysAt != null) assertEquals("at $w dp the icon steps aside", iconStaysAt, lefts.first(), 0.5f)
+        }
+    }
+
+    /** At 200 dp "Booking.com" is wider than the row: it breaks after its dot, and TalkBack still reads it whole. */
+    private fun assertBookingBreaksAfterItsDotAndReadsWhole() {
         compose.runOnUiThread { width = 200 }
         compose.waitForIdle()
         val booking = layoutOf("Search on Booking.com")

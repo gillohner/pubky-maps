@@ -110,7 +110,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    (a fuel price's age, currency fuel prices, EV/CEE plugs, power hookups, fees, Mangrove's
    rating, a photo's credit, a post's kind and relative age, a condition's time), the dot stays at
    the end of a line, so no line starts with "·", and numbers stay with their units (`km`, `m`,
-   `mi`, `ft`, `yd`, `min`, `h`, `kW`/`kw`, `A`, `V`, `W`, `kr`, ISO currency codes).
+   `mi`, `ft`, `yd`, `min`, `h`, `day`/`days`, `kW`, `kWh`, `VA`, `kVA`, `VAC`, `VDC`, `Hz`, `amp`, `volt` in any case,
+   `A`, `V`, `W`, `kr`, and the ISO 4217 currency codes such as `EUR` or `JPY`). Other capitals
+   after a number keep a normal space: a plug or fuel name ("Type 2 CCS", "2 LPG pumps") or a
+   month in a raw OSM value ("15 MAI 2026").
    An event's line says when it is in place of what it is, as its row in
    [search](search.md#events) does: "Today, 19:00–22:00 · 850 m", in the zone its card names (else
    the place's own clock, else the phone's). When opened from search or recent searches, it keeps
@@ -270,14 +273,14 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    no camping rather than no overnight stays), and the section appears only once the boundary
    tables have finished loading so the page never jumps.
 10. **Posts**: a single section holding a **Slept here** row on any motorhome site, campsite, car
-   park, point of its own or bare `geo:` point Pinakes knows (see [Dropped pins](#dropped-pins); when signed in, opening the stay sheet for night date, quietness, levelness, legal signs
+   park, point of its own or bare `geo:` point Pinakes knows (see [Dropped pins](#dropped-pins); when signed in, opening the stay sheet for night date, quietness, levelness, surroundings (`In nature` / `Town or road`), legal signs
    seen, half-star rating, photos and optional note), followed by a borderless **Share your
    experience** prompt row at the top (opening the composer bottom sheet when signed in, or sign-in
    when signed out) and the posts about the place from Nexus and your own posts written here, with
    your own posts and posts from people you follow shown first (newest first within each group).
    Each post card shows its author's picture and name, date (always shown as a calendar date on
    stay reports and on posts on overnight sites and car parks; otherwise relative until a week old),
-   stay details (star rating, quiet, level, legal signs seen) when present, text, and attached photos
+   stay details (star rating, quiet, level, surroundings, legal signs seen) when present, text, and attached photos
    in one card. Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
 11. The same place on other services ("Also on"), as full-width rows.
 12. **Look it up on**: for hotels (Booking.com, Tripadvisor, Google Maps) and for food places and
@@ -293,7 +296,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     [Open in other apps](settings-and-servers.md#open-in-other-apps). At large fonts on a narrow
     screen, when a word would break beside the rows' icons ("Search on Tripadvis" / "or"), the
     rows of "Look it up on" drop their icons together and stay aligned; "Also on" does the same. A
-    site name too long for the whole row breaks after its dot ("Booking." / "com" on a 200 dp
+    site name too long for its line breaks after its dot, so with only Booking.com switched on,
+    its row keeps its icon ("Booking." / "com" on a 200 dp
     split screen), and TalkBack still reads it whole.
 13. **Reviews from Mangrove**, read-only when open reviews exist for the place on
     [Mangrove](https://mangrove.reviews): average 5-star rating and review count, up to three cards

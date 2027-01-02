@@ -17,6 +17,7 @@ import to.pubky.maps.ui.unbrokenFact
 import to.pubky.maps.write.SleptHerePost
 import to.pubky.maps.write.SleptLevel
 import to.pubky.maps.write.SleptQuiet
+import to.pubky.maps.write.SleptSurroundings
 import to.pubky.maps.write.isBareGeoPoint
 import to.pubky.maps.write.parseSleptHerePost
 
@@ -50,11 +51,12 @@ data class StaySummary(
     val photoUrl: String? = null,
     val quiet: SleptQuiet? = null,
     val level: SleptLevel? = null,
+    val surroundings: SleptSurroundings? = null,
 )
 
 /**
- * The card's words for how quiet and how level a stay spot is ([StaySummary.quiet],
- * [StaySummary.level]), each kept on one line; empty when no stay said.
+ * The card's words for how quiet, how level and what surroundings a stay spot has ([StaySummary.quiet],
+ * [StaySummary.level], [StaySummary.surroundings]), each kept on one line; empty when no stay said.
  */
 fun StaySummary.groundTexts(): List<String> =
     listOfNotNull(
@@ -67,6 +69,11 @@ fun StaySummary.groundTexts(): List<String> =
         when (level) {
             SleptLevel.Level -> "Level ground"
             SleptLevel.Sloped -> "Sloped"
+            null -> null
+        },
+        when (surroundings) {
+            SleptSurroundings.InNature -> "In nature"
+            SleptSurroundings.TownOrRoad -> "Town or road"
             null -> null
         },
     ).map(::unbrokenFact)
@@ -101,6 +108,7 @@ internal fun staySummaryOf(posts: List<PlacePost>): StaySummary? {
         photoUrl = stays.firstNotNullOfOrNull { (post, _) -> post.images.firstOrNull()?.thumbnailUrl },
         quiet = mostSaid(stays.map { it.second.quiet }),
         level = mostSaid(stays.map { it.second.level }),
+        surroundings = mostSaid(stays.map { it.second.surroundings }),
     )
 }
 

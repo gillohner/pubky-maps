@@ -49,6 +49,7 @@ import to.pubky.maps.search.overnightExtras
 import to.pubky.maps.search.staySpotCountLabel
 import to.pubky.maps.write.SleptLevel
 import to.pubky.maps.write.SleptQuiet
+import to.pubky.maps.write.SleptSurroundings
 
 /**
  * Screenshots of the dedicated Overnight map view (phone 412x915 dp, tablet 1280x800 dp, light
@@ -243,6 +244,7 @@ class OvernightViewScreenshotTest {
             photoUrl = "https://nexus.example/static/files/author1/0034/feed",
             quiet = SleptQuiet.Quiet,
             level = SleptLevel.Level,
+            surroundings = SleptSurroundings.InNature,
         )
 
     /** A spot in the Blue Mountains people logged stays on (from Pubky), focused, beside a caravan park. */

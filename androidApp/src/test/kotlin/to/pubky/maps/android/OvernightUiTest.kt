@@ -394,7 +394,7 @@ class OvernightUiTest {
                 overpass = SourceState.Answered,
                 results = emptyList(),
                 filters = SearchFilters(overnight = OvernightFilters(free = true, dump = true)),
-                // A search of the map in view, which lists stay spots: Quiet is offered.
+                // A search of the map in view, which lists stay spots: Quiet and Nature are offered.
                 listsStaySpots = true,
             )
         compose.setContent {
@@ -468,6 +468,8 @@ class OvernightUiTest {
         scrollChipRowTo("Open all year")
         compose.onNodeWithText("Open now").assertIsDisplayed()
         compose.onNodeWithText("Open all year").assertIsDisplayed()
+        compose.onNodeWithText("Quiet").assertDoesNotExist()
+        compose.onNodeWithText("Nature").assertDoesNotExist()
         compose.onNodeWithText("No campsites").assertDoesNotExist()
     }
 
@@ -532,11 +534,12 @@ class OvernightUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("Nothing along your route matches Free\u00A0· Dump").assertIsDisplayed()
         compose.onNodeWithText("Dump").assertIsDisplayed().performClick()
-        // No stay spot is listed along a route, and Quiet keeps only those: it is not offered, where it would sit
-        // between Laundry and Open now.
+        // No stay spot is listed along a route, and Quiet and Nature keep only those: neither is offered,
+        // where they would sit between Laundry and Open now.
         scrollChipRowTo("Open now")
         compose.onNodeWithText("Laundry").assertIsDisplayed()
         compose.onNodeWithText("Quiet").assertDoesNotExist()
+        compose.onNodeWithText("Nature").assertDoesNotExist()
         scrollChipRowTo("No campsites")
         compose.onNodeWithText("No campsites").assertIsDisplayed().performClick()
         assertEquals(listOf(OvernightFilter.Dump, OvernightFilter.NoCampsites), toggled)
@@ -772,11 +775,11 @@ class OvernightUiTest {
     }
 
     /**
-     * A row with at least a column for every overnight filter but No campsites (left out on campsite searches) and
-     * Quiet (left out where no stay spot is listed).
+     * A row with at least a column for every overnight filter but No campsites (left out on campsite searches),
+     * Quiet, and Nature (left out where no stay spot is listed).
      */
     private val chipRow =
         SemanticsMatcher("a row of the overnight filters") {
-            (it.config.getOrNull(SemanticsProperties.CollectionInfo)?.columnCount ?: 0) >= OvernightFilter.entries.size - 2
+            (it.config.getOrNull(SemanticsProperties.CollectionInfo)?.columnCount ?: 0) >= OvernightFilter.entries.size - 3
         }
 }

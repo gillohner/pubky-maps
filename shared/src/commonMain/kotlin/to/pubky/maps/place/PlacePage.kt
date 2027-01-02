@@ -3218,6 +3218,7 @@ private fun SleptHereCardBody(slept: SleptHerePost) {
         slept.rating != null ||
             slept.quiet != null ||
             slept.level != null ||
+            slept.surroundings != null ||
             slept.legalSigns != null
     if (hasAttrs) {
         FlowRow(
@@ -3241,6 +3242,9 @@ private fun SleptHereCardBody(slept: SleptHerePost) {
             }
             slept.level?.let { level ->
                 Text(level.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            slept.surroundings?.let { surroundings ->
+                Text(surroundings.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             slept.legalSigns?.let { signs ->
                 Text(

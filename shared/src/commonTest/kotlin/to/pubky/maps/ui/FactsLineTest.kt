@@ -65,6 +65,21 @@ class FactsLineTest {
     }
 
     @Test
+    fun keepUnitSpacesHoldsThreeCapitalsOnlyWhenTheyAreACurrencyCode() {
+        assertEquals("Closed 15 MAI 2026 · 3 OKT · 1 DEZ · 7 GEN", keepUnitSpaces("Closed 15 MAI 2026 · 3 OKT · 1 DEZ · 7 GEN"))
+        assertEquals("1× Type 2 CCS 22\u00A0kW · 2 LPG pumps · 4 CNG", keepUnitSpaces("1× Type 2 CCS 22 kW · 2 LPG pumps · 4 CNG"))
+        assertEquals(
+            "5\u00A0EUR · 1000\u00A0JPY · 30\u00A0THB · 100\u00A0KES · 15\u00A0AED/h · 12\u00A0BRL · 2.50\u00A0USD",
+            keepUnitSpaces("5 EUR · 1000 JPY · 30 THB · 100 KES · 15 AED/h · 12 BRL · 2.50 USD"),
+        )
+        assertEquals("20\u00A0HRK · 10\u00A0BGN", keepUnitSpaces("20 HRK · 10 BGN"))
+        assertEquals(
+            "16\u00A0AMP · 3.7\u00A0KVA · 50\u00A0HZ · 230\u00A0VOLT · 230\u00A0VAC · 12\u00A0vdc · 22\u00A0kWh · 5\u00A0KWD",
+            keepUnitSpaces("16 AMP · 3.7 KVA · 50 HZ · 230 VOLT · 230 VAC · 12 vdc · 22 kWh · 5 KWD"),
+        )
+    }
+
+    @Test
     fun keepUnitSpacesHoldsDaysAndOsmPowerUnitsButNotClockOrDateWords() {
         assertEquals("2\u00A0days ago", keepUnitSpaces("2 days ago"))
         assertEquals("Reported 1\u00A0day before", keepUnitSpaces("Reported 1 day before"))

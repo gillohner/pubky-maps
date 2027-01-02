@@ -2275,14 +2275,27 @@ class BuildLezTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"missing 2/25 reference osm:\* zone IDs"):
                 run_build(active_de_ways[:-2] + be_ways)
 
-            # Case 5: repeal dates in the future, blank, two dates, or no date at all are not repeals yet.
+            # Case 5: only a whole-cell single valid D.M.YYYY / DD.MM.YYYY date (optional trailing dot)
+            # that is checked_date or earlier counts as repealed; anything else stays unrepealed.
             for label, cell in (
                 ("future", "01.06.2027"),
+                ("single-digit future", "1.6.2027"),
                 ("blank", ""),
                 ("dash", "-"),
                 ("two dates", "01.03.2023 (verschoben auf 01.06.2027)"),
+                ("two dates single-digit second", "01.03.2023 (verschoben auf 1.6.2027)"),
+                ("second date in words", "1.3.2023 (verschoben auf 1. Juni 2027)"),
+                ("second date ISO", "01.03.2023 (verschoben auf 2027-06-01)"),
+                ("second date short year", "01.03.2023 (verschoben auf 01.06.27)"),
+                ("second date spaced", "1.3.2023 (verschoben auf 1. 6. 2027)"),
+                ("qualified past date", "1.3.2023 (ausgesetzt)"),
+                ("short range", "1.3.-1.6.2024"),
+                ("abbreviated day range", "1.-15.6.2024"),
+                ("bis range in words", "1.3.2023 bis 1. Juni 2027"),
                 ("no date", "keine Angabe"),
                 ("impossible date", "31.02.2024"),
+                ("version-like dotted numbers", "1.2.3.2024"),
+                ("trailing dotted digit", "1.6.2024.5"),
                 ("ISO date", "2024-01-01"),
             ):
                 with self.subTest(repeal_cell=label):
@@ -2299,15 +2312,21 @@ class BuildLezTests(unittest.TestCase):
                     merged = [z for z in ref_zones if z.zone_id not in {f"osm:w{9000 + i}" for i in range(6)} | {"osm:w8016", "osm:w8017"}]
                     with self.assertRaisesRegex(RuntimeError, r"missing 3/26 reference osm:\*"):
                         build_lez.validate_merged_coverage(merged, reference_path=ref_p, uba=later_uba, checked_date="2027-01-02")
-            # On its repeal date the future one counts.
-            on_the_day = build_lez.parse_uba_html(
-                _sample_uba_html().replace(
-                    _uba_row("BW", "AltStadt0", "aufgehoben", "01.01.2013", repeal_date="01.01.2024"),
-                    _uba_row("BW", "AltStadt0", "aufgehoben", "01.01.2013", repeal_date="01.06.2027"),
-                ),
-                "2027-06-01",
-            )
-            self.assertIn("altstadt0", on_the_day.repealed_cities)
+            # On its repeal date (including single-digit D.M.YYYY, trailing period, and surrounding spaces) the date counts.
+            for repeal_cell, check_day in (
+                ("01.06.2027", "2027-06-01"),
+                ("1.6.2027", "2027-06-01"),
+                ("1.6.2024.", "2027-01-02"),
+                (" 1.6.2024 ", "2027-01-02"),
+            ):
+                on_the_day = build_lez.parse_uba_html(
+                    _sample_uba_html().replace(
+                        _uba_row("BW", "AltStadt0", "aufgehoben", "01.01.2013", repeal_date="01.01.2024"),
+                        _uba_row("BW", "AltStadt0", "aufgehoben", "01.01.2013", repeal_date=repeal_cell),
+                    ),
+                    check_day,
+                )
+                self.assertIn("altstadt0", on_the_day.repealed_cities)
 
             # Case 6: more than MAX_UBA_REPEALED_DE_PER_RUN (7 > 6) repealed reference zones fail unless --allow-mass-uba-repeals.
             mass_uba_p = root / "uba-mass.html"
@@ -2382,6 +2401,21 @@ class BuildLezTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(RuntimeError, r"missing 2/\d+ reference osm:\*"):
                             build_lez.validate_merged_coverage(merged, reference_path=ref_p, uba=uba, checked_date="2027-01-02")
+
+    def test_uba_parenthetical_active_city_overrides_same_repealed_but_keeps_sibling(self) -> None:
+        html_src = _sample_uba_html().replace(
+            "</table></body>",
+            _uba_row("ST", "Halle (Saale)", "aktiv", "01.09.2011", "https://st.example/halle")
+            + _uba_row("ST", "Halle (Saale)", "aufgehoben", "01.09.2011", repeal_date="01.01.2023")
+            + _uba_row("ST", "Halle", "aufgehoben", "01.09.2011", repeal_date="01.01.2023")
+            + _uba_row("NRW", "Halle (Westf.)", "aufgehoben", "01.01.2012", repeal_date="01.01.2023")
+            + "</table></body>",
+        )
+        uba = build_lez.parse_uba_html(html_src, "2027-01-02")
+        self.assertIn("halle", uba.active_cities)
+        self.assertNotIn("halle saale", uba.repealed_cities)
+        self.assertNotIn("halle", uba.repealed_cities)
+        self.assertIn("halle westf", uba.repealed_cities)
 
     def test_uba_parser_stops_on_repealed_rows_without_aufhebung_column(self) -> None:
         header = "<tr><th></th><th>Bundesland</th><th>Ort</th><th>Status</th><th>Stufe 1</th><th>Stufe 2</th><th>Stufe 3</th><th>Aufhebung</th><th>Link</th></tr>"

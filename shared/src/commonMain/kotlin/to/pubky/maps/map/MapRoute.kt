@@ -2664,6 +2664,7 @@ fun rememberPlacePage(
                         onEarlierDateChange = composer::updateEarlierDate,
                         onQuietToggle = composer::toggleQuiet,
                         onLevelToggle = composer::toggleLevel,
+                        onSurroundingsToggle = composer::toggleSurroundings,
                         onLegalSignsToggle = composer::toggleLegalSigns,
                         onSpotChange =
                             if (page.place.source == PlaceSource.Coordinates && page.place.point != null) composer::updateSpot else null,

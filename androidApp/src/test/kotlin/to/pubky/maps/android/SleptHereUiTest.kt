@@ -65,6 +65,7 @@ import to.pubky.maps.write.SleptLevel
 import to.pubky.maps.write.SleptNightChoice
 import to.pubky.maps.write.SleptQuiet
 import to.pubky.maps.write.SleptSpot
+import to.pubky.maps.write.SleptSurroundings
 import to.pubky.maps.write.formatSleptHerePost
 import to.pubky.maps.write.rememberPlaceComposerState
 
@@ -321,6 +322,7 @@ class SleptHereUiTest {
                         onEarlierDateChange = state::updateEarlierDate,
                         onQuietToggle = state::toggleQuiet,
                         onLevelToggle = state::toggleLevel,
+                        onSurroundingsToggle = state::toggleSurroundings,
                         onLegalSignsToggle = state::toggleLegalSigns,
                     )
                 }
@@ -339,13 +341,14 @@ class SleptHereUiTest {
         compose.onNodeWithText("Last night").performClick()
         compose.onNodeWithText("Quiet").performClick()
         compose.onNodeWithText("Level").performClick()
+        compose.onNodeWithText("In nature").performClick()
         compose.onNodeWithText("Overnight allowed").performClick()
         compose.onNodeWithContentDescription("4 stars").performClick()
         compose.onNodeWithText("What was the night like? (optional)").performTextInput("Great view.")
         compose.onNodeWithText("Post").assertIsEnabled().performClick()
 
         assertEquals(
-            "Slept here · 2026-12-30\n★ 4 · Quiet · Level · Overnight allowed\n\nGreat view.",
+            "Slept here · 2026-12-30\n★ 4 · Quiet · Level · In nature · Overnight allowed\n\nGreat view.",
             submittedText,
         )
         assertEquals(0, submittedRating)
@@ -397,6 +400,7 @@ class SleptHereUiTest {
                         onEarlierDateChange = state::updateEarlierDate,
                         onQuietToggle = state::toggleQuiet,
                         onLevelToggle = state::toggleLevel,
+                        onSurroundingsToggle = state::toggleSurroundings,
                         onLegalSignsToggle = state::toggleLegalSigns,
                     )
                 }
@@ -558,6 +562,7 @@ class SleptHereUiTest {
         lateinit var currentMode: ComposerMode
         var currentQuiet: SleptQuiet? = null
         var currentLevel: SleptLevel? = null
+        var currentSurroundings: SleptSurroundings? = null
         var currentSigns: SleptLegalSigns? = null
         var currentRating = 0
         restoration.setContent {
@@ -566,6 +571,7 @@ class SleptHereUiTest {
             currentMode = active.mode
             currentQuiet = active.quiet
             currentLevel = active.level
+            currentSurroundings = active.surroundings
             currentSigns = active.legalSigns
             currentRating = active.rating
             PubkyMapsTheme {
@@ -586,6 +592,7 @@ class SleptHereUiTest {
                     onEarlierDateChange = state::updateEarlierDate,
                     onQuietToggle = state::toggleQuiet,
                     onLevelToggle = state::toggleLevel,
+                    onSurroundingsToggle = state::toggleSurroundings,
                     onLegalSignsToggle = state::toggleLegalSigns,
                 )
                 androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -593,6 +600,7 @@ class SleptHereUiTest {
                         state.openSleptHere()
                         state.toggleQuiet(SleptQuiet.Quiet)
                         state.toggleLevel(SleptLevel.Level)
+                        state.toggleSurroundings(SleptSurroundings.InNature)
                         state.toggleLegalSigns(SleptLegalSigns.Allowed)
                         state.updateRating(9)
                     }
@@ -605,6 +613,7 @@ class SleptHereUiTest {
         assertEquals(ComposerMode.SleptHere, currentMode)
         assertEquals(SleptQuiet.Quiet, currentQuiet)
         assertEquals(SleptLevel.Level, currentLevel)
+        assertEquals(SleptSurroundings.InNature, currentSurroundings)
         assertEquals(SleptLegalSigns.Allowed, currentSigns)
         assertEquals(9, currentRating)
     }
@@ -626,6 +635,7 @@ class SleptHereUiTest {
                                     nightChoice = SleptNightChoice.LastNight,
                                     quiet = SleptQuiet.Quiet,
                                     level = SleptLevel.Level,
+                                    surroundings = SleptSurroundings.InNature,
                                     legalSigns = SleptLegalSigns.Allowed,
                                     rating = 9,
                                 ),
@@ -648,6 +658,54 @@ class SleptHereUiTest {
         assertTrue(dateBounds.right <= maxWidth)
         val signsBounds = compose.onNodeWithText("Overnight allowed").getUnclippedBoundsInRoot()
         assertTrue(signsBounds.right <= maxWidth)
+        val natureBounds = compose.onNodeWithText("In nature").getUnclippedBoundsInRoot()
+        assertTrue(natureBounds.right <= maxWidth)
         assertFalse(compose.onAllNodesWithText("Night").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun composerSaverRestoresAllListLengths() {
+        // Saver backward compatibility for 6-, 12-, 13-, and 14-item saved states.
+        val saver = PlaceComposerState.Saver
+        val s6 = with(saver) { restore(listOf("u1", true, "hi", 4, null, 3)) }
+        assertEquals("u1", s6?.placeUri)
+        assertEquals(null, s6?.activeDraft()?.surroundings)
+
+        val s12 =
+            with(saver) {
+                restore(listOf("u2", true, "", 0, null, null, "SleptHere", "LastNight", "", "Quiet", "Level", "Allowed"))
+            }
+        assertEquals(SleptQuiet.Quiet, s12?.activeDraft()?.quiet)
+        assertEquals(null, s12?.activeDraft()?.surroundings)
+
+        val s13 =
+            with(saver) {
+                restore(listOf("u3", true, "", 0, null, null, "SleptHere", "LastNight", "", "Quiet", "Level", "Allowed", "Exact"))
+            }
+        assertEquals(to.pubky.maps.write.SleptSpot.Exact, s13?.activeDraft()?.spot)
+        assertEquals(null, s13?.activeDraft()?.surroundings)
+
+        val s14 =
+            with(saver) {
+                restore(
+                    listOf(
+                        "u4",
+                        true,
+                        "",
+                        0,
+                        null,
+                        null,
+                        "SleptHere",
+                        "LastNight",
+                        "",
+                        "Quiet",
+                        "Level",
+                        "Allowed",
+                        "Exact",
+                        "InNature",
+                    ),
+                )
+            }
+        assertEquals(SleptSurroundings.InNature, s14?.activeDraft()?.surroundings)
     }
 }

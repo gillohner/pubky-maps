@@ -17,6 +17,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.ResourceView
 import to.pubky.maps.write.SleptLevel
 import to.pubky.maps.write.SleptQuiet
+import to.pubky.maps.write.SleptSurroundings
 import to.pubky.maps.write.formatSleptHerePost
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -1014,5 +1015,179 @@ class StaySpotsTest {
                 c.state.value.filters.overnight
                     .summaryLabel(),
             )
+        }
+
+    @Test
+    fun aSpotIsInNatureOrTownAsMostOfItsStaysSay() {
+        fun stayWithSurroundings(
+            uri: String,
+            night: String,
+            surroundings: SleptSurroundings?,
+            indexedAt: Long = 1_798_000_000_000,
+        ) = PlacePost(
+            uri = uri,
+            author = "author1",
+            kind = "short",
+            content =
+                formatSleptHerePost(
+                    kotlinx.datetime.LocalDate.parse(night),
+                    quiet = SleptQuiet.Quiet,
+                    surroundings = surroundings,
+                ),
+            indexedAt = indexedAt,
+            images = emptyList(),
+        )
+
+        val summary =
+            assertNotNull(
+                staySummaryOf(
+                    listOf(
+                        stayWithSurroundings("pubky://a/1", "2026-12-31", SleptSurroundings.TownOrRoad),
+                        stayWithSurroundings("pubky://b/2", "2026-12-30", SleptSurroundings.InNature),
+                        stayWithSurroundings("pubky://c/3", "2026-12-29", SleptSurroundings.InNature),
+                        stayWithSurroundings("pubky://d/4", "2026-12-28", null),
+                    ),
+                ),
+            )
+        assertEquals(SleptSurroundings.InNature, summary.surroundings)
+        assertEquals(listOf("Quiet", "In\u00A0nature"), summary.groundTexts())
+
+        val tie =
+            assertNotNull(
+                staySummaryOf(
+                    listOf(
+                        stayWithSurroundings("pubky://e/5", "2026-12-31", SleptSurroundings.TownOrRoad),
+                        stayWithSurroundings("pubky://f/6", "2026-12-20", SleptSurroundings.InNature),
+                    ),
+                ),
+            )
+        assertEquals(SleptSurroundings.TownOrRoad, tie.surroundings)
+        assertEquals(listOf("Quiet", "Town\u00A0or\u00A0road"), tie.groundTexts())
+    }
+
+    @Test
+    fun natureKeepsInNatureStaySpotsAndWorksLikeQuiet() =
+        runTest {
+            val view = GeoBox(west = -46.7, south = -23.6, east = -46.6, north = -23.5)
+            val area = SearchArea(centre = GeoPoint(-23.55, -46.65), zoom = 13.0, halfDiagonalMeters = 7_000.0, view = view)
+
+            fun spot(
+                point: GeoPoint,
+                surroundings: SleptSurroundings?,
+                quiet: SleptQuiet? = SleptQuiet.Quiet,
+            ) = staySpot(point).copy(
+                stay =
+                    StaySummary(
+                        count = 1,
+                        lastNight = kotlinx.datetime.LocalDate(2026, 12, 30),
+                        quiet = quiet,
+                        surroundings = surroundings,
+                    ),
+            )
+            val natureSpot = spot(GeoPoint(-23.561, -46.655), SleptSurroundings.InNature, SleptQuiet.Quiet)
+            val noisyNatureSpot = spot(GeoPoint(-23.565, -46.659), SleptSurroundings.InNature, SleptQuiet.Noisy)
+            val townSpot = spot(GeoPoint(-23.571, -46.665), SleptSurroundings.TownOrRoad)
+            val silentSpot = spot(GeoPoint(-23.581, -46.675), null)
+            val c =
+                SearchController(
+                    OvernightSearch(),
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    staySpots = { listOf(natureSpot, noisyNatureSpot, townSpot, silentSpot) },
+                )
+            c.startEditing()
+            c.onQueryChange("overnight", area)
+            c.submit(area)
+            advanceUntilIdle()
+            assertEquals(5, c.state.value.listed.size)
+            assertTrue(c.state.value.listsStaySpots)
+
+            assertTrue(OvernightFilters(nature = true).canListStaySpot)
+            c.toggleOvernightFilter(OvernightFilter.Nature)
+            assertEquals(
+                setOf(natureSpot.uri, noisyNatureSpot.uri),
+                c.state.value.listed
+                    .map { it.place.uri }
+                    .toSet(),
+            )
+            assertEquals(
+                "Nature",
+                c.state.value.filters.overnight
+                    .summaryLabel(),
+            )
+
+            // Combining Quiet + Nature keeps only stay spots that are both quiet and in nature.
+            c.toggleOvernightFilter(OvernightFilter.Quiet)
+            assertEquals(
+                listOf(natureSpot.uri),
+                c.state.value.listed
+                    .map { it.place.uri },
+            )
+            c.toggleOvernightFilter(OvernightFilter.Quiet)
+
+            // Combining Nature + No campsites keeps the stay spot online.
+            c.toggleOvernightFilter(OvernightFilter.NoCampsites)
+            assertEquals(
+                setOf(natureSpot.uri, noisyNatureSpot.uri),
+                c.state.value.listed
+                    .map { it.place.uri }
+                    .toSet(),
+            )
+            c.toggleOvernightFilter(OvernightFilter.NoCampsites)
+
+            // Combining Nature with a non-stay filter (Power) empties the list and stops asking stay spots.
+            c.toggleOvernightFilter(OvernightFilter.Power)
+            assertFalse(c.state.value.filters.overnight.canListStaySpot)
+            assertEquals(emptyList(), c.state.value.listed)
+            c.toggleOvernightFilter(OvernightFilter.Power)
+            c.toggleOvernightFilter(OvernightFilter.Nature)
+
+            // Zoomed out: stay spots are not listed, so Nature is not offered either.
+            val wideArea = SearchArea(centre = area.centre, zoom = 8.0, halfDiagonalMeters = 80_000.0, view = null)
+            c.onQueryChange("overnight", wideArea)
+            c.submit(wideArea)
+            advanceUntilIdle()
+            assertFalse(c.state.value.listsStaySpots)
+
+            // When stay spots cannot be read while online, Nature says the same thing as Quiet.
+            val unreachableController =
+                SearchController(
+                    OvernightSearch(),
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    staySpots = { null },
+                )
+            unreachableController.startEditing()
+            unreachableController.onQueryChange("overnight", area)
+            unreachableController.submit(area)
+            advanceUntilIdle()
+            unreachableController.toggleOvernightFilter(OvernightFilter.Nature)
+            assertEquals(
+                "Nature comes from stays on Pubky, which need a connection",
+                statusLine(unreachableController.state.value),
+            )
+            unreachableController.toggleOvernightFilter(OvernightFilter.Quiet)
+            assertEquals(
+                "Quiet and Nature come from stays on Pubky, which need a connection",
+                statusLine(unreachableController.state.value),
+            )
+
+            // Stays read and none in nature: plain empty message.
+            val emptyStaysController =
+                SearchController(
+                    OvernightSearch(),
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    staySpots = { emptyList() },
+                )
+            emptyStaysController.startEditing()
+            emptyStaysController.onQueryChange("overnight", area)
+            emptyStaysController.submit(area)
+            advanceUntilIdle()
+            emptyStaysController.toggleOvernightFilter(OvernightFilter.Nature)
+            assertEquals("No overnight places match Nature", statusLine(emptyStaysController.state.value))
         }
 }

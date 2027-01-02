@@ -85,8 +85,8 @@ data class SearchState(
     val staySpots: SourceState = SourceState.Idle,
     /**
      * The results are an Overnight search of the map in view, which asks for the stay spots in it
-     * (under a filter that leaves them all out, once it comes off): **Quiet**, which keeps only stay
-     * spots, is offered ([offersQuietFilter]).
+     * (under a filter that leaves them all out, once it comes off): **Quiet** and **Nature**, which
+     * keep only stay spots, are offered ([offersStaySpotFilters]).
      */
     val listsStaySpots: Boolean = false,
     /** Offline maps were searched for a category with required facts (such as `"fuel:lpg"`) that their details lack. */
@@ -538,12 +538,13 @@ data class SearchState(
         get() = filters.overnight.noCampsites || (offersOvernightFilter && resolvedCategory()?.isCampsiteOnlyCategory() != true)
 
     /**
-     * True when the **Quiet** chip should be shown alongside the other overnight chips: only where the
-     * search lists stay spots ([listsStaySpots]), as maps say nothing of noise; not for a text whose
+     * True when stay-spot-only overnight chips (**Quiet**, **Nature**) should be shown alongside
+     * the other overnight chips: only where the search lists stay spots ([listsStaySpots]), as maps
+     * say nothing of noise or natural surroundings; not along a route, not for a text whose
      * results are all overnight sites, nor a view too large to ask.
      */
-    val offersQuietFilter: Boolean
-        get() = filters.overnight.quiet || (offersOvernightFilter && listsStaySpots)
+    val offersStaySpotFilters: Boolean
+        get() = offersOvernightFilter && listsStaySpots
 
     /** True when any chip row (scope, type, EV charger, fuel, overnight or tag filter) is shown over the results. */
     val offersChips: Boolean

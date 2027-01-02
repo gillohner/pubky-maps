@@ -125,7 +125,7 @@ class ForagingFindsScreenshotTest {
         show()
 
         compose.onNodeWithText("Finds on Pubky").assertIsDisplayed()
-        compose.onNodeWithText("3 finds in 2 areas of about 1\u00A0km, not the exact spot").assertIsDisplayed()
+        compose.onNodeWithText("3 finds in 2 areas of about 1\u00A0km, not their exact spots").assertIsDisplayed()
         compose.onNodeWithText("47.36° N, 8.55° E · 2 finds · Chanterelle").assertIsDisplayed()
         compose.onNodeWithText("Share a find").assertIsEnabled()
 
@@ -147,7 +147,7 @@ class ForagingFindsScreenshotTest {
         show()
 
         compose.onNodeWithText("Forecast for an area about 6.8\u00A0mi across").assertIsDisplayed()
-        compose.onNodeWithText("3 finds in 2 areas of about 0.6\u00A0mi, not the exact spot").assertIsDisplayed()
+        compose.onNodeWithText("3 finds in 2 areas of about 0.6\u00A0mi, not their exact spots").assertIsDisplayed()
         compose
             .onNodeWithText(
                 // Rain is a length: inches with miles and feet; the temperature keeps the phone's °C.
@@ -285,20 +285,57 @@ class ForagingFindsScreenshotTest {
         assertEquals(true, sharedFromSheet)
     }
 
-    @Test
-    fun tappedGridFindCellWithoutWeatherOpensGridSummaryAndButton() {
+    private fun seedFindArea() {
         foragingCell = null
         foragingFind = ForagingFindArea(ForagingFindCell(4736, 855), count = 2, speciesHints = listOf("Chanterelle"))
         foragingRegion = CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich"))
         foragingNow = Instant.parse("2026-09-15T10:00:00Z")
+    }
+
+    @Test
+    fun tappedGridFindCellWithoutWeatherOpensGridSummaryAndButton() {
+        seedFindArea()
         show()
 
         compose.onNodeWithText("Foraging area · 47.36° N, 8.55° E").assertIsDisplayed()
         compose.onNodeWithText("An area about 1\u00A0km across, not a find's exact spot").assertIsDisplayed()
         compose.onNodeWithText("2 finds").assertIsDisplayed()
         compose.onNodeWithText("Reported here: Chanterelle").assertIsDisplayed()
-        compose.onNodeWithText("View place").performClick()
+        // The sheet calls it an area; its button says so too (a forest keeps "View place").
+        compose.onNodeWithText("View place").assertDoesNotExist()
+        compose.onNodeWithText("View area").performClick()
         assertEquals("geo:47.36,8.55", openedPlace?.uri)
+    }
+
+    @Test
+    fun findAreaPhoneLight() {
+        seedFindArea()
+        show()
+        captureScreenRoboImage("screenshots/foraging-find-area-phone-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun findAreaPhoneDark() {
+        seedFindArea()
+        show()
+        captureScreenRoboImage("screenshots/foraging-find-area-phone-dark.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-notnight-mdpi")
+    fun findAreaTabletLight() {
+        seedFindArea()
+        show()
+        captureScreenRoboImage("screenshots/foraging-find-area-tablet-light.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
+    fun findAreaTabletDark() {
+        seedFindArea()
+        show()
+        captureScreenRoboImage("screenshots/foraging-find-area-tablet-dark.png")
     }
 
     @Test

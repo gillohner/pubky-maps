@@ -213,7 +213,7 @@ internal fun cantReachLine(names: List<String>): String {
 /** Why the map shows no Bitcoin places while the layer is on: see [MapLayersUi.bitcoinNeedsList]. */
 internal const val BITCOIN_NEEDS_LIST_LINE = "The Bitcoin layer needs a connection once to get its places."
 
-/** Shown in the Layers panel while the Foraging layer is active. */
+/** Shown in the Layers panel while Nature's foraging forecast is pinned to the map. */
 const val FORAGING_LAYER_NOTE = "Foraging: weather and season forecast, not a guarantee. Check local picking rules."
 
 @Composable

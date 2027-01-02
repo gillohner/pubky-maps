@@ -54,15 +54,40 @@ enum class OvernightFilter(
     Laundry("Laundry", setOf("washing_machine", "laundry"), "Your offline maps don't say which sites have a laundry"),
 
     /**
-     * Spots most of whose stays that said how quiet the night was said "Quiet" ([StaySummary.quiet]).
-     * Maps say nothing of noise, so it keeps stay spots alone, and is offered only where a search lists
-     * them ([overnightFilterChips]'s `includeQuiet`): not along a route.
+     * Spots most of whose stays that answered said "Quiet" ([StaySummary.quiet]) or "In nature"
+     * ([StaySummary.surroundings]). Maps say nothing of noise or surroundings, so they keep stay
+     * spots alone, and are offered only where a search lists them ([overnightFilterChips]'s
+     * `includeStaySpotFilters`): not along a route, zoomed out, or on a plain-text search.
      */
     Quiet("Quiet"),
+    Nature("Nature"),
     OpenNow("Open now"),
     AllYear("Open all year"),
     NoCampsites("No campsites"),
+    ;
+
+    /** True when this filter reads only Pubky stay posts (`Slept here`), never OpenStreetMap tags. */
+    val isStaySpotFilter: Boolean
+        get() = this == Quiet || this == Nature
 }
+
+/**
+ * Visible [OvernightFilter]s for chip rows and icon bars: omits `No campsites` unless
+ * [includeNoCampsites] or selected, and omits stay-spot-only filters (`Quiet`, `Nature`) unless
+ * [includeStaySpotFilters] or that filter is already selected.
+ */
+internal fun visibleOvernightFilters(
+    filters: OvernightFilters,
+    includeNoCampsites: Boolean,
+    includeStaySpotFilters: Boolean,
+): List<OvernightFilter> =
+    OvernightFilter.entries.filter { filter ->
+        when {
+            filter == OvernightFilter.NoCampsites -> includeNoCampsites || filters.noCampsites
+            filter.isStaySpotFilter -> includeStaySpotFilters || filters.isSelected(filter)
+            else -> true
+        }
+    }
 
 /**
  * The [OvernightFilter]s whose [OvernightFilter.factKeys] no offline map around [area] holds: areas saved
@@ -92,16 +117,19 @@ data class OvernightFilters(
     val dogs: Boolean = false,
     val laundry: Boolean = false,
     val quiet: Boolean = false,
+    val nature: Boolean = false,
     val openNow: Boolean = false,
     val allYear: Boolean = false,
     val noCampsites: Boolean = false,
 ) {
     val active: Boolean
-        get() = free || power || water || dump || toilets || showers || dogs || laundry || quiet || openNow || allYear || noCampsites
+        get() =
+            free || power || water || dump || toilets || showers || dogs || laundry || quiet || nature || openNow || allYear ||
+                noCampsites
 
     /**
      * Whether a stay spot ([StaySpotSource]) can pass: it says nothing of fees, services or hours, so any
-     * filter but Quiet and No campsites leaves every spot out, and then none is asked.
+     * filter but Quiet, Nature and No campsites leaves every spot out, and then none is asked.
      */
     val canListStaySpot: Boolean
         get() = !(free || power || water || dump || toilets || showers || dogs || laundry || openNow || allYear)
@@ -117,6 +145,7 @@ data class OvernightFilters(
             OvernightFilter.Dogs -> dogs
             OvernightFilter.Laundry -> laundry
             OvernightFilter.Quiet -> quiet
+            OvernightFilter.Nature -> nature
             OvernightFilter.OpenNow -> openNow
             OvernightFilter.AllYear -> allYear
             OvernightFilter.NoCampsites -> noCampsites
@@ -133,6 +162,7 @@ data class OvernightFilters(
             OvernightFilter.Dogs -> copy(dogs = !dogs)
             OvernightFilter.Laundry -> copy(laundry = !laundry)
             OvernightFilter.Quiet -> copy(quiet = !quiet)
+            OvernightFilter.Nature -> copy(nature = !nature)
             OvernightFilter.OpenNow -> copy(openNow = !openNow)
             OvernightFilter.AllYear -> copy(allYear = !allYear)
             OvernightFilter.NoCampsites -> copy(noCampsites = !noCampsites)
@@ -146,6 +176,9 @@ data class OvernightFilters(
     /** The line for an empty list when a chosen filter reads tags that offline maps lack ([without]); null otherwise. */
     fun offlineMissingLine(without: Set<OvernightFilter>): String? =
         OvernightFilter.entries.firstOrNull { isSelected(it) && it in without }?.offlineLine
+
+    /** Active stay-spot-only filters (`Quiet`, `Nature`), in display order. */
+    fun selectedStaySpotFilters(): List<OvernightFilter> = OvernightFilter.entries.filter { it.isStaySpotFilter && isSelected(it) }
 }
 
 /** Active filter chips over the current results ([SearchState.filters]). */

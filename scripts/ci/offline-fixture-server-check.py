@@ -362,31 +362,85 @@ with tempfile.TemporaryDirectory() as tmp:
                 trunc_sock.shutdown(socket.SHUT_WR)
                 eof = trunc_sock.recv(4096)
                 expect(eof == b"", f"truncated POST body did not close cleanly: {eof!r}")
+            after_bad_posts = len([l for l in log_path.read_text(encoding="utf-8").splitlines() if l.strip()])
+            expect(
+                after_bad_posts == before_bad_posts,
+                f"unframed/truncated POST requests logged unexpected entries: {before_bad_posts} -> {after_bad_posts}",
+            )
             # Framed malformed /overpass queries return 400 without logging or dropping keep-alive.
             c_bad_query = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c_bad_query.request("GET", "/light.json")
+            r_init = c_bad_query.getresponse()
+            r_init.read()
+            bad_query_addr = c_bad_query.sock.getsockname() if c_bad_query.sock else None
+            expect(r_init.status == 200 and bad_query_addr is not None, "initial GET /light.json before 400 check failed")
+            before_bad_queries = len([l for l in log_path.read_text(encoding="utf-8").splitlines() if l.strip()])
             for label, body_q in (
                 ("empty body", ""),
                 ("bad bbox", "data=[out:csv(::type,::id;false)][bbox:bad];out;"),
+                ("nan bbox", "data=[out:csv(::type,::id;false)][bbox:nan,0,1,1];out;"),
+                ("inf bbox", "data=[out:csv(::type,::id;false)][bbox:0,inf,1,1];out;"),
+                ("-inf bbox", "data=[out:csv(::type,::id;false)][bbox:0,-inf,1,1];out;"),
+                ("1e308 lon bbox", "data=[out:csv(::type,::id;false)][bbox:0,0,1,1e308];out;"),
+                ("1e308 lat bbox", "data=[out:csv(::type,::id;false)][bbox:0,0,1e308,1];out;"),
+                ("out-of-range bbox", "data=[out:csv(::type,::id;false)][bbox:-91,0,1,181];out;"),
+                ("huge world bbox", "data=[out:csv(::type,::id;false)][bbox:-90,-180,90,180];out;"),
+                ("oversized regional bbox", "data=[out:csv(::type,::id;false)][bbox:0,0,50,50];out;"),
+            ):
+                try:
+                    c_bad_query.request(
+                        "POST",
+                        "/overpass",
+                        body=body_q,
+                        headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    )
+                    r_bad = c_bad_query.getresponse()
+                    r_bad.read()
+                    conn_hdr = (r_bad.getheader("Connection") or "").lower()
+                    cur_addr = c_bad_query.sock.getsockname() if c_bad_query.sock else None
+                    expect(
+                        r_bad.status == 400 and r_bad.version == 11 and conn_hdr != "close" and cur_addr == bad_query_addr,
+                        f"framed /overpass with {label} did not stay open with 400: "
+                        f"status={r_bad.status} ver={r_bad.version} conn={conn_hdr!r} addr={cur_addr} vs {bad_query_addr}",
+                    )
+                except (http.client.HTTPException, OSError) as exc:
+                    expect(False, f"framed /overpass with {label} failed on socket: {exc}")
+                    c_bad_query.close()
+                    c_bad_query = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c_bad_query.request("GET", "/light.json")
+                    c_bad_query.getresponse().read()
+                    bad_query_addr = c_bad_query.sock.getsockname() if c_bad_query.sock else None
+            after_bad_queries = len([l for l in log_path.read_text(encoding="utf-8").splitlines() if l.strip()])
+            expect(
+                after_bad_queries == before_bad_queries,
+                f"rejected POST queries logged unexpected entries: {before_bad_queries} -> {after_bad_queries}",
+            )
+            for label, body_ok in (
+                ("near-pole bbox", "data=[out:csv(::type,::id;false)][bbox:88,0,90,1];out;make end;out;"),
+                ("antimeridian bbox", "data=[out:csv(::type,::id;false)][bbox:-10,179.9,-9.9,-179.9];out;make end;out;"),
             ):
                 c_bad_query.request(
                     "POST",
                     "/overpass",
-                    body=body_q,
+                    body=body_ok,
                     headers={"Content-Type": "application/x-www-form-urlencoded"},
                 )
-                r_bad = c_bad_query.getresponse()
-                r_bad.read()
-                expect(r_bad.status == 400, f"framed /overpass with {label} returned {r_bad.status}, expected 400")
-            after_bad_posts = len([l for l in log_path.read_text(encoding="utf-8").splitlines() if l.strip()])
-            expect(
-                after_bad_posts == before_bad_posts,
-                f"rejected POST requests logged unexpected entries: {before_bad_posts} -> {after_bad_posts}",
-            )
+                r_edge = c_bad_query.getresponse()
+                edge_body = r_edge.read().decode("utf-8")
+                cur_addr = c_bad_query.sock.getsockname() if c_bad_query.sock else None
+                expect(
+                    r_edge.status == 200 and "end\t1" in edge_body and cur_addr == bad_query_addr,
+                    f"valid /overpass with {label} failed: status={r_edge.status} addr={cur_addr} body={edge_body!r}",
+                )
             c_bad_query.request("GET", "/light.json")
             r_after_bad = c_bad_query.getresponse()
             r_after_bad.read()
+            after_addr = c_bad_query.sock.getsockname() if c_bad_query.sock else None
             c_bad_query.close()
-            expect(r_after_bad.status == 200, f"keep-alive broke after 400 /overpass: status={r_after_bad.status}")
+            expect(
+                r_after_bad.status == 200 and after_addr == bad_query_addr,
+                f"keep-alive broke after 400 /overpass: status={r_after_bad.status} addr={after_addr} vs {bad_query_addr}",
+            )
             c_post_ok = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             c_post_ok.request("GET", "/light.json")
             r_post_ok = c_post_ok.getresponse()
@@ -410,6 +464,24 @@ with tempfile.TemporaryDirectory() as tmp:
     srv_mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(srv_mod)
+    for bad_label, coords in (
+        ("nan lat", (float("nan"), 0.0)),
+        ("inf lon", (0.0, float("inf"))),
+        ("1e308 lon", (0.0, 1e308)),
+        ("1e308 lat", (1e308, 0.0)),
+        ("lat < -90", (-91.0, 0.0)),
+        ("lon > 180", (0.0, 181.0)),
+    ):
+        try:
+            srv_mod.tile_of(*coords)
+        except ValueError:
+            pass
+        except Exception as exc:
+            expect(False, f"tile_of({bad_label}) raised {type(exc).__name__} instead of ValueError: {exc}")
+        else:
+            expect(False, f"tile_of({bad_label}) did not raise ValueError")
+    expect(srv_mod.tile_of(-90.0, -180.0) == (0, 16384), f"tile_of(-90, -180) unexpected: {srv_mod.tile_of(-90.0, -180.0)}")
+    expect(srv_mod.tile_of(90.0, 180.0) == (16384, 0), f"tile_of(90, 180) unexpected: {srv_mod.tile_of(90.0, 180.0)}")
     inproc_log = tmp_path / "inproc.jsonl"
     with contextlib.redirect_stderr(io.StringIO()), srv_mod.FixtureServer(("127.0.0.1", 0), srv_mod.Handler, str(inproc_log)) as inproc_srv:
         thread = threading.Thread(target=inproc_srv.serve_forever, daemon=True)

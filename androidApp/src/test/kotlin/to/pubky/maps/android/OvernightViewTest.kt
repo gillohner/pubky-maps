@@ -1328,6 +1328,60 @@ class OvernightViewTest {
         assertEquals(0, pager.currentPage)
     }
 
+    @Test
+    fun zoomedOutOvernightViewOmitsQuietAndNatureFilters() {
+        val search =
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1),
+                overnightView = true,
+                listsStaySpots = false,
+                focusedOvernightUri = spot1.place.uri,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        compose.setContent { Harness(search = search, actions = SearchActions()) }
+        compose.waitForIdle()
+
+        val row =
+            SemanticsMatcher("overnight filter row without stay filters") {
+                it.config.getOrNull(SemanticsProperties.CollectionInfo)?.columnCount == OvernightFilter.entries.size - 2
+            }
+        compose.onNode(hasScrollToNodeAction() and row).performScrollToNode(hasContentDescription(OvernightFilter.OpenNow.label))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(OvernightFilter.Quiet.label).assertDoesNotExist()
+        compose.onNodeWithContentDescription(OvernightFilter.Nature.label).assertDoesNotExist()
+    }
+
+    @Test
+    fun zoomedOutOvernightViewKeepsSelectedNatureFilterOnlyToClearIt() {
+        val search =
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = emptyList(),
+                overnightView = true,
+                listsStaySpots = false,
+                filters = SearchFilters(overnight = OvernightFilters(nature = true)),
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        compose.setContent { Harness(search = search, actions = SearchActions()) }
+        compose.waitForIdle()
+
+        val row =
+            SemanticsMatcher("overnight filter row keeping selected Nature only") {
+                it.config.getOrNull(SemanticsProperties.CollectionInfo)?.columnCount == OvernightFilter.entries.size - 1
+            }
+        compose.onNode(hasScrollToNodeAction() and row).performScrollToNode(hasContentDescription(OvernightFilter.Nature.label))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(OvernightFilter.Nature.label).assertIsOn()
+        compose.onNodeWithContentDescription(OvernightFilter.Quiet.label).assertDoesNotExist()
+    }
+
     /** The filter row: the one list with a column for each filter (its first item may have scrolled away). */
     private val filterRow =
         SemanticsMatcher("a row of every overnight filter") {

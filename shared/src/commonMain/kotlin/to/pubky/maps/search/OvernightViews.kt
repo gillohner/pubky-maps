@@ -129,7 +129,8 @@ internal fun formatOvernightRating(stars: Double): String {
 
 /**
  * Single horizontal row of icon filter buttons (`Free`, then the icons of the other [OvernightFilter]s;
- * `No campsites` only when [includeNoCampsites], `Quiet` only when [includeQuiet]) shown in the Overnight view; it scrolls sideways where the screen is narrower, fading out towards a
+ * `No campsites` only when [includeNoCampsites], `Quiet` and `Nature` only when [includeStaySpotFilters])
+ * shown in the Overnight view; it scrolls sideways where the screen is narrower, fading out towards a
  * side while more filters follow there (a filter in view can end just inside the screen's edge). As
  * wide as its filters unless [modifier] says otherwise: beside the bar an empty end would keep touches
  * from the map.
@@ -138,16 +139,14 @@ internal fun formatOvernightRating(stars: Double): String {
 fun OvernightFilterIconRow(
     filters: OvernightFilters,
     includeNoCampsites: Boolean,
-    includeQuiet: Boolean,
+    includeStaySpotFilters: Boolean,
     onToggle: (OvernightFilter) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = Space.lg, vertical = Space.xs),
 ) {
     val visibleFilters =
-        remember(includeNoCampsites, includeQuiet) {
-            OvernightFilter.entries.filter {
-                (it != OvernightFilter.NoCampsites || includeNoCampsites) && (it != OvernightFilter.Quiet || includeQuiet)
-            }
+        remember(filters, includeNoCampsites, includeStaySpotFilters) {
+            visibleOvernightFilters(filters, includeNoCampsites, includeStaySpotFilters)
         }
     val listState = rememberLazyListState()
     KeepFocusClearOfEdgeFade {
@@ -256,6 +255,10 @@ private fun OvernightFilterIcon(
 
         OvernightFilter.Quiet -> {
             Icon(AppIcons.Bedtime, contentDescription = null, tint = tint)
+        }
+
+        OvernightFilter.Nature -> {
+            Icon(AppIcons.Forest, contentDescription = null, tint = tint)
         }
 
         OvernightFilter.OpenNow -> {

@@ -382,8 +382,9 @@ Map data, the list of missing parts, a foraging forecast or a place's post compo
   outside packs, any cached 7-day Overpass cells draw or the notice says "Transit needs a
   connection". A user-replaced **Transit layer** tile list continues to draw custom raster tiles. Bitcoin draws from the phone, Outdoor essentials from the base map's tiles,
   Wheelchair access, Vegan and Motorhomes from Overpass online or from your regions and areas offline (below),
-  Hiking's `sac_scale` trail lines from Overpass online from zoom 14, and Foraging from Open-Meteo
-  online from zoom 10 (with forest leaf types from Overpass from zoom 14). A layer's credit shows
+  Hiking's `sac_scale` trail lines from Overpass online from zoom 14, and Nature's foraging
+  forecast from Open-Meteo online from zoom 10 (with forest leaf types from Overpass from zoom 14).
+  A layer's credit shows
   in **Map data** while it is drawn (Overpass Transit credits OpenStreetMap). A layer that is off asks nothing. Pubky places off also stops
   asking Pinakes for the places in view.
 - When no server of a layer's list answers, one line under the toggles names every such layer
@@ -391,8 +392,10 @@ Map data, the list of missing parts, a foraging forecast or a place's post compo
   says "Can't reach map layers" (street-level photos keep their own "Can't reach street-level
   photos", Bitcoin "Can't reach the Bitcoin layer", Wheelchair access "Can't reach wheelchair
   access", Vegan "Can't reach the vegan layer", Motorhomes "Can't reach the motorhomes layer",
-  Hiking's Overpass trail lines "Can't reach trail conditions" and Foraging "Can't reach the
-  foraging forecast") until a server answers or the layer is switched off. Each raster and elevation server carries its own pixel tile size, zoom range, and
+  Hiking's Overpass trail lines "Can't reach trail conditions" and Nature's foraging forecast,
+  with its forest leaf types, "Can't reach the foraging forecast") until a server answers or the
+  layer is switched off. For Nature, the panel line names the forecast only while Nature is pinned,
+  and the notice stays until Nature is closed and not pinned. Each raster and elevation server carries its own pixel tile size, zoom range, and
   (where bounded) coverage boxes: on 2x+ phone screens, `512 px` Mapterhorn
   elevation tiles declare `256 dp` and `256 px` AWS/Satellite imagery declare `128 dp` so
   MapLibre draws sharply (at the cost of four times the tiles for `256 px` Satellite/AWS sources,
@@ -601,17 +604,18 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   via `by_ids` so several people tagging the same place add up, and merges any recent typed
   `Found` posts (within 12 months when experimental typed posts are on). Every shown find is
   snapped to a 0.01° grid cell (about 1.1 km north–south) and drawn as a tinted grid square with a
-  centre tag badge under street names; like the rest of the Foraging layer, it is off in Offline
+  centre tag badge under street names; like the rest of Nature's foraging forecast, it is off in Offline
   mode or without a connection. A foraging tag placed directly on an exact pin or node elsewhere
-  remains public at that resource, while the foraging layer draws and opens everything rounded to
+  remains public at that resource, while Nature draws and opens everything rounded to
   ~1 km.
-- Tapping a 0.01° grid badge opens **Foraging forecast** for that ~1 km cell (**View place**
+- Tapping a 0.01° grid badge opens **Foraging forecast** for that find area about 1 km across (**View area**
   opens its public `geo:` place page where community Tags and Posts collect). The 0.1° cell sheet
   lists loaded grid finds under **Finds on Pubky** (with **Try again** if Pubky places could not be
   reached, stacking cleanly below on narrow or large-font screens) and offers **Share a find**; the
   forest sheet offers the same **Share a find** beside **View place**. The sheet and the picker
   name no grid: they say "Forecast for an area about 11 km across", "3 finds in 2 areas of about
-  1 km, not the exact spot" and "An area about 1 km across, not a find's exact spot", each size
+  1 km, not their exact spots" ("not its exact spot" for one find) and "An area about 1 km
+  across, not a find's exact spot", each size
   in the distance unit of Settings (about 6.8 mi and 0.6 mi in miles), and the weather as "Rain in
   the last 14 days: 42 mm, 14 mm of it in the last 5 days · Last 7 days: average 14 °C, low 8 °C".
   The temperatures follow the phone's temperature unit (Android 14's Regional preferences, else the

@@ -164,6 +164,21 @@ internal fun foragingRulesAreaNote(unit: DistanceUnit): String =
     "These rules are for the middle of the surrounding forecast area (about ${foragingForecastAreaSize(unit)} across); " +
         "another canton or country may start inside it."
 
+/**
+ * The line over the Nature sheet's finds: how many finds in how many areas of about 1 km, and that
+ * this layer shows none at its exact spot ("its exact spot" for one find, "their exact spots" for more).
+ */
+internal fun foragingFindsSummary(
+    finds: Int,
+    areas: Int,
+    unit: DistanceUnit,
+): String {
+    val findWord = if (finds == 1) "find" else "finds"
+    val areaWord = if (areas == 1) "area" else "areas"
+    val spot = if (finds == 1) "not its exact spot" else "not their exact spots"
+    return "$finds $findWord in $areas $areaWord of about ${foragingFindAreaSize(unit)}, $spot"
+}
+
 /** What the sheet and the picker say about an area of finds: its size, and that this layer shows no find at its exact spot. */
 internal fun foragingFindAreaNote(unit: DistanceUnit): String =
     "An area about ${foragingFindAreaSize(unit)} across, not a find's exact spot"
@@ -1104,8 +1119,9 @@ internal fun ForagingForecastBodyContent(
                 }
                 if (onOpenForestPlace != null) {
                     Spacer(Modifier.height(Space.sm))
+                    // "area", as the sheet names it: a 1 km square, not one place.
                     OutlinedButton(onClick = { onOpenForestPlace(activeFind.cell.toPlaceRef()) }) {
-                        Text("View place")
+                        Text("View area")
                     }
                 }
             } else {
@@ -1145,12 +1161,8 @@ internal fun ForagingForecastBodyContent(
                         Spacer(Modifier.height(Space.xs))
                     }
                     if (finds.isNotEmpty()) {
-                        val totalFinds = finds.sumOf { it.count }
-                        val areaWord = if (finds.size == 1) "area" else "areas"
-                        val findWord = if (totalFinds == 1) "find" else "finds"
                         Text(
-                            "$totalFinds $findWord in ${finds.size} $areaWord of about " +
-                                "${foragingFindAreaSize(currentDistanceUnit)}, not the exact spot",
+                            foragingFindsSummary(finds.sumOf { it.count }, finds.size, currentDistanceUnit),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
