@@ -586,7 +586,7 @@ class DeparturesSectionTest {
                 onOpenIn = {},
                 onOpenLink = {},
                 onLoadMorePosts = {},
-                onSelectDeparture = {},
+                onSelectDeparture = { _, _ -> },
                 departures = DeparturesState(TransitStop("Berlin Hauptbahnhof", berlinPoint), berlinBoard, loading = false),
             )
         var fontScale by mutableStateOf(2f)
@@ -678,7 +678,7 @@ class DeparturesSectionTest {
                 onOpenIn = {},
                 onOpenLink = {},
                 onLoadMorePosts = {},
-                onSelectDeparture = {},
+                onSelectDeparture = { _, _ -> },
                 departures = DeparturesState(stop, mixedBoard, loading = false),
             )
         var widthDp by mutableIntStateOf(412)
