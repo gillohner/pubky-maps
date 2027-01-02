@@ -90,4 +90,32 @@ class CategoryLabelsTest {
         assertEquals("Bakery", label("shop", "bakery;pastry"))
         assertNull(categoryOf("tourism", " ; ", photonType = null))
     }
+
+    @Test
+    fun semicolonDelimitedStopTagsWinOverEarlierNonStopValuesAndSkipUnlabelledTokens() {
+        assertEquals("Bus stop", label("highway", "crossing;bus_stop"))
+        assertEquals("Bus stop", label("highway", "traffic_signals;bus_stop"))
+        assertEquals("Bus stop", label("highway", "bus_stop;crossing"))
+        assertEquals("Platform", label("highway", "crossing;platform"))
+        assertEquals("Stop", label("highway", "crossing;stop"))
+        assertEquals("Tram stop", label("railway", "level_crossing;tram_stop"))
+        assertEquals("Station", label("railway", "switch;station"))
+        assertEquals("Platform", label("public_transport", "no;platform"))
+        assertEquals("Stop position", label("public_transport", "stop_position;platform"))
+        assertEquals("Bus station", label("amenity", "parking;bus_station"))
+        assertEquals("Ferry terminal", label("amenity", "cafe;ferry_terminal"))
+        assertEquals("Crossing", label("highway", "___;crossing"))
+        assertEquals("Bus stop", label(" HIGHWAY ", "crossing;BUS_STOP"))
+        assertEquals("Bakery", label("shop", "___;bakery"))
+        assertEquals("Street", categoryOf("highway", "crossing;bus_stop", photonType = "street"))
+        assertEquals("Street", categoryOf("highway", "___", photonType = "street"))
+        assertNull(categoryOf("highway", " ; ", photonType = "street"))
+        assertNull(categoryOf(null, "bus_stop", photonType = null))
+        assertNull(categoryOf(" ", "bus_stop", photonType = null))
+        assertNull(label("highway", "___"))
+        assertNull(label("shop", "___"))
+        assertNull(label("place", "___"))
+        assertNull(label("___", "yes"))
+        assertNull(label(" BOUNDARY ", "administrative;bus_stop"))
+    }
 }

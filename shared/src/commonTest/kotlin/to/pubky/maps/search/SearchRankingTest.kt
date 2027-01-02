@@ -1210,6 +1210,85 @@ class SearchRankingTest {
     }
 
     @Test
+    fun aStopWhoseSemicolonListStartsWithANonStopIsLabelledAsAStopAndFoldedWithin150Metres() {
+        val crossingFirstStop = OsmId(OsmType.Node, 8111)
+        val plainStop = OsmId(OsmType.Node, 8112)
+        val platform = OsmId(OsmType.Node, 8113)
+        val farTrafficStop = OsmId(OsmType.Node, 8114)
+        val area = SearchArea(GeoPoint(35.6590, 139.7006), 16.0, halfDiagonalMeters = 800.0)
+        val tokyo =
+            listOf(
+                photonPlace(crossingFirstStop.id, "渋谷駅前", 35.65900, 139.70060, rank = 0, key = "highway", value = "crossing;bus_stop"),
+                photonPlace(plainStop.id, "渋谷駅前", 35.65910, 139.70070, rank = 1, key = "highway", value = "bus_stop"),
+                photonPlace(platform.id, "渋谷駅前", 35.65905, 139.70050, rank = 2, key = "public_transport", value = "platform"),
+                // 400 m away: another stop of that name and tag, kept by distance alone.
+                photonPlace(
+                    farTrafficStop.id,
+                    "渋谷駅前",
+                    35.66260,
+                    139.70060,
+                    rank = 3,
+                    key = "highway",
+                    value = "traffic_signals;bus_stop",
+                ),
+            )
+        val rows = SearchRanking.rank("渋谷駅前", area, tokyo, emptyList())
+        assertEquals(listOf(crossingFirstStop, farTrafficStop), rows.map { it.place.osm })
+        assertTrue(rows.all { it.place.category == "Bus stop" && it.prominence == Prominence.Minor })
+
+        val plainFirst =
+            listOf(
+                photonPlace(plainStop.id, "渋谷駅前", 35.65910, 139.70070, rank = 0, key = "highway", value = "bus_stop"),
+                photonPlace(crossingFirstStop.id, "渋谷駅前", 35.65900, 139.70060, rank = 1, key = "highway", value = "crossing;bus_stop"),
+            )
+        val foldedIntoPlain = SearchRanking.rank("渋谷駅前", area, plainFirst, emptyList())
+        assertEquals(listOf(plainStop), foldedIntoPlain.map { it.place.osm })
+
+        val tramStop = OsmId(OsmType.Node, 8115)
+        val offlineTramStop =
+            SearchRanking.rank(
+                query = "Dam",
+                area = area,
+                photon = emptyList(),
+                pinakes = emptyList(),
+                offline =
+                    listOf(
+                        OfflinePlace(
+                            name = "Dam",
+                            osm = tramStop,
+                            key = "highway",
+                            value = "crossing;bus_stop",
+                            category = categoryOf("highway", "crossing;bus_stop", null),
+                            point = GeoPoint(35.65900, 139.70060),
+                            facts = mapOf("tram" to "yes"),
+                        ),
+                    ),
+            )
+        assertEquals("Tram stop", offlineTramStop.single().place.category)
+
+        val photonTramStop =
+            SearchRanking.rank(
+                query = "Dam",
+                area = area,
+                photon =
+                    listOf(
+                        photonPlace(
+                            tramStop.id,
+                            "Dam",
+                            35.65900,
+                            139.70060,
+                            rank = 0,
+                            key = "highway",
+                            value = "crossing;bus_stop",
+                        ),
+                    ),
+                pinakes = emptyList(),
+                keptFacts = mapOf(tramStop to mapOf("tram" to "yes")),
+            )
+        assertEquals("Tram stop", photonTramStop.single().place.category)
+    }
+
+    @Test
     fun overnightVehicleLengthAndPinakesTagRulesAndMergedPhotonAddressWorkEndToEnd() {
         val bern =
             SearchArea(

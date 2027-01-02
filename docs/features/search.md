@@ -78,7 +78,8 @@ With an empty field the page shows, in this order:
 
 - The same OpenStreetMap place from both sources is one result. A stop and the platforms, stop
   positions, poles and stops of the same kind with its name within 150 m are one stop, also when
-  the stop's tag lists more values (`highway=bus_stop;crossing`); farther away they are rows of
+  the stop's tag lists more values (`highway=bus_stop;crossing`, or `highway=crossing;bus_stop`,
+  which is labelled "Bus stop" rather than "Crossing"); farther away they are rows of
   their own. When kept offline details tag a street-level stop with vehicle modes (`tram`,
   `light_rail`, `bus`, `monorail`, ...), the result row and saved recent search show that kind
   (`"Tram stop"` instead of `"Bus stop"`) without a new request.

@@ -1621,26 +1621,60 @@ private val LANDMARK_SCHEMA_TYPES =
         "CollegeOrUniversity",
     )
 
-/** A short label for a place's OSM tag ("Museum", "Bus stop", "Street", "Bakery"; see [TAG_LABELS]). */
+private val STOP_CATEGORY_VALUES: Map<String, Set<String>> =
+    buildMap {
+        putAll(TRANSIT_TAGS)
+        put("highway", TRANSIT_TAGS.getValue("highway") + "stop")
+        put("public_transport", setOf("platform", "stop_position", "stop_area", "pole", "station"))
+    }
+
+/**
+ * A short label for a place's OSM tag ("Museum", "Bus stop", "Street", "Bakery"; see [TAG_LABELS]).
+ * A `;` list uses the first value that has a label, choosing a transit stop value before others so
+ * `highway=crossing;bus_stop` is labelled `"Bus stop"` and folds with nearby same-name stops.
+ */
 internal fun categoryOf(
     key: String?,
     value: String?,
     photonType: String?,
 ): String? {
-    if (key == null || value == null) return null
-    val rawPrimary = value.split(';').firstNotNullOfOrNull { it.trim().ifEmpty { null } } ?: return null
-    val primary = rawPrimary.lowercase()
-    return when {
-        key == "highway" && photonType == "street" -> "Street"
-        key == "place" -> humanize(rawPrimary)
-        "$key/$primary" in TAG_LABELS -> TAG_LABELS.getValue("$key/$primary")
-        key == "building" && primary == "yes" -> "Building"
-        key == "shop" && primary == "yes" -> "Shop"
-        key == "shop" -> "${humanize(primary)} shop"
-        key == "boundary" -> null
-        primary == "yes" -> humanize(key)
-        else -> humanize(primary)
+    val normalizedKey = key?.trim()?.lowercase()?.ifEmpty { null } ?: return null
+    if (value == null || normalizedKey == "boundary") return null
+    val isStreet = normalizedKey == "highway" && photonType == "street"
+    if (';' !in value) {
+        val rawPrimary = value.trim().ifEmpty { return null }
+        return if (isStreet) "Street" else categoryForSingleValue(normalizedKey, rawPrimary)
     }
+    val tokens = value.split(';').mapNotNull { it.trim().ifEmpty { null } }
+    if (tokens.isEmpty()) return null
+    if (isStreet) return "Street"
+    val stopValues = STOP_CATEGORY_VALUES[normalizedKey]
+    if (stopValues != null) {
+        for (token in tokens) {
+            if (token.lowercase() in stopValues) {
+                categoryForSingleValue(normalizedKey, token)?.let { return it }
+            }
+        }
+    }
+    return tokens.firstNotNullOfOrNull { categoryForSingleValue(normalizedKey, it) }
+}
+
+private fun categoryForSingleValue(
+    normalizedKey: String,
+    rawValue: String,
+): String? {
+    val lower = rawValue.lowercase()
+    val label =
+        when {
+            normalizedKey == "place" -> humanize(rawValue)
+            "$normalizedKey/$lower" in TAG_LABELS -> TAG_LABELS.getValue("$normalizedKey/$lower")
+            normalizedKey == "building" && lower == "yes" -> "Building"
+            normalizedKey == "shop" && lower == "yes" -> "Shop"
+            normalizedKey == "shop" -> humanize(lower).ifEmpty { null }?.let { "$it shop" }
+            lower == "yes" -> humanize(normalizedKey)
+            else -> humanize(lower)
+        }
+    return label?.ifEmpty { null }
 }
 
 /** "bus_stop" -> "Bus stop". */
