@@ -93,7 +93,6 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.StreetPhotoLayerState
 import to.pubky.maps.place.StreetViewStart
 import to.pubky.maps.place.foragingCellOf
-import to.pubky.maps.place.summarizeForests
 import to.pubky.maps.place.title
 import to.pubky.maps.routes.showSavedRouteMessage
 import to.pubky.maps.routing.AlternativeRouteOption
@@ -1405,12 +1404,18 @@ internal fun MapRouteOverlaysAndScreen(
     val centerLat = map.restState.value?.lat ?: context.startView?.lat ?: map.mapState.cameraPosition.center.latitude
     val centerLon = map.restState.value?.lon ?: context.startView?.lon ?: map.mapState.cameraPosition.center.longitude
     val centerCell = foragingCellOf(centerLat, centerLon)
+    // Read from the camera, so Nature opened close in never says "Zoom in" before the layer's first look.
+    val natureZoomedOut by remember(map.mapState) {
+        derivedStateOf { !(map.mapState.cameraPosition.zoom reaches ForagingLayer.MIN_ZOOM) }
+    }
     val themeRegionCell =
-        if (activeTheme == MapTheme.Nature && map.layerChoice.usable && !(foraging.layerState?.zoomedOut == true)) {
-            foraging.activeCell ?: centerCell
-        } else {
-            null
-        }
+        natureRegionCell(
+            open = activeTheme == MapTheme.Nature,
+            usable = map.layerChoice.usable,
+            zoomedOut = natureZoomedOut,
+            held = map.layerHeld.value,
+            centerCell = centerCell,
+        )
     val pickedForagingCell =
         foragingIdleEffects(
             mapState = map.mapState,
@@ -1697,122 +1702,19 @@ internal fun MapRouteOverlaysAndScreen(
                 regions.onOpenOfflineMaps,
             )
         }
-    LaunchedEffect(context.tracks.track, map.collectionData) {
-        if (context.tracks.track != null || map.collectionData != null) {
-            ui.activeThemeState.value = null
-        }
-    }
-    SystemBack(
-        enabled =
-            activeTheme != null &&
-                !hasPlacePage &&
-                !foraging.pickingFind &&
-                areaPicker == null &&
-                !session.guiding &&
-                ui.tappedTransitRouteState.value == null &&
-                map.collectionData == null &&
-                context.tracks.track == null &&
-                !session.searchOpen,
-    ) {
-        if (foraging.selectedForest != null || foraging.selectedFind != null) {
-            foraging.closeSheets()
-        } else {
-            ui.activeThemeState.value = null
-            foraging.clearSelection()
-        }
-    }
     val themeUi =
-        if (activeTheme == MapTheme.Nature) {
-            val zoomedOut =
-                foraging.layerState?.zoomedOut
-                    ?: !(map.mapState.cameraPosition.zoom reaches ForagingLayer.MIN_ZOOM)
-            val forecastVisible = map.layerChoice.usable && !zoomedOut
-            val activeForecast =
-                if (!forecastVisible) {
-                    null
-                } else {
-                    foraging.selectedForaging
-                        ?: foraging.layerState?.cells?.firstOrNull { it.cell == centerCell }
-                        ?: places?.foraging?.forecastOf(centerCell)
-                }
-            val shownCell = foraging.selectedForaging?.cell ?: centerCell
-            val hasTappedSubItem = foraging.selectedForest != null || foraging.selectedFind != null
-            val themeForestSummary =
-                if (!forecastVisible || hasTappedSubItem) {
-                    null
-                } else {
-                    foraging.forestSummary
-                        ?: places
-                            ?.foragingForests
-                            ?.forestsInCell(shownCell)
-                            ?.let(::summarizeForests)
-                            ?.takeIf { it.total > 0 }
-                }
-            val themeCellFinds =
-                when {
-                    !forecastVisible || hasTappedSubItem -> emptyList()
-                    foraging.selectedForaging != null -> foraging.cellFinds
-                    else -> places?.foragingFinds?.findsInCell(shownCell).orEmpty()
-                }
-            val themeRegionCellLookup = (foraging.activeCell ?: centerCell).let { foraging.regions[it] }
-            val clearTapped: (() -> Unit)? = if (hasTappedSubItem) foraging.closeSheets else null
-            MapThemeUi(
-                theme = MapTheme.Nature,
-                pinned = MapTheme.Nature.pinnedDetail in context.layers.mapDetails,
-                onPinnedChange = { pin -> context.layers.onMapDetailChange(MapTheme.Nature.pinnedDetail, pin) },
-                onClose = {
-                    ui.activeThemeState.value = null
-                    foraging.clearSelection()
-                },
-                slot =
-                    natureThemeSlot(
-                        state =
-                            NatureThemeUiState(
-                                usable = map.layerChoice.usable,
-                                offlineMode = regions.offlineMode,
-                                zoomedOut = zoomedOut,
-                                unreachable = foraging.anyLayerUnreachable,
-                                centerLat = centerLat,
-                                forecast = activeForecast,
-                                forest = foraging.selectedForest,
-                                forestSummary = themeForestSummary,
-                                findCell = foraging.selectedFind,
-                                cellFinds = themeCellFinds,
-                                findsUnreachable = foraging.findsUnreachable,
-                                region = themeRegionCellLookup,
-                                mushroomPickingBans = context.mushroomPickingBans,
-                                credits = servers[Service.OpenMeteo].flatMap { it.attribution }.distinct(),
-                                onZoomIn = {
-                                    val targetZoom = maxOf(map.mapState.cameraPosition.zoom, ForagingLayer.MIN_ZOOM + 0.1)
-                                    map.scope.launch {
-                                        map.moves.step(CameraUpdate(center = map.mapState.cameraPosition.center, zoom = targetZoom))
-                                    }
-                                },
-                                onRetry = foraging.retryAll,
-                                onRetryFinds = foraging.retryFinds,
-                                onShareFind = {
-                                    foraging.startSharePicker(
-                                        map.locationState.lastLocation?.position,
-                                        map.mapState.cameraPosition.center,
-                                        map.mapState.cameraPosition.zoom,
-                                    ) { target, zoom ->
-                                        map.scope.launch { map.moves.toPlace(target, zoom = zoom) }
-                                    }
-                                },
-                                onOpenForestPlace = { ref ->
-                                    foraging.closeSheets()
-                                    session.openTapped(ref)
-                                },
-                                onOpenMushroomPickingBans = context.onOpenMushroomPickingBans,
-                                onClearTappedItem = clearTapped,
-                            ),
-                        stop = ui.themeSheetStopState.value,
-                        onStopChange = { ui.themeSheetStopState.value = it },
-                    ),
-            )
-        } else {
-            null
-        }
+        rememberNatureThemeUi(
+            context = context,
+            ui = ui,
+            map = map,
+            session = session,
+            hasPlacePage = hasPlacePage,
+            areaPickerOpen = areaPicker != null,
+            offlineMode = regions.offlineMode,
+            zoomedOut = natureZoomedOut,
+            centerLat = centerLat,
+            centerCell = centerCell,
+        )
     val slots =
         MapRouteScreenSlots(
             placePage = placePage,
@@ -1966,6 +1868,7 @@ private fun MapRouteScreen(
                 map.locationState.lastLocation?.position,
                 mapState.cameraPosition.center,
                 mapState.cameraPosition.zoom,
+                null,
             ) { target, zoom ->
                 map.scope.launch { map.moves.toPlace(target, zoom = zoom) }
             }

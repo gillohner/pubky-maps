@@ -5,10 +5,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapTheme
 import to.pubky.maps.links.OsmId
@@ -73,9 +76,13 @@ class ThemeFrameTest {
     private var offlineMode by mutableStateOf(false)
     private var zoomedOut by mutableStateOf(false)
     private var unreachable by mutableStateOf(false)
+    private var loading by mutableStateOf(false)
     private var forecast by mutableStateOf<ForagingForecast?>(sampleForecast())
     private var foragingCell by mutableStateOf<ForagingForecast?>(null)
     private var forest by mutableStateOf<ForagingForest?>(null)
+    private var foragingForest by mutableStateOf<ForagingForest?>(null)
+    private var foragingFind by mutableStateOf<ForagingFindArea?>(null)
+    private var toggled: Pair<MapDetail, Boolean>? = null
     private var region by mutableStateOf<CellRegionLookup?>(CellRegionLookup.Ready(ForagingRegion("CH", "Switzerland", "Zürich")))
     private var placePage by mutableStateOf<PlacePageSlot?>(null)
     private var zoomInClicks = 0
@@ -119,6 +126,7 @@ class ThemeFrameTest {
                                             offlineMode = offlineMode,
                                             zoomedOut = zoomedOut,
                                             unreachable = unreachable,
+                                            loading = loading,
                                             centerLat = 47.35,
                                             forecast = forecast,
                                             forest = forest,
@@ -154,8 +162,15 @@ class ThemeFrameTest {
                                     },
                                 ),
                         ),
-                    layers = MapLayersUi(MapLayerChoice.atStart(usable = usable), activeTheme = activeTheme),
+                    layers =
+                        MapLayersUi(
+                            MapLayerChoice.atStart(usable = usable),
+                            onDetailChange = { detail, on -> toggled = detail to on },
+                            activeTheme = activeTheme,
+                        ),
                     foragingCell = foragingCell,
+                    foragingForest = foragingForest,
+                    foragingFind = foragingFind,
                     placePage = placePage,
                     theme = themeUi,
                 )
@@ -230,6 +245,47 @@ class ThemeFrameTest {
         compose.onNodeWithContentDescription("Close Nature").assertIsDisplayed()
         compose.onNodeWithContentDescription("Pin Nature to map").assertIsDisplayed()
         compose.onNodeWithContentDescription("Close").assertDoesNotExist()
+        // Only the theme's sheet shows the tapped cell, forest or find: never the old modal over it.
+        compose.onAllNodesWithText("Foraging forecast", useUnmergedTree = true).assertCountEquals(1)
+        foragingCell = null
+        foragingForest = ForagingForest(OsmId(OsmType.Relation, 77094), 47.38, 8.58, "Zürichberg", ForestType.Broadleaved)
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Foraging forecast", useUnmergedTree = true).assertCountEquals(1)
+        foragingForest = null
+        foragingFind = ForagingFindArea(ForagingFindCell(4736, 855), 2, listOf("Chanterelle"))
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Foraging forecast", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun togglingANormalLayerInTheThemeClosesTheThemeSoTheMapShowsIt() {
+        activeTheme = MapTheme.Nature
+        show()
+
+        compose.onNodeWithContentDescription("Map layers").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Hiking").performClick()
+        compose.waitForIdle()
+        assertEquals(MapDetail.Hiking to true, toggled)
+        assertEquals(null, activeTheme)
+        compose.onNodeWithContentDescription("Close Nature").assertDoesNotExist()
+    }
+
+    @Test
+    fun forecastThatNeverCameSaysSoInsteadOfCheckingForGood() {
+        activeTheme = MapTheme.Nature
+        sheetStop = SheetStop.Half
+        forecast = null
+        loading = true
+        show()
+        compose.onNodeWithText("Checking weather forecast…").assertIsDisplayed()
+        compose.onNodeWithText("Checking weather and forest data…").assertIsDisplayed()
+
+        loading = false
+        compose.waitForIdle()
+        compose.onNodeWithText("No forecast here").assertIsDisplayed()
+        compose.onNodeWithText("No weather forecast for this spot. Move the map to see another one.").assertIsDisplayed()
+        compose.onNodeWithText("Checking weather forecast…").assertDoesNotExist()
     }
 
     @Test

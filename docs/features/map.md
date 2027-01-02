@@ -401,8 +401,8 @@ Map data, the list of missing parts, a foraging forecast or a place's post compo
   a BTC Map list on the phone it keeps drawing that one, and with kept OpenStreetMap places in
   view it still draws those while reporting that BTC Map could not be reached.
 - In Offline mode or without a connection, what needs a connection (Terrain, Satellite,
-  Street view, Cycling, Hiking, Foraging) is greyed out, asks nothing and
-  is not drawn, and
+  Street view, Cycling, Hiking) is greyed out, asks nothing and
+  is not drawn (the **Nature** tile stays tappable: its sheet says forecasts need a connection), and
   one line says why: "Greyed-out layers need a connection." The choice stays, and the map draws it
   again with the connection. Pubky places (of your regions and areas), Bookmarks, Bitcoin (the
   list on the phone, plus your regions and areas), Outdoor essentials (in your regions and areas),
@@ -560,7 +560,17 @@ frame:
   places, pins and overlays step back.
 - A bottom sheet (or side panel on wide screens) holds today's **Foraging forecast** for the area
   at the map's centre or any tapped badge, including zoom-in, offline and retry prompts alongside
-  in-season species and local picking rules.
+  in-season species and local picking rules. "Zoom in" follows the map's zoom at once; when the
+  forecast is over and none came for the spot (after 5 s at most if the map never asked), the sheet
+  says "No forecast here".
+- A tapped cell, forest or find shows in that same sheet (never in a second one over it) with
+  **Back to area forecast**; Back takes you there first, and a second Back closes Nature.
+- Nature closes, with what you tapped, when directions, navigation, the offline area picker, search,
+  a track or a collection opens, and when you switch a layer of the normal map in **Map layers**:
+  your own layers (Pubky places, Bookmarks, emission zones, fuel prices) draw again at once. While
+  Nature is open the **Map layers** button does not name the layers it keeps off the map.
+- With typed coordinates or a dropped pin open, Nature asks nothing for the local picking rules,
+  as the layer asks nothing.
 
 While **Nature** is open or pinned, from zoom 10 you see a mushroom fruiting forecast per 0.1° grid cell (about
 11 km north–south): tinted heat cells and a forest badge at each cell's centre coloured from olive
@@ -575,7 +585,7 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
 - Each cell's score combines soaking rain (4–10 days ago and the last 5 days), 7-day mean and
   minimum temperature (with a frost penalty), and the hemisphere-adjusted calendar season of four
   temperate mushroom groups (Chanterelle, Porcini, Morel, Oyster mushroom).
-- In Offline mode or without a connection the toggle is greyed out and asks nothing.
+- In Offline mode or without a connection the layer asks nothing; the Nature sheet says why.
 - From zoom 14, once the 0.1° heat tint has faded out, the app also asks the [Place details and
   map layers](settings-and-servers.md#server-lists) server list (Overpass) per 1/64° grid cell in
   view (nearest the centre first, up to 9 cells, kept 7 days in up to 128 memory cells and 256

@@ -1253,6 +1253,11 @@ fun MapScreen(
                                         layersOpen = false
                                         layers.onOpenTheme(opened)
                                     },
+                                    // A layer of the normal map toggled in a theme closes the theme, so the map shows it at once.
+                                    onDetailChange = { detail, on ->
+                                        theme?.onClose?.invoke()
+                                        layers.onDetailChange(detail, on)
+                                    },
                                 ),
                             onClose = { layersOpen = false },
                             snackbars = { if (snackbarOwner == SnackbarOwner.Layers) PanelSnackbars(snackbarHostState) },
@@ -1318,12 +1323,13 @@ fun MapScreen(
             snackbars = { if (snackbarOwner == SnackbarOwner.MapData) PanelSnackbars(snackbarHostState) },
         )
         if (foragingOpen) SystemBack { onCloseForagingCell() }
+        // With a theme open its own sheet shows the tapped cell, forest or find: never this modal over it.
         ForagingForecastPanel(
-            forecast = foragingCell,
+            forecast = foragingCell.takeIf { theme == null },
             onClose = onCloseForagingCell,
-            forest = foragingForest,
+            forest = foragingForest.takeIf { theme == null },
             forestSummary = foragingForestSummary,
-            findCell = foragingFind,
+            findCell = foragingFind.takeIf { theme == null },
             cellFinds = foragingCellFinds,
             findsUnreachable = foragingFindsUnreachable,
             onRetryFinds = onRetryForagingFinds,

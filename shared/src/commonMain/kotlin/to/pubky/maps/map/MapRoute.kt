@@ -597,12 +597,7 @@ fun MapRoute(
     val activeTheme = ui.activeThemeState.value
     // What the Layers panel shows as saved on the normal map, and what the map draws (with a theme open, only its layers draw).
     val persistedLayerChoice = MapLayerChoice(layers.mapType, layers.mapDetails, usable = connected && !regions.offlineMode)
-    val layerChoice =
-        if (activeTheme == MapTheme.Nature) {
-            MapLayerChoice(layers.mapType, setOf(MapDetail.Foraging), usable = connected && !regions.offlineMode)
-        } else {
-            persistedLayerChoice
-        }
+    val layerChoice = themeDrawnLayers(persistedLayerChoice, activeTheme)
     val shownDetails = layerChoice.shownDetails
     val hasRegions = phone != null && (phone.installed.isNotEmpty() || phone.world != null)
     val onlineStyles = mapStylesShown(servers)
@@ -3562,6 +3557,7 @@ internal class ForagingMapState(
         userPosition: Position?,
         cameraCenter: Position,
         currentZoom: Double,
+        shownCell: ForagingCell?,
         onMove: (Position, Double) -> Unit,
     ) -> Unit,
     val cancelPicker: () -> Unit,
@@ -3735,8 +3731,9 @@ private fun rememberForagingMapState(
             foragingFindLayer?.tryAgain()
         },
         retryFinds = { foragingFindLayer?.tryAgain() },
-        startSharePicker = { userPosition, cameraCenter, currentZoom, onMove ->
-            val cell = activeForagingCell
+        startSharePicker = { userPosition, cameraCenter, currentZoom, shownCell, onMove ->
+            // The cell the sheet shows (Nature's area forecast has no tapped one), so the picker starts at the person inside it.
+            val cell = activeForagingCell ?: shownCell
             selectedForaging = null
             selectedForagingForest = null
             selectedForagingFind = null
@@ -4072,10 +4069,7 @@ private fun rememberMapDetailLayers(
             MapLayersUi(
                 // The button counts a layer only once its tiles or data are on the map.
                 choice =
-                    persistedLayerChoice.copy(
-                        notDrawnTypes = activeNotDrawn.notDrawnTypes,
-                        notDrawnDetails = activeNotDrawn.notDrawnDetails,
-                    ),
+                    themePanelChoice(persistedLayerChoice, activeNotDrawn),
                 onMapTypeChange = layers.onMapTypeChange,
                 onDetailChange = layers.onMapDetailChange,
                 unreachable =

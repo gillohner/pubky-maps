@@ -670,10 +670,12 @@ new = [s for s in spots if all(abs(s[0] - b[0]) > 20 or abs(s[1] - b[1]) > 20 fo
 one = sorted(new, key=lambda s: s[2])[len(new) // 2]
 print(one[0], one[1])" "$out/foraging-before.txt" "$found") || fail "no foraging badge to tap"
 adb shell input tap $badge  # not tap_to: a point of the map, with no label to find it by again
-wait_for "Foraging forecast" 15 > /dev/null || fail "tapping a foraging badge did not open Foraging forecast"
+# Nature's sheet already says "Foraging forecast"; only a tapped cell brings its way back to the area forecast.
+wait_for "Back to area forecast" 15 > /dev/null || fail "tapping a foraging badge did not show its cell in Nature's sheet"
 wait_for "Closed 1st–10th of each month · Max 1 kg/person/day · No picking in nature reserves." 10 > /dev/null || fail "Foraging forecast sheet missing Canton Zürich local rules"
 dump_foraging=$(dump_ui "foraging-sheet") || exit 1
 grep -q 'Canton Zürich, Switzerland' "$dump_foraging" || fail "Foraging forecast sheet missing Canton Zürich header (foraging-sheet.xml)"
+[ "$(grep -o 'text="Foraging forecast"' "$dump_foraging" | wc -l)" = 1 ] || fail "a second Foraging forecast sheet opened over Nature's (foraging-sheet.xml)"
 grep -q 'Forests loaded here: 2 broadleaf · 1 mixed' "$dump_foraging" || fail "Foraging forecast sheet missing loaded forest summary (foraging-sheet.xml)"
 grep -q '2 Pubky finds in 1 grid cell (~1 km)' "$dump_foraging" || fail "Foraging forecast sheet missing snapped Pubky finds summary (foraging-sheet.xml)"
 grep -q '47.36° N, 8.55° E · 2 finds' "$dump_foraging" || fail "Foraging forecast sheet missing 0.01° snapped grid row (foraging-sheet.xml)"
@@ -689,6 +691,9 @@ assert rev, 'Foraging forecast sheet did not query Photon /reverse for local pic
 assert all(l['ua'].startswith('PubkyMaps/') for l in rev), 'a Photon /reverse request without the app User-Agent'
 " "$log" || fail "the foraging sheet did not query Photon /reverse for local rules"
 check_alive "foraging sheet"
+adb shell input keyevent KEYCODE_BACK
+wait_gone "Back to area forecast" 10 || fail "Back from a tapped cell did not return Nature to the area forecast"
+wait_for "Close Nature" 5 > /dev/null || fail "Back from a tapped cell left Nature instead of returning to the area forecast"
 adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from Nature theme did not return to the map"
 

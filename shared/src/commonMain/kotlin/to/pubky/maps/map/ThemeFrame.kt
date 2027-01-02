@@ -152,6 +152,8 @@ data class NatureThemeUiState(
     val offlineMode: Boolean,
     val zoomedOut: Boolean,
     val unreachable: Boolean,
+    /** Whether the forecast is still coming; when it is not and none came, the sheet says there is none here. */
+    val loading: Boolean = false,
     val centerLat: Double = 0.0,
     val forecast: ForagingForecast? = null,
     val forest: ForagingForest? = null,
@@ -209,7 +211,8 @@ fun natureThemeSlot(
             !state.usable -> "Weather forecasts need a connection"
             state.zoomedOut -> "Zoom in to see the forecast on the map"
             state.unreachable -> "Can't reach the foraging forecast"
-            else -> "Checking weather forecast…"
+            state.loading -> "Checking weather forecast…"
+            else -> NO_FORECAST_HERE
         }
     return PlacePageSlot(
         shows = MapTheme.Nature,
@@ -379,9 +382,17 @@ private fun NatureThemeBody(
                     )
                 }
 
-                else -> {
+                state.loading -> {
                     Text(
                         "Checking weather and forest data…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                else -> {
+                    Text(
+                        "No weather forecast for this spot. Move the map to see another one.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -392,3 +403,5 @@ private fun NatureThemeBody(
 }
 
 internal const val NATURE_FORECAST_TITLE = "Foraging forecast"
+
+internal const val NO_FORECAST_HERE = "No forecast here"
