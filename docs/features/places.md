@@ -186,10 +186,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    summary timestamp when the feed or latest timestamp itself is older than that source's own
    rhythm, and a tappable `Source: …` link) in supported countries (`fr`, `es`, `it`, `at`,
    `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `mx` (where the feed has no time per price, so a station's price keeps the
-   time it first appeared (the feed's date, else the fetch) until that price changes, and turns `Old` after a week unchanged), `tw` (where CPC Corporation's weekly official retail list prices show as `Reference price · Updated …`), and Western Australia in `au` (where a FuelWatch day's prices
+   time it first appeared (the feed's date, else the fetch) until that price changes, and turns `Old` after a week unchanged), `tw` (where CPC Corporation's weekly official retail list prices show on CPC stations — matching `CPC`, `中油`, `台灣中油`, `臺灣中油`, or `中國石油` in `brand`, `operator`, or `name` — as `CPC reference price · Updated …`, while non-CPC and unbranded stations show no price and no missing-price note), and Western Australia in `au` (where a FuelWatch day's prices
    hold from 06:00 to 06:00 Perth time and are `Old` after it) when the station matches a feed entry by 1-to-1 distance and brand (or an
    unambiguous single unbranded feed station within 100 m with none within 200 m), falls back to the
-   country's legal maximum price (`at most €…/L` and `Legal maximum · Updated …`) or national reference list price (`NT$…/L` and `Reference price · Updated …`, filtered by the
+   country's legal maximum price (`at most €…/L` and `Legal maximum · Updated …`) or national company retail list price (`NT$…/L` and `CPC reference price · Updated …` on matching company stations, filtered by the
    station's known `fuel:*` tags when present, respecting `addr:country` first and withholding
    untagged country-wide prices within 3 km of another country while checking neighbouring station-level
    feeds first) when the station has no own price in Luxembourg, Belgium or Taiwan, or opens from its own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write

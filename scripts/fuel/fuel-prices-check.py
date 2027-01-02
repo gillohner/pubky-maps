@@ -2397,11 +2397,29 @@ class BuildFuelPricesTest(unittest.TestCase):
   <Table>
     <型別名稱>汽柴油零售</型別名稱>
     <產品名稱>92無鉛汽油</產品名稱>
+    <銷售對象>一般自用客戶離島免稅</銷售對象>
+    <交貨地點>中油自營站</交貨地點>
+    <計價單位>元/公升</計價單位>
+    <參考牌價_金額>26.0000</參考牌價_金額>
+    <牌價生效日期>1151228</牌價生效日期>
+  </Table>
+  <Table>
+    <型別名稱>汽柴油零售</型別名稱>
+    <產品名稱>92無鉛汽油</產品名稱>
     <銷售對象>一般自用客戶</銷售對象>
     <交貨地點>中油自營站</交貨地點>
     <計價單位>元/公升</計價單位>
     <參考牌價_金額>31.2000</參考牌價_金額>
     <牌價生效日期>1151228</牌價生效日期>
+  </Table>
+  <Table>
+    <型別名稱>汽柴油零售</型別名稱>
+    <產品名稱>92無鉛汽油</產品名稱>
+    <銷售對象>一般自用客戶</銷售對象>
+    <交貨地點>中油自營站</交貨地點>
+    <計價單位>元/公升</計價單位>
+    <參考牌價_金額>31.9000</參考牌價_金額>
+    <牌價生效日期>1160104</牌價生效日期>
   </Table>
   <Table>
     <型別名稱>汽柴油零售</型別名稱>
@@ -2457,10 +2475,23 @@ class BuildFuelPricesTest(unittest.TestCase):
             out["listPrices"],
         )
 
-        # Pre-announced Monday price fetched Sunday evening (within 24 h ahead) clamps to fetched_at.
+        # Small clock skew (within 5 minutes before Taipei midnight) clamps to fetched_at.
+        slight_skew = expected_taipei_midnight - 180
+        clamped = MOD.parse_tw_xml(xml, slight_skew)
+        self.assertTrue(all(p["at"] == slight_skew for p in clamped["listPrices"]))
+
+        # Pre-announced Monday price fetched Sunday evening (6 h ahead) is not in force yet and is rejected.
         sunday_evening = expected_taipei_midnight - 6 * 3600
-        clamped = MOD.parse_tw_xml(xml, sunday_evening)
-        self.assertTrue(all(p["at"] == sunday_evening for p in clamped["listPrices"]))
+        with self.assertRaises(ValueError):
+            MOD.parse_tw_xml(xml, sunday_evening)
+
+        # When both today's active row and a pre-announced tomorrow row exist, today's row wins.
+        sunday_late_with_active = expected_taipei_midnight + 7 * 86400 - 6 * 3600  # 2027-01-03 18:00+08:00
+        active_wins = MOD.parse_tw_xml(xml, sunday_late_with_active)
+        self.assertEqual(
+            31.2,
+            next(p["price"] for p in active_wins["listPrices"] if p["grade"] == "petrol92"),
+        )
 
         # Far-future ROC date (> 24 h ahead) is rejected.
         with self.assertRaises(ValueError):
@@ -2480,6 +2511,7 @@ class BuildFuelPricesTest(unittest.TestCase):
   <Table><型別名稱>汽柴油零售</型別名稱><產品名稱>98無鉛汽油</產品名稱><銷售對象>一般自用客戶</銷售對象><交貨地點>中油自營站</交貨地點><計價單位>元/ 公升</計價單位><參考牌價_金額>34.7</參考牌價_金額><牌價生效日期>1151228</牌價生效日期></Table>
   <Table><型別名稱>汽柴油零售</型別名稱><產品名稱>超級柴油</產品名稱><銷售對象>一般自用客戶</銷售對象><交貨地點>中油自營站</交貨地點><計價單位>元/ 公升</計價單位><參考牌價_金額>29.9</參考牌價_金額><牌價生效日期>1151228</牌價生效日期></Table>
 </Dataset>""".encode("utf-8")
+        future_only_xml = full_xml.replace(b"1151228", b"1160104")
         mode = "ok"
         orig_get = MOD.http_get
         orig_fetch_tw = MOD.FETCHERS["tw"]
@@ -2487,6 +2519,8 @@ class BuildFuelPricesTest(unittest.TestCase):
         def fake_get(url, **kwargs):
             if mode == "fail":
                 raise OSError("tw down")
+            if mode == "future":
+                return {}, future_only_xml
             return {}, full_xml
 
         def gated_fetch_tw(ts):
@@ -2512,6 +2546,7 @@ class BuildFuelPricesTest(unittest.TestCase):
                 d1 = root / "d1"
                 d2 = root / "d2"
                 d3 = root / "d3"
+                d4 = root / "d4"
                 m1 = MOD.build(["tw"], d1, None, now_epoch=fetched_at)
                 entry = m1["countries"][0]
                 self.assertEqual("tw", entry["country"])
@@ -2529,6 +2564,12 @@ class BuildFuelPricesTest(unittest.TestCase):
                 m3 = MOD.build(["tw"], d3, d1, now_epoch=fetched_at + 3600)
                 self.assertEqual(entry["file"], m3["countries"][0]["file"])
                 self.assertEqual(4, m3["countries"][0]["listPriceCount"])
+
+                # Pre-announced future-only rows (2027-01-03 18:00+08:00, 6 h before 1160104 midnight) keep the 4-price previous file.
+                mode = "future"
+                m4 = MOD.build(["tw"], d4, d1, now_epoch=fetched_at + 10 * 3600)
+                self.assertEqual(entry["file"], m4["countries"][0]["file"])
+                self.assertEqual(4, m4["countries"][0]["listPriceCount"])
         finally:
             MOD.http_get = orig_get
             MOD.FETCHERS["tw"] = orig_fetch_tw

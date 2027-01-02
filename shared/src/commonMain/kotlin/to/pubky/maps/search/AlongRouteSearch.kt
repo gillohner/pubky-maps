@@ -1292,6 +1292,7 @@ private fun attachCorridorFuelPrices(
                     brand = row.place.facts["brand"],
                     address = row.place.address,
                     facts = row.place.facts,
+                    operator = row.place.facts["operator"] ?: row.osmDetails?.operator,
                 )?.let { row.copy(fuelPrices = it) } ?: row
             } else {
                 row

@@ -1440,5 +1440,46 @@ class FuelCountryDetectionTest {
             assertEquals("list:tw", taipeiMatch.station.id)
             assertEquals(listOf(FuelGrade.Petrol92, FuelGrade.Petrol95), taipeiMatch.station.prices.map { it.grade })
             assertEquals("NT$31.20/L", taipeiMatch.bestPriceFor(FuelGrade.Petrol92)?.formattedPrice(includeLiterUnit = true))
+
+            // CPC matched by operator only, while Formosa, Costco, and unbranded stations in Taipei get null.
+            assertNotNull(
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/910002",
+                        name = "加油站",
+                        point = GeoPoint(25.0330, 121.5654),
+                        osm = OsmId(OsmType.Node, 910002),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "operator" to "中油"),
+                    ),
+                ),
+            )
+            assertNull(
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/910003",
+                        name = "Formosa Taipei",
+                        point = GeoPoint(25.0330, 121.5654),
+                        osm = OsmId(OsmType.Node, 910003),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Formosa"),
+                    ),
+                ),
+            )
+            assertNull(
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/910004",
+                        name = "Petrol station",
+                        point = GeoPoint(25.0330, 121.5654),
+                        osm = OsmId(OsmType.Node, 910004),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel"),
+                    ),
+                ),
+            )
         }
 }

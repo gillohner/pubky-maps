@@ -1631,16 +1631,17 @@ private fun FuelPricesSection(
         }
         val ts = prices.latestTimestampEpochSec()
         val timeOld = prices.isLatestTimestampOld(nowEpochSec)
+        val listLabel = prices.effectiveListCompanyLabel?.let { "$it reference price" } ?: "Reference price"
         val timeText =
             when {
                 ts != null -> {
                     val formatted = formatFuelTimestamp(ts, nowEpochSec, zone)
                     when {
                         timeOld && prices.isCountryMax -> factsLine("Old", "Legal maximum", formatted)
-                        timeOld && prices.isCountryList -> factsLine("Old", "Reference price", formatted)
+                        timeOld && prices.isCountryList -> factsLine("Old", listLabel, formatted)
                         timeOld -> factsLine("Old", formatted)
                         prices.isCountryMax -> factsLine("Legal maximum", "Updated $formatted")
-                        prices.isCountryList -> factsLine("Reference price", "Updated $formatted")
+                        prices.isCountryList -> factsLine(listLabel, "Updated $formatted")
                         else -> "Updated $formatted"
                     }
                 }
@@ -1650,7 +1651,7 @@ private fun FuelPricesSection(
                 }
 
                 prices.isCountryList -> {
-                    "Reference price"
+                    listLabel
                 }
 
                 else -> {

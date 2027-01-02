@@ -34,6 +34,69 @@ val COUNTRY_MAX_ONLY_FUEL_COUNTRIES: Set<String> = setOf("lu", "be")
  */
 val COUNTRY_WIDE_ONLY_FUEL_COUNTRIES: Set<String> = setOf("lu", "be", "tw")
 
+/**
+ * Company rule for a country whose feed holds national retail [LoadedFuelCountry.listPrices] for
+ * one company rather than statutory maximums: [label] names the company in UI labels (such as
+ * `"CPC list: …"` and `"CPC reference price"`), and [matchesStation] checks whether a station's
+ * `brand`, `operator`, or `name` belongs to that company.
+ */
+data class CountryListCompany(
+    val label: String,
+    val latinNames: Set<String> = emptySet(),
+    val nonLatinNames: Set<String> = emptySet(),
+) {
+    private fun matchesText(raw: String?): Boolean {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val lower = text.lowercase()
+        if (nonLatinNames.any { lower.contains(it) }) return true
+        if (latinNames.isEmpty()) return false
+        val words = lower.split(LIST_COMPANY_WORD_SPLIT).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return false
+        val joined = words.joinToString(" ")
+        return latinNames.any { alias ->
+            joined == alias || " $joined ".contains(" $alias ")
+        }
+    }
+
+    /** True when the station's [name], [brand], [operator], or localized `facts` identify this company. */
+    fun matchesStation(
+        name: String? = null,
+        brand: String? = null,
+        operator: String? = null,
+        facts: Map<String, String> = emptyMap(),
+    ): Boolean =
+        listOf(
+            brand,
+            osmTagValue(facts, "brand"),
+            osmTagValue(facts, "brand:zh"),
+            osmTagValue(facts, "brand:en"),
+            operator,
+            osmTagValue(facts, "operator"),
+            osmTagValue(facts, "operator:zh"),
+            osmTagValue(facts, "operator:en"),
+            name,
+            osmTagValue(facts, "name:zh"),
+            osmTagValue(facts, "name:en"),
+        ).any(::matchesText)
+}
+
+private val LIST_COMPANY_WORD_SPLIT = Regex("""[^\p{L}\p{N}]+""")
+
+/**
+ * Per-country company rules for national retail `listPrices` feeds. Unlike legal maximums
+ * (`maxPrices`), a company's list prices apply only to stations matching its [CountryListCompany]
+ * in `brand`, `operator`, or `name`.
+ */
+val COUNTRY_LIST_COMPANIES: Map<String, CountryListCompany> =
+    mapOf(
+        "tw" to
+            CountryListCompany(
+                label = "CPC",
+                latinNames = setOf("cpc"),
+                nonLatinNames = setOf("中油", "台灣中油", "臺灣中油", "中國石油"),
+            ),
+    )
+
 /** Minimum plausible fuel price in EUR/unit (drops 0.001 placeholders such as goriva.si). */
 internal const val MIN_PLAUSIBLE_FUEL_PRICE = 0.05
 
@@ -405,6 +468,7 @@ class LoadedFuelCountry(
     val grid: FuelStationGrid = FuelStationGrid.build(stations),
     val maxPrices: List<FuelPriceEntry> = emptyList(),
     val listPrices: List<FuelPriceEntry> = emptyList(),
+    val listCompany: CountryListCompany? = COUNTRY_LIST_COMPANIES[meta.country.lowercase()],
 ) {
     /** True when the bundle supplies country-wide prices (`maxPrices` or `listPrices`). */
     val hasCountryWidePrices: Boolean get() = maxPrices.isNotEmpty() || listPrices.isNotEmpty()
@@ -416,26 +480,44 @@ class LoadedFuelCountry(
                     meta == other.meta &&
                     stations == other.stations &&
                     maxPrices == other.maxPrices &&
-                    listPrices == other.listPrices
+                    listPrices == other.listPrices &&
+                    listCompany == other.listCompany
             )
 
-    override fun hashCode(): Int = 31 * (31 * (31 * meta.hashCode() + stations.hashCode()) + maxPrices.hashCode()) + listPrices.hashCode()
+    override fun hashCode(): Int {
+        var result = meta.hashCode()
+        result = 31 * result + stations.hashCode()
+        result = 31 * result + maxPrices.hashCode()
+        result = 31 * result + listPrices.hashCode()
+        result = 31 * result + (listCompany?.hashCode() ?: 0)
+        return result
+    }
 }
 
 /**
  * Fuel prices attached to a single matched, standalone, or country-wide station, with source
  * and age metadata. When [isCountryMax] is true, prices represent the country's legal maximum
  * ("at most") for stations without a station-level price. When [isCountryList] is true, prices
- * represent a national official retail list price ("Reference price" / "List: …").
+ * represent a company's national official retail list price (e.g. `"CPC reference price"` / `"CPC list: …"`).
  */
 data class FuelStationPrices(
     val station: FuelStation,
     val meta: FuelCountryMeta,
     val isCountryMax: Boolean = false,
     val isCountryList: Boolean = false,
+    val listCompanyLabel: String? = null,
 ) {
     /** True for any country-wide price (legal maximum or national list price), never a station-level price. */
     val isCountryWide: Boolean get() = isCountryMax || isCountryList
+
+    /** Company label for a national retail list price (such as `"CPC"` in Taiwan), or null when generic. */
+    val effectiveListCompanyLabel: String?
+        get() =
+            if (!isCountryList) {
+                null
+            } else {
+                listCompanyLabel ?: COUNTRY_LIST_COMPANIES[meta.country.lowercase()]?.label
+            }
 
     fun bestPriceFor(grade: FuelGrade): FuelPriceEntry? = station.bestPriceFor(grade)
 
@@ -619,9 +701,10 @@ private fun osmTagValue(
 
 /**
  * Builds [FuelStationPrices] from [loaded]'s country-wide legal maximum (`maxPrices`) or official
- * retail list (`listPrices`) prices when a station has no station-level price. Explicit `fuel:*=no`
- * tags exclude those grades; when any positive `fuel:*` tag is present, only matching grades are
- * included.
+ * company retail list (`listPrices`) prices when a station has no station-level price. List prices
+ * apply only when the station's `brand`, `operator`, or `name` matches [loaded]'s company rule.
+ * Explicit `fuel:*=no` tags exclude those grades; when any positive `fuel:*` tag is present, only
+ * matching grades are included.
  */
 fun countryWidePricesForStation(
     loaded: LoadedFuelCountry,
@@ -630,10 +713,15 @@ fun countryWidePricesForStation(
     brand: String? = null,
     address: String? = null,
     facts: Map<String, String> = emptyMap(),
+    operator: String? = null,
 ): FuelStationPrices? {
     val isMax = loaded.maxPrices.isNotEmpty()
     val widePrices = if (isMax) loaded.maxPrices else loaded.listPrices
     if (widePrices.isEmpty()) return null
+    val listCompany = if (isMax) null else loaded.listCompany ?: COUNTRY_LIST_COMPANIES[loaded.meta.country.lowercase()]
+    if (!isMax && (listCompany == null || !listCompany.matchesStation(name = name, brand = brand, operator = operator, facts = facts))) {
+        return null
+    }
     val hasPositiveFuelTag =
         facts.any { (key, value) ->
             key.startsWith("fuel:", ignoreCase = true) &&
@@ -671,6 +759,7 @@ fun countryWidePricesForStation(
         meta = loaded.meta,
         isCountryMax = isMax,
         isCountryList = !isMax,
+        listCompanyLabel = listCompany?.label,
     )
 }
 
@@ -682,7 +771,8 @@ fun countryMaxPricesForStation(
     brand: String? = null,
     address: String? = null,
     facts: Map<String, String> = emptyMap(),
-): FuelStationPrices? = countryWidePricesForStation(loaded, point, name, brand, address, facts)
+    operator: String? = null,
+): FuelStationPrices? = countryWidePricesForStation(loaded, point, name, brand, address, facts, operator)
 
 /** Deterministic signature of `fuel:*` OSM tags in [facts] for cache-key invalidation. */
 fun fuelTagSignature(facts: Map<String, String>): String =
@@ -711,6 +801,7 @@ fun countryWidePricesAt(
     brand: String? = null,
     address: String? = null,
     facts: Map<String, String> = emptyMap(),
+    operator: String? = null,
 ): FuelStationPrices? {
     val pt = point ?: return null
     val explicitCc = explicitFuelCountryCode(facts)
@@ -733,6 +824,7 @@ fun countryWidePricesAt(
         brand = brand,
         address = address,
         facts = facts,
+        operator = operator,
     )
 }
 
@@ -744,7 +836,8 @@ fun countryMaxPricesAt(
     brand: String? = null,
     address: String? = null,
     facts: Map<String, String> = emptyMap(),
-): FuelStationPrices? = countryWidePricesAt(countries, point, name, brand, address, facts)
+    operator: String? = null,
+): FuelStationPrices? = countryWidePricesAt(countries, point, name, brand, address, facts, operator)
 
 /** Normalizes a fuel price unit to `"L"`, `"kg"`, or `"m³"`, falling back to [defaultUnit]. */
 internal fun normalizeFuelUnit(
@@ -860,9 +953,10 @@ fun fuelSummaryText(
             "${entry.grade.label} ${entry.formattedPrice(includeLiterUnit = false)}$oldTag"
         }
     val joined = parts.joinToString(" · ")
+    val listPrefix = prices.effectiveListCompanyLabel?.let { "$it list: " } ?: "List: "
     return when {
         prices.isCountryMax -> "At most: $joined"
-        prices.isCountryList -> "List: $joined"
+        prices.isCountryList -> "$listPrefix$joined"
         else -> joined
     }
 }
@@ -909,10 +1003,11 @@ private val PETROL_91_QUERY_REGEX =
             """\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*91\b""",
     )
 
-private val PETROL_92_QUERY_REGEX = queryRegex("""92無鉛(?:汽油)?|\b(?:ulp|petrol|gasolina|unleaded|octane|ron|aki)\s*92\b""")
+private val PETROL_92_QUERY_REGEX =
+    queryRegex("""(?<!\d)92無鉛(?:汽油)?|\b(?:ulp[\s-]*|(?:petrol|gasolina|unleaded|octane|ron|aki)\s*)92\b""")
 
-private val CHINESE_PETROL_95_QUERY_REGEX = queryRegex("""95無鉛(?:汽油)?""")
-private val CHINESE_PETROL_98_QUERY_REGEX = queryRegex("""98無鉛(?:汽油)?""")
+private val CHINESE_PETROL_95_QUERY_REGEX = queryRegex("""(?<!\d)95無鉛(?:汽油)?""")
+private val CHINESE_PETROL_98_QUERY_REGEX = queryRegex("""(?<!\d)98無鉛(?:汽油)?""")
 
 /**
  * Words for unleaded petrol without a grade ("unleaded", "ULP", "sans plomb", "bleifrei", "essence" but not "station
@@ -921,7 +1016,7 @@ private val CHINESE_PETROL_98_QUERY_REGEX = queryRegex("""98無鉛(?:汽油)?"""
  */
 private val UNLEADED_QUERY_REGEX =
     queryRegex(
-        """\b(?:unleaded|ulp(?:9[12])?|sans[\s-]+plomb|sin[\s-]+plomo|sem[\s-]+chumbo|senza[\s-]+piombo|bleifrei|blyfri|""" +
+        """\b(?:unleaded|ulp(?:[\s-]*9[12])?|sans[\s-]+plomb|sin[\s-]+plomo|sem[\s-]+chumbo|senza[\s-]+piombo|bleifrei|blyfri|""" +
             """bencin)\b|(?<!station[\s-])(?<!stations[\s-])(?<!d')(?<!d’)(?<!à\s)(?<!a\s)\bessence\b""",
     )
 

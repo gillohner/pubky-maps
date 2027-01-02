@@ -652,7 +652,7 @@ planning fades out under them; when it ends they slide out again and route plann
   next stop or the destination when that is nearer), so trips of any length get minutes; they sort
   by fewest detour minutes then distance ahead. For **Fuel** in supported
   countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `mx`, `tw`, and Western Australia in `au`; Luxembourg and Belgium
-  show `"At most: …"` legal maximums and Taiwan shows `"List: …"` official retail list prices when a station has no own price, respecting `addr:country` first
+  show `"At most: …"` legal maximums and Taiwan shows `"CPC list: …"` official retail list prices on CPC stations when a station has no own price, respecting `addr:country` first
   and withholding untagged country-wide prices within 3 km of another country's border), official prices
   attach inline with a **Cheapest** chip and fuel grade menu (defaulting to **Settings → My vehicle**'s
   fuel when no grade is named, updating if **My vehicle** changes until you pick a grade manually,

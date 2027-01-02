@@ -983,6 +983,7 @@ object SearchRanking {
                         brand = row.place.facts["brand"],
                         address = row.place.address,
                         facts = row.place.facts,
+                        operator = row.place.facts["operator"] ?: row.osmDetails?.operator,
                     )?.let { out[row.place.uri] = it }
                 }
                 out

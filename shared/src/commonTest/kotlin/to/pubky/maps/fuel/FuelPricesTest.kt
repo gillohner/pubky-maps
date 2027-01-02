@@ -5110,8 +5110,69 @@ class FuelPricesTest {
             assertEquals(Double.POSITIVE_INFINITY, listPrices.cheapestEuroPriceForSort(FuelGrade.Petrol95))
             assertTrue(availableFuelGrades(listOf(listPrices)).isEmpty())
             assertEquals(
-                "List: Petrol 92 NT$31.20 · Diesel NT$29.90",
+                "CPC list: Petrol 92 NT$31.20 · Diesel NT$29.90",
                 fuelSummaryText(listPrices, FuelGrade.Petrol92, now),
+            )
+
+            // Only stations matching the country's list company (CPC in Taiwan) receive listPrices.
+            assertNotNull(
+                countryWidePricesForStation(
+                    loadedTw,
+                    taipeiPoint,
+                    name = "Petrol station",
+                    brand = "台灣中油",
+                    facts = mapOf("amenity" to "fuel"),
+                ),
+            )
+            assertNotNull(
+                countryWidePricesForStation(
+                    loadedTw,
+                    taipeiPoint,
+                    name = "Petrol station",
+                    facts = mapOf("amenity" to "fuel", "operator" to "台灣中油股份有限公司"),
+                ),
+            )
+            assertNotNull(
+                countryWidePricesForStation(
+                    loadedTw,
+                    taipeiPoint,
+                    name = "臺灣中油信義站",
+                    facts = mapOf("amenity" to "fuel"),
+                ),
+            )
+            assertNull(
+                countryWidePricesForStation(
+                    loadedTw,
+                    taipeiPoint,
+                    name = "Formosa Xinyi",
+                    brand = "Formosa",
+                    facts = mapOf("amenity" to "fuel", "operator" to "台亞石油"),
+                ),
+            )
+            assertNull(
+                countryWidePricesForStation(
+                    loadedTw,
+                    taipeiPoint,
+                    name = "Costco Gas",
+                    brand = "Costco",
+                    facts = mapOf("amenity" to "fuel"),
+                ),
+            )
+            assertNull(
+                countryWidePricesForStation(
+                    loadedTw,
+                    taipeiPoint,
+                    name = "加油站",
+                    facts = mapOf("amenity" to "fuel"),
+                ),
+            )
+            assertNull(
+                countryWidePricesForStation(
+                    loadedTw,
+                    taipeiPoint,
+                    name = "ACPC Station",
+                    facts = mapOf("amenity" to "fuel"),
+                ),
             )
 
             // Explicit fuel:* tags filter listPrices and exclude negative tags.
@@ -5119,6 +5180,7 @@ class FuelPricesTest {
                 countryWidePricesForStation(
                     loadedTw,
                     taipeiPoint,
+                    brand = "CPC",
                     facts = mapOf("amenity" to "fuel", "fuel:diesel" to "no", "fuel:octane_92" to "yes", "fuel:octane_95" to "yes"),
                 )!!
             assertEquals(listOf(FuelGrade.Petrol92, FuelGrade.Petrol95), filtered.station.prices.map { it.grade })
@@ -5127,6 +5189,7 @@ class FuelPricesTest {
             val twAvailable = listOf(FuelGrade.Diesel, FuelGrade.Petrol92, FuelGrade.Petrol95, FuelGrade.Petrol98)
             assertEquals(FuelGrade.Petrol92, preferredFuelGradeForQuery("petrol 92", twAvailable))
             assertEquals(FuelGrade.Petrol92, preferredFuelGradeForQuery("ulp92", twAvailable))
+            assertEquals(FuelGrade.Petrol92, preferredFuelGradeForQuery("ulp-92", twAvailable))
             assertEquals(FuelGrade.Petrol92, preferredFuelGradeForQuery("92無鉛汽油", twAvailable))
             assertEquals(FuelGrade.Petrol92, preferredFuelGradeForQuery("無鉛", twAvailable))
             assertEquals(FuelGrade.Petrol92, preferredFuelGradeForQuery("92 near me", twAvailable))
@@ -5135,8 +5198,12 @@ class FuelPricesTest {
             assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("柴油", twAvailable))
             assertEquals(FuelGrade.Petrol92, preferredFuelGradeForQuery("Petrol station", twAvailable, preferredFuel = "fuel:octane_92"))
             assertEquals(FuelGrade.Petrol92, preferredFuelGradeForQuery("Petrol station", twAvailable, preferredFuel = "fuel:octane_91"))
-            // Bare 92 in an address or road number never selects Petrol 92.
+            // Bare 92 or digits attached before 92/95/98無鉛 never select those grades (fallback to unleaded/vehicle).
             assertEquals(FuelGrade.Diesel, preferredFuelGradeForQuery("Route 92 Taipei", twAvailable))
+            assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("192無鉛", twAvailable, preferredFuel = "fuel:octane_95"))
+            assertEquals(FuelGrade.Petrol92, preferredFuelGradeForQuery("195無鉛", twAvailable))
+            assertEquals(FuelGrade.Petrol92, preferredFuelGradeForQuery("198無鉛", twAvailable))
+            assertEquals(FuelGrade.Petrol95, preferredFuelGradeForQuery("ulp-92", listOf(FuelGrade.Diesel, FuelGrade.Petrol95)))
 
             // SearchRanking boosts fuel:octane_92=yes for Petrol 91 vehicle and fuel:octane_91=yes for Petrol 92 vehicle.
             val twArea = SearchArea(centre = taipeiPoint, zoom = 14.0, halfDiagonalMeters = 2_000.0)
@@ -5224,6 +5291,26 @@ class FuelPricesTest {
                     value = "fuel",
                     facts = mapOf("amenity" to "fuel", "brand" to "CPC"),
                 )
+            val formosaFuel =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 9105),
+                    name = "台亞忠孝站",
+                    point = GeoPoint(25.0335, 121.5660),
+                    category = "Petrol station",
+                    key = "amenity",
+                    value = "fuel",
+                    facts = mapOf("amenity" to "fuel", "brand" to "台塑石油", "operator" to "台亞石油"),
+                )
+            val unbrandedFuel =
+                OfflinePlace(
+                    osm = OsmId(OsmType.Node, 9106),
+                    name = "加油站",
+                    point = GeoPoint(25.0338, 121.5664),
+                    category = "Petrol station",
+                    key = "amenity",
+                    value = "fuel",
+                    facts = mapOf("amenity" to "fuel"),
+                )
             val twSearch =
                 object : PlaceSearch {
                     override suspend fun photon(
@@ -5235,7 +5322,8 @@ class FuelPricesTest {
                     override suspend fun overpassCategory(
                         category: SearchCategory,
                         area: SearchArea,
-                    ): SourceAnswer<List<OfflinePlace>> = SourceAnswer.Answered(listOf(osmFuel), "https://overpass.example")
+                    ): SourceAnswer<List<OfflinePlace>> =
+                        SourceAnswer.Answered(listOf(osmFuel, formosaFuel, unbrandedFuel), "https://overpass.example")
 
                     override suspend fun pinakes(
                         query: String,
@@ -5260,12 +5348,20 @@ class FuelPricesTest {
             )
             advanceUntilIdle()
             val results = searchController.state.value.listed
-            assertEquals(1, results.size)
-            assertTrue(results[0].fuelPrices?.isCountryList == true)
-            assertFalse(results[0].fuelPrices?.isCountryMax == true)
-            assertEquals("List: Diesel NT$29.90 · Petrol 95 NT$32.70", fuelSummaryText(results[0].fuelPrices!!, null, now))
+            assertEquals(3, results.size)
+            val cpcRow = results.first { it.place.osm == osmFuel.osm }
+            val formosaRow = results.first { it.place.osm == formosaFuel.osm }
+            val unbrandedRow = results.first { it.place.osm == unbrandedFuel.osm }
+            val cpcPrices = assertNotNull(cpcRow.fuelPrices)
+            assertTrue(cpcPrices.isCountryList)
+            assertFalse(cpcPrices.isCountryMax)
+            assertEquals("CPC list: Diesel NT$29.90 · Petrol 95 NT$32.70", fuelSummaryText(cpcPrices, null, now))
+            assertNull(formosaRow.fuelPrices)
+            assertNull(unbrandedRow.fuelPrices)
 
             val alongFuel = osmFuel.copy(point = GeoPoint(25.036, 121.568))
+            val alongFormosa = formosaFuel.copy(point = GeoPoint(25.037, 121.569))
+            val alongUnbranded = unbrandedFuel.copy(point = GeoPoint(25.038, 121.570))
             val alongPlaceSearch =
                 object : PlaceSearch {
                     override suspend fun photon(
@@ -5287,7 +5383,7 @@ class FuelPricesTest {
                         bands: List<to.pubky.maps.search.CorridorBand>,
                         box: GeoBox,
                         centre: GeoPoint,
-                    ) = SourceAnswer.Answered(listOf(alongFuel), "https://overpass.example")
+                    ) = SourceAnswer.Answered(listOf(alongFuel, alongFormosa, alongUnbranded), "https://overpass.example")
                 }
             val alongEnd = GeoPoint(25.040, 121.572)
             val alongRoute =
@@ -5313,11 +5409,22 @@ class FuelPricesTest {
                 )
             alongController.pickTile(AlongRouteTile.Fuel, alongDirs)
             advanceUntilIdle()
-            assertEquals(1, alongController.state.value.results.size)
+            assertEquals(3, alongController.state.value.results.size)
             assertTrue(
-                alongController.state.value.results[0]
+                alongController.state.value.results
+                    .first { it.result.place.osm == alongFuel.osm }
                     .fuelPrices
                     ?.isCountryList == true,
+            )
+            assertNull(
+                alongController.state.value.results
+                    .first { it.result.place.osm == alongFormosa.osm }
+                    .fuelPrices,
+            )
+            assertNull(
+                alongController.state.value.results
+                    .first { it.result.place.osm == alongUnbranded.osm }
+                    .fuelPrices,
             )
             assertTrue(
                 alongController.state.value.availableFuelGrades
@@ -5486,5 +5593,186 @@ class FuelPricesTest {
             )
             advanceUntilIdle()
             assertNull(clearController.state.value?.fuelPrices)
+
+            // Late card facts bringing CPC operator (after initial generic open) trigger re-evaluation.
+            val operatorGate = CompletableDeferred<PlaceCardInfo>()
+            val operatorController =
+                PlacePageController(
+                    data =
+                        object : PlaceData {
+                            override suspend fun card(uris: List<String>) =
+                                SourceAnswer.Answered(operatorGate.await(), "https://pinakes.example")
+
+                            override suspend fun cards(uris: List<String>) =
+                                SourceAnswer.Answered(emptyList<PlaceCardInfo>(), "https://pinakes.example")
+
+                            override suspend fun resolve(uri: String) = SourceAnswer.Answered(null, "https://pinakes.example")
+
+                            override suspend fun placesIn(
+                                bbox: GeoBox,
+                                cursor: String?,
+                            ) = SourceAnswer.Answered(MapPlacesPage(emptyList(), null), "https://pinakes.example")
+
+                            override suspend fun views(
+                                uris: List<String>,
+                                viewer: String?,
+                            ) = SourceAnswer.Answered(emptyList<ResourceView>(), "https://nexus.example")
+
+                            override suspend fun posts(
+                                resourceId: String,
+                                embeds: Boolean,
+                                skip: Int,
+                                limit: Int,
+                            ) = SourceAnswer.Answered(emptyList<PlacePost>(), "https://nexus.example")
+
+                            override suspend fun people(
+                                ids: List<String>,
+                                viewer: String?,
+                            ) = SourceAnswer.Answered(emptyList<PlacePerson>(), "https://nexus.example")
+                        },
+                    cache = null,
+                    viewer = { null },
+                    fuelPrices = twLookup,
+                    scope = this,
+                    io = dispatcher,
+                )
+            val genericTwRef =
+                PlaceRef(
+                    uri = "https://www.openstreetmap.org/node/9107",
+                    name = "加油站",
+                    point = taipeiPoint,
+                    osm = OsmId(OsmType.Node, 9107),
+                    source = PlaceSource.Map,
+                    category = "Petrol station",
+                    facts = mapOf("amenity" to "fuel"),
+                )
+            operatorController.open(genericTwRef)
+            advanceUntilIdle()
+            assertNull(operatorController.state.value?.fuelPrices)
+            operatorGate.complete(
+                PlaceCardInfo(
+                    id = "c-tw-3",
+                    uri = genericTwRef.uri,
+                    name = "加油站",
+                    type = "GasStation",
+                    category = "amenity/fuel",
+                    address = "Taipei",
+                    lat = taipeiPoint.lat,
+                    lon = taipeiPoint.lon,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = emptyList(),
+                    refs = emptyList(),
+                    collections = 0,
+                    facts = mapOf("amenity" to "fuel", "operator" to "台灣中油股份有限公司"),
+                ),
+            )
+            advanceUntilIdle()
+            assertTrue(
+                operatorController.state.value
+                    ?.fuelPrices
+                    ?.isCountryList == true,
+            )
+
+            // Late card with brand="CPC" and no OsmDetails fields (cardOsm == null) also attaches CPC list prices.
+            val brandOnlyGate = CompletableDeferred<PlaceCardInfo>()
+            val brandOnlyController =
+                PlacePageController(
+                    data =
+                        object : PlaceData {
+                            override suspend fun card(uris: List<String>) =
+                                SourceAnswer.Answered(brandOnlyGate.await(), "https://pinakes.example")
+
+                            override suspend fun cards(uris: List<String>) =
+                                SourceAnswer.Answered(emptyList<PlaceCardInfo>(), "https://pinakes.example")
+
+                            override suspend fun resolve(uri: String) = SourceAnswer.Answered(null, "https://pinakes.example")
+
+                            override suspend fun placesIn(
+                                bbox: GeoBox,
+                                cursor: String?,
+                            ) = SourceAnswer.Answered(MapPlacesPage(emptyList(), null), "https://pinakes.example")
+
+                            override suspend fun views(
+                                uris: List<String>,
+                                viewer: String?,
+                            ) = SourceAnswer.Answered(emptyList<ResourceView>(), "https://nexus.example")
+
+                            override suspend fun posts(
+                                resourceId: String,
+                                embeds: Boolean,
+                                skip: Int,
+                                limit: Int,
+                            ) = SourceAnswer.Answered(emptyList<PlacePost>(), "https://nexus.example")
+
+                            override suspend fun people(
+                                ids: List<String>,
+                                viewer: String?,
+                            ) = SourceAnswer.Answered(emptyList<PlacePerson>(), "https://nexus.example")
+                        },
+                    cache = null,
+                    viewer = { null },
+                    fuelPrices = twLookup,
+                    scope = this,
+                    io = dispatcher,
+                )
+            brandOnlyController.open(genericTwRef.copy(uri = "https://www.openstreetmap.org/node/9108", osm = OsmId(OsmType.Node, 9108)))
+            advanceUntilIdle()
+            assertNull(brandOnlyController.state.value?.fuelPrices)
+            brandOnlyGate.complete(
+                PlaceCardInfo(
+                    id = "c-tw-4",
+                    uri = "https://www.openstreetmap.org/node/9108",
+                    name = "加油站",
+                    type = "GasStation",
+                    category = "amenity/fuel",
+                    address = "Taipei",
+                    lat = taipeiPoint.lat,
+                    lon = taipeiPoint.lon,
+                    description = null,
+                    image = null,
+                    credits = emptyList(),
+                    attribution = null,
+                    alsoOn = emptyList(),
+                    refs = emptyList(),
+                    collections = 0,
+                    facts = mapOf("amenity" to "fuel", "brand" to "CPC"),
+                ),
+            )
+            advanceUntilIdle()
+            assertTrue(
+                brandOnlyController.state.value
+                    ?.fuelPrices
+                    ?.isCountryList == true,
+            )
+
+            // A second list-price country with its own company rule gates and labels by its company.
+            val customCountry =
+                LoadedFuelCountry(
+                    meta = twMeta.copy(country = "xx"),
+                    stations = emptyList(),
+                    listPrices = parsed.listPrices,
+                    listCompany = CountryListCompany(label = "Acme", latinNames = setOf("acme")),
+                )
+            val acmeMatch =
+                countryWidePricesForStation(
+                    customCountry,
+                    taipeiPoint,
+                    name = "Acme Fuel",
+                    facts = mapOf("amenity" to "fuel"),
+                )
+            assertNotNull(acmeMatch)
+            assertEquals("Acme list: Petrol 92 NT$31.20 · Diesel NT$29.90", fuelSummaryText(acmeMatch, FuelGrade.Petrol92, now))
+            assertNull(
+                countryWidePricesForStation(
+                    customCountry,
+                    taipeiPoint,
+                    name = "CPC Taipei",
+                    brand = "CPC",
+                    facts = mapOf("amenity" to "fuel"),
+                ),
+            )
         }
 }

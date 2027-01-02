@@ -2539,7 +2539,7 @@ TW_PRODUCT_GRADES = {
     "超級柴油": "diesel",
 }
 TW_CORE_GRADES = ("diesel", "petrol92", "petrol95", "petrol98")
-MAX_TW_CLOCK_SKEW_SECONDS = 86400
+MAX_TW_CLOCK_SKEW_SECONDS = 300
 
 
 def _parse_tw_roc_date(raw: object, fetched_at: int) -> int | None:
@@ -2573,7 +2573,7 @@ def parse_tw_xml(xml_bytes: bytes, fetched_at: int) -> dict[str, object]:
         if category != "汽柴油零售":
             continue
         customer = clean_text(table.findtext("銷售對象")) or ""
-        if not customer.startswith("一般自用客戶"):
+        if customer != "一般自用客戶":
             continue
         delivery = clean_text(table.findtext("交貨地點"))
         if delivery != "中油自營站":

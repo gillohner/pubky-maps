@@ -537,6 +537,7 @@ class FuelPriceRepository(
                     brand = place.facts["brand"],
                     address = place.address,
                     facts = place.facts,
+                    operator = place.facts["operator"],
                 )
             }
             return null
@@ -573,6 +574,7 @@ class FuelPriceRepository(
                 brand = place.facts["brand"],
                 address = place.address,
                 facts = place.facts,
+                operator = place.facts["operator"],
             )
         }
         return null

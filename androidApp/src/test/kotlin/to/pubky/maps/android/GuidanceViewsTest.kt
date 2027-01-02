@@ -1031,7 +1031,7 @@ class GuidanceViewsTest {
         compose.waitForIdle()
         compose.onNodeWithText("At most: Diesel\u00A0· €1.745/L").assertIsDisplayed()
 
-        // Country-wide retail list prices (Taiwan) show "List: " in rows and picked cards without "At most".
+        // Company retail list prices (Taiwan CPC) show "CPC list: " in rows and picked cards without "At most".
         val twNow = 1_796_996_400L
         val twMeta =
             FuelCountryMeta(
@@ -1088,10 +1088,10 @@ class GuidanceViewsTest {
                     ),
             )
         compose.waitForIdle()
-        compose.onNodeWithText("List: NT$31.20").assertIsDisplayed()
+        compose.onNodeWithText("CPC list: NT$31.20").assertIsDisplayed()
         state = state.copy(selectedUri = "osm:node/910001")
         compose.waitForIdle()
-        compose.onNodeWithText("List: Petrol 92\u00A0· NT$31.20/L").assertIsDisplayed()
+        compose.onNodeWithText("CPC list: Petrol 92\u00A0· NT$31.20/L").assertIsDisplayed()
     }
 
     @Test

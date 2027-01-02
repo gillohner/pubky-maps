@@ -1242,7 +1242,7 @@ class ChargerAndFuelUiTest {
                 }
             }
         }
-        compose.onNodeWithText("List: Petrol 92 NT$31.20\u00A0· Diesel NT$29.90").assertIsDisplayed()
+        compose.onNodeWithText("CPC list: Petrol 92 NT$31.20\u00A0· Diesel NT$29.90").assertIsDisplayed()
         showPlace = true
         compose.waitForIdle()
         compose.onNodeWithText("Petrol 92").assertIsDisplayed()
@@ -1250,9 +1250,81 @@ class ChargerAndFuelUiTest {
         compose.onNodeWithText("NT$29.90/L").assertIsDisplayed()
         compose.onNodeWithText("at most", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Legal maximum", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("Reference price\u00A0· Updated", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("CPC reference price\u00A0· Updated", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Source: CPC Corporation, Taiwan").performClick()
         assertEquals(listOf("https://www.cpc.com.tw/"), openedUrls)
+    }
+
+    @Test
+    fun nonCpcTaiwanStationShowsNoFuelPriceAndNoMissingPriceNotice() {
+        val formosaPlace =
+            PlaceRef(
+                uri = "https://www.openstreetmap.org/node/910002",
+                name = "Formosa Xinyi",
+                point = GeoPoint(25.0335, 121.5660),
+                osm = OsmId(OsmType.Node, 910002),
+                source = PlaceSource.Map,
+                address = "Section 5, Xinyi Rd, Taipei",
+                category = "Petrol station",
+                facts = mapOf("amenity" to "fuel", "brand" to "Formosa"),
+            )
+        val searchState =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "fuel",
+                resultsQuery = "fuel",
+                results = listOf(SearchResult(place = formosaPlace, kind = PlaceKind.Fuel, fuelPrices = null)),
+                overpass = SourceState.Answered,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        val page = PlacePageState(place = formosaPlace, loading = emptySet(), fuelPrices = null)
+        var showPlace by mutableStateOf(false)
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        if (showPlace) {
+                            null
+                        } else {
+                            MapSearch(
+                                searchState,
+                                recents = emptyList(),
+                                userLocation = GeoPoint(25.0335, 121.5660),
+                                actions = SearchActions(),
+                            )
+                        },
+                    placePage =
+                        if (showPlace) {
+                            placeSlot(page, fixedPlaceContext(), actions = signedOutActions, stop = SheetStop.Full)
+                        } else {
+                            null
+                        },
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Formosa Xinyi").assertIsDisplayed()
+        compose.onNodeWithText("CPC", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("List:", substring = true).assertDoesNotExist()
+        showPlace = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Formosa Xinyi").assertIsDisplayed()
+        compose.onNodeWithText("Fuel prices").assertDoesNotExist()
+        compose.onNodeWithText("CPC", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Reference price", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("no price", substring = true, ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("missing", substring = true, ignoreCase = true).assertDoesNotExist()
     }
 
     @Test

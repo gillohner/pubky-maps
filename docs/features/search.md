@@ -293,9 +293,10 @@ is a café and a restaurant); Overpass finds only a place whose tag is that valu
   `premium` (`ULP`, `ulp Perth`) is Petrol 91 wherever a station sells it, whatever the car (it is that grade's name
   in Australia), and elsewhere reads as `unleaded`; `ULP 98` and `95 ULP` are that grade, and `PULP`, `premium unleaded` or `premium ULP` pick Petrol 95, except in Mexico, where `premium` is Petrol 91; any space, also a no-break one, counts as a space between fuel words, and a fuel word with a number or a second word (`super 98`, `sans plomb`, `ULP`) ends only where the word ends in any script, so `sans plombé` is no `sans plomb`), re-sorting before
   truncating to the 15-result list without re-matching or extra network requests; Luxembourg (`lu`) and
-  Belgium (`be`) show their official legal maximum prices as `"At most: …"` and Taiwan (`tw`) shows
-  CPC Corporation's national official retail list prices as `"List: …"` when a station has no own
-  station-level price (filtered by known `fuel:*` tags when present, respecting `addr:country` first
+  Belgium (`be`) show their official legal maximum prices as `"At most: …"` when a station has no own
+  station-level price and Taiwan (`tw`) shows CPC Corporation's official retail list prices as `"CPC list: …"`
+  only on stations whose `brand`, `operator`, or `name` matches CPC (`CPC`, `中油`, `台灣中油`, `臺灣中油`,
+  `中國石油`), while non-CPC and unbranded stations show no price and no missing-price message (filtered by known `fuel:*` tags when present, respecting `addr:country` first
   and withholding country-wide prices within 3 km of another country when `addr:country` is absent, while
   sorting country-wide-only stations after real pump prices under **Cheapest** and never enabling
   **Cheapest** alone); from zoom 13 on
