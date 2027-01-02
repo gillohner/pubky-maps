@@ -7,7 +7,7 @@ import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.fuel.OsmFuelCandidate
 import to.pubky.maps.fuel.availableFuelGrades
 import to.pubky.maps.fuel.cheapestEuroPriceForSort
-import to.pubky.maps.fuel.countryMaxPricesAt
+import to.pubky.maps.fuel.countryWidePricesAt
 import to.pubky.maps.fuel.matchFuelStations
 import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
@@ -970,13 +970,13 @@ object SearchRanking {
                 unmatchedBox = unmatchedBox,
                 includeUnmatched = isFuelCategory,
             )
-        val matchedWithCountryMax =
-            if (fuelCountries.values.any { it.maxPrices.isNotEmpty() }) {
+        val matchedWithCountryWide =
+            if (fuelCountries.values.any { it.hasCountryWidePrices }) {
                 val out = LinkedHashMap<String, FuelStationPrices>(matchResult.matchedByOsmKey)
                 for (row in rows) {
                     if (!row.isFuelStation) continue
                     if (out.containsKey(row.place.uri)) continue
-                    countryMaxPricesAt(
+                    countryWidePricesAt(
                         countries = fuelCountries,
                         point = row.place.point,
                         name = row.place.name,
@@ -990,7 +990,7 @@ object SearchRanking {
                 matchResult.matchedByOsmKey
             }
         if (!isFuelCategory) {
-            return PrecomputedFuelMatches(matchedWithCountryMax, emptyList(), matchResult.stationsExamined)
+            return PrecomputedFuelMatches(matchedWithCountryWide, emptyList(), matchResult.stationsExamined)
         }
         val requiredLpg =
             category.requiredFacts.containsKey("fuel:lpg") ||
@@ -1010,7 +1010,7 @@ object SearchRanking {
                     inView = view?.let { inView },
                 )
             }
-        return PrecomputedFuelMatches(matchedWithCountryMax, unmatchedRows, matchResult.stationsExamined)
+        return PrecomputedFuelMatches(matchedWithCountryWide, unmatchedRows, matchResult.stationsExamined)
     }
 
     private fun attachFuelPrices(
@@ -1377,6 +1377,7 @@ object SearchRanking {
             when (fuelKey) {
                 "fuel:HGV_diesel" -> isFuelPositive("fuel:hgv_diesel")
                 "fuel:octane_91" -> isFuelPositive("fuel:octane_92")
+                "fuel:octane_92" -> isFuelPositive("fuel:octane_91")
                 else -> false
             }
 

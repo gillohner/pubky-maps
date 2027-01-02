@@ -51,7 +51,7 @@ import to.pubky.maps.config.Service
 import to.pubky.maps.config.VehicleProfile
 import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.config.reaches
-import to.pubky.maps.fuel.COUNTRY_MAX_ONLY_FUEL_COUNTRIES
+import to.pubky.maps.fuel.COUNTRY_WIDE_ONLY_FUEL_COUNTRIES
 import to.pubky.maps.fuel.FuelCountriesAnswer
 import to.pubky.maps.fuel.FuelCountryMeta
 import to.pubky.maps.fuel.FuelGrade
@@ -285,7 +285,7 @@ internal fun mapFuelNeedsNoPrices(vehicle: VehicleProfile): Boolean = vehicle.fu
 
 /**
  * Loads the stations in [view] from the covered countries that can draw a pill: countries with only
- * a legal maximum ([COUNTRY_MAX_ONLY_FUEL_COUNTRIES]) are not asked for, and nothing is asked when
+ * country-wide prices ([COUNTRY_WIDE_ONLY_FUEL_COUNTRIES]) are not asked for, and nothing is asked when
  * [noPrices] (an electric **My vehicle**).
  */
 internal suspend fun loadMapFuelView(
@@ -299,7 +299,7 @@ internal suspend fun loadMapFuelView(
     val countries =
         fuelPrices
             .countriesForArea(SearchArea(centre = view.center, zoom = zoom, halfDiagonalMeters = halfDiag, view = view))
-            .filter { it !in COUNTRY_MAX_ONLY_FUEL_COUNTRIES }
+            .filter { it !in COUNTRY_WIDE_ONLY_FUEL_COUNTRIES }
     if (countries.isEmpty()) return null
     val stations = collectMapFuelStationsInView(fuelPrices.loadCountries(countries), view)
     return if (stations.isEmpty()) null else MapFuelViewData(view, stations)

@@ -87,6 +87,7 @@ class ChargerAndFuelDetailsTest {
                         "fuel:diesel" to "yes",
                         "fuel:HGV_diesel" to "yes",
                         "fuel:octane_95" to "yes",
+                        "fuel:octane_91" to "yes",
                         "fuel:octane_92" to "yes",
                         "fuel:octane_87" to "yes",
                         "fuel:e10" to "yes",
@@ -102,14 +103,14 @@ class ChargerAndFuelDetailsTest {
                 ),
             )
         assertEquals(
-            listOf("Diesel", "HGV diesel", "Petrol 95", "E10", "Petrol 91", "Petrol 87", "LPG", "AdBlue"),
+            listOf("Diesel", "HGV diesel", "Petrol 95", "E10", "Petrol 91", "Petrol 92", "Petrol 87", "LPG", "AdBlue"),
             fuelStation.fuels,
         )
         assertEquals("Free", fuelStation.fee)
         // `payment:cards` is omitted when `payment:credit_cards` is already listed.
         assertEquals(listOf("Cash", "Credit cards", "DKV"), fuelStation.payments)
         assertEquals(
-            "Diesel, HGV diesel, Petrol 95, E10, Petrol 91, Petrol 87, LPG, AdBlue · Free · Cash, Credit cards, DKV",
+            "Diesel, HGV diesel, Petrol 95, E10, Petrol 91, Petrol 92, Petrol 87, LPG, AdBlue · Free · Cash, Credit cards, DKV",
             chargerFuelSummaryText(
                 title = "Shell",
                 isChargingStation = false,

@@ -693,9 +693,9 @@ class PlacePageController(
         val lookup = fuelPrices ?: return
         val current = _state.value?.takeIf { it.place.uri == place.uri } ?: return
         val point = place.point ?: current.card?.point ?: return
-        // Re-evaluate country-wide legal max prices when OSM fuel:* tags later arrive from card or
+        // Re-evaluate country-wide prices when OSM fuel:* tags later arrive from card or
         // kept details, while keeping matched station-level prices untouched.
-        if (current.fuelPrices != null && !current.fuelPrices.isCountryMax) return
+        if (current.fuelPrices != null && !current.fuelPrices.isCountryWide) return
         val looksFuel =
             place.source == PlaceSource.FuelPrice ||
                 isFuelStation(place.category, current.card?.category, current.osmFacts)
@@ -724,7 +724,7 @@ class PlacePageController(
                 update(place) { state ->
                     when {
                         found != null -> state.copy(fuelPrices = found)
-                        state.fuelPrices?.isCountryMax == true -> state.copy(fuelPrices = null)
+                        state.fuelPrices?.isCountryWide == true -> state.copy(fuelPrices = null)
                         else -> state
                     }
                 }

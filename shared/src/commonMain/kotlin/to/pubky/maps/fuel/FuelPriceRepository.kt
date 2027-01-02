@@ -112,7 +112,7 @@ interface FuelPriceLookup {
         rememberLastFuelGrade(grade)
     }
 
-    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `au`, `mx`) touching [area]. */
+    /** Supported country codes (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `au`, `mx`, `tw`) touching [area]. */
     suspend fun countriesForArea(area: SearchArea): List<String>
 
     /** Supported country codes touching [points]. */
@@ -529,8 +529,8 @@ class FuelPriceRepository(
             if (explicitCc !in SUPPORTED_FUEL_COUNTRIES || !isFuelCountryCoveredAt(explicitCc, point)) return null
             val loaded = loadCountries(listOf(explicitCc)).countries[explicitCc] ?: return null
             matchStationInCountry(place, point, loaded)?.let { return it }
-            if (loaded.maxPrices.isNotEmpty()) {
-                return countryMaxPricesForStation(
+            if (loaded.hasCountryWidePrices) {
+                return countryWidePricesForStation(
                     loaded = loaded,
                     point = point,
                     name = place.name,
@@ -563,10 +563,10 @@ class FuelPriceRepository(
         }
         if (polyCc != null &&
             polyLoaded != null &&
-            polyLoaded.maxPrices.isNotEmpty() &&
+            polyLoaded.hasCountryWidePrices &&
             !CountryLanguages.isNearAnotherCountryIfLoaded(point, polyCc, COUNTRY_MAX_BORDER_MARGIN_METERS)
         ) {
-            return countryMaxPricesForStation(
+            return countryWidePricesForStation(
                 loaded = polyLoaded,
                 point = point,
                 name = place.name,
@@ -789,7 +789,13 @@ class FuelPriceRepository(
             withContext(io) {
                 val rawJson = gunzip(gzBytes, MAX_COUNTRY_UNCOMPRESSED_BYTES).decodeToString()
                 val parsed = parseFuelCountryBundle(rawJson, expectedCountry = country)
-                LoadedFuelCountry(meta, parsed.stations, FuelStationGrid.build(parsed.stations), parsed.maxPrices)
+                LoadedFuelCountry(
+                    meta = meta,
+                    stations = parsed.stations,
+                    grid = FuelStationGrid.build(parsed.stations),
+                    maxPrices = parsed.maxPrices,
+                    listPrices = parsed.listPrices,
+                )
             }
         } catch (e: CancellationException) {
             throw e

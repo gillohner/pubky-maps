@@ -1637,14 +1637,20 @@ private fun FuelPricesSection(
                     val formatted = formatFuelTimestamp(ts, nowEpochSec, zone)
                     when {
                         timeOld && prices.isCountryMax -> factsLine("Old", "Legal maximum", formatted)
+                        timeOld && prices.isCountryList -> factsLine("Old", "Reference price", formatted)
                         timeOld -> factsLine("Old", formatted)
                         prices.isCountryMax -> factsLine("Legal maximum", "Updated $formatted")
+                        prices.isCountryList -> factsLine("Reference price", "Updated $formatted")
                         else -> "Updated $formatted"
                     }
                 }
 
                 prices.isCountryMax -> {
                     "Legal maximum"
+                }
+
+                prices.isCountryList -> {
+                    "Reference price"
                 }
 
                 else -> {

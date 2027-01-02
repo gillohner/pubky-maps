@@ -1050,7 +1050,7 @@ class OverpassCategoryTest {
         assertEquals("yes", parsedFuel.single().facts["fuel:octane_87"])
         assertEquals("yes", parsedFuel.single().facts["payment:dkv"])
         assertEquals(
-            listOf("Diesel", "Petrol 91", "Petrol 87", "LPG", "AdBlue"),
+            listOf("Diesel", "Petrol 92", "Petrol 87", "LPG", "AdBlue"),
             OsmDetails.from(parsedFuel.single().facts)?.fuels,
         )
     }

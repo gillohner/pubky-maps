@@ -2372,6 +2372,167 @@ class BuildFuelPricesTest(unittest.TestCase):
         finally:
             MOD.http_get = orig_get
 
+    def test_tw_parses_cpc_xml_roc_dates_and_skips_bulk_e3_and_invalid_rows(self):
+        fetched_at = 1_798_934_400  # 2027-01-03 00:00:00 UTC
+        xml = """<?xml version="1.0" encoding="utf-8"?>
+<Dataset>
+  <Table>
+    <型別名稱>汽柴油零售</型別名稱>
+    <產品名稱>98無鉛汽油</產品名稱>
+    <銷售對象>一般自用客戶 </銷售對象>
+    <交貨地點>中油自營站</交貨地點>
+    <計價單位>元/ 公升</計價單位>
+    <參考牌價_金額>34.7000</參考牌價_金額>
+    <牌價生效日期>1151228</牌價生效日期>
+  </Table>
+  <Table>
+    <型別名稱>汽柴油零售</型別名稱>
+    <產品名稱>95無鉛汽油</產品名稱>
+    <銷售對象>一般自用客戶</銷售對象>
+    <交貨地點>中油自營站</交貨地點>
+    <計價單位>元/ 公升</計價單位>
+    <參考牌價_金額>32.7000</參考牌價_金額>
+    <牌價生效日期>1151228</牌價生效日期>
+  </Table>
+  <Table>
+    <型別名稱>汽柴油零售</型別名稱>
+    <產品名稱>92無鉛汽油</產品名稱>
+    <銷售對象>一般自用客戶</銷售對象>
+    <交貨地點>中油自營站</交貨地點>
+    <計價單位>元/公升</計價單位>
+    <參考牌價_金額>31.2000</參考牌價_金額>
+    <牌價生效日期>1151228</牌價生效日期>
+  </Table>
+  <Table>
+    <型別名稱>汽柴油零售</型別名稱>
+    <產品名稱>95E3酒精汽油</產品名稱>
+    <銷售對象>一般自用客戶</銷售對象>
+    <交貨地點>中油自營站</交貨地點>
+    <計價單位>元/ 公升</計價單位>
+    <參考牌價_金額>32.7000</參考牌價_金額>
+    <牌價生效日期>1151228</牌價生效日期>
+  </Table>
+  <Table>
+    <型別名稱>汽柴油零售</型別名稱>
+    <產品名稱>超級柴油</產品名稱>
+    <銷售對象>一般自用客戶</銷售對象>
+    <交貨地點>中油自營站</交貨地點>
+    <計價單位>元/ 公升</計價單位>
+    <參考牌價_金額>29.9000</參考牌價_金額>
+    <牌價生效日期>1151228</牌價生效日期>
+  </Table>
+  <Table>
+    <型別名稱>汽柴油零售</型別名稱>
+    <產品名稱>超級柴油</產品名稱>
+    <銷售對象>車隊卡合約客戶</銷售對象>
+    <交貨地點>中油自營漁船站</交貨地點>
+    <計價單位>元/ 公秉</計價單位>
+    <參考牌價_金額>29900.0000</參考牌價_金額>
+    <牌價生效日期>1151228</牌價生效日期>
+  </Table>
+  <Table>
+    <型別名稱>燃料油</型別名稱>
+    <產品名稱>92無鉛汽油</產品名稱>
+    <銷售對象>一般自用客戶</銷售對象>
+    <交貨地點>中油自營站</交貨地點>
+    <計價單位>元/ 公升</計價單位>
+    <參考牌價_金額>9.5000</參考牌價_金額>
+    <牌價生效日期>1151228</牌價生效日期>
+  </Table>
+</Dataset>
+""".encode("utf-8")
+        out = MOD.parse_tw_xml(xml, fetched_at)
+        self.assertEqual("tw", out["country"])
+        self.assertEqual("TWD", out["currency"])
+        self.assertEqual([], out["stations"])
+        self.assertEqual(fetched_at, out["sourceUpdatedAt"])
+        expected_taipei_midnight = 1_798_387_200  # 2026-12-28 00:00:00+08:00
+        self.assertEqual(
+            [
+                {"grade": "diesel", "price": 29.9, "at": expected_taipei_midnight},
+                {"grade": "petrol92", "price": 31.2, "at": expected_taipei_midnight},
+                {"grade": "petrol95", "price": 32.7, "at": expected_taipei_midnight},
+                {"grade": "petrol98", "price": 34.7, "at": expected_taipei_midnight},
+            ],
+            out["listPrices"],
+        )
+
+        # Pre-announced Monday price fetched Sunday evening (within 24 h ahead) clamps to fetched_at.
+        sunday_evening = expected_taipei_midnight - 6 * 3600
+        clamped = MOD.parse_tw_xml(xml, sunday_evening)
+        self.assertTrue(all(p["at"] == sunday_evening for p in clamped["listPrices"]))
+
+        # Far-future ROC date (> 24 h ahead) is rejected.
+        with self.assertRaises(ValueError):
+            MOD.parse_tw_xml(xml, expected_taipei_midnight - 48 * 3600)
+
+        # Missing a core grade is refused.
+        missing_diesel = xml.replace("超級柴油".encode("utf-8"), "未知油品".encode("utf-8"))
+        with self.assertRaises(ValueError):
+            MOD.parse_tw_xml(missing_diesel, fetched_at)
+
+    def test_tw_build_writes_list_price_count_and_falls_back_on_error(self):
+        fetched_at = 1_798_934_400
+        full_xml = """<?xml version="1.0" encoding="utf-8"?>
+<Dataset>
+  <Table><型別名稱>汽柴油零售</型別名稱><產品名稱>92無鉛汽油</產品名稱><銷售對象>一般自用客戶</銷售對象><交貨地點>中油自營站</交貨地點><計價單位>元/ 公升</計價單位><參考牌價_金額>31.2</參考牌價_金額><牌價生效日期>1151228</牌價生效日期></Table>
+  <Table><型別名稱>汽柴油零售</型別名稱><產品名稱>95無鉛汽油</產品名稱><銷售對象>一般自用客戶</銷售對象><交貨地點>中油自營站</交貨地點><計價單位>元/ 公升</計價單位><參考牌價_金額>32.7</參考牌價_金額><牌價生效日期>1151228</牌價生效日期></Table>
+  <Table><型別名稱>汽柴油零售</型別名稱><產品名稱>98無鉛汽油</產品名稱><銷售對象>一般自用客戶</銷售對象><交貨地點>中油自營站</交貨地點><計價單位>元/ 公升</計價單位><參考牌價_金額>34.7</參考牌價_金額><牌價生效日期>1151228</牌價生效日期></Table>
+  <Table><型別名稱>汽柴油零售</型別名稱><產品名稱>超級柴油</產品名稱><銷售對象>一般自用客戶</銷售對象><交貨地點>中油自營站</交貨地點><計價單位>元/ 公升</計價單位><參考牌價_金額>29.9</參考牌價_金額><牌價生效日期>1151228</牌價生效日期></Table>
+</Dataset>""".encode("utf-8")
+        mode = "ok"
+        orig_get = MOD.http_get
+        orig_fetch_tw = MOD.FETCHERS["tw"]
+
+        def fake_get(url, **kwargs):
+            if mode == "fail":
+                raise OSError("tw down")
+            return {}, full_xml
+
+        def gated_fetch_tw(ts):
+            if mode == "drop":
+                return {
+                    "country": "tw",
+                    "currency": "TWD",
+                    "fetchedAt": ts,
+                    "sourceUpdatedAt": ts,
+                    "stations": [],
+                    "listPrices": [
+                        {"grade": "diesel", "price": 29.9, "at": ts},
+                        {"grade": "petrol92", "price": 31.2, "at": ts},
+                    ],
+                }
+            return orig_fetch_tw(ts)
+
+        MOD.http_get = fake_get
+        MOD.FETCHERS["tw"] = gated_fetch_tw
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                d1 = root / "d1"
+                d2 = root / "d2"
+                d3 = root / "d3"
+                m1 = MOD.build(["tw"], d1, None, now_epoch=fetched_at)
+                entry = m1["countries"][0]
+                self.assertEqual("tw", entry["country"])
+                self.assertEqual("TWD", entry["currency"])
+                self.assertEqual(4, entry["listPriceCount"])
+
+                # Dropping listPrices from 4 to 2 (< 70%) triggers fallback to the 4-price previous file.
+                mode = "drop"
+                m2 = MOD.build(["tw"], d2, d1, now_epoch=fetched_at + 1800)
+                self.assertEqual(entry["file"], m2["countries"][0]["file"])
+                self.assertEqual(4, m2["countries"][0]["listPriceCount"])
+
+                # Fetch error also keeps the 4-price previous file.
+                mode = "fail"
+                m3 = MOD.build(["tw"], d3, d1, now_epoch=fetched_at + 3600)
+                self.assertEqual(entry["file"], m3["countries"][0]["file"])
+                self.assertEqual(4, m3["countries"][0]["listPriceCount"])
+        finally:
+            MOD.http_get = orig_get
+            MOD.FETCHERS["tw"] = orig_fetch_tw
+
 
 if __name__ == "__main__":
     unittest.main()

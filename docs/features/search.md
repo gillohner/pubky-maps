@@ -273,30 +273,31 @@ is a café and a restaurant); Overpass finds only a place whose tag is that valu
   dropdown/filter chips that filter results
   and the visible list locally without re-asking Overpass. Petrol station searches (`fuel`) and
   named fuel station results in supported countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`,
-  `lu`, `be`, `is`, `mx`, and Western Australia in `au`)
+  `lu`, `be`, `is`, `mx`, `tw`, and Western Australia in `au`)
   also attach official fuel prices off the main thread from a per-country spatial grid, matching
   OpenStreetMap stations 1-to-1 by distance and brand (without repeating OpenStreetMap fuel grade
   names underneath the price line while keeping operator/payment facts) and adding
   unmatched feed stations in view as their own pins. They offer a **Cheapest** chip and a **Fuel** grade
-  dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `Petrol 91`, `Petrol 87`, `LPG`, `CNG`, etc.) when at least one
+  dropdown chip (`Diesel`, `Petrol 95`, `E10`, `Petrol 98`, `Petrol 91`, `Petrol 92`, `Petrol 87`, `LPG`, `CNG`, etc.) when at least one
   station in the results has a real station-level pump price (remembering the last picked grade on
   the phone for ambient [map fuel price pills](map.md#fuel-prices-on-the-map); a number names Petrol 91 only
   with its fuel word, `ULP`, `ULP91`, `unleaded 91`, `petrol 91`, `octane 91` or `RON 91`, or `premium` where Petrol 87
   coexists, and only where a station sells it, so a postcode or road number such as `91000` or `N91` picks no
-  grade; similarly Petrol 87 matches `magna`, `regular`, or qualified `87` only where sold, and Petrol 95 and 98
+  grade; Petrol 92 matches `92無鉛`, qualified `92`, or `92` beside petrol station words where Petrol 92 or 91 is sold; similarly Petrol 87 matches `magna`, `regular`, or qualified `87` only where sold, and Petrol 95 and 98
   match as fuel words, such as `super 98`, `SP95`, `Euro 95`, `sin plomo 95`, `98 octane`, `95 unleaded`,
   `98 super`, `95 gas` or `E5`, or as the number alone beside words for petrol stations or "near me"
   (`95 near me`, `fuel 95`, `Tankstelle 98`), so `98000 Monaco`, `A95`, `I-95`, `I 95 gas`, `Shell Route 98`,
   `Rua Augusta 95 SP` or `95 Gas Street` picks none; `unleaded`, `petrol`, `essence`, `gasolina`, `sin plomo`,
   `sans plomb` or `bleifrei` without a grade pick the **My vehicle** petrol grade where it is sold, else the regular
-  petrol: Petrol 87 in Mexico, Petrol 91 in Western Australia, else Petrol 95 or E10; `ULP` without a number or
+  petrol: Petrol 87 in Mexico, Petrol 91 in Western Australia, Petrol 92 in Taiwan, else Petrol 95 or E10; `ULP` without a number or
   `premium` (`ULP`, `ulp Perth`) is Petrol 91 wherever a station sells it, whatever the car (it is that grade's name
   in Australia), and elsewhere reads as `unleaded`; `ULP 98` and `95 ULP` are that grade, and `PULP`, `premium unleaded` or `premium ULP` pick Petrol 95, except in Mexico, where `premium` is Petrol 91; any space, also a no-break one, counts as a space between fuel words, and a fuel word with a number or a second word (`super 98`, `sans plomb`, `ULP`) ends only where the word ends in any script, so `sans plombé` is no `sans plomb`), re-sorting before
   truncating to the 15-result list without re-matching or extra network requests; Luxembourg (`lu`) and
-  Belgium (`be`) show their official legal maximum prices as `"At most: …"` when a station has no own
+  Belgium (`be`) show their official legal maximum prices as `"At most: …"` and Taiwan (`tw`) shows
+  CPC Corporation's national official retail list prices as `"List: …"` when a station has no own
   station-level price (filtered by known `fuel:*` tags when present, respecting `addr:country` first
-  and withholding legal maximums within 3 km of another country when `addr:country` is absent, while
-  sorting legal-maximum-only stations after real pump prices under **Cheapest** and never enabling
+  and withholding country-wide prices within 3 km of another country when `addr:country` is absent, while
+  sorting country-wide-only stations after real pump prices under **Cheapest** and never enabling
   **Cheapest** alone); from zoom 13 on
   the map, stations with a fresh station-level price for the active grade draw one-line price pills (`€1.679`,
   `13.49 kr`, `232.1 ISK`, `A$1.677` or `MX$23.99` with a pump icon, scaled up to `1.3x` font scale and capped in size; no price pill when

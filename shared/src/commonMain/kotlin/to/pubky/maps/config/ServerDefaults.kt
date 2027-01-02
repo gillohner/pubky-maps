@@ -301,6 +301,7 @@ object ServerDefaults {
             AttributionLink("Gasvaktin", "https://gasvaktin.is/"),
             AttributionLink("FuelWatch", "https://www.fuelwatch.wa.gov.au/"),
             AttributionLink("Comisión Reguladora de Energía", "https://www.gob.mx/cre"),
+            AttributionLink("CPC Corporation, Taiwan", "https://www.cpc.com.tw/"),
         )
     val ndwChargers =
         AttributionLink("NDW Open Data (CC0 1.0)", "https://opendata.ndw.nu", chipLabel = "NDW Open Data")
@@ -1465,7 +1466,7 @@ object ServerDefaults {
                 // exact view or user point.
                 Service.OpenMeteo to listOf(ServerEntry("Open-Meteo", "https://api.open-meteo.com", listOf(openMeteo))),
                 // Official fuel prices: compact per-country files built on a schedule from keyless
-                // public feeds (FR, ES, IT, AT, PT, SI, HR, DK, LU, BE, IS, AU/WA). The phone
+                // public feeds (FR, ES, IT, AT, PT, SI, HR, DK, LU, BE, IS, AU/WA, MX, TW). The phone
                 // downloads only the country file(s) needed and never sends its position.
                 Service.FuelPrices to
                     listOf(

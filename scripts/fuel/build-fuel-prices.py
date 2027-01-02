@@ -37,6 +37,7 @@ MIN_PLAUSIBLE_PRICE_BY_CURRENCY = {
     "ISK": 50.0,
     "AUD": 0.5,
     "MXN": 10.0,
+    "TWD": 10.0,
 }
 MAX_PLAUSIBLE_PRICE = 10.0
 MAX_PLAUSIBLE_PRICE_BY_CURRENCY = {
@@ -45,6 +46,7 @@ MAX_PLAUSIBLE_PRICE_BY_CURRENCY = {
     "ISK": 1000.0,
     "AUD": 10.0,
     "MXN": 100.0,
+    "TWD": 100.0,
 }
 Q8_RETRY_INTERVAL_SECONDS = 86400
 Q8_MAX_DETAIL_REQUESTS = 600
@@ -144,6 +146,14 @@ SOURCES = {
         "currency": "MXN",
         "rhythmHours": 24,
         "priceRhythmHours": 168,
+    },
+    "tw": {
+        "sourceName": "CPC Corporation, Taiwan",
+        "sourceUrl": "https://www.cpc.com.tw/",
+        "currency": "TWD",
+        "rhythmHours": 24,
+        # CPC adjusts retail pump prices weekly (typically Monday 00:00 Asia/Taipei = 168 h).
+        "priceRhythmHours": 192,
     },
 }
 
@@ -2520,6 +2530,89 @@ def fetch_mx(
     )
 
 
+_TAIPEI_TZ = ZoneInfo("Asia/Taipei")
+TW_LIST_PRICE_URL = "https://vipmbr.cpc.com.tw/CPCSTN/ListPriceWebService.asmx/getCPCMainProdListPrice_XML"
+TW_PRODUCT_GRADES = {
+    "92無鉛汽油": "petrol92",
+    "95無鉛汽油": "petrol95",
+    "98無鉛汽油": "petrol98",
+    "超級柴油": "diesel",
+}
+TW_CORE_GRADES = ("diesel", "petrol92", "petrol95", "petrol98")
+MAX_TW_CLOCK_SKEW_SECONDS = 86400
+
+
+def _parse_tw_roc_date(raw: object, fetched_at: int) -> int | None:
+    text = clean_text(str(raw) if raw is not None else None)
+    if not text or not re.fullmatch(r"\d{6,7}", text):
+        return None
+    roc_year = int(text[:-4])
+    month = int(text[-4:-2])
+    day = int(text[-2:])
+    year = 1911 + roc_year
+    if year < 2000:
+        return None
+    try:
+        dt = datetime(year, month, day, 0, 0, 0, tzinfo=_TAIPEI_TZ)
+    except ValueError:
+        return None
+    at = int(dt.astimezone(timezone.utc).timestamp())
+    if at <= 0 or at > fetched_at + MAX_TW_CLOCK_SKEW_SECONDS:
+        return None
+    return min(at, fetched_at)
+
+
+def parse_tw_xml(xml_bytes: bytes, fetched_at: int) -> dict[str, object]:
+    """Parses CPC Taiwan's retail fuel price XML into a compact TWD national list-price payload."""
+    root = _parse_strict_xml_root(xml_bytes, "Taiwan CPC")
+    if root.tag != "Dataset":
+        raise ValueError("Taiwan CPC XML missing <Dataset> root")
+    best: dict[str, tuple[int, float]] = {}
+    for table in root.findall("Table"):
+        category = clean_text(table.findtext("型別名稱"))
+        if category != "汽柴油零售":
+            continue
+        customer = clean_text(table.findtext("銷售對象")) or ""
+        if not customer.startswith("一般自用客戶"):
+            continue
+        delivery = clean_text(table.findtext("交貨地點"))
+        if delivery != "中油自營站":
+            continue
+        unit = re.sub(r"\s+", "", clean_text(table.findtext("計價單位")) or "")
+        if unit != "元/公升":
+            continue
+        product = clean_text(table.findtext("產品名稱")) or ""
+        grade = TW_PRODUCT_GRADES.get(product)
+        if grade is None:
+            continue
+        price = parse_decimal(table.findtext("參考牌價_金額"), currency="TWD")
+        if price is None:
+            continue
+        effective_at = _parse_tw_roc_date(table.findtext("牌價生效日期"), fetched_at)
+        if effective_at is None:
+            continue
+        prev = best.get(grade)
+        if prev is None or effective_at > prev[0] or (effective_at == prev[0] and price < prev[1]):
+            best[grade] = (effective_at, price)
+    for grade in TW_CORE_GRADES:
+        if grade not in best:
+            raise ValueError(f"Taiwan CPC feed missing {grade} price")
+    list_prices = [make_price(grade, best[grade][1], at=best[grade][0], unit="L") for grade in TW_CORE_GRADES]
+    return {
+        "country": "tw",
+        "currency": "TWD",
+        "fetchedAt": fetched_at,
+        "sourceUpdatedAt": fetched_at,
+        "stations": [],
+        "listPrices": list_prices,
+    }
+
+
+def fetch_tw(fetched_at: int) -> dict[str, object]:
+    _, raw = http_get(TW_LIST_PRICE_URL)
+    return parse_tw_xml(raw, fetched_at)
+
+
 FETCHERS = {
     "fr": fetch_fr,
     "es": fetch_es,
@@ -2534,6 +2627,7 @@ FETCHERS = {
     "is": fetch_is,
     "au": fetch_au,
     "mx": fetch_mx,
+    "tw": fetch_tw,
 }
 
 
@@ -2552,6 +2646,7 @@ def write_country_gz(out_dir: Path, country: str, payload: dict[str, object]) ->
     (out_dir / filename).write_bytes(gz_bytes)
     stations_list = out_payload.get("stations") or []
     max_prices_list = out_payload.get("maxPrices") or []
+    list_prices_list = out_payload.get("listPrices") or []
     entry: dict[str, object] = {
         "country": country,
         "sourceName": meta["sourceName"],
@@ -2568,6 +2663,8 @@ def write_country_gz(out_dir: Path, country: str, payload: dict[str, object]) ->
     }
     if max_prices_list:
         entry["maxPriceCount"] = len(max_prices_list)  # type: ignore[arg-type]
+    if list_prices_list:
+        entry["listPriceCount"] = len(list_prices_list)  # type: ignore[arg-type]
     return entry
 
 
@@ -2614,8 +2711,9 @@ def build(
             data = fetcher(now_epoch, **kwargs)
             stations = data.get("stations") or []
             max_prices = data.get("maxPrices") or []
-            if not stations and not max_prices:
-                raise ValueError(f"{cc} returned 0 stations and 0 maxPrices")
+            list_prices = data.get("listPrices") or []
+            if not stations and not max_prices and not list_prices:
+                raise ValueError(f"{cc} returned 0 stations, 0 maxPrices, and 0 listPrices")
             if prev_count > 0 and len(stations) < prev_count * MIN_STATION_KEEP_RATIO:
                 raise ValueError(
                     f"{cc} returned {len(stations)} stations (< 70% of previous {prev_count})"
@@ -2625,11 +2723,18 @@ def build(
                 raise ValueError(
                     f"{cc} returned {len(max_prices)} maxPrices (< 70% of previous {prev_max_count})"
                 )
+            prev_list_count = int(prev_entry.get("listPriceCount") or 0) if prev_entry else 0
+            if prev_list_count > 0 and len(list_prices) < prev_list_count * MIN_STATION_KEEP_RATIO:
+                raise ValueError(
+                    f"{cc} returned {len(list_prices)} listPrices (< 70% of previous {prev_list_count})"
+                )
             entry = write_country_gz(out_dir, cc, data)
             manifest_countries.append(entry)
             stale_fallbacks.extend(country_stale)
             if max_prices and not stations:
                 print(f"{cc}: {len(max_prices)} maxPrices -> {entry['sizeBytes']} B gz")
+            elif list_prices and not stations:
+                print(f"{cc}: {len(list_prices)} listPrices -> {entry['sizeBytes']} B gz")
             else:
                 print(f"{cc}: {entry['stationCount']} stations -> {entry['sizeBytes']} B gz")
         except Exception as err:

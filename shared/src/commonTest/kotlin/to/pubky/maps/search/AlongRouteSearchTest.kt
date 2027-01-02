@@ -2370,6 +2370,35 @@ class AlongRouteSearchTest {
         val onRouteStop = AlongRoutePlace(result, detourMeters = 10.0, alongMeters = 500.0, detourSeconds = 10.0, fuelPrices = countryMax)
         assertEquals("+2 min", alongRoutePinLabel(detourStop, FuelGrade.Diesel))
         assertEquals("On route", alongRoutePinLabel(onRouteStop, FuelGrade.Diesel))
+
+        val twMeta =
+            FuelCountryMeta(
+                country = "tw",
+                sourceName = "CPC Corporation, Taiwan",
+                sourceUrl = "https://www.cpc.com.tw/",
+                currency = "TWD",
+                rhythmHours = 24,
+                priceRhythmHours = 192,
+                fetchedAt = 1_798_934_400L,
+                file = "tw.json.gz",
+            )
+        val countryList =
+            FuelStationPrices(
+                station =
+                    FuelStation(
+                        id = "list:tw",
+                        country = "tw",
+                        lat = 25.0330,
+                        lon = 121.5654,
+                        prices = listOf(FuelPriceEntry(FuelGrade.Petrol92, 31.2, currency = "TWD")),
+                    ),
+                meta = twMeta,
+                isCountryList = true,
+            )
+        val twDetour = AlongRoutePlace(result.copy(fuelPrices = countryList), 120.0, 1_000.0, 120.0, fuelPrices = countryList)
+        val twOnRoute = AlongRoutePlace(result.copy(fuelPrices = countryList), 10.0, 500.0, 10.0, fuelPrices = countryList)
+        assertEquals("+2 min", alongRoutePinLabel(twDetour, FuelGrade.Petrol92))
+        assertEquals("On route", alongRoutePinLabel(twOnRoute, FuelGrade.Petrol92))
     }
 
     @Test

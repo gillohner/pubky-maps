@@ -311,6 +311,7 @@ data class OsmDetails(
                 "fuel:e5" to "E5",
                 "fuel:octane_98" to "Petrol 98",
                 "fuel:octane_91" to "Petrol 91",
+                "fuel:octane_92" to "Petrol 92",
                 "fuel:octane_87" to "Petrol 87",
                 "fuel:octane_100" to "Petrol 100",
                 "fuel:e85" to "E85",
@@ -326,7 +327,7 @@ data class OsmDetails(
         /** Extra charger/fuel keys fetched alongside [KEYS] whose `"yes"` value alone is not shown (`:output`, `charge`, `amenity`). */
         internal val CHARGER_OUTPUT_KEYS: List<String> =
             ChargerPlug.entries.map { "socket:${it.osmKey}:output" } +
-                listOf("charge", "amenity", "fuel:hgv_diesel", "fuel:octane_92")
+                listOf("charge", "amenity", "fuel:hgv_diesel")
 
         /** Extra motorhome site keys fetched alongside [KEYS] (`tourism` kind and `drinking_water` context-gated in [from]). */
         internal val MOTORHOME_EXTRA_KEYS: List<String> = listOf("tourism", "drinking_water")
@@ -487,8 +488,7 @@ data class OsmDetails(
                 for ((key, label) in FUEL_TAG_LABELS) {
                     val present =
                         facts[key]?.trim()?.equals("yes", ignoreCase = true) == true ||
-                            (key == "fuel:HGV_diesel" && facts["fuel:hgv_diesel"]?.trim()?.equals("yes", ignoreCase = true) == true) ||
-                            (key == "fuel:octane_91" && facts["fuel:octane_92"]?.trim()?.equals("yes", ignoreCase = true) == true)
+                            (key == "fuel:HGV_diesel" && facts["fuel:hgv_diesel"]?.trim()?.equals("yes", ignoreCase = true) == true)
                     if (present && label !in this) add(label)
                 }
             }

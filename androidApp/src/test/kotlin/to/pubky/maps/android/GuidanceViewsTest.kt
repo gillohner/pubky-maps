@@ -1030,6 +1030,68 @@ class GuidanceViewsTest {
         state = state.copy(selectedUri = "osm:node/4001")
         compose.waitForIdle()
         compose.onNodeWithText("At most: Diesel\u00A0· €1.745/L").assertIsDisplayed()
+
+        // Country-wide retail list prices (Taiwan) show "List: " in rows and picked cards without "At most".
+        val twNow = 1_796_996_400L
+        val twMeta =
+            FuelCountryMeta(
+                country = "tw",
+                sourceName = "CPC Corporation, Taiwan",
+                sourceUrl = "https://www.cpc.com.tw/",
+                currency = "TWD",
+                rhythmHours = 24,
+                priceRhythmHours = 192,
+                fetchedAt = twNow,
+                sourceUpdatedAt = twNow,
+                file = "tw.json.gz",
+            )
+        val listPrices =
+            FuelStationPrices(
+                FuelStation(
+                    id = "list:tw",
+                    country = "tw",
+                    lat = 25.0330,
+                    lon = 121.5654,
+                    prices = listOf(FuelPriceEntry(FuelGrade.Petrol92, 31.2, updatedAtEpochSec = twNow - 60, currency = "TWD")),
+                ),
+                twMeta,
+                isCountryList = true,
+            )
+        state =
+            AlongRouteState(
+                open = true,
+                query = "Fuel",
+                activeTile = AlongRouteTile.Fuel,
+                availableFuelGrades = listOf(FuelGrade.Petrol92),
+                activeFuelGrade = FuelGrade.Petrol92,
+                results =
+                    listOf(
+                        AlongRoutePlace(
+                            result =
+                                SearchResult(
+                                    place =
+                                        PlaceRef(
+                                            uri = "osm:node/910001",
+                                            name = "CPC Taipei",
+                                            point = GeoPoint(25.0330, 121.5654),
+                                            osm = OsmId(OsmType.Node, 910001),
+                                            source = PlaceSource.Map,
+                                        ),
+                                    kind = PlaceKind.Fuel,
+                                    fuelPrices = listPrices,
+                                ),
+                            detourMeters = 80.0,
+                            alongMeters = 800.0,
+                            detourSeconds = 60.0,
+                            fuelPrices = listPrices,
+                        ),
+                    ),
+            )
+        compose.waitForIdle()
+        compose.onNodeWithText("List: NT$31.20").assertIsDisplayed()
+        state = state.copy(selectedUri = "osm:node/910001")
+        compose.waitForIdle()
+        compose.onNodeWithText("List: Petrol 92\u00A0· NT$31.20/L").assertIsDisplayed()
     }
 
     @Test
