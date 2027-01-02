@@ -2084,9 +2084,10 @@ private fun DetailRow(
 /**
  * The place's coordinates; a tap copies them, as on CoMaps' and OsmAnd's place pages (Google Maps copies
  * its address and plus code rows the same way). The copy icon says the row copies rather than opens.
- * When a coordinate would break inside a number beside the decorative pin or the trailing copy
- * mark at large fonts on narrow screens, the row drops the pin and moves the mark underneath so
- * wrapping happens only after the comma.
+ * When a coordinate, or "Copied" with short coordinates, would break inside a word beside the
+ * decorative pin or the trailing copy mark at large fonts on narrow screens, the row drops the pin and moves the mark underneath so
+ * wrapping happens only after the comma. After a tap "Copied" shows where the coordinates are, as the
+ * address line does, so the row keeps its size and its lines.
  */
 @Composable
 private fun CoordinatesRow(coordinates: String) {
@@ -2096,7 +2097,10 @@ private fun CoordinatesRow(coordinates: String) {
     // Keep "-" attached to its digits in layout so "-13.3777" never leaves "-" alone at line end,
     // while keeping TalkBack, test lookups, and the copied clipboard text as plain ASCII.
     val display = remember(coordinates) { coordinates.replace("-", "-\u2060") }
-    val longestTokenPx = rememberLongestWordWidthPx(listOf(display to style))
+    // "Copied" counts too, always: with short coordinates ("0, 0") it is the longer word, and
+    // deciding on it only after the tap would move the pin.
+    val longestTokenPx =
+        rememberLongestWordWidthPx(listOf(display to style, COPIED to MaterialTheme.typography.labelLarge))
     val layout = remember(coordinates) { arrayOfNulls<TextLayoutResult>(1) }
     val textModifier =
         if (display == coordinates) {
@@ -2118,23 +2122,34 @@ private fun CoordinatesRow(coordinates: String) {
                     )
                 },
                 {
-                    Text(
-                        display,
-                        modifier = textModifier,
-                        style = style,
-                        onTextLayout = { layout[0] = it },
-                    )
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        // Kept in place while "Copied" is drawn over it.
+                        // TalkBack hears "Coordinates copied" alone, as the address line's mark; the
+                        // tag and layout let tests check that the hidden coordinates keep their place.
+                        Text(
+                            display,
+                            modifier =
+                                if (mark.shown) {
+                                    Modifier.clearAndSetSemantics {
+                                        testTag = COORDINATES_UNDER_COPIED_TAG
+                                        getTextLayoutResult { results -> layout[0]?.let(results::add) != null }
+                                    }
+                                } else {
+                                    textModifier
+                                },
+                            style = style,
+                            color = if (mark.shown) Color.Transparent else Color.Unspecified,
+                            onTextLayout = { layout[0] = it },
+                        )
+                        if (mark.shown) CopiedText(COPIED, spoken = "Coordinates copied")
+                    }
                 },
                 {
-                    if (mark.shown) {
-                        CopiedText("Copied")
-                    } else {
-                        Icon(
-                            AppIcons.ContentCopy,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Icon(
+                        AppIcons.ContentCopy,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 },
             ),
         modifier =
@@ -2149,7 +2164,6 @@ private fun CoordinatesRow(coordinates: String) {
         val pinGap = Space.lg.roundToPx()
         val actionGap = Space.sm.roundToPx()
         val underGap = Space.xs.roundToPx()
-        val copyIconWidthPx = 24.dp.roundToPx()
         val pinPlaceable = pinParts.single().measure(Constraints())
         val actionPlaceable = actionParts.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
         val coordsMeasurable = coordsParts.single()
@@ -2163,9 +2177,7 @@ private fun CoordinatesRow(coordinates: String) {
                     pinAndGap + coordsMeasurable.maxIntrinsicWidth(Constraints.Infinity) + actionAndGap,
                 )
             }
-        // Decide the decorative pin from the steady copy-icon width so tapping to show "Copied"
-        // never flashes the pin in or out.
-        val showPin = longestTokenPx <= outerWidth - pinAndGap - actionGap - copyIconWidthPx
+        val showPin = longestTokenPx <= outerWidth - pinAndGap - actionAndGap
         val besideWidth =
             if (showPin) {
                 outerWidth - pinAndGap - actionAndGap
@@ -2260,14 +2272,27 @@ private fun DetailLine(
 }
 
 @Composable
-private fun CopiedText(text: String) {
+private fun CopiedText(
+    text: String,
+    spoken: String? = null,
+) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        modifier =
+            Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+                if (spoken != null) contentDescription = spoken
+            },
     )
 }
+
+/** The coordinates row's mark, short so it fits where the coordinates are. */
+private const val COPIED = "Copied"
+
+/** The coordinates hidden under "Copied", which TalkBack skips. */
+const val COORDINATES_UNDER_COPIED_TAG = "coordinates-under-copied"
 
 /** Whether a row says it copied: for two seconds after its last copy. */
 @Stable

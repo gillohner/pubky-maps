@@ -11,6 +11,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -134,7 +136,8 @@ class PlaceCopyTest {
         frames()
         compose.onNodeWithText("Copied").assertExists()
 
-        compose.onNodeWithText("47.3701, 8.5481").performClick()
+        // While "Copied" shows, the row is found by it: TalkBack hears "Coordinates copied" alone.
+        compose.onNode(hasClickAction() and hasText("Copied")).performClick()
         frames()
         compose.onNodeWithText("Copied").assertExists()
 

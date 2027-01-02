@@ -99,9 +99,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    place on that line, so it does not grow when they come. A card with no hours takes the bar
    away. Places that have no hours hold no bar: a stop, a town or district, a street, an address,
    a building, or a natural feature (a peak, a pass, a lake, a river, a forest). A point's
-   coordinates are listed once, under Details, where a tap copies them (at large fonts on narrow
+   coordinates are listed once, under Details, where a tap copies them and "Copied" shows in their
+   place for 2 s (TalkBack says "Coordinates copied"), so the row keeps its size (at large fonts on narrow
    screens the row drops its leading pin and moves the copy mark underneath when a coordinate would
-   otherwise break inside a number or after a minus sign, keeping the copied text plain ASCII). While the Pinakes card
+   otherwise break inside a number or after a minus sign, or "Copied" would not fit on one line beside them, keeping the copied text plain ASCII). While the Pinakes card
    loads (Details waits for it), the line under the actions shows the coordinates of a place with
    no address yet (unless its name is them); once the card is in, or has failed, they move to
    Details and the card's address, if it has one, takes their place.
