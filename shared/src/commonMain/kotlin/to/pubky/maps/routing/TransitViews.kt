@@ -108,6 +108,7 @@ import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.isAppDark
+import to.pubky.maps.ui.numberedFact
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.unbrokenFact
@@ -2548,7 +2549,7 @@ internal fun DepartureRunBody(
     val cancelledRun = fullLeg.cancelled || (stops.isNotEmpty() && stops.all { it.cancelled })
     val summary =
         factsLine(
-            "${stops.size} stops",
+            numberedFact("${stops.size} stops"),
             fullLeg.agencyName?.takeIf { it.isNotBlank() },
             if (!run.hasShape) "Stops only" else null,
             if (run.notUpdated) "Not updated" else null,
@@ -2616,7 +2617,7 @@ internal fun DepartureRunBody(
             } else {
                 run.hostBoard.credit ?: ServerDefaults.transitous
             }
-        Text(
+        LinkLabelText(
             credit.label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,

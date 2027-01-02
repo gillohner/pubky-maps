@@ -4,27 +4,34 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +39,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +54,7 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
+import to.pubky.maps.ui.longestWordWidthPx
 import to.pubky.maps.ui.successColor
 import kotlin.time.Instant
 
@@ -92,37 +101,14 @@ internal fun DeparturesSection(
                 modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
             )
         }
-        // Every badge as wide as the widest line (capped so long line names never starve the destination).
-        val measurer = rememberTextMeasurer()
-        val badgeStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-        val density = LocalDensity.current
-        val badgeWidth =
-            with(density) {
-                val badgeIconDp = BadgeIconSize.toDp()
-                val maxBadgeWidth = MaxBadgeWidth + (badgeIconDp - BaseBadgeIconSize).coerceAtLeast(0.dp)
-                departures
-                    .maxOfOrNull { departure ->
-                        val textWidth =
-                            measurer
-                                .measure(departure.line, badgeStyle, maxLines = 1)
-                                .size.width
-                                .toDp()
-                        val iconWidth = if (departureVehicleIcon(departure.mode) != null) badgeIconDp + BadgeIconGap else 0.dp
-                        textWidth + iconWidth + BadgePadding * 2
-                    }?.coerceIn(MinBadgeWidth, maxBadgeWidth) ?: MinBadgeWidth
-            }
         val activeNotice = rowNotice?.takeIf { it.stop.samePlace(state.stop) }
-        departures.forEach { departure ->
-            val notice = activeNotice?.takeIf { it.key == DepartureTapKey.of(departure) }
-            DepartureRow(
-                departure = departure,
+        if (departures.isNotEmpty()) {
+            DeparturesList(
+                departures = departures,
                 nowSeconds = nowSeconds,
                 zone = zone,
-                badgeStyle = badgeStyle,
-                badgeWidth = badgeWidth,
-                onClick = onSelectDeparture?.let { select -> { select(departure) } },
-                loading = notice?.loading == true,
-                failureText = notice?.failure?.let(::departureFailureText),
+                activeNotice = activeNotice,
+                onSelectDeparture = onSelectDeparture,
             )
         }
         Column(Modifier.padding(horizontal = Space.lg)) {
@@ -144,6 +130,138 @@ internal fun DeparturesSection(
     }
 }
 
+@Composable
+private fun DeparturesList(
+    departures: List<Departure>,
+    nowSeconds: Long,
+    zone: TimeZone,
+    activeNotice: DepartureRowNotice?,
+    onSelectDeparture: ((Departure) -> Unit)?,
+) {
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val badgeStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+    val destinationStyle = MaterialTheme.typography.bodyLarge
+    val minutesStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+    val subStyle = MaterialTheme.typography.bodySmall
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val availableWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val (inlineBadgeWidth, inline) =
+            remember(
+                departures,
+                nowSeconds,
+                zone,
+                availableWidthPx,
+                density,
+                layoutDirection,
+                measurer,
+                badgeStyle,
+                destinationStyle,
+                minutesStyle,
+                subStyle,
+                activeNotice,
+            ) {
+                departuresFitInline(
+                    departures = departures,
+                    nowSeconds = nowSeconds,
+                    zone = zone,
+                    availableWidthPx = availableWidthPx,
+                    density = density,
+                    measurer = measurer,
+                    badgeStyle = badgeStyle,
+                    destinationStyle = destinationStyle,
+                    minutesStyle = minutesStyle,
+                    subStyle = subStyle,
+                    activeNotice = activeNotice,
+                )
+            }
+        Column(Modifier.fillMaxWidth()) {
+            departures.forEach { departure ->
+                val notice = activeNotice?.takeIf { it.key == DepartureTapKey.of(departure) }
+                DepartureRow(
+                    departure = departure,
+                    nowSeconds = nowSeconds,
+                    zone = zone,
+                    badgeStyle = badgeStyle,
+                    minutesStyle = minutesStyle,
+                    inline = inline,
+                    inlineBadgeWidth = inlineBadgeWidth,
+                    onClick = onSelectDeparture?.let { select -> { select(departure) } },
+                    loading = notice?.loading == true,
+                    failureText = notice?.failure?.let(::departureFailureText),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Decides whether the whole board keeps the compact 3-column layout (`badge | destination | minutes`)
+ * or switches uniformly to stacked rows (`badge` + `minutes` over full-width destination/details):
+ * stacked whenever a line badge needs more than the capped inline width on one line or any row's
+ * middle column would squeeze a destination word, time/platform label, or status text mid-word.
+ */
+private fun departuresFitInline(
+    departures: List<Departure>,
+    nowSeconds: Long,
+    zone: TimeZone,
+    availableWidthPx: Int,
+    density: Density,
+    measurer: TextMeasurer,
+    badgeStyle: TextStyle,
+    destinationStyle: TextStyle,
+    minutesStyle: TextStyle,
+    subStyle: TextStyle,
+    activeNotice: DepartureRowNotice?,
+): Pair<Dp, Boolean> =
+    with(density) {
+        val badgeIconDp = BadgeIconSize.toDp()
+        val maxBadgeWidth = MaxBadgeWidth + (badgeIconDp - BaseBadgeIconSize).coerceAtLeast(0.dp)
+        val badgeIconPx = badgeIconDp.roundToPx()
+        val badgeGapPx = BadgeIconGap.roundToPx()
+        val badgePaddingPx = BadgePadding.roundToPx()
+        val maxBadgeWidthPx = maxBadgeWidth.roundToPx()
+        val minBadgeWidthPx = MinBadgeWidth.roundToPx()
+        val badgeWidthsPx =
+            departures.map { departure ->
+                val textPx = measurer.measure(departure.line, badgeStyle, softWrap = false, maxLines = 1).size.width
+                val iconPx = if (departureVehicleIcon(departure.mode) != null) badgeIconPx + badgeGapPx else 0
+                textPx + iconPx + badgePaddingPx * 2
+            }
+        val allBadgesFit = badgeWidthsPx.all { it <= maxBadgeWidthPx }
+        val badgePx = (badgeWidthsPx.maxOrNull() ?: minBadgeWidthPx).coerceIn(minBadgeWidthPx, maxBadgeWidthPx)
+        val inlineBadgeWidth = badgePx.toDp()
+        if (!allBadgesFit) return inlineBadgeWidth to false
+        if (availableWidthPx == Int.MAX_VALUE) return inlineBadgeWidth to true
+
+        val hPadPx = Space.lg.roundToPx()
+        val gapPx = Space.md.roundToPx()
+        val subMediumStyle = subStyle.copy(fontWeight = FontWeight.Medium)
+        val fitsEveryRow =
+            departures.all { departure ->
+                val minutes = minutesUntil(departure, nowSeconds)
+                val minutesPx =
+                    minutes?.let { measurer.measure(it, minutesStyle, softWrap = false, maxLines = 1).size.width + gapPx } ?: 0
+                val middleWidthPx = (availableWidthPx - 2 * hPadPx - badgePx - gapPx - minutesPx).coerceAtLeast(0)
+                val notice = activeNotice?.takeIf { it.key == DepartureTapKey.of(departure) }
+                val statusText = notice?.failure?.let(::departureFailureText) ?: if (notice?.loading == true) "Loading route…" else null
+                val late = departure.delay?.takeIf { it > 0 }
+                val clockText = clockTime(departure.planned, zone, nowSeconds) + if (late != null) "\u00A0+$late" else ""
+                val platformText = departure.platform?.let { formatPlatformLabel(it, departure.mode ?: TransitLegMode.Rail) }
+                val widestWordPx =
+                    maxOf(
+                        longestWordWidthPx(departure.to, destinationStyle, measurer),
+                        longestWordWidthPx(clockText, if (late != null) subMediumStyle else subStyle, measurer),
+                        if (departure.live) longestWordWidthPx("Live", subMediumStyle, measurer) else 0,
+                        platformText?.let { longestWordWidthPx(it, subStyle, measurer) } ?: 0,
+                        statusText?.let { longestWordWidthPx(it, subStyle, measurer) } ?: 0,
+                    )
+                widestWordPx <= middleWidthPx
+            }
+        inlineBadgeWidth to fitsEveryRow
+    }
+
 /** One departure: its line's badge, where it goes, its time, live mark and platform, and the minutes until it leaves; one TalkBack stop. */
 @Composable
 private fun DepartureRow(
@@ -151,7 +269,9 @@ private fun DepartureRow(
     nowSeconds: Long,
     zone: TimeZone,
     badgeStyle: TextStyle,
-    badgeWidth: Dp,
+    minutesStyle: TextStyle,
+    inline: Boolean,
+    inlineBadgeWidth: Dp,
     onClick: (() -> Unit)? = null,
     loading: Boolean = false,
     failureText: String? = null,
@@ -160,7 +280,8 @@ private fun DepartureRow(
     val description = departureDescription(departure, nowSeconds, zone, showRoute = onClick != null, statusText = statusText)
     val late = departure.delay?.takeIf { it > 0 }
     val lateColour = MaterialTheme.colorScheme.error
-    Row(
+    val minutesText = minutesUntil(departure, nowSeconds)
+    val rowModifier =
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
@@ -171,84 +292,146 @@ private fun DepartureRow(
                     Modifier
                 },
             ).padding(horizontal = Space.lg, vertical = 6.dp)
-            .clearAndSetSemantics { contentDescription = description },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.md),
-    ) {
-        Box(
-            Modifier
-                .width(badgeWidth)
-                .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.small)
-                .padding(horizontal = BadgePadding, vertical = 2.dp),
-            contentAlignment = Alignment.Center,
+            .clearAndSetSemantics { contentDescription = description }
+
+    if (inline) {
+        Row(
+            rowModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.md),
         ) {
-            val vehicleIcon = departureVehicleIcon(departure.mode)
+            DepartureLineBadge(departure, badgeStyle, Modifier.width(inlineBadgeWidth))
+            Column(Modifier.weight(1f)) {
+                DepartureDetails(departure, nowSeconds, zone, late, lateColour, loading, failureText)
+            }
+            if (minutesText != null) {
+                MinutesUntilText(minutesText, minutesStyle, late != null, lateColour)
+            }
+        }
+    } else {
+        Column(
+            rowModifier,
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
+        ) {
             Row(
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(BadgeIconGap, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (vehicleIcon != null) {
-                    TextIcon(
-                        icon = vehicleIcon,
-                        contentDescription = null,
-                        size = BadgeIconSize,
-                        modifier = Modifier.testTag("departures-badge-icon"),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
+                DepartureLineBadge(
+                    departure = departure,
+                    badgeStyle = badgeStyle,
+                    modifier =
+                        Modifier
+                            .weight(1f, fill = false)
+                            .widthIn(min = MinBadgeWidth),
+                )
+                if (minutesText != null) {
+                    Spacer(Modifier.width(Space.md))
+                    MinutesUntilText(minutesText, minutesStyle, late != null, lateColour)
                 }
-                Text(
-                    departure.line,
-                    style = badgeStyle,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
             }
+            DepartureDetails(departure, nowSeconds, zone, late, lateColour, loading, failureText)
         }
-        Column(Modifier.weight(1f)) {
-            Text(departure.to, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            // The time, live mark and platform side by side, wrapping cleanly at large font sizes.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
-                Text(
-                    buildAnnotatedString {
-                        append(clockTime(departure.planned, zone, nowSeconds))
-                        if (late != null) {
-                            withStyle(SpanStyle(color = lateColour, fontWeight = FontWeight.Medium)) { append("\u00A0+$late") }
-                        }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (departure.live) {
-                    Text(
-                        "Live",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = successColor,
-                    )
-                }
-                departure.platform?.let { SmallText(formatPlatformLabel(it, departure.mode ?: TransitLegMode.Rail)) }
-            }
-            if (loading) {
-                SmallText("Loading route…")
-            } else if (failureText != null) {
-                Text(
-                    failureText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = lateColour,
+    }
+}
+
+@Composable
+private fun DepartureLineBadge(
+    departure: Departure,
+    badgeStyle: TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.small)
+            .padding(horizontal = BadgePadding, vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val vehicleIcon = departureVehicleIcon(departure.mode)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(BadgeIconGap, Alignment.CenterHorizontally),
+        ) {
+            if (vehicleIcon != null) {
+                TextIcon(
+                    icon = vehicleIcon,
+                    contentDescription = null,
+                    size = BadgeIconSize,
+                    modifier = Modifier.testTag("departures-badge-icon"),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
-        }
-        minutesUntil(departure, nowSeconds)?.let {
             Text(
-                it,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (late != null) lateColour else MaterialTheme.colorScheme.onSurface,
+                departure.line,
+                style = badgeStyle,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
+}
+
+@Composable
+private fun DepartureDetails(
+    departure: Departure,
+    nowSeconds: Long,
+    zone: TimeZone,
+    late: Int?,
+    lateColour: Color,
+    loading: Boolean,
+    failureText: String?,
+) {
+    Text(departure.to, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    // The time, live mark and platform side by side, wrapping cleanly at large font sizes.
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+        Text(
+            buildAnnotatedString {
+                append(clockTime(departure.planned, zone, nowSeconds))
+                if (late != null) {
+                    withStyle(SpanStyle(color = lateColour, fontWeight = FontWeight.Medium)) { append("\u00A0+$late") }
+                }
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (departure.live) {
+            Text(
+                "Live",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = successColor,
+            )
+        }
+        departure.platform?.let { SmallText(formatPlatformLabel(it, departure.mode ?: TransitLegMode.Rail)) }
+    }
+    if (loading) {
+        SmallText("Loading route…")
+    } else if (failureText != null) {
+        Text(
+            failureText,
+            style = MaterialTheme.typography.bodySmall,
+            color = lateColour,
+        )
+    }
+}
+
+@Composable
+private fun MinutesUntilText(
+    minutesText: String,
+    minutesStyle: TextStyle,
+    isLate: Boolean,
+    lateColour: Color,
+) {
+    Text(
+        minutesText,
+        style = minutesStyle,
+        color = if (isLate) lateColour else MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        softWrap = false,
+    )
 }
 
 private fun departureFailureText(failure: DepartureRunFailure): String =
