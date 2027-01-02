@@ -181,8 +181,6 @@ data class OsmDetails(
     val dogs: String? = null,
     /** A washing machine or laundry on site (`washing_machine`, `laundry`), e.g. `"Washing machine"` or `"No laundry"`. */
     val laundry: String? = null,
-    /** Backcountry or wild camping site (`backcountry=yes|designated`), e.g. `"Backcountry"`. */
-    val backcountry: String? = null,
 ) {
     val isEmpty: Boolean
         get() =
@@ -201,8 +199,7 @@ data class OsmDetails(
                 bitcoin.isNotEmpty() || vegan != null || vegetarian != null || sacScale != null ||
                 trailVisibility != null || surface != null || sockets.isNotEmpty() ||
                 fuels.isNotEmpty() || fee != null || payments.isNotEmpty() || hasMotorhomeFacts ||
-                toilets != null || shower != null || dogs != null || laundry != null ||
-                backcountry != null || maxHeightMeters != null
+                toilets != null || shower != null || dogs != null || laundry != null || maxHeightMeters != null
 
     /**
      * Whether any motorhome/camping fact is present. [maxHeightMeters] is none: a car park or petrol station
@@ -230,9 +227,6 @@ data class OsmDetails(
         val range = maxHeightRange ?: return null
         return "Max height ${formatVehicleLimit(range, VehicleDimension.Height, unit)}"
     }
-
-    /** True when OpenStreetMap tags mark the site as backcountry (`backcountry=yes|designated`). */
-    internal val isBackcountry: Boolean get() = backcountry != null
 
     /** True when [fee] explicitly states no charge (`"Free"`). */
     internal val isFreeFee: Boolean get() = fee == "Free"
@@ -383,7 +377,6 @@ data class OsmDetails(
                 "dog",
                 "washing_machine",
                 "laundry",
-                "backcountry",
             ) +
                 PAYMENT_TAG_LABELS.map { it.first } +
                 ChargerPlug.entries.map { "socket:${it.osmKey}" } +
@@ -447,7 +440,6 @@ data class OsmDetails(
                     shower = showerText(facts),
                     dogs = dogsText(facts),
                     laundry = laundryText(facts),
-                    backcountry = backcountryText(facts),
                 )
             return details.takeUnless { it.isEmpty }
         }
@@ -1464,10 +1456,6 @@ internal fun laundryText(facts: Map<String, String>): String? {
         }
     return listOfNotNull(machineLine, laundryLine).firstOrNull { it != NO_LAUNDRY } ?: machineLine ?: laundryLine
 }
-
-/** `backcountry` on a site as a place page line: `"Backcountry"` when tagged positive; null otherwise. */
-internal fun backcountryText(facts: Map<String, String>): String? =
-    "Backcountry".takeIf { facts.osmTagValues("backcountry").any { it in AMENITY_YES_TOKENS } }
 
 internal fun dumpStationText(facts: Map<String, String>): String? {
     val main = facts["sanitary_dump_station"]?.trim()?.lowercase()

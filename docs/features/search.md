@@ -14,7 +14,7 @@ referenced on Pubky). Without a connection, and in Offline mode, it answers from
   first ([Events](#events)).
 - Search by Pubky tag (`#coffee`, `#coffee #cake`, `schober #coffee`, `events #meetup`).
 - Narrow the list to **This area**, **Places**, **Events**, overnight options (**Free**, **Power**,
-  **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Quiet**, **Open now**,
+  **Water**, **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry**, **Quiet**, **Nature**, **Open now**,
   **Open all year**, **No campsites**) or a `#tag`, or widen it to **Everywhere**.
 - Move the map and tap **Search this area** to search the new view.
 - Type coordinates, a `geo:` URI or a plus code to open a pin without any request. Paste a plus code
@@ -372,16 +372,15 @@ is a café and a restaurant); Overpass finds only a place whose tag is that valu
   sites; tapping **Open now** finishes loading bundled time zones when needed and re-filters),
   **Open all year** (`seasonal=no`, or `opening_hours=24/7` with no `seasonal`; a site whose tags
   say nothing about toilets, showers, dogs, a laundry or the season is left out by those filters; the season
-  values are those the place page reads as "Open all year", such as `year_round`),
-  **Nature** (stay spots most of whose answered stays say `In nature` and OpenStreetMap campsites tagged `backcountry=yes|designated`; when stays could not be read online it says `"Can't reach stays on Pubky for Nature"`) and
+  values are those the place page reads as "Open all year", such as `year_round`) and
   **No campsites** (omitted when searching strictly for campsites) filter chips that narrow the
   results locally without extra server calls while hiding untagged base-map badges and clear when
   switching to **Events** or a `#tag` (when all in-view results are filtered out, the list falls
   back to nearby matches or reports `"Nothing in this area matches …"` / `"No overnight places
   match …"`; offline, when the offline maps hold none of the tags a chosen **Power**, **Water**,
-  **Dump**, **Toilets**, **Showers**, **Dogs allowed**, **Laundry** or **Nature** filter reads, such as an area saved before
+  **Dump**, **Toilets**, **Showers**, **Dogs allowed** or **Laundry** filter reads, such as an area saved before
   showers were kept, the line says so instead: `"Your offline maps don't say which sites have
-  showers"` or `"Your offline maps don't say which sites are in nature"`, also along the route). The map marks only the motorhome
+  showers"`, also along the route). The map marks only the motorhome
   sites of its base tiles (the tiles hold no motorhome tags); the list and its pins have the
   campsites and car parks too, with the same motorhome details as other motorhome results. Tapping
   **Overnight** on the search page opens the dedicated Overnight map view directly from the map:
@@ -431,13 +430,14 @@ is a café and a restaurant); Overpass finds only a place whose tag is that valu
   newest night slept there ("Last stay 30 Dec 2026"), how quiet, how level and what surroundings it has as most stays
   that said so said ("Quiet", "Some noise" or "Noisy"; "Level ground" or "Sloped"; "In nature" or "Town or road"; a tie goes to
   the newest answer) and the photo of the newest stay that has one, all read from the same Posts
-  with no request of their own. **Quiet**, offered where the search lists stay spots (an Overnight,
-  motorhome or campsite search of the map in view and the Overnight view; not along a route, nor
-  for a name whose results are all overnight sites), keeps the stay spots most of whose
-  stays said "Quiet": maps say nothing of noise, so it lists no OpenStreetMap site, and when the
-  stays could not be read (offline, also over map places kept from an earlier search, or a Pubky
-  server that did not answer in time) it says
-  `"Quiet comes from stays on Pubky, which need a connection"`. They come before the photo and stars
+  with no request of their own. **Quiet** and **Nature**, offered where the search lists stay spots
+  (an Overnight, motorhome or campsite search of the map in view and the Overnight view; not along a
+  route, nor for a name whose results are all overnight sites), keep the stay spots most of whose
+  answered stays said "Quiet" or "In nature": maps say nothing of noise or natural surroundings, so
+  neither lists any OpenStreetMap site, and when the stays could not be read (offline, also over map
+  places kept from an earlier search, or a Pubky server that did not answer in time) they say
+  `"Quiet comes from stays on Pubky, which need a connection"` and
+  `"Nature comes from stays on Pubky, which need a connection"`. They come before the photo and stars
   the card has from elsewhere (the place's cached page, Mangrove), and with stars from its stays
   the card asks Mangrove for none.
   Its page has those stays

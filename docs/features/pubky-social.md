@@ -154,7 +154,7 @@ Tapping **Share your experience** at the top of **Posts** (or **Post** under **M
 composer bottom sheet over the place page, so the place stays visible above the scrim. On
 motorhome sites, campsites and car parks, **Slept here** opens the same composer sheet in stay
 mode to record the night date (`Last night`, `Tonight` or `Earlier`, by the phone's date), noise (`Quiet`, `Moderate`
-or `Noisy`), ground (`Level` or `Sloped`), legal signs seen (`Overnight allowed`, `No overnight
+or `Noisy`), ground (`Level` or `Sloped`), surroundings (`In nature` or `Town or road`), legal signs seen (`Overnight allowed`, `No overnight
 signs` or `No signs seen`), half-star rating, photos and optional note as one public stay post. On a
 dropped pin, typed coordinates, saved point or GPX waypoint it also asks the spot: `Within about
 100 m` (default) or `Exact point` (see [Dropped pins](places.md#dropped-pins));

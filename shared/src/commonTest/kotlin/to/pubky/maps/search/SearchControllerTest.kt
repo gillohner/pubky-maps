@@ -4904,6 +4904,17 @@ class SearchControllerTest {
         }
 
     @Test
+    fun offlineNatureSaysItNeedsAConnectionRatherThanNothingMatches() =
+        runTest {
+            // Nature works like Quiet: stays on Pubky only, never offline maps.
+            val sites = listOf(offlineCaravanSite(1, "Stellplatz Donau", mapOf("shower" to "yes")))
+            assertEquals(
+                "Nature comes from stays on Pubky, which need a connection",
+                offlineOvernightShowersLine(offlineOvernight(sites, keptKeys = setOf("shower")), OvernightFilter.Nature),
+            )
+        }
+
+    @Test
     fun offlineOvernightFilterWhoseTagsOfflineMapsHoldKeepsNothingMatchesLine() =
         runTest {
             // The maps hold `shower`, and no site here has one: a true "nothing matches".

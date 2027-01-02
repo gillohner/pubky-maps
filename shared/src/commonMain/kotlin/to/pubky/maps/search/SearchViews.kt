@@ -714,7 +714,7 @@ private fun FilterChips(
                 overnightFilterChips(
                     filters = state.filters.overnight,
                     includeNoCampsites = state.offersNoCampsitesFilter,
-                    includeQuiet = state.offersQuietFilter,
+                    includeStaySpotFilters = state.offersStaySpotFilters,
                     onToggle = actions.onToggleOvernightFilter,
                 )
             }
@@ -989,19 +989,17 @@ private fun emptyChargerFilterMessage(state: SearchState): String {
 private fun emptyOvernightFilterMessage(state: SearchState): String {
     val summary = keepFactSeparators(state.filters.overnight.summaryLabel())
     val inArea = state.listedScope == SearchScope.ThisArea && state.resultsViewKnown
+    val stayFilters = state.filters.overnight.selectedStaySpotFilters()
     return when {
-        // Quiet is what stays on Pubky say, and no offline map holds them: the stays were not read,
-        // also when a cached Overpass answer makes the search itself not offline.
-        state.filters.overnight.quiet &&
+        // Quiet and Nature are what stays on Pubky say, and no offline map holds them: the stays were not
+        // read, also when a cached Overpass answer makes the search itself not offline.
+        stayFilters.isNotEmpty() &&
             (state.staySpots == SourceState.Unreachable || (state.offline && state.staySpots != SourceState.Answered)) -> {
-            "Quiet comes from stays on Pubky, which need a connection"
-        }
-
-        state.filters.overnight.nature &&
-            state.filters.overnight.canListStaySpot &&
-            !state.offline &&
-            state.staySpots == SourceState.Unreachable -> {
-            "Can't reach stays on Pubky for Nature"
+            if (stayFilters.size == 1) {
+                "${stayFilters.single().label} comes from stays on Pubky, which need a connection"
+            } else {
+                "${stayFilters.joinToString(" and ") { it.label }} come from stays on Pubky, which need a connection"
+            }
         }
 
         state.offline && state.offlineMaps == SourceState.Answered -> {
@@ -1024,20 +1022,18 @@ private fun emptyOvernightFilterMessage(state: SearchState): String {
 
 /**
  * Adds overnight/motorhome/camping filter chips (every [OvernightFilter]; `No campsites` only when
- * [includeNoCampsites], `Quiet` only when [includeQuiet]: where the search lists stay spots, the only
- * places it can keep).
+ * [includeNoCampsites], `Quiet` and `Nature` only when [includeStaySpotFilters]: where the search
+ * lists stay spots, the only places they can keep).
  */
 internal fun androidx.compose.foundation.lazy.LazyListScope.overnightFilterChips(
     filters: OvernightFilters,
     includeNoCampsites: Boolean,
-    includeQuiet: Boolean,
+    includeStaySpotFilters: Boolean,
     onToggle: (OvernightFilter) -> Unit,
     keyPrefix: String = "overnight",
     enabled: Boolean = true,
 ) {
-    for (filter in OvernightFilter.entries) {
-        if (filter == OvernightFilter.NoCampsites && !includeNoCampsites) continue
-        if (filter == OvernightFilter.Quiet && !includeQuiet) continue
+    for (filter in visibleOvernightFilters(filters, includeNoCampsites, includeStaySpotFilters)) {
         item(key = "$keyPrefix:${filter.name}") {
             val picked = filters.isSelected(filter)
             FilterChip(

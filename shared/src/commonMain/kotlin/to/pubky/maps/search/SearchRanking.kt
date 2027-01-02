@@ -2074,7 +2074,7 @@ internal fun SearchResult.matchesOvernightFilter(
     if (filters.dogs && details?.allowsDogs != true) return false
     if (filters.laundry && details?.hasLaundry != true) return false
     if (filters.quiet && stay?.quiet != SleptQuiet.Quiet) return false
-    if (filters.nature && stay?.surroundings != SleptSurroundings.InNature && details?.isBackcountry != true) return false
+    if (filters.nature && stay?.surroundings != SleptSurroundings.InNature) return false
     if (filters.noCampsites && isCampsitePlace()) return false
     if (filters.openNow || filters.allYear) {
         val hours = openingHours ?: details?.openingHours ?: place.facts["opening_hours"]

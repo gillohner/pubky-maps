@@ -664,39 +664,7 @@ class SleptHereUiTest {
     }
 
     @Test
-    fun placePageShowsBackcountryDetailAndComposerSaverRestoresAllListLengths() {
-        val backcountryUri = "https://www.openstreetmap.org/node/881"
-        val backcountryPage =
-            parkingPage().let { base ->
-                base.copy(
-                    place =
-                        base.place.copy(
-                            uri = backcountryUri,
-                            name = "Wild Camp",
-                            category = "Campsite",
-                            facts = mapOf("tourism" to "camp_site", "backcountry" to "yes"),
-                        ),
-                    card =
-                        base.card?.copy(
-                            uri = backcountryUri,
-                            name = "Wild Camp",
-                            type = "Campground",
-                            category = "tourism/camp_site",
-                            facts = mapOf("tourism" to "camp_site", "backcountry" to "yes"),
-                        ),
-                )
-            }
-        compose.setContent {
-            PubkyMapsTheme {
-                PlaceSections(
-                    page = backcountryPage,
-                    context = context,
-                    actions = actions(writes {}),
-                )
-            }
-        }
-        compose.onNodeWithText("Backcountry").assertIsDisplayed()
-
+    fun composerSaverRestoresAllListLengths() {
         // Saver backward compatibility for 6-, 12-, 13-, and 14-item saved states.
         val saver = PlaceComposerState.Saver
         val s6 = with(saver) { restore(listOf("u1", true, "hi", 4, null, 3)) }
