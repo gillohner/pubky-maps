@@ -14,6 +14,7 @@ import to.pubky.maps.place.stopKindOf
 import to.pubky.maps.place.streetAddress
 import to.pubky.maps.place.title
 import to.pubky.maps.place.transitFacts
+import to.pubky.maps.write.overnightSiteKind
 
 /**
  * Where the page's place is, kept with a save for its pin on the map: the place's own point (not a map
@@ -85,6 +86,7 @@ internal val PlacePageState.osmEditTarget: OsmEditTarget?
             osm = osm,
             name = resolvedPublicPlaceName(),
             point = placeActionPoint(place, card),
+            siteKind = overnightSiteKind(),
         )
     }
 

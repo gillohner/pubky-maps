@@ -29,6 +29,7 @@ import to.pubky.maps.osm.OsmEditTarget
 import to.pubky.maps.osm.OsmElementSnapshot
 import to.pubky.maps.osm.OsmPaymentKind
 import to.pubky.maps.osm.OsmPlaceFormState
+import to.pubky.maps.osm.OsmSiteKind
 import to.pubky.maps.osm.OsmTagConflict
 import to.pubky.maps.osm.OsmUser
 import to.pubky.maps.place.PlacePageActions
@@ -266,6 +267,53 @@ class OsmEditScreenshotTest {
             )
         capture("place-edited-locally", Device.Phone, dark = false) {
             PlacePanel(page, context, actions)
+        }
+    }
+
+    @Test
+    fun editCampsiteServices() {
+        val campsite =
+            OsmEditTarget(
+                OsmId(OsmType.Node, 808111),
+                "Bondi Beach Camp",
+                GeoPoint(-33.8915, 151.2767),
+                OsmSiteKind.CampSite,
+            )
+        val campTags =
+            mapOf(
+                "tourism" to "camp_site",
+                "name" to "Bondi Beach Camp",
+                "opening_hours" to "24/7",
+                "fee" to "25 AUD",
+                "power_supply" to "yes",
+                "water_point" to "yes",
+                "toilets" to "yes",
+                "shower" to "no",
+            )
+        val campForm = OsmPlaceFormState.fromOsmTags(campTags)
+        for (device in Device.entries) {
+            for (dark in listOf(false, true)) {
+                capture("osm-edit-campsite", device, dark) {
+                    OsmEditPage(
+                        target = campsite,
+                        form = campForm,
+                        onFormChange = {},
+                        baseTags = campTags,
+                        fetching = false,
+                        fetchError = null,
+                        reviewing = false,
+                        onReview = {},
+                        onBackToForm = {},
+                        comment = "",
+                        onCommentChange = {},
+                        send = null,
+                        onSend = {},
+                        onAcceptRemote = {},
+                        onClose = {},
+                        osmUser = user,
+                    )
+                }
+            }
         }
     }
 }

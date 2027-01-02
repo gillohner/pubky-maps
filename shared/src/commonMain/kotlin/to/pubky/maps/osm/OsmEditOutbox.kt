@@ -422,7 +422,13 @@ class SqlOsmEditOutbox(
                 val editTarget =
                     if (!isCreate) {
                         val osm = row.osm?.let(::osmIdOfRouteText) ?: return@mapNotNull null
-                        OsmEditTarget(osm = osm, name = row.name, point = point)
+                        val siteKind =
+                            if (row.create_category_key != null && row.create_category_value != null) {
+                                osmSiteKindOfTag(row.create_category_key, row.create_category_value)
+                            } else {
+                                null
+                            }
+                        OsmEditTarget(osm = osm, name = row.name, point = point, siteKind = siteKind)
                     } else {
                         null
                     }
@@ -469,6 +475,7 @@ class SqlOsmEditOutbox(
 
     override fun put(edit: WaitingOsmEdit) {
         val create = edit.createTarget
+        val editSiteTag = edit.target?.siteKind?.tag
         queries.putWaitingOsmEdit(
             id = edit.id,
             action = if (create != null) "create" else "edit",
@@ -486,8 +493,8 @@ class SqlOsmEditOutbox(
             status = edit.status.dbValue,
             error_reason = edit.errorReason,
             conflict_json = edit.conflict?.let(::encodeStoredOsmConflict),
-            create_category_key = create?.primaryKey,
-            create_category_value = create?.primaryValue,
+            create_category_key = create?.primaryKey ?: editSiteTag?.key,
+            create_category_value = create?.primaryValue ?: editSiteTag?.value,
             create_category_label = create?.categoryLabel,
             nearby_confirmed = if (create?.nearbyConfirmed == true) 1L else 0L,
             confirmed_osm_ids =

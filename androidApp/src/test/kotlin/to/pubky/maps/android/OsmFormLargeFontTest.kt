@@ -12,8 +12,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -42,7 +46,10 @@ import to.pubky.maps.osm.OsmEditTarget
 import to.pubky.maps.osm.OsmNearbyPlace
 import to.pubky.maps.osm.OsmPaymentKind
 import to.pubky.maps.osm.OsmPlaceFormState
+import to.pubky.maps.osm.OsmSiteKind
+import to.pubky.maps.osm.OsmSiteService
 import to.pubky.maps.osm.OsmUser
+import to.pubky.maps.osm.yesNoChipTag
 import to.pubky.maps.search.OsmTag
 import to.pubky.maps.search.osmPlaceCategories
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -562,6 +569,77 @@ class OsmFormLargeFontTest {
         compose.onAllNodesWithText("Yes")[3 + OsmPaymentKind.Onchain.ordinal].performScrollTo()
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/osm-edit-payment-large-font-small-phone-light.png")
+    }
+
+    @Test
+    fun editCampsiteServicesLargeFontSmallPhoneLight() {
+        val campsite = OsmEditTarget(OsmId(OsmType.Node, 808111), "Bondi Beach Camp", GeoPoint(-33.8915, 151.2767), OsmSiteKind.CampSite)
+        val campTags =
+            mapOf(
+                "tourism" to "camp_site",
+                "name" to "Bondi Beach Camp",
+                "fee" to "25 AUD",
+                "power_supply" to "yes",
+                "water_point" to "yes",
+                "toilets" to "yes",
+                "shower" to "no",
+            )
+        val campForm = OsmPlaceFormState.fromOsmTags(campTags)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    OsmEditPage(
+                        target = campsite,
+                        form = campForm,
+                        onFormChange = {},
+                        baseTags = campTags,
+                        fetching = false,
+                        fetchError = null,
+                        reviewing = false,
+                        onReview = {},
+                        onBackToForm = {},
+                        comment = "",
+                        onCommentChange = {},
+                        send = null,
+                        onSend = {},
+                        onAcceptRemote = {},
+                        onClose = {},
+                        osmUser = user,
+                    )
+                }
+            }
+        }
+        val waterNo = compose.onNodeWithTag(yesNoChipTag(OsmSiteService.Water.label, false)).performScrollTo()
+        compose.waitForIdle()
+        val waterLabel = compose.onNodeWithText(OsmSiteService.Water.label)
+        val waterYes = compose.onNodeWithTag(yesNoChipTag(OsmSiteService.Water.label, true))
+        val waterYesText =
+            compose.onNode(
+                hasText("Yes") and hasAnyAncestor(hasTestTag(yesNoChipTag(OsmSiteService.Water.label, true))),
+                useUnmergedTree = true,
+            )
+        val waterNoText =
+            compose.onNode(
+                hasText("No") and hasAnyAncestor(hasTestTag(yesNoChipTag(OsmSiteService.Water.label, false))),
+                useUnmergedTree = true,
+            )
+        val feeNoText =
+            compose.onNode(
+                hasText("No") and hasAnyAncestor(hasTestTag(yesNoChipTag(OsmSiteService.Fee.label, false))),
+                useUnmergedTree = true,
+            )
+        assertSingleUnclippedLine(waterYesText, "Water Yes")
+        assertSingleUnclippedLine(waterNoText, "Water No")
+        assertSingleUnclippedLine(feeNoText, "Fee No")
+        val labelBounds = waterLabel.getUnclippedBoundsInRoot()
+        val yesBounds = waterYes.getUnclippedBoundsInRoot()
+        val noBounds = waterNo.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Stacked Yes ($yesBounds) / No ($noBounds) should sit below ${OsmSiteService.Water.label} ($labelBounds)",
+            yesBounds.top >= labelBounds.bottom && yesBounds.top == noBounds.top && noBounds.left >= yesBounds.right,
+        )
+        compose.onRoot().captureRoboImage("screenshots/osm-edit-campsite-services-large-font-small-phone-light.png")
     }
 
     @Test
