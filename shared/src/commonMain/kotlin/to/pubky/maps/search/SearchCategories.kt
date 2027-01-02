@@ -11,7 +11,11 @@ import to.pubky.maps.place.osmTagValues
 data class OsmTag(
     val key: String,
     val value: String,
-)
+) {
+    internal fun normalized(): OsmTag = OsmTag(key.trim().lowercase(), value.trim().lowercase())
+
+    internal fun normalizedPair(): Pair<String, String> = key.trim().lowercase() to value.trim().lowercase()
+}
 
 /**
  * A kind of place typed in place of a name ("cafe", "restaurants", "bakery", "apotheke", "薬局"):
@@ -29,6 +33,14 @@ data class SearchCategory(
      */
     val tagFacts: Map<OsmTag, TagFacts> = emptyMap(),
 ) {
+    private val normalizedTagFacts: Map<OsmTag, TagFacts> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        tagFacts.entries.associate { (tag, rules) -> tag.normalized() to rules }
+    }
+
+    internal fun ruleFor(tag: OsmTag): TagFacts? = if (tagFacts.isEmpty()) null else normalizedTagFacts[tag.normalized()]
+
+    internal fun allRuleTags(): List<OsmTag> = if (tagFacts.isEmpty()) tags else tags + tagFacts.keys
+
     /**
      * Whether a place tagged [key]=[value] (splitting `;`-delimited OSM tag values) with [facts]
      * belongs to the category by [tagFacts]: a tag without a rule (or a place of no tag of the
@@ -42,7 +54,7 @@ data class SearchCategory(
         if (tagFacts.isEmpty() || key == null || value == null) return true
         val normalizedKey = key.trim().lowercase()
         return value.osmTagValues().all { token ->
-            tagFacts[OsmTag(normalizedKey, token)]?.admits(facts) ?: true
+            normalizedTagFacts[OsmTag(normalizedKey, token)]?.admits(facts) ?: true
         }
     }
 
@@ -53,21 +65,22 @@ data class SearchCategory(
     internal fun withoutFactRules(): SearchCategory? {
         if (requiredFacts.isNotEmpty()) return null
         if (tagFacts.isEmpty()) return this
-        val plain = tags.filter { it !in tagFacts }
+        val plain = tags.filter { it.normalized() !in normalizedTagFacts }
         return if (plain.isEmpty()) null else copy(tags = plain, tagFacts = emptyMap())
     }
 
     /** True when this category searches motorhome, caravan, or camping overnight sites. */
-    internal fun isOvernightCategory(): Boolean = this == OVERNIGHT_CATEGORY || tags.any { it == CARAVAN_SITE_TAG || it == CAMP_SITE_TAG }
+    internal fun isOvernightCategory(): Boolean =
+        this == OVERNIGHT_CATEGORY || tags.any { it.normalized().let { n -> n == CARAVAN_SITE_TAG || n == CAMP_SITE_TAG } }
 
     /** True when this category strictly asks for campsites (`tourism=camp_site` alone). */
-    internal fun isCampsiteOnlyCategory(): Boolean = tags == listOf(CAMP_SITE_TAG)
+    internal fun isCampsiteOnlyCategory(): Boolean = tags.size == 1 && tags[0].normalized() == CAMP_SITE_TAG
 
     /**
      * Whether sites in this category carry `maxlength` or `maxheight` limits that should hide places
      * shorter or lower than Settings → My vehicle.
      */
-    internal fun hidesTooShortForVehicle(): Boolean = tagFacts.isNotEmpty() || tags.any { (it.key to it.value) in MOTORHOME_SEARCH_TAGS }
+    internal fun hidesTooShortForVehicle(): Boolean = tagFacts.isNotEmpty() || tags.any { it.normalizedPair() in MOTORHOME_SEARCH_TAGS }
 }
 
 internal val MOTORHOME_SEARCH_TAGS: Set<Pair<String, String>> =
@@ -100,14 +113,15 @@ internal suspend fun OfflinePlaceSearch.searchCategoryByRules(
             null
         }
 
-    val ruled = category.tags.filter { category.tagFacts[it]?.required?.isNotEmpty() == true }
+    val ruled = category.tags.filter { category.ruleFor(it)?.required?.isNotEmpty() == true }
     if (ruled.isEmpty()) return safeAsk(category.tags, category.requiredFacts)
     val plainTags = category.tags - ruled.toSet()
     val asks =
         buildList {
             if (plainTags.isNotEmpty()) add(plainTags to category.requiredFacts)
             for (tag in ruled) {
-                val merged = mergeRequiredFacts(category.requiredFacts, category.tagFacts.getValue(tag).required)
+                val extraRequired = category.ruleFor(tag)?.required ?: continue
+                val merged = mergeRequiredFacts(category.requiredFacts, extraRequired)
                 if (merged != null) add(listOf(tag) to merged)
             }
         }

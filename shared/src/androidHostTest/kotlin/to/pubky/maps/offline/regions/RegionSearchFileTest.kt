@@ -809,8 +809,9 @@ class RegionSearchFileTest {
                         "(3,'amenity','Cafe ; bar',0,1)," +
                         "(4,'amenity','internet_cafe',0,1)," +
                         "(5,'shop','cafe;bakery',0,1)," +
-                        "(6,'amenity','fuel;car_wash',0,2)",
-                    "INSERT INTO cell VALUES (897862000, 1, 7)",
+                        "(6,'amenity','fuel;car_wash',0,2)," +
+                        "(7,' Amenity ','bakery;cafe',0,1)",
+                    "INSERT INTO cell VALUES (897862000, 1, 8)",
                     "INSERT INTO place VALUES " +
                         "(1,'Café Plain',NULL,0,201,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
                         "(2,'喫茶 みどり',NULL,0,202,2,470011000,80011000,NULL,NULL,NULL,NULL)," +
@@ -818,7 +819,8 @@ class RegionSearchFileTest {
                         "(4,'Net Corner',NULL,0,204,4,470013000,80013000,NULL,NULL,NULL,NULL)," +
                         "(5,'Bakery Shop',NULL,0,205,5,470014000,80014000,NULL,NULL,NULL,NULL)," +
                         "(6,'Posto Lava',NULL,0,206,6,470015000,80015000,NULL,NULL,NULL,NULL)," +
-                        "(7,'Wash Only',NULL,0,207,6,470016000,80016000,NULL,NULL,NULL,NULL)",
+                        "(7,'Wash Only',NULL,0,207,6,470016000,80016000,NULL,NULL,NULL,NULL)," +
+                        "(8,'Bäckerei Ecke',NULL,0,208,7,470017000,80017000,NULL,NULL,NULL,NULL)",
                     "INSERT INTO details VALUES " +
                         "(206,0,'{\"fuel:lpg\":\"yes\"}')," +
                         "(207,0,'{\"fuel:lpg\":\"no\"}')",
@@ -830,8 +832,10 @@ class RegionSearchFileTest {
             val box = GeoBox(west = 8.0, south = 47.0, east = 8.005, north = 47.005)
             val area = SearchArea(GeoPoint(47.001, 8.001), zoom = 15.0, halfDiagonalMeters = 1_500.0, view = box)
             val cafes = custom.placesByTags(listOf(OsmTag("amenity", "cafe")), area)
-            assertEquals(setOf(node(201), node(202), node(203)), cafes.mapNotNull { it.osm }.toSet(), cafes.toString())
+            assertEquals(setOf(node(201), node(202), node(203), node(208)), cafes.mapNotNull { it.osm }.toSet(), cafes.toString())
             assertEquals("restaurant;cafe", cafes.single { it.osm == node(202) }.value)
+            val normalizedKeyCafes = custom.placesByTags(listOf(OsmTag(" AMENITY ", "Cafe")), area)
+            assertEquals(setOf(node(201), node(202), node(203), node(208)), normalizedKeyCafes.mapNotNull { it.osm }.toSet())
             val restaurants = custom.placesByTags(listOf(OsmTag("amenity", "restaurant")), area)
             assertEquals(listOf(node(202)), restaurants.map { it.osm })
             val lpg =

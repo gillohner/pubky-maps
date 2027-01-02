@@ -1570,12 +1570,6 @@ private val LANDMARK_TAGS: Map<String, Set<String>?> =
         "waterway" to setOf("river", "waterfall"),
     )
 
-/** Whether [key] is in this map and names every value (a `null` set) or one of [values]. */
-private fun Map<String, Set<String>?>.has(
-    key: String,
-    values: List<String>,
-): Boolean = containsKey(key) && (this[key] == null || values.any { it in this[key].orEmpty() })
-
 /**
  * How much a name alone means a place tagged [key]=[value], case ignored. A `;` list counts each
  * value ([osmTagValues]), and a landmark value wins over a minor one: `tourism=museum;information`
@@ -1586,10 +1580,17 @@ internal fun prominenceOf(
     value: String?,
 ): Prominence {
     val normalizedKey = key?.trim()?.lowercase() ?: return Prominence.Ordinary
+    val inLandmark = normalizedKey in LANDMARK_TAGS
+    val inMinor = normalizedKey in MINOR_TAGS
+    if (!inLandmark && !inMinor) return Prominence.Ordinary
+    val landmarkValues = LANDMARK_TAGS[normalizedKey]
+    if (inLandmark && landmarkValues == null) return Prominence.Landmark
+    val minorValues = MINOR_TAGS[normalizedKey]
+    if (!inLandmark && inMinor && minorValues == null) return Prominence.Minor
     val values = value.osmTagValues()
     return when {
-        LANDMARK_TAGS.has(normalizedKey, values) -> Prominence.Landmark
-        MINOR_TAGS.has(normalizedKey, values) -> Prominence.Minor
+        inLandmark && values.any { it in landmarkValues.orEmpty() } -> Prominence.Landmark
+        inMinor && (minorValues == null || values.any { it in minorValues }) -> Prominence.Minor
         else -> Prominence.Ordinary
     }
 }
@@ -2085,8 +2086,7 @@ internal fun List<PinakesPlace>.pinakesAdmittedBy(
     }
 }
 
-private fun SearchCategory.normalizedTagPairs(): Set<Pair<String, String>> =
-    tags.mapTo(HashSet(tags.size)) { it.key.trim().lowercase() to it.value.trim().lowercase() }
+private fun SearchCategory.normalizedTagPairs(): Set<Pair<String, String>> = tags.mapTo(HashSet(tags.size)) { it.normalizedPair() }
 
 private fun matchesCategoryTag(
     key: String?,
@@ -2103,16 +2103,18 @@ private fun pinakesOsmTag(
     facts: Map<String, String>,
     category: SearchCategory,
 ): Pair<String, String>? {
-    for (tag in category.tags) {
-        val raw = facts[tag.key]?.trim()?.lowercase()?.ifEmpty { null } ?: continue
-        if (tag.value.trim().lowercase() in raw.osmTagValues()) {
-            return tag.key.trim().lowercase() to raw
-        }
-    }
-    for (tag in category.tagFacts.keys) {
-        val raw = facts[tag.key]?.trim()?.lowercase()?.ifEmpty { null } ?: continue
-        if (tag.value.trim().lowercase() in raw.osmTagValues()) {
-            return tag.key.trim().lowercase() to raw
+    fun factValue(normalizedKey: String): String? =
+        (facts[normalizedKey] ?: facts.entries.firstOrNull { it.key.trim().lowercase() == normalizedKey }?.value)
+            ?.trim()
+            ?.lowercase()
+            ?.ifEmpty { null }
+
+    val ruleTags = category.allRuleTags()
+    for (tag in ruleTags) {
+        val normalized = tag.normalized()
+        val raw = factValue(normalized.key) ?: continue
+        if (normalized.value in raw.osmTagValues()) {
+            return normalized.key to raw
         }
     }
     val path = card.typePath.ifEmpty { listOfNotNull(card.type) }
@@ -2124,28 +2126,11 @@ private fun pinakesOsmTag(
             "GasStation" in path -> "amenity" to "fuel"
             else -> null
         }
-    if (schemaTag != null &&
-        (
-            category.tags.any {
-                it.key.trim().lowercase() == schemaTag.first && it.value.trim().lowercase() == schemaTag.second
-            } ||
-                category.tagFacts.keys.any {
-                    it.key.trim().lowercase() == schemaTag.first && it.value.trim().lowercase() == schemaTag.second
-                }
-        )
-    ) {
+    if (schemaTag != null && ruleTags.any { it.normalizedPair() == schemaTag }) {
         return schemaTag
     }
-    facts["tourism"]
-        ?.trim()
-        ?.lowercase()
-        ?.ifEmpty { null }
-        ?.let { return "tourism" to it }
-    facts["amenity"]
-        ?.trim()
-        ?.lowercase()
-        ?.ifEmpty { null }
-        ?.let { return "amenity" to it }
+    factValue("tourism")?.let { return "tourism" to it }
+    factValue("amenity")?.let { return "amenity" to it }
     return schemaTag
 }
 
@@ -2180,8 +2165,8 @@ internal fun Map<String, String>.matchesRequiredFacts(requiredFacts: Map<String,
     requiredFacts.all { (key, allowed) ->
         val factValues = osmTagValues(key)
         if (factValues.isEmpty()) return@all false
+        if (allowed.isEmpty()) return@all true
         val wanted = allowed.mapTo(mutableSetOf()) { it.trim().lowercase() }
-        if (wanted.isEmpty()) return@all true
         (NO_VALUE !in factValues || NO_VALUE in wanted) && wanted.any { it in factValues }
     }
 

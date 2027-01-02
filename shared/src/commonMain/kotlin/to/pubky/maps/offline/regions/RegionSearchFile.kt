@@ -121,6 +121,7 @@ internal class RegionSearchFile private constructor(
         val places: Long,
         val line: Boolean,
     ) {
+        val normalizedKey: String = key.trim().lowercase()
         val words: List<String> = normalizeForMatch(category.orEmpty()).split(' ').filter { it.isNotEmpty() }
     }
 
@@ -276,10 +277,17 @@ internal class RegionSearchFile private constructor(
         requiredFacts: Map<String, Set<String>> = emptyMap(),
     ): List<OfflinePlace> {
         if (tags.isEmpty()) return emptyList()
-        val wanted = tags.map { it.key to it.value.trim().lowercase() }.toSet()
-        // A kind whose value is a `;` list (`restaurant;cafe`) holds each of its values; the kinds
-        // are in memory, so this costs the file no query.
-        val ofKinds = kinds.filterValues { kind -> kind.value.osmTagValues().any { (kind.key to it) in wanted } }.keys.sorted()
+        val wanted = tags.mapTo(HashSet(tags.size)) { it.key.trim().lowercase() to it.value.trim().lowercase() }
+        val wantedKeys = wanted.mapTo(HashSet(wanted.size)) { it.first }
+        // A kind whose value is a `;` list (`restaurant;cafe`) holds each of its values; check the key
+        // first so unrelated kinds do not split their values.
+        val ofKinds =
+            kinds
+                .filterValues { kind ->
+                    kind.normalizedKey in wantedKeys &&
+                        kind.value.osmTagValues().any { (kind.normalizedKey to it) in wanted }
+                }.keys
+                .sorted()
         if (ofKinds.isEmpty()) return emptyList()
         if (requiredFacts.isNotEmpty()) return placesByTagsWithFacts(ofKinds, area, requiredFacts)
         val limit = WordSearch.RESULTS.toLong()

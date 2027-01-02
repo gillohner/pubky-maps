@@ -234,7 +234,7 @@ internal fun overpassCategoryQuery(
             .mapIndexed { idx, areaFilter ->
                 val body =
                     category.tags.joinToString("") { tag ->
-                        "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter$factFilter${tagFactFilter(category.tagFacts[tag])}$areaFilter;" +
+                        "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter$factFilter${tagFactFilter(category.ruleFor(tag))}$areaFilter;" +
                             "out center qt ${OverpassCategorySearch.MAX_PLACES};"
                     }
                 val marker = if (idx < rings.lastIndex) "make $RING_LINE;out;" else "make $END_LINE;out;"
@@ -257,7 +257,7 @@ internal fun overpassCorridorQuery(
                 val poly = band.points.joinToString(",") { "${formatCoord(it.lat)},${formatCoord(it.lon)}" }
                 val body =
                     category.tags.joinToString("") { tag ->
-                        "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter$factFilter${tagFactFilter(category.tagFacts[tag])}" +
+                        "nwr[\"${tag.key}\"=\"${tag.value}\"]$filter$factFilter${tagFactFilter(category.ruleFor(tag))}" +
                             "(around:${band.radiusMeters},$poly);out center qt ${band.limit};"
                     }
                 val marker = if (idx < bands.lastIndex) "make $RING_LINE;out;" else "make $END_LINE;out;"
