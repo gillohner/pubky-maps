@@ -62,7 +62,10 @@ with its next departures, as Google Maps lists them on a stop's page.
   (`"12:03 +3"`), `"Live"` in green when live real-time data is present (`realTime` on MOTIS or
   non-null `delay` on Opendata.ch), its platform (`Pl. 32` for trains and subways, `Stop C` for
   trams, buses, ferries and cable cars), and in how many minutes it leaves (`"Now"` in the
-  clock minute it leaves; none an hour or more ahead).
+  clock minute it leaves; none an hour or more ahead). When a line badge does not fit in the capped
+  inline width or the middle column would break a destination word, time, platform or status text
+  mid-word (such as at 200 % font or on narrow split screens), the board places the badge and
+  minutes on one line with the destination and details full-width below.
 - Times are shown in the stop's own time zone (`tz` returned by the server, falling back to the
   place's local zone or the phone's zone), regardless of the phone's time zone.
 - Each departure is a 48 dp+ button whose TalkBack label says the vehicle and line (without
